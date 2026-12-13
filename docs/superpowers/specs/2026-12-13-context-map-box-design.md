@@ -11,7 +11,7 @@ The overseer repository solved this with a box, `context-engineering/architectur
 ## Goals
 
 - One entry for each text an agent reads, with three facts: **When** it reaches the reader, **Fed by**, **Holds / must not hold**.
-- Each entry anchored at the code that holds the text. A change of that code makes `codescout box knowledge/context-map check` name the entry.
+- Each entry anchored at the code that holds the text. A change of that code makes `codescout box context-engineering/context-map check` name the entry.
 - An agent that must add a new surface finds the existing ones and the pattern to copy.
 
 ## Non-goals
@@ -34,7 +34,7 @@ The overseer repository solved this with a box, `context-engineering/architectur
 
 ## Approaches
 
-**A. One new collection `knowledge/context-map`, one kind `surface` (picked).** A repository template `context-map`, copied from `adr` and `laws`. Decisions stay in `knowledge/adr`. Cost: a new surface for agents to learn, which the Iron Law asks us to name. It buys the one question "who reads this text" a place. It replaces the prose list in `src/prompts/README.md` § Surfaces, which then points to the box.
+**A. One new collection `context-engineering/context-map`, one kind `surface` (picked).** A repository template `context-map`, copied from `adr` and `laws`. Decisions stay in `knowledge/adr`. Cost: a new surface for agents to learn, which the Iron Law asks us to name. It buys the one question "who reads this text" a place. It replaces the prose list in `src/prompts/README.md` § Surfaces, which then points to the box.
 
 **B. Copy the overseer box whole: `architecture` with `surface` and `decision`, plus a `lessons` collection.** Two collections and a second place for decisions. `lessons` overlaps `codescout/prompt-hamsa`, `codescout/tool-usage-patterns` and `knowledge/laws`. Rejected: it adds a second way to do two jobs that have a way.
 

@@ -40,8 +40,8 @@ Result: no test broke and no read needed a fix. The shipped prompt text is uncha
 ## Re-anchor (commit 78a0ee506)
 
 Anchored documents found: 3.
-- Re-anchored: `docs/boxes/knowledge/context-map/2026-12-13-a-model-reads-a-tool-use-guide-after-a-tool-call-that-a.md`.
-  - `codescout box knowledge/context-map check` listed it as suspect with progressive-disclosure, workspace-state and symbol-navigation changed. Those are its only three anchors, all of them marker files of this task.
+- Re-anchored: `docs/boxes/context-engineering/context-map/2026-12-13-a-model-reads-a-tool-use-guide-after-a-tool-call-that-a.md`.
+  - `codescout box context-engineering/context-map check` listed it as suspect with progressive-disclosure, workspace-state and symbol-navigation changed. Those are its only three anchors, all of them marker files of this task.
   - I ran `reaffirm ... --text reason -` with "re-hashed: @seg markers added, text unchanged".
   - The tool also moved the `anchors:` block up in the frontmatter, so the diff shows it as moved.
 - Skipped, terminal: `docs/boxes/quality/bugs/2026-12-01-the-workspace-onboarding-prompt-names-the-removed-force.md` (status `fixed`, closed 2026-12-03). `box quality/bugs check` reports no findings for it.

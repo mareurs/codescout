@@ -11,7 +11,7 @@ source: docs/superpowers/specs/2026-12-13-context-map-box-design.md
 status_since: 2026-12-13
 ---
 
-The `knowledge/context-map` box holds 16 anchored `surface` entries. The texts that `../claude-plugins/codescout-companion/` hooks print (`[cs-hint]`, `[cs-verified]`, the SessionStart block) are surfaces too, but no entry covers them.
+The `context-engineering/context-map` box holds 16 anchored `surface` entries. The texts that `../claude-plugins/codescout-companion/` hooks print (`[cs-hint]`, `[cs-verified]`, the SessionStart block) are surfaces too, but no entry covers them.
 
 Where it came from: `parse_target` refuses a `..` or an absolute path (`src/librarian/lifecycle/anchor/mod.rs`), so no anchor can name a file of the sibling repository. A scratch repository confirmed both refusals.
 

@@ -13,8 +13,8 @@ Verification run: `--lib segmented_covers` pass; `--lib prompts:: markdown::prom
 **Deviation from the brief (real finding):** the brief, the plan (Review Focus 2) and `prompt_markers.rs`'s header said "indent a marker example by four spaces". That is false: `classify` trims the line, and the test `is_marker_line("  <!-- @seg a -->  ")` is true; indentation never hides a marker. README says: an example is quoted inline with other text on its line. I corrected the `prompt_markers.rs` module doc (comment only) and the plan's two mentions.
 
 ## C. Readmes
-- `docs/boxes/knowledge/context-map/readme.md` has no `## Anchors` section (only front matter, the title and one line); the box's open view renders the section from the template. Nothing to change there.
-- `.codescout/box/templates/context-map/readme.md` § Anchors: added `--anchor path.md#@segment` with one sentence. `codescout box knowledge/context-map check` shows no readme finding.
+- `docs/boxes/context-engineering/context-map/readme.md` has no `## Anchors` section (only front matter, the title and one line); the box's open view renders the section from the template. Nothing to change there.
+- `.codescout/box/templates/context-map/readme.md` § Anchors: added `--anchor path.md#@segment` with one sentence. `codescout box context-engineering/context-map check` shows no readme finding.
 - Other readmes/templates that list anchor forms: `docs/boxes/knowledge/laws/readme.md:45` (`<path>` or `<path>#<symbol>`), `docs/boxes/quality/bugs/readme.md:76` (`path#symbol`), `.codescout/box/templates/adr/readme.md:37` (`path#symbol`). All are partial, symbol-oriented statements for code anchors, not lists of the doc forms (none names `path.md#heading` either); left unchanged.
 
 ## D. Plan text
@@ -50,5 +50,5 @@ The spec's Constraints prose ("holds a copy of extract_surface (build.rs:179)", 
 `codescout box context-engineering/claude-patterns check`: no findings. The other `git grep` hits (prompt-hamsa `source.md:8-10` in `2026-11-25-a-25-il1-s-overlap...`, an eval record of a text as of 2026-11-25) were left: historical measurements, not current-state claims.
 
 ## Open for the controller
-- `box knowledge/context-map check` names 2 suspect entries whose anchors changed with Task 3, not with markers: `2026-12-13-a-model-reads-a-guide-and-its-hint-after-the-first-tool-call` (src/prompts/mod.rs#topic_body) and `2026-12-13-every-session-reads-an-opening-guide-in-the-trailing-block` (SUBAGENT_OPENING_BODY, REMINDER_OPENING_BODY, guide_emit.rs#subagent_opener_block). Their prose still looks true, but their `mod.rs:537/:757/:740/:744/:751` line citations are stale too (and `mod.rs:14-15, :43-59, :284, :998, :1038` in the two source.md entries). Not touched; they need a read-and-reaffirm pass.
+- `box context-engineering/context-map check` names 2 suspect entries whose anchors changed with Task 3, not with markers: `2026-12-13-a-model-reads-a-guide-and-its-hint-after-the-first-tool-call` (src/prompts/mod.rs#topic_body) and `2026-12-13-every-session-reads-an-opening-guide-in-the-trailing-block` (SUBAGENT_OPENING_BODY, REMINDER_OPENING_BODY, guide_emit.rs#subagent_opener_block). Their prose still looks true, but their `mod.rs:537/:757/:740/:744/:751` line citations are stale too (and `mod.rs:14-15, :43-59, :284, :998, :1038` in the two source.md entries). Not touched; they need a read-and-reaffirm pass.
 - Peer-modified files (memories, issues, laws probe, tests/fixtures) untouched.

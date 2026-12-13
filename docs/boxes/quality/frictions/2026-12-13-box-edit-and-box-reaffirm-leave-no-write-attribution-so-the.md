@@ -15,4 +15,4 @@ tool: box edit
 
 ## Evidence (auto)
 
-- row 576699 · edit_file · edit_stale_match · 2026-12-13 06:48:50.952 · edit[1]: old_string not found in docs/boxes/knowledge/context-map/readme.md — hint: Batch aborted — no changes written. Copy the actual bytes shown (or from read_file) and retry. Line numbers count th
+- row 576699 · edit_file · edit_stale_match · 2026-12-13 06:48:50.952 · edit[1]: old_string not found in docs/boxes/context-engineering/context-map/readme.md — hint: Batch aborted — no changes written. Copy the actual bytes shown (or from read_file) and retry. Line numbers count th

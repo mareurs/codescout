@@ -206,7 +206,7 @@ Each of the three tasks has the same steps; only the file list differs.
 **Files:**
 - Modify: `src/prompts/mod.rs` tests — `segmented_covers_the_whole_scope`: the labels in `segmented()` equal the scope list (both `source.md` surfaces, the `*.md` files of `src/prompts/guides/` listed at run time, `workspace_onboarding_prompt.md`).
 - Modify: `src/prompts/README.md` — a section `## Segments`: what a segment is, the marker and name rule, full coverage, the size rule, that `build.rs` and `stripped!` remove the lines, the anchor form `path.md#@<segment>`, and that a marker example in a prompt is quoted inline, with other text on its line (Review Focus 2). Present tense only.
-- Modify: `docs/boxes/knowledge/context-map/readme.md` § Anchors and `.codescout/box/templates/context-map/readme.md` — add `--anchor path.md#@segment` to the anchor forms.
+- Modify: `docs/boxes/context-engineering/context-map/readme.md` § Anchors and `.codescout/box/templates/context-map/readme.md` — add `--anchor path.md#@segment` to the anchor forms.
 
 - [ ] **Step 1:** Write `segmented_covers_the_whole_scope`; run `scripts/with-slot.sh cargo nextest run --lib segmented_covers` → passes (fails if Tasks 5–7 left a file out).
 - [ ] **Step 2:** Write the README section and the two readme lines.
@@ -226,5 +226,5 @@ What the code differs in from the plan above:
 - **Anchor gate:** `src/cli/anchor_gate.rs` maps `SegmentNotFound` to "the segment is removed or renamed", as for a heading.
 - **Tasks 5-7** ran from one brief for the three tasks, and each re-anchored the box entries and documents of its files in a separate commit.
 - **Marker examples:** the parser matches a line by its trimmed text, so a marker alone on its line is a marker whatever its indent or fence. The README tells authors to quote an example inline with other text on its line, not to indent it by four spaces (Review Focus 2 and Task 8 above).
-- **Task 8, readmes:** `docs/boxes/knowledge/context-map/readme.md` holds no `## Anchors` section; the box shows the one in `.codescout/box/templates/context-map/readme.md`, which gained `--anchor path.md#@segment`.
+- **Task 8, readmes:** `docs/boxes/context-engineering/context-map/readme.md` holds no `## Anchors` section; the box shows the one in `.codescout/box/templates/context-map/readme.md`, which gained `--anchor path.md#@segment`.
 - **Anchors of this plan** point at the live parser symbols (`prompt_markers.rs#extract_surface`, `#is_marker_line`) in place of the removed copies.

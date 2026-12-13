@@ -1,5 +1,5 @@
 ---
-box: knowledge
+box: context-engineering
 collection: context-map
 lifetime: ledger
 singleton: false
@@ -48,7 +48,7 @@ A surface is one text that reaches an agent: the server instructions, a tool des
 - Anchor each entry at the code that holds its text: `--anchor path#symbol`, `--anchor path.md#heading`, `--anchor path.md#@segment` or `--anchor path`. A `@segment` is a part of a prompt file that its `<!-- @seg name -->` line names; the hash covers its text alone (`src/prompts/README.md` § Segments). The file must be committed as it is.
 - Anchor each const that holds text, and the function that joins them. A whole-file anchor names the entry for any change of the file. A function anchor misses a change of a const it reads. A const built with `include_str!` holds only the macro call, so anchor the included file or its headings as well.
 - One text may have two readers, so two entries may share an anchor (`shared_anchor_kinds`).
-- When `codescout box knowledge/context-map check` names an entry, re-read the code. Then `reaffirm` the entry if it is still true, or `supersede` it with a new one.
+- When `codescout box context-engineering/context-map check` names an entry, re-read the code. Then `reaffirm` the entry if it is still true, or `supersede` it with a new one.
 
 ## Not here
 

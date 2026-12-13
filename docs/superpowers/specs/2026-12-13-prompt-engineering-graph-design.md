@@ -43,7 +43,7 @@ the trigger for moving them into Rust (see Approaches).
 - A collection `context-engineering/architecture` holds two kinds of node: `fragment` (a piece of
   prompt text, anchored at the code that holds it) and `feature` (a capability a prompt can have,
   such as "untrusted data is fenced" or "routes navigation to codescout tools").
-- A prompt node is the existing `knowledge/context-map` surface entry of that prompt. The new
+- A prompt node is the existing `context-engineering/context-map` surface entry of that prompt. The new
   collection adds no prompt kind of its own.
 - Edges are relation lines in the fragment's body:
   - `**Part of:** [[<surface key>]]` — the fragment occurs in that prompt (rel `part_of`).
@@ -139,7 +139,7 @@ template (`.codescout/box/templates/context-map/readme.md`):
 - Statuses as in `context-map`: `current` (open), `superseded` and `dropped` (terminal).
 - The readme body states: what a fragment and a feature are, the four relation labels, how big a
   fragment is (one rule or one block that is copied or dropped as a unit), and the anchor rules
-  copied from `knowledge/context-map`'s readme.
+  copied from `context-engineering/context-map`'s readme.
 
 ### Entries
 

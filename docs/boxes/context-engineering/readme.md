@@ -1,7 +1,7 @@
 ---
 kind: box
 title: Context engineering
-summary: 'Learn how a harness builds the context of its agents, from Claude Code and its tools, and turn it into rules for codescout.'
+summary: 'Learn how a harness builds the context of its agents, and map how codescout builds its own: each text an agent reads, and the pieces it is made of.'
 ---
 
 # Context engineering
@@ -18,7 +18,9 @@ A learning sphere: one unit that learns how a harness builds the context of its 
 ## Collections
 
 - `claude-patterns`: how Claude Code and the tools it carries build context: a tool description, a server instruction, a response shape, a system reminder. One pattern per entry, with codescout's status.
+- `context-map`: each text that a codescout agent reads, one anchored entry per surface, with its reader.
+- `architecture`: the pieces of those texts (fragments), the features they give, and what needs or excludes what; its verbs walk the graph and compose a new text from it.
 
 ## Not here
 
-The map of the texts that a codescout agent reads (`knowledge/context-map`), measured research on other harnesses (`knowledge/harnesses`), a codescout tool friction (`quality/frictions`), a decision (`knowledge/adr`).
+Measured research on other harnesses (`knowledge/harnesses`), a codescout tool friction (`quality/frictions`), a decision (`knowledge/adr`).

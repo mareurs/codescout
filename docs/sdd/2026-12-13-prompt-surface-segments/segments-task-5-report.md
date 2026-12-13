@@ -52,9 +52,9 @@ to the `vec![...]` there, and `segmented_covers_the_whole_scope` should read `se
 ## Re-anchoring (commit d39cdfca2)
 
 Re-anchored, marker file the only changed anchor, reason "re-hashed: @seg markers added, text unchanged":
-- knowledge/context-map `2026-12-13-a-session-reads-the-text-of-its-opening-guide-whole-short-or` (three bootstrap guides)
-- knowledge/context-map `2026-12-13-every-mcp-client-reads-server-instructions-in-the-system` (source.md)
-- knowledge/context-map `2026-12-13-the-onboarding-agent-reads-onboarding-prompt-in-the-response` (source.md)
+- context-engineering/context-map `2026-12-13-a-session-reads-the-text-of-its-opening-guide-whole-short-or` (three bootstrap guides)
+- context-engineering/context-map `2026-12-13-every-mcp-client-reads-server-instructions-in-the-system` (source.md)
+- context-engineering/context-map `2026-12-13-the-onboarding-agent-reads-onboarding-prompt-in-the-response` (source.md)
 - docs/superpowers/specs/2026-11-09-subagent-bootstrap-short-variant-design.md (`codescout anchors --reaffirm`; one anchor changed)
 
 Left:

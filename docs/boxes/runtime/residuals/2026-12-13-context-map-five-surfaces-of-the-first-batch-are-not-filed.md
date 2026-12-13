@@ -25,4 +25,4 @@ What would close it: one entry per surface, each with its reader, its timing, it
 
 ## Closed
 
-Four of the five are filed in knowledge/context-map: the path note, the build notice, the system prompt draft and the box core card with the open view. The fifth, "refusal notifications", names no surface that the code has: refusals are the `refusal` entry (`Guidance`, `RecoverableError`, `src/error.rs`), which exists since the first batch.
+Four of the five are filed in context-engineering/context-map: the path note, the build notice, the system prompt draft and the box core card with the open view. The fifth, "refusal notifications", names no surface that the code has: refusals are the `refusal` entry (`Guidance`, `RecoverableError`, `src/error.rs`), which exists since the first batch.

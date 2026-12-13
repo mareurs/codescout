@@ -33,7 +33,7 @@ Commits (BASE cecdf11df):
 
 ## I3 final outputs
 - Context-map entries: both read against the new code; claims hold (guide bodies are the pre-marker bytes; `LazyLock<String>` openers read via `as_str()`); amended with a sentence on `stripped!`/`strip_segment_markers` and refreshed stale lines (mod.rs 537/757 -> 557/785, 740/744/751 -> 760/764/775, grep.rs 153 -> 159); reaffirmed with reasons.
-  `codescout box knowledge/context-map check` -> `no findings.`
+  `codescout box context-engineering/context-map check` -> `no findings.`
 - Graph spec `2026-12-13-prompt-engineering-graph-design.md`: statements still true (segment form exists; template readme change only adds `--anchor path.md#@segment`); cited lines refreshed (anchor/mod.rs:122 -> :144, prepare.rs:87 -> :99); `codescout anchors <spec> --reaffirm` -> all four `fresh`.
 - The segments spec and plan anchored `parse_target`, which my M11 edit changed; their text is design-time and still true; re-hashed (fresh).
 

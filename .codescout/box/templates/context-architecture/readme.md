@@ -37,7 +37,7 @@ The graph of the prompts of this repository: which piece of which prompt does wh
 
 One relation line each, at column 0, with `[[key]]` targets. A target may continue on the next lines until a blank line.
 
-- `**Part of:**` the `knowledge/context-map` surface entry that holds the piece (a fragment).
+- `**Part of:**` the `context-engineering/context-map` surface entry that holds the piece (a fragment).
 - `**Provides:**` the feature that the piece gives (a fragment).
 - `**Requires:**` a fragment that must come with it.
 - `**Conflicts with:**` a fragment that must not appear with it.

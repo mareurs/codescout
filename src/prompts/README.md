@@ -8,7 +8,7 @@ Read this when touching `source.md` (the single source for the `server_instructi
 
 ## Surfaces
 
-This list names the surfaces. The box `knowledge/context-map` (`codescout box knowledge/context-map`) names who reads each one, when it arrives and what feeds it, and `check` names an entry when the code that holds its text changes.
+This list names the surfaces. The box `context-engineering/context-map` (`codescout box context-engineering/context-map`) names who reads each one, when it arrives and what feeds it, and `check` names an entry when the code that holds its text changes.
 
 <!-- audit-doc-refs:ignore-refs `tools/list` — the MCP method name, not a path (the repo root has a tools/ directory, so the audit would read it as a missing file) -->
 

@@ -50,7 +50,7 @@ anchors:
 **Files:**
 - Modify: `src/prompts/mod.rs` tests — `segmented_covers_the_whole_scope`: the labels in `SEGMENTED` equal the scope list (both `source.md` surfaces, the 12 guides, `workspace_onboarding_prompt.md`).
 - Modify: `src/prompts/README.md` — a section `## Segments`: what a segment is, the marker and name rule, full coverage, the size rule, that `build.rs` and `stripped!` remove the lines, the anchor form `path.md#@<segment>`, and that a marker example in a prompt is indented by four spaces (Review Focus 2). Present tense only.
-- Modify: `docs/boxes/knowledge/context-map/readme.md` § Anchors and `.codescout/box/templates/context-map/readme.md` — add `--anchor path.md#@segment` to the anchor forms.
+- Modify: `docs/boxes/context-engineering/context-map/readme.md` § Anchors and `.codescout/box/templates/context-map/readme.md` — add `--anchor path.md#@segment` to the anchor forms.
 
 - [ ] **Step 1:** Write `segmented_covers_the_whole_scope`; run `scripts/with-slot.sh cargo nextest run --lib segmented_covers` → passes (fails if Tasks 5–7 left a file out).
 - [ ] **Step 2:** Write the README section and the two readme lines.

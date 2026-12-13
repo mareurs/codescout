@@ -97,7 +97,7 @@ project must not block it.
 - Tests read guides with `include_str!` directly at about ten sites (`src/prompts/mod.rs:2741, 2911,
   3702, 5133, 5154, 5199, 5312, 5376, 5392, 5589`); each must read the stripped text.
 - **Existing anchors on in-scope files** (verified: 18 whole-file or heading anchors, in
-  `knowledge/context-map`, `quality/bugs`, `runtime/residuals` and three specs) change hash when a
+  `context-engineering/context-map`, `quality/bugs`, `runtime/residuals` and three specs) change hash when a
   file gains markers. The anchor gate never compares hashes (`src/cli/anchor_gate.rs:14`), so nothing
   blocks, but their drift reports would turn stale.
 - The anchor cut dispatches on the target kind in one place: `Source::cut`
