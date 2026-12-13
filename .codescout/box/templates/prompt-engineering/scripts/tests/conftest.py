@@ -44,7 +44,7 @@ class FakeCodescout(types.ModuleType):
         super().__init__("codescout")
         self.monkeypatch = monkeypatch
         self.nodes = {}
-        self.lists = {}
+        self.lists = {("box", BOX, "check", "--json"): {"suspect": []}}
         self.gets = []
         self.runs = []
         self.doc = FakeDoc(self)

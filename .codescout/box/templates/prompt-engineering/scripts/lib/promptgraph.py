@@ -5,6 +5,7 @@ Nothing here writes: a verb that needs a write has no place in this collection.
 """
 import argparse
 import os
+import re
 from dataclasses import dataclass
 
 import codescout
@@ -42,6 +43,7 @@ class Node:
     anchors: list
     out: list
     inc: list
+    rel_path: str = ""
 
 
 def _read(key):
@@ -80,6 +82,7 @@ class Graph:
             anchors=list(extra.get("anchors") or []),
             out=[Edge(key, l.get("rel") or CITES, l["key"]) for l in links.get("outgoing") or [] if l.get("key")],
             inc=[Edge(l["key"], l.get("rel") or CITES, key) for l in links.get("incoming") or [] if l.get("key")],
+            rel_path=str(answer.get("rel_path") or ""),
         )
         self._nodes[key] = node
         return node
@@ -117,17 +120,29 @@ def live_entries(box_key):
     return [e for e in entries if e.get("status") == "current"]
 
 
-def resolve(word, box_key, graph):
-    """The key that `word` names: an exact key, else the one live entry whose key or title holds `word`."""
+def resolve(word, box_key, graph, kind=None):
+    """The key that `word` names: an exact key, else the one live entry whose key or title holds `word`.
+
+    With `kind`, the entry must be of that kind: an exact key of another kind is refused, and the search skips them.
+    """
     try:
-        graph.node(word)
-        return word
+        found = graph.node(word)
     except NoSuchKey:
-        pass
+        found = None
+    if found is not None:
+        if kind and found.kind != kind:
+            raise Refused(f"`{word}` is {found.kind or 'no entry'}, not a {kind}")
+        return word
     needle = word.lower()
-    hits = [e for e in live_entries(box_key) if needle in str(e.get("key", "")).lower() or needle in str(e.get("title", "")).lower()]
+    hits = [
+        e
+        for e in live_entries(box_key)
+        if (not kind or e.get("kind") == kind)
+        and (needle in str(e.get("key", "")).lower() or needle in str(e.get("title", "")).lower())
+    ]
+    what = f"live {kind}" if kind else "live entry"
     if not hits:
-        raise Refused(f"`{word}` is no key, and no live entry of {box_key} has it in its key or title")
+        raise Refused(f"`{word}` is no key, and no {what} of {box_key} has it in its key or title")
     if len(hits) > 1:
         shown = ", ".join(f"`{e['key']}`" for e in hits[:5])
         more = f" and {len(hits) - 5} more" if len(hits) > 5 else ""
@@ -264,3 +279,106 @@ def hop_line(edge, way):
     if way == "out":
         return f"{edge.src} --{edge.rel}--> {edge.dst}"
     return f"{edge.dst} <--{edge.rel}-- {edge.src}"
+
+
+class SegmentError(Exception):
+    """A segment name that does not name exactly one segment of a text."""
+
+
+class SegmentNotFound(SegmentError):
+    pass
+
+
+class SegmentAmbiguous(SegmentError):
+    """The name is on several `@seg` lines; `lines` holds their 1-indexed numbers."""
+
+    def __init__(self, lines):
+        super().__init__(f"segment name on lines {lines}")
+        self.lines = lines
+
+
+_SURFACE_PREFIX = "<!-- @surface "
+_SEG_PREFIX = "<!-- @seg "
+_CLOSE_SUFFIX = " -->"
+_END_MARKER = "<!-- @end -->"
+
+
+def _marker_body(trimmed, prefix):
+    """The body between `prefix` and ` -->`; none when the line has another shape or its body holds `<!--`."""
+    if not trimmed.startswith(prefix):
+        return None
+    rest = trimmed[len(prefix) :]
+    if not rest.endswith(_CLOSE_SUFFIX):
+        return None
+    body = rest[: -len(_CLOSE_SUFFIX)]
+    return None if "<!--" in body else body
+
+
+def _classify(line):
+    """`("end",)`, `("surface",)`, `("seg", name)` or `None`: port of `classify` in `src/markdown/prompt_markers.rs`."""
+    trimmed = line.strip()
+    if trimmed == _END_MARKER:
+        return ("end",)
+    if _marker_body(trimmed, _SURFACE_PREFIX) is not None:
+        return ("surface",)
+    name = _marker_body(trimmed, _SEG_PREFIX)
+    return None if name is None else ("seg", name)
+
+
+def _scan(text):
+    """Every `@seg` segment of `text`, in order, as `(name, line, text)`: port of `scan` in the same file."""
+    lines = re.findall(r"[^\n]*\n|[^\n]+", text)
+    found, open_at = [], None
+    for idx, line in enumerate(lines):
+        marker = _classify(line)
+        if marker is None:
+            continue
+        if open_at is not None:
+            at, start = open_at
+            found[at][2] = "".join(lines[start:idx])
+            open_at = None
+        if marker[0] == "seg":
+            found.append([marker[1], idx + 1, ""])
+            open_at = (len(found) - 1, idx + 1)
+    if open_at is not None:
+        at, start = open_at
+        found[at][2] = "".join(lines[start:])
+    return found
+
+
+def segment_text(text, name):
+    """The text of the segment `name`: port of `segment_text` in `src/markdown/prompt_markers.rs`.
+
+    Lines split on `\\n` only, each keeping its newline. Raises `SegmentNotFound`, or `SegmentAmbiguous` when the
+    name is on several `@seg` lines.
+    """
+    hits = [s for s in _scan(text) if s[0] == name]
+    if not hits:
+        raise SegmentNotFound(name)
+    if len(hits) > 1:
+        raise SegmentAmbiguous([s[1] for s in hits])
+    return hits[0][2]
+
+
+def split_anchor(anchor):
+    """`("path", "@seg")` for `path#@seg sha256:…`, `("path", "SYMBOL")` for a symbol, `("path", None)` for a file."""
+    target = anchor.split(" sha256:")[0].strip()
+    path, sep, fragment = target.partition("#")
+    return path, (fragment if sep else None)
+
+
+def drifted(box_key):
+    """The repo-relative paths of the entries that the check of `box_key` lists with a changed or gone anchor."""
+    try:
+        answer = codescout.run("box", *_project_args(), box_key, "check", "--json")
+    except codescout.CodescoutError as e:
+        raise Refused(f"codescout failed: {e}") from e
+    suspect = answer.get("suspect") if isinstance(answer, dict) else None
+    if not isinstance(suspect, list):
+        raise Refused(f"`codescout box {box_key} check --json` returned no `suspect` list")
+    paths = set()
+    for line in suspect:
+        path, sep, reason = str(line).partition(": suspect: ")
+        if sep and reason.startswith("anchor ") and ("changed" in reason or "gone" in reason):
+            paths.add(path)
+    return paths
