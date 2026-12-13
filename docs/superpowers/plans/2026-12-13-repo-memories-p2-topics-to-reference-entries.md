@@ -10,12 +10,11 @@
 
 **Spec:** `docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md` (amendment of 2026-12-13, P2; steps S3 and S5). Numbers: `docs/boxes/knowledge-log/memory-architecture-session-log/2026-12-13-inventory-of-the-73-memory-topics-for-p2-size-reads-citers.md` (the table and the script `files/<key>/inventory.py`; re-run it before each group, because the numbers are a state, not a verdict).
 
-## Gates (all must be open before Task 1)
+## Gates (gates 2 and 3 must be open before Task 1)
 
-1. **S2 ruling.** Not before 2026-12-22 16:00 UTC, by `s2_live_measure.py`. P2 belongs to S3–S5, which the ADR drops if S2 fails ("Decides when").
-2. **Operator ruling A.** Does S2 decide delivery only, or also S3–S5? The "go" of 2026-12-13 does not answer it.
+1. **S2 is not a gate.** Ruling A, given by the operator on 2026-12-14: S2 decides delivery only; S3–S5 do not drop if S2 fails. S2 itself stays as fixed on 2026-12-08 (window of 14 days from 2026-12-08 16:00 UTC, 150 combinations in each group, a lift of 15 points). State on 2026-12-14: 5.3 days, no ruling; groups of 40 and 56 combinations; lift +2.5 points. The rule was not changed.
+2. **Operator approval of this plan.** The ADR stays `proposed`; a plan may be drafted but not executed.
 3. **Operator ruling B.** What is left of P1: the hook line `codescout MEMORIES:` (`claude-plugins/codescout-companion/hooks/session-start.mjs:244`), H1 titles in `memory(action="list")`, or neither.
-4. **Operator approval of this plan.** The ADR stays `proposed`; a plan may be drafted but not executed.
 
 ## Global Constraints
 
