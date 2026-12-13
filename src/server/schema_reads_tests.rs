@@ -441,3 +441,46 @@ async fn every_accepted_undeclared_key_is_read_and_is_not_declared() {
     }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+#[tokio::test]
+async fn a_tool_that_answers_a_key_by_name_does_not_get_the_generic_note_too() {
+    // Measured 2026-12-13: `grep` understands `output_mode` ("understood as mode=\"files\"") and
+    // `run_command` interprets `timeout` ("Interpreted 5 as seconds"), so "not applied" was
+    // false for both; `references` and `memory` refuse their key, so the note only repeated it.
+    let (_dir, server) = make_server().await;
+    let calls = [
+        (
+            "grep",
+            "output_mode",
+            serde_json::json!({ "pattern": "x", "output_mode": "count" }),
+        ),
+        (
+            "run_command",
+            "timeout",
+            serde_json::json!({ "command": "echo hi", "timeout": 5 }),
+        ),
+        (
+            "references",
+            "detail_level",
+            serde_json::json!({ "symbol": "foo", "path": "src/lib.rs", "detail_level": "full" }),
+        ),
+        (
+            "memory",
+            "project",
+            serde_json::json!({ "action": "list", "project": "x" }),
+        ),
+    ];
+    for (tool, key, args) in calls {
+        let text = call_text(&server, tool, args).await;
+        assert!(
+            text.contains(key),
+            "the tool must still answer `{key}` itself: {text}"
+        );
+        assert!(
+            !text.contains(&format!(
+                "'{key}' is not a parameter of {tool} — not applied."
+            )),
+            "`{tool}` answers `{key}` by name; the generic note must stay out: {text}"
+        );
+    }
+}

@@ -1151,6 +1151,12 @@ impl Tool for Memory {
         "memory"
     }
 
+    /// `project` is refused by name ("the key is `project_id`"), so the generic note would
+    /// only repeat the refusal.
+    fn accepted_undeclared_params(&self) -> &'static [&'static str] {
+        &["project"]
+    }
+
     fn is_write(&self, input: &Value) -> bool {
         // Dispatched by the `action` field. These mutate the memory store (the section and
         // entry verbs are read-modify-write, so they need the lock as much as `write` does);

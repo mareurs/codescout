@@ -310,6 +310,12 @@ impl Tool for RunCommand {
         "run_command"
     }
 
+    /// `timeout` is answered by name (`timeout_hint`: "Interpreted N as seconds"), so the
+    /// generic "not applied" note would contradict it.
+    fn accepted_undeclared_params(&self) -> &'static [&'static str] {
+        &["timeout"]
+    }
+
     fn relevant_guide_topic(&self, _result: &Value) -> Option<&str> {
         Some("progressive-disclosure")
     }

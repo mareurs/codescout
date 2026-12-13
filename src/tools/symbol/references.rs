@@ -878,6 +878,12 @@ impl Tool for References {
         "references"
     }
 
+    /// `detail_level` is refused by name, with the one output shape the tool has, so the
+    /// generic note would only repeat the refusal.
+    fn accepted_undeclared_params(&self) -> &'static [&'static str] {
+        &["detail_level"]
+    }
+
     fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
         crate::tools::annot::read_only_closed()
     }

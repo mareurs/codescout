@@ -2238,14 +2238,16 @@ pub trait Tool: Send + Sync {
         Ok(blocks)
     }
 
-    /// Top-level keys this tool reads although `input_schema` does not declare them.
+    /// Top-level keys this tool answers itself although `input_schema` does not declare them:
+    /// it reads them, or it names them in its own message.
     ///
     /// `call_content` names every other key that is not in `input_schema()["properties"]`
-    /// ("not applied"). A key the tool does read must not be named, so it goes here. The
-    /// list is for keys that stay undeclared on purpose, such as a legacy spelling kept
-    /// out of the advertised schema to save tokens; a new parameter is declared instead.
-    /// `schema_reads_tests` fails when an entry is also declared, so the list cannot go
-    /// stale.
+    /// ("not applied"). That note is wrong for a key the tool reads, and it contradicts or
+    /// repeats a tool that already answers the key by name (`grep` `output_mode`,
+    /// `run_command` `timeout`), so such a key goes here. The list is for keys that stay
+    /// undeclared on purpose; a new parameter is declared instead.
+    /// `schema_reads_tests` fails when an entry is also declared or when no served code
+    /// names it, so the list cannot go stale.
     ///
     /// Defaults to empty: a tool opts in.
     fn accepted_undeclared_params(&self) -> &'static [&'static str] {

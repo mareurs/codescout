@@ -134,6 +134,12 @@ impl Tool for Grep {
         "grep"
     }
 
+    /// `output_mode` is answered by name in `refuse_native_keys_that_change_the_result`, so the
+    /// generic "not applied" note would contradict it ("understood as mode=\"files\"").
+    fn accepted_undeclared_params(&self) -> &'static [&'static str] {
+        &["output_mode"]
+    }
+
     fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
         crate::tools::annot::read_only_closed()
     }
