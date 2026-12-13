@@ -2989,7 +2989,8 @@ const SOURCE_EXTENSIONS: &str = r"\.(rs|py|ts|tsx|js|cjs|mjs|jsx|go|java|kt|kts|
 /// measured `il3_shell_on_source` refusals.)
 ///
 /// A list rather than a hand-written alternation, because
-/// `get_guide("iron-laws-detail")` documents these names to the agent and drifted
+/// `src/prompts/guides/iron-laws-detail.md` (a reference document that `get_guide`
+/// does not serve) documents these names and drifted
 /// from them twice: once claiming a bounded-file carve-out that never existed
 /// (B-9), then claiming the gate ignores the command entirely — which outlived
 /// `wc`'s removal by a day and told the agent `wc` and `ls` were blocked when

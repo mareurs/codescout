@@ -810,8 +810,8 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
 /// call, yet re-offend on the same law later in the session. They are not
 /// ignoring the gate — they cannot predict it, because what makes an input
 /// refusable lives in `path_security.rs` and no surface exposes it.
-/// `iron-laws-detail` does, but it is rarely fetched (A-10's "never fetched"
-/// failure mode), and guide injection sits after the `?` in `Tool::call_content`
+/// `iron-laws-detail` does, but `get_guide` refuses it as an internal reference
+/// document, and guide injection sits after the `?` in `Tool::call_content`
 /// and so cannot ride a refusal at all.
 ///
 /// Delivered once per family per session via [`GuideLedger::notice_once`], which
