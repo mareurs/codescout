@@ -283,13 +283,16 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::markdown::headings::HeadingQu
                 )
                 .into());
             }
-            let span = off.line_start(heading_idx)..off.line_start(heading_idx);
+            // A `@seg` run directly above the anchor opens the anchor's section: the new
+            // sibling goes above it, so the marker stays glued to its heading.
+            let start_idx = seg_run_start(&lines, 0, heading_idx);
+            let span = off.line_start(start_idx)..off.line_start(start_idx);
             // The splice lands after whatever blank lines precede the target heading, so
             // those stay ABOVE the inserted text and the text would butt against the
             // heading. Re-establish the same separation below it.
             let replacement = ensure_trailing_blank_lines(
                 ensure_trailing_newline(new),
-                blank_run_before(&lines, heading_idx),
+                blank_run_before(&lines, start_idx),
             );
             Ok(vec![PlannedEdit {
                 span,
@@ -346,7 +349,9 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::markdown::headings::HeadingQu
             if remove_end < lines.len() && lines[remove_end].trim().is_empty() {
                 remove_end += 1;
             }
-            let span = off.line_start(heading_idx)..off.line_start(remove_end);
+            // The marker run above the heading is part of the section being removed.
+            let start_idx = seg_run_start(&lines, 0, heading_idx);
+            let span = off.line_start(start_idx)..off.line_start(remove_end);
             Ok(vec![PlannedEdit {
                 span,
                 replacement: String::new(),
@@ -419,11 +424,7 @@ fn compute_section_end(lines: &[&str], start_idx: usize, level: usize) -> usize 
         }
         if let Some(lvl) = crate::markdown::headings::heading_level(line) {
             if lvl <= level {
-                let mut end = i;
-                while end > start_idx && is_seg_marker_line(lines[end - 1]) {
-                    end -= 1;
-                }
-                return end;
+                return seg_run_start(lines, start_idx, i);
             }
         }
     }
@@ -434,6 +435,19 @@ fn compute_section_end(lines: &[&str], start_idx: usize, level: usize) -> usize 
 fn is_seg_marker_line(line: &str) -> bool {
     let t = line.trim();
     t.starts_with("<!-- @seg ") && prompt_markers::is_marker_line(t)
+}
+
+/// The first line of the run of `@seg` marker lines directly before line `idx` (just `idx` when
+/// none), never reaching below `floor`. The run opens the section that starts at `idx`: the
+/// previous section ends where it starts, and an edit that anchors on the section's start
+/// (`insert_before`, `remove`) begins here. A blank line between a marker and the heading ends
+/// the run.
+fn seg_run_start(lines: &[&str], floor: usize, idx: usize) -> usize {
+    let mut start = idx;
+    while start > floor && is_seg_marker_line(lines[start - 1]) {
+        start -= 1;
+    }
+    start
 }
 
 /// How many blank lines sit immediately before `boundary_idx` — the separation the

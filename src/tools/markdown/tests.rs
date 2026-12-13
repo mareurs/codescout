@@ -2415,6 +2415,113 @@ fn replace_refuses_when_a_seg_marker_would_be_dropped() {
 }
 
 #[test]
+fn insert_before_lands_before_the_seg_marker_of_its_anchor() {
+    // The marker run directly above `## B` is the START of section B, so a sibling inserted
+    // before B goes above the marker, not between the marker and its heading.
+    let content = "# T\n\n## A\n\na\n<!-- @seg b -->\n## B\n\nb\n";
+    let result = perform_section_edit_ext(
+        content,
+        "## B",
+        "insert_before",
+        Some("## Z\n\nz\n"),
+        None,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        result, "# T\n\n## A\n\na\n## Z\n\nz\n<!-- @seg b -->\n## B\n\nb\n",
+        "insert_before must land above the marker run"
+    );
+}
+
+#[test]
+fn insert_after_and_insert_before_agree_on_a_seg_boundary() {
+    // The same boundary named from either side yields the same document.
+    let content = "# T\n\n## A\n\na\n<!-- @seg b -->\n## B\n\nb\n";
+    let after = perform_section_edit_ext(
+        content,
+        "## A",
+        "insert_after",
+        Some("## Z\n\nz\n"),
+        None,
+        false,
+    )
+    .unwrap();
+    let before = perform_section_edit_ext(
+        content,
+        "## B",
+        "insert_before",
+        Some("## Z\n\nz\n"),
+        None,
+        false,
+    )
+    .unwrap();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn remove_takes_the_seg_marker_run_of_the_removed_section() {
+    let content = "# T\n\n## A\n\na\n<!-- @seg b -->\n## B\n\nb\n<!-- @seg c -->\n## C\n\nc\n";
+    let result = perform_section_edit_ext(content, "## B", "remove", None, None, false).unwrap();
+    assert_eq!(
+        result, "# T\n\n## A\n\na\n<!-- @seg c -->\n## C\n\nc\n",
+        "the removed section's own marker goes with it; the next section's stays"
+    );
+}
+
+#[test]
+fn a_seg_marker_split_from_its_heading_by_a_blank_line_is_not_a_run() {
+    // Fail-safe: only marker lines DIRECTLY before the heading count.
+    let content = "# T\n\n## A\n\na\n<!-- @seg b -->\n\n## B\n\nb\n";
+    let inserted = perform_section_edit_ext(
+        content,
+        "## B",
+        "insert_before",
+        Some("## Z\n\nz\n"),
+        None,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        inserted, "# T\n\n## A\n\na\n<!-- @seg b -->\n\n## Z\n\nz\n\n## B\n\nb\n",
+        "a marker split off by a blank line stays where it is"
+    );
+    let removed = perform_section_edit_ext(content, "## B", "remove", None, None, false).unwrap();
+    assert!(
+        removed.contains("<!-- @seg b -->"),
+        "a marker split off by a blank line is not removed with the section, got:\n{removed}"
+    );
+}
+
+#[test]
+fn a_document_without_markers_edits_as_before() {
+    let content = "# T\n\n## A\n\na\n\n## B\n\nb\n";
+    let inserted = perform_section_edit_ext(
+        content,
+        "## B",
+        "insert_before",
+        Some("## Z\n\nz\n"),
+        None,
+        false,
+    )
+    .unwrap();
+    assert_eq!(inserted, "# T\n\n## A\n\na\n\n## Z\n\nz\n\n## B\n\nb\n");
+    let removed = perform_section_edit_ext(content, "## A", "remove", None, None, false).unwrap();
+    assert_eq!(removed, "# T\n\n## B\n\nb\n");
+    let replaced =
+        perform_section_edit_ext(content, "## A", "replace", Some("new\n"), None, false).unwrap();
+    assert_eq!(replaced, "# T\n\n## A\n\nnew\n\n## B\n\nb\n");
+}
+
+#[test]
+fn replace_leaves_the_marker_run_before_its_own_heading_alone() {
+    let content = "# T\n\n## A\n\na\n<!-- @seg b -->\n## B\n\nb\n";
+    let result =
+        perform_section_edit_ext(content, "## B", "replace", Some("new\n"), None, false).unwrap();
+    assert_eq!(result, "# T\n\n## A\n\na\n<!-- @seg b -->\n## B\n\nnew\n");
+}
+
+#[test]
 fn replace_with_force_drops_markers_silently() {
     // F-7: force=true bypasses the marker-preservation gate. Used when the
     // structural change is intentional (e.g. removing a deprecated surface).
