@@ -4,15 +4,17 @@ kind: spec
 status: draft
 title: 'One tracker model: every tracker is a box, and tracker-conventions keeps only what nothing else teaches (design)'
 anchors:
-- src/librarian/tools/append_entry.rs#call sha256:2a5a8222e254514586716c884fde68b317033510ee8ed5e3816cd3ed267a45c9
-- src/prompts/mod.rs#SECTION_WAIVERS sha256:b3758abd078e716b35743cfd192bba9d51410a05baeda3b236797c76cd173a79
-- src/prompts/guides/tracker-conventions.md sha256:dae7b11290b29942f01998684e1c4b997a4aee9cfa920b88aba1f6108de681cc
+- src/librarian/tools/append_entry.rs#call sha256:f07475cffada39ea8da9829e3726ca2178ed560183bd22325941d8bfbd0ae0f9
+- src/prompts/mod.rs#SECTION_WAIVERS sha256:f9898d5d629eba9d43a62a36c74edc8c6a66b301492cc5701145973d917325d6
+- src/prompts/guides/tracker-conventions.md sha256:6374fc655d58e3958e10c0f99c66dec51761c903e8d831d7726c4e70293ed527
 - src/librarian/tools/mod.rs#rekey_prefix sha256:20f39b0b70f4ce309f1b465136a0ebe6cf4f7d984503d2809dacc890975a5b1f
 ---
 
 # One tracker model: every tracker is a box, and tracker-conventions keeps only what nothing else teaches (design)
 
 **Status:** draft, 2026-11-23, for operator review. It applies the `CLAUDE.md` IRON LAW (`412731077`). It changes the parent spec `docs/superpowers/specs/2026-11-11-tracker-lifecycle-design.md`: § Repo scope (legacy mode) and § `get_guide`. The migration tools stay those of Plan L-E (`docs/superpowers/specs/2026-11-15-tracker-migration-design.md`).
+
+**Later changes (checked against the code 2026-12-13).** The guide cut is done: `86c7fc926` (2026-11-23) made `tracker-conventions` one small undeclared topic (24 lines today) and removed its section machinery and tests, so the § Measured state row for the guide (370 lines) and the 12,928 B figure describe the state before that commit. The machinery under § Machinery removed (`append_entry` allocation, high-water marks, `entry_prefix` ownership, `rekey_prefix`) is still in the code. The guide gained `<!-- @seg -->` markers on 2026-12-13, which moved its hash and changed no sentence. The hash of `append_entry.rs#call` moved through module moves (`entry_section`, `markdown::frontmatter`), the removal of the old catalog from the code and its tests, and one hint text; the allocation and high-water code this spec removes is unchanged.
 
 ## Decision
 
@@ -69,7 +71,8 @@ Delivery stays the existing route (a result that names a `docs/trackers/` path),
 Removed when the last known repository has migrated (parent G8: no repository is forced by a breaking release before it has):
 
 - `append_entry` allocation, high-water marks, `entry_reservation`, `entry_prefix` and `external_prefix` ownership checks, `rekey_prefix`.
-- The `tracker-conventions` rows of `SECTION_WAIVERS` and their reason constants (`src/prompts/mod.rs`), and the per-shape byte tests in `src/prompts/guide_index.rs` (`tracker_conventions_ships_sections_to_each_shape_that_routes_to_it`, `tracker_write_shapes_ship_their_sections_and_only_theirs`, the `WRITE_CEILING_*` constants).
+
+Already removed, by `86c7fc926` (2026-11-23): the `tracker-conventions` rows of `SECTION_WAIVERS` and their reason constants, and the per-shape byte tests in `src/prompts/guide_index.rs` (`tracker_conventions_ships_sections_to_each_shape_that_routes_to_it`, `tracker_write_shapes_ship_their_sections_and_only_theirs`, the `WRITE_CEILING_*` constants).
 
 Changed in the same commit as the guide cut, because they cite deleted sections:
 

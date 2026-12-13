@@ -1,13 +1,15 @@
 ---
 anchors:
-- src/prompts/guides/progressive-disclosure.md sha256:fd9f7fea83280cf8fb531c9df7cb4374c121e3db0e83ed6e823f4abb8bb6e89a
+- src/prompts/guides/progressive-disclosure.md sha256:db79ac409543a946d24e697c5852ae2a42e268accd6f647439ffded93a22c47c
 - src/engines/emitters.rs#emit_guide_sections sha256:15f7ff1850f8a26bb9af5228c25a0acf680dff5cd66269ef6fde599a2b2c5b01
-- src/prompts/mod.rs#SECTION_WAIVERS sha256:b3758abd078e716b35743cfd192bba9d51410a05baeda3b236797c76cd173a79
+- src/prompts/mod.rs#SECTION_WAIVERS sha256:f9898d5d629eba9d43a62a36c74edc8c6a66b301492cc5701145973d917325d6
 ---
 
 # progressive-disclosure split by overflowing tool (design)
 
 **Status:** approved by the operator 2026-11-09; built in `281ff16b3` (2026-11-10). Step 2 of the pilot in bug `614836bd53aac4c7` (`docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`, § Pilot, step 2). Measured result: grep 3,703 B, run_command 8,730 B, doc preamble 643 B wrapped; 5.1 MB saved over the census. The byte targets in Goals below were estimates and are superseded by those numbers. Step 1, the trim of the pipe-capture bullet, is done (`f34fbc8b3`).
+
+**Later changes (checked against the code 2026-12-13).** `bbbda3868` (2026-11-10) made the `.err` and background-start sections pull-only. `6346bb3d2` (2026-11-28) stopped the foreground `run_command` overflow from delivering job recovery. Today every overflow of the eight core tools delivers only `## Output budgets` and `## Reading a buffer`, and `a_run_command_overflow_ships_sections_not_the_whole_guide` (`src/server.rs`) pins that. `SECTION_WAIVERS` holds seven `progressive-disclosure` rows: `## Buffer internals`, `## Path-relative annotation`, `## Anti-patterns`, the `.err` section and the three background-job sections. `## Related` is gone. The sections below record the design as decided on 2026-11-09, not today's layout.
 
 ## Intent
 
@@ -27,7 +29,7 @@ The aim is to deliver, on an overflow, the sections written for the overflowing 
 
 - No new kind of `serves:` shape, and no change to the `overflowing` gate in `emit_guide_sections`.
 - No change to the text of the sections that become pull-only (Buffer internals, Path-relative annotation, Anti-patterns). They move or stay; their wording does not change.
-- Anti-goal: a section that is declared but never reachable, or a shape a gate cannot account for. Gate 2 (`every_observed_shape_of_a_declaring_topic_has_a_section`) must pass without a shape waiver. Gate 5 (`every_section_of_a_declaring_topic_is_reachable`, `guide_index.rs:1939`) also applies once the topic declares anything: each pull-only part needs a `SECTION_WAIVERS` row (`src/prompts/mod.rs`) with a reason over 40 characters. That is the mechanism built for pull-only parts, so the design uses it (see Decided).
+- Anti-goal: a section that is declared but never reachable, or a shape a gate cannot account for. Gate 2 (`every_observed_shape_of_a_declaring_topic_has_a_section`) must pass without a shape waiver. Gate 5 (`every_section_of_a_declaring_topic_is_reachable`, `src/prompts/guide_index.rs`) also applies once the topic declares anything: each pull-only part needs a `SECTION_WAIVERS` row (`src/prompts/mod.rs`) with a reason over 40 characters. That is the mechanism built for pull-only parts, so the design uses it (see Decided).
 - Anti-goal: touching `workspace-state.md:87`, `src/server.rs:317` or `docs/conventions/cross-machine-catalog-resume.md:462`. They cite `progressive-disclosure` § Path-relative annotation, and that heading must stay.
 
 ## Verified facts the design rests on
