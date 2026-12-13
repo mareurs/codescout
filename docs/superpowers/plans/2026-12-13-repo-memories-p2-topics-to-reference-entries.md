@@ -1,6 +1,6 @@
-# P2: shared memory topics become box entries — Implementation Plan (DRAFT, NOT EXECUTABLE)
+# P2: shared memory topics become box entries — Implementation Plan (APPROVED AS A PLAN 2026-12-14; Task 1 waits for the operator's go)
 
-> **For agentic workers:** this is a draft. Do not execute a task until every gate in "Gates" is open. When they are, use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
+> **For agentic workers:** the operator approved this plan on 2026-12-14 but has not said to start. Do not run Task 1 until the operator says so. Then use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
 
 **Goal:** Move the shared topics of `.codescout/memories/` into box entries, one group at a time, with a route left behind for every read.
 
@@ -13,8 +13,8 @@
 ## Gates (gates 2 and 3 must be open before Task 1)
 
 1. **S2 is not a gate.** Ruling A, given by the operator on 2026-12-14: S2 decides delivery only; S3–S5 do not drop if S2 fails. S2 itself stays as fixed on 2026-12-08 (window of 14 days from 2026-12-08 16:00 UTC, 150 combinations in each group, a lift of 15 points). State on 2026-12-14: 5.3 days, no ruling; groups of 40 and 56 combinations; lift +2.5 points. The rule was not changed.
-2. **Operator approval of this plan.** The ADR stays `proposed`; a plan may be drafted but not executed.
-3. **Operator ruling B.** What is left of P1: the hook line `codescout MEMORIES:` (`claude-plugins/codescout-companion/hooks/session-start.mjs:244`), H1 titles in `memory(action="list")`, or neither.
+2. **Operator approval of this plan.** Given on 2026-12-14 (basis of work). Task 1 starts only when the operator says so; the ADR stays `proposed`.
+3. **Operator ruling B.** Given on 2026-12-14: neither. The hook line `codescout MEMORIES:` stays and `memory(action="list")` is not changed; descriptions come through entry titles at P2. The earlier options were the hook line (`claude-plugins/codescout-companion/hooks/session-start.mjs:244`) and H1 titles in `memory(action="list")`.
 
 ## Global Constraints
 
