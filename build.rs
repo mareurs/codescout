@@ -218,12 +218,19 @@ fn emit_prompt_surfaces() {
     println!("cargo:rerun-if-changed=src/markdown/prompt_assembly.rs");
     println!("cargo:rerun-if-changed=build.rs");
     // A path that does not exist makes cargo rerun the script on every build, so a box text
-    // folder that is not there yet is watched through its parent, which is.
-    let box_text = std::path::Path::new(prompt_assembly::BOX_TEXT_DIR);
-    let watched = if manifest.join(box_text).exists() {
-        box_text
+    // folder that is not there yet is watched through its parent, which is. Both are string
+    // literals on purpose: the librarian reads the literals of this file to know that the text
+    // files under the folder are read by a program (`librarian::code_refs::build_rs_paths`), and
+    // the assert keeps the literal equal to the constant the assembly reads.
+    assert_eq!(
+        "docs/boxes/context-engineering/composition/files",
+        prompt_assembly::BOX_TEXT_DIR,
+        "build.rs names the box text folder by a literal; update it to match \
+         prompt_assembly::BOX_TEXT_DIR"
+    );
+    if files_dir.exists() {
+        println!("cargo:rerun-if-changed=docs/boxes/context-engineering/composition/files");
     } else {
-        box_text.parent().expect("the box text folder has a parent")
-    };
-    println!("cargo:rerun-if-changed={}", watched.display());
+        println!("cargo:rerun-if-changed=docs/boxes/context-engineering/composition");
+    }
 }

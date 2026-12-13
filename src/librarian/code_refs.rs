@@ -383,11 +383,13 @@ pub(crate) fn include_str_paths(blob: &str, text: &str, manifest_folder: &str) -
 const RERUN_PREFIXES: [&str; 2] = ["cargo:rerun-if-changed=", "cargo::rerun-if-changed="];
 
 /// The repository paths that the string literals of the build script `text` of the file `blob`
-/// name: a literal (after a `cargo:rerun-if-changed=` or `cargo::rerun-if-changed=` prefix is
-/// stripped), read from the folder of `blob`, that names an existing file or folder of the checkout
-/// at `root`. A folder ends with `/`. A literal in a `//` comment, one that names nothing, one that
-/// is absolute or climbs out of the checkout, and one that names the whole checkout name nothing.
-/// A build script reads what its literals name, so a file there is read by a program.
+/// name, read from the folder of `blob`. A literal that names an existing file counts, plain or
+/// after a `cargo:rerun-if-changed=` or `cargo::rerun-if-changed=` prefix. A literal that names an
+/// existing folder counts only after such a prefix (a watched input; a plain `"src"` names a
+/// folder for any other reason) and the folder ends with `/`. A literal in a `//` comment, one that
+/// names nothing, one that is absolute or climbs out of the checkout, and one that names the whole
+/// checkout name nothing. A build script reads what its literals name, so a file there is read by
+/// a program.
 pub(crate) fn build_rs_paths(blob: &str, text: &str, root: &std::path::Path) -> Vec<String> {
     let folder = folder_of(blob);
     let mut named = Vec::new();
@@ -413,8 +415,10 @@ pub(crate) fn build_rs_paths(blob: &str, text: &str, root: &std::path::Path) -> 
                 }
                 let Some(end) = end else { break };
                 let mut lit = &text[at + 1..end];
+                let mut watched = false;
                 if let Some(rest) = RERUN_PREFIXES.iter().find_map(|p| lit.strip_prefix(p)) {
                     lit = rest;
+                    watched = true;
                 }
                 if lit.starts_with('/') {
                     continue;
@@ -423,7 +427,7 @@ pub(crate) fn build_rs_paths(blob: &str, text: &str, root: &std::path::Path) -> 
                     continue;
                 };
                 match std::fs::symlink_metadata(root.join(&rel)) {
-                    Ok(m) if m.is_dir() => named.push(format!("{rel}/")),
+                    Ok(m) if m.is_dir() && watched => named.push(format!("{rel}/")),
                     Ok(m) if m.is_file() => named.push(rel),
                     _ => {}
                 }
@@ -1040,6 +1044,60 @@ mod tests {
         let mut named = build_rs_paths("build.rs", text, root);
         named.sort();
         assert_eq!(named, ["docs/x/files/", "docs/x/one.md"]);
+    }
+
+    /// A plain literal that names a folder (a scope list such as `DIRTY_SCOPE`) names nothing; a
+    /// watched folder does, and a plain literal that names a file still counts.
+    #[test]
+    fn only_a_watched_folder_of_a_build_script_is_a_build_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "build.rs",
+            "const SCOPE: &[&str] = &[\"src\"];\nconst FILE: &str = \"docs/plain.md\";\nfn main() {\n    println!(\"cargo:rerun-if-changed=docs/x/files\");\n}\n",
+        );
+        write("src/a.md", "# a\n");
+        write("docs/plain.md", "# plain\n");
+        write("docs/x/files/k/a.md", "# a\n");
+        for (rel, read) in [
+            ("docs/x/files/k/a.md", true),
+            ("docs/plain.md", true),
+            ("src/a.md", false),
+        ] {
+            assert_eq!(read_by_a_program(root, rel), read, "{rel}");
+        }
+    }
+
+    /// The real `build.rs` names the box text folder by a literal the rule reads, and its scope
+    /// list `src` does not make the other markdown of `src/` read by a program. A change to either
+    /// would silently orphan every text file of the box.
+    #[test]
+    fn the_real_build_script_names_the_box_text_folder() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let build = std::fs::read_to_string(manifest.join("build.rs")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("build.rs", &build);
+        write(
+            "docs/boxes/context-engineering/composition/files/k/a.md",
+            "# a\n",
+        );
+        write("src/prompts/README.md", "# readme\n");
+        assert!(read_by_a_program(
+            root,
+            "docs/boxes/context-engineering/composition/files/k/a.md"
+        ));
+        assert!(!read_by_a_program(root, "src/prompts/README.md"));
     }
 
     #[test]
