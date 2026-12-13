@@ -6,4 +6,5 @@
 
 pub mod frontmatter;
 pub mod headings;
+pub mod prompt_markers;
 pub mod section_edit;
