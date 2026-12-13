@@ -15,4 +15,4 @@ anchors:
 
 **Part of:** [[2026-12-13-every-mcp-client-reads-server-instructions-in-the-system]]
 
-**Provides:** [[related: 2026-12-13-the-prompt-has-the-agent-read-markdown-by-heading [words]; read them before you leave this entry as a second one]]
+**Provides:** [[2026-12-13-the-prompt-has-the-agent-edit-markdown-by-heading-and-action]]
