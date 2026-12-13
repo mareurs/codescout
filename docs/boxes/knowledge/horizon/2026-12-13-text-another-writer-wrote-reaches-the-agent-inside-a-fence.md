@@ -30,7 +30,7 @@ Checked 2026-12-13 at `experiments` `b0afdaa2a`:
 
 ## What is missing
 
-- The list of surfaces that return text of another writer: box entries, memories, markdown `read_file`, registered libraries. A-30 asked for this and it was never made.
+- The list of surfaces that return text of another writer: box entries, memories, markdown `read_file`, registered libraries, and the peer tool: `PeerTool::call` returns the peer session's result as is (`src/tools/peer.rs:87`, `client.call_tool(tool, tool_args)`), with no mark that it is data and not an approval ([[2026-12-13-a-peer-s-answer-is-data-not-an-approval-and-a-denied-action]], marked by the operator on 2026-12-13). A-30 asked for this and it was never made.
 - A fence on those answers, with a name the text cannot predict. A static marker is forgeable (the brief); a name made per answer is not.
 - An eval in the shape of A-5: forged-block adoption and blanket distrust, with the fence against without it.
 
