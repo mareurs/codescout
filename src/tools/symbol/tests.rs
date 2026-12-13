@@ -6585,6 +6585,65 @@ async fn a_project_made_only_of_fixtures_still_asks_its_language_servers() {
     );
 }
 
+/// The `html` and `css` servers answered `workspace/symbol` with an error on every one of the 8 legs
+/// in the log of 2026-12-13, 0.2 to 0.45 s each, and `scss` and `less` run the same server binary
+/// as `css`. Such a language is asked `documentSymbol` per file straight away; its
+/// `workspace/symbol` leg buys nothing, and an answer from a server that does implement the method
+/// would hide the language from that per-file pass.
+#[tokio::test]
+async fn a_project_wide_search_does_not_ask_workspace_symbol_of_a_server_that_lacks_it() {
+    use crate::logging::test_support::LogCapture;
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
+    use crate::tools::symbol::Symbols;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let css = dir.path().join("a.css");
+    std::fs::write(&css, ".card-grid { display: grid; }\n").unwrap();
+    // A plain mock answers `workspace/symbol` with no symbols: were the leg asked, it would
+    // count as answered and the per-file pass would never read `a.css`.
+    let client = Arc::new(crate::lsp::mock::MockLspClient::new().with_symbols(
+        &css,
+        vec![SymbolInfo {
+            name: ".card-grid".to_string(),
+            name_path: ".card-grid".to_string(),
+            kind: SymbolKind::Class,
+            file: css.clone(),
+            start_line: 0,
+            end_line: 0,
+            start_col: 0,
+            children: vec![],
+            range_start_line: None,
+            detail: None,
+        }],
+    ));
+    let ctx = ctx_with_client(dir.path(), client.clone()).await;
+
+    let (capture, guard) = LogCapture::start(tracing::Level::DEBUG);
+    tokio::spawn(async { tracing::debug!("capture control") })
+        .await
+        .unwrap();
+    let out = Symbols
+        .call(json!({"name": "card-grid"}), &ctx)
+        .await
+        .unwrap();
+    drop(guard);
+
+    let log = capture.text();
+    assert!(
+        log.contains("capture control"),
+        "the capture saw nothing:\n{log}"
+    );
+    assert!(
+        !log.lines()
+            .any(|l| l.contains("workspace/symbol leg") && l.contains("language=\"css\"")),
+        "a server without workspace/symbol must not be asked:\n{log}"
+    );
+    assert!(
+        out.to_string().contains(".card-grid") && out.to_string().contains("a.css"),
+        "the per-file pass must find the selector: {out}"
+    );
+}
+
 /// A project-wide search answered `0 matches` for `card-grid` on 2026-12-13, while
 /// `path="src/dashboard"` found it in two files. The HTML and CSS servers answer
 /// `workspace/symbol` with `-32601`, and tree-sitter extracts no symbol from either language, so

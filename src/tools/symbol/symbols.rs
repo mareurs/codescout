@@ -1269,6 +1269,11 @@ async fn search_project_symbols(
             );
             continue;
         }
+        // A server that lacks `workspace/symbol` is not asked: its language is not in `answered`,
+        // so the per-file `documentSymbol` pass below reads its files.
+        if crate::lsp::servers::lacks_workspace_symbol(lang) {
+            continue;
+        }
         let lsp = ctx.lsp.clone();
         let root = root.to_path_buf();
         let pattern = pattern_lower.to_owned();

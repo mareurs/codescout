@@ -226,6 +226,14 @@ pub fn ast_language_for_lsp_id(language_id: &str) -> &str {
     }
 }
 
+/// Whether the language's server is known not to implement `workspace/symbol`. The `html` and
+/// `css` servers answered it with an error on every leg of the log of 2026-12-13, and `scss` and
+/// `less` run the same server binary as `css`. A project-wide search reads the files of such a
+/// language with `documentSymbol` and does not ask the method.
+pub fn lacks_workspace_symbol(language: &str) -> bool {
+    matches!(language, "html" | "css" | "scss" | "less")
+}
+
 /// Returns true if we have a default LSP server config for this language.
 /// Used by `edit_file` to decide whether symbol tools are a viable alternative.
 pub fn has_lsp_config(lang: &str) -> bool {
@@ -346,6 +354,17 @@ mod tests {
         assert!(!has_lsp_config("lua"));
         assert!(!has_lsp_config("markdown"));
         assert!(!has_lsp_config("unknown"));
+    }
+
+    #[test]
+    fn the_servers_known_to_lack_workspace_symbol_are_the_html_and_css_family() {
+        for lang in ["html", "css", "scss", "less"] {
+            assert!(lacks_workspace_symbol(lang), "{lang}");
+        }
+        // Control: the servers seen to answer the method in the log of 2026-12-13 are still asked.
+        for lang in ["rust", "java", "kotlin"] {
+            assert!(!lacks_workspace_symbol(lang), "{lang}");
+        }
     }
 
     fn kotlin_system_path(cfg: &LspServerConfig) -> String {
