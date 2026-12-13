@@ -350,3 +350,94 @@ fn no_cut_file_declares_a_test_module_above_its_production_code() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+// ---- The other direction: a key a tool reads and its schema does not declare ----
+//
+// docs/boxes/quality/bugs/2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have.md
+
+async fn call_text(server: &super::CodeScoutServer, tool: &str, args: serde_json::Value) -> String {
+    let req = rmcp::model::CallToolRequestParams::new(tool.to_string())
+        .with_arguments(serde_json::from_value(args).expect("arguments are a JSON object"));
+    let result = server
+        .call_tool_inner(req, None, None, tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test]
+async fn an_argument_a_real_tool_does_not_have_is_named_in_its_response() {
+    // The reproduction of the bug: `tree(path=".", bogus_key=1)` answered with the listing alone.
+    let (_dir, server) = make_server().await;
+    let text = call_text(
+        &server,
+        "tree",
+        serde_json::json!({ "path": ".", "bogus_key": 1 }),
+    )
+    .await;
+    assert!(
+        text.contains("'bogus_key' is not a parameter of tree — not applied."),
+        "the response must say the key was not applied: {text}"
+    );
+}
+
+#[tokio::test]
+async fn the_keys_search_by_description_reads_without_declaring_are_not_named() {
+    // `include_archived` and `mode` are read (`resolve_archive_mode`, `execute`) and absent from
+    // the schema. Naming them "not applied" would tell the caller something false.
+    let (_dir, server) = make_server().await;
+    for key in ["include_archived", "mode"] {
+        let text = call_text(
+            &server,
+            "search_by_description",
+            serde_json::json!({ "query": "x", key: "full" }),
+        )
+        .await;
+        assert!(
+            !text.contains("is not a parameter of search_by_description"),
+            "`{key}` is read by the tool and must not be named: {text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_accepted_undeclared_key_is_read_and_is_not_declared() {
+    // The list is an admission. An entry that the schema declares needs no entry; an entry that
+    // no served code reads is a key `call_content` would stop naming for nothing.
+    let (_dir, server) = make_server().await;
+    let served_by: BTreeMap<_, _> = SERVED_BY.iter().copied().collect();
+    let mut wrong: Vec<String> = Vec::new();
+    for tool in &server.tools {
+        let accepted = tool.accepted_undeclared_params();
+        if accepted.is_empty() {
+            continue;
+        }
+        let schema = tool.input_schema();
+        let declared = schema["properties"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let served = text_for(
+            served_by
+                .get(tool.name())
+                .unwrap_or_else(|| panic!("{} has no SERVED_BY entry", tool.name())),
+        );
+        for key in accepted {
+            if declared.contains_key(*key) {
+                wrong.push(format!(
+                    "{}.{key} is declared: drop it from the list",
+                    tool.name()
+                ));
+            }
+            if !names_key(&served, key) {
+                wrong.push(format!("{}.{key} is read by no served code", tool.name()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

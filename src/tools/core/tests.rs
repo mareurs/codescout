@@ -4796,3 +4796,215 @@ fn the_concept_block_sits_right_after_the_primary_block_and_leaves_it_untouched(
         ["PRIMARY {\"a\": 1}", "NOTICE", "ENGINE-1", "ENGINE-2"]
     );
 }
+
+// ---- A top-level key the tool does not have: the call runs, and the response says it was not applied ----
+//
+// docs/boxes/quality/bugs/2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have.md
+// docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md
+
+/// Declares `path`, takes the alias `file_path`, reads the undeclared `legacy`, and echoes the
+/// keys `call()` received. One fixture for every render path, so the path is the only variable.
+struct KeyEcho {
+    schema: serde_json::Value,
+    form: OutputForm,
+    fail: bool,
+}
+
+impl KeyEcho {
+    fn new(form: OutputForm) -> Self {
+        Self {
+            schema: serde_json::json!({
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "p" } }
+            }),
+            form,
+            fail: false,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for KeyEcho {
+    fn name(&self) -> &str {
+        "key_echo"
+    }
+    fn description(&self) -> &str {
+        "d"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        self.schema.clone()
+    }
+    fn param_aliases(&self) -> crate::tools::param_alias::AliasMap {
+        &[("file_path", "path")]
+    }
+    fn accepted_undeclared_params(&self) -> &'static [&'static str] {
+        &["legacy"]
+    }
+    fn output_form(&self) -> OutputForm {
+        self.form
+    }
+    // Renders ONLY `seen`, like a real tool that selects the fields it knows about, so the
+    // compact-text test cannot pass on a note the framework never re-attached.
+    fn format_compact(&self, result: &serde_json::Value) -> Option<String> {
+        Some(format!("seen={}", result["seen"]))
+    }
+    async fn call(
+        &self,
+        input: serde_json::Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<serde_json::Value> {
+        if self.fail {
+            return Err(RecoverableError::with_hint("boom", "h").into());
+        }
+        let seen: Vec<String> = input.as_object().unwrap().keys().cloned().collect();
+        Ok(serde_json::json!({ "seen": seen.join(","), "path": input["path"] }))
+    }
+}
+
+const BOGUS_NOTICE: &str = "'bogus_key' is not a parameter of key_echo — not applied.";
+
+#[tokio::test]
+async fn an_unknown_key_is_named_on_the_json_path_and_the_call_still_runs() {
+    let ctx = bare_ctx().await;
+    let out = KeyEcho::new(OutputForm::Json)
+        .call_content(
+            serde_json::json!({ "path": "src/x.rs", "bogus_key": 1 }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let t = text_of(&out);
+    let v: serde_json::Value = serde_json::from_str(&t)
+        .unwrap_or_else(|e| panic!("json path must be valid JSON: {e}: {t}"));
+    let c = &v["corrections"]["param_aliases"];
+    assert_eq!(c["ignored"], serde_json::json!(["bogus_key"]), "{t}");
+    assert_eq!(c["hint"], BOGUS_NOTICE, "{t}");
+    assert_eq!(
+        c["params"],
+        serde_json::json!([]),
+        "no alias was used, so `params` is empty: {t}"
+    );
+    assert_eq!(v["path"], "src/x.rs", "the call must still run: {t}");
+}
+
+#[tokio::test]
+async fn an_unknown_key_is_named_on_the_compact_text_path() {
+    // The compact renderer selects its own fields, so the note has to be re-attached as a
+    // prefix: the 2026-09-02 `workspace_notice` bug, one more time.
+    let ctx = bare_ctx().await;
+    let out = KeyEcho::new(OutputForm::Text)
+        .call_content(
+            serde_json::json!({ "path": "src/x.rs", "bogus_key": 1 }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let t = text_of(&out);
+    assert!(
+        t.starts_with(&format!("⚠ {BOGUS_NOTICE}\n\n")),
+        "the note must come before the result: {t}"
+    );
+    assert!(t.contains("seen="), "the compact render must remain: {t}");
+    assert!(
+        !t.contains('{'),
+        "the text path carries the string, not the object: {t}"
+    );
+}
+
+#[tokio::test]
+async fn several_unknown_keys_are_named_in_sorted_order() {
+    let ctx = bare_ctx().await;
+    let out = KeyEcho::new(OutputForm::Json)
+        .call_content(
+            serde_json::json!({ "path": "x", "zeta": 1, "alpha": 2 }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let t = text_of(&out);
+    let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+    assert_eq!(
+        v["corrections"]["param_aliases"]["ignored"],
+        serde_json::json!(["alpha", "zeta"]),
+        "{t}"
+    );
+}
+
+#[tokio::test]
+async fn a_declared_key_the_pin_and_an_accepted_key_say_nothing() {
+    let ctx = bare_ctx().await;
+    let out = KeyEcho::new(OutputForm::Json)
+        .call_content(
+            // `workspace` is injected into the advertised schema after `input_schema()`
+            // returns, and `legacy` is read without being declared.
+            serde_json::json!({ "path": "x", "workspace": "/w", "legacy": true }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let t = text_of(&out);
+    let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+    assert!(
+        v.get("corrections").is_none(),
+        "a key the tool reads must not be reported as not applied: {t}"
+    );
+}
+
+#[tokio::test]
+async fn a_schema_that_lists_no_properties_says_nothing() {
+    // Nothing to compare with: every key would read as unknown.
+    let ctx = bare_ctx().await;
+    let mut tool = KeyEcho::new(OutputForm::Json);
+    tool.schema = serde_json::json!({ "type": "object" });
+    let out = tool
+        .call_content(serde_json::json!({ "anything": 1 }), &ctx)
+        .await
+        .unwrap();
+    let t = text_of(&out);
+    let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+    assert!(v.get("corrections").is_none(), "{t}");
+}
+
+#[tokio::test]
+async fn an_alias_and_an_unknown_key_share_one_hint() {
+    let ctx = bare_ctx().await;
+    let out = KeyEcho::new(OutputForm::Json)
+        .call_content(
+            serde_json::json!({ "file_path": "src/x.rs", "bogus_key": 1 }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let t = text_of(&out);
+    let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+    let c = &v["corrections"]["param_aliases"];
+    assert_eq!(c["params"][0]["received"], "file_path", "{t}");
+    assert_eq!(c["ignored"], serde_json::json!(["bogus_key"]), "{t}");
+    let hint = c["hint"].as_str().unwrap_or_default();
+    assert!(
+        hint.contains("corrected to 'path'") && hint.contains(BOGUS_NOTICE),
+        "one hint carries both: {t}"
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_key_is_named_on_a_failed_call_too() {
+    // The calls a caller reads hardest are the ones that fail.
+    let ctx = bare_ctx().await;
+    let mut tool = KeyEcho::new(OutputForm::Json);
+    tool.fail = true;
+    let err = tool
+        .call_content(
+            serde_json::json!({ "path": "src/x.rs", "bogus_key": 1 }),
+            &ctx,
+        )
+        .await
+        .unwrap_err();
+    let rec = err
+        .downcast_ref::<RecoverableError>()
+        .expect("a RecoverableError stays one");
+    assert_eq!(
+        rec.extra["corrections"]["param_aliases"]["ignored"],
+        serde_json::json!(["bogus_key"])
+    );
+}

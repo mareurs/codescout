@@ -148,6 +148,50 @@ pub fn correction_notice(tool: &str, corrections: &[Correction]) -> Option<Strin
     Some(parts.join(" "))
 }
 
+/// Top-level keys of `input` that `schema` does not declare, sorted.
+///
+/// Meant to run AFTER [`normalize_params`]: an alias key is already gone by then, so it is
+/// never reported. Three kinds of key are not reported:
+/// - `workspace`, because the server adds it to the advertised schema of every pinnable tool
+///   after `input_schema()` returns, so the raw schema never lists it;
+/// - the keys in `accepted`, which the tool reads without declaring
+///   ([`crate::tools::Tool::accepted_undeclared_params`]);
+/// - every key, when the schema has no `properties` object, because there is nothing to
+///   compare with.
+pub fn undeclared_params(input: &Value, schema: &Value, accepted: &[&str]) -> Vec<String> {
+    let (Some(given), Some(declared)) = (input.as_object(), schema["properties"].as_object())
+    else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = given
+        .keys()
+        .filter(|k| {
+            k.as_str() != "workspace"
+                && !declared.contains_key(k.as_str())
+                && !accepted.contains(&k.as_str())
+        })
+        .cloned()
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// One-line notice for the keys [`undeclared_params`] found, or `None` when there are none.
+///
+/// Same shape and the same single quotes as [`correction_notice`], for the same reason: the
+/// two notices share one hint string, and the compact-text path prints that string.
+pub fn undeclared_notice(tool: &str, keys: &[String]) -> Option<String> {
+    if keys.is_empty() {
+        return None;
+    }
+    Some(
+        keys.iter()
+            .map(|k| format!("'{k}' is not a parameter of {tool} — not applied."))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

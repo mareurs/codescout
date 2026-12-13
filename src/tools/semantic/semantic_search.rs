@@ -649,6 +649,13 @@ impl Tool for SemanticSearch {
         "search_by_description"
     }
 
+    /// Read, never advertised: `include_archived` (a bool spelling of `archived="include"`, in
+    /// `resolve_archive_mode`) and `mode` (`"full"` means `include_docs`, in `execute`).
+    /// Without this list `call_content` would call both "not applied".
+    fn accepted_undeclared_params(&self) -> &'static [&'static str] {
+        &["include_archived", "mode"]
+    }
+
     /// `openWorld` stays at its `true` default: `RequiresEmbeddings`, and the embedder
     /// factory resolves `openai:` / a bare `url` to an arbitrary host.
     fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
