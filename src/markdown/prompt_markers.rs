@@ -56,6 +56,14 @@ pub fn is_seg_marker_line(line: &str) -> bool {
     matches!(classify(line), Some(Marker::Seg(_)))
 }
 
+/// The `NAME` of a `<!-- @seg NAME -->` line, trimmed, else `None`.
+pub fn seg_marker_name(line: &str) -> Option<&str> {
+    match classify(line) {
+        Some(Marker::Seg(name)) => Some(name.trim()),
+        _ => None,
+    }
+}
+
 /// The trimmed marker lines of `text`, in document order, duplicates kept.
 pub fn marker_lines(text: &str) -> Vec<String> {
     text.lines()
@@ -283,6 +291,14 @@ mod tests {
         ] {
             assert!(!is_seg_marker_line(no), "{no:?}");
         }
+    }
+
+    #[test]
+    fn seg_marker_name_reads_the_name() {
+        assert_eq!(seg_marker_name("  <!-- @seg a-b -->\r\n"), Some("a-b"));
+        assert_eq!(seg_marker_name("<!-- @end -->"), None);
+        assert_eq!(seg_marker_name("<!-- @surface s -->"), None);
+        assert_eq!(seg_marker_name("prose"), None);
     }
 
     #[test]
