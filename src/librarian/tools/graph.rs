@@ -12,15 +12,20 @@ use crate::librarian::derived::query;
 #[derive(Deserialize)]
 struct Args {
     id: String,
+    /// One level when a call gives none: the cheapest answer, and the caller asks for more.
+    #[serde(default = "default_depth")]
     depth: usize,
     #[serde(default)]
     rels: Option<Vec<String>>,
     #[serde(default)]
     include_events: bool,
 }
+fn default_depth() -> usize {
+    1
+}
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        super::deser_error(e, "graph", "doc(action=\"graph\") requires 'id' and 'depth'", "e.g. doc(action=\"graph\", id=\"<key>\", depth=2). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document.")
+        super::deser_error(e, "graph", "doc(action=\"graph\") requires 'id'", "e.g. doc(action=\"graph\", id=\"<key>\", depth=2); depth is 1-3 and defaults to 1. Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document.")
     })?;
     // Before any derived work: the range is the same whichever catalog answers.
     if a.depth < 1 || a.depth > 3 {
@@ -184,24 +189,19 @@ mod tests {
         assert!(err.is_err());
     }
 
-    /// `depth` has no default, so a call with a valid `id` and no `depth` is refused with serde's
-    /// `missing field depth`. The lead must name both required parameters: with `requires 'id'`
-    /// alone, it sent a caller whose `id` was correct to audit it.
+    /// `id` is the one required parameter. A call without it is refused with serde's
+    /// `missing field id`, and the lead names the parameter that is missing.
     #[tokio::test]
-    async fn a_call_missing_depth_or_id_is_told_it_requires_both() {
+    async fn a_call_missing_id_is_told_it_requires_it() {
         let ctx = mk_ctx();
-        for (args, missing) in [
-            (json!({"id": "a"}), "depth"),
-            (json!({"depth": 2}), "id"),
-            (json!({}), "id"),
-        ] {
+        for args in [json!({"depth": 2}), json!({})] {
             let err = call(&ctx, args.clone()).await.unwrap_err().to_string();
             assert!(
-                err.contains("requires 'id' and 'depth'"),
-                "{args}: the lead must name both required parameters; got: {err}"
+                err.contains("requires 'id'"),
+                "{args}: the lead must name the required parameter; got: {err}"
             );
             assert!(
-                err.contains(&format!("missing field `{missing}`")),
+                err.contains("missing field `id`"),
                 "{args}: serde's own text names the one that is missing; got: {err}"
             );
         }
@@ -424,8 +424,18 @@ mod derived_tests {
         files.iter().map(|(p, t)| (*p, t.as_str())).collect()
     }
 
-    // mutation: walk one level too many or too few, follow an edge backwards, count the depth
-    // from 1, or leave the walk's frontier out of `nodes`.
+    /// A call with an `id` and no `depth` walks one level, the cheapest answer, and says nothing
+    /// else is wanted: an agent that wants more passes `depth`.
+    #[tokio::test]
+    async fn graph_without_depth_walks_one_level() {
+        let files = chain();
+        let (_tmp, _root, ctx) = checkout(&files_of(&files));
+        let bare = graphed(&ctx, json!({"id": "a"})).await;
+        let one = graphed(&ctx, json!({"id": "a", "depth": 1})).await;
+        assert_eq!(node_refs(&bare, "artifact"), ["a", "b"], "{bare}");
+        assert_eq!(edge_triples(&bare), edge_triples(&one), "{bare}");
+    }
+
     // mutation: walk one level too many or too few, follow an edge backwards, count the depth
     // from 1, or leave the walk's frontier out of `nodes`.
     #[tokio::test]

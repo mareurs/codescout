@@ -359,7 +359,7 @@ impl Tool for Artifact {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3,
-                    "description": "graph: BFS depth (1–3)"
+                    "description": "graph: BFS depth (1–3), default 1"
                 },
                 "rels": {
                     "type": "array",
