@@ -28,3 +28,7 @@ Done: `codescout index` on overseer (8748 chunks, 151 s), a conceptual query the
 Detector refusals are not part of this friction. The concept-grep detector refused `scope_file` (805), `scope_glob` (323) and `regex_syntax` (321) of about 1900 greps in overseer. The two overseer greps that prompted this were lookups of names the agent already held, which the open bug `2026-12-08-concept-search-detector-the-regex-syntax-veto-fires-on-any` also counts as lookups. That bug measured the veto on codescout data and concluded not to relax it; precision on overseer was not recomputed.
 
 Open: one call (id 14452, 2026-12-04 12:08) returned results with no index; not explained. eduplanner-mobile and researcher were the two other active projects without an index; both were indexed the same day.
+
+## Now
+
+2026-12-13, checked on HEAD: the codescout side says why. An empty `search_by_description` on a project with no chunks returns "No chunks are indexed under project id `X` ... Run codescout index." (`empty_result_scope_hint`, `src/tools/semantic/semantic_search.rs`), and `workspace(activate)` prints an `index:` line (`up_to_date` here; `not_indexed` for a never-indexed project). The hint arrives only after the first empty call, so the gap is the early signal: the SessionStart line in claude-plugins `6a584b88`, which is not pushed or released. Nothing is left to change in this repository; keep the entry until that line ships and a never-indexed project's calls are counted again.
