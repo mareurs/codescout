@@ -258,10 +258,10 @@ enum Commands {
 
     /// Read-only: print one public guide, the text `get_guide(<topic>)` serves, such as
     /// `codescout guide context-miner`. Exits 0 when it printed the guide; exits 2 and prints
-    /// `NOT SHOWN — <reason>` when it could not (an unknown or non-public topic, or `box`, whose
-    /// guide is built per project: run `codescout box help`). Exit 2 with EMPTY stdout is an
-    /// argument error (for example a binary that lacks this command): treat any non-zero exit as
-    /// "not shown", and read a reason only when stdout starts with `NOT SHOWN — `. Used by hooks.
+    /// `NOT SHOWN — <reason>` when it could not (an unknown or non-public topic). Exit 2 with
+    /// EMPTY stdout is an argument error (for example a binary that lacks this command): treat
+    /// any non-zero exit as "not shown", and read a reason only when stdout starts with
+    /// `NOT SHOWN — `. Used by hooks.
     Guide(codescout::cli::guide::GuideArgs),
 
     /// Open a box: the repository's root box, or the box of one collection. A view starts with the

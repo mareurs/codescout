@@ -1,11 +1,12 @@
 //! `codescout guide <topic>` — print one public guide, the text `get_guide(<topic>)` serves.
 //!
 //! It lets a hook in another repository read a guide from its one source, as `git help <topic>`
-//! does. It reads no project, no catalog and writes nothing.
+//! does: it calls the function `get_guide` calls ([`GetGuide::topic_text`]), so `box` too prints
+//! its text. It reads no project, no catalog and writes nothing.
 //!
-//! Exit codes: `0` the guide was printed, `2` it was not (an unknown or non-public topic, or
-//! `box`, whose guide is built per project). The command itself never exits `1`. A `2` that this
-//! code produced prints `NOT SHOWN — <reason>` on stdout.
+//! Exit codes: `0` the guide was printed, `2` it was not (an unknown or non-public topic). The
+//! command itself never exits `1`. A `2` that this code produced prints `NOT SHOWN — <reason>` on
+//! stdout.
 //!
 //! A `2` with EMPTY stdout is an argument error from the parser, not from this code: a binary
 //! that lacks this command (version skew: a hook ships separately) says `unrecognized
@@ -15,7 +16,8 @@
 use anyhow::Result;
 use clap::Args;
 
-use crate::prompts::{topic_body, PUBLIC_GUIDE_TOPICS};
+use crate::prompts::PUBLIC_GUIDE_TOPICS;
+use crate::tools::guide::GetGuide;
 
 #[derive(Debug, Args)]
 pub struct GuideArgs {
@@ -23,39 +25,29 @@ pub struct GuideArgs {
     pub topic: String,
 }
 
-#[derive(Debug)]
 /// What a run decided and what it prints. [`run`] prints it and exits with `code`.
+#[derive(Debug)]
 pub struct Outcome {
     /// `0` shown, `2` not shown.
     pub code: i32,
     pub stdout: String,
 }
 
-fn not_shown(reason: &str) -> Outcome {
-    Outcome {
-        code: 2,
-        stdout: format!("NOT SHOWN — {reason}\n"),
-    }
-}
-
-/// Decide the outcome for `topic`. It returns no error: whatever stops it from showing the guide
-/// becomes a `NOT SHOWN` outcome with code 2.
+/// Decide the outcome for `topic`. It returns no error: a topic that has no guide becomes a
+/// `NOT SHOWN` outcome with code 2.
 pub fn evaluate(topic: &str) -> Outcome {
-    if !PUBLIC_GUIDE_TOPICS.contains(&topic) {
-        return not_shown(&format!(
-            "unknown guide topic '{topic}'; topics: {}",
-            PUBLIC_GUIDE_TOPICS.join(", ")
-        ));
-    }
-    match topic_body(topic) {
-        Some(body) => Outcome {
+    match GetGuide::topic_text(topic) {
+        Some(text) => Outcome {
             code: 0,
-            stdout: body.to_string(),
+            stdout: text,
         },
-        None if topic == "box" => {
-            not_shown("the box guide is built per project: run codescout box help")
-        }
-        None => not_shown(&format!("guide topic '{topic}' has no body")),
+        None => Outcome {
+            code: 2,
+            stdout: format!(
+                "NOT SHOWN — unknown guide topic '{topic}'; topics: {}\n",
+                PUBLIC_GUIDE_TOPICS.join(", ")
+            ),
+        },
     }
 }
 
@@ -103,9 +95,10 @@ mod tests {
     }
 
     #[test]
-    fn box_points_to_box_help() {
+    fn box_prints_the_text_get_guide_serves() {
         let o = evaluate("box");
-        assert_eq!(o.code, 2);
-        assert!(o.stdout.contains("codescout box help"));
+        assert_eq!(o.code, 0);
+        assert_eq!(o.stdout, GetGuide::topic_text("box").unwrap());
+        assert!(!o.stdout.starts_with("NOT SHOWN"));
     }
 }

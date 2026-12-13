@@ -18,7 +18,7 @@ impl GetGuide {
 
     /// The text of `topic`: a registered body, or, for `box`, the card and the citation grammar
     /// built from the running binary. `None` for a name no guide has.
-    fn topic_text(topic: &str) -> Option<String> {
+    pub(crate) fn topic_text(topic: &str) -> Option<String> {
         if !crate::prompts::PUBLIC_GUIDE_TOPICS.contains(&topic) {
             return None;
         }
