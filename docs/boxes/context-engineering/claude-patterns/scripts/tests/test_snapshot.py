@@ -2,7 +2,7 @@
 
 A fake `codescout` module goes into `sys.modules` before the verb loads. It has no write method, so a verb
 that files, closes or edits an entry fails with an `AttributeError`. Entry files and captures are real files
-in `tmp_path`; the state folder is a real folder there too.
+in `tmp_path`, and no state folder is set: the verb writes no file.
 """
 import importlib.util
 import json
@@ -50,9 +50,7 @@ def entry_body(source, quote):
 def setup(tmp_path, monkeypatch, entries):
     """Write `entries` ({key: (source, quote)}); set the env; return the fake's list answer."""
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
-    state = tmp_path / "state"
-    state.mkdir(exist_ok=True)
-    monkeypatch.setenv("CODESCOUT_BOX_STATE", str(state))
+    monkeypatch.delenv("CODESCOUT_BOX_STATE", raising=False)
     listed = []
     for key, (source, quote) in entries.items():
         rel = f"docs/boxes/{BOX}/{key}.md"
@@ -129,32 +127,36 @@ def test_whitespace_differences_do_not_break_a_match(tmp_path, monkeypatch, caps
     assert "1 hold" in out
 
 
-def test_the_first_run_says_there_is_nothing_to_compare(tmp_path, monkeypatch, capsys):
+def test_without_since_no_tools_are_compared(tmp_path, monkeypatch, capsys):
     code, out = run(tmp_path, monkeypatch, capsys, {}, {"Read": "Reads a file."})
     assert code == 0
-    assert "first snapshot: nothing to compare" in out
+    assert "tools since" not in out
 
 
-def test_a_second_run_names_the_tools_that_changed_appeared_or_left(tmp_path, monkeypatch, capsys):
+def test_since_names_the_tools_that_changed_appeared_or_left(tmp_path, monkeypatch, capsys):
     answer = setup(tmp_path, monkeypatch, {})
-    verb = load(FakeCodescout(answer))
-    assert verb.main([str(capture(tmp_path, {"Read": "a", "Bash": "b", "Gone": "c"}, name="one"))]) == 0
-    capsys.readouterr()
-    assert verb.main([str(capture(tmp_path, {"Read": "a", "Bash": "b2", "New": "d"}, name="two"))]) == 0
+    one = capture(tmp_path, {"Read": "a", "Bash": "b", "Gone": "c"}, name="one")
+    two = capture(tmp_path, {"Read": "a", "Bash": "b2", "New": "d"}, name="two")
+    code = load(FakeCodescout(answer)).main([str(two), "--since", str(one)])
     out = capsys.readouterr().out
-    assert "changed 1 (Bash)" in out
-    assert "added 1 (New)" in out
-    assert "removed 1 (Gone)" in out
+    assert code == 0
+    assert f"tools since {one}: changed 1 (Bash); added 1 (New); removed 1 (Gone)" in out
 
 
-def test_the_snapshot_holds_hashes_and_sizes_and_no_text(tmp_path, monkeypatch, capsys):
-    run(tmp_path, monkeypatch, capsys, {}, {"Read": "A SECRET-LOOKING DESCRIPTION"}, system="PRIVATE SYSTEM TEXT")
-    files = list((tmp_path / "state" / "snapshots").glob("*.json"))
-    assert len(files) == 1
-    text = files[0].read_text(encoding="utf-8")
-    assert "SECRET-LOOKING" not in text and "PRIVATE SYSTEM" not in text
-    tools = json.loads(text)["tools"]
-    assert set(tools) == {"Read"} and set(tools["Read"]) == {"sha256", "chars"}
+def test_the_verb_writes_no_file(tmp_path, monkeypatch, capsys):
+    answer = setup(tmp_path, monkeypatch, {"e1": ("Claude Code/Read", '"Reads a file from the disk"')})
+    one = capture(tmp_path, {"Read": "Reads a file from the disk"}, name="one")
+    two = capture(tmp_path, {"Read": "Reads a file."}, name="two")
+    before = sorted(p for p in tmp_path.rglob("*"))
+    assert load(FakeCodescout(answer)).main([str(two), "--since", str(one)]) == 0
+    assert sorted(p for p in tmp_path.rglob("*")) == before
+
+
+def test_a_since_capture_that_does_not_exist_is_refused(tmp_path, monkeypatch, capsys):
+    code, out = run(tmp_path, monkeypatch, capsys, {}, {"Read": "x"},
+                    args=[str(tmp_path / "cap"), "--since", str(tmp_path / "missing")])
+    assert code == 2
+    assert out.startswith("NOT DONE — ") and "missing does not exist" in out
 
 
 def test_the_scope_line_names_what_was_searched(tmp_path, monkeypatch, capsys):

@@ -1,6 +1,6 @@
 """Check the quotes of this collection against a capture of what Claude Code sent, and snapshot its tools.
 
-    codescout box context-engineering/claude-patterns snapshot <capture> [--min-index N]
+    codescout box context-engineering/claude-patterns snapshot <capture> [--min-index N] [--since <older capture>]
 
 <capture> is a folder of `req-*.json` request bodies, as `capture_tool_schemas.py serve` of llm-proxy
 writes them, or one such file. `--min-index N` skips the requests numbered below N, to isolate one run.
@@ -13,14 +13,13 @@ searched in the `tools[]`, system and message text of the requests, with whitesp
               server instructions, which no `tools[]` holds): this capture cannot judge it
     no quote  the entry has no quoted fragment
 
-The run saves `<CODESCOUT_BOX_STATE>/snapshots/<UTC time>.json`: each tool's name, the sha256 of its
-description and schema, and its size, with no text, since a capture holds the client's private context.
-It compares that with the previous snapshot and names the tools that changed, appeared or left.
+A capture is the snapshot: keep each one outside the repository, since it holds the client's private
+context. `--since <older capture>` compares the tools of the two (the sha256 of each description and
+schema) and names the tools that changed, appeared or left.
 
-Read-only on the box: it edits no entry. A refusal prints `NOT DONE — <reason>` and exits 2.
+Read-only: it edits no entry and writes no file. A refusal prints `NOT DONE — <reason>` and exits 2.
 """
 import argparse
-import datetime
 import glob
 import hashlib
 import json
@@ -105,17 +104,12 @@ def source_tools(source, tool_names):
     return present, absent
 
 
-def previous_snapshot(folder):
-    files = sorted(glob.glob(os.path.join(folder, "*.json")))
-    if not files:
-        return None, None
-    with open(files[-1], encoding="utf-8") as fh:
-        return os.path.basename(files[-1])[:-5], json.load(fh).get("tools", {})
+def tool_digests(requests):
+    """{name: digest} of every tool in the requests; a later request wins."""
+    return {tool.get("name", ""): tool_digest(tool) for req in requests for tool in req.get("tools") or []}
 
 
 def diff_line(prev_name, prev, tools):
-    if prev is None:
-        return "tools: first snapshot: nothing to compare"
     changed = sorted(n for n in tools if n in prev and prev[n]["sha256"] != tools[n]["sha256"])
     added = sorted(n for n in tools if n not in prev)
     removed = sorted(n for n in prev if n not in tools)
@@ -131,35 +125,35 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="snapshot", add_help=False)
     parser.add_argument("capture", nargs="?")
     parser.add_argument("--min-index", type=int, default=1)
+    parser.add_argument("--since")
+    usage = "usage: codescout box <key> snapshot <capture> [--min-index N] [--since <older capture>]"
     try:
         opts, extra = parser.parse_known_args(args)
     except SystemExit:
-        print(f"{REFUSAL}cannot read the arguments; usage: codescout box <key> snapshot <capture> [--min-index N]")
+        print(f"{REFUSAL}cannot read the arguments; {usage}")
         return 2
     if extra or not opts.capture:
-        print(f"{REFUSAL}give one capture folder or request file; usage: codescout box <key> snapshot <capture> [--min-index N]")
+        print(f"{REFUSAL}give one capture folder or request file; {usage}")
         return 2
-    state = os.environ.get("CODESCOUT_BOX_STATE")
-    if not state:
-        print(f"{REFUSAL}CODESCOUT_BOX_STATE is not set; run it as `codescout box <key> snapshot <capture>`")
-        return 2
-    if not os.path.exists(opts.capture):
-        print(f"{REFUSAL}{opts.capture} does not exist")
-        return 2
+    for path in (opts.capture, opts.since):
+        if path is not None and not os.path.exists(path):
+            print(f"{REFUSAL}{path} does not exist")
+            return 2
     try:
         requests = read_requests(opts.capture, opts.min_index)
+        older = read_requests(opts.since, 1) if opts.since else None
     except (OSError, ValueError) as e:
         print(f"{REFUSAL}cannot read the capture: {e}")
         return 2
-    if not requests:
-        print(f"{REFUSAL}no req-*.json at index >= {opts.min_index} in {opts.capture}")
-        return 2
+    for path, reqs, index in ((opts.capture, requests, opts.min_index), (opts.since, older, 1)):
+        if reqs is not None and not reqs:
+            print(f"{REFUSAL}no req-*.json at index >= {index} in {path}")
+            return 2
 
-    tools = {}
+    tools = tool_digests(requests)
     corpus_parts = []
     for req in requests:
         for tool in req.get("tools") or []:
-            tools[tool.get("name", "")] = tool_digest(tool)
             corpus_parts.append(tool.get("description", ""))
             corpus_parts.append(flatten(tool.get("input_schema", {})))
         corpus_parts.append(flatten(req.get("system", "")))
@@ -212,18 +206,10 @@ def main(argv=None):
             counts["not seen"] += 1
             lines.append(f"- not seen [[{entry['key']}]]: no tool of its source ({source}) is in the capture")
 
-    folder = os.path.join(state, "snapshots")
-    os.makedirs(folder, exist_ok=True)
-    prev_name, prev = previous_snapshot(folder)
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    path = os.path.join(folder, f"{stamp}.json")
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump({"taken": stamp, "capture": os.path.abspath(opts.capture), "requests": len(requests),
-                   "tools": tools}, fh, indent=1, sort_keys=True)
-
     n = len(requests)
-    print(f"snapshot: {len(tools)} tools from {n} request{'s' if n != 1 else ''} of {opts.capture}; saved {path}")
-    print(diff_line(prev_name, prev, tools))
+    print(f"snapshot: {len(tools)} tools from {n} request{'s' if n != 1 else ''} of {opts.capture}")
+    if older is not None:
+        print(diff_line(opts.since, tool_digests(older), tools))
     print(f"quotes: {counts['holds']} hold, {counts['changed']} changed, {counts['not seen']} not seen")
     print(f"Scope: tools[], system and messages of {n} request{'s' if n != 1 else ''}; a guide or a server "
           "instruction counts only where a request holds it, so its quotes read as not seen or changed otherwise.")

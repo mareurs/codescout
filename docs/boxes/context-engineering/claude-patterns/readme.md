@@ -99,7 +99,7 @@ EOF
 
 ## Check the quotes
 
-Quotes decay when a tool text changes. Record one client's requests with `~/agents/llm-proxy/scripts/capture_tool_schemas.py serve --dir <capture>` (keep the capture out of the repository), then run `codescout box context-engineering/claude-patterns snapshot <capture>`. Its docstring defines `holds`, `changed` and `not seen`. Re-read the tool of a `changed` entry, and `supersede` it when the text moved. Write `source` as `<server>/<tool>, <tool>; <server>/<tool>` so the check can find the tools.
+Quotes decay when a tool text changes. Record one client's requests with `~/agents/llm-proxy/scripts/capture_tool_schemas.py serve --dir <capture>` (keep the capture out of the repository), then run `codescout box context-engineering/claude-patterns snapshot <capture> [--since <older capture>]`. Its docstring defines the verdicts. Re-read the tool of a `changed` entry, and `supersede` it when the text moved. Write `source` as `<server>/<tool>, <tool>; <server>/<tool>` for the check.
 
 ## Statuses and the gate
 
