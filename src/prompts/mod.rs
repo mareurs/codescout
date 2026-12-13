@@ -2667,6 +2667,26 @@ mod tests {
                 "src/prompts/guides/iron-laws-detail.md",
                 include_str!("guides/iron-laws-detail.md"),
             ),
+            (
+                "src/prompts/guides/librarian.md",
+                include_str!("guides/librarian.md"),
+            ),
+            (
+                "src/prompts/guides/librarian-runtime.md",
+                include_str!("guides/librarian-runtime.md"),
+            ),
+            (
+                "src/prompts/guides/tracker-conventions.md",
+                include_str!("guides/tracker-conventions.md"),
+            ),
+            (
+                "src/prompts/guides/scribe.md",
+                include_str!("guides/scribe.md"),
+            ),
+            (
+                "src/prompts/guides/scripting.md",
+                include_str!("guides/scripting.md"),
+            ),
         ]
     }
 
