@@ -17,7 +17,9 @@ surface: tool-description
 
 **Valid:** dated 2026-12-13
 
-**Quote:** `Bash`: "IN THIS PROJECT call the codescout tool run_command(command=...) instead of this one. … This native tool is only a fallback." A hook then ran a native `Bash` call as `run_command`: "[codescout-redirect] native Bash ran as codescout run_command".
+**Quote:** `Bash`: "IN THIS PROJECT call the codescout tool run_command(command=...) instead of this one. … This native tool is only a fallback."
+
+**Hook output:** after a native `Bash` call, a hook ran it as `run_command` and said "[codescout-redirect] native Bash ran as codescout run_command". It is a response, not a tool text, so the quote check does not read it.
 
 **Pattern:** routing at the point of choice. The redirect sits in the text the agent reads when it picks a tool, and a hook catches the call that slips through.
 

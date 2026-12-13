@@ -119,6 +119,16 @@ def test_ellipsis_splits_a_quote_and_escaped_quotes_are_read_as_quotes(tmp_path,
     assert "1 hold, 0 changed, 0 not seen" in out
 
 
+def test_backticks_on_either_side_do_not_break_a_match(tmp_path, monkeypatch, capsys):
+    code, out = run(tmp_path, monkeypatch, capsys,
+                    {"e1": ("Claude Code/Skill", '"If a <command-name> block is already present this turn"'),
+                     "e2": ("Claude Code/Read", '"call the codescout tool `read_file` instead"')},
+                    {"Skill": "If a `<command-name>` block is already present this turn, follow it.",
+                     "Read": "IN THIS PROJECT call the codescout tool read_file instead of this one."})
+    assert code == 0
+    assert "2 hold, 0 changed, 0 not seen" in out
+
+
 def test_whitespace_differences_do_not_break_a_match(tmp_path, monkeypatch, capsys):
     code, out = run(tmp_path, monkeypatch, capsys,
                     {"e1": ("Claude Code/Bash", '"run_in_background runs the command detached"')},

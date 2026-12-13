@@ -6,7 +6,8 @@
 writes them, or one such file. `--min-index N` skips the requests numbered below N, to isolate one run.
 
 For each live entry, every fragment of its `**Quote:**` line (the text inside "...", split at " … ") is
-searched in the `tools[]`, system and message text of the requests, with whitespace collapsed:
+searched in the `tools[]`, system and message text of the requests, with whitespace collapsed and
+backticks dropped on both sides:
     holds     every fragment occurs
     changed   a fragment is missing and every tool that the entry's `source` names is in the capture
     not seen  a fragment is missing and a tool of its `source` is absent (or the source names a guide or
@@ -37,7 +38,8 @@ MIN_FRAGMENT = 12
 
 
 def squash(text):
-    return re.sub(r"\s+", " ", str(text)).strip()
+    """Collapse whitespace and drop backticks: markdown code marks are formatting, not text."""
+    return re.sub(r"\s+", " ", str(text).replace("`", "")).strip()
 
 
 def fragments(quote_line):
