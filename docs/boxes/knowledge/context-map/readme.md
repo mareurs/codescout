@@ -10,7 +10,7 @@ fields:
   reader:
     type: scalar
     required: true
-hot_cap: 12
+hot_cap: 40
 initial_status: current
 judged_kinds:
 - surface
