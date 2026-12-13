@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: SDD ledger directory and this work-stream's catalog rows both vanished between sessions
+closed: 2026-12-13
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-08-25
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-13 zombie -> wontfix codescout:e9c710d3-2133-418f-9ac9-90446b88c0c1'
 related:
 - docs/issues/archive/2026-08-23-research-index-tracker-has-no-augmentation.md
 - docs/issues/archive/2026-05-17-reindex-cascade-delete-data-loss.md
 severity: high
-status_since: 2026-11-22
+status_since: 2026-12-13
 unverified: 'Root cause still undetermined, and now believed UNDETERMINABLE after the fact: the catalog keeps no write audit trail, so "which process deleted these rows" has no answer once the window closes. Hypotheses 4 and 6 are acquitted (2026-08-30); 8 is unfalsifiable rather than untested. Re-open trigger is in the Resume section.'
 ---
 
@@ -486,3 +488,7 @@ undeterminable; any recurrence is now answerable. Re-open trigger unchanged.
   augmentation loss; related but distinct (augmentations survived here).
 - `docs/issues/archive/2026-05-17-reindex-cascade-delete-data-loss.md` — the earlier
   reindex-driven data loss, fixed.
+
+## Closed
+
+Closed by the operator on 2026-12-13: a one-off event that has not recurred and cannot be reproduced. Reopen it as a new entry if it happens again.
