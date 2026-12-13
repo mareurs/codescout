@@ -27,8 +27,8 @@ use crate::util::text::shell_quote;
 pub struct AnchorsArgs {
     /// The spec or plan, relative to the project root (or the working directory) or absolute.
     pub doc: PathBuf,
-    /// A target the document rests on: `path#symbol`, `path.md#heading`, `path`, or `path:line`
-    /// (the symbol that holds the line). Repeat the flag. Replaces the list and hashes every target.
+    /// A target the document rests on: `path#symbol`, `path.md#heading`, `path.md#@segment`, `path`, or
+    /// `path:line` (the symbol that holds the line). Repeat the flag. Replaces the list and hashes every target.
     #[arg(long = "anchor")]
     pub anchors: Vec<String>,
     /// Remove a target as shown by `codescout anchors <doc>` and preserve all other hashes.

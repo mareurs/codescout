@@ -11,12 +11,12 @@ use crate::librarian::read_door;
 use crate::util::gitignore::{build_root_gitignore, is_machine_local};
 
 /// Why a target could not be turned into an anchor at write time. Every variant carries the
-/// target as it was given (`path#name`, `path.md#heading` or `path`), and its text names it, so
+/// target as it was given (`path#name`, `path.md#heading`, `path.md#@segment` or `path`), and its text names it, so
 /// the message a user sees says which of several targets was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrepareError {
-    /// The target does not parse, or its text cannot be cut out of the file (no such symbol or
-    /// heading, an ambiguous one, a file type with no symbol grammar).
+    /// The target does not parse, or its text cannot be cut out of the file (no such symbol,
+    /// heading or segment, an ambiguous one, a file type with no symbol grammar).
     Anchor { target: String, error: AnchorError },
     /// The file lies outside the project root: a link whose target is outside. (A path spelled
     /// outside by `..` or an absolute path does not parse: [`PrepareError::Anchor`].)
@@ -83,7 +83,7 @@ impl fmt::Display for PrepareError {
 
 impl std::error::Error for PrepareError {}
 
-/// Turn `targets` (`path#name_path`, `path.md#heading` or `path`, relative to `root`, the top of a
+/// Turn `targets` (`path#name_path`, `path.md#heading`, `path.md#@segment` or `path`, relative to `root`, the top of a
 /// git checkout) into anchors, in order, or refuse the whole call at the first target that cannot
 /// be anchored. A target string that repeats an earlier one is dropped (the first stays, order is
 /// kept), so one call never writes the same anchor twice. A target is anchored only when the file is committed as it is: tracked (with no

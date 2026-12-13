@@ -11,6 +11,7 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::librarian::preview::headings;
+use crate::markdown::prompt_markers::{is_segment_name, segment_text, SegmentLookup};
 use crate::symbol_model::SymbolInfo;
 
 pub mod document;
@@ -32,6 +33,8 @@ pub enum AnchorTarget {
     Symbol { path: String, name_path: String },
     /// A markdown heading section, by the heading's text.
     Heading { path: String, heading: String },
+    /// A named segment of a markdown file (`<!-- @seg name -->`), by the segment's name.
+    Segment { path: String, name: String },
     /// A whole file.
     File { path: String },
 }
@@ -42,17 +45,20 @@ impl AnchorTarget {
         match self {
             AnchorTarget::Symbol { path, .. }
             | AnchorTarget::Heading { path, .. }
+            | AnchorTarget::Segment { path, .. }
             | AnchorTarget::File { path } => path,
         }
     }
 }
 
 impl fmt::Display for AnchorTarget {
-    /// The form [`parse_target`] reads: `path#name_path`, `path.md#heading` or `path`.
+    /// The form [`parse_target`] reads: `path#name_path`, `path.md#heading`, `path.md#@segment`
+    /// or `path`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AnchorTarget::Symbol { path, name_path } => write!(f, "{path}#{name_path}"),
             AnchorTarget::Heading { path, heading } => write!(f, "{path}#{heading}"),
+            AnchorTarget::Segment { path, name } => write!(f, "{path}#@{name}"),
             AnchorTarget::File { path } => write!(f, "{path}"),
         }
     }
@@ -69,6 +75,8 @@ pub enum AnchorError {
     SymbolAmbiguous { name_path: String, lines: Vec<u32> },
     HeadingNotFound { heading: String },
     HeadingAmbiguous { heading: String, lines: Vec<usize> },
+    SegmentNotFound { name: String },
+    SegmentAmbiguous { name: String, lines: Vec<usize> },
 }
 
 impl fmt::Display for AnchorError {
@@ -102,6 +110,14 @@ impl fmt::Display for AnchorError {
                 "heading `{heading}` is ambiguous: found at lines {}",
                 join_lines(lines)
             ),
+            AnchorError::SegmentNotFound { name } => {
+                write!(f, "segment `{name}` not found in the file")
+            }
+            AnchorError::SegmentAmbiguous { name, lines } => write!(
+                f,
+                "segment `{name}` is ambiguous: its `@seg` marker is on lines {}",
+                join_lines(lines)
+            ),
         }
     }
 }
@@ -116,9 +132,10 @@ fn join_lines<T: fmt::Display>(lines: &[T]) -> String {
         .join(", ")
 }
 
-/// Parse `path`, `path#name_path` or `path.md#heading`. The text is split at the first `#`; a
-/// `.md` path with a fragment is a heading, any other path with a fragment is a symbol, no `#` is
-/// the whole file. A `./`, a doubled `/` or an inner `/./` in the path is dropped: one file, one spelling.
+/// Parse `path`, `path#name_path`, `path.md#heading` or `path.md#@segment`. The text is split at
+/// the first `#`; a `.md` path with a fragment is a heading, or a segment when the fragment starts
+/// with `@` (the name after it must satisfy [`is_segment_name`]), any other path with a fragment is
+/// a symbol, no `#` is the whole file. A `./`, a doubled `/` or an inner `/./` in the path is dropped: one file, one spelling.
 pub fn parse_target(s: &str) -> Result<AnchorTarget, AnchorError> {
     let (path, fragment) = match s.split_once('#') {
         Some((p, f)) => (p, Some(f)),
@@ -155,6 +172,19 @@ pub fn parse_target(s: &str) -> Result<AnchorTarget, AnchorError> {
         Some(f) if f.trim().is_empty() => Err(AnchorError::BadForm(format!(
             "`{s}` has an empty fragment after `#`"
         ))),
+        Some(f) if path.ends_with(".md") && f.trim().starts_with('@') => {
+            let name = &f.trim()[1..];
+            if !is_segment_name(name) {
+                return Err(AnchorError::BadForm(format!(
+                    "`{s}` is not a segment: after `#@` write lowercase words joined by `-` \
+                     (`{path}#@name`)"
+                )));
+            }
+            Ok(AnchorTarget::Segment {
+                path,
+                name: name.to_string(),
+            })
+        }
         Some(f) if path.ends_with(".md") => Ok(AnchorTarget::Heading {
             path,
             heading: f.trim().to_string(),
@@ -244,6 +274,7 @@ impl Source {
             AnchorTarget::File { .. } => Ok(self.text.clone()),
             AnchorTarget::Symbol { path, name_path } => self.symbol_text(path, name_path),
             AnchorTarget::Heading { heading, .. } => heading_text(&self.text, heading),
+            AnchorTarget::Segment { name, .. } => segment_cut(&self.text, name),
         }
     }
 
@@ -326,6 +357,21 @@ fn collect_named(symbols: &[SymbolInfo], name_path: &str, out: &mut Vec<(u32, u3
             out.push((s.start_line, s.end_line));
         }
         collect_named(&s.children, name_path, out);
+    }
+}
+
+/// The text of segment `name`: the lines after its `@seg` marker up to the segment's end, `\n`
+/// line ends (`source` is already unified).
+fn segment_cut(source: &str, name: &str) -> Result<String, AnchorError> {
+    match segment_text(source, name) {
+        Ok(text) => Ok(text.to_string()),
+        Err(SegmentLookup::NotFound) => Err(AnchorError::SegmentNotFound {
+            name: name.to_string(),
+        }),
+        Err(SegmentLookup::Ambiguous(lines)) => Err(AnchorError::SegmentAmbiguous {
+            name: name.to_string(),
+            lines,
+        }),
     }
 }
 
@@ -569,10 +615,117 @@ mod tests {
             parse_target("src/x.rs").unwrap(),
             AnchorTarget::File { .. }
         ));
-        for s in ["d/x.md#My Heading", "src/x.rs#S/new", "src/x.rs"] {
+        assert_eq!(
+            parse_target("a.md#@iron-law-1").unwrap(),
+            AnchorTarget::Segment {
+                path: "a.md".into(),
+                name: "iron-law-1".into()
+            }
+        );
+        assert!(matches!(
+            parse_target("a.md#Heading").unwrap(),
+            AnchorTarget::Heading { .. }
+        ));
+        for s in [
+            "d/x.md#My Heading",
+            "src/x.rs#S/new",
+            "src/x.rs",
+            "a.md#@iron-law-1",
+        ] {
             assert_eq!(parse_target(s).unwrap().to_string(), s);
         }
         assert_eq!(parse_target("src/x.rs#a").unwrap().path(), "src/x.rs");
+        assert_eq!(parse_target("a.md#@b").unwrap().path(), "a.md");
+    }
+
+    #[test]
+    fn a_segment_fragment_that_breaks_the_name_rule_is_a_bad_form_not_a_heading() {
+        for s in ["a.md#@", "a.md#@Bad", "a.md#@a_b", "a.md#@-a", "a.md#@ x"] {
+            assert!(
+                matches!(parse_target(s), Err(AnchorError::BadForm(_))),
+                "{s}: {:?}",
+                parse_target(s)
+            );
+        }
+    }
+
+    #[test]
+    fn a_hash_at_fragment_on_a_file_that_is_not_markdown_stays_a_symbol() {
+        assert_eq!(
+            parse_target("src/x.rs#@thing").unwrap(),
+            AnchorTarget::Symbol {
+                path: "src/x.rs".into(),
+                name_path: "@thing".into()
+            }
+        );
+    }
+
+    const SEGS: &str = "<!-- @seg a -->\nA\n<!-- @seg b -->\nB\n";
+
+    #[test]
+    fn segment_cut_returns_the_segment_text() {
+        let b = target_text(SEGS, &parse_target("p.md#@b").unwrap()).unwrap();
+        assert_eq!(b, "B\n");
+        let a = target_text(SEGS, &parse_target("p.md#@a").unwrap()).unwrap();
+        assert_eq!(a, "A\n");
+        let e = target_text(SEGS, &parse_target("p.md#@c").unwrap()).unwrap_err();
+        assert_eq!(e, AnchorError::SegmentNotFound { name: "c".into() });
+        assert!(e.to_string().contains("`c`"), "{e}");
+    }
+
+    #[test]
+    fn a_segment_is_cut_and_hashed_alike_over_any_line_end() {
+        let t = parse_target("p.md#@b").unwrap();
+        let crlf = SEGS.replace('\n', "\r\n");
+        let cr = SEGS.replace('\n', "\r");
+        let want = hash_text(&target_text(SEGS, &t).unwrap());
+        assert_eq!(hash_text(&target_text(&crlf, &t).unwrap()), want);
+        assert_eq!(hash_text(&target_text(&cr, &t).unwrap()), want);
+    }
+
+    #[test]
+    fn a_name_that_opens_two_segments_is_ambiguous_and_names_both_marker_lines() {
+        let two = "<!-- @seg a -->\nA\n<!-- @seg a -->\nA2\n";
+        let e = target_text(two, &parse_target("p.md#@a").unwrap()).unwrap_err();
+        assert_eq!(
+            e,
+            AnchorError::SegmentAmbiguous {
+                name: "a".into(),
+                lines: vec![1, 3]
+            }
+        );
+        let text = e.to_string();
+        assert!(text.contains("`a`") && text.contains("1, 3"), "{text}");
+    }
+
+    #[test]
+    fn a_segment_anchor_drifts_only_when_its_segment_changes() {
+        let t = parse_target("p.md#@a").unwrap();
+        let h0 = hash_text(&target_text(SEGS, &t).unwrap());
+        let other = SEGS.replace("B\n", "B2\n");
+        assert_eq!(hash_text(&target_text(&other, &t).unwrap()), h0);
+        let mine = SEGS.replace("A\n", "A2\n");
+        assert_ne!(hash_text(&target_text(&mine, &t).unwrap()), h0);
+    }
+
+    #[test]
+    fn a_segment_item_renders_and_parses_back() {
+        let a = Anchor {
+            target: parse_target("p.md#@iron-law-1").unwrap(),
+            hash: "a".repeat(64),
+        };
+        assert_eq!(
+            a.render(),
+            format!("p.md#@iron-law-1 sha256:{}", "a".repeat(64))
+        );
+        assert_eq!(Anchor::parse(&a.render()), Some(a));
+    }
+
+    #[test]
+    fn a_heading_still_cuts_when_the_file_also_holds_segment_markers() {
+        let md = "<!-- @seg a -->\n## H\n\nbody\n";
+        let h = target_text(md, &parse_target("p.md#H").unwrap()).unwrap();
+        assert_eq!(h, "## H\n\nbody");
     }
 
     #[test]

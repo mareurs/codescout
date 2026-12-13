@@ -277,7 +277,7 @@ fn anchor_arg(args: &[String], i: usize) -> Result<String, String> {
         Some(target) if !target.starts_with("--") && !target.trim().is_empty() => {
             Ok(target.clone())
         }
-        _ => Err("`--anchor` needs a target: --anchor path, --anchor path#symbol or --anchor doc.md#heading".to_string()),
+        _ => Err("`--anchor` needs a target: --anchor path, --anchor path#symbol, --anchor doc.md#heading or --anchor doc.md#@segment".to_string()),
     }
 }
 

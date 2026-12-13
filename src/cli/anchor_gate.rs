@@ -348,6 +348,7 @@ fn judge(
             Ok(_) => return,
             Err(AnchorError::SymbolNotFound { .. }) => "the symbol is removed or renamed",
             Err(AnchorError::HeadingNotFound { .. }) => "the heading is removed or renamed",
+            Err(AnchorError::SegmentNotFound { .. }) => "the segment is removed or renamed",
             Err(AnchorError::NoGrammar { .. } | AnchorError::Unparsable { .. }) => {
                 return cannot_judge(notes);
             }
