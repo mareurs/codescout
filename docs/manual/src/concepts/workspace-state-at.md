@@ -58,8 +58,16 @@ how to narrow the query.
 ## Freshness semantics
 
 - **`freshness_at_as_of`** — computed by replaying only events with
-  `created_at ≤ cutoff`. This is the true historical freshness.
+  `created_at ≤ cutoff`, against the text of the document at the cutoff commit.
+  This is the true historical freshness.
 - **`freshness_now`** — computed from all events without a cutoff (current
-  state). Uses `file_mtime` from the current artifact row in both cases.
+  state), against the text of the document on disk.
+- A `reviewed` event records `content_sha256`, the digest of the document's text
+  outside its event sections. The document is `fresh` while that digest is the
+  text's and `stale` once it differs. Writing an event, cloning the repository
+  or replaying at a past commit does not change the answer. A review that
+  recorded no digest is judged by time: `stale` when the file is newer than the
+  review (the file's modification time now, the committer time of the document's
+  newest commit at the cutoff).
 - **`freshness_changed = true`** when the two values differ — the most
   interesting signal for "what has drifted since commit X?"

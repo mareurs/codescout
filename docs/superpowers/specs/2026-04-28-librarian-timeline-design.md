@@ -5,11 +5,11 @@ date: 2026-04-28
 author: Marius Ailinca
 tags: [librarian-mcp, design, versioning, graph, timemachine]
 anchors:
-- src/librarian/freshness.rs#compute sha256:73bf92ca737dd84fb616540d533dcacdf6e828bfcecd438f8480415eedf5f689
-- src/librarian/tools/event_create.rs#validate_payload sha256:3f13b7458c887080997f686f90b9d83df650ce346362294cef043a9fd174ab58
-- src/librarian/tools/state_at.rs#call sha256:37e07e0ebda054ef23e436ddc1384d97f77676b96fda054394f9bf8f6a6a46bf
+- src/librarian/freshness.rs#compute sha256:cce00a762fde79858a16068568025fab488c443bcabf7524af6e09a9fdef7c67
+- src/librarian/tools/event_create.rs#validate_payload sha256:720eac0a6eff280d2822b3d6ef15e5327c4764b1c23a3d8abe301d0015f5e761
+- src/librarian/tools/state_at.rs#call sha256:b386f5428220b8de05d40230e363cc40376dfb72f167652b1ccc20fa1d511da3
 - src/librarian/tools/timeline.rs#call sha256:b77c73b28cca85b5c9d128ff67e04e9bf725c6167790a8974d5b17f0fba5a51c
-- src/librarian/tools/workspace_state_at.rs#call sha256:39159406fea2c08ef5839b1ed29406ff475ca2ed072aa7c9d4677456964ca8e8
+- src/librarian/tools/workspace_state_at.rs#call sha256:26fbd483c3864119f99e1387110b22d44372c4465cb28668855a8decdac84683
 ---
 
 # TimeMachine — librarian-mcp
@@ -165,7 +165,7 @@ CREATE INDEX event_edges_dst_event_idx    ON event_edges(dst_event_id);
 | kind | payload | semantic |
 |------|---------|----------|
 | `note` | `{"text": str}` | free-form observation. Equivalent to `artifact_observe`. |
-| `reviewed` | `{"text": str?, "confirms_state": bool}` | freshness ping; the artifact still reflects reality at this commit. |
+| `reviewed` | `{"text": str?, "confirms_state": bool, "content_sha256": str}` | freshness ping; the artifact still reflects reality at this commit. `content_sha256` is the digest of the text the reviewer saw (§7); the writer adds it when absent. |
 | `status_change` | `{"from": str?, "to": str}` | frontmatter `status` field changed (also writes to file). |
 | `field_patch` | `{"field": str, "from": any?, "to": any}` | any other frontmatter field changed (also writes to file). |
 | `superseded_by` | `{"target_artifact_id": str, "reason": str?}` | this artifact is replaced by another. |
@@ -353,23 +353,30 @@ Append to librarian-mcp's MCP `instructions` block:
 `freshness(artifact)` ∈ {`fresh`, `unknown`, `stale`, `superseded`}:
 
 ```text
-if latest_event.kind == 'superseded_by':
+if a 'superseded_by' event exists on the artifact:
     return 'superseded'
 
 newest_reviewed = latest event of kind 'reviewed' on artifact
 if newest_reviewed is None:
     return 'unknown'
 
-if file.updated_at > newest_reviewed.created_at:
-    return 'stale'        # file changed after last review
+if newest_reviewed.payload.content_sha256 and the digest of the text now are both known:
+    return 'fresh' if they are equal else 'stale'   # the text changed after the review
 
-if topo_distance(HEAD, newest_reviewed.head_commit) > FRESHNESS_HORIZON:
-    return 'stale'        # workspace moved on without re-review
+if file.updated_at > newest_reviewed.created_at:
+    return 'stale'        # the review recorded no digest: the file changed after it
 
 return 'fresh'
 ```
 
-`FRESHNESS_HORIZON` is configurable per `workspace.toml` (default: 50 commits).
+The digest is the sha256 of the document's text outside its event sections: frontmatter, body
+and any text after the `## Events` home, with blank lines and trailing whitespace left out
+(`event_text::content_digest`). Writing an event section leaves it as it was, so a review, a
+later note, a fresh clone (whose mtime is the clone time) and a replay at a past commit do not
+make a reviewed document read `stale`. The writer stamps `content_sha256` on a `reviewed` event
+that carries none, and a replay reads the digest of the text at the cutoff commit
+(`ParsedDocument::content_digest`). A commit-distance rule (`FRESHNESS_HORIZON`) was dropped in
+E8-2 (K4).
 
 `workspace_state_at` computes this twice per artifact: once with HEAD = `as_of`
 commit (yielding `freshness_at_as_of`), once with current HEAD (yielding
@@ -486,7 +493,9 @@ Three-query sandwich for `workspace_state_at`:
   file changed after the as-of point, the at-as-of freshness can read `stale`
   even though the artifact was fresh at the cutoff. Fixing requires storing
   per-anchor file_mtime (event payload, or a snapshot table) — out of scope
-  for v1.
+  for v1. **Superseded:** the replay reads the history row's committer time, and a
+  review that recorded `content_sha256` is judged by the digest of the text at the
+  cutoff commit, so neither the live mtime nor the clock decides it (§7).
 - **Freshness horizon rule is plumbed but never invoked.** Spec §7 calls for
   `topo_distance(HEAD, reviewed.head_commit) > FRESHNESS_HORIZON → stale`.
   v1 hardcodes `topo_distance_from_head: None` at every call site, so the
