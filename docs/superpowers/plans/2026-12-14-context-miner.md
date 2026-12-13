@@ -1,8 +1,8 @@
 ---
 anchors:
-- src/prompts/mod.rs#topic_body sha256:02c92eeca32a3d98583e66d3c41e87dcf607ee7579a5a24c7516a40c6d3e9d67
-- src/prompts/mod.rs#PUBLIC_GUIDE_TOPICS sha256:c2da7e679af5ce243225bf939c26518d36ed34070b4807b6e01759030bfd70f1
-- src/main.rs#Commands sha256:7e26427d4dbc2e6b93a368c52b8ac746dbec3e3e735f2184d7310db2c298f0e2
+- src/prompts/mod.rs#topic_body sha256:e5a25302f369b0ea676872dc432a9d2af99259b212736756e3ccd084a8401054
+- src/prompts/mod.rs#PUBLIC_GUIDE_TOPICS sha256:1b9a35287435b6938fdb42fec89a2925958a27b86fbc29e43a26e81fd4e47333
+- src/main.rs#Commands sha256:b767cdae2ef66f7d3b1dd5a912f7952ebca1405c0847b7832a1e541595dd2e6b
 ---
 
 # Context Miner Implementation Plan
@@ -184,10 +184,10 @@ The hook needs the guide text from one source. Cost named per the IRON LAW: one 
     assert!(o.stdout.contains("context-miner") && o.stdout.contains("scribe"));
 }
 #[test] fn a_non_public_topic_is_not_shown() { assert_eq!(evaluate("librarian").code, 2); }
-#[test] fn box_points_to_box_help() {
+#[test] fn box_prints_the_text_get_guide_serves() {
     let o = evaluate("box");
-    assert_eq!(o.code, 2);
-    assert!(o.stdout.contains("codescout box help"));
+    assert_eq!(o.code, 0);
+    assert_eq!(o.stdout, crate::tools::guide::GetGuide::topic_text("box").unwrap());
 }
 ```
 
@@ -196,7 +196,7 @@ The hook needs the guide text from one source. Cost named per the IRON LAW: one 
 Run: `scripts/with-slot.sh cargo test --lib cli::guide`
 Expected: FAIL to compile (`evaluate` not defined).
 
-- [ ] **Step 3: Implement** `evaluate`, `run` and the `Commands::Guide(codescout::cli::guide::GuideArgs)` variant. `box` is public but built per project: its refusal reads `NOT SHOWN — the box guide is built per project: run codescout box help`. `run` prints `stdout` and exits with `code`. The doc comment of the variant states the exit contract in the style of `HotView`.
+- [ ] **Step 3: Implement** `evaluate`, `run` and the `Commands::Guide(codescout::cli::guide::GuideArgs)` variant. `evaluate` calls `GetGuide::topic_text` (made `pub(crate)`), so `box` prints what `get_guide("box")` serves. Ruling after the Task 2 review: the box guide depends on the binary only, not on a project. `tests/cli_guide.rs` pins the exit codes at the process level. `run` prints `stdout` and exits with `code`. The doc comment of the variant states the exit contract in the style of `HotView`.
 
 - [ ] **Step 4: Run the tests and a live call**
 
