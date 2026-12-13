@@ -54,16 +54,20 @@ class Graph:
     def __init__(self, get=None):
         self._get = get or _read
         self._nodes = {}
+        self._missing = set()
         self.reads = 0
 
     def node(self, key):
         if key in self._nodes:
             return self._nodes[key]
+        if key in self._missing:
+            raise NoSuchKey(f"no document has the key `{key}`")
         self.reads += 1
         try:
             answer = self._get(key)
         except codescout.CodescoutError as e:
             if "no committed or working-tree document" in str(e):
+                self._missing.add(key)
                 raise NoSuchKey(f"no document has the key `{key}`") from e
             raise Refused(f"codescout failed on `{key}`: {e}") from e
         links = answer.get("links") or {}
@@ -160,19 +164,103 @@ def none_found(start, direction, rels, depth):
     return f"no edges of {start} (direction {direction}, rels {describe_rels(rels)}, depth {depth})"
 
 
-def render(edges, graph):
-    """The edge lines, a blank line, then `<key>: <title>` once per node in order of first appearance."""
-    lines = [e.line() for e in edges]
-    order = []
-    for e in edges:
-        for key in (e.src, e.dst):
-            if key not in order:
-                order.append(key)
-    lines.append("")
-    for key in order:
+def title_lines(keys, graph):
+    """`<key>: <title>` for each key, in order; an entry that the index does not hold is named as such."""
+    lines = []
+    for key in keys:
         try:
             title = graph.node(key).title
         except NoSuchKey:
             title = "(not in the index)"
         lines.append(f"{key}: {title}")
     return lines
+
+
+def render(edges, graph):
+    """The edge lines, a blank line, then `<key>: <title>` once per node in order of first appearance."""
+    order = []
+    for e in edges:
+        for key in (e.src, e.dst):
+            if key not in order:
+                order.append(key)
+    return [e.line() for e in edges] + [""] + title_lines(order, graph)
+
+
+def budget_line():
+    return f"stopped after reading {ENTRY_BUDGET} entries; narrow --rel or --depth"
+
+
+def _other(edge, key):
+    return edge.dst if edge.src == key else edge.src
+
+
+def walk(graph, start, direction, rels, depth):
+    """Breadth-first walk of up to `depth` hops from `start`.
+
+    Returns `(edges, truncated)`: each edge once, in visit order. Every entry that an edge reaches is read when it
+    is found, so its title is cached. `truncated` is true when the walk stopped because `graph.reads` reached
+    `ENTRY_BUDGET`; an edge whose far end could not be read is then left out.
+    """
+    graph.node(start)
+    seen, seen_edges, edges = {start}, set(), []
+    frontier = [start]
+    for _ in range(depth):
+        found = []
+        for key in frontier:
+            for edge in graph.edges(key, direction, rels):
+                if edge in seen_edges:
+                    continue
+                far = _other(edge, key)
+                if far not in seen:
+                    if graph.reads >= ENTRY_BUDGET:
+                        return edges, True
+                    try:
+                        graph.node(far)
+                    except NoSuchKey:
+                        pass
+                    seen.add(far)
+                    found.append(far)
+                seen_edges.add(edge)
+                edges.append(edge)
+        frontier = found
+    return edges, False
+
+
+def shortest_path(graph, a, b, rels, depth):
+    """The shortest chain of edges from `a` to `b`, crossing edges in either direction.
+
+    Returns `(hops, truncated)`. `hops` is a list of `(edge, "out" | "in")`, `"out"` when the edge was crossed from
+    its `src`; `[]` when `a == b`; `None` when no chain of at most `depth` hops exists. `truncated` is true when the
+    search stopped at `ENTRY_BUDGET` reads, so a `None` then is not a proof that no chain exists.
+    """
+    if a == b:
+        return [], False
+    came = {a: None}
+    frontier = [a]
+    for _ in range(depth):
+        found = []
+        for key in frontier:
+            if graph.reads >= ENTRY_BUDGET:
+                return None, True
+            for edge in graph.edges(key, "both", rels):
+                far = _other(edge, key)
+                if far in came:
+                    continue
+                came[far] = (key, edge, "out" if edge.src == key else "in")
+                if far == b:
+                    hops = []
+                    while came[far] is not None:
+                        prev, hop_edge, way = came[far]
+                        hops.append((hop_edge, way))
+                        far = prev
+                    return hops[::-1], False
+                found.append(far)
+        frontier = found
+    return None, False
+
+
+def hop_line(edge, way):
+    """One hop of a path, written so that the line reads along the path."""
+    if way == "out":
+        return f"{edge.src} --{edge.rel}--> {edge.dst}"
+    return f"{edge.dst} <--{edge.rel}-- {edge.src}"

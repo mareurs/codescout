@@ -65,6 +65,15 @@ class FakeCodescout(types.ModuleType):
         }
         return key
 
+    def link(self, src, rel, dst):
+        """Add the edge `src --rel--> dst` to both nodes, making a node of each end that does not exist yet."""
+        for key in (src, dst):
+            if key not in self.nodes:
+                self.add(key, f"Title of {key}")
+        item = {"rel_path": "x.md", "rel": rel, "kind": "entry", "line": 1}
+        self.nodes[src]["links"]["outgoing"].append({"key": dst, **item})
+        self.nodes[dst]["links"]["incoming"].append({"key": src, **item})
+
     def list_entries(self, *keys, dropped=()):
         """Set the answer of `box list --json`: the nodes `keys` as live entries, `dropped` as dropped ones."""
         entries = [{"key": k, "kind": self.nodes[k]["extra"]["entry_kind"], "status": "current",
