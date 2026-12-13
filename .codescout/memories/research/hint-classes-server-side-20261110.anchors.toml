@@ -3,12 +3,12 @@
 
 [[anchors]]
 path = "src/tools/edit_file/mod.rs"
-hash = "f29cbaea39d3cf637092e438e7e60f6d1aeebfe666048d9badca3afe798e2bf3"
+hash = "b62653c2474df88942b1349417b9b94eac32ce1072d9d7fbb4bc8ca0befa62bd"
 
 [[anchors]]
 path = "src/agent/mod.rs"
-hash = "4db779416e6c1cf4f13735b3836abef034f39a0064f624cae9b5a74d2ce558b6"
+hash = "e5cb5b8f45c6fb7c98d3157c3dce18ee4d3ec953442477bf479eddd526acb898"
 
 [[anchors]]
 path = "src/agent/write_guard.rs"
-hash = "b13f9fd1ac0c0559662eb439d855a9acaf52b30dd29191ab27e140b46aa9c9b0"
+hash = "a4ad6f936c06fa7c6cbe9a70db7888f8fa0ed50cbc02baaa2dd04cca62336cf0"

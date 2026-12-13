@@ -3,8 +3,8 @@
 
 [[anchors]]
 path = "Cargo.toml"
-hash = "e7dd79a8adc030e72a71f97c34b21d2aa7b63ce611ee8391fb8656952a523e87"
+hash = "ea6cd1030cebbff14013112fa0aa2e6b500c65af5a970911785bcdf4dc430579"
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "c07ee404f54a66f0e254df079f1133c27262eacf8fba68dafb44acfd555eb89b"
+hash = "260a252069f2e0a6735d878060759fb39202a5a14198044b22bccca1c2ed54d1"
