@@ -11,7 +11,7 @@ source: prompt-text-in-the-box plan, Task 8 fix round 1 (Ruling F)
 status_since: 2026-12-13
 ---
 
-**What is open:** `present_tense_surfaces()` in `tests/doc_tool_refs.rs` does not walk `docs/boxes/context-engineering/composition/files`, so the dead-call and parameter scans do not read the prompt text that moved into the box. `src/prompts/source.md` was never scanned either, so this keeps the scan where it was before the move.
+**What is open:** `present_tense_surfaces()` in `tests/doc_tool_refs.rs` does not walk `docs/boxes/context-engineering/composition/files`, so the dead-call and parameter scans do not read the 25 prompt texts that moved into the box. 9 of them, the segments of the three `src/prompts/guides/project-activation-bootstrap*.md` guides, were scanned before the move, because the scan walks `src/prompts/guides`; the other 16, from `src/prompts/source.md`, never were. With the box text folder walked, the only failure at this head is `foreign` (below), so the 9 are clean.
 
 **Why:** the text file `docs/boxes/context-engineering/composition/files/2026-12-13-quickref-activate-home-return-to-the-home-project/quickref-activate-home.md` holds the line `- After workspace(activate, foreign) → activate home before turn end`. The parameter scan (`a_documented_tool_parameter_exists_on_that_tool`) reads the bare `foreign` as a parameter of `workspace`, which declares `action, language, name, path, post_compact`, and fails. The prompt-text move must stay byte-neutral, so the line was not changed there.
 

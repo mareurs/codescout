@@ -444,10 +444,9 @@ fn present_tense_surfaces() -> Vec<PathBuf> {
     }
     walk_md(&root.join("docs/manual"), &mut out);
     walk_md(&root.join("src/prompts/guides"), &mut out);
-    // Not walked yet: docs/boxes/context-engineering/composition/files, the prompt text
-    // files in the box. Its quickref-activate-home text says `workspace(activate, foreign)`,
-    // which the parameter scan reads as a parameter `foreign`. Follow-up: runtime/residuals
-    // 2026-12-13-doc-tool-refs-does-not-scan-the-prompt-text-files-in-the-box.
+    // Not walked: composition/files, the 25 prompt texts in the box (9 left the scan from the
+    // bootstrap guides, 16 from source.md never were in it) until `foreign` is reworded, see
+    // [[2026-12-13-doc-tool-refs-does-not-scan-the-prompt-text-files-in-the-box]].
     walk_md(&root.join("docs/architecture"), &mut out);
 
     for f in [
