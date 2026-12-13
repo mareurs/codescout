@@ -133,12 +133,13 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::markdown::headings::HeadingQu
             let new = new_content
                 .ok_or_else(|| anyhow::anyhow!("the section body is required for the 'replace' action — `body` at the top level, `content` inside edits[] (it overwrites the whole section body); for a scoped text swap pass action='edit' with old_string + new_string"))?;
 
-            // F-7: surface-marker-preservation gate.
-            // The section's body may contain `<!-- @surface NAME -->` or
-            // `<!-- @end -->` HTML-comment markers that demarcate prompt
-            // surfaces in source.md (and similar). A replace whose new
-            // content omits them silently drops the markers, breaking the
-            // build.rs slice extractor (F-5's sibling). Refuse the replace
+            // F-7: prompt-marker-preservation gate.
+            // The section's body may contain `<!-- @surface NAME -->`,
+            // `<!-- @end -->` or `<!-- @seg NAME -->` HTML-comment markers that
+            // demarcate prompt surfaces and segments (source.md and the guides).
+            // A replace whose new content omits them silently drops the
+            // markers, breaking the build.rs slice extractor and the segment
+            // anchors (F-5's sibling). Refuse the replace
             // unless the caller passes `force=true`.
             if !force {
                 let body_start = heading_idx + 1;
@@ -150,7 +151,7 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::markdown::headings::HeadingQu
                         let listed = lost.join(", ");
                         return Err(RecoverableError::with_hint(
                             format!(
-                                "replace on section {heading_query:?} would drop {} surface marker(s) from the body: {listed}",
+                                "replace on section {heading_query:?} would drop {} prompt marker(s) from the body: {listed}",
                                 lost.len()
                             ),
                             "Include those markers verbatim in the new content (they must be alone on their own lines), OR pass force=true if the structural change is intentional. See F-7 in docs/trackers/prompt-guide-refactor-session-log.md.",
@@ -372,10 +373,10 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::markdown::headings::HeadingQu
 /// `Some("after-heading-line")` to insert content immediately after
 /// the heading line itself. Ignored by other actions.
 ///
-/// `force` bypasses the F-7 surface-marker-preservation gate: when `false`
+/// `force` bypasses the F-7 prompt-marker-preservation gate: when `false`
 /// (default for the user-facing tool path), a `replace` whose new content
-/// would drop `<!-- @surface NAME -->` or `<!-- @end -->` lines present in
-/// the OLD body returns `RecoverableError` naming the lost markers. Pass
+/// would drop `<!-- @surface NAME -->`, `<!-- @end -->` or `<!-- @seg NAME -->`
+/// lines present in the OLD body returns `RecoverableError` naming the lost markers. Pass
 /// `true` to override (e.g. intentional structural change). See F-7 in
 /// `docs/trackers/prompt-guide-refactor-session-log.md` for the bug-class
 /// rationale.
@@ -431,12 +432,6 @@ fn compute_section_end(lines: &[&str], start_idx: usize, level: usize) -> usize 
     lines.len()
 }
 
-/// `true` for a `<!-- @seg NAME -->` line (not `@surface` or `@end`).
-fn is_seg_marker_line(line: &str) -> bool {
-    let t = line.trim();
-    t.starts_with("<!-- @seg ") && prompt_markers::is_marker_line(t)
-}
-
 /// The first line of the run of `@seg` marker lines directly before line `idx` (just `idx` when
 /// none), never reaching below `floor`. The run opens the section that starts at `idx`: the
 /// previous section ends where it starts, and an edit that anchors on the section's start
@@ -444,7 +439,7 @@ fn is_seg_marker_line(line: &str) -> bool {
 /// the run.
 fn seg_run_start(lines: &[&str], floor: usize, idx: usize) -> usize {
     let mut start = idx;
-    while start > floor && is_seg_marker_line(lines[start - 1]) {
+    while start > floor && prompt_markers::is_seg_marker_line(lines[start - 1]) {
         start -= 1;
     }
     start

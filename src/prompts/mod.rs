@@ -2711,6 +2711,47 @@ mod tests {
         text.contains("<!-- @seg ")
     }
 
+    /// Names that open more than one segment over a whole text, each once. `segments` checks
+    /// one slice; `source.md` holds two surfaces, and the anchor `source.md#@name` reads the
+    /// whole file.
+    fn ambiguous_segment_names(text: &str) -> Vec<String> {
+        use crate::markdown::prompt_markers::{
+            is_seg_marker_line, marker_lines, segment_text, SegmentLookup,
+        };
+        let mut out: Vec<String> = Vec::new();
+        for line in marker_lines(text).iter().filter(|l| is_seg_marker_line(l)) {
+            let name = line
+                .strip_prefix("<!-- @seg ")
+                .and_then(|rest| rest.strip_suffix(" -->"))
+                .expect("a seg marker line has the marker shape");
+            if matches!(segment_text(text, name), Err(SegmentLookup::Ambiguous(_)))
+                && !out.iter().any(|seen| seen == name)
+            {
+                out.push(name.to_string());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_segment_name_is_unique_over_the_whole_source_md() {
+        let dup = ambiguous_segment_names(
+            "<!-- @surface one -->\n<!-- @seg a -->\nA\n<!-- @end -->\n\
+             <!-- @surface two -->\n<!-- @seg a -->\nB\n<!-- @seg c -->\nC\n<!-- @end -->\n",
+        );
+        assert_eq!(
+            dup,
+            ["a"],
+            "the detector must see a name repeated across surfaces"
+        );
+        let ambiguous = ambiguous_segment_names(crate::prompts::source::SOURCE);
+        assert!(
+            ambiguous.is_empty(),
+            "source.md segment names open more than one segment (the anchor `source.md#@name` \
+             is Ambiguous): {ambiguous:?}"
+        );
+    }
+
     #[test]
     fn every_segmented_text_is_covered() {
         for (label, raw) in segmented() {

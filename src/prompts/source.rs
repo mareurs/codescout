@@ -42,27 +42,33 @@ mod tests {
     use super::*;
     use crate::markdown::prompt_markers::strip_segment_markers;
 
+    // What these two pin: the constants are what `build.rs` wrote to `OUT_DIR` at build time, the
+    // test recomputes the slice at test time. They differ if `build.rs` stops stripping `@seg`
+    // markers, stops reading the surface from `source.md`, or reads another file. The shipped
+    // bytes themselves are pinned by the `prompt_surfaces_*_snapshot` tests in `prompts::mod`.
     #[test]
-    fn extracts_server_instructions_byte_for_byte() {
+    fn the_build_script_writes_the_server_instructions_slice_with_seg_markers_stripped() {
         let extracted = extract_surface(SOURCE, "server_instructions")
             .expect("server_instructions surface present in source.md");
         assert_eq!(
             strip_segment_markers(extracted),
             crate::prompts::SERVER_INSTRUCTIONS,
-            "source.md must reproduce server_instructions.md byte-for-byte; \
-             diff between extract and constant means source.md drifted from the file"
+            "the build-script output for server_instructions must equal the source.md slice \
+             without its @seg marker lines; a difference means build.rs does not strip them \
+             or reads another source"
         );
     }
 
     #[test]
-    fn extracts_onboarding_prompt_byte_for_byte() {
+    fn the_build_script_writes_the_onboarding_slice_with_seg_markers_stripped() {
         let extracted = extract_surface(SOURCE, "onboarding_prompt")
             .expect("onboarding_prompt surface present in source.md");
         assert_eq!(
             strip_segment_markers(extracted),
             crate::prompts::RAW_ONBOARDING_PROMPT,
-            "source.md must reproduce onboarding_prompt.md byte-for-byte; \
-             diff between extract and constant means source.md drifted from the file"
+            "the build-script output for onboarding_prompt must equal the source.md slice \
+             without its @seg marker lines; a difference means build.rs does not strip them \
+             or reads another source"
         );
     }
 

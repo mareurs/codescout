@@ -49,6 +49,12 @@ pub fn is_marker_line(line: &str) -> bool {
     classify(line).is_some()
 }
 
+/// `true` when the whole line, trimmed, is a `<!-- @seg NAME -->` marker, whatever `NAME` holds
+/// (name validity is [`segments`]' concern). Not `@surface` or `@end`.
+pub fn is_seg_marker_line(line: &str) -> bool {
+    matches!(classify(line), Some(Marker::Seg(_)))
+}
+
 /// The trimmed marker lines of `text`, in document order, duplicates kept.
 pub fn marker_lines(text: &str) -> Vec<String> {
     text.lines()
@@ -96,13 +102,12 @@ pub fn extract_surface<'a>(source: &'a str, surface: &str) -> Option<&'a str> {
 /// `text` without its `@seg` marker lines, each removed with its `\n` or `\r\n`.
 /// `Cow::Borrowed` when `text` holds none.
 pub fn strip_segment_markers(text: &str) -> Cow<'_, str> {
-    let is_seg = |line: &str| matches!(classify(line), Some(Marker::Seg(_)));
-    if !text.split_inclusive('\n').any(is_seg) {
+    if !text.split_inclusive('\n').any(is_seg_marker_line) {
         return Cow::Borrowed(text);
     }
     Cow::Owned(
         text.split_inclusive('\n')
-            .filter(|line| !is_seg(line))
+            .filter(|line| !is_seg_marker_line(line))
             .collect(),
     )
 }
@@ -254,6 +259,30 @@ pub fn segment_text<'a>(text: &'a str, name: &str) -> Result<&'a str, SegmentLoo
 mod tests {
     use super::*;
     use std::borrow::Cow;
+
+    #[test]
+    fn is_seg_marker_line_is_a_seg_line_of_any_name_and_nothing_else() {
+        for yes in [
+            "<!-- @seg a -->",
+            "  <!-- @seg a-b -->  ",
+            "<!-- @seg a -->\r\n",
+            "<!-- @seg Bad_Name -->",
+            "<!-- @seg two words -->",
+        ] {
+            assert!(is_seg_marker_line(yes), "{yes:?}");
+        }
+        for no in [
+            "<!-- @surface s -->",
+            "<!-- @end -->",
+            "<!-- @seg -->",
+            "<!-- @seg a --> trailing",
+            "text <!-- @seg a -->",
+            "<!-- @seg a <!-- @seg b -->",
+            "",
+        ] {
+            assert!(!is_seg_marker_line(no), "{no:?}");
+        }
+    }
 
     #[test]
     fn strip_removes_seg_lines_whole_lf_and_crlf() {

@@ -2345,8 +2345,8 @@ fn replace_refuses_when_surface_markers_would_be_dropped() {
     .unwrap_err();
     let msg = err.to_string();
     assert!(
-        msg.contains("surface marker"),
-        "error should mention 'surface marker', got: {msg}"
+        msg.contains("prompt marker(s)"),
+        "error should mention 'prompt marker(s)', got: {msg}"
     );
     assert!(
         msg.contains("<!-- @end -->"),
@@ -2405,6 +2405,10 @@ fn replace_refuses_when_a_seg_marker_would_be_dropped() {
     assert!(
         msg.contains("<!-- @seg a2 -->"),
         "error should name the lost @seg marker, got: {msg}"
+    );
+    assert!(
+        msg.contains("prompt marker(s)"),
+        "a lost @seg line is a prompt marker, not a surface marker, got: {msg}"
     );
     let forced =
         perform_section_edit_ext(content, "## A", "replace", Some("z\n"), None, true).unwrap();
@@ -2581,7 +2585,7 @@ fn replace_preserves_markers_when_new_content_includes_them() {
 }
 
 #[test]
-fn extract_surface_markers_ignores_marker_shaped_text_in_prose() {
+fn replace_gate_ignores_marker_shaped_text_in_prose() {
     // F-7 false-positive guard: marker matching must be strict (anchored
     // to whole-line, exact prefix/suffix), so prose that *quotes* the
     // marker shape doesn't trip the gate. Pairs with F-5's parser-side

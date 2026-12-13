@@ -575,8 +575,8 @@ fn engine_outcome(
 /// fixture per engine pattern, and `the_engine_pattern_count_matches_the_prefilters_fixtures`
 /// reds when a sixth pattern is added to `bundled/attribute-red.py` without a fixture here
 /// — so drift surfaces as a failing test naming the file to edit, not as a silent
-/// narrowing. (The same shape as `build.rs`'s hand-copied `extract_surface`, which this
-/// repo has already paid for once.)
+/// narrowing. (The same shape as `build.rs`'s old hand-copied `extract_surface`, which this
+/// repo paid for once and replaced by one shared parser, `markdown::prompt_markers`.)
 fn names_a_diagnostic(text: &str) -> bool {
     if text.contains("-->") || text.contains("panicked at") {
         return true;
