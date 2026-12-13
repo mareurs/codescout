@@ -75,6 +75,25 @@ pub fn extract_symbols_from_source(
     language: Option<&'static str>,
     path: &Path,
 ) -> Result<Vec<SymbolInfo>> {
+    extract_symbols_inner(source, language, path, false)
+}
+
+/// Like [`extract_symbols_from_source`], but also returns what an anchor may name and a symbol
+/// listing does not: TypeScript/JavaScript top-level data consts (`export const X = "..."`).
+pub fn extract_anchorable_symbols_from_source(
+    source: &str,
+    language: Option<&'static str>,
+    path: &Path,
+) -> Result<Vec<SymbolInfo>> {
+    extract_symbols_inner(source, language, path, true)
+}
+
+fn extract_symbols_inner(
+    source: &str,
+    language: Option<&'static str>,
+    path: &Path,
+    data_consts: bool,
+) -> Result<Vec<SymbolInfo>> {
     let lang = language.ok_or_else(|| anyhow!("Unknown language for {:?}", path))?;
     let ts_lang = crate::ast::get_ts_language(lang)
         .ok_or_else(|| anyhow!("No tree-sitter grammar for '{}'", lang))?;
@@ -93,7 +112,7 @@ pub fn extract_symbols_from_source(
         "python" => Ok(extract_python_symbols(root, source, &file, "")),
         "go" => Ok(extract_go_symbols(root, source, &file, "")),
         "typescript" | "javascript" | "tsx" | "jsx" => {
-            Ok(extract_ts_symbols(root, source, &file, ""))
+            Ok(extract_ts_symbols(root, source, &file, "", data_consts))
         }
         "java" => Ok(extract_java_symbols(root, source, &file, "")),
         "kotlin" => Ok(extract_kotlin_symbols(root, source, &file, "")),
@@ -1343,7 +1362,14 @@ fn extract_bash_symbols(node: Node, source: &str, file: &Path, prefix: &str) -> 
 // TypeScript / JavaScript
 // ---------------------------------------------------------------------------
 
-fn extract_ts_symbols(node: Node, source: &str, file: &PathBuf, prefix: &str) -> Vec<SymbolInfo> {
+/// `data_consts` also keeps `const`/`let` bindings whose value is not a function, as `Constant`.
+fn extract_ts_symbols(
+    node: Node,
+    source: &str,
+    file: &PathBuf,
+    prefix: &str,
+    data_consts: bool,
+) -> Vec<SymbolInfo> {
     let mut symbols = Vec::new();
     let mut cursor = node.walk();
 
@@ -1455,14 +1481,22 @@ fn extract_ts_symbols(node: Node, source: &str, file: &PathBuf, prefix: &str) ->
                         .child_by_field_name("value")
                         .map(|v| matches!(v.kind(), "arrow_function" | "function_expression"))
                         .unwrap_or(false);
-                    if !is_fn {
+                    // A destructuring pattern (`const { a } = x`) names no single symbol.
+                    let is_plain_name = decl
+                        .child_by_field_name("name")
+                        .is_some_and(|n| n.kind() == "identifier");
+                    if !is_fn && !(data_consts && is_plain_name) {
                         continue;
                     }
                     if let Some(name) = child_name(decl, source, "name") {
                         symbols.push(SymbolInfo {
                             name_path: make_name_path(prefix, &name),
                             name,
-                            kind: SymbolKind::Function,
+                            kind: if is_fn {
+                                SymbolKind::Function
+                            } else {
+                                SymbolKind::Constant
+                            },
                             file: file.clone(),
                             start_line: decl.start_position().row as u32,
                             end_line: decl.end_position().row as u32,
@@ -1493,7 +1527,7 @@ fn extract_ts_symbols(node: Node, source: &str, file: &PathBuf, prefix: &str) ->
                     let np = make_name_path(prefix, &name);
                     let body = find_child_by_kind(child, "statement_block");
                     let children = body
-                        .map(|b| extract_ts_symbols(b, source, file, &np))
+                        .map(|b| extract_ts_symbols(b, source, file, &np, data_consts))
                         .unwrap_or_default();
                     symbols.push(SymbolInfo {
                         name_path: np,
@@ -1514,7 +1548,7 @@ fn extract_ts_symbols(node: Node, source: &str, file: &PathBuf, prefix: &str) ->
             // real declaration. Recursing is safe: only declaration arms match, so
             // plain expressions contribute nothing.
             "export_statement" | "expression_statement" | "ambient_declaration" => {
-                let inner = extract_ts_symbols(child, source, file, prefix);
+                let inner = extract_ts_symbols(child, source, file, prefix, data_consts);
                 symbols.extend(inner);
             }
             _ => {}
@@ -2276,6 +2310,31 @@ impl S {
                 paths
             );
         }
+    }
+
+    #[test]
+    fn ts_data_consts_are_anchorable_but_not_listed() {
+        // Regression (2026-12-13-an-anchor-cannot-name-a-typescript-data-const-the-ast): an
+        // anchor must name `export const SYSTEM = "..."`; the plain symbol listing stays narrow.
+        let source =
+            "export const SYSTEM = \"b\";\nconst { a } = obj;\nexport function f() { return 1; }\n";
+        let path = Path::new("p.ts");
+        let listed = extract_symbols_from_source(source, Some("typescript"), path).unwrap();
+        let listed: Vec<_> = listed.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(listed, ["f"]);
+        let anchorable =
+            extract_anchorable_symbols_from_source(source, Some("typescript"), path).unwrap();
+        let named: Vec<_> = anchorable
+            .iter()
+            .map(|s| (s.name.as_str(), s.kind.clone()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("SYSTEM", SymbolKind::Constant),
+                ("f", SymbolKind::Function)
+            ]
+        );
     }
 
     #[test]

@@ -113,7 +113,7 @@ pub fn resolve_target(root: &Path, raw: &str) -> Result<(String, Option<String>)
     let nowhere = || {
         format!("{raw}: line {line} of {path} is inside no symbol; give path#symbol to anchor one")
     };
-    let symbols = crate::ast::extract_symbols_from_text(&text, Path::new(path))
+    let symbols = crate::ast::extract_anchorable_symbols_from_text(&text, Path::new(path))
         .map_err(|e| format!("{raw}: cannot read the symbols of {path}: {e}"))?;
     let name_path = innermost(&symbols, line - 1).ok_or_else(nowhere)?;
     let target = format!("{path}#{name_path}");

@@ -46,6 +46,13 @@ pub fn extract_symbols_from_text(text: &str, path: &Path) -> Result<Vec<SymbolIn
     parser::extract_symbols_from_source(text, language, path)
 }
 
+/// [`extract_symbols_from_text`] plus what an anchor may name: top-level TypeScript/JavaScript
+/// data consts. Symbol listings keep using the narrower function.
+pub fn extract_anchorable_symbols_from_text(text: &str, path: &Path) -> Result<Vec<SymbolInfo>> {
+    let language = detect_language(path);
+    parser::extract_anchorable_symbols_from_source(text, language, path)
+}
+
 /// Extract docstrings/comments from a file using tree-sitter.
 pub fn extract_docstrings(path: &Path) -> Result<Vec<DocstringInfo>> {
     let source = std::fs::read_to_string(path)?;

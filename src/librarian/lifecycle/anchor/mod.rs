@@ -265,7 +265,8 @@ impl Source {
         let parsed = self.symbols.get_or_init(|| {
             #[cfg(test)]
             self.parses.set(self.parses.get() + 1);
-            crate::ast::extract_symbols_from_text(source, file).map_err(|e| e.to_string())
+            crate::ast::extract_anchorable_symbols_from_text(source, file)
+                .map_err(|e| e.to_string())
         });
         let symbols = match parsed {
             Ok(symbols) => symbols,
@@ -451,6 +452,14 @@ mod tests {
         let md = "# T\n\n## A\n\na\n\n### A1\n\nx\n\n## B\n\nb\n";
         let s = target_text(md, &parse_target("d/x.md#A").unwrap()).unwrap();
         assert!(s.contains("A1") && s.contains('x') && !s.contains("## B"));
+    }
+
+    #[test]
+    fn a_typescript_data_const_can_be_anchored() {
+        // 2026-12-13-an-anchor-cannot-name-a-typescript-data-const-the-ast
+        let ts = "export const SYSTEM = \"b\";\nexport function f() { return 1; }\n";
+        let s = target_text(ts, &parse_target("src/p.ts#SYSTEM").unwrap()).unwrap();
+        assert_eq!(s, "export const SYSTEM = \"b\";");
     }
 
     #[test]
