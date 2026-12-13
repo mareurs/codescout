@@ -97,6 +97,10 @@ class Graph:
         self._nodes[key] = node
         return node
 
+    def known(self, key):
+        """Whether `key` was looked up already, whatever the answer was: a second look costs no read."""
+        return key in self._nodes or key in self._missing or key in self._broken
+
     def edges(self, key, direction, rels):
         """The edges of `key` in `direction` (`out`, `in` or `both`), kept when their rel is in `rels` (`None`: any)."""
         node = self.node(key)
@@ -156,6 +160,9 @@ def resolve(word, box_key, graph, kind=None):
     if not hits:
         raise Refused(named or f"`{word}` is no key, and no {what} of {box_key} has it in its key or title")
     if len(hits) > 1:
+        whole = [e for e in hits if str(e.get("title", "")).lower() == needle]
+        if len(whole) == 1:
+            return whole[0]["key"]
         shown = ", ".join(f"`{e['key']}`" for e in hits[:5])
         more = f" and {len(hits) - 5} more" if len(hits) > 5 else ""
         raise Refused(f"`{word}` matches {len(hits)} entries: {shown}{more}; give one key")
@@ -217,6 +224,26 @@ def render(edges, graph):
 
 def budget_line():
     return f"stopped after reading {ENTRY_BUDGET} entries; narrow --rel or --depth"
+
+
+def within_budget(graph, edges):
+    """The leading `edges` whose two ends are read inside `ENTRY_BUDGET` reads, and whether some were left out.
+
+    An end that cannot be read keeps its edge, as in `walk`; `title_lines` names it.
+    """
+    kept = []
+    for edge in edges:
+        for key in (edge.src, edge.dst):
+            if graph.known(key):
+                continue
+            if graph.reads >= ENTRY_BUDGET:
+                return kept, True
+            try:
+                graph.node(key)
+            except Refused:
+                pass
+        kept.append(edge)
+    return kept, False
 
 
 def _other(edge, key):

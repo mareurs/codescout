@@ -2,7 +2,7 @@
 
     codescout box <address> neighbors <key or word> [--in | --out | --both] [--rel <rel>]... [--depth N]
 
-Read-only. Breadth-first from the entry, default `--both` and `--depth 1` (1 to 5). Each edge is printed once as
+Read-only. Breadth-first from the entry, default `--both` and `--depth 1` (1 to 5). Two different direction flags mean `--both`, and the first line says so. Each edge is printed once as
 `<src> --<rel>--> <dst>`, then a blank line and `<key>: <title>` once per entry. `--rel` repeats and replaces the
 default rels (part_of, provides, requires, conflicts_with); `--rel any` walks every edge, citations included.
 The walk reads at most 200 entries and says so when it stops. A negative result names what it searched.
@@ -18,9 +18,9 @@ import promptgraph as pg  # noqa: E402
 
 SPEC = [
     (("key",), {}),
-    (("--in",), {"dest": "direction", "action": "store_const", "const": "in", "default": "both"}),
-    (("--out",), {"dest": "direction", "action": "store_const", "const": "out", "default": "both"}),
-    (("--both",), {"dest": "direction", "action": "store_const", "const": "both", "default": "both"}),
+    (("--in",), {"dest": "directions", "action": "append_const", "const": "in"}),
+    (("--out",), {"dest": "directions", "action": "append_const", "const": "out"}),
+    (("--both",), {"dest": "directions", "action": "append_const", "const": "both"}),
     (("--rel",), {"action": "append", "default": []}),
     (("--depth",), {"type": int, "default": 1}),
 ]
@@ -37,9 +37,14 @@ def main(argv=None):
         key = pg.resolve(ns.key, codescout.box.key(), graph)
         if key != ns.key:
             print(f'neighbors of {key} (matched "{ns.key}")')
-        edges, truncated = pg.walk(graph, key, ns.direction, rels, ns.depth)
+        direction = "both"
+        if len(set(ns.directions or [])) > 1:
+            print("more than one of --in, --out, --both was given: walking both directions")
+        elif ns.directions:
+            direction = ns.directions[0]
+        edges, truncated = pg.walk(graph, key, direction, rels, ns.depth)
         if not edges:
-            print(pg.none_found(key, ns.direction, rels, ns.depth))
+            print(pg.none_found(key, direction, rels, ns.depth))
         else:
             print("\n".join(pg.render(edges, graph)))
         if truncated:

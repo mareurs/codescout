@@ -21,7 +21,7 @@ statuses:
 initial_status: current
 commit: new-entries
 key_style: dated
-hot_cap: 60
+hot_cap: 12
 ---
 
 # {title}

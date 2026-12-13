@@ -92,3 +92,18 @@ def test_a_far_end_that_fails_to_read_is_named_and_the_walk_goes_on(fake, capsys
     out = capsys.readouterr().out
     assert "b --requires--> c" in out
     assert "bad: (cannot be read: " in out and "NOT DONE" not in out
+
+
+def test_two_direction_flags_walk_both_directions_and_say_so(fake, capsys):
+    chain(fake, "requires", "a", "b", "c")
+    assert fake.load("neighbors").main(["b", "--in", "--out"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "more than one of --in, --out, --both was given: walking both directions"
+    assert "a --requires--> b" in lines and "b --requires--> c" in lines
+
+
+def test_one_direction_flag_says_nothing_about_directions(fake, capsys):
+    chain(fake, "requires", "a", "b", "c")
+    assert fake.load("neighbors").main(["b", "--out"]) == 0
+    out = capsys.readouterr().out
+    assert "more than one" not in out and "a --requires--> b" not in out

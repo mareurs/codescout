@@ -86,3 +86,46 @@ def test_a_phrase_that_is_no_key_syntax_still_resolves_by_title(fake, capsys):
     fake.list_entries("one-key")
     assert fake.load("graph").main(["verify at"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == 'graph of one-key (matched "verify at")'
+
+
+def test_a_keyed_graph_of_a_hub_stops_at_the_entry_budget_and_says_so(fake, capsys):
+    for i in range(250):
+        fake.link("hub", "cites", f"leaf{i}")
+    assert fake.load("graph").main(["hub", "--rel", "any"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "stopped after reading 200 entries; narrow --rel or --depth"
+    assert len(fake.gets) == 200
+
+
+def test_the_graph_of_every_entry_stops_at_the_entry_budget_and_says_so(fake, capsys):
+    keys = [f"e{i:03}" for i in range(250)]
+    for a, b in zip(keys, keys[1:]):
+        fake.link(a, "requires", b)
+    fake.list_entries(*keys)
+    assert fake.load("graph").main([]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "stopped after reading 200 entries; narrow --rel or --depth"
+    assert len(fake.gets) == 200
+
+
+def test_a_graph_inside_the_budget_prints_no_budget_line(fake, capsys):
+    fake.link("a", "requires", "b")
+    fake.list_entries("a", "b")
+    assert fake.load("graph").main([]) == 0
+    assert "stopped after" not in capsys.readouterr().out
+
+
+def test_a_word_equal_to_one_whole_title_wins_over_longer_titles_that_hold_it(fake, capsys):
+    fake.add("k-short", "Verify", out=[("provides", "x")])
+    fake.add("k-long", "Verify at the bytes")
+    fake.add("x", "X", kind="feature")
+    fake.list_entries("k-short", "k-long")
+    assert fake.load("graph").main(["verify"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == 'graph of k-short (matched "verify")'
+
+
+def test_two_entries_with_the_same_whole_title_are_still_ambiguous(fake, capsys):
+    fake.add("k-one", "Verify")
+    fake.add("k-two", "Verify")
+    fake.list_entries("k-one", "k-two")
+    assert fake.load("graph").main(["verify"]) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("NOT DONE — ") and "matches 2 entries" in out

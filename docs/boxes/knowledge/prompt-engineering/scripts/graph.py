@@ -5,7 +5,7 @@
 Read-only. With a key: its edges in both directions, one per line as `<src> --<rel>--> <dst>`, a blank line, then
 `<key>: <title>` once per entry. Without a key: the out-edges of every live entry of this collection, each once.
 `--rel` repeats and replaces the default rels (part_of, provides, requires, conflicts_with); `--rel any` walks every edge.
-A word that names one live entry is resolved and said on the first line. A negative result names what it searched.
+The walk reads at most 200 entries and says so when it stops. A word that names one live entry is resolved and said on the first line. A negative result names what it searched.
 A refusal (`NOT DONE — <reason>`, exit 2): an unknown key, a word that matches no entry or several, a bad argument, a failed `doc` call.
 """
 import sys
@@ -33,21 +33,28 @@ def main(argv=None):
             key = pg.resolve(ns.key, box, graph)
             if key != ns.key:
                 print(f'graph of {key} (matched "{ns.key}")')
-            edges = graph.edges(key, "both", rels)
+            edges, truncated = pg.walk(graph, key, "both", rels, 1)
             if not edges:
                 print(pg.none_found(key, "both", rels, 1))
                 return 0
         else:
-            edges, seen = [], set()
+            edges, seen, truncated = [], set(), False
             for entry in pg.live_entries(box):
+                if graph.reads >= pg.ENTRY_BUDGET:
+                    truncated = True
+                    break
                 for edge in graph.edges(entry["key"], "out", rels):
                     if edge not in seen:
                         seen.add(edge)
                         edges.append(edge)
+            edges, cut = pg.within_budget(graph, edges)
+            truncated = truncated or cut
             if not edges:
                 print(f"no edges among the live entries of {box} (rels {pg.describe_rels(rels)})")
                 return 0
         print("\n".join(pg.render(edges, graph)))
+        if truncated:
+            print(pg.budget_line())
         return 0
     except pg.Refused as e:
         print(f"{pg.REFUSAL}{e}")

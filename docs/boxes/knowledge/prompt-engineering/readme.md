@@ -7,7 +7,7 @@ commit: new-entries
 entry_kinds:
 - fragment
 - feature
-hot_cap: 60
+hot_cap: 12
 initial_status: current
 judged_kinds:
 - fragment
