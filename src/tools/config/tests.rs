@@ -4076,6 +4076,29 @@ async fn activation_omits_the_note_after_a_decline() {
 }
 
 #[tokio::test]
+async fn the_note_names_how_to_decline_and_doing_it_silences_the_note() {
+    let (_dir_a, undeclined) = repo_named_my_repo();
+    let result = activate_json(&undeclined).await;
+    let instruction = result["repo_name_unconfirmed"]["instruction"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the note must carry an instruction; got: {result}"));
+    assert!(
+        instruction.contains("`repo_name_declined = true`") && instruction.contains("[project]"),
+        "a user who declines needs a way out that the note names: {instruction}"
+    );
+
+    // Do what the note says, with the line it names, and the nag stops.
+    let (_dir_b, declined) = repo_named_my_repo();
+    std::fs::write(
+        declined.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\nrepo_name_declined = true\n",
+    )
+    .unwrap();
+    let after = activate_json(&declined).await;
+    assert!(after.get("repo_name_unconfirmed").is_none(), "{after}");
+}
+
+#[tokio::test]
 async fn the_compact_form_carries_the_note() {
     let (_dir, root) = repo_named_my_repo();
     let result = activate_json(&root).await;

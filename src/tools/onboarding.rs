@@ -618,6 +618,12 @@ const DECLINED_REMEMBERED_INSTRUCTION: &str = "The user declined to name this re
     again unless they raise it. Run `codescout onboard --repo-name <name>` to set a name, or remove \
     repo_name_declined from .codescout/project.toml to be asked again.";
 
+/// The way out that every "confirm the repo name" instruction names, so the note that repeats at
+/// each activation can end. `ProjectSection::repo_name_declined` is the key; the protected-files
+/// guard lets a tool write it, because it guards `[security]` only.
+pub(crate) const DECLINE_WAY_OUT: &str = "If the user declines, add `repo_name_declined = true` \
+    under `[project]` in .codescout/project.toml, and nobody asks again.";
+
 /// What `checkouts` says when nothing was scanned.
 const NOT_SCANNED: &str = "not scanned";
 
@@ -906,7 +912,7 @@ fn repo_name_block_for(
             "confirmed": false,
             "instruction": format!(
                 "Ask the user to confirm or edit the repo name `{s}`, then run \
-                 `codescout onboard --repo-name <name>`."
+                 `codescout onboard --repo-name <name>`. {DECLINE_WAY_OUT}"
             ),
         })
     };
@@ -2882,6 +2888,20 @@ mod tests {
         assert_eq!(c["collisions"], json!([]), "{c}");
         assert_eq!(c["unverified"], json!([]), "{c}");
         assert!(c.get("instruction").is_none(), "{c}");
+    }
+
+    #[test]
+    fn the_unconfirmed_block_names_how_to_decline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let this = tmp.path().join("this");
+        make_checkout(&this, None, "a");
+        let edge = scanning(&[], Some(tmp.path()), &this);
+        let block = repo_name_block_for(&this, Ok(None), &sname("alpha"), &edge);
+        let text = block["instruction"].as_str().expect("an instruction");
+        assert!(
+            text.contains("`repo_name_declined = true`") && text.contains("[project]"),
+            "a user who declines needs a way out that the block names: {text}"
+        );
     }
 
     #[test]

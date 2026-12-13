@@ -1057,7 +1057,8 @@ fn repo_name_note(project_root: &std::path::Path) -> Option<(&'static str, Value
             let instruction = format!(
                 "Ask the user to confirm or edit the repo name `{suggested}`, then run \
                  codescout onboard --repo-name <name>; the command writes the committed file \
-                 .codescout/repo.toml."
+                 .codescout/repo.toml. {}",
+                crate::tools::onboarding::DECLINE_WAY_OUT
             );
             Some((
                 "repo_name_unconfirmed",
