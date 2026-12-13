@@ -115,6 +115,8 @@ pub struct MockLspClient {
     rename_edit: Option<lsp_types::WorkspaceEdit>,
     /// How many times `document_symbols` was called, answered or failed.
     pub document_symbols_calls: std::sync::atomic::AtomicUsize,
+    /// When `Some`, `workspace_symbols` fails with this message.
+    workspace_symbols_error: Option<String>,
 }
 
 impl MockLspClient {
@@ -146,7 +148,15 @@ impl MockLspClient {
             references_warmup_done: std::sync::atomic::AtomicBool::new(true),
             rename_edit: None,
             document_symbols_calls: std::sync::atomic::AtomicUsize::new(0),
+            workspace_symbols_error: None,
         }
+    }
+
+    /// Make `workspace_symbols` fail with `message`, as the HTML and CSS servers do: they
+    /// answer `-32601` (method not found).
+    pub fn with_workspace_symbols_error(mut self, message: &str) -> Self {
+        self.workspace_symbols_error = Some(message.to_string());
+        self
     }
 
     /// Make `document_symbols` fail for `path` with `message`, as a server does
@@ -312,6 +322,9 @@ impl LspClientOps for MockLspClient {
     }
 
     async fn workspace_symbols(&self, _query: &str) -> anyhow::Result<Vec<SymbolInfo>> {
+        if let Some(message) = &self.workspace_symbols_error {
+            return Err(anyhow::anyhow!("{message}"));
+        }
         Ok(self.workspace_results.clone())
     }
 

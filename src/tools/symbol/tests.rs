@@ -6366,9 +6366,18 @@ async fn restricted_search_fixture(
         std::fs::write(src.join(format!("f{i}.rs")), "fn foo() {}\n").unwrap();
     }
     let client = Arc::new(crate::lsp::mock::MockLspClient::new());
-    let lsp = crate::lsp::mock::MockLspProvider::with_shared_client(client.clone());
-    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-    let ctx = ToolContext {
+    let ctx = ctx_with_client(dir.path(), client.clone()).await;
+    (dir, client, ctx)
+}
+
+/// A context for the project at `root` whose every language is served by `client`.
+async fn ctx_with_client(
+    root: &std::path::Path,
+    client: Arc<crate::lsp::mock::MockLspClient>,
+) -> ToolContext {
+    let lsp = crate::lsp::mock::MockLspProvider::with_shared_client(client);
+    let agent = Agent::new(Some(root.to_path_buf())).await.unwrap();
+    ToolContext {
         agent,
         lsp,
         output_buffer: buf(),
@@ -6379,8 +6388,7 @@ async fn restricted_search_fixture(
         )),
         guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
         workspace_override: None,
-    };
-    (dir, client, ctx)
+    }
 }
 
 /// Branch A of `symbols` had no wall-clock budget: it sent one `documentSymbol` per file until the
@@ -6500,6 +6508,61 @@ async fn a_project_wide_search_logs_each_language_leg_with_its_time_and_outcome(
         .unwrap_or_else(|| panic!("no rust leg line in the log:\n{log}"));
     assert!(leg.contains("elapsed_ms="), "{leg}");
     assert!(leg.contains("outcome=\"answered\""), "{leg}");
+}
+
+/// A project-wide search answered `0 matches` for `card-grid` on 2026-12-13, while
+/// `path="src/dashboard"` found it in two files. The HTML and CSS servers answer
+/// `workspace/symbol` with `-32601`, and tree-sitter extracts no symbol from either language, so
+/// no part of the search covered those files. Such a language's files must be asked with
+/// `documentSymbol`, each only when its text holds the name.
+#[tokio::test]
+async fn a_project_wide_search_asks_document_symbols_where_workspace_symbol_cannot_answer() {
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
+    use crate::tools::symbol::Symbols;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let css_dir = dir.path().join("static");
+    std::fs::create_dir_all(&css_dir).unwrap();
+    let css = css_dir.join("a.css");
+    std::fs::write(&css, ".card-grid { display: grid; }\n").unwrap();
+    std::fs::write(css_dir.join("b.css"), ".other { color: red; }\n").unwrap();
+    let client = Arc::new(
+        crate::lsp::mock::MockLspClient::new()
+            .with_workspace_symbols_error("Method not found")
+            .with_symbols(
+                &css,
+                vec![SymbolInfo {
+                    name: ".card-grid".to_string(),
+                    name_path: ".card-grid".to_string(),
+                    kind: SymbolKind::Class,
+                    file: css.clone(),
+                    start_line: 0,
+                    end_line: 0,
+                    start_col: 0,
+                    children: vec![],
+                    range_start_line: None,
+                    detail: None,
+                }],
+            ),
+    );
+    let ctx = ctx_with_client(dir.path(), client.clone()).await;
+
+    let out = Symbols
+        .call(json!({"name": "card-grid"}), &ctx)
+        .await
+        .unwrap();
+    let text = out.to_string();
+    assert!(
+        text.contains(".card-grid") && text.contains("a.css"),
+        "the CSS selector must be found: {text}"
+    );
+    assert_eq!(
+        client
+            .document_symbols_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "only a.css holds the name, so only a.css is asked: {text}"
+    );
 }
 
 /// A directory search asked the server for every file, so `path="src"` (629 files) took 5629 ms

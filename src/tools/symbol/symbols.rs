@@ -639,6 +639,39 @@ async fn search_files_restricted(
         }
     };
 
+    Ok(search_files(
+        &files,
+        ctx,
+        root,
+        name_ok,
+        name_needle,
+        include_body,
+        depth,
+        kind_filter,
+        budget,
+        matches,
+    )
+    .await)
+}
+
+/// The per-file half of a search: ask `textDocument/documentSymbol` for each of `files` and
+/// collect the matches, skipping a file whose text lacks `name_needle`. Returns the files whose
+/// symbols could not be read and the notice of a search cut by `budget`. The path-restricted
+/// branch calls it on the files under its path; the project-wide branch calls it on the files of
+/// a language that `workspace/symbol` did not cover and tree-sitter cannot extract.
+#[allow(clippy::too_many_arguments)]
+async fn search_files(
+    files: &[PathBuf],
+    ctx: &ToolContext,
+    root: &std::path::Path,
+    name_ok: &(dyn Fn(&SymbolInfo) -> bool + Send + Sync),
+    name_needle: Option<&str>,
+    include_body: bool,
+    depth: usize,
+    kind_filter: Option<&str>,
+    budget: std::time::Duration,
+    matches: &mut Vec<Value>,
+) -> RestrictedSearch {
     let mut unread = Vec::new();
     // The budget's clock starts once the FIRST source file has been searched, so a cold server's
     // first answer (a Gradle import can take a minute) is never charged to it, and a budget of 0
@@ -656,7 +689,7 @@ async fn search_files_restricted(
         std::collections::HashMap::new();
     // Read once: the loop below asks for a server per file.
     let worktrees = crate::util::path_security::list_git_worktrees(root);
-    for file_path in &files {
+    for file_path in files {
         let Some(lang) = ast::detect_language(file_path) else {
             continue;
         };
@@ -751,7 +784,7 @@ async fn search_files_restricted(
             kind_filter,
         );
     }
-    Ok(RestrictedSearch { unread, cut })
+    RestrictedSearch { unread, cut }
 }
 
 /// How long the best-effort "where does the name live" search may run after a path-restricted
@@ -865,6 +898,11 @@ struct WalkAudit {
     /// Source files the walk accepted. Zero here is the strongest signal available
     /// that `root` is not the tree the caller meant.
     accepted: usize,
+    /// Files of a language that `workspace/symbol` did not cover and tree-sitter cannot extract,
+    /// whose language server gave no `documentSymbol` answer.
+    unread_by_lsp: usize,
+    /// The per-file pass over those languages ran out of its time budget.
+    cut: bool,
 }
 
 impl WalkAudit {
@@ -893,6 +931,19 @@ impl WalkAudit {
                  tree-sitter fallback had nothing to search — this zero says nothing about the \
                  symbol. Confirm the active project with workspace(action=\"status\").",
                 root.display(),
+            ));
+        }
+        if self.unread_by_lsp > 0 || self.cut {
+            return Some(format!(
+                "{} source file(s) of a language that `workspace/symbol` does not cover gave no \
+                 symbols, because their language server did not answer{} — this zero may be a \
+                 false negative for those files. Search them with a `path` to see each reason.",
+                self.unread_by_lsp,
+                if self.cut {
+                    ", and the per-file pass ran out of its time budget"
+                } else {
+                    ""
+                },
             ));
         }
         None
@@ -1099,9 +1150,11 @@ fn leg_key(lang: &str, root: &std::path::Path) -> String {
 /// Every tree-sitter extractor takes a symbol's name from the source text (the one
 /// synthesized name, Kotlin's `Companion`, always comes with the literal `companion`
 /// keyword), so a file whose lowercased text lacks the last segment of the lowercased
-/// pattern cannot hold a match. Only a purely identifier-shaped segment qualifies: a
-/// pattern with spaces or punctuation (`impl Foo for Bar`) can match a name the text
-/// spells differently, so it gets no prefilter and parses every file as before.
+/// pattern cannot hold a match. Only a segment of identifier characters and hyphens qualifies:
+/// a pattern with spaces or other punctuation (`impl Foo for Bar`) can match a name the text
+/// spells differently, so it gets no prefilter and parses every file as before. A hyphen is
+/// literal in the names that hold one (a CSS selector `.card-grid`, an HTML `div#card-project`),
+/// and no extractor makes a name with one.
 ///
 /// The path-restricted branch applies the same test before it asks a language server for a file's
 /// symbols. There the names come from the server, not from a tree-sitter extractor; that they hold
@@ -1112,7 +1165,7 @@ fn name_prefilter_needle(pattern_lower: &str) -> Option<&str> {
     let identifier_shaped = !last.is_empty()
         && last
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
     identifier_shaped.then_some(last)
 }
 
@@ -1182,6 +1235,8 @@ async fn search_project_symbols(
     // that follows cannot duplicate a symbol the LSP already found.
     let mut pushed_keys = std::collections::HashSet::<(String, String, i64)>::new();
     let mut join_set = tokio::task::JoinSet::new();
+    // The languages whose `workspace/symbol` answered; see the per-file pass below.
+    let mut answered = std::collections::HashSet::<&str>::new();
     for lang in languages {
         let lsp = ctx.lsp.clone();
         let root = root.to_path_buf();
@@ -1264,12 +1319,13 @@ async fn search_project_symbols(
         // it and this loop runs only inside this async loop behind a real server.
         // A `JoinError` (the task itself panicked) loses the language with it too —
         // pre-existing and unchanged, the old code swallowed both the same way.
-        let Ok((_lang, outcome)) = task_result else {
+        let Ok((lang, outcome)) = task_result else {
             continue;
         };
         let Some(symbols) = outcome else {
             continue;
         };
+        answered.insert(lang);
         for sym in symbols {
             // LSP servers may use fuzzy/prefix matching — re-filter with the
             // CALLER'S predicate. This used to be a hand-rolled copy of the
@@ -1334,6 +1390,38 @@ async fn search_project_symbols(
                 matches.push(v);
             }
         }
+    }
+
+    // A language whose server did not answer `workspace/symbol` (the HTML and CSS servers answer
+    // `-32601`, method not found) and that tree-sitter cannot extract was covered by nothing: a
+    // project-wide search answered `0 matches` for a CSS selector that a path search found. Its
+    // files are asked with `documentSymbol`, each only when its text holds the name.
+    let uncovered: Vec<PathBuf> = files_needing_fallback(&accepted_files)
+        .into_iter()
+        .filter(|path| {
+            ast::detect_language(path).is_some_and(|lang| {
+                !answered.contains(lang) && !crate::ast::parser::supports_symbol_extraction(lang)
+            })
+        })
+        .collect();
+    if !uncovered.is_empty() {
+        let mut found = Vec::new();
+        let outcome = search_files(
+            &uncovered,
+            ctx,
+            root,
+            name_ok,
+            name_prefilter_needle(pattern_lower),
+            include_body,
+            depth,
+            kind_filter,
+            std::time::Duration::from_millis(DEFAULT_RESTRICTED_SEARCH_BUDGET_MS),
+            &mut found,
+        )
+        .await;
+        merge_deduped(found, &mut pushed_keys, matches);
+        audit.unread_by_lsp += outcome.unread.len();
+        audit.cut = outcome.cut.is_some();
     }
 
     // Tree-sitter pass over every accepted file, merged against what the LSP
@@ -1916,8 +2004,20 @@ mod walk_audit_tests {
         let audit = WalkAudit {
             errors: 0,
             accepted: 42,
+            ..Default::default()
         };
         assert_eq!(audit.completeness_warning(Path::new("/repo")), None);
+        // A file of a language no server covered is not a clean zero.
+        let unread = WalkAudit {
+            errors: 0,
+            accepted: 42,
+            unread_by_lsp: 2,
+            cut: false,
+        };
+        let w = unread
+            .completeness_warning(Path::new("/repo"))
+            .expect("files whose server gave no symbols make a zero untrustworthy");
+        assert!(w.contains("2 source file(s)"), "{w}");
     }
 
     /// An unreadable entry means the answer is drawn from part of the tree. The
@@ -1928,6 +2028,7 @@ mod walk_audit_tests {
         let audit = WalkAudit {
             errors: 3,
             accepted: 10,
+            ..Default::default()
         };
         let w = audit
             .completeness_warning(Path::new("/repo"))
@@ -1943,6 +2044,7 @@ mod walk_audit_tests {
         let one = WalkAudit {
             errors: 1,
             accepted: 10,
+            ..Default::default()
         };
         let w1 = one.completeness_warning(Path::new("/repo")).unwrap();
         assert!(w1.contains("1 entry"), "singular form: {w1}");
@@ -1956,6 +2058,7 @@ mod walk_audit_tests {
         let audit = WalkAudit {
             errors: 0,
             accepted: 0,
+            ..Default::default()
         };
         let w = audit
             .completeness_warning(Path::new("/wrong/tree"))
@@ -1980,6 +2083,7 @@ mod walk_audit_tests {
         let audit = WalkAudit {
             errors: 2,
             accepted: 0,
+            ..Default::default()
         };
         let w = audit.completeness_warning(Path::new("/repo")).unwrap();
         assert!(w.contains("false negative"), "{w}");
@@ -2322,6 +2426,11 @@ mod project_search_cost_tests {
             name_prefilter_needle("größe"),
             None,
             "non-ASCII is left to the parser"
+        );
+        assert_eq!(
+            name_prefilter_needle("card-grid"),
+            Some("card-grid"),
+            "a hyphen is literal in the CSS and HTML names that hold one"
         );
     }
 
