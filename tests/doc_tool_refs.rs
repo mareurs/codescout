@@ -1291,6 +1291,13 @@ fn the_scan_is_not_reading_an_empty_corpus() {
              vacuously",
         surfaces.len()
     );
+    let box_text_dir = repo_root().join("docs/boxes/context-engineering/composition/files");
+    assert!(
+        surfaces.iter().any(|p| p.starts_with(&box_text_dir)),
+        "no prompt text file under {} reached the scan — the prompt text that moved into the box \
+             would go unchecked",
+        box_text_dir.display()
+    );
 
     let schemas = tool_params();
     assert!(
