@@ -1,9 +1,9 @@
 ---
 anchors:
 - src/librarian/lifecycle/relations.rs#rel_of_label sha256:32c4e627a60d7b5865083b526001dcafe8e48e7c318d5817c2349ed06d9d2c41
-- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:a26218589a804199e395aeb8f1e1eb0557edd8765ca72c5f53601e48a6b8ff88
+- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:aec46e39786ca2dcd7f699d02fd746f1b16041f934bd242483246e759962324f
 - src/librarian/tools/graph.rs#derived_graph sha256:554e2212f3262f1f76cae9bfb624010dabb44f80ce3f0a40caad2c070a740b68
-- '.codescout/box/templates/context-map/readme.md sha256:3f8d3ef49e010cc980cdc6da77275756290815edd08d5c96d42401ff7e921eb5'
+- .codescout/box/templates/context-map/readme.md sha256:ec0448923bfea74bf8f86c90f6b7620863fa2b58718f7b4ca74928fd16d6952c
 ---
 
 # Prompt engineering graph: prompts decomposed into fragments and features, with traversal verbs
@@ -85,8 +85,8 @@ the trigger for moving them into Rust (see Approaches).
 ## Constraints (verified 2026-12-13)
 
 - **Anchors are local to one repository.** `parse_target` refuses an absolute path and a `..`
-  component (`src/librarian/lifecycle/anchor/mod.rs:122`); `prepare` requires a committed file in the
-  same checkout (`src/librarian/lifecycle/anchor/prepare.rs:87`). So a codescout box can anchor only
+  component (`src/librarian/lifecycle/anchor/mod.rs:144`); `prepare` requires a committed file in the
+  same checkout (`src/librarian/lifecycle/anchor/prepare.rs:99`). So a codescout box can anchor only
   codescout prompts, and overseer prompts need the collection in the overseer repository.
 - **`doc graph` walks outgoing edges only, to depth 1–3** (`derived_graph`,
   `src/librarian/tools/graph.rs:67`). **`doc get` with `include_links=true, links_direction="in"|"out"|"both"`
