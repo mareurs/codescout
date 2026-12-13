@@ -1,0 +1,121 @@
+# P2: shared memory topics become box entries — Implementation Plan (DRAFT, NOT EXECUTABLE)
+
+> **For agentic workers:** this is a draft. Do not execute a task until every gate in "Gates" is open. When they are, use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
+
+**Goal:** Move the shared topics of `.codescout/memories/` into box entries, one group at a time, with a route left behind for every read.
+
+**Architecture:** A topic becomes one entry (or an index entry with child entries when it is over 8 KB) in a ledger collection. The cut by `## ` heading, the `entry_cap` and `promote` already exist in the binary (S1, S1.5). The move is a script on top of them, not new server code. The server changes only at the end, for the six names of `MEMORY_ROWS`.
+
+**Tech Stack:** `codescout box` verbs (`add`, `promote`, `check`), `codescout box repoint`, `codescout py`, `.codescout/usage.db`.
+
+**Spec:** `docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md` (amendment of 2026-12-13, P2; steps S3 and S5). Numbers: `docs/boxes/knowledge-log/memory-architecture-session-log/2026-12-13-inventory-of-the-73-memory-topics-for-p2-size-reads-citers.md` (the table and the script `files/<key>/inventory.py`; re-run it before each group, because the numbers are a state, not a verdict).
+
+## Gates (all must be open before Task 1)
+
+1. **S2 ruling.** Not before 2026-12-22 16:00 UTC, by `s2_live_measure.py`. P2 belongs to S3–S5, which the ADR drops if S2 fails ("Decides when").
+2. **Operator ruling A.** Does S2 decide delivery only, or also S3–S5? The "go" of 2026-12-13 does not answer it.
+3. **Operator ruling B.** What is left of P1: the hook line `codescout MEMORIES:` (`claude-plugins/codescout-companion/hooks/session-start.mjs:244`), H1 titles in `memory(action="list")`, or neither.
+4. **Operator approval of this plan.** The ADR stays `proposed`; a plan may be drafted but not executed.
+
+## Global Constraints
+
+- Move by group, never all at once (ADR alternative B, the rewrite trap).
+- Do not push. Commit by pathspec in this shared checkout.
+- Keep `codescout box` and its `--json` read contract stable: the overseer reads `box decisions --json` and `box timeline --json`.
+- An entry is at most 8192 B (`entry_cap`). A body over it is cut at `## ` headings; a body with none is refused.
+- No topic moves before the inventory lists who cites it, and the inventory is re-run first.
+- Pass for a moved topic (S3): no read of it ends without a route to its entry.
+
+## Review Focus
+
+- **The map names six topics.** `MEMORY_ROWS` in `src/map/mod.rs` renders `development-commands`, `gotchas`, `architecture`, `conventions`, `domain-glossary` and `project-overview` as `memory <topic>` rows. A moved topic must still resolve there, or the map must change in the same commit.
+- **Other repositories use the same tool.** `/home/marius/work/claude/overseer/.codescout/memories/` holds topics (`architecture`, `conventions`, `onboarding`). Removing `memory(topic=…)` breaks them. P2 therefore does not remove the tool.
+- **Private and member topics have no box.** `.codescout/private-memories/` (4 entries) and `.codescout/projects/<id>/memories` still use `memory` and `SemanticMemoryStore`. They wait for the horizon entry `2026-11-22-a-local-box-the-box-structure-outside-git-with-a-local-git`.
+- **A stub still earns reads.** `gotchas` is a stub since 2026-11-23 and still had 19 reads in 12 sessions on 2026-12-13.
+- **`onboarding` is written by a flow.** The onboarding prompt and `src/tools/run_command/tests.rs` expect the file; it stays.
+- **Anchors differ in kind.** A sidecar `.anchors.toml` holds content hashes for paths; an entry anchor is checked by `check` and `heal`. A move must carry each anchor over, or say which one it dropped.
+
+## File Structure
+
+- Create: `docs/boxes/knowledge/reference/readme.md` — the ledger for `reference` entries (copy the shape of `docs/boxes/knowledge/laws/readme.md`: `entry_cap: 8192`, `in-force: deferred` with `revisit_by`, `superseded` and `dropped` terminal).
+- Create: `docs/boxes/knowledge/research/readme.md` — the research ledger (`reference: deferred`), unless Task 1 finds that one collection serves both.
+- Create: a migration script for `codescout py`, kept beside the inventory script (location decided in Task 2).
+- Modify, late: `src/map/mod.rs` (`MEMORY_ROWS`), `src/map/gather.rs`, `src/tools/memory/mod.rs` (write refusal over 8 KB), and the prompts under `src/prompts/` that name `memory(action="read", topic=…)`.
+
+## Task 1: The target collections
+
+**Files:** Create `docs/boxes/knowledge/reference/readme.md` and, if needed, `docs/boxes/knowledge/research/readme.md`.
+
+**Interfaces:**
+- Produces: collection addresses `knowledge/reference` and `knowledge/research`; each accepts `codescout box <key> add --kind reference`.
+
+- [ ] **Step 1:** Find out how a collection is created today. The `codescout box` card lists templates (`adr`, `constitution`, `laws`, `probes`, `residuals`, …); the skill `codescout-companion:box-layout` covers when a box is wanted. Not verified here: whether a `reference` template exists.
+- [ ] **Step 2:** Write the readme. Kinds: `reference`. Statuses: `new: open`, `in-force: deferred`, `superseded`, `dropped` (terminal). `anchored_kinds: [reference]`.
+- [ ] **Step 3:** Run `codescout box knowledge/reference check`. Expected: no findings.
+- [ ] **Step 4:** Add one throw-away entry over 8192 B with `## ` headings. Expected: an index entry and one child per section. Close it as `dropped`.
+- [ ] **Step 5:** Commit by pathspec.
+
+## Task 2: The migration script (dry run first)
+
+**Files:** Create the script; Test: a fixture topic under `tests/fixtures/`.
+
+**Interfaces:**
+- Produces: `migrate(topic: str, target: str, dry_run: bool = True) -> Plan`, where `Plan` lists the entries to add, the anchors carried, the citations to repoint and the stub to write.
+
+- [ ] **Step 1:** Test `test_no_body_byte_is_lost`: the concatenated bodies of the index entry and its children equal the topic body, minus the H1 line used as title.
+- [ ] **Step 2:** Test `test_anchors_are_carried`: each path in the sidecar `.anchors.toml` becomes `--anchor <path>` on the entry, or the plan names it as dropped.
+- [ ] **Step 3:** Test `test_created_date_comes_from_metadata`: the date from `.metadata.toml` (4 exist) or from git (`src/memory/metadata.rs`).
+- [ ] **Step 4:** Implement through `codescout box <target> add` and `codescout box repoint`. Title: the H1 when there is one (70 of 73 have one); else the file name.
+- [ ] **Step 5:** Write the stub: a one-line H1 and a pointer to the entry, as `gotchas` does. A topic with 0 reads and 0 citers in the inventory is deleted, not stubbed.
+- [ ] **Step 6:** Run the dry run on `research/setup-ab-fresh-v2-screen-20261109` (1.3 KB, 0 reads, 0 citers). Expected: a plan, no write.
+
+## Task 3: Pilot with one topic
+
+- [ ] **Step 1:** Run Task 2's script live on the pilot topic of Task 2, Step 6.
+- [ ] **Step 2:** Check: `memory(action="read", topic=…)` returns a route to the entry; `box <target> check` has no findings; `repoint` left no dead citation (`codescout box check`).
+- [ ] **Step 3:** Commit by pathspec. Stop and ask the operator before Task 4.
+
+## Task 4: Group order (one group per pass; re-run the inventory before each)
+
+Groups follow S3 and the inventory (counts as of 2026-12-13):
+
+| Group | Topics | Why this place in the order |
+|-|-|-|
+| `*-state` | 4: `albert-feedback-state`, `artifact-identity-state` (41 KB, 47 reads), `lsp-worktree-routing-state-20261118`, `research/python-script-runner-state-20261117` | S3 names them first; precedent `box-pattern-state` (2026-11-20). Each needs a live stream box; check that before the move. |
+| `research/*` | 43 (225 KB; the 44th, `python-script-runner-state-20261117`, is in the first group); 12 have no read and no citer | Few citers: none in `src/` or hooks; one in a `CLAUDE*.md` file (`hint-channel-authority`); 10 are cited by box entries, which `box repoint` rewrites. |
+| reference | 18 | Rule-like topics (for example `test-design-discipline`, `claude-code-mcp-env`) may go to `laws` instead; the operator rules on each. |
+| stays until the map changes | 6 (`MEMORY_ROWS` five, `onboarding`) | Last: needs `src/map/mod.rs`, `src/map/gather.rs` and prompt edits in the same change. |
+| delete | `zz-probe-shared` | A probe fixture; check which probe uses it first. |
+
+- [ ] **Step 1 (per group):** Re-run `inventory.py 30 --md`; compare with the table of this plan's spec. If a topic gained a citer in `src/` or the hooks, move it to the last group.
+- [ ] **Step 2 (per group):** Run the script in dry run, give the operator the plan, then run it live.
+- [ ] **Step 3 (per group):** Pass rule: `memory read` of each moved topic returns a route; `codescout box check` is clean; the reads of the group in `usage.db` still end in a `show` of the entry (measure after 7 days, not on the day).
+- [ ] **Step 4 (per group):** Commit by pathspec; one commit per group.
+
+## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
+
+**Files:** Modify `src/tools/memory/mod.rs`; its tests in `src/tools/memory/tests.rs`.
+
+- [ ] **Step 1:** Test: a topic write of a shared topic over 8 KB is refused and names `knowledge/reference` as the target.
+- [ ] **Step 2:** Implement the refusal. A private topic and a member topic are not refused: they have no box yet.
+- [ ] **Step 3:** Update `src/prompts/` text that names the topic read as the way to get repo knowledge (`project-activation-bootstrap*.md`, `workspace_onboarding_prompt.md`), following `src/prompts/README.md`.
+- [ ] **Step 4:** Run `./scripts/gate.sh`.
+
+## Not in this plan
+
+- Removing `memory(topic=…)`, `SemanticMemoryStore` and the sidecars. They stay while private topics, member topics and other repositories (the overseer) use them. This is a P2b that waits for the local box (horizon) and a notice to those repositories.
+- The hook line (ruling B) and the five plugin profiles.
+- P3 to P5.
+
+## Open questions for the operator
+
+1. One collection `reference` and one `research`, or one for both? (Task 1.)
+2. Rule-like topics: `laws` or `reference`? (Task 4, group 3.)
+3. A stub or a deletion for a topic with reads? The plan stubs when the inventory shows a read in 30 days.
+4. Box v2 (accepted 2026-12-08) will name a core type set; its types are not built. This plan uses collection readmes, which work today. If the type set ships first, the readmes become one-line type names; no entry changes.
+
+## Self-review
+
+- Spec coverage: S3 (state topics, research) is Task 4 groups 1–2; S5 as far as it is safe is Task 5; the move of the six map names is the last group.
+- Confidence: medium for Tasks 1–3 (the verbs exist); low for the order of groups 3–5 and for the claim that no other repository depends on a topic (only the overseer was looked at).
+- Not verified: how a new collection is created; whether `promote` and `add` accept `--anchor` for a path in a moved topic's sidecar; whether each `*-state` topic has a live stream box.
