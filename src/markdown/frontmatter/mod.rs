@@ -1,5 +1,3 @@
-pub(crate) mod flat_edit;
-
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -81,10 +79,9 @@ pub fn reserved_keys_in_extra(
 
 /// Exact byte bounds of a YAML frontmatter block at the start of a markdown document.
 ///
-/// The single delimiter framer shared by [`parse`], [`replace_body`], and
-/// [`flat_edit::extract_frontmatter`], so typed reads, preserving splices, and
-/// `edit_file(frontmatter=...)` always agree on whether a document carries frontmatter and where
-/// its YAML and body bytes lie.
+/// The single delimiter framer shared by [`parse`] and [`replace_body`], so typed reads and
+/// preserving splices always agree on whether a document carries frontmatter and where its YAML
+/// and body bytes lie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FrontmatterBounds {
     /// Byte offset where the YAML content starts (immediately after opening `---\n` or `---\r\n`).
@@ -721,50 +718,6 @@ mod tests {
     fn rejects_malformed_yaml() {
         let doc = "---\nkind: [unclosed\n---\nbody\n";
         assert!(parse(doc).is_err());
-    }
-
-    #[test]
-    fn typed_parse_and_flat_edit_agree_on_every_framing_case() {
-        let cases = [
-            "# no frontmatter\nbody\n",
-            "---\nkind: spec\nstatus: open\n---\n\nbody\n",
-            "---\r\nkind: spec\r\nstatus: open\r\n---\r\n\r\nbody\r\n",
-            "---\nkind: spec\n---",
-            "---\n\n---\nbody\n",
-            "---   \nkind: spec\n---\nbody\n",
-            "---\nkind: spec\nno closing delimiter\n",
-        ];
-        for doc in cases {
-            let typed = parse(doc);
-            let flat = flat_edit::extract_frontmatter(doc);
-            match (&typed, &flat) {
-                (Ok((Some(_), typed_body)), Ok(Some(raw))) => {
-                    assert_eq!(
-                        &doc[raw.body_start..],
-                        *typed_body,
-                        "body mismatch: {doc:?}"
-                    );
-                }
-                (Ok((None, typed_body)), Ok(None)) => {
-                    assert_eq!(*typed_body, doc, "no-fm body mismatch: {doc:?}");
-                }
-                (Err(_), Err(_)) => {}
-                other => panic!("framing diverged on {doc:?}: {other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn flat_edit_splice_back_preserves_crlf_and_eof_without_newline() {
-        let crlf = "---\r\nstatus: open\r\n---\r\nbody\r\n";
-        let raw = flat_edit::extract_frontmatter(crlf).unwrap().unwrap();
-        let out = flat_edit::splice_back(crlf, &["status: fixed".to_string()], &raw);
-        assert_eq!(out, "---\r\nstatus: fixed\r\n---\r\nbody\r\n");
-
-        let eof_no_nl = "---\nstatus: open\n---";
-        let raw = flat_edit::extract_frontmatter(eof_no_nl).unwrap().unwrap();
-        let out = flat_edit::splice_back(eof_no_nl, &["status: fixed".to_string()], &raw);
-        assert_eq!(out, "---\nstatus: fixed\n---");
     }
 
     /// docs/issues/2026-10-17-no-test-validates-the-frontmatter-of-docs-issues-files-a-glued-key-line-and-two-broken-archive-files-went-unnoticed.md

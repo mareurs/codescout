@@ -465,8 +465,7 @@ impl Tool for EditFile {
     fn description(&self) -> &str {
         "Edit a file. Text: exact old_string/new_string (whitespace-sensitive; re-indent retry \
              in brace languages), insert prepend/append, replace_all, or edits[] applied \
-             atomically. Markdown: heading-addressed section edits, edits[] of heading items, \
-             frontmatter {set, delete} — one atomic write."
+             atomically. Markdown: heading-addressed section edits, edits[] of heading items."
     }
 
     fn long_docs(&self) -> Option<&str> {
@@ -501,22 +500,6 @@ impl Tool for EditFile {
                 },
                 "include_subsections": { "type": "boolean", "default": false, "description": "Markdown only, for action='replace': opt in to consuming nested sub-headings." },
                 "force": { "type": "boolean", "default": false, "description": "Markdown only: bypass the body-shrink guard. Required when the write would cut the file by >50% in bytes or lines." },
-                "frontmatter": {
-                    "type": "object",
-                    "description": "Markdown only: mutate the YAML frontmatter block at the start of the file. Flat keys only. Combinable atomically with `edits` or `heading`+`action` in the same call. Example: `{set: {status: \"fixed\"}, delete: [\"legacy_field\"]}`.",
-                    "properties": {
-                        "set": {
-                            "type": "object",
-                            "additionalProperties": true,
-                            "description": "Key → value pairs to set (upsert)."
-                        },
-                        "delete": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "Keys to remove; a missing key is ignored."
-                        }
-                    }
-                },
                 "edits": {
                     "type": "array",
                     "items": {
@@ -552,18 +535,9 @@ impl Tool for EditFile {
         // hand-written array rather than `crate::fs::PATH_PARAM_ALIAS_MAP` —
         // same shape `edit_code` already carries, and for the same reason.
         //
-        // The rule the rename applies, stated here because it is DERIVABLE and
-        // not a vocabulary to memorise: a tool's text parameter is `body` when
-        // the tool also takes a contrasting sibling (`frontmatter` here,
-        // `attributes` on `edit_code`), and `content` otherwise. `create_file`
-        // and `memory` have no such sibling and correctly keep `content`.
-        // `edit_file` was the one tool on the wrong side of it, and its own
-        // schema already admitted so — the old description read "new content
-        // ... (body only — heading preserved on replace)".
-        //
-        // `edits[]` ITEMS keep `content`: an item has no `frontmatter` sibling,
-        // so the rule does not reach it, and `normalize_params` rewrites
-        // top-level keys only and would not repair it if it did.
+        // The top-level text parameter is `body`, as on `edit_code`; `create_file` and
+        // `memory` keep `content`. `edits[]` ITEMS keep `content`, and `normalize_params`
+        // rewrites top-level keys only, so it would not repair an item.
         &[
             ("file_path", "path"),
             ("relative_path", "path"),
@@ -583,11 +557,20 @@ impl Tool for EditFile {
         )?;
         let new_string = input["new_string"].as_str().unwrap_or("");
 
-        // Gate: route heading-addressed / frontmatter markdown grammar to
-        // markdown::edit. Plain old_string/new_string, insert, and replace_all
-        // all stay on this path regardless of extension — only `heading`,
-        // `action`, `frontmatter`, or a heading-addressed `edits[]` item
-        // trips the redirect, and only on a .md/.markdown path.
+        // `frontmatter` is not a parameter. A call that still carries it would apply its body
+        // edit and drop the key without a word, so it is refused with the calls that replace it.
+        if input.get("frontmatter").is_some_and(|v| !v.is_null()) {
+            return Err(crate::error::RecoverableError::with_hint(
+                "edit_file has no `frontmatter` parameter",
+                "A box entry: `codescout box <box> edit <entry> '{\"fields\":{...}}'`. A file with a librarian `id:`: `codescout call doc '{\"action\":\"update\",\"id\":\"...\",\"patch\":{...}}'`. Any other .md: old_string/new_string on the frontmatter line.",
+            )
+            .into());
+        }
+
+        // Gate: route heading-addressed markdown grammar to markdown::edit. Plain
+        // old_string/new_string, insert, and replace_all all stay on this path regardless of
+        // extension — only `heading`, `action`, or a heading-addressed `edits[]` item trips the
+        // redirect, and only on a .md/.markdown path.
         let is_md = path.ends_with(".md") || path.ends_with(".markdown");
         let edits_arr = input["edits"].as_array();
         let heading_items = edits_arr
@@ -596,13 +579,11 @@ impl Tool for EditFile {
         let plain_items = edits_arr
             .map(|e| e.len().saturating_sub(heading_items))
             .unwrap_or(0);
-        let heading_grammar = input["heading"].is_string()
-            || input["action"].is_string()
-            || input["frontmatter"].is_object()
-            || heading_items > 0;
+        let heading_grammar =
+            input["heading"].is_string() || input["action"].is_string() || heading_items > 0;
         if heading_grammar && !is_md {
             return Err(crate::error::RecoverableError::with_hint(
-                "heading, action, frontmatter and heading-addressed edits[] apply to markdown files only",
+                "heading, action and heading-addressed edits[] apply to markdown files only",
                 "For non-markdown files use old_string/new_string, insert, or replace_all.",
             )
             .into());

@@ -237,13 +237,11 @@ naming the format mismatch, not a param dropped on the floor.
 `heading`/`action`/`body` to `edit_file` — do not try to fake
 section addressing with `old_string`/`new_string` line hunting. Use
 `edit_file(path, action="replace|insert_before|insert_after|remove|
-edit", heading="...", body="...")`. (`body`, not `content`: the tool
-also takes `frontmatter`, and a text parameter is `body` wherever the
-tool has a contrasting sibling like that. Inside `edits[]` the item key
-stays `content` — an item has no such sibling.)
+edit", heading="...", body="...")`. (`body`, not `content`; inside `edits[]` the
+item key stays `content`.)
 
 <!-- @seg iron-law-markdown-edit-gate -->
-**Gate fires when** `heading`, `action`, `frontmatter`, or a
+**Gate fires when** `heading`, `action`, or a
 heading-addressed `edits[]` item is passed on a non-`.md`/`.markdown`
 path — this grammar is markdown-only, so `edit_file` refuses it
 elsewhere rather than silently ignoring it. On a `.md`/`.markdown`
@@ -275,9 +273,10 @@ atomically for either grammar. Use for multi-section edits in one
 call.
 
 <!-- @seg iron-law-markdown-edit-frontmatter -->
-**Frontmatter:** `edit_file` accepts a top-level `frontmatter: {set,
-delete}` for YAML frontmatter mutations, combinable atomically with
-body edits (`edits` or `heading`+`action`) in the same call.
+**Frontmatter:** `edit_file` has no frontmatter parameter. A box entry:
+`codescout box <box> edit <entry> '{"fields":{...}}'`. A file with a
+librarian `id:`: `doc(action="update", id=…, patch={…})`. Any other `.md`:
+`old_string`/`new_string` on the frontmatter line.
 
 <!-- @seg iron-law-subagent-brief-rule -->
 ## Iron Law 6: subagent dispatch — parent briefs

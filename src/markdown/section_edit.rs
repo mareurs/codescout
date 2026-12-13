@@ -1,5 +1,5 @@
-//! Heading-addressed edits of a markdown document: replace, insert or remove a section, edit
-//! text inside one, and mutate the frontmatter. Pure text in, text out; the `edit_file` tool
+//! Heading-addressed edits of a markdown document: replace, insert or remove a section, and edit
+//! text inside one. Pure text in, text out; the `edit_file` tool
 //! (`crate::tools::markdown::edit_markdown::edit`) and the librarian both call it.
 
 use std::ops::Range;
@@ -7,7 +7,6 @@ use std::ops::Range;
 use anyhow::Result;
 use serde_json::Value;
 
-use super::frontmatter::flat_edit as frontmatter;
 use super::prompt_markers;
 use crate::error::RecoverableError;
 
@@ -561,9 +560,8 @@ pub(crate) fn subsection_guard_error(
 ///
 /// `body_key` is the name of the whole-section text key AT THIS LEVEL, and it is
 /// a parameter rather than a constant because the two levels genuinely differ:
-/// `edit_file`'s top-level parameter is `body` (it has a contrasting
-/// `frontmatter` sibling), while an `edits[]` / `body_edits[]` ITEM has no
-/// frontmatter sibling and keeps `content`. Checking both spellings everywhere
+/// `edit_file`'s top-level parameter is `body`, while an `edits[]` / `body_edits[]`
+/// ITEM keeps `content`. Checking both spellings everywhere
 /// was the alternative and was rejected: each level would carry one branch no
 /// caller can reach, and the remedy text below would have to name a key the
 /// caller cannot pass — the shape this repo records as untested residue that
@@ -1134,73 +1132,6 @@ pub(crate) fn perform_scoped_edit<'q, Q: Into<crate::markdown::headings::Heading
 // Markdown edit implementation
 // ---------------------------------------------------------------------------
 
-/// Apply a JSON-shaped frontmatter mutation request to a markdown source.
-///
-/// `param` is the value of the tool's `frontmatter` field — expected to be an
-/// object with optional `set` (object: key → JSON value) and `delete` (array of
-/// strings) sub-fields. At least one of the two must be non-empty.
-///
-/// When the file has no existing frontmatter block, `set:` operations
-/// synthesize a new block at the head of the file; `delete:`-only operations
-/// are an idempotent no-op (nothing to delete from a non-existent block).
-///
-/// Returns the rewritten file content with the frontmatter block updated and
-/// the body preserved verbatim.
-pub(crate) fn apply_frontmatter_mutation(content: &str, param: &Value) -> Result<String> {
-    let obj = param.as_object().ok_or_else(|| {
-        RecoverableError::with_hint(
-            "frontmatter param must be an object",
-            "Pass `frontmatter: {set: {key: value}, delete: [keys]}`.",
-        )
-    })?;
-
-    let set: serde_json::Map<String, Value> = obj
-        .get("set")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default();
-    let delete: Vec<String> = obj
-        .get("delete")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    if set.is_empty() && delete.is_empty() {
-        return Err(RecoverableError::with_hint(
-            "frontmatter param requires at least one of `set` or `delete`",
-            "Pass `frontmatter: {set: {key: value}}` or `frontmatter: {delete: [keys]}`.",
-        )
-        .into());
-    }
-
-    match frontmatter::extract_frontmatter(content)? {
-        Some(fm) => {
-            let new_block = frontmatter::apply_ops(&fm.lines, &set, &delete)?;
-            Ok(frontmatter::splice_back(content, &new_block, &fm))
-        }
-        None => {
-            if set.is_empty() {
-                return Ok(content.to_string());
-            }
-            let new_block = frontmatter::apply_ops(&[], &set, &delete)?;
-            let mut out = String::from("---\n");
-            for line in &new_block {
-                out.push_str(line);
-                out.push('\n');
-            }
-            out.push_str("---\n");
-            if !content.is_empty() && !content.starts_with('\n') {
-                out.push('\n');
-            }
-            out.push_str(content);
-            Ok(out)
-        }
-    }
-}
 /// Normalized Levenshtein similarity in [0.0, 1.0] (1.0 = identical). Test-only:
 /// production code now compares an anchor against the best-matching SUBSTRING
 /// of a window (`best_substring_similarity`, `7f6b9d873db9ce10`) rather than
