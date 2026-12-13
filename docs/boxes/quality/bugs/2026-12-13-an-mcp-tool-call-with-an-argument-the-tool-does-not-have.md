@@ -57,7 +57,7 @@ Red first: 6 of the 8 failed on the assertion before the fix. Mutation: with the
 
 ## Resume
 
-Done. Not measured: whether the per-key refusals in `grep` (`output_mode`), `run_command` (`timeout`), `references` (`detail_level`) and `memory` (`project`) now repeat their message through the generic note on the error path. By the code they should, because their keys are undeclared and the error path carries `param_corrections`. A test would settle it. Remove a refusal's own text only after that test.
+Done. The open edge was measured on 2026-12-13 with a probe through `call_tool_inner`: for `grep` `output_mode` and `run_command` `timeout` the generic note ("not applied") was FALSE, because those tools apply the value under another name ("understood as mode=files", "Interpreted 5 as seconds"); for `references` `detail_level` and `memory` `project` it repeated the tool's own refusal. Fixed in `815136c23`: the four keys are listed in each tool's `accepted_undeclared_params`, and `a_tool_that_answers_a_key_by_name_does_not_get_the_generic_note_too` fails when the note returns. Rule for the next tool that answers a key by name: list the key there.
 
 ## Closed
 
