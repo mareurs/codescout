@@ -1670,7 +1670,7 @@ async fn create_text_file_writes_content() {
         .await
         .unwrap();
 
-    assert_eq!(result, "ok");
+    assert_eq!(result["status"], "ok");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello file");
 }
 
@@ -1692,7 +1692,7 @@ async fn create_file_accepts_file_path_alias() {
         .await
         .unwrap();
 
-    assert_eq!(result, "ok");
+    assert_eq!(result["status"], "ok");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "via alias");
 }
 
@@ -2552,7 +2552,7 @@ async fn create_file_ack_replay_writes_and_approves_dir() {
         .call(json!({ "path": handle }), &ctx)
         .await
         .expect("replay should succeed");
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
     assert_eq!(
         std::fs::read_to_string(&target).unwrap(),
         "300 lines of plan"

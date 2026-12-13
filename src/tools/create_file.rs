@@ -214,7 +214,11 @@ impl Tool for CreateFile {
         ctx.agent
             .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)
             .await;
-        Ok(json!("ok"))
+        Ok(crate::tools::write_report::annotate(
+            json!("ok"),
+            crate::tools::write_report::whole_file_lines(content),
+            &[],
+        ))
     }
 }
 
@@ -362,7 +366,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(out, json!("ok"));
+        assert_eq!(out["status"], "ok");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "FRESH");
         assert_eq!(names(&dir.path().join("sub")), vec!["new.txt".to_string()]);
     }
@@ -499,5 +503,61 @@ mod tests {
             !dir.path().join("trail").exists(),
             "nothing may be created for a refused path"
         );
+    }
+
+    #[tokio::test]
+    async fn create_file_answer_names_the_whole_file_and_checks_nothing() {
+        let (dir, ctx) = project_ctx().await;
+        let file = dir.path().join("w.txt");
+
+        let out = CreateFile
+            .call(
+                json!({ "path": file.to_str().unwrap(), "content": "a\nb\nc\n" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(out["status"], "ok", "{out}");
+        assert_eq!(out["lines"], json!(["1-3"]), "{out}");
+        assert_eq!(out["checked"], json!([]), "{out}");
+    }
+
+    #[tokio::test]
+    async fn create_file_overwrite_names_the_whole_file() {
+        let (dir, ctx) = project_ctx().await;
+        let file = dir.path().join("o.txt");
+        std::fs::write(&file, "0123456789\n".repeat(10)).unwrap();
+
+        let out = CreateFile
+            .call(
+                json!({
+                    "path": file.to_str().unwrap(),
+                    "content": "a\nb\n",
+                    "overwrite": true,
+                    "force": true
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(out["lines"], json!(["1-2"]), "{out}");
+    }
+
+    #[tokio::test]
+    async fn create_file_empty_names_no_lines() {
+        let (dir, ctx) = project_ctx().await;
+        let file = dir.path().join("e.txt");
+
+        let out = CreateFile
+            .call(
+                json!({ "path": file.to_str().unwrap(), "content": "" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(out["lines"], json!([]), "{out}");
     }
 }

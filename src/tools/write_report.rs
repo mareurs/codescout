@@ -5,6 +5,7 @@ use git2::{DiffOptions, Patch};
 use serde_json::{json, Value};
 
 /// The most ranges one answer lists. More ranges end in one `"+N more"` entry.
+// cap-class: RESULT_CAP write_report.lines — probed
 const MAX_RANGES: usize = 10;
 
 /// A check that ran on a write and passed. A check that was skipped, or that
