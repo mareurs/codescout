@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: the tee test finish_does_not_wait_for_a_stream_that_stays_open asserts a 5 s wall-clock bound and can fail on a machine that stalls the test
+closed: 2026-12-13
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-13 open -> fixed codescout:e9c710d3-2133-418f-9ac9-90446b88c0c1'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-12-13
 unverified: 'Not reproduced: no run under load was made. The risk is read from the test and from Tee::finish.'
 ---
 
@@ -46,3 +48,7 @@ If this test ever goes red in a gate, record the load at that moment (`uptime`) 
 
 ## References
 `src/cli/tee.rs`; plan `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md` (Task 2, final review).
+
+## Closed
+
+Verified at HEAD 2026-12-13: `finish_does_not_wait_for_a_stream_that_stays_open` (src/cli/tee.rs) runs `finish` on its own thread and bounds it with `recv_timeout(30 s)`; the comment says the bound tells "returns" from "never returns". Landed in 4e107a126 (2026-11-28). The entry's first option was already applied.
