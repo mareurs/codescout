@@ -3345,7 +3345,7 @@ fn static_doc_sources() -> Vec<crate::mcp_resources::doc::DocSource> {
                  augmentation lifecycle, librarian actions."
                     .into(),
             ),
-            content: crate::prompts::stripped!(include_str!("prompts/guides/librarian.md")),
+            content: crate::prompts::assembled!("guides/librarian.md"),
         },
     ]
 }
@@ -8230,36 +8230,47 @@ mod tests {
         );
     }
 
-    /// URIs of the `sources` whose text holds a `@seg` marker: a line for the author, which no
-    /// text a model reads may hold.
-    fn doc_sources_holding_a_seg_marker(
+    /// URIs of the `sources` whose text holds a `@seg` marker or a `@box` line: lines for the
+    /// author, which no text a model reads may hold.
+    fn doc_sources_holding_a_prompt_marker(
         sources: &[crate::mcp_resources::doc::DocSource],
     ) -> Vec<String> {
         sources
             .iter()
-            .filter(|src| crate::prompts::holds_seg_marker(src.content))
+            .filter(|src| {
+                crate::prompts::holds_seg_marker(src.content)
+                    || src
+                        .content
+                        .lines()
+                        .any(crate::markdown::prompt_assembly::is_box_line)
+            })
             .map(|src| src.uri.clone())
             .collect()
     }
 
     #[test]
-    fn static_doc_sources_hold_no_seg_marker() {
+    fn static_doc_sources_hold_no_prompt_marker() {
         // The check can fail: a source whose text holds a marker is reported.
-        let marked = crate::mcp_resources::doc::DocSource {
-            uri: "doc://marked".into(),
-            name: "marked".into(),
-            description: None,
-            content: "one\n<!-- @seg name -->\ntwo\n",
-        };
-        assert_eq!(
-            doc_sources_holding_a_seg_marker(&[marked]),
-            ["doc://marked"]
-        );
+        for content in [
+            "one\n<!-- @seg name -->\ntwo\n",
+            "one\n<!-- @box -->\ntwo\n",
+        ] {
+            let marked = crate::mcp_resources::doc::DocSource {
+                uri: "doc://marked".into(),
+                name: "marked".into(),
+                description: None,
+                content,
+            };
+            assert_eq!(
+                doc_sources_holding_a_prompt_marker(&[marked]),
+                ["doc://marked"]
+            );
+        }
 
-        let holding = doc_sources_holding_a_seg_marker(&super::static_doc_sources());
+        let holding = doc_sources_holding_a_prompt_marker(&super::static_doc_sources());
         assert!(
             holding.is_empty(),
-            "these doc:// pages ship a @seg marker (strip the text with `stripped!`): {holding:?}"
+            "these doc:// pages ship a @seg marker or a @box line (read the assembled text with `assembled!`): {holding:?}"
         );
     }
 

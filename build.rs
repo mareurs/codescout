@@ -3,15 +3,19 @@
 //! Two responsibilities, kept in one file because they share a `main`:
 //!
 //! 1. Bake the git SHA into the binary as `CODESCOUT_GIT_SHA`.
-//! 2. Slice `src/prompts/source.md` (the single source of truth for the .md
-//!    prompt surfaces) into one file per surface in `OUT_DIR`. `mod.rs` then
-//!    `include_str!`s those files into `pub const &str` constants — keeping
-//!    call-site semantics unchanged while moving the editable surface into a
-//!    single document. The slicing and the `@seg` stripping use the one marker
-//!    parser, `src/markdown/prompt_markers.rs`: a build script can't depend on
-//!    the crate it builds, so this file compiles that std-only parser by
-//!    `#[path]` instead of keeping a copy. There is no second parser to
-//!    drift, so no test of "two copies agree" is needed.
+//! 2. Assemble every segmented prompt file (`prompt_assembly::PROMPT_SOURCES`):
+//!    a segment whose body is `<!-- @box -->` takes its text from the box text
+//!    files. Slice the assembled `src/prompts/source.md` (the single source of
+//!    truth for the .md prompt surfaces) into one file per surface in
+//!    `OUT_DIR`, and write every other assembled file, stripped of its `@seg`
+//!    lines, to `OUT_DIR/prompts/`. The crate reads only those files
+//!    (`SERVER_INSTRUCTIONS`, `assembled!` in `src/prompts/mod.rs`), keeping
+//!    call-site semantics unchanged. The assembly, the slicing and the `@seg`
+//!    stripping use the one marker parser, `src/markdown/prompt_markers.rs`, and
+//!    the one assembly, `src/markdown/prompt_assembly.rs`: a build script can't
+//!    depend on the crate it builds, so this file compiles those std-only
+//!    modules by `#[path]` instead of keeping a copy. There is no second parser
+//!    to drift, so no test of "two copies agree" is needed.
 
 use std::path::PathBuf;
 
@@ -19,6 +23,11 @@ use std::path::PathBuf;
 #[allow(dead_code)]
 #[path = "src/markdown/prompt_markers.rs"]
 mod prompt_markers;
+
+// The assembly of the segmented prompt files; it reaches the parser as `super::prompt_markers`.
+#[allow(dead_code)]
+#[path = "src/markdown/prompt_assembly.rs"]
+mod prompt_assembly;
 
 const SURFACES: &[&str] = &["server_instructions", "onboarding_prompt"];
 
@@ -150,9 +159,20 @@ fn emit_prompt_surfaces() {
     let manifest = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR set by cargo"),
     );
-    let source_path = manifest.join("src/prompts/source.md");
-    let source = std::fs::read_to_string(&source_path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", source_path.display()));
+    let files_dir = manifest.join(prompt_assembly::BOX_TEXT_DIR);
+    // A source file with its `@box` segments replaced by their text files. A failure stops the
+    // build and names the file.
+    let assembled = |relative: &str| -> String {
+        let path = manifest.join(relative);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        prompt_assembly::assemble(&text, &files_dir)
+            .unwrap_or_else(|e| panic!("assemble {}: {e}", path.display()))
+    };
+
+    let source_relative = "src/prompts/source.md";
+    let source_path = manifest.join(source_relative);
+    let source = assembled(source_relative);
 
     let out_dir: PathBuf = std::env::var_os("OUT_DIR")
         .expect("OUT_DIR set by cargo")
@@ -172,7 +192,38 @@ fn emit_prompt_surfaces() {
             .unwrap_or_else(|e| panic!("write {}: {e}", dest.display()));
     }
 
+    // Every other segmented file, assembled and stripped of its `@seg` lines, under the same
+    // relative path it has below `src/prompts/`.
+    let prompts_out = out_dir.join("prompts");
+    for relative in prompt_assembly::PROMPT_SOURCES
+        .iter()
+        .filter(|relative| **relative != source_relative)
+    {
+        let content = prompt_markers::strip_segment_markers(&assembled(relative)).into_owned();
+        let below_prompts = relative
+            .strip_prefix("src/prompts/")
+            .unwrap_or_else(|| panic!("{relative} is not under src/prompts/"));
+        let dest = prompts_out.join(below_prompts);
+        let folder = dest.parent().expect("a file below OUT_DIR has a parent");
+        std::fs::create_dir_all(folder)
+            .unwrap_or_else(|e| panic!("create {}: {e}", folder.display()));
+        std::fs::write(&dest, content.as_bytes())
+            .unwrap_or_else(|e| panic!("write {}: {e}", dest.display()));
+    }
+
     println!("cargo:rerun-if-changed=src/prompts/source.md");
+    println!("cargo:rerun-if-changed=src/prompts/workspace_onboarding_prompt.md");
+    println!("cargo:rerun-if-changed=src/prompts/guides");
     println!("cargo:rerun-if-changed=src/markdown/prompt_markers.rs");
+    println!("cargo:rerun-if-changed=src/markdown/prompt_assembly.rs");
     println!("cargo:rerun-if-changed=build.rs");
+    // A path that does not exist makes cargo rerun the script on every build, so a box text
+    // folder that is not there yet is watched through its parent, which is.
+    let box_text = std::path::Path::new(prompt_assembly::BOX_TEXT_DIR);
+    let watched = if manifest.join(box_text).exists() {
+        box_text
+    } else {
+        box_text.parent().expect("the box text folder has a parent")
+    };
+    println!("cargo:rerun-if-changed={}", watched.display());
 }

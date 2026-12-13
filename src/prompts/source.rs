@@ -40,35 +40,43 @@ pub const SOURCE: &str = include_str!("source.md");
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::prompt_assembly::{assemble, BOX_TEXT_DIR};
     use crate::markdown::prompt_markers::strip_segment_markers;
 
+    /// The surface `name` as `build.rs` slices it: `source.md` is assembled first, then sliced,
+    /// then stripped of its `@seg` lines.
+    fn built_slice(name: &str) -> String {
+        let files_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(BOX_TEXT_DIR);
+        let assembled = assemble(SOURCE, &files_dir).expect("source.md assembles");
+        let slice = extract_surface(&assembled, name)
+            .unwrap_or_else(|| panic!("{name} surface present in source.md"));
+        strip_segment_markers(slice).into_owned()
+    }
+
     // What these two pin: the constants are what `build.rs` wrote to `OUT_DIR` at build time, the
-    // test recomputes the slice at test time. They differ if `build.rs` stops stripping `@seg`
-    // markers, stops reading the surface from `source.md`, or reads another file. The shipped
-    // bytes themselves are pinned by the `prompt_surfaces_*_snapshot` tests in `prompts::mod`.
+    // test recomputes the slice at test time, assembling `source.md` before it slices. They differ
+    // if `build.rs` stops stripping `@seg` markers, stops assembling, stops reading the surface
+    // from `source.md`, or reads another file. The shipped bytes themselves are pinned by the
+    // `prompt_surfaces_*_snapshot` tests in `prompts::mod`.
     #[test]
     fn the_build_script_writes_the_server_instructions_slice_with_seg_markers_stripped() {
-        let extracted = extract_surface(SOURCE, "server_instructions")
-            .expect("server_instructions surface present in source.md");
         assert_eq!(
-            strip_segment_markers(extracted),
+            built_slice("server_instructions"),
             crate::prompts::SERVER_INSTRUCTIONS,
-            "the build-script output for server_instructions must equal the source.md slice \
-             without its @seg marker lines; a difference means build.rs does not strip them \
-             or reads another source"
+            "the build-script output for server_instructions must equal the assembled source.md \
+             slice without its @seg marker lines; a difference means build.rs does not assemble \
+             or strip them, or reads another source"
         );
     }
 
     #[test]
     fn the_build_script_writes_the_onboarding_slice_with_seg_markers_stripped() {
-        let extracted = extract_surface(SOURCE, "onboarding_prompt")
-            .expect("onboarding_prompt surface present in source.md");
         assert_eq!(
-            strip_segment_markers(extracted),
+            built_slice("onboarding_prompt"),
             crate::prompts::RAW_ONBOARDING_PROMPT,
-            "the build-script output for onboarding_prompt must equal the source.md slice \
-             without its @seg marker lines; a difference means build.rs does not strip them \
-             or reads another source"
+            "the build-script output for onboarding_prompt must equal the assembled source.md \
+             slice without its @seg marker lines; a difference means build.rs does not assemble \
+             or strip them, or reads another source"
         );
     }
 

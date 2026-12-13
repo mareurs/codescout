@@ -35,10 +35,16 @@ fn repo_root() -> PathBuf {
 fn write_probe_crate(dir: &Path, sentinel: &str, build_rs: &str) {
     std::fs::create_dir_all(dir.join("src/prompts")).unwrap();
     std::fs::create_dir_all(dir.join("src/markdown")).unwrap();
-    // `build.rs` compiles the shared marker parser by `#[path]`, so the probe tree needs it.
+    // `build.rs` compiles the shared marker parser and the assembly by `#[path]`, so the probe
+    // tree needs both.
     std::fs::write(
         dir.join("src/markdown/prompt_markers.rs"),
         include_str!("../src/markdown/prompt_markers.rs"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/markdown/prompt_assembly.rs"),
+        include_str!("../src/markdown/prompt_assembly.rs"),
     )
     .unwrap();
     std::fs::write(
@@ -53,6 +59,13 @@ fn write_probe_crate(dir: &Path, sentinel: &str, build_rs: &str) {
         "fn main() {\n    print!(\n        \"{}\",\n        include_str!(concat!(env!(\"OUT_DIR\"), \"/server_instructions.md\"))\n    );\n}\n",
     )
     .unwrap();
+    // `build.rs` assembles every segmented file, so each of them must exist; only `source.md`
+    // carries the sentinel.
+    for path in codescout::markdown::prompt_assembly::PROMPT_SOURCES {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "").unwrap();
+    }
     std::fs::write(
         dir.join("src/prompts/source.md"),
         format!(
