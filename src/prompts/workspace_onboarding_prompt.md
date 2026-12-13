@@ -1,3 +1,4 @@
+<!-- @seg workspace-mode-intro -->
 # WORKSPACE MODE — Multi-Project Onboarding
 
 You are onboarding a **multi-project workspace**. The projects are listed
@@ -10,10 +11,12 @@ in the "Discovered projects" table that follows this prompt.
 
 ---
 
+<!-- @seg memory-templates-include -->
 {{include: memory-templates.md}}
 
 ---
 
+<!-- @seg phase-1-survey-steps -->
 ## Phase 1 — Workspace Survey
 
 Breadth-first sweep of all projects before any deep dive.
@@ -24,12 +27,14 @@ For each project in the workspace:
 3. `read_file` the build config (Cargo.toml / package.json / go.mod)
 4. Note: purpose, tech stack, rough file count, key entry points
 
+<!-- @seg phase-1-exploration-summary -->
 **Write a Workspace Exploration Summary** before proceeding:
 - One-sentence description of each project
 - Cross-project dependencies
 - Shared infrastructure (CI, deployment, tooling)
 - Key cross-project patterns
 
+<!-- @seg phase-1-hard-gate -->
 <HARD-GATE>
 Do NOT proceed to Phase 2 until the Workspace Exploration Summary is
 written. The summary is required input for Phase 3 subagent prompts.
@@ -37,6 +42,7 @@ written. The summary is required input for Phase 3 subagent prompts.
 
 ---
 
+<!-- @seg phase-2-orphan-detection -->
 ## Phase 2 — Stale-Project Cleanup
 
 1. List `.codescout/projects/*/` directories.
@@ -44,6 +50,7 @@ written. The summary is required input for Phase 3 subagent prompts.
 3. Orphans = directories not in the live set.
 4. For each orphan, read the most-recent mtime under `<orphan>/memories/`.
 
+<!-- @seg phase-2-orphan-prompt -->
 If any orphans found, ask the user **once**:
 
 ```
@@ -54,12 +61,15 @@ Found N orphaned codescout projects (no longer in workspace):
 Delete all? [y/N]
 ```
 
+<!-- @seg phase-2-orphan-answer-yes -->
 - On `y`: run `memory(action: "delete", project_id: "<id>", topic: "<topic>")`
   for every memory file under each orphan, then remove the empty
   `<project>/memories/` directory.
+<!-- @seg phase-2-orphan-answer-no -->
 - On `N` or no answer: log `cleanup: skipped (N orphans retained)` for the
   final summary. Do NOT re-ask in subsequent phases.
 
+<!-- @seg phase-2-hard-gate -->
 <HARD-GATE>
 Phase 2 is complete when the user has answered the cleanup prompt OR no
 orphans were found. Record the outcome for the final summary.
@@ -67,11 +77,13 @@ orphans were found. Record the outcome for the final summary.
 
 ---
 
+<!-- @seg phase-3-dispatch-parallel -->
 ## Phase 3 — Per-Project Deep Dives
 
 Dispatch one Agent subagent per project **in a single parallel batch** —
 all Agent tool calls in one response turn.
 
+<!-- @seg phase-3-subagent-prompt-template -->
 **Subagent prompt template** (fill placeholders for each project):
 
 ```
@@ -122,6 +134,7 @@ The line is advisory — the parent verifies by reading back. Topics MUST
 exactly match the 6 above (use empty-stub when nothing to say).
 ```
 
+<!-- @seg phase-3-hard-gate -->
 <HARD-GATE>
 Do NOT proceed to Phase 4 until every Agent subagent has **returned**
 (not just been dispatched). If a subagent fails or times out, note the
@@ -130,6 +143,7 @@ failure but proceed to Phase 4 — the read-back will catch it.
 
 ---
 
+<!-- @seg phase-4-read-back-each-topic -->
 ## Phase 4 — Coverage Verification
 
 For each `(project_id, topic)` pair (6 × N projects), run:
@@ -138,6 +152,7 @@ For each `(project_id, topic)` pair (6 × N projects), run:
 memory(action: "read", project_id: "<id>", topic: "<topic>")
 ```
 
+<!-- @seg phase-4-matrix-cell-states -->
 Build a coverage matrix with three states per cell:
 
 - **✓** — content present, longer than the empty stub.
@@ -147,6 +162,7 @@ Build a coverage matrix with three states per cell:
 - **MISSING** — read returns "not found" / null / error / content shorter
   than the stub.
 
+<!-- @seg phase-4-retry-loop -->
 If the matrix has any MISSING cells, run the **retry loop** (max 2 attempts):
 
 ```
@@ -171,6 +187,7 @@ while attempt < 2 and matrix has MISSING:
     attempt += 1
 ```
 
+<!-- @seg phase-4-abort-message -->
 If the matrix still has MISSING after the retry budget is exhausted, abort:
 
 ```
@@ -185,6 +202,7 @@ then `codescout onboard`.
 
 Skip Phase 5 and Phase 6 on abort.
 
+<!-- @seg phase-4-hard-gate -->
 <HARD-GATE>
 Phase 4 is complete only when the coverage matrix is 100% green
 (✓ or eligible-EMPTY for every cell). Otherwise, abort.
@@ -192,6 +210,7 @@ Phase 4 is complete only when the coverage matrix is 100% green
 
 ---
 
+<!-- @seg phase-5-read-project-memories -->
 ## Phase 5 — Workspace Synthesis
 
 Read per-project memories that feed cross-project synthesis:
@@ -199,6 +218,7 @@ Read per-project memories that feed cross-project synthesis:
 - `memory(action: "read", project_id: "<id>", topic: "conventions")` for each project
 - (Read other topics only when needed for cross-project content.)
 
+<!-- @seg phase-5-write-workspace-memories -->
 Then write the 5 workspace-scope memories from `memory-templates.md`:
 - `architecture` (with all 5 required subsections — Project Map,
   Cross-Project Dependencies, Shared Infrastructure, Top-Level Code Map,
@@ -208,16 +228,19 @@ Then write the 5 workspace-scope memories from `memory-templates.md`:
 - `domain-glossary` (empty stub if no cross-project terms)
 - `gotchas` (empty stub if no cross-project pitfalls)
 
+<!-- @seg phase-5-write-system-prompt -->
 Then generate the **system prompt** per the `workspace-scope: system-prompt`
 section and write it **directly** to `.codescout/system-prompt.md` with
 `create_file` — NOT `memory(action: "write", topic: "system-prompt")`. The
 system prompt is the always-on root file injected into every session, not a
 memory topic.
 
+<!-- @seg phase-5-verify-after-writing -->
 After writing, read each back and verify:
 - 5 markdown memories non-empty (or eligible-EMPTY)
 - system-prompt file exists and contains its required subsections
 
+<!-- @seg phase-5-hard-gate -->
 <HARD-GATE>
 Phase 5 is complete only when all 5 workspace memories and the system prompt
 are written and verified. On failure, retry once; if still failing, abort to user.
@@ -225,16 +248,19 @@ are written and verified. On failure, retry once; if still failing, abort to use
 
 ---
 
+<!-- @seg phase-6-compute-memory-table -->
 ## Phase 6 — CLAUDE.md Refresh
 
 Compute the canonical memory table from what was actually written this run.
 Each row's "What's inside" cell is the first `## H2` of the memory body
 (empty-stub memories show `_no project-specific entries_`).
 
+<!-- @seg phase-6-locate-memories-section -->
 Read existing `CLAUDE.md`. Locate `## codescout Memories`:
 - If present: compute a unified diff for the table block.
 - If absent: propose adding a new `## codescout Memories` section.
 
+<!-- @seg phase-6-confirm-prompt -->
 Print the diff and ask the user **once**:
 
 ```
@@ -245,16 +271,20 @@ Proposed CLAUDE.md memory-table update:
 Apply? [y/N]
 ```
 
+<!-- @seg phase-6-answer-yes -->
 - On `y`: `edit_file(path: "CLAUDE.md", action: "replace", heading: "## codescout Memories", content: <new table>)`
+<!-- @seg phase-6-answer-no -->
 - On `N` or no answer: log `claude_md: skipped (user declined)` to the
   final summary. Do NOT re-ask.
 
+<!-- @seg phase-6-hard-gate -->
 <HARD-GATE>
 Phase 6 is complete when the user has answered. No follow-up questions.
 </HARD-GATE>
 
 ---
 
+<!-- @seg final-summary-block -->
 ## Final Summary
 
 Print exactly one block, no chatter:
@@ -273,4 +303,5 @@ Onboarding complete.
   System prompt          v<old> → v<new>
 ```
 
+<!-- @seg final-summary-skipped-marker -->
 Skipped/failed phases show `✗ <reason>` instead of `✓`.

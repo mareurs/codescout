@@ -2687,6 +2687,22 @@ mod tests {
                 "src/prompts/guides/scripting.md",
                 include_str!("guides/scripting.md"),
             ),
+            (
+                "src/prompts/guides/progressive-disclosure.md",
+                include_str!("guides/progressive-disclosure.md"),
+            ),
+            (
+                "src/prompts/guides/symbol-navigation.md",
+                include_str!("guides/symbol-navigation.md"),
+            ),
+            (
+                "src/prompts/guides/workspace-state.md",
+                include_str!("guides/workspace-state.md"),
+            ),
+            (
+                "src/prompts/workspace_onboarding_prompt.md",
+                include_str!("workspace_onboarding_prompt.md"),
+            ),
         ]
     }
 
