@@ -223,3 +223,43 @@ def test_a_body_under_the_cap_keeps_its_headings(world, monkeypatch, capsys):
     topic(world)
     run(world, monkeypatch, capsys, '{"topic": "gate-speed", "apply": true}')
     assert "## Why\n" in world.adds[0]["body"]
+
+
+def test_a_long_title_gives_a_short_prefix_so_no_child_key_equals_the_index_key(world, monkeypatch, capsys):
+    title = "Cross-harness session messaging and wake paths (measured 2026-10-29)"
+    big = f"# {title}\n\n## Summary table\n\n" + ("x " * 3000) + "\n\n## Method\n\n" + ("y " * 3000) + "\n"
+    topic(world, "long", big)
+    run(world, monkeypatch, capsys, '{"topic": "long", "apply": true}')
+    body = world.adds[0]["body"]
+    assert "## Cross-harness session: Summary table\n" in body
+    assert world.verb.short_title(title) == "Cross-harness session"
+    assert world.verb.short_title("Short") == "Short"
+    assert world.verb.short_title("Box core part 1: what was deferred") == "Box core part 1"
+
+
+def test_a_section_over_the_cap_is_cut_into_numbered_parts_and_no_paragraph_is_lost(world, monkeypatch, capsys):
+    paras = [f"paragraph {i} " + ("w " * 400) for i in range(14)]  # about 14 x 810 B
+    big = "# Huge\n\n## Remaining\n\n" + "\n\n".join(paras) + "\n"
+    topic(world, "huge", big)
+    code, _ = run(world, monkeypatch, capsys, '{"topic": "huge", "apply": true}')
+    assert code == 0
+    body = world.adds[0]["body"]
+    assert "## Huge: Remaining (1 of 2)\n" in body and "## Huge: Remaining (2 of 2)\n" in body
+    assert all(p in body for p in paras)
+    assert body.index(paras[0]) < body.index(paras[-1])
+
+
+def test_a_code_fence_is_not_cut(world):
+    verb = world.verb
+    fenced = "```\n" + "\n\n".join(["inside"] * 3) + "\n```"
+    text = "## A\n\n" + fenced + "\n\n" + "\n\n".join(["z " * 2000, "z " * 2000])
+    out = verb.split_oversize_sections(text)
+    assert fenced in out
+
+
+def test_a_long_list_with_no_blank_line_is_cut_at_line_boundaries(world):
+    items = [f"{i}. item {i} " + ("v " * 300) for i in range(30)]  # about 30 x 610 B, no blank line
+    out = world.verb.split_oversize_sections("## Remaining\n\n" + "\n".join(items) + "\n")
+    assert "## Remaining (1 of 3)" in out or "## Remaining (1 of 2)" in out
+    assert all(item in out for item in items)
+    assert max(len(sec.encode()) for sec in out.split("\n\n## ")) <= world.verb.ENTRY_CAP

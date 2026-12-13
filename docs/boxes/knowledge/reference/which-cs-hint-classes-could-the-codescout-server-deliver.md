@@ -2,10 +2,15 @@
 kind: entry
 status: in-force
 title: Which [cs-hint] classes could the codescout server deliver itself (2026-11-10)
+anchors:
+- src/tools/edit_file/mod.rs sha256:c3a0fbccd1d2696db4cd1321c21431b192df7d0a30e7638978756fd08515b7b6
+- src/agent/mod.rs sha256:f00769ef929edbba59402f9ac376cf5dc99afd6c439129a22c2499477ae877b4
+- src/agent/write_guard.rs sha256:2f72f4e468c61d9c5fabb7e081e14f656ba8aa638e2c44f69c4185613c12a5a2
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

@@ -2,10 +2,14 @@
 kind: entry
 status: in-force
 title: 'Anthropic "Managed Agents" (brain / hands / session): reference for agent and memory work (2026-11-15)'
+anchors:
+- Cargo.toml sha256:4f5668db6c2e9d481af8f255771cb6e03d86259cad1747ff5abec8ca15a43644
+- CLAUDE.md sha256:d53b2c60c92764dda630d3c99aef9bfa07f169652261ad3b2db9b9266e0951fb
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

@@ -2,10 +2,15 @@
 kind: entry
 status: in-force
 title: Gate speed measurements (2026-11-01)
+anchors:
+- src/main.rs sha256:63e70eda02739ed8771332ab9bfb0d17fa909a7f28e077d5b562b4f9aa47722d
+- src/retrieval/index_state.rs sha256:b7727c30b582021ae55a5d846d5fc9d3b04c0080626334a78e6aca348bd04bb4
+- Cargo.toml sha256:4f5668db6c2e9d481af8f255771cb6e03d86259cad1747ff5abec8ca15a43644
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

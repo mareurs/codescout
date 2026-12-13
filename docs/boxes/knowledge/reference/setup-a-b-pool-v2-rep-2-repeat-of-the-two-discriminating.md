@@ -2,10 +2,13 @@
 kind: entry
 status: in-force
 title: 'Setup A/B pool v2: rep-2 repeat of the two discriminating tasks (2026-11-09)'
+anchors:
+- docs/superpowers/specs/2026-11-09-codescout-changes-from-the-cs-usage-audit.md sha256:d86474984eea92ad9b2d5bb0485af01bc13f8dfad49a0b7f945ec04159081bfd
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

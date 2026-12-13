@@ -2,10 +2,14 @@
 kind: entry
 status: in-force
 title: symbols / references latency — where the slow tail comes from (usage.db, last 7 days to 2026-11-10)
+anchors:
+- docs/issues/archive/2026-10-23-documentsymbol-null-window-outlasts-the-5s-cold-budget-because-rust-analyzer-scans-the-nested-worktrees.md sha256:d1f98469fed3dea69604731706b14c91271b97f4c653b1ed4eec8f5e790f6b2b
+- src/lsp/mod.rs sha256:3b23e353a64e8dd3ab0f3047b141ce93a27c4c7dc08265b96370d4014b9f0a02
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

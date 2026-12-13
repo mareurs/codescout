@@ -2,10 +2,13 @@
 kind: entry
 status: in-force
 title: rtk (rtk-ai/rtk) evaluated for codescout — 2026-09-24
+anchors:
+- src/tools/libtest_compact.rs sha256:86bb17f48a696d3212944517311241ea98109448dda84504290b28606960eb85
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

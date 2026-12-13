@@ -2,10 +2,18 @@
 kind: entry
 status: in-force
 title: Gate lean-tree measurements (2026-10-31)
+anchors:
+- src/operator_rules/corpus.rs sha256:214eb450c02f46052281480c8d3188cf1feca33d8ecb1a327853ff340afd6eb9
+- docs/trackers/operator-rules.md sha256:6f639f7b869ae5c259c2b8fde63c121f38a006f4211f388f4f0c4e062bca4518
+- src/server.rs sha256:ff1af7a0ef7cb6509e9e9e8d42b173e23935e76a61c89ec45f151a780abe1a5e
+- docs/PROGRESSIVE_DISCOVERABILITY.md sha256:3bb2521e9e18f622d510b0f98cccaca536326332041c9912837922f044b830e3
+- src/lsp/watch_fanout.rs sha256:7d48170ac5d1de67197fc2143e3d5c21d9ab3ba6b15c5c5781441c1f0123c589
+- docs/superpowers/specs/2026-10-31-gate-ram-tier-design.md sha256:88746b5e10081cef63b19a9799d42efee357b6225d1478b9b678a1de8cde4850
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

@@ -2,10 +2,15 @@
 kind: entry
 status: in-force
 title: Load-bearing MCP guidance — validated findings (2026-07-03)
+anchors:
+- docs/research/2026-07-03-mcp-guidance-findings.md sha256:2815e52b438a7fbb694e1ec7bfe623ceae5baf5a893d4ac8c824fcb79be91403
+- src/librarian/tools/get.rs sha256:b42e68dc7fe494cf602585f80161f9dad91adf5974a7b7b988d212a171c8f7ef
+- src/tools/guide.rs sha256:505038d276ff060fca6a0ed28662bbd3111dcfe70888efb3999f2c3de0cdb0ac
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

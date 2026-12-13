@@ -2,10 +2,14 @@
 kind: entry
 status: in-force
 title: 'Gate RAM tier: go-live checks and calibration (2026-11-01, this machine "ripper")'
+anchors:
+- docs/conventions/gate-ram-tier.md sha256:a410e9eae5c71e89a6b188d337a421263b3053385a4e3a983d3248060a3d0144
+- src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---
