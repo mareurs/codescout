@@ -8,7 +8,8 @@ anchors:
 
 # A write answer names the lines it wrote and the checks that passed (CAP-18)
 
-Date: 2026-12-13. Status: approved by the operator in conversation, 2026-12-13. Implements
+Date: 2026-12-13. Status: the operator approved approach 2 and the field shape in conversation,
+2026-12-13; this document awaits the operator's approval. Implements
 [[capability-proposals:CAP-18]], in the form the operator chose after the measurement below.
 
 ## Intent
