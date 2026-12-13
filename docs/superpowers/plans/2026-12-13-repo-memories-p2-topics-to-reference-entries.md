@@ -80,9 +80,17 @@
 
 ## Task 3: Pilot with one topic
 
-- [ ] **Step 1:** Run Task 2's script live on the pilot topic of Task 2, Step 6.
-- [ ] **Step 2:** Check: `memory(action="read", topic=…)` returns a route to the entry; `box <target> check` has no findings; `repoint` left no dead citation (`codescout box check`).
-- [ ] **Step 3:** Commit by pathspec. Stop and ask the operator before Task 4.
+**Done 2026-12-14** on `research/setup-ab-fresh-v2-screen-20261109` (1.3 KB, 0 reads, 0 citers in the inventory). Entry `knowledge/reference/setup-a-b-fresh-pool-v2-bare-arm-screen-2026-11-08-09` (`367d2f99b`); stub commit `59ea5913e`.
+
+- [x] **Step 1:** `import` with `"apply": true` filed the entry, `in-force`, `revisit_by` 2027-03-14.
+- [x] **Step 2:** Checks. The topic body is in the entry whole (a byte check in Python: `body in entry`). `memory(action="read", topic=…)` returns the stub with the route `codescout box knowledge/reference show <key> --full`. `codescout box knowledge/reference check` and `codescout box check` report no findings.
+- [x] **Step 3:** Committed by pathspec. The stop for the operator before Task 4 is kept.
+
+Findings for Task 4:
+- **A stub write makes a sidecar.** `memory(action="write")` creates `<topic>.metadata.toml` (`updated`, `updated_hash`), untracked. The pilot committed it with the stub, as `catalog-sql-hazards.metadata.toml` is tracked. A deleted topic leaves none. The stub write needs `force: true`, because it cuts the topic by more than half.
+- **The entry key comes from the title, not from the topic name:** `setup-a-b-fresh-pool-v2-bare-arm-screen-2026-11-08-09`. The stub prints it, so the route holds; a citation of the old topic name resolves through the stub only.
+- **The `anchors` line is untested on a real entry.** The pilot topic has no sidecar. Pick a topic with one (31 have) for the first group, and run the printed `codescout anchors …` line before the stub.
+- **`created` is UTC.** The entry says `created: 2026-12-13` and its first line says `2026-12-14` (local date). Harmless.
 
 ## Task 4: Group order (one group per pass; re-run the inventory before each)
 
