@@ -22,4 +22,4 @@ surface: tool-description
 
 **Pattern:** visibility stated per channel. The model cannot see the UI, so the tool tells it which part each reader gets.
 
-**codescout:** partial. One audience is stated: Iron Law 6, "Subagents see only your brief" (`src/prompts/source.md:14`). `src/prompts/README.md` rule 11 states the reverse fact, measured on 2026-11-24: "A request in tool output, which the agent meets after it has started the job, is read and not acted on." No codescout text says which part of a result the user sees.
+**codescout:** partial. One audience is stated: Iron Law 6, "Subagents see only your brief" (`src/prompts/source.md#@iron-law-subagent-brief`). `src/prompts/README.md` rule 11 states the reverse fact, measured on 2026-11-24: "A request in tool output, which the agent meets after it has started the job, is read and not acted on." No codescout text says which part of a result the user sees.

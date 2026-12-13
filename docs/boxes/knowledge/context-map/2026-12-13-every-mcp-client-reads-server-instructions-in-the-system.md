@@ -17,7 +17,7 @@ status_since: 2026-12-13
 ---
 
 **When:** the server builds the string at start (`src/server.rs:433`, `CodeScoutServer::from_parts_with_env`) and rebuilds it after `activate_project` (`src/server.rs:1527`, `refresh_instructions`). The client reads it from `get_info` (`src/server.rs:3139`) in the `initialize` exchange, puts it in the system prompt and re-sends it on every request, so it survives a compaction (`src/prompts/mod.rs:262-270`). A rebuild reaches a client when that client next initializes.
-**Fed by:** the `server_instructions` slice of `src/prompts/source.md` (lines 1-31), cut out at build time into `SERVER_INSTRUCTIONS` (`src/prompts/mod.rs:14-15`); the persistent segments of `## Project Status` (`src/prompts/mod.rs:43-59`, `persistent_status_segments` at `:284`); `--only-tool` and `--exclude-tool`, which cut each unit that names a withheld tool (`src/prompts/withhold.rs`).
+**Fed by:** the `server_instructions` slice of `src/prompts/source.md` (its `@seg` marker lines are stripped at build time), cut out at build time into `SERVER_INSTRUCTIONS` (`src/prompts/mod.rs:14-15`); the persistent segments of `## Project Status` (`src/prompts/mod.rs:43-59`, `persistent_status_segments` at `:284`); `--only-tool` and `--exclude-tool`, which cut each unit that names a withheld tool (`src/prompts/withhold.rs`).
 **Holds / Must not hold:** holds the Iron Laws, the search and edit quickref and the pointers to `get_guide`. Must not make the whole field longer than 2048 characters (`CLIENT_INSTRUCTIONS_CHAR_LIMIT`, `src/prompts/mod.rs:25`; the build holds back `CHANNEL_SAFETY_MARGIN`, 48 characters, `:30`): the static slice is never cut, so what overflows is the dynamic status. Must not name a tool that the server does not serve.
 
 ## Reaffirmed

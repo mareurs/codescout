@@ -22,4 +22,4 @@ surface: guide
 
 **Pattern:** each refusal of the sandbox is paired with what to build in its place, and a fake success is named as the failure to avoid.
 
-**codescout:** has. Each Iron Law pairs the banned call with its substitute: "NEVER full-read source → symbols(path) overview" (`src/prompts/source.md:6`). The "do not fake it" half is the ADR [[2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays]].
+**codescout:** has. Each Iron Law pairs the banned call with its substitute: "NEVER full-read source → symbols(path) overview" (`src/prompts/source.md#@iron-law-full-read`). The "do not fake it" half is the ADR [[2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays]].

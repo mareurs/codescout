@@ -22,4 +22,4 @@ surface: guide
 
 **Pattern:** a budget for deliberation and a named list of clichés. Both stop a model from spending turns on low-value choices.
 
-**codescout:** partial. Named anti-pattern sections exist: `src/prompts/guides/progressive-disclosure.md:199`, `src/prompts/guides/librarian.md:110`, `src/prompts/guides/iron-laws-detail.md:24`. A grep of `src/prompts/**/*.md` for `in thinking|do not think` found no budget for deliberation.
+**codescout:** partial. Named anti-pattern sections exist: `src/prompts/guides/progressive-disclosure.md` (`## Anti-patterns`), `src/prompts/guides/librarian.md` (`### Choosing a mode — anti-patterns`), `src/prompts/guides/iron-laws-detail.md#@iron-law-full-read-anti-pattern`. A grep of `src/prompts/**/*.md` for `in thinking|do not think` found no budget for deliberation.

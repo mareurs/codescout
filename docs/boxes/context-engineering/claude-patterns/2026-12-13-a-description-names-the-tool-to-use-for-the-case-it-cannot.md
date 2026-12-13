@@ -22,4 +22,4 @@ surface: tool-description
 
 **Pattern:** the known failure and its alternative are stated before the first call, so the agent skips the failing try.
 
-**codescout:** has. The `call_graph` description: "For all refs (not call-filtered) use `references`." The `symbol_at` description: "Pass `col` … fall back to `identifier`". The Iron Laws in `src/prompts/source.md:6-10` pair each banned call with the tool to use.
+**codescout:** has. The `call_graph` description: "For all refs (not call-filtered) use `references`." The `symbol_at` description: "Pass `col` … fall back to `identifier`". The Iron Laws in `src/prompts/source.md` (segments `iron-law-full-read` to `iron-law-subagent-brief`) pair each banned call with the tool to use.
