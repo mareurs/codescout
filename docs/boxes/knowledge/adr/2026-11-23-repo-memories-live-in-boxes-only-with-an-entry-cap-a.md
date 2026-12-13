@@ -130,3 +130,52 @@ A text that says "three events" is wrong by two: it leaves out `Rekey` and `Adop
 - **Limit of the rule.** A pair that reads a file before editing it may be more careful in other ways too, so a lift is evidence of use, not proof that delivery caused it. The read of an entry file by a native tool is not seen, so both shares are floors.
 - **Recipe:** `python3 -I docs/research/data/2026-11-24-s2-delivery-replay/s2_live_measure.py <repo root> --since '2026-12-08 16:00'`. The earliest ruling is 2026-12-22 16:00 UTC.
 - **If S2 fails this rule,** the text of **Decides when** applies: S3 to S5 are dropped, and S1 and S1.5 stay.
+
+**2026-12-13 — a proposal after an architecture review (Snow Lion): one record, one rendered index, one door. The operator has not ruled on it.** The Decision and the S2 pass rule stay as they are. The two points under "Open for the operator" change this entry only when the operator rules on them.
+
+**Valid:** dated 2026-12-13
+
+**Measured on 2026-12-13** (`.codescout/usage.db`, rows from 2026-11-13; files at `experiments` `981dc3035`). The operator said on 2026-12-08 that measurements taken while the surface changes may read wrong, so these are a state, not a verdict.
+- Agents made 19,254 `call:box` calls and 759 `memory` calls: 25 to 1. Of the 451 topic reads, 24 carry a `query`. `memory` with a `box` argument has about 20 calls, so the CLI is the door of the boxes.
+- Topics: 73 files, 576,763 B, 22 over 8 KB; no frontmatter and no date. Box entries: 1,842 files in 55 collections, 103 over 8 KB.
+- Two anchor mechanisms still exist: 19 `.anchors.toml` sidecars and 229 entries with `anchors:`. Two retrieval stacks still exist (`SemanticMemoryStore`, `src/memory/semantic_store.rs:51`; `box_query`, `src/memory/intent/boxes.rs:1631`).
+- S2 at 5.2 days (`s2_live_measure.py --since '2026-12-08 16:00'`, no ruling): reach 86 of 138 pairs (62.3%); (a) 40 of 112 (35.7%); (e) 1 of 40 delivered entries read before the edit, 0 of 56 not delivered; (b) 2,152 B per pair over all pairs.
+- A grep of `src/`, `crates/` and `Cargo.toml` for a chat or messages endpoint finds none: codescout has no generative client.
+
+**What the field does** (primary sources, read 2026-12-13):
+- Anthropic, "Effective context engineering for AI agents" (2025-09-29, `https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents`): agents keep "lightweight identifiers (file paths, stored queries, web links, etc.)" and load data at run time; `CLAUDE.md` goes in up front and `glob` and `grep` fetch the rest, "effectively bypassing the issues of stale indexing"; "file sizes suggest complexity; naming conventions hint at purpose; timestamps can be a proxy for relevance".
+- Anthropic memory tool (`https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool`): "a directory of memory files", client-side, six commands (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`). Its guidance asks the application to cap the size of a file and to delete files not accessed for a long time.
+- Claude Code auto-memory (the system prompt of the session that wrote this): one fact per file, frontmatter `name`, `description`, `type`, and an index `MEMORY.md` with one line per memory.
+- Secondary sources only, not verified: a plain-file agent at 74.0% on LoCoMo against 68.5% for a graph store; files degrade when facts change; automatic consolidation destroys valid facts through wrong deletes. No measured comparison of delivery modes was found.
+
+So the field converged on files, a small index with descriptions, and reads on demand. Its open problem is validity over time. The boxes already have that part (statuses, `supersede`, hashed anchors, `revisit_by`, `stale_after`); the topics have none of it.
+
+**The proposal.** Five layers; a layer depends only on the layers below it.
+1. **Record:** one markdown file with frontmatter (a one-line `description`, dates, status, anchors). The only source of truth.
+2. **Type and place:** as [[2026-12-08-box-v2-partition-a-core-set-of-entry-types-is-named-once]] decides.
+3. **Index:** `derived.db`, tantivy, vectors. Regenerable; never a source.
+4. **Delivery:** the index at session start, a line at an anchored file, and pull. `GuideLedger` holds what each principal already got.
+5. **Policy:** who consolidates and who forgets (the hygiene sweep, the overseer, the agent). Outside the binary; it reads the `--json` contract.
+
+The steps, ordered by gain against risk:
+- **P1. A described index, rendered once by the binary, with a byte budget.** Each record gets a `description` line. This is S4 of this entry. Pass: fewer bytes at session start than today, measured, and every line carries a description.
+- **P2. A topic becomes an entry of a type `reference`.** It gains frontmatter, dates, a cap and `supersede`. Then `memory(topic=…)`, the `.anchors.toml` sidecars and `SemanticMemoryStore` go away. This is S3 and S5.
+- **P3. Forgetting by evidence, never automatic.** A hygiene step joins `stale_after` with the last read in `usage.db` and proposes a close. A person or an agent decides; git keeps the history.
+- **P4. Consolidation is `promote`, run by the host.** The staging collection of Box v2 is the episodic step: a draft goes to the ledger of its type or expires. The server stays passive.
+- **P5. Fewer places.** Collections with no hot entry (`quality/copilot`, `quality/opencode`, `quality/review-catches` on 2026-12-13) are candidates to end, one at a time, ranked by use.
+
+**Alternatives considered:**
+- A vector or graph store as the source. Lost: task A3 of this entry shows that similarity does not separate duplicates from neighbours, and 24 of 451 topic reads use a query.
+- A generative model in the server for distillation. Lost: it ends the passive server, and it loses facts without a trace.
+
+**Change scenarios absorbed:** ten times the entries (the index has a fixed budget, and layer 3 rebuilds from files); a new harness (delivery is in the server and the CLI); a second repository (the types ship with the binary); memory outside git ([[2026-11-22-a-local-box-the-box-structure-outside-git-with-a-local-git]] uses the same record).
+
+**Confidence:** high for P1; medium for P2 and P3; low for the order of P5.
+
+**Open for the operator:**
+1. **Decouple or not.** This entry drops S3 to S5 if S2 fails. The review finds two separate bets: one store rests on the traffic (25 to 1), on two stacks and on topics without dates ([[2026-11-24-every-memory-entry-and-stored-record-carries-dates-so-a]]); delivery at the edit is a bet on behaviour. The review recommends that S2 decides delivery only.
+2. **Start with P1.** It touches the least code, and bytes at session start measure it. Today S4 waits for S2.
+
+**A limit of rule (e), for the ruling:** it counts a `show` after a delivered line. A title of `laws` or `adr` is written as a rule, so an agent can use the line without a `show`. Rule (e) can therefore fail while delivery helps; the script cannot see that case.
+
+**Not rechecked:** the three copies of the name list (F-4, 2026-11-23). The session that wrote this saw one list of bare names from the SessionStart hook, cut to the first topics.
