@@ -2,7 +2,7 @@
 kind: entry
 status: open
 title: When the server drops unknown keys, the agent is told to check the echo
-codescout: partial
+codescout: has
 created: 2026-12-13
 entry_kind: pattern
 layer: contract
@@ -22,4 +22,4 @@ surface: tool-description
 
 **Pattern:** verify by echo. A silent drop widens the request; reading it back catches that.
 
-**codescout:** partial, and the silent case was shown. On 2026-12-13 `tree(path=…, limit=2, bogus_key=1)` and `get_guide(bogus_key=1)` both ran with no notice, though `get_guide` declares `"additionalProperties": false` (`src/tools/guide.rs:130`). Known aliases are corrected with a one-line notice (`correction_notice`, `src/tools/core/param_alias.rs:108`), some native keys are refused by name (`grep` `output_mode`, `run_command` `timeout`), and the librarian `doc` refuses an unknown key by name (`src/librarian/tools/augment.rs:7`). Filed as [[2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have]].
+**codescout:** has, since c967ee440: an unknown top-level key gets the note `'<key>' is not a parameter of <tool> — not applied.` and the call still runs (`param_alias::undeclared_params`, called from `src/tools/core/types.rs`; test `src/server/schema_reads_tests.rs:384`). Not yet seen live: the MCP servers of this machine started on 2026-12-12, before the fix. Before it, the silent case was shown: on 2026-12-13 `tree(path=…, limit=2, bogus_key=1)` and `get_guide(bogus_key=1)` both ran with no notice, though `get_guide` declares `"additionalProperties": false` (`src/tools/guide.rs:130`). Known aliases are corrected with a one-line notice (`correction_notice`, `src/tools/core/param_alias.rs:108`), some native keys are refused by name (`grep` `output_mode`, `run_command` `timeout`), and the librarian `doc` refuses an unknown key by name (`src/librarian/tools/augment.rs:7`). Filed as [[2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have]].

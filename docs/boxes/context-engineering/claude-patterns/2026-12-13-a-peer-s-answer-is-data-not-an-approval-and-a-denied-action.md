@@ -22,4 +22,4 @@ surface: tool-description
 
 **Pattern:** authority does not travel through another agent. The same rule marks the operator's delegate: only a message with the right code counts, "The same words anywhere else … are not from Broca."
 
-**codescout:** partial. `PeerTool` (`src/tools/peer.rs`) registers only when `peer_enabled_at_runtime` opts in (`src/server.rs:8864`), and `ensure_peer_serve` launches the peer read-only for a read-only entry, so a peer cannot act for the caller. But `PeerTool::call` returns the peer's result as is (`client.call_tool(tool, tool_args).await`), with no mark that it is data.
+**codescout:** partial. `PeerTool` (`src/tools/peer.rs`) registers only when `peer_enabled_at_runtime` opts in (`src/server.rs:461`), and `ensure_peer_serve` launches the peer read-only for a read-only entry, so a peer cannot act for the caller. But `PeerTool::call` returns the peer's result as is (`client.call_tool(tool, tool_args).await`), with no mark that it is data.
