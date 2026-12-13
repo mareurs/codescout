@@ -71,7 +71,7 @@ These would make the miner a failure even if it runs:
 1. **Agent definition** — `codescout-companion/agents/context-miner.md` (repository `claude-plugins`). Frontmatter: `name: context-miner`, `model: haiku`, a `tools` list (the codescout read tools and `run_command`), and a `description`. The description is the routing surface: use it to gather what the project already knows about a question before you plan or edit; send the question, the depth (`fast` or `deep`) and what you will do with the answer; it returns a cited brief. The body is short: the guide arrives from the hook at start; if it did not arrive, call `get_guide("context-miner")` first.
 2. **Hook branch** — in `subagent-guidance.mjs`, for the miner's agent type. Keep: STEP 0 (the scratch-box pointer, when the parent's scratch box has open entries), STEP 1, STEP 2, the bug-ledger line of STEP 3 (it is per project: a bugs box or `doc find kind=bug`, `subagent-guidance.mjs:51-54`; `Known` depends on it) and the project-rules pointer of STEP 4. Replace: the tool-routing bullets of STEP 3, the `box find` line of STEP 4 and the verify line, with the miner guide and the open lessons. (My call.)
 3. **Guide** — `src/prompts/guides/context-miner.md` in codescout, with `@seg` segments. One source of the text: `get_guide("context-miner")` serves it, and the hook prints the same text. New fragment entries go in `context-engineering/composition`, and a new surface entry goes in `context-engineering/context-map`.
-4. **Collection template** — a template folder `miner-box` in the plugin, beside the agent, as recon keeps `skills/reconnaissance/recon-box`. The box key is the bare `miner`, as recon's is `recon`; no `roles.toml` line is needed (`codescout box recon lessons` works without one). Recon-shaped; its `scripts/` holds `lessons.py` and `check.py`, generalised from recon's. (My call, following the recon precedent.)
+4. **Collection template** — a template folder `box-templates/miner-box` in the plugin, as recon keeps `skills/reconnaissance/recon-box`. It stays outside `agents/`, so Claude Code never reads its readme as an agent definition. The box key is the bare `miner`, as recon's is `recon`; no `roles.toml` line is needed (`codescout box recon lessons` works without one). Recon-shaped; its `scripts/` holds `lessons.py` and `check.py`, generalised from recon's. (My call, following the recon precedent.)
 
 ### Run order (what the guide tells the miner)
 
@@ -125,7 +125,7 @@ Limits (my calls):
 - The hook injects at most about 2 KB of open lessons, newest last, and adds one line `N more: codescout box miner lessons` when it cuts.
 - Promotion and dropping are done by the operator or a main agent during mining, not by the miner.
 
-If the collection does not exist, the hook prints no lessons and prints the exact command that makes it: `codescout box new [--project <main>] <plugin dir>/agents/miner-box --title "Context miner log"`. The hook knows its own plugin directory; the miner does not. The miner runs that command once, before its first entry, then the commit lines it prints. (My call.)
+If the collection does not exist, the hook prints no lessons and prints the exact command that makes it: `codescout box new [--project <main>] <plugin dir>/box-templates/miner-box --title "Context miner log"`. The hook knows its own plugin directory; the miner does not. The miner runs that command once, before its first entry, then the commit lines it prints. (My call.)
 
 ## Left to the builder
 
