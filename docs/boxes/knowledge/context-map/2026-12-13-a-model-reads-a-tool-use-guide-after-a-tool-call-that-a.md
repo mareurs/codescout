@@ -1,0 +1,19 @@
+---
+kind: entry
+status: current
+title: A model reads a tool-use guide, after a tool call that a guide serves
+created: 2026-12-13
+entry_kind: surface
+log:
+- '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
+reader: a model after a tool call
+status_since: 2026-12-13
+anchors:
+- src/prompts/guides/progressive-disclosure.md sha256:5c51253a16cd7654f32c47d485d5e08a37e8eef01ea92dba72bf3d8f9db7d2fc
+- src/prompts/guides/workspace-state.md sha256:c781a62a1dab48b46d7d56160fc298439ba03afe70462c85c21185be2b4b45a3
+- src/prompts/guides/symbol-navigation.md sha256:07fb74e206ce91caf7a9fd35ed39f5c4a621d23a8a562a6025d6f8f15b469c13
+---
+
+**When:** on the first call of the session that names the topic ([[2026-12-13-a-model-reads-a-guide-and-its-hint-after-the-first-tool-call]]). `progressive-disclosure` follows `grep` (`src/tools/grep.rs:153`), `read_file` (`src/tools/read_file.rs:30`), and any `symbols`, `references` or `call_graph` result that overflows (`src/tools/symbol/symbols.rs:128-132`, `src/tools/symbol/references.rs:893-897`, `src/tools/symbol/call_graph/mod.rs:710-714`). `symbol-navigation` follows those three when the result fits. `workspace-state` follows `workspace` (`src/tools/config/mod.rs:194`) and is re-armed after a compaction (`src/tools/guide_rearm.rs`).
+**Fed by:** nothing at run time: static files. `progressive-disclosure` and `librarian` declare `serves:` sections, so only the section for the call ships.
+**Holds / Must not hold:** `progressive-disclosure` holds how a buffered result is read (`@cmd_*`, `@tool_*`, `json_path`). `workspace-state` holds home and foreign activation and the per-call `workspace=` pin. `symbol-navigation` holds the name-path form and the kind per language. Must not exceed 16 KiB, the auto-inject bound (`workspace-state` is 12,164 B at the 2026-11-11 measure in `guide_emit.rs:59`); must not restate a rule that `server_instructions` owns.
