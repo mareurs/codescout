@@ -42,6 +42,15 @@ A **segment** is a named part of a prompt file, opened by a marker line alone on
 - **Examples of a marker.** A line whose trimmed text is the marker is a marker, however it is indented and inside a code fence too, so an example never takes a line of its own. Write it inline in a sentence, as above, with other text on its line.
 - **Editing.** `edit_file` on a heading replace refuses a new body that drops a marker line the old body held, unless `force=true`. A run of `@seg` lines directly before a heading, with no blank line between, belongs to the section that heading opens, so a section edit neither drops nor needs the next section's marker. The `read_file heading=` reader and the anchor reader read the other way: a section ends on the line before the next heading, so a marker run above that heading belongs to the previous section there.
 
+## Where prompt text lives
+
+A segment whose whole body is the line `<!-- @box -->` has its text in `docs/boxes/context-engineering/composition/files/<entry-key>/<segment>.md`, one file per segment, in the folder of the `fragment` entry of `context-engineering/composition` that names it (title `<segment>: …`). `build.rs` replaces the `@box` line with that file's bytes when it assembles the prompt file, so the shipped bytes are the same as when the text sat in the source.
+
+- **Edit the text file.** Change `files/<entry-key>/<segment>.md`, not the source: the source holds only the `@box` line. A text file ends with a newline unless its segment is the last line of its file. Then run `codescout box context-engineering/composition reaffirm <entry-key> --anchor <that file>`.
+- **Supersede and drop.** When you supersede a fragment, `git mv` its text file into the new entry's folder in the same commit; when you drop one, `git rm` its text file in that commit. A segment name has one text file under `files/`, and the build stops naming both paths when it finds two.
+- **The gate checks.** `tests/prompt_text_in_the_box.rs` and `tests/packaged_includes.rs` fail for a line of a text file that is still in a source file (the text must leave the source), a `@box` segment with no text file, a text file whose segment is not `@box`, two text files for one segment, a segment name twice in the prompt files, and a text file that `cargo package` leaves out. `build.rs` fails for a `@box` line that is not the whole body of a segment.
+- **Move a segment.** `scripts/prompt-text-to-box.py <segment>...` moves the body of each named segment into its fragment's folder, replaces the body with `<!-- @box -->`, and prints the commit and `reaffirm` commands to run next. It refuses, writing nothing, a name that is in no source file or in two, has no live fragment or two, or is already `@box`. `--dry-run` prints what it would do and writes nothing.
+
 ## Rules for editing the `server_instructions` surface
 
 1. **Cap hard rules at 5–8.** Beyond 8 behavioral constraints, compliance on all drops. Consolidate, don't accumulate.
