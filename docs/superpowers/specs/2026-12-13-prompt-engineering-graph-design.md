@@ -156,6 +156,12 @@ All four read the graph through `doc get` (`include_links`, the direction they n
 plain lines. Shared code lives in one module of the `scripts/` folder (the builder checks that a
 helper module beside the verb files is importable and is not listed as a verb).
 
+- **Which edges are walked** *(author's call, from the builder check)*: the derived index returns
+  every citation as an edge, prose `cites` included, so a walk over all edges finds chains through
+  any spec that cites both ends. `graph`, `neighbors` and `path` therefore walk only the four rels of
+  this collection by default (`part_of`, `provides`, `requires`, `conflicts_with`). Each takes
+  `--rel <rel>` (repeatable) to name others, and `--rel any` to walk every edge. The ADR graph later
+  passes its own rels; when it does, the default set moves into the readme (Approach 3).
 - **Output shape:** one edge per line, `<src key> --<rel>--> <dst key>`; a node is named by its key,
   and once per output by its title. A negative result names the start key, the direction, the rels
   and the depth it walked.
@@ -172,21 +178,31 @@ helper module beside the verb files is importable and is not listed as a verb).
      the read-it-yourself line for a symbol anchor.
   A feature that no live fragment provides is an error line naming the feature; the rest still
   composes, and the exit code is 1.
+  A fragment whose anchor has drifted (the stored hash no longer matches the code, which
+  `codescout box knowledge/prompt-engineering check --json` reports) is still printed, marked
+  `DRIFTED — re-read and reaffirm`, and the exit code is 1. *(Author's call: the text is what the
+  code holds now; hiding it would make `compose` disagree with the code.)*
 - **Exit codes** follow the box verbs: 0 answered, 1 findings (conflict, missing feature), 2
   `NOT DONE — <reason>` (bad arguments, unknown key, `doc` failure).
 
 ### Seed
 
-Decompose two surfaces whose text overlaps, so `Part of` with two targets, a shared feature and
-`compose` are all exercised on real data:
+Decompose surfaces whose text overlaps, so `Part of` with two or more targets, a shared feature, a
+feature with two providing fragments and `compose` are all exercised on real data (builder check,
+verified 2026-12-13: `.codescout/system-prompt.md` shares no text with `server_instructions` today,
+so the first draft's seed could not meet its own done-condition):
 
-- the `server_instructions` surface (`src/prompts/source.md`), and
-- `.codescout/system-prompt.md`.
+- the `server_instructions` surface (`src/prompts/source.md`, `<!-- @surface server_instructions -->`);
+- the guide `iron-laws-detail` (`src/prompts/guides/iron-laws-detail.md`): the same Iron Laws, in
+  long form, so one feature gets two providing fragments and `compose` must choose;
+- the three variants of the opening guide: `project-activation-bootstrap.md` (1,047 bytes),
+  `-subagent.md` (230) and `-reminder.md` (150), in `src/prompts/guides/`. They share at least the
+  "ALWAYS VERIFY" rule, so one feature is `part_of` three surfaces.
 
-The navigation quickref is known to occur in more than one surface (prompt-hamsa entry
-`2026-11-25-a-52-server-instructions-the-line-subagents-inherit-these`), so it is the first expected
-shared fragment. The seed is done when `compose` rebuilds the feature set of one of the two surfaces
-and prints text that a reader can compare with the real surface.
+The seed is done when `compose`, given the features of the subagent variant, prints text that a
+reader can compare with `project-activation-bootstrap-subagent.md`, and `neighbors --in` on the
+"ALWAYS VERIFY" feature lists the three variants through their fragments. *(Builder's-check
+correction, the author's call.)*
 
 ## Left to the builder
 
