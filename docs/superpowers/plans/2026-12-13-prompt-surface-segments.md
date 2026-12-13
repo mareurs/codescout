@@ -5,7 +5,7 @@ anchors:
 - src/markdown/prompt_markers.rs#is_marker_line sha256:6b8db8bc77746c854d505fc805ad33fb92f38c15f6f072408f6f53d5525924ea
 - src/markdown/section_edit.rs#compute_section_end sha256:325c1e587f89375d8b563f8e40c7c9959098da414263b4eeba6e45329582ff50
 - src/markdown/section_edit.rs#find_lost_surface_markers sha256:92d069cf66811f13eec10a5c10a06239e048d06d66d3a6d20eefb4908dee6356
-- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:db7c08a9d7f96c3ed63cf5b97e523ce7a34f2efb75c674b63ce7b8e6722a7c3f
+- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:aec46e39786ca2dcd7f699d02fd746f1b16041f934bd242483246e759962324f
 - src/prompts/mod.rs#topic_body sha256:02c92eeca32a3d98583e66d3c41e87dcf607ee7579a5a24c7516a40c6d3e9d67
 - tests/build_rs_reads_its_own_tree.rs#write_probe_crate sha256:6fc80469ed531eca2388d8ab5a877b45e157de0a5c1156c4e57df55707033585
 ---

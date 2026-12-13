@@ -4,7 +4,7 @@ anchors:
 - src/markdown/prompt_markers.rs#extract_surface sha256:2de2f4971413dc83db5c39be2ab5a2c46162ee681135d37f9afbae652cef673e
 - src/markdown/prompt_markers.rs#is_marker_line sha256:6b8db8bc77746c854d505fc805ad33fb92f38c15f6f072408f6f53d5525924ea
 - src/markdown/section_edit.rs#find_lost_surface_markers sha256:92d069cf66811f13eec10a5c10a06239e048d06d66d3a6d20eefb4908dee6356
-- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:db7c08a9d7f96c3ed63cf5b97e523ce7a34f2efb75c674b63ce7b8e6722a7c3f
+- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:aec46e39786ca2dcd7f699d02fd746f1b16041f934bd242483246e759962324f
 - src/librarian/lifecycle/anchor/mod.rs#impl Source/cut sha256:faff298225e754ddc6618d3a2a5ab1aef99d54182f64cd71590297003349fcbc
 - src/prompts/mod.rs#topic_body sha256:02c92eeca32a3d98583e66d3c41e87dcf607ee7579a5a24c7516a40c6d3e9d67
 ---
