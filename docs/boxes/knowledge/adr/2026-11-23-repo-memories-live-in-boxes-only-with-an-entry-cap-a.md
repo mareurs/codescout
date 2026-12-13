@@ -137,7 +137,7 @@ A text that says "three events" is wrong by two: it leaves out `Rekey` and `Adop
 
 **Measured on 2026-12-13** (`.codescout/usage.db`, rows from 2026-11-13; files at `experiments` `981dc3035`). The operator said on 2026-12-08 that measurements taken while the surface changes may read wrong, so these are a state, not a verdict.
 - Agents made 19,254 `call:box` calls and 759 `memory` calls: 25 to 1. Of the 451 topic reads, 24 carry a `query`. `memory` with a `box` argument has about 20 calls, so the CLI is the door of the boxes.
-- Topics: 73 files, 576,763 B, 22 over 8 KB; no frontmatter and no date. Box entries: 1,842 files in 55 collections, 103 over 8 KB.
+- Topics: 73 files, 576,763 B, 22 over 8 KB; no frontmatter. Since `5e2766cef` (2026-11-27) a topic read prints `Record metadata: created=… · updated=…`, taken from git or from a `.metadata.toml` sidecar (`src/memory/metadata.rs`; 4 sidecars on disk, 1 tracked), so a topic can own three files. Box entries: 1,842 files in 55 collections, 103 over 8 KB.
 - Two anchor mechanisms still exist: 19 `.anchors.toml` sidecars and 229 entries with `anchors:`. Two retrieval stacks still exist (`SemanticMemoryStore`, `src/memory/semantic_store.rs:51`; `box_query`, `src/memory/intent/boxes.rs:1631`).
 - S2 at 5.2 days (`s2_live_measure.py --since '2026-12-08 16:00'`, no ruling): reach 86 of 138 pairs (62.3%); (a) 40 of 112 (35.7%); (e) 1 of 40 delivered entries read before the edit, 0 of 56 not delivered; (b) 2,152 B per pair over all pairs.
 - A grep of `src/`, `crates/` and `Cargo.toml` for a chat or messages endpoint finds none: codescout has no generative client.
@@ -148,7 +148,7 @@ A text that says "three events" is wrong by two: it leaves out `Rekey` and `Adop
 - Claude Code auto-memory (the system prompt of the session that wrote this): one fact per file, frontmatter `name`, `description`, `type`, and an index `MEMORY.md` with one line per memory.
 - Secondary sources only, not verified: a plain-file agent at 74.0% on LoCoMo against 68.5% for a graph store; files degrade when facts change; automatic consolidation destroys valid facts through wrong deletes. No measured comparison of delivery modes was found.
 
-So the field converged on files, a small index with descriptions, and reads on demand. Its open problem is validity over time. The boxes already have that part (statuses, `supersede`, hashed anchors, `revisit_by`, `stale_after`); the topics have none of it.
+So the field converged on files, a small index with descriptions, and reads on demand. Its open problem is validity over time. The boxes already have that part (statuses, `supersede`, hashed anchors, `revisit_by`, `stale_after`); the topics have dates only.
 
 **The proposal.** Five layers; a layer depends only on the layers below it.
 1. **Record:** one markdown file with frontmatter (a one-line `description`, dates, status, anchors). The only source of truth.
@@ -173,9 +173,11 @@ The steps, ordered by gain against risk:
 **Confidence:** high for P1; medium for P2 and P3; low for the order of P5.
 
 **Open for the operator:**
-1. **Decouple or not.** This entry drops S3 to S5 if S2 fails. The review finds two separate bets: one store rests on the traffic (25 to 1), on two stacks and on topics without dates ([[2026-11-24-every-memory-entry-and-stored-record-carries-dates-so-a]]); delivery at the edit is a bet on behaviour. The review recommends that S2 decides delivery only.
+1. **Decouple or not.** This entry drops S3 to S5 if S2 fails. The review finds two separate bets: one store rests on the traffic (25 to 1), on two stacks and on topics that have dates but no status, no `supersede` and no review date; delivery at the edit is a bet on behaviour. The review recommends that S2 decides delivery only.
 2. **Start with P1.** It touches the least code, and bytes at session start measure it. Today S4 waits for S2.
 
 **A limit of rule (e), for the ruling:** it counts a `show` after a delivered line. A title of `laws` or `adr` is written as a rule, so an agent can use the line without a `show`. Rule (e) can therefore fail while delivery helps; the script cannot see that case.
 
 **Not rechecked:** the three copies of the name list (F-4, 2026-11-23). The session that wrote this saw one list of bare names from the SessionStart hook, cut to the first topics.
+
+**2026-12-13, the operator's answer.** The session put the two open points to the operator with its recommendations, and the operator answered "go". The session reads this as: P1 starts now and does not wait for S2. It also reads it as agreement that S2 decides delivery only; the operator did not say that in words, so the **Decides when** text above stays until the operator confirms it at the S2 ruling (earliest 2026-12-22).
