@@ -14,7 +14,7 @@ status_since: 2026-12-13
 
 **Question:** what each codescout tool costs in wall time and in context bytes, per tool and per mode, in real Claude Code sessions.
 
-**Run:** from the repository root, `python3 docs/boxes/system/recipes/files/<this entry's key>/tool-cost.py [--client claude-code] [--days 30] [--min-rows 30]`. About 2 s on 193103 rows.
+**Run:** from the repository root, `python3 docs/boxes/system/recipes/files/2026-12-13-what-does-each-codescout-tool-cost-in-time-and-in-context/tool-cost.py [--client claude-code] [--days 30] [--min-rows 30]`. About 2 s on 193103 rows.
 
 **Reads:** `tool_calls` of `.codescout/usage.db`, read-only (`mode=ro`). The window is the N days before the newest row, not before the clock. Modes come from `input_json`: `symbols` (name or path, with or without body), `get_guide` (topic), `workspace` and `librarian` (action), `references` (first call of a session or a later one). The default client is `claude-code`; the `timing`, `door` and probe clients would mix benchmarks into the real-session rates.
 

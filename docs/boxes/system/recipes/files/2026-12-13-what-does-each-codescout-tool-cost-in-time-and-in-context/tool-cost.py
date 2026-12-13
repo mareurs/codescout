@@ -26,10 +26,12 @@ def q(xs, p):
 
 def table(title, groups, min_rows):
     print(f"\n{title}")
+    kept = [(name, rows) for name, rows in sorted(groups.items(), key=lambda kv: -len(kv[1])) if len(rows) >= min_rows]
+    if not kept:
+        print(f"no group has {min_rows} rows or more ({sum(len(r) for r in groups.values())} rows in {len(groups)} groups)")
+        return
     print(f"{'group':44} {'n':>6} {'p50ms':>7} {'p90ms':>7} {'p99ms':>7} {'>=10s%':>6} {'outB50':>7} {'outB90':>7} {'buf%':>5}")
-    for name, rows in sorted(groups.items(), key=lambda kv: -len(kv[1])):
-        if len(rows) < min_rows:
-            continue
+    for name, rows in kept:
         lat = [r[0] or 0 for r in rows]
         out = [r[1] for r in rows if r[1] is not None]
         buf = 100 * sum(r[2] or 0 for r in rows) / len(rows)
