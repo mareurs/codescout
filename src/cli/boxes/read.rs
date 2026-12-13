@@ -1145,6 +1145,10 @@ struct FindArgs {
     kind: Vec<String>,
     /// Search only the entries of this status; a box reads the word as `list --status` does.
     status: Option<String>,
+    /// The entries to find hold every word of `text`, each in any place of the title or the body,
+    /// and not `text` as one text: the second reading of a text of several words
+    /// ([`read_by_word`]).
+    every_word: bool,
 }
 
 /// The arguments after `find`, and the notes for what was read differently from how it was written.
@@ -1215,15 +1219,37 @@ fn find_args(args: &[String]) -> Result<(FindArgs, Vec<String>), String> {
             tag,
             kind,
             status,
+            every_word: false,
         },
         notes,
     ))
 }
 
-/// What the scope line says the entries do: `hold "<text>"`, or, when the call gave filters and no
-/// text, `carry the tag` (a tag alone) or `match the filter`.
+/// Reads `opts` by word and notes it: what a text of two or more words is searched as when no
+/// entry searched holds it as one text, which is the first reading and stays the answer when an
+/// entry holds it. `false`, with nothing changed, for a text of one word (it has no second
+/// reading) and for `opts` already read by word. The decision "a box verb does what the agent
+/// meant" (adr box) is why several words that no entry holds as one text are not a bare zero.
+fn read_by_word(opts: &mut FindArgs, notes: &mut Vec<String>) -> bool {
+    if opts.every_word || opts.text.split_whitespace().nth(1).is_none() {
+        return false;
+    }
+    opts.every_word = true;
+    notes.push(format!(
+        "no entry searched holds \"{}\" as one text; searched for the entries that hold every \
+         word of it",
+        clipped(&opts.text)
+    ));
+    true
+}
+
+/// What the scope line says the entries do: `hold "<text>"` (`hold every word of "<text>"` when the
+/// text is read by word), or, when the call gave filters and no text, `carry the tag` (a tag alone)
+/// or `match the filter`.
 fn held(opts: &FindArgs) -> String {
-    if !opts.text.trim().is_empty() {
+    if opts.every_word {
+        format!("hold every word of \"{}\"", clipped(&opts.text))
+    } else if !opts.text.trim().is_empty() {
         format!("hold \"{}\"", clipped(&opts.text))
     } else if opts.kind.is_empty() && opts.status.is_none() {
         "carry the tag".to_string()
@@ -1246,22 +1272,49 @@ fn first_matching_line(file: &str, body: &str, needle: &str) -> Option<(usize, S
         .map(|(i, line)| (before + i + 1, line.trim().to_string()))
 }
 
+/// The line of `body` that holds the most of `words` (already lowercase; the first line of several
+/// that hold as many), numbered and trimmed as [`first_matching_line`] gives a line. `None` when no
+/// line holds a word: the title holds them all.
+fn line_with_most_words(file: &str, body: &str, words: &[&str]) -> Option<(usize, String)> {
+    let before = file[..file.len() - body.len()].matches('\n').count();
+    let mut best: Option<(usize, usize, &str)> = None;
+    for (i, line) in body.lines().enumerate() {
+        let lower = line.to_lowercase();
+        let held = words.iter().filter(|word| lower.contains(**word)).count();
+        if held > best.map_or(0, |(most, ..)| most) {
+            best = Some((held, i, line));
+        }
+    }
+    best.map(|(_, i, line)| (before + i + 1, line.trim().to_string()))
+}
+
 /// `find` over the loaded box `key`: the entries searched, as [`find`] says, in the order of
 /// [`rows`]. An entry file that cannot be read, is not UTF-8 or has no frontmatter that parses has
 /// no body hit, and is counted in the scope line: so is an entry file that the load could not read
 /// (`loaded.unread`), which is also named, with its reason, on a line of its own. An unread file
 /// is counted as not read whatever its liveness: an archived or terminal one is counted without
-/// `--all`, because its liveness is unknown.
+/// `--all`, because its liveness is unknown. The number beside the answer is the count of the
+/// entries found, which tells the caller whether the text has its second reading to try
+/// ([`read_by_word`]).
 fn find_in(
     root: &Path,
     key: &str,
     loaded: &LoadedCollection,
     opts: &FindArgs,
     json: bool,
-) -> Outcome {
+) -> (Outcome, usize) {
     let all = rows(loaded);
     // A literal, case-insensitive substring: both sides in lowercase, no pattern built.
     let needle = opts.text.to_lowercase();
+    // Read by word, each word is such a substring, and an entry holds them all in any place.
+    let words: Vec<&str> = if opts.every_word {
+        let mut words: Vec<&str> = needle.split_whitespace().collect();
+        words.sort_unstable();
+        words.dedup();
+        words
+    } else {
+        Vec::new()
+    };
     // The status word is read against this box's statuses, as `list --status` reads it; a box that
     // does not declare it holds no entry of that status.
     let status = opts
@@ -1297,23 +1350,34 @@ fn find_in(
     // The row, and the line of the body that holds the text (`None`: the title does).
     let mut hits: Vec<(&Row<'_>, Option<(usize, String)>)> = Vec::new();
     for row in &searched {
-        let line = match std::fs::read_to_string(root.join(&row.node.rel_path)) {
-            Ok(file) => match frontmatter::parse(&file) {
-                Ok((_, body)) => first_matching_line(&file, body, &needle),
-                Err(_) => {
-                    not_read += 1;
-                    None
-                }
-            },
-            Err(_) => {
-                not_read += 1;
-                None
-            }
+        let file = std::fs::read_to_string(root.join(&row.node.rel_path)).ok();
+        let read = file
+            .as_deref()
+            .and_then(|file| Some((file, frontmatter::parse(file).ok()?.1)));
+        if read.is_none() {
+            not_read += 1;
+        }
+        let title = row.node.meta.title.to_lowercase();
+        let (found, line) = if words.is_empty() {
+            let line = read.and_then(|(file, body)| first_matching_line(file, body, &needle));
+            (line.is_some() || title.contains(&needle), line)
+        } else {
+            let body = read
+                .map(|(_, body)| body.to_lowercase())
+                .unwrap_or_default();
+            let found = words
+                .iter()
+                .all(|word| title.contains(*word) || body.contains(*word));
+            let line = read
+                .filter(|_| found)
+                .and_then(|(file, body)| line_with_most_words(file, body, &words));
+            (found, line)
         };
-        if line.is_some() || row.node.meta.title.to_lowercase().contains(&needle) {
+        if found {
             hits.push((row, line));
         }
     }
+    let found = hits.len();
 
     let stdout = if json {
         let hits: Vec<_> = hits
@@ -1403,11 +1467,12 @@ fn find_in(
         ));
         text
     };
-    Outcome { code: 0, stdout }
+    (Outcome { code: 0, stdout }, found)
 }
 
 /// `find`: the entries of the box `key` whose title or body holds the text, as a literal,
-/// case-insensitive substring. One line per entry (`<key>  <status>  <title>`), then
+/// case-insensitive substring. A text of several words that no entry searched holds is read by
+/// word ([`read_by_word`]): the entries that hold every word, with a note. One line per entry (`<key>  <status>  <title>`), then
 /// `  L<n>: <the first matching line>` when the match is in the body (`n` counts the lines of the
 /// entry file). The scope is the last line of the answer: how many of how many entries were searched,
 /// what was left out and the flag that adds it; `note:` lines, when the call was read differently
@@ -1422,23 +1487,24 @@ pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
              not in `evaluate`: nothing is searched here",
         ));
     }
-    let (opts, notes) = match find_args(&args) {
+    let (mut opts, mut notes) = match find_args(&args) {
         Ok(parsed) => parsed,
         Err(why) => return Ok(not_done(json, &why)),
     };
     let loaded = load_collection_lenient(root, key)?;
-    Ok(with_notes(
-        find_in(root, key, &loaded, &opts, json),
-        &notes,
-        json,
-    ))
+    let (mut out, found) = find_in(root, key, &loaded, &opts, json);
+    if found == 0 && read_by_word(&mut opts, &mut notes) {
+        out = find_in(root, key, &loaded, &opts, json).0;
+    }
+    Ok(with_notes(out, &notes, json))
 }
 /// `find` without a box key: the live entries of every live box whose title or body holds the text,
 /// as [`find`] reads one box. A hit line is `<box>  <entry key>  <status>  <title>`, then
 /// `  L<n>: <the first matching line>` when the match is in the body. A box that cannot be loaded
 /// does not stop the search: it is named, with its reason, as `not searched:` and in the scope line,
 /// which is always the last line and says how many entries of how many boxes were searched, what
-/// `--all` adds and which entry files do not parse (per box, with the count). In `--json`,
+/// `--all` adds and which entry files do not parse (per box, with the count). A text of several
+/// words that no entry of any box holds is read by word ([`read_by_word`]), for every box alike. In `--json`,
 /// `unparsed` lists those paths for every box, as single-box `find` and `list` do, `unparsed_count`
 /// counts them and `unparsed_boxes` groups them by box. `--meaning` searches
 /// one box and is refused. No hit is exit 0.
@@ -1462,6 +1528,77 @@ pub(super) fn find_in_box(
     find_over(root, targets, Some(key), args, json)
 }
 
+/// What one pass of [`find_over`] over its collections gathered.
+#[derive(Default)]
+struct Swept {
+    hits: Vec<serde_json::Value>,
+    /// `(box, line)` of each file a loaded box could not read.
+    unread: Vec<(String, String)>,
+    unread_all: Vec<serde_json::Value>,
+    not_searched: Vec<(String, String)>,
+    /// `(box, unparsed files)` of each box with an entry file that does not parse.
+    unparsed: Vec<(String, Vec<String>)>,
+    boxes: usize,
+    searched: usize,
+    terminal: usize,
+    archived: usize,
+    not_read: usize,
+}
+
+/// One pass of [`find_over`]: [`find_in`] for `opts` in each collection of `targets`, summed.
+fn sweep(root: &Path, targets: &[(String, Address)], opts: &FindArgs) -> Result<Swept> {
+    let count = |v: &serde_json::Value, path: &str| -> usize {
+        v.pointer(path)
+            .and_then(serde_json::Value::as_u64)
+            .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
+    };
+    let mut swept = Swept::default();
+    for (key, address) in targets {
+        let loaded = match load_collection_lenient(root, &address.to_string()) {
+            Ok(loaded) => loaded,
+            Err(e) if e.is_missing() => continue,
+            Err(e) => {
+                swept
+                    .not_searched
+                    .push((key.clone(), clipped_to(&one_line(&anyhow!(e)), REASON_CLIP)));
+                continue;
+            }
+        };
+        let one: serde_json::Value =
+            serde_json::from_str(&find_in(root, key, &loaded, opts, true).0.stdout)?;
+        swept.boxes += 1;
+        swept.searched += count(&one, "/searched");
+        swept.terminal += count(&one, "/not_searched/terminal");
+        swept.archived += count(&one, "/not_searched/archived");
+        swept.not_read += count(&one, "/not_read");
+        let files: Vec<String> = one["unparsed"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !files.is_empty() {
+            swept.unparsed.push((key.clone(), files));
+        }
+        for mut hit in one["hits"].as_array().cloned().unwrap_or_default() {
+            hit["box"] = json!(key);
+            swept.hits.push(hit);
+        }
+        for file in &loaded.unread {
+            swept.unread.push((key.clone(), unread_line(file)));
+        }
+        swept
+            .unread_all
+            .extend(unread_json(&loaded.unread).into_iter().map(|mut u| {
+                u["box"] = json!(key);
+                u
+            }));
+    }
+    Ok(swept)
+}
+
 /// The search of [`find_all`] over `targets` (the name each hit carries, and the collection): every
 /// live collection, or, `in_box`, the collections of that box.
 fn find_over(
@@ -1478,62 +1615,27 @@ fn find_over(
             "find --meaning searches one box; give its key: codescout box <key> find --meaning <text>",
         ));
     }
-    let (opts, notes) = match find_args(&args) {
+    let (mut opts, mut notes) = match find_args(&args) {
         Ok(parsed) => parsed,
         Err(why) => return Ok(not_done(json, &why)),
     };
-    let count = |v: &serde_json::Value, path: &str| -> usize {
-        v.pointer(path)
-            .and_then(serde_json::Value::as_u64)
-            .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
-    };
-    let mut hits: Vec<serde_json::Value> = Vec::new();
-    // `(box, line)` of each file a loaded box could not read.
-    let mut unread: Vec<(String, String)> = Vec::new();
-    let mut unread_all: Vec<serde_json::Value> = Vec::new();
-    let mut not_searched: Vec<(String, String)> = Vec::new();
-    // `(box, unparsed files)` of each box with an entry file that does not parse.
-    let mut unparsed: Vec<(String, Vec<String>)> = Vec::new();
-    let (mut boxes, mut searched, mut terminal, mut archived, mut not_read) = (0, 0, 0, 0, 0);
-    for (key, address) in targets {
-        let loaded = match load_collection_lenient(root, &address.to_string()) {
-            Ok(loaded) => loaded,
-            Err(e) if e.is_missing() => continue,
-            Err(e) => {
-                not_searched.push((key, clipped_to(&one_line(&anyhow!(e)), REASON_CLIP)));
-                continue;
-            }
-        };
-        let one: serde_json::Value =
-            serde_json::from_str(&find_in(root, &key, &loaded, &opts, true).stdout)?;
-        boxes += 1;
-        searched += count(&one, "/searched");
-        terminal += count(&one, "/not_searched/terminal");
-        archived += count(&one, "/not_searched/archived");
-        not_read += count(&one, "/not_read");
-        let files: Vec<String> = one["unparsed"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|p| p.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if !files.is_empty() {
-            unparsed.push((key.clone(), files));
-        }
-        for mut hit in one["hits"].as_array().cloned().unwrap_or_default() {
-            hit["box"] = json!(key);
-            hits.push(hit);
-        }
-        for file in &loaded.unread {
-            unread.push((key.clone(), unread_line(file)));
-        }
-        unread_all.extend(unread_json(&loaded.unread).into_iter().map(|mut u| {
-            u["box"] = json!(key);
-            u
-        }));
+    // The two readings of a text are of the whole search, so one answer never mixes their hits.
+    let mut swept = sweep(root, &targets, &opts)?;
+    if swept.hits.is_empty() && read_by_word(&mut opts, &mut notes) {
+        swept = sweep(root, &targets, &opts)?;
     }
+    let Swept {
+        hits,
+        unread,
+        unread_all,
+        not_searched,
+        unparsed,
+        boxes,
+        searched,
+        terminal,
+        archived,
+        not_read,
+    } = swept;
     let unparsed_total: usize = unparsed.iter().map(|(_, files)| files.len()).sum();
     let stdout = if json {
         let value = json!({
@@ -1850,7 +1952,7 @@ fn find_the_text(
         ..FindArgs::default()
     };
     Ok(with_notes(
-        find_in(root, key, &loaded, &text, json),
+        find_in(root, key, &loaded, &text, json).0,
         &notes,
         json,
     ))
@@ -3822,6 +3924,182 @@ mod tests {
         assert!(out.stdout.contains("1 of 3 live entries"), "{out:?}");
     }
 
+    /// A text of several words that no entry holds as one text is searched by word: the entries
+    /// that hold every word, in the title or in any line of the body, each with the line that holds
+    /// the most of the words, and one note that says what was searched.
+    // mutation: in `find_in`, list an entry that holds `any` word of the text (`all` -> `any`);
+    // `2026-11-03-one` is then listed.
+    #[test]
+    fn find_of_several_words_that_no_entry_holds_as_one_text_lists_the_entries_that_hold_every_word(
+    ) {
+        let r = Repo::new();
+        r.ledger("k");
+        // The title holds one word and the body holds the other.
+        entry_with_body(
+            &r,
+            "2026-11-05-split",
+            "Parser Crash",
+            false,
+            "the lexer FAILED\n",
+        );
+        // A line of the body holds one word, and a later line holds both.
+        entry_with_body(
+            &r,
+            "2026-11-04-lines",
+            "Other",
+            false,
+            "parser only\nfailed in the parser\n",
+        );
+        // One word of the two.
+        entry_with_body(&r, "2026-11-03-one", "Third", false, "the parser stopped\n");
+        let out = find_of(&r, &["parser", "failed"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        // The three entries have one `created`, so the key orders them.
+        assert_eq!(
+            out.stdout,
+            "2026-11-04-lines  open  Other\n  L9: failed in the parser\n\
+             2026-11-05-split  open  Parser Crash\n  L8: the lexer FAILED\n\
+             2 of 3 live entries of k hold every word of \"parser failed\" (title and body; \
+             0 terminal and 0 archived not searched: --all)\n\
+             note: no entry searched holds \"parser failed\" as one text; searched for the \
+             entries that hold every word of it\n"
+        );
+        // `--json` carries the same note, and the hits.
+        let json = parse(&call(
+            &r,
+            Some("k"),
+            Some("find"),
+            &["parser", "failed"],
+            false,
+            true,
+        ));
+        assert_eq!(json["hits"].as_array().unwrap().len(), 2, "{json}");
+        assert_eq!(json["text"], "parser failed", "{json}");
+        assert!(
+            json["notes"][0]
+                .as_str()
+                .unwrap()
+                .contains("every word of it"),
+            "{json}"
+        );
+    }
+
+    /// A text that an entry holds is the answer: an entry that holds only its words is not listed,
+    /// and there is no note.
+    // mutation: in `find`, read the text by word without the test `hits == 0`; `2026-11-04-words`
+    // is then listed.
+    #[test]
+    fn find_of_a_text_that_an_entry_holds_is_not_searched_by_word() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-text",
+            "One",
+            false,
+            "the parser failed here\n",
+        );
+        entry_with_body(&r, "2026-11-04-words", "Two", false, "failed\nparser\n");
+        let out = find_of(&r, &["parser", "failed"]);
+        assert_eq!(
+            out.stdout,
+            "2026-11-05-text  open  One\n  L8: the parser failed here\n\
+             1 of 2 live entries of k hold \"parser failed\" (title and body; 0 terminal and 0 \
+             archived not searched: --all)\n"
+        );
+    }
+
+    /// Several words that no entry holds, as one text or apart: the scope line and the note say
+    /// both. A text of one word has no second reading, so its zero stays as it was
+    /// (`find_with_no_hit_is_exit_0_and_names_what_it_searched`).
+    #[test]
+    fn find_of_several_words_that_no_entry_holds_names_both_searches() {
+        let r = box_of_four();
+        let out = find_of(&r, &["zzz", "yyy"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "0 of 2 live entries of k hold every word of \"zzz yyy\" (title and body; 1 terminal \
+             and 1 archived not searched: --all)\n\
+             note: no entry searched holds \"zzz yyy\" as one text; searched for the entries that \
+             hold every word of it\n"
+        );
+    }
+
+    /// Without a box key the two readings are of the whole search: the words are searched only when
+    /// no box holds the text, so one answer never mixes the hits of the two.
+    // mutation: in `find_in`, read the text by word when the one box has no hit; the answer then
+    // lists `2026-11-05-a1` beside the entry that holds the text.
+    #[test]
+    fn find_all_searches_by_word_only_when_no_box_holds_the_text() {
+        let r = Repo::new();
+        r.ledger("a");
+        r.ledger("runtime");
+        r.entry_with(
+            "a",
+            "2026-11-05-a1",
+            "wait lock",
+            "open",
+            "2026-11-05",
+            false,
+        );
+        r.entry_with(
+            "runtime",
+            "2026-11-06-r1",
+            "lock held then a wait",
+            "open",
+            "2026-11-06",
+            false,
+        );
+        r.entry_with("a", "2026-11-07-a2", "lock", "open", "2026-11-07", false);
+        let out = find_all_of(&r, &["lock", "wait"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert!(
+            lines.contains(&"a  2026-11-05-a1  open  wait lock"),
+            "{out:?}"
+        );
+        assert!(
+            lines.contains(&"runtime  2026-11-06-r1  open  lock held then a wait"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("2026-11-07-a2"), "{out:?}");
+        assert!(
+            lines[lines.len() - 2]
+                .starts_with("2 of 3 live entries of 2 boxes hold every word of \"lock wait\""),
+            "{out:?}"
+        );
+        assert_eq!(
+            lines[lines.len() - 1],
+            "note: no entry searched holds \"lock wait\" as one text; searched for the entries \
+             that hold every word of it",
+            "{out:?}"
+        );
+        let json = parse(&find_all_of(&r, &["lock", "wait"], true));
+        assert_eq!(json["hits"].as_array().unwrap().len(), 2, "{json}");
+        assert_eq!(json["notes"].as_array().unwrap().len(), 1, "{json}");
+
+        // One box now holds the text: that entry is the answer, with no note.
+        r.entry_with(
+            "runtime",
+            "2026-11-08-r2",
+            "lock wait",
+            "open",
+            "2026-11-08",
+            false,
+        );
+        let out = find_all_of(&r, &["lock", "wait"], false);
+        assert!(out.stdout.contains("2026-11-08-r2"), "{out:?}");
+        assert!(!out.stdout.contains("2026-11-05-a1"), "{out:?}");
+        assert!(!out.stdout.contains("2026-11-06-r1"), "{out:?}");
+        assert!(!out.stdout.contains("note:"), "{out:?}");
+        assert!(
+            out.stdout
+                .contains("1 of 4 live entries of 2 boxes hold \"lock wait\""),
+            "{out:?}"
+        );
+    }
+
     #[test]
     fn find_with_no_hit_is_exit_0_and_names_what_it_searched() {
         let r = box_of_four();
@@ -3925,10 +4203,13 @@ mod tests {
                 .contains("ignored --limit 3"),
             "{out:?}"
         );
-        // A text that merely holds the words is still searched.
+        // A text that merely holds the words is still searched: no flag is read in it, and the one
+        // note is that of a text of several words that no entry holds.
         let out = find_of(&r, &["meaning", "limit"]);
         assert_eq!(out.code, 0, "{out:?}");
-        assert!(!out.stdout.contains("note:"), "{out:?}");
+        assert!(out.stdout.contains("\"meaning limit\""), "{out:?}");
+        assert!(!out.stdout.contains("ignored"), "{out:?}");
+        assert_eq!(out.stdout.matches("note:").count(), 1, "{out:?}");
     }
 
     #[test]
@@ -3949,7 +4230,7 @@ mod tests {
             text: "needle".to_string(),
             ..FindArgs::default()
         };
-        let out = find_in(r.path(), "k", &loaded, &opts, false);
+        let (out, _) = find_in(r.path(), "k", &loaded, &opts, false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(!out.stdout.contains("2026-11-05-bad"), "{out:?}");
         assert!(out.stdout.contains("2026-11-04-ok"), "{out:?}");
@@ -4033,7 +4314,7 @@ mod tests {
             text: "needle".to_string(),
             ..FindArgs::default()
         };
-        let out = find_in(r.path(), "k", &loaded, &opts, false);
+        let (out, _) = find_in(r.path(), "k", &loaded, &opts, false);
         let last = out.stdout.lines().last().unwrap();
         assert!(last.contains("2 files not read"), "{last}");
         assert!(out.stdout.contains(BAD_ENTRY), "{out:?}");

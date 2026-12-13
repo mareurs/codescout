@@ -61,7 +61,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "find",
         usage: "codescout box <key> find [<text>] [--all] [--tag T] [--kind K] [--status S], or codescout box <key> find --meaning \"<query>\" [--limit N]",
-        summary: "entries whose title or body holds the text (no text: every entry that matches the filters); --tag T searches only the entries that carry the tag T; --kind K (a comma list or a repeated flag, case ignored) and --status S filter too, and with --kind each line names the kind; with no box key it searches every live box; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not) and refuses (nothing was searched) when no index answers",
+        summary: "entries whose title or body holds the text (no text: every entry that matches the filters; several words that no entry holds as one text: the entries that hold every word, with a note); --tag T searches only the entries that carry the tag T; --kind K (a comma list or a repeated flag, case ignored) and --status S filter too, and with --kind each line names the kind; with no box key it searches every live box; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not) and refuses (nothing was searched) when no index answers",
     },
     CoreVerb {
         name: "help",
