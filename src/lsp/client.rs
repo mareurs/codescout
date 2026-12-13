@@ -731,6 +731,12 @@ impl LspClient {
         self
     }
 
+    /// The language named on this client's log lines; empty until [`LspClient::with_language`].
+    #[cfg(test)]
+    pub(crate) fn language(&self) -> &str {
+        &self.language
+    }
+
     /// Start a language server process and perform the LSP initialize handshake.
     pub async fn start(config: LspServerConfig) -> Result<Self> {
         const SPAWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);

@@ -1532,7 +1532,7 @@ impl LspManager {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .remove(&wedge_key);
-                    return Ok(Arc::new(client));
+                    return Ok(Arc::new(client.with_language(language)));
                 }
                 Err(failure) => {
                     let MuxConnectFailure {
@@ -3843,6 +3843,67 @@ sys.exit(1)
             "a mux that answers 2 s after accepting is alive: {:?}",
             connected.err().map(|e| e.to_string())
         );
+    }
+
+    /// A client reached through the mux must name its language on its log lines, as one the manager
+    /// starts itself does: on 2026-12-13 the `lsp response` line of the rust client (a mux-served
+    /// language) read `lsp_language=` (empty), because `with_language` was applied on the spawn path
+    /// only. Run as `python3 <script>`, like the tests around it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_client_reached_through_the_mux_names_its_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let lock_path = crate::lsp::mux::lock_path_for_workspace("rust", ws).unwrap();
+        let sock_path = crate::lsp::mux::socket_path_for_workspace("rust", ws).unwrap();
+        let _ = std::fs::remove_file(&sock_path);
+        let _ = std::fs::remove_file(&lock_path);
+        let fake_mux = dir.path().join("fake-mux-named.py");
+        std::fs::write(
+            &fake_mux,
+            r#"import json, socket, sys
+sock_path = sys.argv[sys.argv.index("--socket") + 1]
+s = socket.socket(socket.AF_UNIX)
+s.bind(sock_path)
+s.listen(8)
+s.settimeout(30)
+sys.stdout.write("ready\n")
+sys.stdout.flush()
+c, _ = s.accept()
+c.settimeout(20)
+body = json.dumps({"jsonrpc": "2.0", "id": 0, "result": {"capabilities": {}}}).encode()
+c.sendall(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+try:
+    c.recv(1)
+except Exception:
+    pass
+"#,
+        )
+        .unwrap();
+
+        let mgr = LspManager::new();
+        *mgr.mux_binary_for_test.lock().unwrap() = Some((
+            PathBuf::from("python3"),
+            vec![fake_mux.to_string_lossy().into_owned()],
+        ));
+        let config = LspServerConfig {
+            command: "rust-analyzer".into(),
+            args: vec![],
+            workspace_root: ws.to_path_buf(),
+            init_timeout: None,
+            mux: true,
+            env: vec![],
+            idle_timeout_secs: None,
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(60),
+            mgr.get_or_start_via_mux_waiting("rust", ws, config, Duration::from_millis(500)),
+        )
+        .await
+        .expect("bounded");
+        let _ = std::fs::remove_file(&sock_path);
+        let client = result.unwrap_or_else(|e| panic!("the fake mux must connect: {e:#}"));
+        assert_eq!(client.language(), "rust");
     }
 
     /// F3 through the real spawn branch of `get_or_start_via_mux_waiting` (the test above runs the
