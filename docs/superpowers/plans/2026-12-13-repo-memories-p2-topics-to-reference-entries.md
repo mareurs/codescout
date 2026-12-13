@@ -48,11 +48,17 @@
 **Interfaces:**
 - Produces: collection addresses `knowledge/reference` and `knowledge/research`; each accepts `codescout box <key> add --kind reference`.
 
-- [ ] **Step 1:** Find out how a collection is created today. The `codescout box` card lists templates (`adr`, `constitution`, `laws`, `probes`, `residuals`, …); the skill `codescout-companion:box-layout` covers when a box is wanted. Not verified here: whether a `reference` template exists.
-- [ ] **Step 2:** Write the readme. Kinds: `reference`. Statuses: `new: open`, `in-force: deferred`, `superseded`, `dropped` (terminal). `anchored_kinds: [reference]`.
-- [ ] **Step 3:** Run `codescout box knowledge/reference check`. Expected: no findings.
-- [ ] **Step 4:** Add one throw-away entry over 8192 B with `## ` headings. Expected: an index entry and one child per section. Close it as `dropped`.
-- [ ] **Step 5:** Commit by pathspec.
+- [x] **Step 1:** Find out how a collection is created today. The `codescout box` card lists templates (`adr`, `constitution`, `laws`, `probes`, `residuals`, …); the skill `codescout-companion:box-layout` covers when a box is wanted. Not verified here: whether a `reference` template exists.
+- [x] **Step 2:** Write the readme. Kinds: `reference`. Statuses: `new: open`, `in-force: deferred`, `superseded`, `dropped` (terminal). `anchored_kinds: [reference]`.
+- [x] **Step 3:** Run `codescout box knowledge/reference check`. Expected: no findings.
+- [x] **Step 4:** Add one throw-away entry over 8192 B with `## ` headings. Expected: an index entry and one child per section. Close it as `dropped`.
+- [x] **Step 5:** Commit by pathspec.
+
+**Done 2026-12-14** (`daef7546f`, `0f98bf044`). Findings that Task 2 must use:
+- There is no `reference` template. `box new laws` gives `type: law` with a Rule/Why/How body, so the readme is hand-written, in the shape of `knowledge/laws`. Only `knowledge/reference` was made; `knowledge/research` was not (open question 1: one collection, until the operator says otherwise).
+- `initial_status` must be of class `open`, so it is `new`. A moved topic is filed with `status: in-force`, and that needs `revisit_by`: send JSON `{"title", "kind", "status": "in-force", "fields": {"revisit_by": "YYYY-MM-DD"}, "body"}` (`@file`); a `--revisit_by` flag is ignored.
+- Over the cap, an add makes an index entry (90 B for three sections) with a `## Parts` list and one child entry per section. A child key is the heading alone (`alpha`), not prefixed by its parent.
+- A second add whose heading equals the title of a live entry is refused whole (`the section Alpha would become a child entry with the title of the live entry Alpha`). Task 2 must rename a colliding heading, for example with the topic's H1 as prefix, before it adds. A dropped entry is not live, but it keeps its file name.
 
 ## Task 2: The migration script (dry run first)
 
@@ -63,6 +69,7 @@
 
 - [ ] **Step 1:** Test `test_no_body_byte_is_lost`: the concatenated bodies of the index entry and its children equal the topic body, minus the H1 line used as title.
 - [ ] **Step 2:** Test `test_anchors_are_carried`: each path in the sidecar `.anchors.toml` becomes `--anchor <path>` on the entry, or the plan names it as dropped.
+- [ ] **Step 2b:** Test `test_colliding_heading_is_renamed`: two topics that both have `## Why` are added one after the other; both adds succeed and the child keys differ.
 - [ ] **Step 3:** Test `test_created_date_comes_from_metadata`: the date from `.metadata.toml` (4 exist) or from git (`src/memory/metadata.rs`).
 - [ ] **Step 4:** Implement through `codescout box <target> add` and `codescout box repoint`. Title: the H1 when there is one (70 of 73 have one); else the file name.
 - [ ] **Step 5:** Write the stub: a one-line H1 and a pointer to the entry, as `gotchas` does. A topic with 0 reads and 0 citers in the inventory is deleted, not stubbed.
