@@ -109,14 +109,14 @@ fn extract_symbols_inner(
 
     match lang {
         "rust" => Ok(extract_rust_symbols(root, source, &file, "")),
-        "python" => Ok(extract_python_symbols(root, source, &file, "")),
-        "go" => Ok(extract_go_symbols(root, source, &file, "")),
+        "python" => Ok(extract_python_symbols(root, source, &file, "", data_consts)),
+        "go" => Ok(extract_go_symbols(root, source, &file, "", data_consts)),
         "typescript" | "javascript" | "tsx" | "jsx" => {
             Ok(extract_ts_symbols(root, source, &file, "", data_consts))
         }
         "java" => Ok(extract_java_symbols(root, source, &file, "")),
         "kotlin" => Ok(extract_kotlin_symbols(root, source, &file, "")),
-        "bash" => Ok(extract_bash_symbols(root, source, &file, "")),
+        "bash" => Ok(extract_bash_symbols(root, source, &file, "", data_consts)),
         _ => Ok(vec![]),
     }
 }
@@ -512,15 +512,34 @@ fn extract_enum_variants(node: Node, source: &str, file: &Path, prefix: &str) ->
     variants
 }
 
+/// A `Constant` symbol named `name` that spans `span`: what the anchor-only pass adds for a
+/// module-level binding that holds data (see [`extract_anchorable_symbols_from_source`]).
+fn data_const_symbol(span: Node, name: String, file: &Path, prefix: &str) -> SymbolInfo {
+    SymbolInfo {
+        name_path: make_name_path(prefix, &name),
+        name,
+        kind: SymbolKind::Constant,
+        file: file.to_path_buf(),
+        start_line: span.start_position().row as u32,
+        end_line: span.end_position().row as u32,
+        start_col: span.start_position().column as u32,
+        children: vec![],
+        range_start_line: None,
+        detail: None,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Python
 // ---------------------------------------------------------------------------
 
+/// `data_consts` also keeps `NAME = value` and `NAME: T = value` statements, as `Constant`.
 fn extract_python_symbols(
     node: Node,
     source: &str,
     file: &PathBuf,
     prefix: &str,
+    data_consts: bool,
 ) -> Vec<SymbolInfo> {
     let mut symbols = Vec::new();
     let mut cursor = node.walk();
@@ -554,7 +573,7 @@ fn extract_python_symbols(
                     let np = make_name_path(prefix, &name);
                     let body = find_child_by_kind(child, "block");
                     let children = body
-                        .map(|b| extract_python_symbols(b, source, file, &np))
+                        .map(|b| extract_python_symbols(b, source, file, &np, data_consts))
                         .unwrap_or_default();
                     symbols.push(SymbolInfo {
                         name_path: np,
@@ -572,8 +591,19 @@ fn extract_python_symbols(
             }
             "decorated_definition" => {
                 // Unwrap to the actual function/class inside
-                let inner = extract_python_symbols(child, source, file, prefix);
+                let inner = extract_python_symbols(child, source, file, prefix, data_consts);
                 symbols.extend(inner);
+            }
+            "expression_statement" if data_consts => {
+                let assignment = child.named_child(0).filter(|n| n.kind() == "assignment");
+                let name = assignment
+                    .filter(|a| a.child_by_field_name("right").is_some())
+                    .and_then(|a| a.child_by_field_name("left"))
+                    .filter(|l| l.kind() == "identifier")
+                    .and_then(|l| l.utf8_text(source.as_bytes()).ok());
+                if let Some(name) = name {
+                    symbols.push(data_const_symbol(child, name.to_string(), file, prefix));
+                }
             }
             _ => {}
         }
@@ -636,7 +666,14 @@ fn extract_go_receiver<'a>(node: Node<'a>, source: &'a str) -> &'a str {
 // Go
 // ---------------------------------------------------------------------------
 
-fn extract_go_symbols(node: Node, source: &str, file: &Path, prefix: &str) -> Vec<SymbolInfo> {
+/// `data_consts` also keeps the names of `const` and `var` declarations, as `Constant`.
+fn extract_go_symbols(
+    node: Node,
+    source: &str,
+    file: &Path,
+    prefix: &str,
+    data_consts: bool,
+) -> Vec<SymbolInfo> {
     let mut symbols = Vec::new();
     let mut cursor = node.walk();
 
@@ -716,11 +753,41 @@ fn extract_go_symbols(node: Node, source: &str, file: &Path, prefix: &str) -> Ve
                     }
                 }
             }
+            "const_declaration" | "var_declaration" if data_consts => {
+                let mut specs = Vec::new();
+                collect_go_value_specs(child, &mut specs);
+                // One spec: the whole declaration is the text an anchor hashes, `const X = 1`.
+                let single = specs.len() == 1;
+                for spec in specs {
+                    let span = if single { child } else { spec };
+                    let mut nc = spec.walk();
+                    for name in spec
+                        .children_by_field_name("name", &mut nc)
+                        .filter(|n| n.kind() == "identifier")
+                    {
+                        if let Ok(text) = name.utf8_text(source.as_bytes()) {
+                            symbols.push(data_const_symbol(span, text.to_string(), file, prefix));
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
 
     symbols
+}
+
+/// The `const_spec` and `var_spec` nodes of a declaration, through a `var ( ... )` spec list.
+fn collect_go_value_specs<'a>(decl: Node<'a>, out: &mut Vec<Node<'a>>) {
+    let mut c = decl.walk();
+    for n in decl.children(&mut c) {
+        match n.kind() {
+            "const_spec" | "var_spec" => out.push(n),
+            "var_spec_list" => collect_go_value_specs(n, out),
+            _ => {}
+        }
+    }
 }
 
 fn extract_go_type_children(
@@ -1334,10 +1401,30 @@ fn extract_kotlin_class_members(
     members
 }
 
-fn extract_bash_symbols(node: Node, source: &str, file: &Path, prefix: &str) -> Vec<SymbolInfo> {
+/// `data_consts` also keeps `NAME=value`, `export NAME=value` and `readonly NAME=value`, as `Constant`.
+fn extract_bash_symbols(
+    node: Node,
+    source: &str,
+    file: &Path,
+    prefix: &str,
+    data_consts: bool,
+) -> Vec<SymbolInfo> {
     let mut symbols = Vec::new();
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
+        if data_consts {
+            let assignment = match child.kind() {
+                "variable_assignment" => Some(child),
+                "declaration_command" => find_child_by_kind(child, "variable_assignment"),
+                _ => None,
+            };
+            let name = assignment
+                .and_then(|a| a.child_by_field_name("name"))
+                .and_then(|n| n.utf8_text(source.as_bytes()).ok());
+            if let Some(name) = name {
+                symbols.push(data_const_symbol(child, name.to_string(), file, prefix));
+            }
+        }
         if child.kind() == "function_definition" {
             if let Some(name) = child_name(child, source, "name") {
                 symbols.push(SymbolInfo {
@@ -2335,6 +2422,67 @@ impl S {
                 ("f", SymbolKind::Function)
             ]
         );
+    }
+
+    #[test]
+    fn python_go_and_bash_data_constants_are_anchorable_but_not_listed() {
+        // Same class as 2026-12-13-an-anchor-cannot-name-a-typescript-data-const-the-ast.
+        type Case<'a> = (&'a str, &'static str, &'a str, &'a [&'a str], &'a [&'a str]);
+        let cases: [Case; 3] = [
+            (
+                "p.py",
+                "python",
+                "SYSTEM = \"x\"\nX: str = \"y\"\nA, B = 1, 2\nZ: int\ndef f(): pass\nclass K:\n    V = 1\n    def m(self): pass\n",
+                &["f", "K", "K/m"],
+                &["SYSTEM", "X", "f", "K", "K/V", "K/m"],
+            ),
+            (
+                "p.go",
+                "go",
+                "package p\nconst X = 1\nvar Y = \"s\"\nconst (\n A = 1\n B, C = 2, 3\n)\nvar (\n D = 1\n)\nfunc F() {}\n",
+                &["F"],
+                &["X", "Y", "A", "B", "C", "D", "F"],
+            ),
+            (
+                "p.sh",
+                "bash",
+                "X=1\nexport Y=2\nreadonly Z=3\nf() { :; }\n",
+                &["f"],
+                &["X", "Y", "Z", "f"],
+            ),
+        ];
+        fn paths(s: &[SymbolInfo], out: &mut Vec<String>) {
+            for x in s {
+                out.push(x.name_path.clone());
+                paths(&x.children, out);
+            }
+        }
+        for (file, lang, src, listed, anchorable) in cases {
+            let path = Path::new(file);
+            let mut got = Vec::new();
+            paths(
+                &extract_symbols_from_source(src, Some(lang), path).unwrap(),
+                &mut got,
+            );
+            assert_eq!(got, listed, "{file} listing");
+            let mut got = Vec::new();
+            paths(
+                &extract_anchorable_symbols_from_source(src, Some(lang), path).unwrap(),
+                &mut got,
+            );
+            assert_eq!(got, anchorable, "{file} anchorable");
+        }
+    }
+
+    #[test]
+    fn a_single_go_const_spans_its_whole_declaration() {
+        let syms = extract_anchorable_symbols_from_source(
+            "package p\n\nconst X = 1\n",
+            Some("go"),
+            Path::new("p.go"),
+        )
+        .unwrap();
+        assert_eq!((syms[0].start_line, syms[0].start_col), (2, 0));
     }
 
     #[test]
