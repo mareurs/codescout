@@ -1646,6 +1646,8 @@ pub fn write_lsp_failure(
 pub struct LspStartHistory {
     pub consecutive_failures: usize,
     pub last_failure_age_secs: Option<u64>,
+    /// The recorded error of the newest of those failed starts.
+    pub last_failure_error: Option<String>,
 }
 
 /// Read [`LspStartHistory`] for `language`. The in-memory circuit breaker cannot see across
@@ -1654,20 +1656,26 @@ pub struct LspStartHistory {
 pub fn lsp_start_history(conn: &Connection, language: &str) -> Result<LspStartHistory> {
     // `id` is AUTOINCREMENT, so "after the latest success" is "id greater than its id" and needs
     // no timestamp comparison; `started_at` is only used to age the newest failure.
-    let (count, age): (i64, Option<i64>) = conn.query_row(
+    let (count, age, error): (i64, Option<i64>, Option<String>) = conn.query_row(
         "SELECT COUNT(*),
-                CAST((julianday('now') - julianday(MAX(started_at))) * 86400 AS INTEGER)
+                CAST((julianday('now') - julianday(MAX(started_at))) * 86400 AS INTEGER),
+                (SELECT error FROM lsp_events
+                 WHERE language = ?1 AND outcome = 'failed'
+                   AND id > COALESCE(
+                       (SELECT MAX(id) FROM lsp_events WHERE language = ?1 AND outcome = 'success'), 0)
+                 ORDER BY id DESC LIMIT 1)
          FROM lsp_events
          WHERE language = ?1 AND outcome = 'failed'
            AND id > COALESCE(
                (SELECT MAX(id) FROM lsp_events WHERE language = ?1 AND outcome = 'success'), 0)",
         params![language],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     Ok(LspStartHistory {
         consecutive_failures: usize::try_from(count).unwrap_or(0),
         // A clock set back after the write would give a negative age; read it as "just now".
         last_failure_age_secs: age.map(|a| u64::try_from(a).unwrap_or(0)),
+        last_failure_error: error,
     })
 }
 
@@ -4060,7 +4068,8 @@ mod tests {
             empty,
             LspStartHistory {
                 consecutive_failures: 0,
-                last_failure_age_secs: None
+                last_failure_age_secs: None,
+                last_failure_error: None
             }
         );
 
@@ -4103,7 +4112,8 @@ mod tests {
             lsp_start_history(&conn, "java").unwrap(),
             LspStartHistory {
                 consecutive_failures: 0,
-                last_failure_age_secs: None
+                last_failure_age_secs: None,
+                last_failure_error: None
             }
         );
         write_lsp_failure(
@@ -4133,6 +4143,32 @@ mod tests {
                 .is_some_and(|a| (7 * 3600 - 5..=7 * 3600 + 60).contains(&a)),
             "a failure back-dated 7 h is about 25200 s old, got {:?}",
             old.last_failure_age_secs
+        );
+    }
+
+    /// An expired server build fails every start until a new build is installed; the manager
+    /// tells it from a transient failure by the error text. The history must carry the error
+    /// of the NEWEST failed start since the last success.
+    #[test]
+    fn lsp_start_history_names_the_error_of_the_newest_failed_start() {
+        let (_dir, conn) = tmp();
+        write_lsp_failure(&conn, "kotlin", "new_session", 900, "older cause").unwrap();
+        write_lsp_failure(&conn, "kotlin", "new_session", 900, "newest cause").unwrap();
+        write_lsp_failure(&conn, "java", "new_session", 900, "another language").unwrap();
+        assert_eq!(
+            lsp_start_history(&conn, "kotlin")
+                .unwrap()
+                .last_failure_error
+                .as_deref(),
+            Some("newest cause")
+        );
+        // A success ends the run: no failure since it, so no error.
+        write_lsp_event(&conn, "kotlin", "new_session", 2_000).unwrap();
+        assert_eq!(
+            lsp_start_history(&conn, "kotlin")
+                .unwrap()
+                .last_failure_error,
+            None
         );
     }
 

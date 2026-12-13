@@ -218,6 +218,62 @@ pub(super) fn mux_failure_is_expired_build(detail: &str) -> bool {
     detail.contains("This build of") && detail.contains("has expired")
 }
 
+/// The hint of a start that failed, or was not tried, because the server's build has expired.
+#[cfg(unix)]
+const EXPIRED_BUILD_HINT: &str = "The language server's own build has expired, so it exits at \
+     startup and no retry will start it. Install a current build of the server (the detail above \
+     says where to get it), then retry.";
+
+/// How long a start that found an expired build keeps later starts of that language from being
+/// tried, while the server binary stays unchanged. Each new codescout process paid a failed start
+/// of about 3 s: 74 of them in ten days on one machine. A day bounds the cost of a wrong memory to
+/// one start a day.
+// cap-class: NOT_A_CAP — a retry back-off for a start that cannot succeed; a call that needs the language still gets its tree-sitter fallback
+#[cfg(unix)]
+const EXPIRED_BUILD_MEMORY_SECS: u64 = 24 * 60 * 60;
+
+/// The recorded error of the newest failed start of a language, when that start found an expired
+/// build that is still installed: it failed less than [`EXPIRED_BUILD_MEMORY_SECS`] ago, and the
+/// server binary has not changed since (`binary_age_secs` greater than the failure's age). A
+/// binary that is not found (`None`) counts as unchanged: no start could succeed then either.
+#[cfg(unix)]
+fn remembered_expired_build(
+    history: &crate::usage::db::LspStartHistory,
+    binary_age_secs: Option<u64>,
+) -> Option<&str> {
+    let error = history.last_failure_error.as_deref()?;
+    let age = history.last_failure_age_secs?;
+    (mux_failure_is_expired_build(error)
+        && age < EXPIRED_BUILD_MEMORY_SECS
+        && binary_age_secs.is_none_or(|binary| binary > age))
+    .then_some(error)
+}
+
+/// Seconds since the server binary `command` last changed: the newest status-change time (ctime)
+/// of the file found on `PATH` and of the link that leads to it. A package install creates new
+/// files, so their ctime is the install time even when the package keeps the files' mtimes.
+/// `None` when `command` is not found.
+#[cfg(unix)]
+fn binary_age_secs(command: &str) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let path = if command.contains('/') {
+        PathBuf::from(command)
+    } else {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|dir| dir.join(command))
+            .find(|p| p.is_file())?
+    };
+    let changed = [std::fs::symlink_metadata(&path), std::fs::metadata(&path)]
+        .into_iter()
+        .filter_map(|m| m.ok().map(|m| m.ctime()))
+        .max()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some(now.saturating_sub(u64::try_from(changed).unwrap_or(0)))
+}
+
 /// True when a spawned mux's stderr says it lost the mux's own ownership lock to another mux:
 /// the one failure after which the caller should wait for that other mux. A RocksDB index lock
 /// or any other failure is not this (a held index is not a mux that will bind our socket).
@@ -251,10 +307,7 @@ pub(super) fn mux_failure_report(stdout_line: &str, stderr_tail: &[String]) -> (
          then retry."
             .to_string()
     } else if mux_failure_is_expired_build(&evidence) {
-        "The language server's own build has expired, so it exits at startup and no retry will \
-         start it. Install a current build of the server (the detail above says where to get \
-         it), then retry."
-            .to_string()
+        EXPIRED_BUILD_HINT.to_string()
     } else {
         "Check that another codescout mux isn't already running for this workspace and that \
          the lock-file directory is writable; the detail above is the mux child's own stderr."
@@ -1014,6 +1067,12 @@ impl LspManager {
         // subsequent calls within the same session.
         #[cfg(unix)]
         if config.mux {
+            if let Some(refusal) = self
+                .refusal_of_a_remembered_expired_build(language, &config.command)
+                .await
+            {
+                return Err(refusal);
+            }
             let mux_start_time = std::time::Instant::now();
             match self
                 .get_or_start_via_mux(language, workspace_root, config.clone())
@@ -1566,6 +1625,34 @@ impl LspManager {
                     .insert(key.clone(), rowid);
             }
         }
+    }
+
+    /// The error for a start of `language` that is not tried, because its newest start found an
+    /// expired build that is still installed ([`remembered_expired_build`]). The memory is the
+    /// project's `lsp_events`, so it holds across processes, which the circuit breaker cannot. No row
+    /// is written: the memory keeps its age from the start that really failed.
+    #[cfg(unix)]
+    async fn refusal_of_a_remembered_expired_build(
+        &self,
+        language: &str,
+        command: &str,
+    ) -> Option<anyhow::Error> {
+        let project_root = self.project_root.clone();
+        #[cfg(test)]
+        let project_root = self.project_root_for_test.clone().or(project_root);
+        let history = super::start_history(&project_root?, language).await?;
+        let recorded = remembered_expired_build(&history, binary_age_secs(command))?;
+        Some(
+            crate::error::RecoverableError::with_hint(
+                format!(
+                    "{language} server not started: its newest start, {}s ago, found an expired \
+                 build, and `{command}` has not changed since. {recorded}",
+                    history.last_failure_age_secs.unwrap_or(0)
+                ),
+                EXPIRED_BUILD_HINT,
+            )
+            .into(),
+        )
     }
 
     /// Record a failed LSP start to `lsp_events` — best-effort, never masks the
@@ -3008,6 +3095,123 @@ sys.exit(1)
         assert_eq!(rows.len(), 1, "exactly one start was recorded: {rows:?}");
         assert_eq!(rows[0].0, "failed");
         assert!(rows[0].1.contains("has expired"), "{rows:?}");
+    }
+
+    /// A start whose newest failure found an expired build is not tried again while that build is
+    /// still installed: kotlin-lsp paid a ~3 s JVM start 74 times in ten days to print the same
+    /// expiry. A changed binary, an old memory, another cause or a success since lets it start.
+    #[cfg(unix)]
+    #[test]
+    fn an_expired_build_is_remembered_for_a_day_while_its_binary_is_unchanged() {
+        use super::{remembered_expired_build as remembered, EXPIRED_BUILD_MEMORY_SECS as DAY};
+        use crate::usage::db::LspStartHistory;
+        let expired = "INFO mux::server_stderr: This build of kotlin-server has expired.";
+        let history = |age: u64, error: &str| LspStartHistory {
+            consecutive_failures: 1,
+            last_failure_age_secs: Some(age),
+            last_failure_error: Some(error.to_string()),
+        };
+        // Failed 60 s ago, binary installed a month ago: not tried.
+        assert_eq!(
+            remembered(&history(60, expired), Some(30 * DAY)),
+            Some(expired)
+        );
+        // No binary found: no start could succeed, so the memory holds.
+        assert_eq!(remembered(&history(60, expired), None), Some(expired));
+        // A build installed after the failure (10 s ago) is tried.
+        assert_eq!(remembered(&history(60, expired), Some(10)), None);
+        // Installed in the same second as the failure: tried.
+        assert_eq!(remembered(&history(60, expired), Some(60)), None);
+        // A memory a day old is tried again.
+        assert_eq!(remembered(&history(DAY, expired), Some(30 * DAY)), None);
+        assert_eq!(
+            remembered(&history(DAY - 1, expired), Some(30 * DAY)),
+            Some(expired)
+        );
+        // Another cause is not remembered.
+        assert_eq!(
+            remembered(&history(60, "LSP server disconnected"), Some(30 * DAY)),
+            None
+        );
+        // A success since the failure: the history has no failure, so nothing is remembered.
+        let none = LspStartHistory {
+            consecutive_failures: 0,
+            last_failure_age_secs: None,
+            last_failure_error: None,
+        };
+        assert_eq!(remembered(&none, Some(30 * DAY)), None);
+    }
+
+    /// The second start of a language whose mux found an expired build spawns nothing: the refusal
+    /// comes from the first start's row in `lsp_events`, which a new process reads too, and it
+    /// writes no row of its own.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_second_start_after_an_expired_build_spawns_no_mux_and_names_the_cause() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let lock_path = crate::lsp::mux::lock_path_for_workspace("rust", ws).unwrap();
+        let sock_path = crate::lsp::mux::socket_path_for_workspace("rust", ws).unwrap();
+        let _ = std::fs::remove_file(&sock_path);
+        let _ = std::fs::remove_file(&lock_path);
+        let spawns = dir.path().join("spawns.txt");
+        let fake_mux = dir.path().join("fake-mux-expired.py");
+        std::fs::write(
+            &fake_mux,
+            r#"import sys
+with open(sys.argv[1], "a") as f:
+    f.write("spawn\n")
+sys.stderr.write("INFO mux::server_stderr: This build of kotlin-server has expired.\n")
+sys.exit(1)
+"#,
+        )
+        .unwrap();
+        let fake = (
+            PathBuf::from("python3"),
+            vec![
+                fake_mux.to_string_lossy().into_owned(),
+                spawns.to_string_lossy().into_owned(),
+            ],
+        );
+        let first = LspManager::new_for_test_with_root(ws).await;
+        *first.mux_binary_for_test.lock().unwrap() = Some(fake.clone());
+        let _ = tokio::time::timeout(
+            Duration::from_secs(60),
+            first.get_or_start("rust", ws, Some(true)),
+        )
+        .await
+        .expect("bounded");
+        assert_eq!(
+            std::fs::read_to_string(&spawns).unwrap().lines().count(),
+            1,
+            "premise: the first start spawned the mux once"
+        );
+
+        // A new manager stands for a new codescout process: no in-memory state carries over.
+        let second = LspManager::new_for_test_with_root(ws).await;
+        *second.mux_binary_for_test.lock().unwrap() = Some(fake);
+        let msg = match tokio::time::timeout(
+            Duration::from_secs(60),
+            second.get_or_start("rust", ws, Some(true)),
+        )
+        .await
+        .expect("bounded")
+        {
+            Ok(_) => panic!("an expired build that is still installed must not start"),
+            Err(e) => format!("{e:#}"),
+        };
+        assert_eq!(
+            std::fs::read_to_string(&spawns).unwrap().lines().count(),
+            1,
+            "the second start must not spawn a mux: {msg}"
+        );
+        assert!(msg.contains("not started"), "{msg}");
+        assert!(msg.contains("has expired"), "the recorded cause: {msg}");
+        let conn = crate::usage::db::open_db(ws).unwrap();
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM lsp_events", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1, "the refusal writes no row");
     }
 
     #[cfg(unix)]
