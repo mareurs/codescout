@@ -16,3 +16,5 @@ anchors:
 **Part of:** [[2026-12-13-every-mcp-client-reads-server-instructions-in-the-system]]
 
 **Provides:** [[2026-12-13-the-prompt-has-the-agent-read-markdown-by-heading]]
+
+**Requires:** [[2026-12-13-iron-law-full-read-the-iron-laws-heading-and-law-1-no-full]]

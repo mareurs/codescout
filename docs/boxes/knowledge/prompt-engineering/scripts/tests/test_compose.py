@@ -160,9 +160,7 @@ def test_a_drifted_fragment_is_printed_and_marked(fake, proj, capsys):
     frag(fake, "a", "src/p.md#@sa", provides=["F1"])
     frag(fake, "b", "src/p.md#@sb", provides=["F2"])
     path = fake.nodes["a"]["rel_path"]
-    fake.lists[("box", "knowledge/prompt-engineering", "check", "--json")] = {
-        "suspect": [f"{path}: suspect: anchor src/p.md#@sa changed"]
-    }
+    fake.drift("a")
     assert fake.load("compose").main(["F1", "F2"]) == 1
     out = capsys.readouterr().out
     assert "== a — src/p.md#@sa  DRIFTED — re-read and reaffirm\nTEXT OF A\n" in out
@@ -198,8 +196,41 @@ def test_a_non_live_fragment_is_not_chosen(fake, proj, capsys):
 
 def test_a_word_that_is_no_feature_is_refused(fake, proj, capsys):
     frag(fake, "a", "src/p.md#@sa")
+    fake.list_entries("a")
     assert fake.load("compose").main(["a"]) == 2
-    assert capsys.readouterr().out.startswith("NOT DONE — ")
+    out = capsys.readouterr().out
+    assert out.startswith("NOT DONE — ") and "not a feature" in out
+
+
+def test_a_gone_anchor_marks_the_fragment_and_a_rests_on_reason_does_not(fake, proj, capsys):
+    feature(fake, "F1")
+    feature(fake, "F2")
+    frag(fake, "a", "src/p.md#@sa", provides=["F1"])
+    frag(fake, "b", "src/p.md#@sb", provides=["F2"])
+    fake.drift("a", "anchor_gone")
+    fake.drift("b", "rests_on_suspect")
+    assert fake.load("compose").main(["F1", "F2"]) == 1
+    out = capsys.readouterr().out
+    assert "== a — src/p.md#@sa  DRIFTED — re-read and reaffirm\n" in out
+    assert "== b — src/p.md#@sb\n" in out
+
+
+def test_a_word_that_is_another_documents_key_still_finds_the_feature(fake, proj, capsys):
+    fake.add("scribe", "The scribe guide", kind="")
+    fake.add("f-scribe", "Routes a tracker job to the scribe guide", kind="feature")
+    frag(fake, "a", "src/p.md#@sa", provides=["f-scribe"])
+    fake.list_entries("f-scribe", "a")
+    assert fake.load("compose").main(["scribe"]) == 0
+    assert "f-scribe: a" in capsys.readouterr().out
+
+
+def test_a_word_whose_key_probe_fails_still_resolves_by_title(fake, proj, capsys):
+    fake.broken["reconnaissance"] = "`id` `reconnaissance` is not in this checkout's derived index: the file lies outside the key space"
+    fake.add("f-recon", "Runs reconnaissance before a change", kind="feature")
+    frag(fake, "a", "src/p.md#@sa", provides=["f-recon"])
+    fake.list_entries("f-recon", "a")
+    assert fake.load("compose").main(["reconnaissance"]) == 0
+    assert "f-recon: a" in capsys.readouterr().out
 
 
 def test_compose_without_a_feature_is_refused(fake, capsys):

@@ -6,7 +6,8 @@ Read-only. Each hop is one line that reads along the path: `<from> --<rel>--> <t
 `<from> <--<rel>-- <to>` when it points back. Then a blank line and `<key>: <title>` once per entry on the path.
 Default `--depth 6` (1 to 10). `--rel` repeats and replaces the default rels (part_of, provides, requires,
 conflicts_with); `--rel any` walks every edge. The search reads at most 200 entries; when it stops there it does not
-claim that no path exists. A negative result names what it searched.
+claim that no path exists. A negative result names what it searched. A word that names one entry is resolved and said
+on its own line before the path.
 A refusal (`NOT DONE — <reason>`, exit 2): an unknown key or word, a bad argument, a depth outside 1 to 10.
 """
 import sys
@@ -36,6 +37,10 @@ def main(argv=None):
         box = codescout.box.key()
         a = pg.resolve(ns.src, box, graph)
         b = pg.resolve(ns.dst, box, graph)
+        if a != ns.src:
+            print(f'path from {a} (matched "{ns.src}")')
+        if b != ns.dst:
+            print(f'path to {b} (matched "{ns.dst}")')
         hops, truncated = pg.shortest_path(graph, a, b, rels, ns.depth)
         if hops is None and truncated:
             print(f"no path found between {a} and {b} so far; {pg.budget_line()}")

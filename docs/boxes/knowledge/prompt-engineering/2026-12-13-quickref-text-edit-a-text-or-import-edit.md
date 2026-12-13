@@ -15,4 +15,6 @@ anchors:
 
 **Part of:** [[2026-12-13-every-mcp-client-reads-server-instructions-in-the-system]]
 
-**Provides:** [[2026-12-13-the-prompt-gives-a-decision-quickref-from-a-need-to-a-tool]]
+**Provides:** [[2026-12-13-the-prompt-routes-a-text-or-import-edit-to-edit-file]]
+
+**Requires:** [[2026-12-13-quickref-know-name-the-quickref-heading-and-the-know-the]]

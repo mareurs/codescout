@@ -72,3 +72,23 @@ def test_depth_outside_1_to_5_is_refused(fake, capsys):
     assert fake.load("neighbors").main(["a", "--depth", "0"]) == 2
     assert capsys.readouterr().out.startswith("NOT DONE — ")
     assert fake.load("neighbors").main(["a", "--depth", "6"]) == 2
+
+
+def test_an_unreadable_far_end_is_kept_and_named_not_a_refusal(fake, capsys):
+    fake.add("a", "A")
+    fake.link_to_missing("a", "requires", "ghost")
+    assert fake.load("neighbors").main(["a", "--depth", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "a --requires--> ghost" in out and "ghost: (not in the index)" in out
+    assert "NOT DONE" not in out
+
+
+def test_a_far_end_that_fails_to_read_is_named_and_the_walk_goes_on(fake, capsys):
+    fake.link("a", "requires", "b")
+    fake.link("a", "requires", "bad")
+    fake.link("b", "requires", "c")
+    fake.broken["bad"] = "`id` `bad` does not name one document: two files share it"
+    assert fake.load("neighbors").main(["a", "--depth", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "b --requires--> c" in out
+    assert "bad: (cannot be read: " in out and "NOT DONE" not in out

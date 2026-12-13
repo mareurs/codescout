@@ -39,7 +39,7 @@ One relation line each, at column 0, with `[[key]]` targets. A target may contin
 
 - `**Part of:**` the `knowledge/context-map` surface entry that holds the piece (a fragment).
 - `**Provides:**` the feature that the piece gives (a fragment).
-- `**Requires:**` a fragment or a feature that must come with it.
+- `**Requires:**` a fragment that must come with it.
 - `**Conflicts with:**` a fragment that must not appear with it.
 
 A fragment with no `**Provides:**` line is not reachable from a feature: `check` names it.

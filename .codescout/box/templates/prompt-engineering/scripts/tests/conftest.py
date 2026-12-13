@@ -27,6 +27,8 @@ class FakeDoc:
     def get(self, **kw):
         self.owner.gets.append(kw)
         key = kw["id"]
+        if key in self.owner.broken:
+            raise CodescoutError(self.owner.broken[key])
         if " " in key:
             raise CodescoutError(f'`id` is "{key}", which is not a document key. doc(action="find") lists the keys')
         if key not in self.owner.nodes:
@@ -46,7 +48,10 @@ class FakeCodescout(types.ModuleType):
         super().__init__("codescout")
         self.monkeypatch = monkeypatch
         self.nodes = {}
-        self.lists = {("box", BOX, "check", "--json"): {"suspect": []}}
+        # `box check --json` exits 1 whenever it has a finding, and `codescout.run` raises on a non-zero exit, so a
+        # verb that calls it is not served here; `decisions --json` exits 0 and carries the drift as data.
+        self.lists = {("box", BOX, "decisions", "--json"): {"boxes": [{"key": "prompt-engineering", "decisions": []}]}}
+        self.broken = {}
         self.gets = []
         self.runs = []
         self.doc = FakeDoc(self)
@@ -75,6 +80,17 @@ class FakeCodescout(types.ModuleType):
         item = {"rel_path": "x.md", "rel": rel, "kind": "entry", "line": 1}
         self.nodes[src]["links"]["outgoing"].append({"key": dst, **item})
         self.nodes[dst]["links"]["incoming"].append({"key": src, **item})
+
+    def link_to_missing(self, src, rel, dst):
+        """Add the edge `src --rel--> dst` where `dst` has no node: `doc.get` of `dst` raises a not-found error."""
+        self.nodes[src]["links"]["outgoing"].append({"key": dst, "rel_path": "x.md", "rel": rel, "kind": "entry", "line": 1})
+
+    def drift(self, key, kind="anchor_changed"):
+        """Mark the entry `key` as suspect in the answer of `box decisions --json`, with one reason of `kind`."""
+        answer = self.lists[("box", BOX, "decisions", "--json")]
+        answer["boxes"][0]["decisions"].append(
+            {"key": key, "kind": "fragment", "state": "suspect", "reasons": [{"kind": kind, "target": "x", "text": "anchor x"}]}
+        )
 
     def list_entries(self, *keys, dropped=()):
         """Set the answer of `box list --json`: the nodes `keys` as live entries, `dropped` as dropped ones."""

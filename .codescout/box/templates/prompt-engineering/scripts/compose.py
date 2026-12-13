@@ -159,7 +159,7 @@ def main(argv=None):
                 target, text, bad = body_of(node.anchors[0])
             else:
                 target, text, bad = "(no anchor)", "no anchor: add one with `--anchor`", True
-            drift = node.rel_path in marked
+            drift = key in marked
             bad_any = bad_any or bad or drift
             out.append(f"== {key} — {target}{DRIFT_MARK if drift else ''}\n{text}" + ("" if text.endswith("\n") else "\n") + "\n")
         sys.stdout.write("".join(out))

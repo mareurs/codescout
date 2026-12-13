@@ -26,6 +26,10 @@ class NoSuchKey(Refused):
     """The key names no document of this checkout."""
 
 
+class Unreadable(Refused):
+    """`doc.get` failed on the key for another reason: the key is shared, or it lies outside the key space."""
+
+
 @dataclass(frozen=True)
 class Edge:
     src: str
@@ -59,6 +63,7 @@ class Graph:
         self._get = get or _read
         self._nodes = {}
         self._missing = set()
+        self._broken = {}
         self.reads = 0
 
     def node(self, key):
@@ -66,6 +71,8 @@ class Graph:
             return self._nodes[key]
         if key in self._missing:
             raise NoSuchKey(f"no document has the key `{key}`")
+        if key in self._broken:
+            raise Unreadable(self._broken[key])
         self.reads += 1
         try:
             answer = self._get(key)
@@ -73,7 +80,8 @@ class Graph:
             if any(text in str(e) for text in NO_DOCUMENT_TEXTS):
                 self._missing.add(key)
                 raise NoSuchKey(f"no document has the key `{key}`") from e
-            raise Refused(f"codescout failed on `{key}`: {e}") from e
+            self._broken[key] = f"codescout failed on `{key}`: {e}"
+            raise Unreadable(self._broken[key]) from e
         links = answer.get("links") or {}
         extra = answer.get("extra") or {}
         node = Node(
@@ -125,16 +133,18 @@ def live_entries(box_key):
 def resolve(word, box_key, graph, kind=None):
     """The key that `word` names: an exact key, else the one live entry whose key or title holds `word`.
 
-    With `kind`, the entry must be of that kind: an exact key of another kind is refused, and the search skips them.
+    The exact-key probe never refuses: a word that is another document's key, or that `doc.get` cannot read, goes on
+    to the title search. With `kind`, an entry of another kind is skipped; when nothing else matches, the refusal
+    says what the word named.
     """
+    named = None
     try:
         found = graph.node(word)
-    except NoSuchKey:
-        found = None
-    if found is not None:
-        if kind and found.kind != kind:
-            raise Refused(f"`{word}` is {found.kind or 'no entry'}, not a {kind}")
-        return word
+        if not kind or found.kind == kind:
+            return word
+        named = f"`{word}` is {found.kind or 'no entry'}, not a {kind}"
+    except Refused:
+        pass
     needle = word.lower()
     hits = [
         e
@@ -144,7 +154,7 @@ def resolve(word, box_key, graph, kind=None):
     ]
     what = f"live {kind}" if kind else "live entry"
     if not hits:
-        raise Refused(f"`{word}` is no key, and no {what} of {box_key} has it in its key or title")
+        raise Refused(named or f"`{word}` is no key, and no {what} of {box_key} has it in its key or title")
     if len(hits) > 1:
         shown = ", ".join(f"`{e['key']}`" for e in hits[:5])
         more = f" and {len(hits) - 5} more" if len(hits) > 5 else ""
@@ -182,13 +192,15 @@ def none_found(start, direction, rels, depth):
 
 
 def title_lines(keys, graph):
-    """`<key>: <title>` for each key, in order; an entry that the index does not hold is named as such."""
+    """`<key>: <title>` for each key, in order; an entry that cannot be read is named as such."""
     lines = []
     for key in keys:
         try:
             title = graph.node(key).title
         except NoSuchKey:
             title = "(not in the index)"
+        except Unreadable as e:
+            title = f"(cannot be read: {str(e)[:100]})"
         lines.append(f"{key}: {title}")
     return lines
 
@@ -215,8 +227,9 @@ def walk(graph, start, direction, rels, depth):
     """Breadth-first walk of up to `depth` hops from `start`.
 
     Returns `(edges, truncated)`: each edge once, in visit order. Every entry that an edge reaches is read when it
-    is found, so its title is cached. `truncated` is true when the walk stopped because `graph.reads` reached
-    `ENTRY_BUDGET`; an edge whose far end could not be read is then left out.
+    is found, so its title is cached. An entry that cannot be read keeps its edge, is named by `title_lines`, and is
+    not walked on. `truncated` is true when the walk stopped because `graph.reads` reached `ENTRY_BUDGET`; an edge
+    whose far end could not be read for that reason is then left out.
     """
     graph.node(start)
     seen, seen_edges, edges = {start}, set(), []
@@ -231,12 +244,13 @@ def walk(graph, start, direction, rels, depth):
                 if far not in seen:
                     if graph.reads >= ENTRY_BUDGET:
                         return edges, True
+                    seen.add(far)
                     try:
                         graph.node(far)
-                    except NoSuchKey:
+                    except Refused:
                         pass
-                    seen.add(far)
-                    found.append(far)
+                    else:
+                        found.append(far)
                 seen_edges.add(edge)
                 edges.append(edge)
         frontier = found
@@ -247,8 +261,9 @@ def shortest_path(graph, a, b, rels, depth):
     """The shortest chain of edges from `a` to `b`, crossing edges in either direction.
 
     Returns `(hops, truncated)`. `hops` is a list of `(edge, "out" | "in")`, `"out"` when the edge was crossed from
-    its `src`; `[]` when `a == b`; `None` when no chain of at most `depth` hops exists. `truncated` is true when the
-    search stopped at `ENTRY_BUDGET` reads, so a `None` then is not a proof that no chain exists.
+    its `src`; `[]` when `a == b`; `None` when no chain of at most `depth` hops exists. An entry that cannot be read
+    is not walked through. `truncated` is true when the search stopped at `ENTRY_BUDGET` reads, so a `None` then is
+    not a proof that no chain exists.
     """
     if a == b:
         return [], False
@@ -259,7 +274,11 @@ def shortest_path(graph, a, b, rels, depth):
         for key in frontier:
             if graph.reads >= ENTRY_BUDGET:
                 return None, True
-            for edge in graph.edges(key, "both", rels):
+            try:
+                around = graph.edges(key, "both", rels)
+            except Refused:
+                continue
+            for edge in around:
                 far = _other(edge, key)
                 if far in came:
                     continue
@@ -370,17 +389,21 @@ def split_anchor(anchor):
 
 
 def drifted(box_key):
-    """The repo-relative paths of the entries that the check of `box_key` lists with a changed or gone anchor."""
+    """The keys of the entries of `box_key` whose anchor changed or is gone, as `box decisions --json` reports them.
+
+    `box check --json` is not used: it exits 1 whenever the collection has any finding, which is when this is needed.
+    `decisions --json` exits 0, reads no script, and gives each entry its `state` and its structured `reasons`.
+    """
     try:
-        answer = codescout.run("box", *_project_args(), box_key, "check", "--json")
+        answer = codescout.run("box", *_project_args(), box_key, "decisions", "--json")
     except codescout.CodescoutError as e:
         raise Refused(f"codescout failed: {e}") from e
-    suspect = answer.get("suspect") if isinstance(answer, dict) else None
-    if not isinstance(suspect, list):
-        raise Refused(f"`codescout box {box_key} check --json` returned no `suspect` list")
-    paths = set()
-    for line in suspect:
-        path, sep, reason = str(line).partition(": suspect: ")
-        if sep and reason.startswith("anchor ") and ("changed" in reason or "gone" in reason):
-            paths.add(path)
-    return paths
+    boxes = answer.get("boxes") if isinstance(answer, dict) else None
+    if not isinstance(boxes, list):
+        raise Refused(f"`codescout box {box_key} decisions --json` returned no `boxes` list")
+    keys = set()
+    for one in boxes:
+        for entry in one.get("decisions") or []:
+            if any(r.get("kind") in ("anchor_changed", "anchor_gone") for r in entry.get("reasons") or []):
+                keys.add(entry["key"])
+    return keys

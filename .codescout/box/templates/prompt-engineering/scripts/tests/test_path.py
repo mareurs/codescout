@@ -62,3 +62,21 @@ def test_a_search_that_hits_the_budget_does_not_claim_there_is_no_path(fake, cap
     assert fake.load("path").main(["n", "far", "--rel", "any"]) == 0
     out = capsys.readouterr().out
     assert "stopped after reading 200 entries" in out and "no path between" not in out
+
+
+def test_a_route_through_an_unreadable_node_is_skipped(fake, capsys):
+    fake.link("a", "requires", "bad")
+    fake.link("a", "requires", "b")
+    fake.link("b", "requires", "z")
+    fake.broken["bad"] = "`id` `bad` does not name one document: two files share it"
+    assert fake.load("path").main(["a", "z"]) == 0
+    assert capsys.readouterr().out.splitlines()[:2] == ["a --requires--> b", "b --requires--> z"]
+
+
+def test_path_says_which_entry_a_word_was_resolved_to(fake, capsys):
+    fake.link("f1", "provides", "X")
+    fake.add("one-key", "Verify at the bytes")
+    fake.list_entries("one-key", "f1")
+    fake.link("one-key", "provides", "X")
+    assert fake.load("path").main(["verify", "f1"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == 'path from one-key (matched "verify")'

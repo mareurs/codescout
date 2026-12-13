@@ -16,3 +16,5 @@ anchors:
 **Part of:** [[2026-12-13-every-mcp-client-reads-server-instructions-in-the-system]]
 
 **Provides:** [[2026-12-13-the-prompt-says-a-subagent-sees-only-its-brief]]
+
+**Requires:** [[2026-12-13-iron-law-full-read-the-iron-laws-heading-and-law-1-no-full]]
