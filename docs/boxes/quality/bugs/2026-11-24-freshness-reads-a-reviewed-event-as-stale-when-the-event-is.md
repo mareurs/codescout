@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: freshness reads a reviewed event as stale when the event is written into the document as text
+closed: 2026-12-13
 created: 2026-11-24
 entry_kind: bug
 log:
 - '2026-11-24 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+- '2026-12-13 open -> fixed codescout:e6dfda01-f5d2-404f-97ef-a5fa26fb08c3'
 severity: med
-status_since: 2026-11-24
+status_since: 2026-12-13
 ---
 
 **What happens:** `freshness::compute` (`src/librarian/freshness.rs`) says `stale` when the file's mtime is later than the newest `reviewed` event's `created_at`. When an event is also written into the document as a text section, the file write comes after the event's `created_at`, so the document reads `stale` right after its own review. Every later `note`, `intent` or `verdict` that writes a section moves the mtime again.
@@ -22,3 +24,7 @@ status_since: 2026-11-24
 **Decision (operator, 2026-11-25), overtaken by E7c-1 (2026-11-26):** E7a contained it: the live old-catalog arm wrote a text twin only for a single-writer document, as before, and the derived arm kept R3. E7c-1 removed that old arm. Every writer is now on the derived path, so a plain document reads `stale` after its review again (the pin above). The freshness model stays as it is until E7e (reads on the derived index).
 
 **Options still open for E7e:** (A) a twin write keeps the file's previous mtime; (B) keep the time of the last content edit apart from the file mtime and read it in `get`, `state_at` and `workspace_state_at`, so that event-section writes do not count (cleanest, largest); (C) accept `stale` after a review (contradicts the law `artifact-freshness-requires-a-reviewed-event-not-a-refresh`).
+
+## Closed
+
+Fixed in 7cffd139c (patch-id ab5f9a8c6721). Freshness no longer compares the file's mtime with the review's created_at. A `reviewed` event records `content_sha256`, the digest of the text outside the event sections; the document is fresh while that digest is the text's and stale once it differs. A later note, a fresh clone (mtime = clone time) and a replay at a past commit leave the answer as it was. The writer stamps the digest (`write_twin`); `get`, `state_at` now and the replay read it, the replay from `ParsedDocument::content_digest` (a required cache fact, no PARSER_VERSION bump). A review with no digest keeps the old mtime rule; the repository holds no such review. Pinned by `a_plain_document_stays_fresh_when_a_note_follows_its_review` and `a_plain_document_reads_stale_when_its_body_changes_after_its_review` (the first was the known-wrong test, now flipped). Mutation check: with the writer's stamp disabled, the first test goes red. Full gate green.
