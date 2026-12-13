@@ -1,0 +1,18 @@
+---
+kind: entry
+status: open
+title: doc_tool_refs does not scan the prompt text files in the box until quickref-activate-home is reworded
+created: 2026-12-13
+direction: box
+entry_kind: residual
+log:
+- '2026-12-13 open created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+source: prompt-text-in-the-box plan, Task 8 fix round 1 (Ruling F)
+status_since: 2026-12-13
+---
+
+**What is open:** `present_tense_surfaces()` in `tests/doc_tool_refs.rs` does not walk `docs/boxes/context-engineering/composition/files`, so the dead-call and parameter scans do not read the prompt text that moved into the box. `src/prompts/source.md` was never scanned either, so this keeps the scan where it was before the move.
+
+**Why:** the text file `docs/boxes/context-engineering/composition/files/2026-12-13-quickref-activate-home-return-to-the-home-project/quickref-activate-home.md` holds the line `- After workspace(activate, foreign) → activate home before turn end`. The parameter scan (`a_documented_tool_parameter_exists_on_that_tool`) reads the bare `foreign` as a parameter of `workspace`, which declares `action, language, name, path, post_compact`, and fails. The prompt-text move must stay byte-neutral, so the line was not changed there.
+
+**What closes it:** a deliberate prompt-text change that rewords the line, for example `workspace(activate, <foreign>)` or `workspace(action="activate", path=<foreign>)`, and updates `tests/fixtures/prompt_surfaces/server_instructions.md`. Then re-add the `walk_md` line for `docs/boxes/context-engineering/composition/files` and a one-line assertion in `the_scan_is_not_reading_an_empty_corpus` that the scanned list holds a path under that folder.
