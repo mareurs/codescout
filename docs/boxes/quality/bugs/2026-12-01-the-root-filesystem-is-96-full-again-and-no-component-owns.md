@@ -1,7 +1,8 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: the root filesystem is 96% full again and no component owns the reclaim lifecycle of experiment artifacts (Docker images, resident caches, worktrees, gate pool, untracked evidence)
+closed: 2026-12-13
 created: 2026-12-01
 entry_kind: bug
 last_observed: 2026-12-01
@@ -10,12 +11,13 @@ log:
 - '2026-12-04 open -> zombie codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 - '2026-12-04 edited:last_observed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 - '2026-12-08 edited:related codescout:anonymous'
+- '2026-12-13 zombie -> wontfix codescout:e9c710d3-2133-418f-9ac9-90446b88c0c1'
 related:
 - docs/issues/archive/2026-11-06-experiment-caches-retained-by-home-snapshots.md
 - docs/issues/archive/2026-09-24-mutation-probe-worktrees-are-never-reclaimed.md
 - docs/issues/archive/2026-09-24-residual-detect-unregistered-worktree-dirs.md
 severity: high
-status_since: 2026-12-04
+status_since: 2026-12-13
 ---
 
 ## Summary
@@ -425,3 +427,7 @@ Report only, filed 2026-11-14. Nothing claimed. The next step is an operator dec
 - `scripts/mutation-probe.sh:243-245` and `:265-269`: the untracked-copy loop.
 - Codescout memory `research/setup-ab-enospc-20261106`: the earlier disk-full event.
 - Host incident record, system repo, `SYSTEM_ISSUES_TRACKER.md`, entry 023 (snapshot deletion, 2026-11-08).
+
+## Closed
+
+Closed by the operator on 2026-12-13: a one-off event that has not recurred and cannot be reproduced. Reopen it as a new entry if it happens again.
