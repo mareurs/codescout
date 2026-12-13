@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: An MCP tool call with an argument the tool does not have runs as if it were absent, and says nothing
+anchors:
+- src/tools/core/types.rs#Tool/call_content sha256:8bf98fb355b45ec7f000b594e78850f74a64584d5f61ee275f1f31c655794820
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: bug
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 open -> fixed codescout:b3c513d3-1ef7-422e-b23c-a9365a090d3f'
 severity: med
 status_since: 2026-12-13
-anchors:
-- src/tools/core/types.rs#Tool/call_content sha256:8bf98fb355b45ec7f000b594e78850f74a64584d5f61ee275f1f31c655794820
 ---
 
 ## Summary
@@ -29,9 +31,9 @@ HEAD `6006f770d59a49491173d3fccc376bf253b175dc`. Call any codescout MCP tool wit
 
 ## Root cause
 
-`Tool::call_content` normalises only the declared aliases (`src/tools/core/types.rs:1629`, `normalize_params` with the tool's `param_aliases`), then each tool reads the keys it knows with `input.get(..)`. A grep of `src/tools/core/types.rs` for `["properties"]` found no comparison of the argument keys with `input_schema()`. `call_tool_inner` (`src/server.rs:1870`) was not read in full; this report does not establish that it never compares them.
+`Tool::call_content` normalised only the declared aliases (`normalize_params` with the tool's `param_aliases`), then each tool read the keys it knows with `input.get(..)`. Nothing compared the argument keys with `input_schema()`. Read at the bytes on 2026-12-13: `call_tool_inner` (`src/server.rs`) and `dispatch_tool_call` strip `ack`, the principal stamp and `workspace` and do no schema check either. Only the `librarian` tool had one (`undeclared_keys`, reported as `ignored_params`), and production registers neither `doc` nor `librarian` as an MCP tool.
 
-Some keys are refused or noted one by one: `grep` `output_mode` (`src/tools/grep.rs:878`), `run_command` `timeout` (`src/tools/run_command/mod.rs:221`), `detail_level` on `search_by_description` and `references`, `memory` `project`. The librarian `doc` refuses an unknown key by name (`src/librarian/tools/augment.rs:7`). Those are per-key patches; there is no generic check.
+Some keys were refused or noted one by one: `grep` `output_mode`, `run_command` `timeout`, `references` `detail_level`, `memory` `project`, and `doc` `dry_run`. Those are per-key patches; there was no generic check.
 
 ## Evidence
 
@@ -42,16 +44,21 @@ Some keys are refused or noted one by one: `grep` `output_mode` (`src/tools/grep
 
 ## Fix
 
-Not designed. Constraints found while filing:
+Commit `c967ee440`. `call_content` now runs `param_alias::undeclared_params` after the alias repair: the top-level keys that are not in `input_schema()["properties"]`, minus `workspace` and minus `Tool::accepted_undeclared_params()`, sorted. A schema with no `properties` object is skipped. The note is `'<key>' is not a parameter of <tool> — not applied.`, joined with the alias notice into one hint, and the keys go in `corrections.param_aliases.ignored`. It rides the existing `param_corrections` carrier, so the JSON, compact-text, buffered and error paths carry it. The call still runs: a note, not a refusal (the companion injects routing keys, see the session-log entries F-4 and F-5).
 
-- A refusal is the wrong shape. The companion injects routing keys that `call_tool_inner` strips (`session_key::PRINCIPAL_ARG_KEY`), and the hook deploys before the server restarts, so a strict refusal could break every unreconnected session ([[knowledge-log-context-injection-session-log:F-4]], [[knowledge-log-context-injection-session-log:F-5]]).
-- A note fits the ADR above: after the strip and the alias repair, compare the remaining top-level keys with `input_schema()["properties"]`, and add each unknown key to `corrections` with "not a parameter of <tool> — not applied", in the shape `correction_notice` already uses.
-- `json!("ok")` write tools need the promotion to an object that `annotate_write_path` does, or the note is lost (see the ADR, 2026-09-10 paragraph).
+The recon scan found two keys that are read and not declared: `search_by_description` reads `include_archived` and `mode`. They are listed in that tool's `accepted_undeclared_params`.
 
 ## Tests added
 
-None yet.
+- `src/tools/core/tests.rs`: `KeyEcho` fixture; the key is named on the JSON path, the compact-text path and a failed call; sorted order; `workspace`, a declared key and an accepted key say nothing; a schema with no `properties` says nothing; an alias and an unknown key share one hint.
+- `src/server/schema_reads_tests.rs`: `tree(path=".", bogus_key=1)` through `call_tool_inner` (the reproduction); `search_by_description` with `include_archived` and `mode` is not named; every accepted key is read by served code and is not declared.
+
+Red first: 6 of the 8 failed on the assertion before the fix. Mutation: with the `search_by_description` list emptied, its guard fails with the false note `'include_archived' is not a parameter of search_by_description — not applied.`
 
 ## Resume
 
-Read `call_tool_inner` (`src/server.rs:1870`) to confirm no schema check exists there, then write the failing test: `tree` with `bogus_key` must return a `corrections` note naming `bogus_key`.
+Done. Not measured: whether the per-key refusals in `grep` (`output_mode`), `run_command` (`timeout`), `references` (`detail_level`) and `memory` (`project`) now repeat their message through the generic note on the error path. By the code they should, because their keys are undeclared and the error path carries `param_corrections`. A test would settle it. Remove a refusal's own text only after that test.
+
+## Closed
+
+Fixed in c967ee440: call_content names every top-level key that is not in the tool's schema ("not applied") in corrections.param_aliases.ignored and in the shared hint. The call still runs. Eight tests; a mutation of the search_by_description escape list fails its guard.
