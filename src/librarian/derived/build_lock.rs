@@ -52,7 +52,22 @@ pub(super) fn acquire(repo: &git2::Repository, root: &Path, wait: Duration) -> O
 }
 
 /// [`acquire`] for the lock file at `path`.
+///
+/// Logs that it waited only when [`lock_at`] says another holder had the lock: a line that names a
+/// build waited for must not be written for a lock that was free.
 fn acquire_at(path: &Path, wait: Duration) -> Option<BuildLock> {
+    let (lock, waited_ms) = lock_at(path, wait)?;
+    if let Some(waited_ms) = waited_ms {
+        tracing::info!(waited_ms, "waited for another build of this derived index");
+    }
+    Some(lock)
+}
+
+/// Take the lock file at `path`, and say how long another holder kept it from us. The wait is
+/// `None` when the first try took the lock, and `Some(ms)` when at least one try met a holder: a
+/// retry sleeps [`POLL`] first, so a wait is never under one poll. The time of a free lock is not
+/// a wait: on a loaded machine the clock can read a millisecond between the try and its result.
+fn lock_at(path: &Path, wait: Duration) -> Option<(BuildLock, Option<u64>)> {
     // `truncate(false)`: the file is a lock token with no content, and a process that holds the
     // lock must not have it truncated by another one's open.
     let file = match std::fs::OpenOptions::new()
@@ -68,16 +83,15 @@ fn acquire_at(path: &Path, wait: Duration) -> Option<BuildLock> {
         }
     };
     let started = Instant::now();
+    let mut contended = false;
     loop {
         match file.try_lock_exclusive() {
             Ok(()) => {
-                let waited_ms = started.elapsed().as_millis() as u64;
-                if waited_ms > 0 {
-                    tracing::info!(waited_ms, "waited for another build of this derived index");
-                }
-                return Some(BuildLock { file });
+                let waited_ms = contended.then(|| started.elapsed().as_millis() as u64);
+                return Some((BuildLock { file }, waited_ms));
             }
             Err(e) if is_contended(&e) => {
+                contended = true;
                 if started.elapsed() >= wait {
                     tracing::info!(
                         waited_ms = wait.as_millis() as u64,
@@ -109,6 +123,46 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("derived.db.build-lock");
         (dir, path)
+    }
+
+    /// A free lock is taken at once and reports no wait. `acquire_at` logs "waited for another
+    /// build" from this report, so a free lock must not carry one: the clock can read a millisecond
+    /// or more between the first try and its result on a loaded machine, and a log line that says a
+    /// build was waited for then names a build that never ran (the `cli_box` stderr check, bug
+    /// `2026-12-13-cli-box-the-json-skeleton-view-carries-the-lines-in-one`). The test cannot slow
+    /// the clock, so it pins the report, not the old timing: the wait is `None` because no try met a
+    /// holder, whatever the elapsed time was.
+    // mutation: report a wait for a lock that was free (`Some(elapsed)` on every success).
+    #[test]
+    fn a_free_lock_reports_no_wait_however_long_the_clock_says_it_took() {
+        let (_dir, path) = lock_file();
+
+        let (lock, waited_ms) = lock_at(&path, Duration::ZERO).expect("a free lock is taken");
+
+        assert_eq!(waited_ms, None, "nothing held the lock: {lock:?}");
+    }
+
+    /// A lock another holder had is reported as waited for, and the wait is at least one poll: the
+    /// retry sleeps first.
+    // mutation: never report the wait.
+    #[test]
+    fn a_lock_taken_after_a_holder_let_go_reports_the_wait() {
+        let (_dir, path) = lock_file();
+        let holder = acquire_at(&path, Duration::ZERO).expect("a free lock is taken");
+        let waiter_path = path.clone();
+        let waiter = std::thread::spawn(move || {
+            lock_at(&waiter_path, Duration::from_secs(30)).map(|(_lock, waited_ms)| waited_ms)
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        drop(holder);
+
+        let waited_ms = waiter.join().unwrap().expect("the waiter took the lock");
+
+        let waited_ms = waited_ms.expect("a held lock is a wait");
+        assert!(
+            waited_ms >= POLL.as_millis() as u64,
+            "a wait lasts at least one poll: {waited_ms} ms"
+        );
     }
 
     /// A lock another holder has is waited for up to `wait`, and then given up: the caller builds
