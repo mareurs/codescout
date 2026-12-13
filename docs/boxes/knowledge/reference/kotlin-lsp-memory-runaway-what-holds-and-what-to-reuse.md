@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'kotlin-lsp memory runaway: what holds and what to reuse'
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-13 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-13
 ---
 
@@ -22,3 +23,7 @@ Full record: `docs/issues/archive/2026-06-19-kotlin-lsp-uncapped-jvm-heap.md` (s
 Reusable monitoring pattern:
 - Poll with exact-name `pgrep -x kotlin-lsp`. `pgrep -f` matches the monitor's own script text.
 - Do not grep logs for `oom` case-insensitively: it matches `Room` and `Classroom` in this codebase.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The bug it describes is `fixed` (docs/issues/archive/2026-06-19-kotlin-lsp-uncapped-jvm-heap.md holds the record) and the defence it names, watch_memory, is in the code.

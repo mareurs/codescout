@@ -3,12 +3,12 @@
 
 [[anchors]]
 path = "src/prompts/README.md"
-hash = "695c20e7038f309bbced1b50fc35a99ef7c6fc75e5e55f64aa81b9b609c8589d"
+hash = "5c5e64509b8378114d6e7cbce6a784295af5032e1054deef02388471130b8ff8"
 
 [[anchors]]
 path = "docs/research/2026-11-25-prompt-hamsa-protocol.md"
-hash = "9bcf6e693ee1e9c989bc073bf1b1195ab7773aa6331d614672226e68b1e0ca93"
+hash = "1e9bc932aba198d738787bd6bd494352f0548c7fbed3088c7087535b1177d9bd"
 
 [[anchors]]
 path = "docs/trackers/archive/fable-tuning-index-2026-11-24.md"
-hash = "c95ccdcefcf20ce356fd89373c9a10e9db29450f704d88b2d6d4a84e6c41bcf1"
+hash = "eb862c142277ba0eac4a61aff1a5ac43222dae4d35b03f4ca20f5ccdadf061b6"

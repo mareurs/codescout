@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Language Patterns
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-13 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-13
 ---
 
@@ -48,3 +49,7 @@ Each section lists the top 5 mistakes LLMs make and the top 5 idiomatic patterns
 3. `Vec::with_capacity()` when size is known
 4. Derive common traits: `#[derive(Debug, Clone, PartialEq)]`, `#[derive(Default)]` when sensible
 5. `if let`/`while let` for single-pattern matching instead of full match
+
+### Closed
+
+Archived 2026-12-14 at the operator's word. Generic per-language advice written at onboarding; no dates, 0 reads and 0 citers in 30 days.

@@ -3,8 +3,8 @@
 
 [[anchors]]
 path = "docs/issues/archive/2026-11-09-grader-restores-only-the-dirs-of-golds-test-files-so-agent-edited-fixtures-fail-the-snapshot.md"
-hash = "1c0640461f1f18badc1e84e526e0c92dbdb0671d4c38f6a4c7d9ed345295cba9"
+hash = "17f600bd692e0288be4eb45e2fe8656fccf1e01b2e172db7720a5fd012aaa885"
 
 [[anchors]]
 path = "docs/boxes/quality/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md"
-hash = "39758be754ba896cd218deed9d610d4e1b24b63eddeaa5228b34f6c35c01df1c"
+hash = "0b2999186bd0bb52236a8d7a4d68e932c9288bafd74ea2e26581c50b565a95e3"

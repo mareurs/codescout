@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Open-bug triage, 2026-11-09 (session 7f58e3a1, branch `experiments`)
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-13 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-13
 ---
 
@@ -40,3 +41,7 @@ The fix lives in resident or `/tmp` helper scripts or a private scratch root, so
 - Owned by the Codex effort-steering session `01a15ca9`, code only in its worktree `/home/marius/.codex/worktrees/cf66/codescout` (exists; `tools/effort_protocol/` is still absent on `experiments`): the embedding-relay, preparation, execution-profile, executor-cleanup, test-input-inventory, cargo-profile, rejected-execution-profile, empty-coverage, readiness-witness and effort-evidence-cleanup bugs of 2026-11-09, plus its one-off scripts. triage
 - Blocked (triage): `2026-11-22-parallel-background-command-replies-can-name-each-other-s`, `2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage`, the native tmpfs and disk-tmpdir incidents, the one-off qualification runs, the crash-classifier and two grade-policy bugs.
 - Branch `fix/mux-closes-provenance-leases-20261109` exists and stays unmerged on purpose: a measurement showed a mux descendant writes tracked files and runs `build.rs`.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A triage snapshot of 2026-11-09. Checked on disk: of 18 slugs, 8 are wontfix, 1 is fixed, 5 have no file and 4 are still open, and those 4 are tracked in their own files.

@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Open-bug triage, 2026-10-27 (session c78f48d5, branch `experiments`)
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-13 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-13
 ---
 
@@ -50,3 +51,7 @@ Read from `doc(find)` statuses and the archive commit subjects; I did not read t
 - 510f27fe the shell reads files on the read deny list: filed by me (403f91187), then CLOSED as wontfix by operator decision of 2026-10-29 (b15dd5279, session 76494b3d): the shell stays exempt, a test pins it, the manual is corrected. Read from the commit message and stat only; I did not read the test.
 - 3d7e38fd provenance at session grain: now MITIGATED by me, not fixed (3b1b97232 note, 7113fb1c4 record). Claude Code's native context has no asker agent id, so the refusal is not built. Open decision: a verdict policy for subagent-written paths (for example treat as SHARED). verified, gated.
   DECIDED by the user on 2026-10-29: option A, keep the note and build no refusal for now; revisit option B if a third incident occurs.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A triage snapshot of 2026-10-27 with 0 reads in 30 days; its bug ids were not mapped to files: their state is not verified.

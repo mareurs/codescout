@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Fable tuning work stream
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-13 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-13
 ---
 
@@ -30,3 +31,7 @@ Headline (all point one way: parity, not degradation):
 Standing guard: `llm-mismatch-watch.timer` (systemd `--user`, daily) runs the served-model mismatch scan from the llm-proxy repo. A reroute leaves the oneshot `llm-mismatch-watch.service` in `failed` state, and that is the alert. The timer is enabled and active (checked 2026-11-27). The llm-proxy repo is not on this machine path, so its commits (`678778c`, `481b31e`, `40f1645`) do not resolve from here.
 
 Method: new prompt-surface changes enter through the subtract-and-measure protocol (`docs/research/2026-11-25-prompt-hamsa-protocol.md`; `src/prompts/README.md` § "Measure before shipping"; audits in the box `prompt-hamsa`). They do not enter as new fable tasks.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The topic called itself a closed record (work ran 2026-07-07 to 2026-07-10) and its four trackers were archived on 2026-11-24; it had 0 reads in 30 days.
