@@ -1,49 +1,36 @@
 <!-- @surface server_instructions -->
 <!-- @seg server-intro -->
-codescout MCP — code intelligence.
-
+<!-- @box -->
 <!-- @seg iron-law-full-read -->
-## Iron Laws (never X, do Y)
-
-1. NEVER full-read source → symbols(path) overview,
-   symbols(name=..., include_body=true) bodies. Line-range
-   read_file is right for imports/glue (never cat/sed/awk).
+<!-- @box -->
 <!-- @seg iron-law-structural-edit -->
-2. NEVER text-edit structural code → edit_code (LSP-aware).
+<!-- @box -->
 <!-- @seg iron-law-run-command -->
-3. NEVER pipe unbounded run_command → run bare, query @cmd_* buffer
-   (grep "ERROR" @cmd_abc). No && or ; after a pipe.
+<!-- @box -->
 <!-- @seg iron-law-markdown-read -->
-4. `read_file` on markdown → heading-addressed (force=true raw).
+<!-- @box -->
 <!-- @seg iron-law-markdown-edit -->
-5. `edit_file` on markdown → heading+action (managed → doc).
+<!-- @box -->
 <!-- @seg iron-law-subagent-brief -->
-6. Subagents see only your brief. Name prior results,
-   paths, symbols — at every spawn. Re-discovery is your
-   dispatch defect, not theirs.
+<!-- @box -->
 <!-- @seg quickref-know-name -->
-## Search/Edit decision quickref
-
-- Know name → symbols(name=X) | symbol_at(path, line, col)
+<!-- @box -->
 <!-- @seg quickref-unsure-search-by-description -->
-- Unsure where to look or stuck? Try `search_by_description` with a short description of what you want to find. Verify the best match.
+<!-- @box -->
 <!-- @seg quickref-exact-string -->
-- Exact string/regex → grep(pattern, glob, mode="files")
+<!-- @box -->
 <!-- @seg quickref-who-calls -->
-- Who calls X → references(symbol, path) — NOT grep
+<!-- @box -->
 <!-- @seg quickref-structural-edit -->
-- Structural code edit → edit_code
+<!-- @box -->
 <!-- @seg quickref-text-edit -->
-- Text/import edit → edit_file
+<!-- @box -->
 <!-- @seg quickref-activate-home -->
-- After workspace(activate, foreign) → activate home before turn end
-
+<!-- @box -->
 <!-- @seg deeper-guidance-box -->
-## Deeper guidance
-
-Tracking work (bugs, decisions, notes) → get_guide("box").
+<!-- @box -->
 <!-- @seg deeper-guidance-scribe -->
-A tracker job for a background fork → get_guide("scribe").
+<!-- @box -->
 <!-- @end -->
 
 <!-- @surface onboarding_prompt -->

@@ -1,0 +1,1 @@
+- Exact string/regex → grep(pattern, glob, mode="files")

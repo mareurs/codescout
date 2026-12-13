@@ -1,0 +1,2 @@
+codescout MCP — code intelligence.
+

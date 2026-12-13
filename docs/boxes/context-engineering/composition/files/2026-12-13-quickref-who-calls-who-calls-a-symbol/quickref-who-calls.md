@@ -1,0 +1,1 @@
+- Who calls X → references(symbol, path) — NOT grep
