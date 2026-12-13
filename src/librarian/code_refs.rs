@@ -166,8 +166,8 @@ fn in_book_src(normal: &str, src: &str) -> bool {
 /// under a dot directory (`.codescout/`, `.github/`), a root `CLAUDE.md` or `AGENTS.md`, a page of
 /// an mdBook whose `book.toml` stands in a folder of the path (read from `root`, not from `HEAD`),
 /// a file that an `include_str!` of a `*.rs` file of the checkout names ([`include_str_paths`]),
-/// and a file that a `build.rs` string literal names, or that lies under a folder it names
-/// ([`build_rs_paths`]).
+/// and a file that a `build.rs` watches with a `cargo:rerun-if-changed=` literal, or that lies under
+/// a folder it watches ([`build_rs_paths`]).
 /// The last check reads the Rust sources once per call (no `CodeRefs::load`, which walks every blob
 /// of the commit), and only for a markdown path no earlier rule took.
 pub(crate) fn read_by_a_program(root: &std::path::Path, rel_path: &str) -> bool {
@@ -204,7 +204,8 @@ pub(crate) fn read_by_a_program(root: &std::path::Path, rel_path: &str) -> bool 
         || (1..parts.len()).any(|depth| named.contains(&format!("{}/", parts[..depth].join("/"))))
 }
 
-/// Paths named by Rust sources in the Git index: `include_str!` targets and `build.rs` literals. Read the source text from the
+/// Paths named by Rust sources in the Git index: `include_str!` targets and `build.rs` watched
+/// paths. Read the source text from the
 /// checkout and cache the result per checkout, HEAD and staged Rust sources. If no Git index
 /// is readable, inspect the local source tree.
 fn include_named_paths(
@@ -303,7 +304,7 @@ fn collect_include_str_paths(
 }
 
 /// Add the paths that the Rust source `rel` names: its `include_str!` calls, and, for a build
-/// script, its string literals ([`build_rs_paths`]).
+/// script, its watched paths ([`build_rs_paths`]).
 fn note_named_paths(
     root: &std::path::Path,
     rel: &std::path::Path,
@@ -382,14 +383,13 @@ pub(crate) fn include_str_paths(blob: &str, text: &str, manifest_folder: &str) -
 /// (`println!("cargo:rerun-if-changed=PATH")`).
 const RERUN_PREFIXES: [&str; 2] = ["cargo:rerun-if-changed=", "cargo::rerun-if-changed="];
 
-/// The repository paths that the string literals of the build script `text` of the file `blob`
-/// name, read from the folder of `blob`. A literal that names an existing file counts, plain or
-/// after a `cargo:rerun-if-changed=` or `cargo::rerun-if-changed=` prefix. A literal that names an
-/// existing folder counts only after such a prefix (a watched input; a plain `"src"` names a
-/// folder for any other reason) and the folder ends with `/`. A literal in a `//` comment, one that
-/// names nothing, one that is absolute or climbs out of the checkout, and one that names the whole
-/// checkout name nothing. A build script reads what its literals name, so a file there is read by
-/// a program.
+/// The repository paths that a build script `text` of the file `blob` watches: a string literal
+/// that starts with `cargo:rerun-if-changed=` or `cargo::rerun-if-changed=`, read from the folder
+/// of `blob` after the prefix, that names an existing file or folder of the checkout at `root`. A
+/// folder ends with `/`. A plain literal names nothing (a scope list such as `"src"` is not a
+/// read), and neither does a literal in a `//` comment, one that names nothing, one that is
+/// absolute or climbs out of the checkout, or one that names the whole checkout. A build script
+/// reads what it watches, so a file there is read by a program.
 pub(crate) fn build_rs_paths(blob: &str, text: &str, root: &std::path::Path) -> Vec<String> {
     let folder = folder_of(blob);
     let mut named = Vec::new();
@@ -414,20 +414,19 @@ pub(crate) fn build_rs_paths(blob: &str, text: &str, root: &std::path::Path) -> 
                     }
                 }
                 let Some(end) = end else { break };
-                let mut lit = &text[at + 1..end];
-                let mut watched = false;
-                if let Some(rest) = RERUN_PREFIXES.iter().find_map(|p| lit.strip_prefix(p)) {
-                    lit = rest;
-                    watched = true;
-                }
-                if lit.starts_with('/') {
+                let literal = &text[at + 1..end];
+                let Some(lit) = RERUN_PREFIXES
+                    .iter()
+                    .find_map(|p| literal.strip_prefix(p))
+                    .filter(|lit| !lit.starts_with('/'))
+                else {
                     continue;
-                }
+                };
                 let Some(rel) = resolve_in(&folder, lit).filter(|rel| !rel.is_empty()) else {
                     continue;
                 };
                 match std::fs::symlink_metadata(root.join(&rel)) {
-                    Ok(m) if m.is_dir() && watched => named.push(format!("{rel}/")),
+                    Ok(m) if m.is_dir() => named.push(format!("{rel}/")),
                     Ok(m) if m.is_file() => named.push(rel),
                     _ => {}
                 }
@@ -917,7 +916,7 @@ mod tests {
         }
     }
 
-    /// A string literal of a `build.rs` that names a folder of the checkout makes every markdown
+    /// A folder that a `build.rs` watches with a `cargo:rerun-if-changed=` literal makes every markdown
     /// file under it read by a program; a file elsewhere is not.
     #[test]
     fn a_folder_a_build_script_names_holds_files_read_by_a_program() {
@@ -939,8 +938,9 @@ mod tests {
         }
     }
 
-    /// A literal in a `//` comment, one that names nothing, one that names the whole checkout, one
-    /// that climbs out of it, and a literal of a file that is not named `build.rs` count for nothing.
+    /// A literal that the rule would accept but for one refusal counts for nothing: one in a `//`
+    /// comment, an absolute one, one that names nothing or the whole checkout, a plain one (a folder
+    /// or a file), and one of a file that is not named `build.rs`.
     #[test]
     fn a_literal_in_a_comment_or_naming_nothing_counts_for_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -952,27 +952,55 @@ mod tests {
         };
         write(
             "build.rs",
-            "// \"docs/x/files\"\nconst A: &str = \"docs/missing\"; // \"docs/y\"\nconst B: &str = \".\";\nconst C: &str = \"\";\nconst D: &str = \"../outside\";\nconst E: &str = \"https://docs/z\";\n",
+            "// println!(\"cargo:rerun-if-changed=docs/y\");\nfn main() {\n    println!(\"cargo:rerun-if-changed=/docs/other.md\");\n    println!(\"cargo:rerun-if-changed=docs/missing\");\n    println!(\"cargo:rerun-if-changed=.\");\n    println!(\"cargo:rerun-if-changed=\");\n}\nconst FOLDER: &str = \"docs/t\";\nconst FILE: &str = \"docs/plain.md\";\n",
         );
-        write("tools.rs", "const A: &str = \"docs/t\";\n");
-        write("docs/x/files/k/a.md", "# a\n");
+        write(
+            "tools.rs",
+            "fn main() {\n    println!(\"cargo:rerun-if-changed=docs/z\");\n}\n",
+        );
         write("docs/y/b.md", "# b\n");
         write("docs/t/c.md", "# c\n");
         write("docs/z/d.md", "# d\n");
         write("docs/other.md", "# other\n");
+        write("docs/plain.md", "# plain\n");
         for rel in [
-            "docs/x/files/k/a.md",
             "docs/y/b.md",
             "docs/t/c.md",
             "docs/z/d.md",
             "docs/other.md",
+            "docs/plain.md",
         ] {
             assert!(!read_by_a_program(root, rel), "{rel}");
         }
     }
 
-    /// The `cargo:rerun-if-changed=` and `cargo::rerun-if-changed=` prefixes are stripped, a path is
-    /// read from the folder of its `build.rs`, and a file (not only a folder) can be named.
+    /// A relative literal is read from the folder of its `build.rs` and may climb to a file of the
+    /// checkout, but never out of it.
+    #[test]
+    fn a_literal_may_climb_within_the_checkout_but_not_out_of_it() {
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("repo");
+        let write = |path: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            root.join("crates/e/build.rs"),
+            "fn main() {\n    println!(\"cargo:rerun-if-changed=../../docs/other.md\");\n    println!(\"cargo:rerun-if-changed=../../../x.md\");\n}\n",
+        );
+        write(root.join("docs/other.md"), "# other\n");
+        // Joined naively, `../../../x.md` from `crates/e` lands on this file, outside the checkout.
+        write(outer.path().join("x.md"), "# outside\n");
+        assert!(read_by_a_program(&root, "docs/other.md"));
+        let text = std::fs::read_to_string(root.join("crates/e/build.rs")).unwrap();
+        assert_eq!(
+            build_rs_paths("crates/e/build.rs", &text, &root),
+            ["docs/other.md"]
+        );
+    }
+
+    /// Both `cargo:rerun-if-changed=` and `cargo::rerun-if-changed=` watch a path, read from the folder
+    /// of its `build.rs`, and a file (not only a folder) can be watched.
     #[test]
     fn a_rerun_if_changed_literal_names_a_path_from_the_folder_of_its_build_script() {
         let dir = tempfile::tempdir().unwrap();
@@ -1010,8 +1038,8 @@ mod tests {
         }
     }
 
-    /// A committed checkout (the walk over the Git index) reads a `build.rs` literal too, one that
-    /// holds no `include_str!`.
+    /// A committed checkout (the walk over the Git index) reads a watched `build.rs` path too, one
+    /// that holds no `include_str!`.
     #[test]
     fn a_committed_build_script_names_files_read_by_a_program() {
         use crate::librarian::derived::testkit::committed_checkout;
@@ -1046,10 +1074,10 @@ mod tests {
         assert_eq!(named, ["docs/x/files/", "docs/x/one.md"]);
     }
 
-    /// A plain literal that names a folder (a scope list such as `DIRTY_SCOPE`) names nothing; a
-    /// watched folder does, and a plain literal that names a file still counts.
+    /// Only a watched path is a build input: a plain literal names nothing, a folder (a scope list
+    /// such as `DIRTY_SCOPE`) or a file (git-status scope, not read content).
     #[test]
-    fn only_a_watched_folder_of_a_build_script_is_a_build_input() {
+    fn only_a_watched_path_of_a_build_script_is_a_build_input() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let write = |rel: &str, text: &str| {
@@ -1066,36 +1094,55 @@ mod tests {
         write("docs/x/files/k/a.md", "# a\n");
         for (rel, read) in [
             ("docs/x/files/k/a.md", true),
-            ("docs/plain.md", true),
+            ("docs/plain.md", false),
             ("src/a.md", false),
         ] {
             assert_eq!(read_by_a_program(root, rel), read, "{rel}");
         }
     }
 
-    /// The real `build.rs` names the box text folder by a literal the rule reads, and its scope
-    /// list `src` does not make the other markdown of `src/` read by a program. A change to either
-    /// would silently orphan every text file of the box.
+    /// The real `build.rs` names the box text folder by a watched literal the rule reads: the text
+    /// files under it are read by a program, and nothing else is made so by its scope list or its
+    /// fallback. Without the `files` folder the fallback parent is not a literal, so the entries
+    /// and the readme beside it (which `event_create` must still accept events on) stay unread.
     #[test]
     fn the_real_build_script_names_the_box_text_folder() {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let build = std::fs::read_to_string(manifest.join("build.rs")).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let write = |rel: &str, text: &str| {
-            let path = root.join(rel);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+        let composition = "docs/boxes/context-engineering/composition";
+        let checkout = |files: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let write = |rel: &str, text: &str| {
+                let path = dir.path().join(rel);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            };
+            write("build.rs", &build);
+            write(&format!("{composition}/readme.md"), "# readme\n");
+            write("src/prompts/README.md", "# readme\n");
+            if files {
+                write(&format!("{composition}/files/k/a.md"), "# a\n");
+            }
+            dir
         };
-        write("build.rs", &build);
-        write(
-            "docs/boxes/context-engineering/composition/files/k/a.md",
-            "# a\n",
-        );
-        write("src/prompts/README.md", "# readme\n");
+
+        let with_files = checkout(true);
+        let root = with_files.path();
         assert!(read_by_a_program(
             root,
-            "docs/boxes/context-engineering/composition/files/k/a.md"
+            &format!("{composition}/files/k/a.md")
+        ));
+        assert!(!read_by_a_program(
+            root,
+            &format!("{composition}/readme.md")
+        ));
+        assert!(!read_by_a_program(root, "src/prompts/README.md"));
+
+        let without_files = checkout(false);
+        let root = without_files.path();
+        assert!(!read_by_a_program(
+            root,
+            &format!("{composition}/readme.md")
         ));
         assert!(!read_by_a_program(root, "src/prompts/README.md"));
     }
