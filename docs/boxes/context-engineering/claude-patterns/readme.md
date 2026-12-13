@@ -61,7 +61,7 @@ template_version: 1
 
 # Claude patterns
 
-How Claude Code, and the tools and MCP servers it carries, build the context of an agent: what a tool description says, what a response holds, what a system reminder injects, and in which order. One pattern per entry, shown by a quote, with what codescout does about it today.
+How Claude Code and its tools and MCP servers build an agent's context: tool descriptions, responses, system reminders. One pattern per entry, shown by a quote, with what codescout does about it today.
 
 ## Kinds
 
@@ -97,10 +97,14 @@ codescout box context-engineering/claude-patterns add --kind pattern --title "<t
 EOF
 ```
 
+## Check the quotes
+
+Quotes decay when a tool text changes. Record one client's requests with `~/agents/llm-proxy/scripts/capture_tool_schemas.py serve --dir <capture>` (keep the capture out of the repository), then run `codescout box context-engineering/claude-patterns snapshot <capture>`. Its docstring defines `holds`, `changed` and `not seen`. Re-read the tool of a `changed` entry, and `supersede` it when the text moved. Write `source` as `<server>/<tool>, <tool>; <server>/<tool>` so the check can find the tools.
+
 ## Statuses and the gate
 
 - `open`: noted.
 - `validated`: the operator marked it, and `marked_by` is `operator`. Only the operator's mark moves an entry here. A session never sets `validated` or `marked_by: operator` on its own.
-- `promoted`: it became a rule or a change; `promoted_to` names where. A pattern codescout lacks becomes an `idea` in `knowledge/horizon` (operator, 2026-12-13): file the idea, set `promoted_to` to `knowledge/horizon/<key>`, then `close <entry> promoted`. Several patterns with one contract become one idea.
+- `promoted`: it became a rule or a change; `promoted_to` names where. A pattern codescout lacks becomes an `idea` in `knowledge/horizon` (operator, 2026-12-13): file the idea, set `promoted_to` to `knowledge/horizon/<key>`, add a `**Promoted to:** [[<key>]]` body line, then `close <entry> promoted`. Several patterns with one contract become one idea.
 - `dropped`: not worth keeping; the reason says why.
 - `superseded`: the tool text changed; the new entry replaces it.

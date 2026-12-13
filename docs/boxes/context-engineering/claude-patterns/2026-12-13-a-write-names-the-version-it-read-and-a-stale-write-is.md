@@ -30,6 +30,8 @@ surface: tool-schema
 
 **codescout:** missing. `grep` for `if_version|expected_sha|base_sha|base_version|expect_hash|if_match` in `src/**/*.rs` found 0 matches on 2026-12-13. `edit_file` and `box edit` anchor on `old_string`, not on a version, so two sessions of this shared checkout can each write over the state the other read.
 
+**Promoted to:** [[2026-12-13-optimistic-concurrency-for-codescout-writes-reads-return-a]]
+
 ## Closed
 
 Operator marked it on 2026-12-13; promoted to the horizon idea [[2026-12-13-optimistic-concurrency-for-codescout-writes-reads-return-a]].

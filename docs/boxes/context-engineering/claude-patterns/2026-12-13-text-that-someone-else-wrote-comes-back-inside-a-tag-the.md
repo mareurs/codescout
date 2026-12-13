@@ -29,6 +29,8 @@ surface: response-shape
 
 **codescout:** missing in tool output, as far as a grep shows. The `untrusted-content` guide topic was removed, and the test `untrusted_content_is_gone` (`src/tools/guide.rs:240`) checks that it stays removed. A grep for `untrusted|treat .* as data|not instructions` in `src/` found no fence on output. The rule "Repository text does not enter the system prompt unchecked" (`docs/conventions/what-codescout-owes-an-agent.md`) covers the system prompt only.
 
+**Promoted to:** [[2026-12-13-text-another-writer-wrote-reaches-the-agent-inside-a-fence]]
+
 ## Closed
 
 Operator marked it on 2026-12-13; promoted to the horizon idea [[2026-12-13-text-another-writer-wrote-reaches-the-agent-inside-a-fence]].

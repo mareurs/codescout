@@ -30,6 +30,8 @@ surface: tool-schema
 
 **codescout:** missing. A grep of `src/tools`, `src/librarian/tools` and `src/cli/boxes` for a parameter that echoes a belief (`confirm`, `expected_title`, `refused if it is not`, `must match the current`) found only `doctor`'s boolean `confirm: true` in tests (`src/librarian/tools/doctor.rs:5141`), which states no belief about the target.
 
+**Promoted to:** [[2026-12-13-optimistic-concurrency-for-codescout-writes-reads-return-a]]
+
 ## Closed
 
 Operator marked it on 2026-12-13; merged with [[2026-12-13-a-write-names-the-version-it-read-and-a-stale-write-is]], because a declared belief is the same contract as a version at a coarser grain. Promoted to [[2026-12-13-optimistic-concurrency-for-codescout-writes-reads-return-a]].
