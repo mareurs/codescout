@@ -16771,7 +16771,7 @@ mod guide_hint_tests {
             "{fetched}"
         );
         assert!(
-            fetched.contains("available topics: box, scribe"),
+            fetched.contains("available topics: box, scribe, context-miner"),
             "{fetched}"
         );
         assert!(!fetched.contains(FULL_ONLY), "{fetched}");

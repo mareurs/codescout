@@ -42,7 +42,8 @@ impl GetGuide {
                 "topics": crate::prompts::PUBLIC_GUIDE_TOPICS,
                 "summaries": {
                     "box": "the box CLI card (codescout box help, live) and the citation grammar",
-                    "scribe": "hand a tracker edit to a background fork and keep working: launch recipe, scribe contract, reply shape"
+                    "scribe": "hand a tracker edit to a background fork and keep working: launch recipe, scribe contract, reply shape",
+                    "context-miner": "how the context-miner agent searches this project and writes its cited brief"
                 }
             })),
             Some(t) => match Self::topic_text(t) {
@@ -114,7 +115,7 @@ impl Tool for GetGuide {
     }
 
     fn description(&self) -> &str {
-        "Box workflows and conventions. Omit topic to list the guides: box (the box CLI card and the citation grammar), scribe (hand tracker edits to a background fork)."
+        "Box workflows and conventions. Omit topic to list the guides: box (the box CLI card and the citation grammar), scribe (hand tracker edits to a background fork), context-miner (how the context-miner agent searches this project and writes its cited brief)."
     }
 
     fn input_schema(&self) -> Value {
@@ -212,7 +213,7 @@ mod tests {
             .map(|v| v.as_str().unwrap())
             .collect();
         assert_eq!(names, crate::prompts::PUBLIC_GUIDE_TOPICS);
-        assert_eq!(names, ["box", "scribe"]);
+        assert_eq!(names, ["box", "scribe", "context-miner"]);
     }
 
     #[tokio::test]
@@ -231,7 +232,10 @@ mod tests {
                 .downcast_ref::<RecoverableError>()
                 .expect("an internal name should be a recoverable refusal");
             assert_eq!(refusal.message, format!("unknown topic '{topic}'"));
-            assert_eq!(refusal.to_body()["hint"], "available topics: box, scribe");
+            assert_eq!(
+                refusal.to_body()["hint"],
+                "available topics: box, scribe, context-miner"
+            );
             assert!(!ctx.guide_hints_emitted.lock().contains(topic));
         }
     }
@@ -407,7 +411,10 @@ mod tests {
             .downcast_ref::<RecoverableError>()
             .expect("should be RecoverableError");
         assert!(rec.message.contains("unknown topic"));
-        assert_eq!(rec.hint().unwrap(), "available topics: box, scribe");
+        assert_eq!(
+            rec.hint().unwrap(),
+            "available topics: box, scribe, context-miner"
+        );
     }
 
     #[tokio::test]
@@ -419,7 +426,10 @@ mod tests {
             .unwrap_err();
         let refusal = error.downcast_ref::<RecoverableError>().unwrap();
         assert!(refusal.message.contains("error-handling"));
-        assert_eq!(refusal.hint(), Some("available topics: box, scribe"));
+        assert_eq!(
+            refusal.hint(),
+            Some("available topics: box, scribe, context-miner")
+        );
     }
 
     #[tokio::test]
@@ -449,7 +459,7 @@ mod tests {
         let schema = g.input_schema();
         assert_eq!(
             schema["properties"]["topic"]["enum"],
-            json!(["box", "scribe"])
+            json!(["box", "scribe", "context-miner"])
         );
         let list = g.call(json!({}), &ctx().await).await.unwrap();
         assert_eq!(list["topics"], schema["properties"]["topic"]["enum"]);
