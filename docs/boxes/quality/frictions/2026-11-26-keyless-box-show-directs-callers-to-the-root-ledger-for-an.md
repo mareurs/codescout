@@ -47,7 +47,7 @@ ORDER BY id;
 
 - Row 429677, `show bugs`: exit 2. Row 429678 ran `help show`; no scoped recovery for that request appears in the sample.
 - Row 429680, keyless `show` by key fragment: exit 2. Row 429681 used `bugs show` with the same fragment and succeeded.
-- Row 462958, keyless `show`: exit 2. Row 462963 used `knowledge/debug show` with the same key and succeeded.
+- Row 462958, keyless `show`: exit 2. Row 462963 used `system/debug show` with the same key and succeeded.
 - Row 462959, keyless `show`: exit 2. Row 462964 used `knowledge/horizon show` with the same key and succeeded.
 - Row 462960, keyless `show`: exit 2. Row 462965 used `runtime/residuals show` with the same key and succeeded.
 

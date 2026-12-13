@@ -28,7 +28,7 @@ Record of the reading: `runtime/residuals`, entry `2026-12-08-validation-backlog
 3. Every run saves a snapshot of each live root: the anchor map the script builds today (`path -> {(address, key)}`
    and each entry's `created` day), in `<root>/.codescout/s2-roots/`.
 4. Each reading is written as a dated paragraph in the record of its gate, and the blind spot is added to the
-   existing recipe entry `knowledge/debug/2026-11-24-measure-what-the-anchored-entries-engine-delivers-by-session`.
+   existing recipe entry `system/debug/2026-11-24-measure-what-the-anchored-entries-engine-delivers-by-session`.
 
 ## Non-goals
 
@@ -70,7 +70,7 @@ Record of the reading: `runtime/residuals`, entry `2026-12-08-validation-backlog
 - A test: a temporary git repository with a linked worktree, one row in a root that is removed after a snapshot and
   one in a root that is removed before it. The first must be judged from the snapshot, the second counted as
   unjudged. The directory had no tests before this change; they are in `tests/test_s2_live_measure_gone_roots.py`.
-- Where the instrument lives: it is in `docs/research/data/` and documented in `knowledge/debug`; `PROBES.md` asks
+- Where the instrument lives: it is in `docs/research/data/` and documented in `system/debug`; `PROBES.md` asks
   for probes in `quality/probes`. Do not make a second copy. Moving it is a separate choice for the operator.
 
 ## Calls made by the author (marked for the reader to check)

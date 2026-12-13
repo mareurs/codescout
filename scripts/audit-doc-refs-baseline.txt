@@ -194,9 +194,9 @@ docs/boxes/knowledge/adr/2026-12-08-stage-4b-paired-run-the-verdict-reads-cost-f
 docs/boxes/knowledge/adr/2026-12-08-stage-4b-second-band-set-the-pooled-interval-of-15-python.md	tests/config.json
 docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md	tests/history-source.test.ts
 docs/boxes/knowledge/adr/2026-12-08-v2-order-answer-the-product-question-with-a-code-intel.md	tools/list
-docs/boxes/knowledge/debug/2026-11-22-like-over-serialised-json-cannot-tell-a-key-from-a-value.md	docs/trackers/prompt-surface-compaction-session-log.md
-docs/boxes/knowledge/debug/2026-11-23-count-the-laws-entries-that-an-edit-of-an-anchored-file.md	src/librarian/catalog/audit/mod.rs
-docs/boxes/knowledge/debug/2026-11-23-score-a-duplicate-detection-signal-against-239-labelled.md	docs/trackers/memory-architecture-session-log.md
+docs/boxes/system/debug/2026-11-22-like-over-serialised-json-cannot-tell-a-key-from-a-value.md	docs/trackers/prompt-surface-compaction-session-log.md
+docs/boxes/system/debug/2026-11-23-count-the-laws-entries-that-an-edit-of-an-anchored-file.md	src/librarian/catalog/audit/mod.rs
+docs/boxes/system/debug/2026-11-23-score-a-duplicate-detection-signal-against-239-labelled.md	docs/trackers/memory-architecture-session-log.md
 docs/boxes/knowledge/harnesses/2026-12-05-codescout-costs-about-4-9k-tokens-per-claude-code-request.md	scripts/capture_tool_schemas.py
 docs/boxes/knowledge/harnesses/2026-12-05-codescout-costs-about-4-9k-tokens-per-claude-code-request.md	tools/list
 docs/boxes/knowledge/harnesses/2026-12-06-harbor-smoke-on-swe-rebench-07-2026-the-code-intel-arm-runs.md	tools/list

@@ -17,7 +17,7 @@ status_since: 2026-11-23
 
 **Reality:** declare a status word of class `deferred` (for example `reference: deferred`) and give each entry a `revisit_by` date. The entry is not hot until that date, and on that date it comes back as revisit-due. So the review date is also the staleness review of the knowledge, with no new code.
 
-**Evidence:** The `debug` box readme (`docs/boxes/knowledge/debug/readme.md`) declares `current: open`, `stale: open` and `stale_after: 60d`, so its reference recipes are hot by design (15 hot in the `codescout box` view of 2026-11-23).
+**Evidence:** The `debug` box readme (`docs/boxes/system/debug/readme.md`) declares `current: open`, `stale: open` and `stale_after: 60d`, so its reference recipes are hot by design (15 hot in the `codescout box` view of 2026-11-23).
 
 **Cost avoided:** a fifth `StatusClass` variant touches every `match` on `StatusClass` and the schema parser. The deferred form needs only readme changes.
 

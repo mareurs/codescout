@@ -22,8 +22,8 @@ Same request as [[2026-11-23-no-verb-of-the-adr-box-changes-a-field-of-an-entry-
 - row 418101 · call:box debug/edit · - · 2026-11-22 23:20:06.059 · exit code 2: `needs` is not a key of `edit`; the keys are: old, new
 - row 418100 · call:box debug/edit · - · 2026-11-22 23:20:06.020 · exit code 2: `verified_at` is not a key of `edit`; the keys are: old, new
 - row 418099 · call:box debug/edit · - · 2026-11-22 23:20:05.984 · exit code 2: `blind_spot` is not a key of `edit`; the keys are: old, new
-- row 418095 · call:box debug/edit · - · 2026-11-22 23:19:58.682 · exit code 2: in entry `<project>/docs/boxes/knowledge/debug/2026-11-22-time-a-cargo-build-in-four-steps-cold-no-op-one-line-lib.md` of box `debug` (line 1 of its body is line
-- row 418089 · call:box debug/edit · - · 2026-11-22 23:19:49.325 · exit code 2: in entry `<project>/docs/boxes/knowledge/debug/2026-11-22-time-a-cargo-build-in-four-steps-cold-no-op-one-line-lib.md` of box `debug` (line 1 of its body is line
+- row 418095 · call:box debug/edit · - · 2026-11-22 23:19:58.682 · exit code 2: in entry `<project>/docs/boxes/system/debug/2026-11-22-time-a-cargo-build-in-four-steps-cold-no-op-one-line-lib.md` of box `debug` (line 1 of its body is line
+- row 418089 · call:box debug/edit · - · 2026-11-22 23:19:49.325 · exit code 2: in entry `<project>/docs/boxes/system/debug/2026-11-22-time-a-cargo-build-in-four-steps-cold-no-op-one-line-lib.md` of box `debug` (line 1 of its body is line
 
 ## Closed
 

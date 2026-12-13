@@ -97,12 +97,12 @@
 **Files:**
 - Modify: `docs/research/data/2026-11-24-s2-delivery-replay/s2_live_measure.py` (module docstring)
 - Modify: `docs/superpowers/specs/2026-12-09-s2-measure-keeps-the-rows-of-gone-worktrees-design.md` (class count)
-- Modify (box entry): `knowledge/debug` entry `2026-11-24-measure-what-the-anchored-entries-engine-delivers-by-session`
+- Modify (box entry): `system/debug` entry `2026-11-24-measure-what-the-anchored-entries-engine-delivers-by-session`
 - Modify (box entry): `runtime/residuals` entry `2026-12-08-validation-backlog-stage-4b-hard-task-eval-non-codescout-box`
 
 - [ ] **Step 1: Docstring.** Replace the paragraph that says a row of another project or a gone worktree "is left out" with the four classes, the snapshot path, and the sentence that a gone worktree that never had a snapshot is counted as `unjudged` and left out.
 - [ ] **Step 2: Design doc.** In Goals 1 and Constraints, say four classes (the fourth, `other`, keeps today's text because a gone root outside the repository path cannot be shown to be ours). Add: the roots line counts only rows of binaries that pass the engine check.
-- [ ] **Step 3: Recipe entry.** Add to the `knowledge/debug` recipe, with `codescout box knowledge/debug edit ... --old/--new`, a "Blind spots" paragraph: a gone worktree is judged from its last snapshot or counted as unjudged; the roots line gives rows, pairs and deliveries per class; every reading is written as a dated paragraph in the record of its gate, with the roots line copied.
+- [ ] **Step 3: Recipe entry.** Add to the `system/debug` recipe, with `codescout box system/debug edit ... --old/--new`, a "Blind spots" paragraph: a gone worktree is judged from its last snapshot or counted as unjudged; the roots line gives rows, pairs and deliveries per class; every reading is written as a dated paragraph in the record of its gate, with the roots line copied.
 - [ ] **Step 4: First snapshot of MRV-poc.** Run `python3 -I docs/research/data/2026-11-24-s2-delivery-replay/s2_live_measure.py /home/marius/work/stefanini/southpole/MRV-poc` and check that `snapshots: N roots saved` appears and `git -C /home/marius/work/stefanini/southpole/MRV-poc status --short` shows no new path. Expected: the `unjudged` class holds the rows of the worktrees already gone (the 2026-12-09 verification counted 10,414 rows of gone roots, of all binaries).
 - [ ] **Step 5: Record.** Append to the Gate 2 record (`runtime/residuals` entry above) a dated paragraph with the roots line of Step 4, and say that the Gate 2 rule is unchanged and whether to count the `unjudged` deliveries is the operator's ruling.
 - [ ] **Step 6: Gate and commit.** Run `./scripts/gate.sh` with `run_command(run_in_background=true)` and end the turn; the companion hook wakes the session. After a green gate, commit the script, the design doc and the box entries with pathspecs (`docs(measure): ...`).
