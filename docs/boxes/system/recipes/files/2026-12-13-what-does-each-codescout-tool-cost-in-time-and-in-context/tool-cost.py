@@ -5,7 +5,8 @@
 
 Reads `tool_calls` of usage.db read-only. The window is the N days before the NEWEST row, not before
 the clock, so the clock never enters the selector. Prints one table per tool, then one per mode of
-`symbols` (name or path, with or without body), `get_guide` (topic), `workspace` (action),
+`symbols` (name search or overview; on a file, a directory, a glob or no path; with or without body),
+`get_guide` (topic), `workspace` (action),
 `librarian` (action) and `references` (first call of a Claude Code session or a later one).
 
 Blind spots: `latency_ms` excludes the write-lock wait, the recorder work and MCP transport;
@@ -15,6 +16,7 @@ the first `references` call of a session is a proxy for a cold language server, 
 """
 import argparse
 import json
+import os
 import sqlite3
 import sys
 
@@ -50,7 +52,10 @@ def args_of(text):
 def mode(tool, a):
     if tool == "symbols":
         body = a.get("include_body") in (True, "true") or a.get("detail_level") == "full"
-        return ("name search" if a.get("name") else "overview (path only)") + (", body" if body else ", no body")
+        p = a.get("path") or ""
+        where = ("no path" if not p else "glob" if any(ch in p for ch in "*?[")
+                 else "file" if os.path.splitext(p.rstrip("/"))[1] else "directory")
+        return ("name search" if a.get("name") else "overview") + f", {where}" + (", body" if body else ", no body")
     if tool == "get_guide":
         return str(a.get("topic"))
     if tool == "workspace":

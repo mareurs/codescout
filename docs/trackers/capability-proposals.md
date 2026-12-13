@@ -1628,14 +1628,14 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 - One guide weighs cost against benefit with a threshold: `src/prompts/guides/scribe.md:3`.
 - No codescout tool schema read on 2026-12-13 states a cost.
-- Costs are measured but not told to the agent. The recipe [[2026-12-13-what-does-each-codescout-tool-cost-in-time-and-in-context]] (`system/recipes`, script attached) measures them from `.codescout/usage.db`. Its run of 2026-12-13 (client `claude-code`, 30 days, 193103 rows): by time, `references` p90 20024 ms with 24.6% of calls at 10 s or more, `librarian reindex` p90 84468 ms (14 rows), a `symbols` name search without a body p90 8448 ms against 2078 ms with a body; by context, the `get_guide` topics `librarian`, `iron-laws-detail`, `progressive-disclosure` and `tracker-conventions` send 16 to 28 KB at p50, `workspace status` 13575 bytes. `run_command` time is the command's own (builds, tests), not a cost the tool can state.
+- Costs are measured but not told to the agent. The recipe [[2026-12-13-what-does-each-codescout-tool-cost-in-time-and-in-context]] (`system/recipes`, script attached) measures them from `.codescout/usage.db`. Its run of 2026-12-13 (client `claude-code`, 30 days, 193103 rows): by time, `references` p90 20024 ms with 24.6% of calls at 10 s or more, `librarian reindex` p90 84468 ms (14 rows), a `symbols` name search with no path p50 2990 to 8398 ms and under a directory without a body p50 5606 ms, against 24 to 36 ms on a file; by context, the `get_guide` topics `librarian`, `iron-laws-detail`, `progressive-disclosure` and `tracker-conventions` send 16 to 28 KB at p50, `workspace status` 13575 bytes. `run_command` time is the command's own (builds, tests), not a cost the tool can state.
 - Missing: which axis each description names, time or context bytes; a one-line cost in the description of each costly tool, and a way to keep the number current. A cold and a warm language server are not told apart in usage.db, so that split needs another instrument.
 
 **Open questions.**
 
 1. Which tools and modes get a stated cost, and on which axis.
 2. How the number stays current: a fixed number re-measured by the recipe, or a number the server reads from usage.db.
-3. Why a `symbols` name search without a body is slower than one with a body; not measured.
+3. Answered 2026-12-13: a `symbols` name search without a body is not slower than one with a body. On a file path the two are equal (p90 362 and 366 ms); the slow searches are those under a directory or with no path, and no-body calls go there more often. The two causes are [[2026-12-13-a-symbols-name-search-under-a-directory-path-asks]] (no name prefilter under a directory) and [[2026-12-13-the-8-s-workspace-symbol-budget-fix-of-95e240ad522e54b8]] (the 8 s budget, paid again after 300 s). So a stated cost for `symbols` names where it searches, not whether it returns a body.
 
 **Costs.** IRON LAW 4, token economy: a line in every `tools/list` for each costly tool. A stated number goes stale when the tool gets faster.
 

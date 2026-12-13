@@ -18,9 +18,9 @@ anchors:
 
 **Reproduction:** HEAD `e24dbda9b`. Call the two searches above in that order and read `latency_ms` of the last two `symbols` rows of `.codescout/usage.db`.
 
-**Root cause:** the directory branch builds its file list from the walk (`:619-635`) and calls `client.document_symbols(file_path, …)` (`:705`) for each file before any name test. The cost grows with the number of files, not with the number of matches; the 20 s `DEFAULT_RESTRICTED_SEARCH_BUDGET_MS` (`:69`) is what bounds it.
+**Root cause:** the directory branch builds its file list from the walk (`:624-634`) and calls `client.document_symbols(file_path, …)` (`:708`) for each file before any name test. The cost grows with the number of files, not with the number of matches; the 20 s `DEFAULT_RESTRICTED_SEARCH_BUDGET_MS` (`:69`) is what bounds it.
 
-**Fix:** apply the project branch's prefilter in the directory and glob walk: read the file, skip it when `name_prefilter_needle(pattern)` is `Some(n)` and the lowercased text lacks `n`, and only then ask the server. To check before the fix: the prefilter's safety argument (`:1078-1086`) is written for tree-sitter names, which come from the text; a language server's names (rust-analyzer's `impl Trait for Type`) must also hold the last identifier segment of the pattern in the text, which the prefilter's identifier-only rule seems to cover but nobody has verified for each server.
+**Fix:** apply the project branch's prefilter in the directory and glob walk: read the file, skip it when `name_prefilter_needle(pattern)` is `Some(n)` and the lowercased text lacks `n`, and only then ask the server. To check before the fix: the prefilter's safety argument (`:1079-1086`) is written for tree-sitter names, which come from the text; a language server's names (rust-analyzer's `impl Trait for Type`) must also hold the last identifier segment of the pattern in the text, which the prefilter's identifier-only rule seems to cover but nobody has verified for each server.
 
 **Evidence:** found while asking why `symbols` name searches without a body looked slower than with one (CAP-19 open question 3 in `docs/trackers/capability-proposals.md`). That difference is a mix effect: on a file path the two modes are equal (p90 362 ms and 366 ms), and 33% of the no-body calls go to a directory or no path against 12% of the body calls.
 
