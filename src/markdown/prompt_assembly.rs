@@ -33,6 +33,7 @@ pub const PROMPT_SOURCES: &[&str] = &[
     "src/prompts/guides/workspace-state.md",
 ];
 
+/// Why an assembly stopped; the build prints it and fails.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AssemblyError {
     /// A `@box` line that is not the whole body of a segment (1-based line).
@@ -44,6 +45,8 @@ pub enum AssemblyError {
         segment: String,
         found: Vec<PathBuf>,
     },
+    /// A text file with no final newline, while a line follows its `@box` line.
+    NoTrailingNewline { segment: String },
     /// A folder or file that could not be read.
     Read { path: PathBuf, error: String },
 }
@@ -68,6 +71,10 @@ impl fmt::Display for AssemblyError {
                     paths.join(", ")
                 )
             }
+            Self::NoTrailingNewline { segment } => write!(
+                f,
+                "the text file of segment `{segment}` ({BOX_TEXT_DIR}/<entry-key>/{segment}.md) must end with a newline: a line follows its `{BOX_MARKER}` line"
+            ),
             Self::Read { path, error } => write!(f, "cannot read {}: {error}", path.display()),
         }
     }
@@ -133,6 +140,11 @@ pub fn assemble(text: &str, files_dir: &Path) -> Result<String, AssemblyError> {
             path: path.clone(),
             error: e.to_string(),
         })?;
+        if !bytes.ends_with('\n') && i + 1 < lines.len() {
+            return Err(AssemblyError::NoTrailingNewline {
+                segment: name.to_string(),
+            });
+        }
         out.push_str(&bytes);
     }
     Ok(out)
@@ -194,6 +206,34 @@ mod tests {
         assert_eq!(
             assemble("<!-- @seg z -->\n<!-- @box -->\n", dir.path()).unwrap(),
             "<!-- @seg z -->\nlast"
+        );
+    }
+
+    #[test]
+    fn a_text_without_a_trailing_newline_before_another_line_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "k", "a", "A");
+        let err = assemble(
+            "<!-- @seg a -->\n<!-- @box -->\n<!-- @seg b -->\nB\n",
+            dir.path(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            AssemblyError::NoTrailingNewline {
+                segment: "a".into()
+            }
+        );
+        assert!(err.to_string().contains("`a`"));
+        // A line that is `@end` follows too.
+        assert_eq!(
+            assemble(
+                "<!-- @surface s -->\n<!-- @seg a -->\n<!-- @box -->\n<!-- @end -->\n",
+                dir.path()
+            ),
+            Err(AssemblyError::NoTrailingNewline {
+                segment: "a".into()
+            })
         );
     }
 
