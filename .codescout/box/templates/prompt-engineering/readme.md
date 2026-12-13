@@ -56,7 +56,9 @@ A fragment with no `**Provides:**` line is not reachable from a feature: `check`
 - `neighbors <key> [--in|--out|--both] [--rel R]... [--depth N]`: the entries within N hops.
 - `path <from> <to> [--rel R]... [--depth N]`: the shortest chain of edges between two entries.
 - `compose <feature>...`: the fragments that give those features, with their text, in order.
-- `check`: the graph's own findings. `--rel any` walks every edge, citations included.
+- `check`: the graph's own findings.
+
+`graph`, `neighbors` and `path` take `--rel`, which repeats and replaces the default rels. `--rel any` walks every edge, citations included.
 
 ## Not here
 

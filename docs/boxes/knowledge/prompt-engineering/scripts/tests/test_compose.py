@@ -54,6 +54,25 @@ def test_segment_text_follows_the_rust_rules(fake):
     assert caught.value.lines == [1, 5]
 
 
+# The Unicode `White_Space` property, which Rust's `str::trim` removes; written out here and not read from Python.
+RUST_WHITE_SPACE = "\t\x0b\x0c\r \x85\xa0\u1680" + "".join(chr(c) for c in range(0x2000, 0x200B)) + "\u2028\u2029\u202f\u205f\u3000"
+
+
+@pytest.mark.parametrize("space", RUST_WHITE_SPACE)
+def test_a_marker_line_is_trimmed_of_each_space_that_rust_trims(fake, space):
+    pg = fake.load("compose").pg
+    assert pg.segment_text(f"{space}<!-- @seg a -->{space}\nbody\n", "a") == "body\n"
+
+
+@pytest.mark.parametrize("control", "\x1c\x1d\x1e\x1f")
+def test_a_separator_control_is_no_space_to_rust_so_it_does_not_trim_a_marker_line(fake, control):
+    """Python's `str.strip` removes these four, Rust's `str::trim` does not: a line wrapped in one is no marker."""
+    pg = fake.load("compose").pg
+    for wrapped in (f"{control}<!-- @seg a -->\nbody\n", f"<!-- @seg a -->{control}\nbody\n"):
+        with pytest.raises(pg.SegmentNotFound):
+            pg.segment_text(wrapped, "a")
+
+
 def test_split_anchor_cuts_the_hash_and_the_fragment(fake):
     pg = fake.load("compose").pg
     assert pg.split_anchor("src/p.md#@sa sha256:abc") == ("src/p.md", "@sa")

@@ -349,6 +349,18 @@ _SURFACE_PREFIX = "<!-- @surface "
 _SEG_PREFIX = "<!-- @seg "
 _CLOSE_SUFFIX = " -->"
 _END_MARKER = "<!-- @end -->"
+# What Rust's `str::trim` removes: the Unicode `White_Space` property, and `\n`, which a line holds only at its end.
+# Python's `str.strip` also removes `\x1c` to `\x1f`, which Rust keeps, so a line wrapped in one is no marker to Rust.
+_RUST_WHITE_SPACE = (
+    "\t\x0b\x0c\r \x85\xa0\u1680"
+    + "".join(chr(c) for c in range(0x2000, 0x200B))
+    + "\u2028\u2029\u202f\u205f\u3000\n"
+)
+
+
+def _trim(line):
+    """`line` without the white space that Rust's `str::trim` removes at its two ends."""
+    return line.strip(_RUST_WHITE_SPACE)
 
 
 def _marker_body(trimmed, prefix):
@@ -364,7 +376,7 @@ def _marker_body(trimmed, prefix):
 
 def _classify(line):
     """`("end",)`, `("surface",)`, `("seg", name)` or `None`: port of `classify` in `src/markdown/prompt_markers.rs`."""
-    trimmed = line.strip()
+    trimmed = _trim(line)
     if trimmed == _END_MARKER:
         return ("end",)
     if _marker_body(trimmed, _SURFACE_PREFIX) is not None:
