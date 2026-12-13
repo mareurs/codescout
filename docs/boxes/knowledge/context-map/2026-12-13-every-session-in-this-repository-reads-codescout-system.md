@@ -1,0 +1,17 @@
+---
+kind: entry
+status: current
+title: Every session in this repository reads .codescout/system-prompt.md, in the project status of its instructions
+created: 2026-12-13
+entry_kind: surface
+log:
+- '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
+reader: every session of the project
+status_since: 2026-12-13
+anchors:
+- .codescout/system-prompt.md sha256:5b2402e8ef3a6fb3833e225d73d8f6fe02edf9d505668560b87725c3ed539a57
+---
+
+**When:** at activation and at server start: `project_status` reads `<root>/.codescout/system-prompt.md` (`src/agent/mod.rs:2178`, `read_system_prompt_file` at `:907`) and the status block carries it as the `UserAuthored` segment (`src/prompts/mod.rs:245-256`). It rides the `initialize.instructions` when it fits; when it does not, it arrives whole in the first tool response ([[2026-12-13-every-mcp-client-reads-the-project-status-in-the]]).
+**Fed by:** the text of the file, written by the operator. The server reads only a regular file of at most `MAX_SYSTEM_PROMPT_FILE_BYTES` (256 KiB, `src/agent/mod.rs:886`); a link, a FIFO, a directory or an oversized file is treated as absent and logged (`:907-930`).
+**Holds / Must not hold:** holds only rules of the user for this repository, in their words (`src/prompts/source.md`, § Ask the user). Must not name a retired tool or call form (`prompt_surfaces_reference_only_real_tools` and `reader_docs_contain_no_retired_call_forms` read it). Must stay short: every byte competes with the 2048-character instructions channel, and the segment is the one the server keeps over a memories list.
