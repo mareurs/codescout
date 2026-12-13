@@ -47,9 +47,32 @@ Positive control: `references`, `claude-code`, `latency_ms >= 10000`, before 202
 
 Read: by time, `references` is the one costly call with enough rows; `librarian` is slow in its tail but has 75 rows. By context, `get_guide` sends the largest answers (p90 27570 bytes), then `workspace` and `search_by_description`. `run_command` time is the command's own (builds, tests), not a cost the tool can state. Not measured: whether a stated cost changes what agents call.
 
+### Per mode
+
+Same window and client, modes read from `input_json`; groups with fewer than 10 rows (5 for `get_guide` and `librarian`) left out.
+
+| tool, mode | n | p50 ms | p90 ms | >= 10 s | output p50 B | output p90 B |
+|---|---:|---:|---:|---:|---:|---:|
+| `symbols` name search, body | 8781 | 31 | 2078 | 0.8% | 2105 | 6088 |
+| `symbols` overview (path only) | 3242 | 32 | 1888 | 0.5% | 3275 | 6951 |
+| `symbols` name search, no body | 692 | 81 | 8448 | 3.3% | 1056 | 4177 |
+| `librarian` `reindex` | 14 | 11073 | 84468 | 64.3% | 6530 | 8480 |
+| `librarian` `audit_doc_refs` | 14 | 280 | 20445 | 21.4% | 1790 | 4033 |
+| `librarian` `doctor` | 24 | 734 | 7973 | 0% | 932 | 6742 |
+| `get_guide` `librarian` | 30 | 4 | 8 | 0% | 27570 | 29917 |
+| `get_guide` `iron-laws-detail` | 24 | 6 | 10 | 0% | 20111 | 21860 |
+| `get_guide` `progressive-disclosure` | 10 | 3 | 13 | 0% | 17237 | 17629 |
+| `get_guide` `tracker-conventions` | 17 | 3 | 7 | 0% | 16569 | 18260 |
+| `workspace` `status` | 51 | 501 | 810 | 0% | 13575 | 21268 |
+| `workspace` `activate` | 748 | 126 | 265 | 0% | 4801 | 8654 |
+| `references` first call of a session | 108 | 2474 | 22253 | 22.2% | 904 | 4342 |
+| `references` later call | 391 | 1762 | 18390 | 25.3% | 620 | 2152 |
+
+Read: the time cost sits in `librarian reindex` (14 rows), `references` and a `symbols` name search without a body; why that mode is slower than one with a body is not measured. The context cost sits in four `get_guide` topics of 16 to 28 KB and in `workspace status`. The first `references` call of a session is not slower than the later ones; the first call is a proxy for a cold language server, not its measured state.
+
 ## What is missing
 
-- The same numbers per mode, not only per tool: the table above is per tool, but `symbols` with and without bodies, or `references` on a cold and a warm language server, are different costs.
+- Which axis each description names: time (`references`, `librarian reindex`, a `symbols` name search without a body) or context bytes (the large `get_guide` topics, `workspace status`). A cold and a warm language server are not told apart in usage.db, so that split needs another instrument.
 - A one-line cost in the description of each, and a way to keep the number current.
 
 ## Costs
