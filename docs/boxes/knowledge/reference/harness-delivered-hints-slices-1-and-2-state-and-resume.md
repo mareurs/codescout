@@ -16,9 +16,9 @@ Design: `docs/superpowers/specs/2026-11-04-harness-delivered-hints-design.md` (i
 
 ## Parts
 
-- [[done]] Done
-- [[measured-facts-the-hook-rests-on-claude-code-2-1-318-and-2-1]] Measured facts the hook rests on (Claude Code 2.1.318 and 2.1.311, claude-haiku-5-5, n = 1 per mode per version; see codescout-companion/contracts/fixtures/cs-verified/results.md)
-- [[open-the-user-decides]] Open (the user decides)
-- [[traps-paid-for]] Traps paid for
-- [[live-check-after-the-merge-2026-11-05-this-session-reload]] Live check after the merge (2026-11-05, this session, /reload-plugins, no cold start)
-- [[after-the-hardening-merge-2026-11-05]] After the hardening merge (2026-11-05)
+- [[done]] Hint channel slices 1-2: Done
+- [[measured-facts-the-hook-rests-on-claude-code-2-1-318-and-2-1]] Hint channel slices 1-2: Measured facts the hook rests on (Claude Code 2.1.318 and 2.1.311, claude-haiku-5-5, n = 1 per mode per version; see codescout-companion/contracts/fixtures/cs-verified/results.md)
+- [[open-the-user-decides]] Hint channel slices 1-2: Open (the user decides)
+- [[traps-paid-for]] Hint channel slices 1-2: Traps paid for
+- [[live-check-after-the-merge-2026-11-05-this-session-reload]] Hint channel slices 1-2: Live check after the merge (2026-11-05, this session, /reload-plugins, no cold start)
+- [[after-the-hardening-merge-2026-11-05]] Hint channel slices 1-2: After the hardening merge (2026-11-05)

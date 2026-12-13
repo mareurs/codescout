@@ -2,10 +2,13 @@
 kind: entry
 status: in-force
 title: 'Slice 4: `[cs-verified]` product-path measurement — stopped at a floor (2026-11-06)'
+anchors:
+- docs/evals/cs-verified-product-path-preregistration.md sha256:38bb70cb023f3152baed751eca677507f66e19b306ee537b0cbd8a6437f47ca0
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

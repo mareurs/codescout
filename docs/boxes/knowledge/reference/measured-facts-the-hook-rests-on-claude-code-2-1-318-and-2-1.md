@@ -1,11 +1,12 @@
 ---
 kind: entry
 status: in-force
-title: Measured facts the hook rests on (Claude Code 2.1.318 and 2.1.311, claude-haiku-5-5, n = 1 per mode per version; see codescout-companion/contracts/fixtures/cs-verified/results.md)
+title: 'Hint channel slices 1-2: Measured facts the hook rests on (Claude Code 2.1.318 and 2.1.311, claude-haiku-5-5, n = 1 per mode per version; see codescout-companion/contracts/fixtures/cs-verified/results.md)'
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 edited:title codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

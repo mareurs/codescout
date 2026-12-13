@@ -132,7 +132,7 @@ def test_apply_files_the_topic_whole_and_prints_the_key(world, monkeypatch, caps
 def test_the_anchors_of_the_sidecar_become_one_command_line(world, monkeypatch, capsys):
     topic(world, anchors=["src/a.rs", "src/b.rs"])
     _, out = run(world, monkeypatch, capsys, '{"topic": "gate-speed", "apply": true}')
-    assert f"codescout anchors {BOX_DIR}/gate-speed.md --anchor src/a.rs --anchor src/b.rs" in out
+    assert "codescout box knowledge/reference reaffirm gate-speed --anchor src/a.rs --anchor src/b.rs" in out
 
 
 def test_a_topic_without_a_sidecar_prints_no_anchor_line(world, monkeypatch, capsys):
@@ -207,3 +207,19 @@ def test_a_refusal_of_the_core_is_relayed(world, monkeypatch, capsys):
     world.add_error = "a body with no `## ` headings is over the cap"
     code, out = run(world, monkeypatch, capsys, '{"topic": "gate-speed", "apply": true}')
     assert code == 2 and (REFUSAL + "codescout failed:") in out
+
+
+def test_a_body_over_the_cap_gets_a_prefix_on_every_heading(world, monkeypatch, capsys):
+    big = "# Big topic\n\n## Done\n\n" + ("x " * 3000) + "\n\n## Traps\n\n" + ("y " * 3000) + "\n"
+    topic(world, "big", big)
+    code, out = run(world, monkeypatch, capsys, '{"topic": "big", "apply": true}')
+    assert code == 0
+    body = world.adds[0]["body"]
+    assert "## Big topic: Done\n" in body and "## Big topic: Traps\n" in body
+    assert "rename heading 'Done' -> 'Big topic: Done'" in out
+
+
+def test_a_body_under_the_cap_keeps_its_headings(world, monkeypatch, capsys):
+    topic(world)
+    run(world, monkeypatch, capsys, '{"topic": "gate-speed", "apply": true}')
+    assert "## Why\n" in world.adds[0]["body"]

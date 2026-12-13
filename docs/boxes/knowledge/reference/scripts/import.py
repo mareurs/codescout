@@ -12,13 +12,14 @@ What it keeps: the H1 as the title (else the topic's last name) and the body who
 one line at the top, `Moved from the topic ... on <today>`, with the date of `updated` in the
 topic's `.metadata.toml` when that file exists. A `## ` heading whose title a live entry of this
 collection already has, or that repeats inside the topic, is renamed `<title>: <heading>` (and ` (2)`
-when that is taken too), because the core refuses the whole add on such a clash; the plan lists
-each rename.
+when that is taken too), because the core refuses the whole add on such a clash. When the body is
+over the cap, every `## ` heading gets that prefix, because the core makes each section an entry of
+its own and a title such as `Done` says nothing in a ledger of many topics. The plan lists each rename.
 
 What it does not do, because a verb writes only through the door of the box and runs no `git`:
 the anchors, the stub and the delete of the topic. The plan prints the paths of the sidecar
-`<topic>.anchors.toml` as one `codescout anchors` line to run on the new entry (that verb replaces
-the whole list, so one call names every path), and the text of the stub. A topic with no read in
+`<topic>.anchors.toml` as one `reaffirm` line to run on the new entry (`reaffirm --anchor` replaces
+the whole list and hashes it, so one call names every path), and the text of the stub. A topic with no read in
 the last 30 days and no citer is deleted instead of stubbed (`git rm`); the inventory says which.
 
 Output: the plan, one line each; with `apply`, the key of the new entry.
@@ -40,6 +41,7 @@ import codescout
 REFUSAL = "NOT DONE — "
 TOPIC_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*")
 NOT_ENTRIES = {"readme.md", "index.md"}
+ENTRY_CAP = 8192  # `entry_cap` of this collection's readme
 
 
 class Refusal(Exception):
@@ -59,8 +61,12 @@ def split_title(text, name):
     return name.rsplit("/", 1)[-1], text.lstrip("\n")
 
 
-def rename_headings(title, body, taken):
+def rename_headings(title, body, taken, prefix_all=False):
     """The body with each clashing `## ` heading renamed, and the list of (old, new).
+
+    With `prefix_all` every heading is renamed `<title>: <heading>`: a body over the cap is cut at
+    its headings, each section becomes an entry of its own, and a title such as `Done` says nothing
+    in a ledger of many topics.
 
     `taken` holds the normalised titles of the live entries; a heading inside a code fence is not
     a heading. A clash is a heading that a live entry already has, or that an earlier heading of
@@ -73,7 +79,7 @@ def rename_headings(title, body, taken):
         match = None if fence else re.match(r"## (.+?)\s*$", line)
         if match:
             heading = match.group(1)
-            new = heading
+            new = f"{title}: {heading}" if prefix_all else heading
             if normalise(new) in seen:
                 new = f"{title}: {heading}"
             n = 2
@@ -140,7 +146,8 @@ def plan(data):
     lives = live_titles()
     if normalise(title) in {normalise(t) for t in lives}:
         raise Refusal(f"a live entry already has the title {title!r}; update that entry instead")
-    body, renames = rename_headings(title, body, {normalise(t) for t in lives})
+    taken = {normalise(t) for t in lives}
+    body, renames = rename_headings(title, body, taken, prefix_all=len(body.encode()) > ENTRY_CAP)
     updated = updated_date(root, name)
     head = f"**Moved from the topic `{name}` on {today.isoformat()}.**" + (f" The topic was last updated {updated}." if updated else "")
     entry = {"kind": "reference", "title": title, "status": "in-force",
@@ -164,9 +171,8 @@ def import_topic():
         return
     key = codescout.box.add(**entry)
     print(key)
-    here = f"{codescout.box.dir().rstrip('/')}/{key}.md"
     if anchors:
-        print("next, anchors: codescout anchors " + here + " " + " ".join(f"--anchor {p}" for p in anchors))
+        print(f"next, anchors: codescout box {codescout.box.key()} reaffirm {key} " + " ".join(f"--anchor {p}" for p in anchors))
     print(f'next, stub: memory(action="write", topic="{name}", content="# {entry["title"]}\\n\\n'
           f'Moved to the box `{codescout.box.key()}`: `codescout box {codescout.box.key()} show {key} --full`.")')
 
