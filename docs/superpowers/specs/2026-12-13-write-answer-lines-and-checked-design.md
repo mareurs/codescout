@@ -91,9 +91,11 @@ The operator chose 2: a check's verdict must come from the place where the check
 ## Decided
 
 - `lines` and `checked` on the answers in scope; the bare `"ok"` becomes an object there.
-- `edit_code replace` answers the new range. `replaced_lines` names the new range too, or is
-  replaced by `lines`: left to the builder, with every reader of `replaced_lines` updated in the
-  same change (`format_replace_symbol` and the tests).
+- `edit_code replace` answers the new range in `lines`. `replaced_lines` keeps its meaning, the OLD
+  range of the replaced symbol: no reader of it changes (the builder checked `claude-plugins` and
+  `scripts/measure`; only fixtures quote it). `checked` lists `syntax` only when the language has
+  a tree-sitter grammar and the file parses after the write, and `symbols` only when the AST of
+  the file existed before and after (final review, 2026-12-14).
 - The guide line ships with the fields.
 
 ## Left to the builder

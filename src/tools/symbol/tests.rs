@@ -14115,16 +14115,22 @@ async fn edit_code_insert_names_the_inserted_lines() {
 }
 
 #[test]
-fn an_unverified_replace_lists_no_symbols_check() {
-    // `finish_replace_response` cannot reach `checked`: the call site derives it from the
-    // verdict, so the rule is pinned on the helper the call sites share.
-    use crate::symbol::edit::CorruptionVerdict;
+fn edit_code_checked_lists_only_what_ran_and_passed() {
+    use crate::symbol::edit::CorruptionVerdict::{Clean, Unverified};
+    use crate::tools::write_report::Check::{Symbols, Syntax};
+    let rs = std::path::Path::new("a.rs");
+    let c = std::path::Path::new("a.c");
+    let checked = super::edit_code::checked_for;
     assert_eq!(
-        super::edit_code::checked_for(&CorruptionVerdict::Clean),
-        vec![
-            crate::tools::write_report::Check::Syntax,
-            crate::tools::write_report::Check::Symbols
-        ]
+        checked(&Clean, rs, "fn a() {}\n", true),
+        vec![Syntax, Symbols]
     );
-    assert!(super::edit_code::checked_for(&CorruptionVerdict::Unverified).is_empty());
+    // No AST on either side of the write: nothing compared the symbols.
+    assert_eq!(checked(&Clean, rs, "fn a() {}\n", false), vec![Syntax]);
+    // No grammar for C: nothing was parsed.
+    assert!(checked(&Clean, c, "int f( {\n", false).is_empty());
+    // The file does not parse after the write.
+    assert_eq!(checked(&Clean, rs, "fn a( {\n", true), vec![Symbols]);
+    // Symbol extraction failed: only `corruption_check: "skipped"` speaks.
+    assert!(checked(&Unverified, rs, "fn a() {}\n", true).is_empty());
 }

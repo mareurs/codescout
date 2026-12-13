@@ -8295,3 +8295,64 @@ async fn markdown_heading_edit_names_lines_and_checks_nothing() {
     assert_eq!(out["lines"], json!(["5-6"]), "{out}");
     assert_eq!(out["checked"], json!([]), "{out}");
 }
+
+#[tokio::test]
+async fn edit_file_on_markdown_checks_nothing() {
+    // `detect_language` knows markdown, tree-sitter has no grammar for it: nothing was parsed.
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("notes.md");
+    std::fs::write(&path, "# T\nold\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({"path": path.to_str().unwrap(), "old_string": "old", "new_string": "new"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["checked"], json!([]), "{out}");
+}
+
+#[tokio::test]
+async fn edit_file_batch_on_a_language_without_a_grammar_checks_nothing() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("a.c");
+    std::fs::write(&path, "int f(void) {\n    return 1;\n}\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "edits": [{"old_string": "return 1;", "new_string": "return (;"}]
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["checked"], json!([]), "{out}");
+}
+
+#[tokio::test]
+async fn edit_file_on_an_already_broken_file_does_not_list_syntax() {
+    // The guards ask "parsed before, does not parse after"; a file that never parsed passes them
+    // whatever the edit does, so `syntax` would say nothing about this edit.
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("broken.rs");
+    std::fs::write(&path, "fn a() {\n    let x = (;\n}\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "old_string": "    let x = (;",
+                "new_string": "    let x = (;\n    let y = [;"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["checked"], json!([]), "{out}");
+}

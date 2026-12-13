@@ -65,6 +65,22 @@ pub(crate) fn changed_lines(before: &str, after: &str) -> Vec<String> {
     ranges
 }
 
+/// `[Syntax]` when the file's language has a tree-sitter grammar and the file parses after the
+/// write; otherwise nothing. `detect_language` also names languages without a grammar (C, Ruby,
+/// markdown), where `has_syntax_errors` answers `false` without parsing, and a file that did not
+/// parse before the write passes every "parsed before, does not parse after" guard: in both cases
+/// the check says nothing about this write, so it is not listed.
+pub(crate) fn syntax_checked(path: &std::path::Path, after: &str) -> Vec<Check> {
+    let parsed = crate::ast::detect_language(path).is_some_and(|lang| {
+        crate::ast::get_ts_language(lang).is_some() && !crate::ast::has_syntax_errors(after, lang)
+    });
+    if parsed {
+        vec![Check::Syntax]
+    } else {
+        Vec::new()
+    }
+}
+
 /// `["1-N"]` for content of N > 0 lines, `[]` for empty content.
 pub(crate) fn whole_file_lines(content: &str) -> Vec<String> {
     match content.lines().count() {
@@ -191,5 +207,20 @@ mod tests {
             annotate(held.clone(), vec!["1-1".into()], &[Check::Syntax]),
             held
         );
+    }
+
+    #[test]
+    fn syntax_is_listed_only_for_a_grammar_and_a_file_that_parses() {
+        use std::path::Path;
+        assert_eq!(
+            syntax_checked(Path::new("a.rs"), "fn a() {}\n"),
+            vec![Check::Syntax]
+        );
+        // No tree-sitter grammar: `has_syntax_errors` answers false without parsing.
+        assert!(syntax_checked(Path::new("a.md"), "# x\n").is_empty());
+        assert!(syntax_checked(Path::new("a.c"), "int f( {\n").is_empty());
+        assert!(syntax_checked(Path::new("notes.txt"), "x\n").is_empty());
+        // A file that does not parse after the write says nothing about the edit.
+        assert!(syntax_checked(Path::new("a.rs"), "fn a( {\n").is_empty());
     }
 }

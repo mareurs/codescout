@@ -8,7 +8,7 @@ use crate::tools::edit_repair::{
     decode_literal_escapes, decode_literal_escapes_incl_quotes, finalize_edit_content,
     RepairResult, REPAIR_NOTE,
 };
-use crate::tools::write_report::{annotate, changed_lines, Check};
+use crate::tools::write_report::{annotate, changed_lines, syntax_checked};
 use crate::util::text::{leading_ws, reindent_block};
 
 /// Returns definition keywords for a specific language.
@@ -779,7 +779,7 @@ impl Tool for EditFile {
             let checked = if broke_syntax {
                 Vec::new()
             } else {
-                syntax_checked(path)
+                syntax_checked(std::path::Path::new(path), &content)
             };
             return Ok(annotate(
                 answer,
@@ -1027,22 +1027,11 @@ fn unreadable_edits(given: &Value) -> crate::error::RecoverableError {
     )
 }
 
-/// `[Syntax]` when the file's language has a parser, else nothing. Call it only on a path that
-/// ran the parse-error check and found no new error: a path that warned, or that skipped part
-/// of the check, passes `&[]` instead.
-fn syntax_checked(path: &str) -> Vec<Check> {
-    if crate::ast::detect_language(std::path::Path::new(path)).is_some() {
-        vec![Check::Syntax]
-    } else {
-        Vec::new()
-    }
-}
-
 /// Adds the number of replaced sites to a success answer when the call used `replace_all`.
 ///
 /// A bare "ok" cannot tell a `replace_all` that hit the intended two sites from one that hit
 /// three or one (U-37, U-38). Without `replace_all` the count is always 1, so `replaced` is
-/// `None` and the short answer stays.
+/// `None` and the answer carries no `replaced`.
 fn with_replaced(answer: Value, replaced: Option<usize>) -> Value {
     let Some(n) = replaced else { return answer };
     match answer {
@@ -1203,7 +1192,7 @@ async fn perform_edit(
                         "note": "old_string matched after tolerating \\r\\n vs \\n line-ending differences; verify the result"
                     }),
                     changed_lines(&content, &new_content),
-                    &syntax_checked(path),
+                    &syntax_checked(std::path::Path::new(path), &new_content),
                 ),
                 // This path rewrites one window, whatever `replace_all` says.
                 replace_all.then_some(1),
@@ -1273,7 +1262,7 @@ async fn perform_edit(
                             "note": "old_string matched after normalizing indentation/line-endings; verify the result"
                         }),
                         changed_lines(&content, &new_content),
-                        &syntax_checked(path),
+                        &syntax_checked(std::path::Path::new(path), &new_content),
                     ),
                     // One window is rewritten, whatever `replace_all` says.
                     replace_all.then_some(1),
@@ -1389,7 +1378,7 @@ async fn perform_edit(
         annotate(
             json!("ok"),
             changed_lines(&content, &new_content),
-            &syntax_checked(path),
+            &syntax_checked(std::path::Path::new(path), &new_content),
         ),
         replaced,
     ))
