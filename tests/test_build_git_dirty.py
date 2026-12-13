@@ -1,6 +1,7 @@
 """Execute the real build.rs against isolated Git fixtures; no Cargo dependency build."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,13 @@ SOURCE_PATHS = [
     "crates/demo/src/lib.rs", "bundled/attribute-red.py",
     "docs/PROGRESSIVE_DISCOVERABILITY.md", "docs/trackers/operator-rules.md",
 ]
+ASSEMBLY_RS = BUILD_RS.parent / "src/markdown/prompt_assembly.rs"
+
+
+def prompt_sources():
+    """The PROMPT_SOURCES paths, read from the real assembly module: build.rs assembles each."""
+    block = re.search(r"PROMPT_SOURCES\s*:[^=]*=\s*&\[(.*?)\]\s*;", ASSEMBLY_RS.read_text(), re.S)
+    return re.findall(r'"([^"]+)"', block.group(1))
 
 
 class BuildGitDirtyTests(unittest.TestCase):
@@ -38,8 +46,15 @@ class BuildGitDirtyTests(unittest.TestCase):
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         files = {path: "original\n" for path in SOURCE_PATHS}
         files["build.rs"] = BUILD_RS.read_text()
-        # build.rs compiles the shared marker parser by `#[path]`, so the fixture carries it.
+        # build.rs compiles the shared marker parser and the assembly by `#[path]`, so the fixture
+        # carries them, and it assembles every prompt source, so each of them exists.
         files["src/markdown/prompt_markers.rs"] = (BUILD_RS.parent / "src/markdown/prompt_markers.rs").read_text()
+        files["src/markdown/prompt_assembly.rs"] = ASSEMBLY_RS.read_text()
+        for path in prompt_sources():
+            files[path] = ""
+        # A watched path that does not exist reruns the build every time; the box text folder's
+        # parent stands in for the real one, so the warm-build checks stay warm.
+        files["docs/boxes/context-engineering/composition/README.md"] = "fixture\n"
         files["src/prompts/source.md"] = (
             "<!-- @surface server_instructions -->\nSERVER\n<!-- @end -->\n"
             "<!-- @surface onboarding_prompt -->\nONBOARD\n<!-- @end -->\n")
@@ -134,7 +149,9 @@ class BuildGitDirtyTests(unittest.TestCase):
     def test_unborn_branch_watches_where_its_first_commit_lands(self):
         fresh = Path(self.tmp.name) / "fresh"
         fresh.mkdir()
-        (fresh / "src/prompts").mkdir(parents=True)
+        for path in prompt_sources():
+            (fresh / path).parent.mkdir(parents=True, exist_ok=True)
+            (fresh / path).write_text("")
         (fresh / "src/prompts/source.md").write_text(
             "<!-- @surface server_instructions -->\nSERVER\n<!-- @end -->\n"
             "<!-- @surface onboarding_prompt -->\nONBOARD\n<!-- @end -->\n")
