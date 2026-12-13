@@ -2,13 +2,14 @@
 kind: entry
 status: current
 title: 'iron-law-structural-edit: law 2, no text edit of structural code'
+anchors:
+- docs/boxes/context-engineering/composition/files/2026-12-13-iron-law-structural-edit-law-2-no-text-edit-of-structural/iron-law-structural-edit.md sha256:111bb4084849ae002f46735d786edc1e98cc53636c06288eaaa2e975dd2c9d0a
 created: 2026-12-13
 entry_kind: fragment
 log:
 - '2026-12-13 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-13 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 status_since: 2026-12-13
-anchors:
-- src/prompts/source.md#@iron-law-structural-edit sha256:111bb4084849ae002f46735d786edc1e98cc53636c06288eaaa2e975dd2c9d0a
 ---
 
 **Holds:** Law 2: never text-edit structural code; use edit_code.

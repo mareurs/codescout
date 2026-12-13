@@ -2,13 +2,14 @@
 kind: entry
 status: current
 title: 'bootstrap-reminder: the restart reminder'
+anchors:
+- docs/boxes/context-engineering/composition/files/2026-12-13-bootstrap-reminder-the-restart-reminder/bootstrap-reminder.md sha256:462599bd89100a77efd4cd7b13a1c948c4e5367934694afdbc5a0854f84b1fbc
 created: 2026-12-13
 entry_kind: fragment
 log:
 - '2026-12-13 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-13 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 status_since: 2026-12-13
-anchors:
-- src/prompts/guides/project-activation-bootstrap-reminder.md#@bootstrap-reminder sha256:462599bd89100a77efd4cd7b13a1c948c4e5367934694afdbc5a0854f84b1fbc
 ---
 
 **Holds:** The reminder after a restart: list the memories, read the topics for the task, run reconnaissance before a contract change.
