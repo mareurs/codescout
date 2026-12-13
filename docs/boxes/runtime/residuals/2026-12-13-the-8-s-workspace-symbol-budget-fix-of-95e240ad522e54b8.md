@@ -31,4 +31,21 @@ By ten-day period the share fell: 47% (2026-11-11..20, n 375), 41% (..30, n 401)
 
 ## Now
 
-Step 1 done in c20edbc9c (gate green): each `workspace/symbol` leg of a project-wide search logs, at debug, `workspace/symbol leg` with `language`, `elapsed_ms`, `budget_ms` and `outcome`. Next: after a release and `/mcp`, run a few no-path `symbols` searches, read the leg lines in the instance's `.codescout/debug.log*` and name the slow server; then decide steps 2 and 3.
+Step 1 done: c20edbc9c logs one `workspace/symbol leg` line per language (language, elapsed_ms, budget_ms, outcome); 7e85cfc66 puts `lsp_language` on every LSP request's log lines. Released 2026-12-13, `/mcp` run.
+
+**Measured 2026-12-13 16:06, `.codescout/debug.log`:** three no-path `symbols` searches (`relevance_rank`, `leg_key`, `dedup_key`), run in parallel on a fresh server, 28 leg lines:
+
+| language | elapsed_ms | outcome |
+|---|---|---|
+| kotlin | 2882, 4032, 4471 | start failed |
+| java | 1807, 2200, 2661 | answered |
+| rust | 791, 488, 61 | answered |
+| python, bash, typescript, javascript | 1 to 487 | answered |
+| html, css | 0 to 503 | error |
+| markdown | 0 | start failed |
+
+The two slow legs are `kotlin` and `java`. Both come only from `tests/fixtures/kotlin-library` (8 files) and `tests/fixtures/java-library` (6 files).
+- `kotlin`: the mux stderr says `This build of kotlin-server has expired.` The installed package is `kotlin-lsp 271.2085.0-1`, installed 2026-11-16, the build that closed [[2026-11-22-an-expired-kotlin-lsp-build-is-retried-58-times-in-one]] as mitigated. Each start pays a JVM start of 2.9 to 4.5 s and then fails. The three parallel calls each paid it: the second and third connected to the dying mux ("mux already running for kotlin, connecting").
+- `java`: jdtls answers, in 1.8 to 2.7 s. This matches the 0.67 to 2.7 s server of the earlier live log; not proven to be the same server.
+
+**Next:** (a) the operator decides whether to install a current kotlin-lsp build (system package, outside the working copy); (b) decide whether a permanent start failure such as an expired build is remembered across processes and across parallel calls, so one search pays it once; (c) decide whether a project-wide search should ask the servers of `tests/fixtures` languages at all; (d) the old steps 2 (timeout memory) and 3 (stop asking `html` and `css`, which answer `-32601`) stay open.
