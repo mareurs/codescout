@@ -1461,14 +1461,58 @@ fn extract_ts_symbols(
     prefix: &str,
     data_consts: bool,
 ) -> Vec<SymbolInfo> {
+    let mut signatures = Vec::new();
+    let mut symbols =
+        extract_ts_symbols_into(node, source, file, prefix, data_consts, &mut signatures);
+    // A body-less `function` signature (`declare function f(): T;`, an overload) names a symbol
+    // only when no declaration of that name exists: an overload set stays one symbol, the
+    // implementation.
+    for sig in signatures {
+        if !symbols.iter().any(|s| s.name_path == sig.name_path) {
+            symbols.push(sig);
+        }
+    }
+    symbols.sort_by_key(|s| s.start_line);
+    symbols
+}
+
+/// [`extract_ts_symbols`] without the signature merge: `signatures` collects the body-less
+/// function signatures, through the `export` and `declare` wrappers.
+fn extract_ts_symbols_into(
+    node: Node,
+    source: &str,
+    file: &PathBuf,
+    prefix: &str,
+    data_consts: bool,
+    signatures: &mut Vec<SymbolInfo>,
+) -> Vec<SymbolInfo> {
     let mut symbols = Vec::new();
     let mut cursor = node.walk();
 
     for child in node.children(&mut cursor) {
         match child.kind() {
-            "function_declaration" => {
+            // `function* g() {}` is a `generator_function_declaration`.
+            "function_declaration" | "generator_function_declaration" => {
                 if let Some(name) = child_name(child, source, "name") {
                     symbols.push(SymbolInfo {
+                        name_path: make_name_path(prefix, &name),
+                        name,
+                        kind: SymbolKind::Function,
+                        file: file.clone(),
+                        start_line: child.start_position().row as u32,
+                        end_line: child.end_position().row as u32,
+                        start_col: child.start_position().column as u32,
+                        children: vec![],
+                        range_start_line: None,
+                        detail: None,
+                    });
+                }
+            }
+            // `declare function f(): T;` and an overload signature are a `function_signature`
+            // (no body); `extract_ts_symbols` decides which of them name a symbol.
+            "function_signature" => {
+                if let Some(name) = child_name(child, source, "name") {
+                    signatures.push(SymbolInfo {
                         name_path: make_name_path(prefix, &name),
                         name,
                         kind: SymbolKind::Function,
@@ -1639,7 +1683,8 @@ fn extract_ts_symbols(
             // real declaration. Recursing is safe: only declaration arms match, so
             // plain expressions contribute nothing.
             "export_statement" | "expression_statement" | "ambient_declaration" => {
-                let inner = extract_ts_symbols(child, source, file, prefix, data_consts);
+                let inner =
+                    extract_ts_symbols_into(child, source, file, prefix, data_consts, signatures);
                 symbols.extend(inner);
             }
             _ => {}
@@ -2503,6 +2548,35 @@ impl S {
         }
         paths(&syms, &mut got);
         assert_eq!(got, ["K", "K/v", "K/m"]);
+    }
+
+    #[test]
+    fn ts_generators_and_declared_function_signatures_are_extracted() {
+        // 2026-12-13-the-typescript-extractor-drops-generator-functions-declare
+        let src = "export function* gen() {}\nexport declare function over(a: string): void;\nexport declare namespace DN { function f(): void }\n";
+        let syms = extract_symbols_from_source(src, Some("typescript"), Path::new("t.ts")).unwrap();
+        let mut got = Vec::new();
+        fn paths(s: &[SymbolInfo], out: &mut Vec<String>) {
+            for x in s {
+                out.push(x.name_path.clone());
+                paths(&x.children, out);
+            }
+        }
+        paths(&syms, &mut got);
+        assert_eq!(got, ["gen", "over", "DN", "DN/f"]);
+    }
+
+    #[test]
+    fn a_ts_overload_set_stays_one_symbol_whatever_wraps_its_signatures() {
+        // The signatures are body-less `function_signature` nodes; only the implementation
+        // names the symbol, so an anchor at `f` is not ambiguous.
+        let src = "export function f(a: string): void;\nexport function f(a: number): void;\nexport function f(a: any) {}\nfunction g(a: string): void;\nfunction g(a: any) {}\n";
+        let syms = extract_symbols_from_source(src, Some("typescript"), Path::new("t.ts")).unwrap();
+        let named: Vec<_> = syms
+            .iter()
+            .map(|s| (s.name.as_str(), s.start_line))
+            .collect();
+        assert_eq!(named, [("f", 2), ("g", 4)]);
     }
 
     #[test]
