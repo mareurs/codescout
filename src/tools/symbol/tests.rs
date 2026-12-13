@@ -6375,7 +6375,18 @@ async fn ctx_with_client(
     root: &std::path::Path,
     client: Arc<crate::lsp::mock::MockLspClient>,
 ) -> ToolContext {
-    let lsp = crate::lsp::mock::MockLspProvider::with_shared_client(client);
+    ctx_with_provider(
+        root,
+        crate::lsp::mock::MockLspProvider::with_shared_client(client),
+    )
+    .await
+}
+
+/// A context for the project at `root` whose language servers come from `lsp`.
+async fn ctx_with_provider(
+    root: &std::path::Path,
+    lsp: Arc<dyn crate::lsp::ops::LspProvider>,
+) -> ToolContext {
     let agent = Agent::new(Some(root.to_path_buf())).await.unwrap();
     ToolContext {
         agent,
@@ -6641,6 +6652,78 @@ async fn a_project_wide_search_does_not_ask_workspace_symbol_of_a_server_that_la
     assert!(
         out.to_string().contains(".card-grid") && out.to_string().contains("a.css"),
         "the per-file pass must find the selector: {out}"
+    );
+}
+
+/// Records when each language's server is asked for, and keeps `slow` waiting 300 ms before it is
+/// ready. Every language is served by the same mock client.
+struct StartOrderProvider {
+    client: Arc<crate::lsp::mock::MockLspClient>,
+    slow: &'static str,
+    log: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[async_trait::async_trait]
+impl crate::lsp::ops::LspProvider for StartOrderProvider {
+    async fn get_or_start(
+        &self,
+        language: &str,
+        _workspace_root: &std::path::Path,
+        _mux_override: Option<bool>,
+    ) -> anyhow::Result<Arc<dyn crate::lsp::ops::LspClientOps>> {
+        self.log.lock().unwrap().push(format!("asked {language}"));
+        if language == self.slow {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        self.log.lock().unwrap().push(format!("ready {language}"));
+        Ok(Arc::clone(&self.client) as Arc<dyn crate::lsp::ops::LspClientOps>)
+    }
+
+    async fn notify_file_changed(&self, _path: &std::path::Path) {}
+
+    async fn shutdown_all(&self) {}
+}
+
+/// On a cold start the first call after a restart paid the `css` and `html` server starts one
+/// after the other, after every `workspace/symbol` leg had ended (2450 ms on 2026-12-13, the legs
+/// done at 1.03 s). A language whose server lacks `workspace/symbol` gets its server asked for
+/// together with the legs, so its start overlaps theirs.
+#[tokio::test]
+async fn a_project_wide_search_starts_the_css_server_while_the_legs_run() {
+    use crate::tools::symbol::Symbols;
+
+    let (dir, client, _ctx) = restricted_search_fixture(1).await;
+    std::fs::create_dir_all(dir.path().join("static")).unwrap();
+    std::fs::write(
+        dir.path().join("static/a.css"),
+        ".card-grid { display: grid; }\n",
+    )
+    .unwrap();
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ctx = ctx_with_provider(
+        dir.path(),
+        Arc::new(StartOrderProvider {
+            client,
+            slow: "rust",
+            log: log.clone(),
+        }),
+    )
+    .await;
+
+    Symbols
+        .call(json!({"name": "card-grid"}), &ctx)
+        .await
+        .unwrap();
+
+    let log = log.lock().unwrap().clone();
+    let position = |entry: &str| {
+        log.iter()
+            .position(|l| l == entry)
+            .unwrap_or_else(|| panic!("no `{entry}` in {log:?}"))
+    };
+    assert!(
+        position("asked css") < position("ready rust"),
+        "the css server must be asked for while the rust leg waits: {log:?}"
     );
 }
 

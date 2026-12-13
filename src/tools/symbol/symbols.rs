@@ -1269,11 +1269,6 @@ async fn search_project_symbols(
             );
             continue;
         }
-        // A server that lacks `workspace/symbol` is not asked: its language is not in `answered`,
-        // so the per-file `documentSymbol` pass below reads its files.
-        if crate::lsp::servers::lacks_workspace_symbol(lang) {
-            continue;
-        }
         let lsp = ctx.lsp.clone();
         let root = root.to_path_buf();
         let pattern = pattern_lower.to_owned();
@@ -1295,6 +1290,17 @@ async fn search_project_symbols(
             .agent
             .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
             .await;
+        // A server that lacks `workspace/symbol` is not asked the method: its language stays out of
+        // `answered`, so the per-file `documentSymbol` pass below reads its files. Its server is
+        // started HERE, next to the legs, so that the start overlaps theirs instead of following
+        // them: a cold first call paid the `css` and `html` starts one after the other.
+        if crate::lsp::servers::lacks_workspace_symbol(lang) {
+            join_set.spawn(async move {
+                let _ = lsp.get_or_start(lang, &root, mux_override).await;
+                (lang, None)
+            });
+            continue;
+        }
         // A server seen to burn the whole budget recently gets a short one: the
         // tree-sitter pass below covers its files either way.
         let budget = LSP_LEG_HEALTH
