@@ -1,0 +1,39 @@
+---
+kind: entry
+status: open
+title: A box verb gets a state folder and box.state_dir() but the write-door guard forbids it to write a file, so the folder is always empty
+created: 2026-12-13
+entry_kind: bug
+log:
+- '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+severity: low
+status_since: 2026-12-13
+anchors:
+- src/cli/boxes/run_verb.rs sha256:9c3ba1d5e6015ce6a23ea44f75d3709f6cf02429cf30781b16ae30d68a5afd3c
+- src/cli/py/codescout.py sha256:81a363b8e1ec7e3f32d17ae28699fe8e745111fd749ef0f9c096d4fb588b5725
+- tests/test_box_verbs_write_only_through_the_door.py sha256:ef0e260c1c30640fa10617b7e8bbf8b848ee858ae22270f8ec595992218073de
+---
+
+**Summary:** Two surfaces of the box verb runner disagree. The runner makes a state folder for each verb run and names it in `CODESCOUT_BOX_STATE`, and the helper hands it out as `codescout.box.state_dir()` ("The absolute folder the box keeps its state in; git ignores it."). But `tests/test_box_verbs_write_only_through_the_door.py` fails any verb that opens a file for writing, `os.makedirs` included, and the helper has no write for that folder. A verb author who reads the runner or the helper writes state there, and the gate's Python lane fails. Affected: every author of a box verb.
+
+**Symptom:** `python3 scripts/python-tests.py` on 0d8404877:
+```
+FAILED tests/test_box_verbs_write_only_through_the_door.py::test_no_verb_opens_a_file_for_writing
+{'/home/marius/work/claude/codescout/docs/boxes/context-engineering/claude-patterns/scripts/snapshot.py': ['216: os.makedirs()', '220: open with ...
+```
+
+**Reproduction:** HEAD e03f80bd9de45f51d5f56477da75699e0cf8a87e.
+1. Read `src/cli/boxes/run_verb.rs:15` (the `CODESCOUT_BOX_STATE` row) and `src/cli/py/codescout.py:627` (`_Box.state_dir`).
+2. Write a verb that saves a file under `codescout.box.state_dir()`.
+3. Run `python3 -m pytest -q tests/test_box_verbs_write_only_through_the_door.py`: it fails.
+4. `find .codescout/box/state -mindepth 3 ! -name .gitignore -path '*/*/*/*'` prints nothing: all 10 per-collection state folders hold only their `.gitignore`. The only state files are the core's batch records in `.codescout/box/state/batched/`.
+
+**Root cause:** `run_in_box` makes the folder (`src/cli/boxes/run_verb.rs:236`, `make_state_dir`) and passes it (`:251`); `_Box.state_dir` (`src/cli/py/codescout.py:627`) returns it. The door guard (`tests/test_box_verbs_write_only_through_the_door.py`, added in aaa83c94f) forbids `open` with a write mode, `os.makedirs`, `.write_text` and the rest on any path, so no verb can use the folder. Two rules, no owner of the conflict.
+
+**Evidence:** found while building the `snapshot` verb of `context-engineering/claude-patterns`; recon entry [[2026-12-13-claude-patterns-snapshot-a-box-verb-wrote-its-state-file]]. The verb was changed to write no file (10a54b21f).
+
+**Fix:** a decision, not yet made. Either (a) remove the surface: `CODESCOUT_BOX_STATE`, `box.state_dir()` and the `make_state_dir` call in `run_in_box`, with the runner doc row; or (b) give the helper a door write for the state folder (for example `codescout.box.save_state(name, text)`) and let the guard admit it. (a) is simpler and matches what the verbs do today; (b) keeps a place for a verb that needs memory between runs.
+
+**Tests added:** none; this entry records the conflict.
+
+**Resume:** the owner of the box runner chooses (a) or (b). For (a), check first that no verb outside `docs/boxes` (for example under `.codescout/box/scripts/`) reads `state_dir()`.
