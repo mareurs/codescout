@@ -120,6 +120,18 @@ What the group showed, for the next groups:
 - **Fidelity check.** For the 11: the topic body (from `HEAD` before the stub commit) is in one entry whole, or, for the split topic, every non-heading line is in some entry (0 missing). A check run after the stub commit compares the stub: do it before the stub is committed.
 - **`box check` notes** a path outside the repository that the old topic cited (a gone scratchpad); the text moved as it was.
 
+**Group 1 done 2026-12-14** (`441ff811a` stubs, `5a6ea7f22` verb and anchors): the other 31 `research/` topics (187 KB; 9 over the cap, 10 with a sidecar), all stubs; none deleted, because each has a read or a citer. `research/` now holds 32 stubs and one live state topic (`python-script-runner-state-20261117`).
+
+What it showed:
+- **Eight topics were refused at first,** all over the cap: a child key is the title cut at about 58 characters, so a long prefix `<whole title>: <heading>` gave each child the key of the index entry. The prefix is now the short title (up to the first ` — `, `:` or ` (`, at most 30 characters).
+- **One section was over the cap on its own** (8,252 B, in `session-bridge-git-hooks-generalization-20261117`). The verb now cuts such a section at blank lines, or at line boundaries in a long list, into parts `(1 of N)`; a code fence is never cut. Five tests cover it (31 in all).
+- **An anchor must be UTF-8 text and the file must exist.** `rtk-evaluation` had a PDF anchor: left out, the `.rs` anchor kept. `session-bridge-git-hooks…` had an issue file that moved to `docs/issues/archive/`: anchored there.
+- **The batch script lost its last line** (the list had no final newline). The count `== ` lines against the list length caught it; count before you trust a loop.
+- **Fidelity:** before the stubs were written, every non-heading line of each of the 31 topics was found in the entries (0 missing), and each stub's key was checked to exist.
+- **`box check`** lists four entries that cite a path outside the repository (scratchpads, `/tmp`); the text moved as it was.
+
+Left for Task 4: `*-state` (4), reference (18, of which `infra/` 2), stays (6), delete (1: `zz-probe-shared`).
+
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
 **Files:** Modify `src/tools/memory/mod.rs`; its tests in `src/tools/memory/tests.rs`.
