@@ -101,6 +101,6 @@ EOF
 
 - `open`: noted.
 - `validated`: the operator marked it, and `marked_by` is `operator`. Only the operator's mark moves an entry here. A session never sets `validated` or `marked_by: operator` on its own.
-- `promoted`: it became a rule or a change; `promoted_to` names where. Where rules go is not decided yet.
+- `promoted`: it became a rule or a change; `promoted_to` names where. A pattern codescout lacks becomes an `idea` in `knowledge/horizon` (operator, 2026-12-13): file the idea, set `promoted_to` to `knowledge/horizon/<key>`, then `close <entry> promoted`. Several patterns with one contract become one idea.
 - `dropped`: not worth keeping; the reason says why.
 - `superseded`: the tool text changed; the new entry replaces it.
