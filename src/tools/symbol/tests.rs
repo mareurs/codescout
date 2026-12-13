@@ -2000,25 +2000,20 @@ println!("{} {}", x, y);
     }
 }
 
-#[tokio::test]
-async fn symbols_schema_includes_scope() {
-    let tool = Symbols;
-    let schema = tool.input_schema();
-    assert!(schema["properties"]["scope"].is_object());
-}
-
-#[tokio::test]
-async fn get_symbols_overview_schema_includes_scope() {
-    let tool = Symbols;
-    let schema = tool.input_schema();
-    assert!(schema["properties"]["scope"].is_object());
-}
-
-#[tokio::test]
-async fn find_referencing_symbols_schema_includes_scope() {
-    let tool = References;
-    let schema = tool.input_schema();
-    assert!(schema["properties"]["scope"].is_object());
+/// The library `scope` is not advertised: 12 calls in 36 days carried it. The parameter still
+/// parses (`Scope::parse` in `library::scope`), so a caller that learned it from the output of
+/// `workspace(action="register_library")` keeps working, and this test pins only the schema.
+#[test]
+fn the_library_scope_is_not_in_the_schema_of_symbols_or_references() {
+    for (name, schema) in [
+        ("symbols", Symbols.input_schema()),
+        ("references", References.input_schema()),
+    ] {
+        assert!(
+            schema["properties"].get("scope").is_none(),
+            "`{name}` does not advertise `scope`"
+        );
+    }
 }
 
 #[tokio::test]

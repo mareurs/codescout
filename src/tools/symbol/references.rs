@@ -915,17 +915,7 @@ impl Tool for References {
                 "symbol": { "type": "string", "description": "Symbol identifier (e.g. 'MyStruct/my_method')" },
                 "path": { "type": "string", "description": "File containing the symbol" },
                 "offset": { "type": "integer", "description": "Skip N results; overflow.next_offset says where to go on" },
-                "limit": { "type": "integer", "description": "Max results (default 200)" },
-                "scope": {
-                    "description": "'project' (default), 'libraries', 'all', or 'lib:<name>' — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
-                    "default": "project",
-                    // Nested combinator, not root-level — see the identical comment in
-                    // src/tools/symbol/symbols.rs's "scope" property for the full rationale.
-                    "oneOf": [
-                        { "type": "string", "enum": ["project", "libraries", "all"] },
-                        { "type": "string", "pattern": "^lib:.+$" }
-                    ]
-                }
+                "limit": { "type": "integer", "description": "Max results (default 200)" }
             }
         })
     }

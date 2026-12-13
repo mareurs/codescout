@@ -222,7 +222,7 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
                 ));
             }
             table.push_str(
-                "\nUse `project_id: \"<id>\"` in `search_by_description` / `memory` to scope to a specific project, or pass an absolute workspace path on a single call to pin it. `symbols` has no project param — scope it with `path` (its `scope` is a different axis: project/libraries/all).\n",
+                "\nUse `project_id: \"<id>\"` in `search_by_description` / `memory` to scope to a specific project, or pass an absolute workspace path on a single call to pin it. `symbols` has no project param — scope it with `path`.\n",
             );
             segs.push(StatusSegment {
                 text: table,

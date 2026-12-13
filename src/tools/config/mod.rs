@@ -60,8 +60,7 @@ impl Tool for Workspace {
     fn description(&self) -> &str {
         "Project workspace operations. Actions: \
          `activate` (switch project; `path`), \
-         `status`, `list_projects`, `libraries` (registered libraries), \
-         `register_library` (`path`, optional `name`/`language`)."
+         `status`, `list_projects`."
     }
 
     fn input_schema(&self) -> Value {
@@ -70,20 +69,12 @@ impl Tool for Workspace {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["activate", "status", "list_projects", "libraries", "register_library"],
+                    "enum": ["activate", "status", "list_projects"],
                     "description": "Operation to perform. Required unless post_compact=true, which implies status."
                 },
                 "path": {
                     "type": "string",
-                    "description": "activate/register_library: activate takes a project path or workspace project id; register_library takes the library root directory."
-                },
-                "name": {
-                    "type": "string",
-                    "description": "register_library: override the auto-detected library name."
-                },
-                "language": {
-                    "type": "string",
-                    "description": "register_library: override the auto-detected language."
+                    "description": "activate: a project path or workspace project id."
                 },
                 "post_compact": {
                     "type": "boolean",

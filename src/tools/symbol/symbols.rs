@@ -193,23 +193,7 @@ impl Tool for Symbols {
                 "detail_level": { "type": "string", "description": "'full' for bodies (default: compact)" },
                 "offset": { "type": "integer", "description": "Pagination offset" },
                 "limit": { "type": "integer", "description": "Max results (default 50)" },
-                "time_budget_ms": { "type": "integer", "description": "Path-search wall-clock ms (default 20000)." },
-                "scope": {
-                    "description": "'project' (default), 'libraries', 'all', or 'lib:<name>' — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
-                    "default": "project",
-                    // Nested combinator, not root-level (no_tool_schema_declares_a_top_level_combinator,
-                    // src/server.rs, forbids the latter but confirms the former is "fine and
-                    // deliberately unchecked"). `Scope::parse` now REJECTS any unrecognized string
-                    // (RecoverableError at the call site) rather than silently falling back to
-                    // Project, so a bare enum here would still mask the open-ended `lib:<name>`
-                    // form; this expresses the real accepted set honestly — the closed vocabulary,
-                    // OR the open-ended `lib:<name>` prefix — without falsely rejecting a valid
-                    // `lib:<name>` value.
-                    "oneOf": [
-                        { "type": "string", "enum": ["project", "libraries", "all"] },
-                        { "type": "string", "pattern": "^lib:.+$" }
-                    ]
-                }
+                "time_budget_ms": { "type": "integer", "description": "Path-search wall-clock ms (default 20000)." }
             }
         })
     }
