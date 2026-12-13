@@ -109,6 +109,17 @@ Groups follow S3 and the inventory (counts as of 2026-12-13):
 - [ ] **Step 3 (per group):** Pass rule: `memory read` of each moved topic returns a route; `codescout box check` is clean; the reads of the group in `usage.db` still end in a `show` of the entry (measure after 7 days, not on the day).
 - [ ] **Step 4 (per group):** Commit by pathspec; one commit per group.
 
+### Task 4 progress
+
+**Group 0 (small, safe) done 2026-12-14**, on the operator's go (Broca, "start with the 12 `research/` topics with no read, one with a sidecar"): the pilot and 11 more, all `research/` topics with 0 reads in 30 days and no citer (`cs-verified-product-path-20261106` has the sidecar). Entries in `knowledge/reference`; commits `d008d633f` (stubs) and `7334f2f1c` (verb fix, child titles). Every topic is a stub, none is deleted (a delete is for the operator). 31 `research/` topics remain, then `*-state`, reference, stays and the one delete.
+
+What the group showed, for the next groups:
+- **`codescout anchors` does not take a box entry.** The verb prints `codescout box knowledge/reference reaffirm <key> --anchor <p> …` instead; run on `cs-verified-product-path`, it stored the hash of the path. A topic write also re-hashes the sidecar of the stub (`…anchors.toml` shows as modified); it is committed with the stub.
+- **`memory` is not callable through `codescout call`,** so a stub is one MCP `memory(action="write", force=true)` call per topic. Eleven calls ran in one turn; there is no batch.
+- **A body over the cap makes entries whose titles are bare headings** (`Done`, `Traps paid for`). `hint-channel-slices-20261105` gave 6 children. Their titles were prefixed by hand (`Hint channel slices 1-2: …`); the verb now prefixes every heading when the body is over 8192 B (`test_a_body_over_the_cap_gets_a_prefix_on_every_heading`).
+- **Fidelity check.** For the 11: the topic body (from `HEAD` before the stub commit) is in one entry whole, or, for the split topic, every non-heading line is in some entry (0 missing). A check run after the stub commit compares the stub: do it before the stub is committed.
+- **`box check` notes** a path outside the repository that the old topic cited (a gone scratchpad); the text moved as it was.
+
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
 **Files:** Modify `src/tools/memory/mod.rs`; its tests in `src/tools/memory/tests.rs`.
