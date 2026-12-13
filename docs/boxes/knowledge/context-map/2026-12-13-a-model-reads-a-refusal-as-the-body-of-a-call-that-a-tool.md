@@ -1,0 +1,19 @@
+---
+kind: entry
+status: current
+title: A model reads a refusal, as the body of a call that a tool refused
+created: 2026-12-13
+entry_kind: surface
+log:
+- '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
+reader: a model after a refused call
+status_since: 2026-12-13
+anchors:
+- src/error.rs#Guidance sha256:a2231c0810256f7bb653b1430e7dce9eaf0454afc5e7736ace78e64854032233
+- src/error.rs#RecoverableError sha256:f911687d214daea3fc5c7cfa2480658372dc0aeebc6dc95d7840f1d5c4e26f0a
+- src/error.rs#RecoverableError/to_body sha256:740e8576279617395c9b345852675f1a578ef11ad4ff1625071cdcaa2c2cfbdf
+---
+
+**When:** when a tool refuses a call for input the caller can correct: the call returns a `RecoverableError`, and the server sends it as `isError: false` with a JSON body, so that Claude Code does not abort the sibling parallel calls (`src/error.rs:46-55`). `codescout call` renders the same body (`to_body`, `src/error.rs:142`).
+**Fed by:** the refusing call site, which writes the `message` and the guidance in its own words: `RecoverableError::new`, `with_hint`, `with_warning` and `with_must_follow` (`src/error.rs:79-115`), with structured `extra` fields spliced into the top level. This entry holds the shape only; the words live at each call site, and no entry names them.
+**Holds / Must not hold:** the body holds `ok: false`, `error`, and one guidance key, `hint` (optional narrowing), `warning` (reconsider) or `must_follow` (an Iron-Law-grade rule): the key carries the register, because an agent reacts to the key more than to the prose (`src/error.rs:6-9`). Must not carry a class that the agent must tell apart as words: a caller matches `kind` (`RefusalKind`), which the agent never sees (`:60-64`). Must keep `Display` appending the guidance (`:163-172`): tests rely on it.
