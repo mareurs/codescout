@@ -6301,11 +6301,12 @@ async fn a_restricted_search_starts_a_failing_server_once_per_language_not_once_
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
     let src = dir.path().join("src");
     std::fs::create_dir_all(&src).unwrap();
+    // Each file holds the text `foo`, so none is ruled out by its text before the server is asked.
     for i in 0..3 {
-        std::fs::write(src.join(format!("a{i}.rs")), "fn f() {}\n").unwrap();
+        std::fs::write(src.join(format!("a{i}.rs")), "fn foo() {}\n").unwrap();
     }
     for i in 0..2 {
-        std::fs::write(src.join(format!("b{i}.py")), "def f():\n    pass\n").unwrap();
+        std::fs::write(src.join(format!("b{i}.py")), "def foo():\n    pass\n").unwrap();
     }
 
     let provider = Arc::new(FailingStartRecorder {
@@ -6347,7 +6348,9 @@ async fn a_restricted_search_starts_a_failing_server_once_per_language_not_once_
 }
 
 /// A client that answers every file with no symbols and counts the requests, behind a provider
-/// that always starts. `n` Rust files are written under `src/`.
+/// that always starts. `n` Rust files are written under `src/`, each holding the text `foo`, so a
+/// search for `Foo` must ask the server for every one of them (a file whose text lacks the name is
+/// skipped before the server is asked).
 async fn restricted_search_fixture(
     n: usize,
 ) -> (
@@ -6360,7 +6363,7 @@ async fn restricted_search_fixture(
     let src = dir.path().join("src");
     std::fs::create_dir_all(&src).unwrap();
     for i in 0..n {
-        std::fs::write(src.join(format!("f{i}.rs")), "fn f() {}\n").unwrap();
+        std::fs::write(src.join(format!("f{i}.rs")), "fn foo() {}\n").unwrap();
     }
     let client = Arc::new(crate::lsp::mock::MockLspClient::new());
     let lsp = crate::lsp::mock::MockLspProvider::with_shared_client(client.clone());
@@ -6436,6 +6439,78 @@ async fn an_ordinary_path_search_carries_no_search_cut() {
     assert!(
         result.get("completeness_warning").is_none(),
         "a complete search must not carry a cut notice: {result}"
+    );
+}
+
+/// A file ruled out by its text was looked at, so a cut notice counts it as searched; without that,
+/// the notice told the agent a file was left unsearched that its text had already ruled out. The
+/// glob gives a sorted order: `f0` (no `foo` in its text), `f1` (searched), then the cut at `f2`.
+#[tokio::test]
+async fn a_cut_notice_counts_a_file_ruled_out_by_its_text_as_searched() {
+    use crate::tools::symbol::Symbols;
+
+    let (dir, _client, ctx) = restricted_search_fixture(3).await;
+    std::fs::write(dir.path().join("src/f0.rs"), "fn bar() {}\n").unwrap();
+    let result = Symbols
+        .call(
+            json!({"name": "Foo", "path": "src/*.rs", "time_budget_ms": 0}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let warning = result["completeness_warning"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a cut search must say so: {result}"));
+    assert!(warning.contains("after 2 of 3"), "{warning}");
+    assert!(
+        warning.contains("the remaining 1 were not searched"),
+        "{warning}"
+    );
+}
+
+/// A directory search asked the server for every file, so `path="src"` (629 files) took 5629 ms
+/// where the project-wide search, which skips a file whose text lacks the name, took 1212 ms
+/// (2026-12-13, quality/bugs 2026-12-13-a-symbols-name-search-under-a-directory-path-asks). Only
+/// the file whose text holds the name may reach the server.
+#[tokio::test]
+async fn a_directory_search_asks_the_server_only_for_files_whose_text_holds_the_name() {
+    use crate::tools::symbol::Symbols;
+
+    let (dir, client, ctx) = restricted_search_fixture(3).await;
+    std::fs::write(dir.path().join("src/f1.rs"), "fn wanted() {}\n").unwrap();
+    Symbols
+        .call(json!({"name": "wanted", "path": "src"}), &ctx)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        client
+            .document_symbols_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the two files whose text lacks `wanted` cannot hold it and must not be asked"
+    );
+}
+
+/// The text test holds only for a name made of identifier characters: a pattern with spaces
+/// (`impl Foo for Bar`) can match a name the text spells differently, so every file is asked.
+#[tokio::test]
+async fn a_directory_search_for_a_pattern_with_spaces_asks_every_file() {
+    use crate::tools::symbol::Symbols;
+
+    let (_dir, client, ctx) = restricted_search_fixture(3).await;
+    Symbols
+        .call(json!({"name": "impl Wanted for X", "path": "src"}), &ctx)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        client
+            .document_symbols_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        3,
+        "no file can be ruled out by its text for a pattern that is not an identifier"
     );
 }
 

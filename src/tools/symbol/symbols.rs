@@ -389,6 +389,7 @@ impl Tool for Symbols {
                 ctx,
                 &root,
                 name_ok.as_ref(),
+                name_prefilter_needle(&pattern_lower),
                 include_body,
                 depth,
                 kind_filter,
@@ -590,7 +591,8 @@ struct RestrictedSearch {
 }
 
 /// Restricted search (branch A of `Symbols::call`): a `path`/glob was supplied,
-/// so run `textDocument/documentSymbol` per file and collect the matches.
+/// so run `textDocument/documentSymbol` per file and collect the matches. A file
+/// whose text lacks `name_needle` is not sent to the server.
 ///
 /// Returns the files whose symbols could NOT be read, each with the reason. A file
 /// the language server did not answer for is not a file without the symbol, and
@@ -604,6 +606,7 @@ async fn search_files_restricted(
     ctx: &ToolContext,
     root: &std::path::Path,
     name_ok: &(dyn Fn(&SymbolInfo) -> bool + Send + Sync),
+    name_needle: Option<&str>,
     include_body: bool,
     depth: usize,
     kind_filter: Option<&str>,
@@ -641,6 +644,9 @@ async fn search_files_restricted(
     // first answer (a Gradle import can take a minute) is never charged to it, and a budget of 0
     // searches exactly one file.
     let mut searched = 0usize;
+    // Files ruled out by their text: they count as searched in the cut notice, but they never
+    // start the clock, which waits for the first file the server is asked about.
+    let mut ruled_out = 0usize;
     let mut clock: Option<std::time::Instant> = None;
     let mut cut: Option<String> = None;
     // A language whose server failed to start is not asked again inside this call: this loop runs
@@ -654,6 +660,17 @@ async fn search_files_restricted(
         let Some(lang) = ast::detect_language(file_path) else {
             continue;
         };
+        // A file whose text lacks the searched name cannot hold a match (`name_prefilter_needle`),
+        // so the server is not asked for it; the project-wide branch skips it the same way. A file
+        // that cannot be read as text goes to the server as before.
+        let text = match name_needle.map(|n| (n, std::fs::read_to_string(file_path))) {
+            Some((n, Ok(text))) if !text.to_lowercase().contains(n) => {
+                ruled_out += 1;
+                continue;
+            }
+            Some((_, Ok(text))) => Some(text),
+            _ => None,
+        };
         if searched > 0 {
             let started = *clock.get_or_insert_with(std::time::Instant::now);
             if started.elapsed() >= budget {
@@ -661,13 +678,14 @@ async fn search_files_restricted(
                     .iter()
                     .filter(|f| ast::detect_language(f).is_some())
                     .count();
+                let done = searched + ruled_out;
                 cut = Some(format!(
-                    "search cut: the {} ms wall-clock budget ran out after {searched} of {total} \
+                    "search cut: the {} ms wall-clock budget ran out after {done} of {total} \
                      source files; the remaining {} were not searched. Results cover only the part \
                      already searched; a missing match proves nothing about the rest. Narrow \
                      `path` or raise `time_budget_ms`.",
                     budget.as_millis(),
-                    total - searched,
+                    total - done,
                 ));
                 break;
             }
@@ -718,7 +736,7 @@ async fn search_files_restricted(
         };
         timer.record(&*ctx.lsp, lang, &file_root).await;
         let source = if include_body {
-            std::fs::read_to_string(file_path).ok()
+            text.or_else(|| std::fs::read_to_string(file_path).ok())
         } else {
             None
         };
@@ -1084,6 +1102,11 @@ fn leg_key(lang: &str, root: &std::path::Path) -> String {
 /// pattern cannot hold a match. Only a purely identifier-shaped segment qualifies: a
 /// pattern with spaces or punctuation (`impl Foo for Bar`) can match a name the text
 /// spells differently, so it gets no prefilter and parses every file as before.
+///
+/// The path-restricted branch applies the same test before it asks a language server for a file's
+/// symbols. There the names come from the server, not from a tree-sitter extractor; that they hold
+/// the last identifier segment in the text is assumed from the same reasoning (rust-analyzer's
+/// `impl Trait for Type` holds both names), not checked server by server.
 fn name_prefilter_needle(pattern_lower: &str) -> Option<&str> {
     let last = pattern_lower.rsplit('/').next().unwrap_or("");
     let identifier_shaped = !last.is_empty()
