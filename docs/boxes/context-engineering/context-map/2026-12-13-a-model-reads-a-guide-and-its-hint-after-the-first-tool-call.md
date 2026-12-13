@@ -6,7 +6,7 @@ anchors:
 - src/tools/core/guide_emit.rs#inject_hint sha256:b78787868766a5ce7e72c01d560885417fedf152d96e62dff17336c5ef8da868
 - src/tools/core/guide_emit.rs#guide_blocks_for sha256:a0f9893c238717900894f66c9b28724221259acfb4ed70c859e169c593159593
 - src/tools/core/guide_emit.rs#MAX_AUTO_INJECT_GUIDE_BYTES sha256:0c2c23fb8e975e1681c134480b767b775db7b21fe6a95f01bb97c439cd4173e5
-- src/prompts/mod.rs#topic_body sha256:02c92eeca32a3d98583e66d3c41e87dcf607ee7579a5a24c7516a40c6d3e9d67
+- src/prompts/mod.rs#topic_body sha256:a8be954fcccb23cf48a313b190e4e49c791a66467711d42a6eb49c1f2bb66d69
 - src/prompts/mod.rs#GUIDE_TOPICS sha256:a3bdb0d3273aa6cd9619699377abe8ff89ad22adf7358bc70196312ebce5f07b
 created: 2026-12-13
 entry_kind: surface

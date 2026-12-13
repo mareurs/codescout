@@ -4,8 +4,8 @@ status: current
 title: Every session reads an opening guide, in the trailing block of its first tool response
 anchors:
 - src/prompts/mod.rs#SESSION_OPENING_GUIDE sha256:9ba65c1d2f953a57021c0631d8763db031fe27b737a414fcdf95168b5011e379
-- src/prompts/mod.rs#SUBAGENT_OPENING_BODY sha256:6594c3ae64b4b0ab41cbad63cb66c786718dd81f611421096afd24df22924b89
-- src/prompts/mod.rs#REMINDER_OPENING_BODY sha256:555a05e48e61175e75e84e0948cfeef8178c2c406c3970eb925b56163331eb79
+- src/prompts/mod.rs#SUBAGENT_OPENING_BODY sha256:b068a7324cf6cc2bfd42ac1726a224640dabd1de7ca67d1fffaa91f9374ff00a
+- src/prompts/mod.rs#REMINDER_OPENING_BODY sha256:ca53c9a19ee01dc9e74b9ecd0df8b1ba040105559cde5422e234dac7723a06fb
 - src/tools/core/guide_emit.rs#guide_block sha256:7f3235e99cfc13b9fd2c5ce2744bbe4df7bdb330dddf19ecf3b2c0937dfe156f
 - src/tools/core/guide_emit.rs#subagent_opener_block sha256:cd9f665048d31084cfa030a770f06fed19b8d302d18f84782aaddbbfb0a2d7e1
 - src/tools/core/guide_emit.rs#reminder_opener_block sha256:dbd4c88cb177429f65b833afbbae49ee98c280d7c95bf0dff7f475534f1cec31
