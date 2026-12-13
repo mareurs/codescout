@@ -11,7 +11,7 @@ anchors:
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A collection `knowledge/prompt-engineering` whose `fragment` and `feature` entries form a graph over the prompt segments, with the verbs `graph`, `neighbors`, `path`, `compose` and `check`, made from a repo-local template and seeded with two real surfaces.
+**Goal:** A collection `context-engineering/architecture` whose `fragment` and `feature` entries form a graph over the prompt segments, with the verbs `graph`, `neighbors`, `path`, `compose` and `check`, made from a repo-local template and seeded with two real surfaces.
 
 **Architecture:** Each node is a box entry; each edge is a relation line (`**Part of:**`, `**Provides:**`, `**Requires:**`, `**Conflicts with:**`) that the derived index already reads. The verbs are Python scripts of the collection; they read the graph by repeated depth-1 `doc.get(include_links=True)` calls and share one helper module, `scripts/lib/promptgraph.py`. No Rust changes.
 
@@ -65,7 +65,7 @@ anchors:
   - `parse(args, spec) -> argparse.Namespace`: an `argparse.ArgumentParser` subclass whose `error()` raises `Refused`.
   - `render(edges, graph) -> list[str]`: the edge lines, then a blank line and `<key>: <title>` once per node, in order of first appearance.
   - `rels_of(values) -> set | None`: `None` for `["any"]`, the set of the values, or `set(DEFAULT_RELS)` when empty.
-- Produces, in `conftest.py`: a fixture `fake` that installs a `codescout` module in `sys.modules` with `doc.get(**kw)` answered from a dict `{key: answer}` it holds, `run(*argv)` answered from a dict keyed by argv, `box.key()` returning `"knowledge/prompt-engineering"`, and `CodescoutError`; a helper `node(key, title, kind, out=[(rel, dst)], inc=[(rel, src)], status="current", anchors=[])` that builds a `doc.get` answer in the shape of a real one (`links.outgoing` / `links.incoming` items with `key` and `rel`, `extra.entry_kind`, `extra.anchors`); a helper `load(name)` that pops `promptgraph` and `codescout`' cached modules as the Global Constraints say and loads `scripts/<name>.py` by path.
+- Produces, in `conftest.py`: a fixture `fake` that installs a `codescout` module in `sys.modules` with `doc.get(**kw)` answered from a dict `{key: answer}` it holds, `run(*argv)` answered from a dict keyed by argv, `box.key()` returning `"context-engineering/architecture"`, and `CodescoutError`; a helper `node(key, title, kind, out=[(rel, dst)], inc=[(rel, src)], status="current", anchors=[])` that builds a `doc.get` answer in the shape of a real one (`links.outgoing` / `links.incoming` items with `key` and `rel`, `extra.entry_kind`, `extra.anchors`); a helper `load(name)` that pops `promptgraph` and `codescout`' cached modules as the Global Constraints say and loads `scripts/<name>.py` by path.
 
 - [ ] **Step 1: Write the readme.** Frontmatter as in Global Constraints. Body, modelled on `.codescout/box/templates/context-map/readme.md`: what a fragment is (one segment of a prompt file, anchored `--anchor path.md#@segment`, or a Rust const anchored `path#symbol`; one rule or one block that is copied or dropped as a unit), what a feature is (a capability a prompt can have; the title names it, a one-line body says how a reader can tell a prompt has it, no anchor), the four relation labels with what each means (`Part of` targets a `knowledge/context-map` surface entry), that the text stays at the anchor, the anchor rules from the context-map readme, and the verbs in one line each. Check: `wc -c` of the body (after the frontmatter) is at most 3,000.
 
@@ -196,17 +196,17 @@ anchors:
 ### Task 5: Make the collection and seed it
 
 **Files:**
-- Create (by `codescout box new`): `docs/boxes/knowledge/prompt-engineering/` (readme and the copy of `scripts/`)
-- Create (by `codescout box knowledge/prompt-engineering add`): the feature and fragment entries
+- Create (by `codescout box new`): `docs/boxes/context-engineering/architecture/` (readme and the copy of `scripts/`)
+- Create (by `codescout box context-engineering/architecture add`): the feature and fragment entries
 - Test: `tests/test_prompt_engineering_copies.py`
 
 **Interfaces:**
 - Consumes: the template of Tasks 1–4.
 - Produces: the live collection; the context-map surface keys it links to are `2026-12-13-every-mcp-client-reads-server-instructions-in-the-system` (the `server_instructions` slice) and `2026-12-13-a-session-reads-the-text-of-its-opening-guide-whole-short-or` (the three opening variants; one entry, three anchors).
 
-- [ ] **Step 1: Write the failing test** `tests/test_prompt_engineering_copies.py`, `test_the_collection_scripts_match_the_template`: every file under `.codescout/box/templates/prompt-engineering/scripts/` (except `__pycache__`) has a byte-identical twin under `docs/boxes/knowledge/prompt-engineering/scripts/`, and the reverse. Run: `python3 -m pytest -q tests/test_prompt_engineering_copies.py`. Expected: FAIL (no collection).
+- [ ] **Step 1: Write the failing test** `tests/test_prompt_engineering_copies.py`, `test_the_collection_scripts_match_the_template`: every file under `.codescout/box/templates/prompt-engineering/scripts/` (except `__pycache__`) has a byte-identical twin under `docs/boxes/context-engineering/architecture/scripts/`, and the reverse. Run: `python3 -m pytest -q tests/test_prompt_engineering_copies.py`. Expected: FAIL (no collection).
 
-- [ ] **Step 2: Make the collection.** Run: `codescout box new prompt-engineering knowledge/prompt-engineering --title "Prompt engineering graph"`, then the commit lines it prints. Run the test again. Expected: PASS.
+- [ ] **Step 2: Make the collection.** Run: `codescout box new prompt-engineering context-engineering/architecture --title "Prompt engineering graph"`, then the commit lines it prints. Run the test again. Expected: PASS.
 
 - [ ] **Step 3: Write the features.** One `feature` entry per capability below, title naming it, one-line body saying how a reader can tell. The minimum set, from the texts as they are on 2026-12-13:
   - "The prompt tells the agent to verify against the code, never to assume": provided by `bootstrap-verify-at-the-bytes` and `bootstrap-subagent-verify`.
@@ -218,11 +218,11 @@ anchors:
 - [ ] **Step 4: Write the fragments.** One `fragment` entry per segment of the `server_instructions` surface (16 segments, from `server-intro` to `deeper-guidance-scribe`) and of the three opening variants (9 segments), each with `--anchor <file>#@<segment>`, a `**Holds:**` line, `**Part of:**` the surface key above, and `**Provides:**` its features. Read each segment before writing its entry. Do not anchor `src/prompts/guides/iron-laws-detail.md`: no agent reads it at run time (recon entry in the header).
 
 - [ ] **Step 5: Verify the seed.** Run each and check the output:
-  - `codescout box knowledge/prompt-engineering check`: `no findings.`, and no line from `check.py`.
-  - `codescout box knowledge/prompt-engineering neighbors <verify feature key> --depth 2`: both providing fragments (depth 1, incoming `provides`), and through their outgoing `part_of` the opening-guide surface entry (depth 2).
-  - `codescout box knowledge/prompt-engineering compose <verify feature> <tracking feature>`: exit 0; two `<feature>: <fragment> (also: …)` lines; blocks whose text a reader can compare with `src/prompts/guides/project-activation-bootstrap-subagent.md`.
-  - `codescout box knowledge/prompt-engineering path <bootstrap-reminder fragment> <bootstrap-subagent-verify fragment>`: a chain through the opening-guide surface entry.
-  - `codescout box knowledge/prompt-engineering graph`: every edge once, ending with the titles block.
+  - `codescout box context-engineering/architecture check`: `no findings.`, and no line from `check.py`.
+  - `codescout box context-engineering/architecture neighbors <verify feature key> --depth 2`: both providing fragments (depth 1, incoming `provides`), and through their outgoing `part_of` the opening-guide surface entry (depth 2).
+  - `codescout box context-engineering/architecture compose <verify feature> <tracking feature>`: exit 0; two `<feature>: <fragment> (also: …)` lines; blocks whose text a reader can compare with `src/prompts/guides/project-activation-bootstrap-subagent.md`.
+  - `codescout box context-engineering/architecture path <bootstrap-reminder fragment> <bootstrap-subagent-verify fragment>`: a chain through the opening-guide surface entry.
+  - `codescout box context-engineering/architecture graph`: every edge once, ending with the titles block.
   Paste each output into the task report.
 
 - [ ] **Step 6: Commit** the test file and any file `box new` or `add` left uncommitted, by path. Entries commit themselves (`commit: new-entries`).

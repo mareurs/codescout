@@ -1,4 +1,4 @@
-"""Shared helpers of the prompt-engineering verbs: read the graph from the derived index, resolve a word, render edges.
+"""Shared helpers of the context-architecture verbs: read the graph from the derived index, resolve a word, render edges.
 
 A verb reads the graph with depth-1 `doc.get(include_links=True)` calls, one per node, and caches each answer.
 Nothing here writes: a verb that needs a write has no place in this collection.

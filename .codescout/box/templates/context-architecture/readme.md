@@ -1,6 +1,6 @@
 ---
-box: knowledge
-collection: prompt-engineering
+box: context-engineering
+collection: architecture
 lifetime: ledger
 singleton: false
 summary: "the graph of prompt pieces: fragments, the features they give, and what needs or excludes what"

@@ -1,4 +1,4 @@
-"""Shared fake of the `codescout` module for the tests of the prompt-engineering verbs.
+"""Shared fake of the `codescout` module for the tests of the context-architecture verbs.
 
 The fixture `fake` installs a `codescout` module in `sys.modules`. Its `doc.get` answers from the nodes that a test
 adds, in the shape of a real `doc.get(include_links=True, links_direction="both")` answer. Its `run` answers from the
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent
-BOX = "knowledge/prompt-engineering"
+BOX = "context-engineering/architecture"
 
 
 class CodescoutError(Exception):
@@ -50,7 +50,7 @@ class FakeCodescout(types.ModuleType):
         self.nodes = {}
         # `box check --json` exits 1 whenever it has a finding, and `codescout.run` raises on a non-zero exit, so a
         # verb that calls it is not served here; `decisions --json` exits 0 and carries the drift as data.
-        self.lists = {("box", BOX, "decisions", "--json"): {"boxes": [{"key": "prompt-engineering", "decisions": []}]}}
+        self.lists = {("box", BOX, "decisions", "--json"): {"boxes": [{"key": "context-engineering-architecture", "decisions": []}]}}
         self.broken = {}
         self.gets = []
         self.runs = []
@@ -63,7 +63,7 @@ class FakeCodescout(types.ModuleType):
             "key": key,
             "title": title,
             "status": status,
-            "rel_path": f"docs/boxes/knowledge/prompt-engineering/{key}.md",
+            "rel_path": f"docs/boxes/context-engineering/architecture/{key}.md",
             "links": {
                 "outgoing": [{"key": d, "rel_path": f"{d}.md", "rel": r, "kind": "entry", "line": 1} for r, d in out],
                 "incoming": [{"key": s, "rel_path": f"{s}.md", "rel": r, "kind": "entry", "line": 1} for r, s in inc],

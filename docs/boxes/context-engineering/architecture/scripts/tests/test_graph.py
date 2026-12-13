@@ -76,7 +76,7 @@ def test_graph_writes_nothing(fake, capsys):
     fake.list_entries("a")
     fake.load("graph").main([])
     fake.load("graph").main(["a"])
-    assert set(fake.runs) <= {("box", "knowledge/prompt-engineering", "list", "--json")}
+    assert set(fake.runs) <= {("box", "context-engineering/architecture", "list", "--json")}
     assert all(set(g) <= {"id", "include_links", "links_direction"} for g in fake.gets)
 
 
