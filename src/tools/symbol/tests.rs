@@ -6510,6 +6510,81 @@ async fn a_project_wide_search_logs_each_language_leg_with_its_time_and_outcome(
     assert!(leg.contains("outcome=\"answered\""), "{leg}");
 }
 
+/// The project-wide search spent 1.8 to 4.5 s per call on the `java` and `kotlin` servers on
+/// 2026-12-13, and the only files of those languages were under `tests/fixtures`
+/// (runtime/residuals 2026-12-13-the-8-s-workspace-symbol-budget-fix-of-95e240ad522e54b8). A language
+/// whose files all lie under `tests/fixtures` is not asked `workspace/symbol` while the project has a
+/// language of its own; tree-sitter still reads those files. A project made only of fixtures asks
+/// every language, as before.
+#[tokio::test]
+async fn a_project_wide_search_does_not_start_a_server_for_a_language_found_only_under_fixtures() {
+    use crate::logging::test_support::LogCapture;
+    use crate::tools::symbol::Symbols;
+
+    let (dir, _client, ctx) = restricted_search_fixture(1).await;
+    let fixture = dir.path().join("tests/fixtures/k");
+    std::fs::create_dir_all(&fixture).unwrap();
+    std::fs::write(fixture.join("Foo.kt"), "class Foo {\n    fun foo() {}\n}\n").unwrap();
+
+    let (capture, guard) = LogCapture::start(tracing::Level::DEBUG);
+    tokio::spawn(async { tracing::debug!("capture control") })
+        .await
+        .unwrap();
+    let out = Symbols.call(json!({"name": "foo"}), &ctx).await.unwrap();
+    drop(guard);
+
+    let log = capture.text();
+    assert!(
+        log.contains("capture control"),
+        "the capture saw nothing:\n{log}"
+    );
+    assert!(
+        log.lines()
+            .any(|l| l.contains("workspace/symbol leg") && l.contains("language=\"rust\"")),
+        "the project's own language is still asked:\n{log}"
+    );
+    assert!(
+        !log.lines()
+            .any(|l| l.contains("workspace/symbol leg") && l.contains("language=\"kotlin\"")),
+        "a language found only under tests/fixtures must not be asked:\n{log}"
+    );
+    assert!(
+        out.to_string().contains("Foo.kt"),
+        "tree-sitter must still find the fixture symbol: {out}"
+    );
+}
+
+/// Control for the test above: with no language of its own, a project made only of fixtures
+/// keeps asking its languages, so the rule cannot empty a search.
+#[tokio::test]
+async fn a_project_made_only_of_fixtures_still_asks_its_language_servers() {
+    use crate::logging::test_support::LogCapture;
+    use crate::tools::symbol::Symbols;
+
+    let (dir, _client, ctx) = restricted_search_fixture(0).await;
+    let fixture = dir.path().join("tests/fixtures/k");
+    std::fs::create_dir_all(&fixture).unwrap();
+    std::fs::write(fixture.join("Foo.kt"), "class Foo {\n    fun foo() {}\n}\n").unwrap();
+
+    let (capture, guard) = LogCapture::start(tracing::Level::DEBUG);
+    tokio::spawn(async { tracing::debug!("capture control") })
+        .await
+        .unwrap();
+    Symbols.call(json!({"name": "foo"}), &ctx).await.unwrap();
+    drop(guard);
+
+    let log = capture.text();
+    assert!(
+        log.contains("capture control"),
+        "the capture saw nothing:\n{log}"
+    );
+    assert!(
+        log.lines()
+            .any(|l| l.contains("workspace/symbol leg") && l.contains("language=\"kotlin\"")),
+        "a fixtures-only project must ask its language:\n{log}"
+    );
+}
+
 /// A project-wide search answered `0 matches` for `card-grid` on 2026-12-13, while
 /// `path="src/dashboard"` found it in two files. The HTML and CSS servers answer
 /// `workspace/symbol` with `-32601`, and tree-sitter extracts no symbol from either language, so

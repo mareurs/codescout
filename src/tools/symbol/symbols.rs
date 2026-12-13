@@ -1169,6 +1169,17 @@ fn name_prefilter_needle(pattern_lower: &str) -> Option<&str> {
     identifier_shaped.then_some(last)
 }
 
+/// Whether a path (relative to the project root) lies under a `tests/fixtures` directory, at any
+/// depth. The same rule as the language detection of onboarding: a fixture does not make its
+/// language a language of the project.
+fn in_tests_fixtures(rel: &std::path::Path) -> bool {
+    let parts: Vec<_> = rel.components().collect();
+    parts.windows(2).any(|w| {
+        w[0].as_os_str() == std::ffi::OsStr::new("tests")
+            && w[1].as_os_str() == std::ffi::OsStr::new("fixtures")
+    })
+}
+
 /// Project-scope search (branch B of `Symbols::call`): one `workspace/symbol`
 /// request per language (per-language timeout), then a tree-sitter pass over every
 /// accepted file that merges in anything the LSP's own answer omitted. Body is the
@@ -1190,6 +1201,8 @@ async fn search_project_symbols(
     // Fast path: workspace/symbol — one LSP request per language instead of
     // one textDocument/documentSymbol request per file.
     let mut languages = std::collections::HashSet::new();
+    // The languages with a file outside `tests/fixtures`: see `in_tests_fixtures`.
+    let mut own_languages = std::collections::HashSet::new();
     let mut accepted_files = std::collections::HashSet::<PathBuf>::new();
     let walker = ignore::WalkBuilder::new(root)
         .hidden(true)
@@ -1211,6 +1224,9 @@ async fn search_project_symbols(
             let path = entry.path().to_path_buf();
             if let Some(lang) = ast::detect_language(&path) {
                 languages.insert(lang);
+                if !in_tests_fixtures(path.strip_prefix(root).unwrap_or(&path)) {
+                    own_languages.insert(lang);
+                }
                 accepted_files.insert(path);
             }
         }
@@ -1238,6 +1254,21 @@ async fn search_project_symbols(
     // The languages whose `workspace/symbol` answered; see the per-file pass below.
     let mut answered = std::collections::HashSet::<&str>::new();
     for lang in languages {
+        // A language found only under `tests/fixtures` is not a language of the project: its
+        // server costs a start and a wait per search for files that tree-sitter reads anyway.
+        // A project made only of fixtures keeps every leg. A language that tree-sitter cannot
+        // extract keeps its leg too, because nothing else would read its files.
+        if !own_languages.is_empty()
+            && !own_languages.contains(lang)
+            && crate::ast::parser::supports_symbol_extraction(lang)
+        {
+            tracing::debug!(
+                language = lang,
+                "workspace/symbol skipped: the language is found only under tests/fixtures; \
+                 tree-sitter reads its files"
+            );
+            continue;
+        }
         let lsp = ctx.lsp.clone();
         let root = root.to_path_buf();
         let pattern = pattern_lower.to_owned();
