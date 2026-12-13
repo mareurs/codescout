@@ -1,0 +1,108 @@
+"""Shared fake of the `codescout` module for the tests of the prompt-engineering verbs.
+
+The fixture `fake` installs a `codescout` module in `sys.modules`. Its `doc.get` answers from the nodes that a test
+adds, in the shape of a real `doc.get(include_links=True, links_direction="both")` answer. Its `run` answers from the
+lists that a test sets. The module has no write method, so a verb that writes anything fails with an `AttributeError`.
+A test calls `fake.add(...)`, `fake.list_entries(...)` and `fake.load("<verb>")`.
+"""
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parent.parent
+BOX = "knowledge/prompt-engineering"
+
+
+class CodescoutError(Exception):
+    pass
+
+
+class FakeDoc:
+    def __init__(self, owner):
+        self.owner = owner
+
+    def get(self, **kw):
+        self.owner.gets.append(kw)
+        key = kw["id"]
+        if key not in self.owner.nodes:
+            raise CodescoutError(f"`id`: no committed or working-tree document of this checkout has the key `{key}`")
+        return self.owner.nodes[key]
+
+
+class FakeBox:
+    def key(self):
+        return BOX
+
+
+class FakeCodescout(types.ModuleType):
+    CodescoutError = CodescoutError
+
+    def __init__(self, monkeypatch):
+        super().__init__("codescout")
+        self.monkeypatch = monkeypatch
+        self.nodes = {}
+        self.lists = {("box", BOX, "check", "--json"): {"suspect": []}}
+        self.gets = []
+        self.runs = []
+        self.doc = FakeDoc(self)
+        self.box = FakeBox()
+
+    def add(self, key, title, kind="fragment", out=(), inc=(), status="current", anchors=()):
+        """Add a node. `out` is a list of (rel, dst) pairs, `inc` a list of (rel, src) pairs."""
+        self.nodes[key] = {
+            "key": key,
+            "title": title,
+            "status": status,
+            "rel_path": f"docs/boxes/knowledge/prompt-engineering/{key}.md",
+            "links": {
+                "outgoing": [{"key": d, "rel_path": f"{d}.md", "rel": r, "kind": "entry", "line": 1} for r, d in out],
+                "incoming": [{"key": s, "rel_path": f"{s}.md", "rel": r, "kind": "entry", "line": 1} for r, s in inc],
+            },
+            "extra": {"entry_kind": kind, "anchors": list(anchors)},
+        }
+        return key
+
+    def link(self, src, rel, dst):
+        """Add the edge `src --rel--> dst` to both nodes, making a node of each end that does not exist yet."""
+        for key in (src, dst):
+            if key not in self.nodes:
+                self.add(key, f"Title of {key}")
+        item = {"rel_path": "x.md", "rel": rel, "kind": "entry", "line": 1}
+        self.nodes[src]["links"]["outgoing"].append({"key": dst, **item})
+        self.nodes[dst]["links"]["incoming"].append({"key": src, **item})
+
+    def list_entries(self, *keys, dropped=()):
+        """Set the answer of `box list --json`: the nodes `keys` as live entries, `dropped` as dropped ones."""
+        entries = [{"key": k, "kind": self.nodes[k]["extra"]["entry_kind"], "status": "current",
+                    "title": self.nodes[k]["title"], "path": self.nodes[k]["rel_path"]} for k in keys]
+        entries += [{"key": k, "kind": "fragment", "status": "dropped", "title": k, "path": f"{k}.md"} for k in dropped]
+        self.lists[("box", BOX, "list", "--json")] = {"entries": entries}
+
+    def run(self, *argv):
+        argv = list(argv)
+        if "--project" in argv:
+            at = argv.index("--project")
+            del argv[at : at + 2]
+        self.runs.append(tuple(argv))
+        if tuple(argv) not in self.lists:
+            raise CodescoutError(f"unexpected call {argv}")
+        return self.lists[tuple(argv)]
+
+    def load(self, name):
+        """Load `scripts/<name>.py` by path, with a fresh `promptgraph` bound to this fake."""
+        self.monkeypatch.delitem(sys.modules, "promptgraph", raising=False)
+        spec = importlib.util.spec_from_file_location(f"pe_{name}", SCRIPTS / f"{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    module = FakeCodescout(monkeypatch)
+    monkeypatch.setitem(sys.modules, "codescout", module)
+    monkeypatch.delenv("CODESCOUT_PROJECT", raising=False)
+    return module

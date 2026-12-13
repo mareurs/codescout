@@ -1,0 +1,384 @@
+"""Shared helpers of the prompt-engineering verbs: read the graph from the derived index, resolve a word, render edges.
+
+A verb reads the graph with depth-1 `doc.get(include_links=True)` calls, one per node, and caches each answer.
+Nothing here writes: a verb that needs a write has no place in this collection.
+"""
+import argparse
+import os
+import re
+from dataclasses import dataclass
+
+import codescout
+
+REFUSAL = "NOT DONE — "
+DEFAULT_RELS = ("part_of", "provides", "requires", "conflicts_with")
+ENTRY_BUDGET = 200
+CITES = "cites"
+
+
+class Refused(Exception):
+    """A reason a verb cannot answer; the verb prints `REFUSAL + str(e)` and returns 2."""
+
+
+class NoSuchKey(Refused):
+    """The key names no document of this checkout."""
+
+
+@dataclass(frozen=True)
+class Edge:
+    src: str
+    rel: str
+    dst: str
+
+    def line(self):
+        return f"{self.src} --{self.rel}--> {self.dst}"
+
+
+@dataclass
+class Node:
+    key: str
+    title: str
+    kind: str
+    status: str
+    anchors: list
+    out: list
+    inc: list
+    rel_path: str = ""
+
+
+def _read(key):
+    return codescout.doc.get(id=key, include_links=True, links_direction="both")
+
+
+class Graph:
+    """The nodes read so far. `reads` counts the `doc.get` calls, for the entry budget."""
+
+    def __init__(self, get=None):
+        self._get = get or _read
+        self._nodes = {}
+        self._missing = set()
+        self.reads = 0
+
+    def node(self, key):
+        if key in self._nodes:
+            return self._nodes[key]
+        if key in self._missing:
+            raise NoSuchKey(f"no document has the key `{key}`")
+        self.reads += 1
+        try:
+            answer = self._get(key)
+        except codescout.CodescoutError as e:
+            if "no committed or working-tree document" in str(e):
+                self._missing.add(key)
+                raise NoSuchKey(f"no document has the key `{key}`") from e
+            raise Refused(f"codescout failed on `{key}`: {e}") from e
+        links = answer.get("links") or {}
+        extra = answer.get("extra") or {}
+        node = Node(
+            key=key,
+            title=str(answer.get("title") or ""),
+            kind=str(extra.get("entry_kind") or ""),
+            status=str(answer.get("status") or ""),
+            anchors=list(extra.get("anchors") or []),
+            out=[Edge(key, l.get("rel") or CITES, l["key"]) for l in links.get("outgoing") or [] if l.get("key")],
+            inc=[Edge(l["key"], l.get("rel") or CITES, key) for l in links.get("incoming") or [] if l.get("key")],
+            rel_path=str(answer.get("rel_path") or ""),
+        )
+        self._nodes[key] = node
+        return node
+
+    def edges(self, key, direction, rels):
+        """The edges of `key` in `direction` (`out`, `in` or `both`), kept when their rel is in `rels` (`None`: any)."""
+        node = self.node(key)
+        found = []
+        if direction in ("out", "both"):
+            found += node.out
+        if direction in ("in", "both"):
+            found += node.inc
+        seen, kept = set(), []
+        for edge in found:
+            if (rels is None or edge.rel in rels) and edge not in seen:
+                seen.add(edge)
+                kept.append(edge)
+        return kept
+
+
+def _project_args():
+    root = os.environ.get("CODESCOUT_PROJECT")
+    return ["--project", root] if root else []
+
+
+def live_entries(box_key):
+    """The entries of `box_key` whose status is `current`, as `box list --json` prints them."""
+    try:
+        answer = codescout.run("box", *_project_args(), box_key, "list", "--json")
+    except codescout.CodescoutError as e:
+        raise Refused(f"codescout failed: {e}") from e
+    entries = answer.get("entries") if isinstance(answer, dict) else None
+    if not isinstance(entries, list):
+        raise Refused(f"`codescout box {box_key} list --json` returned no `entries` list")
+    return [e for e in entries if e.get("status") == "current"]
+
+
+def resolve(word, box_key, graph, kind=None):
+    """The key that `word` names: an exact key, else the one live entry whose key or title holds `word`.
+
+    With `kind`, the entry must be of that kind: an exact key of another kind is refused, and the search skips them.
+    """
+    try:
+        found = graph.node(word)
+    except NoSuchKey:
+        found = None
+    if found is not None:
+        if kind and found.kind != kind:
+            raise Refused(f"`{word}` is {found.kind or 'no entry'}, not a {kind}")
+        return word
+    needle = word.lower()
+    hits = [
+        e
+        for e in live_entries(box_key)
+        if (not kind or e.get("kind") == kind)
+        and (needle in str(e.get("key", "")).lower() or needle in str(e.get("title", "")).lower())
+    ]
+    what = f"live {kind}" if kind else "live entry"
+    if not hits:
+        raise Refused(f"`{word}` is no key, and no {what} of {box_key} has it in its key or title")
+    if len(hits) > 1:
+        shown = ", ".join(f"`{e['key']}`" for e in hits[:5])
+        more = f" and {len(hits) - 5} more" if len(hits) > 5 else ""
+        raise Refused(f"`{word}` matches {len(hits)} entries: {shown}{more}; give one key")
+    return hits[0]["key"]
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Refused(message)
+
+
+def parse(args, spec):
+    """Parse `args`. `spec` is a list of `(names, kwargs)` pairs for `add_argument`; a bad argument raises `Refused`."""
+    parser = _Parser(add_help=False, allow_abbrev=False)
+    for names, kwargs in spec:
+        parser.add_argument(*names, **kwargs)
+    return parser.parse_args(args)
+
+
+def rels_of(values):
+    """The rels to walk: `None` for `any`, the values given, or the four default rels."""
+    if "any" in values:
+        return None
+    return set(values) if values else set(DEFAULT_RELS)
+
+
+def describe_rels(rels):
+    return "any" if rels is None else ",".join(sorted(rels))
+
+
+def none_found(start, direction, rels, depth):
+    """The negative line: it names what was searched."""
+    return f"no edges of {start} (direction {direction}, rels {describe_rels(rels)}, depth {depth})"
+
+
+def title_lines(keys, graph):
+    """`<key>: <title>` for each key, in order; an entry that the index does not hold is named as such."""
+    lines = []
+    for key in keys:
+        try:
+            title = graph.node(key).title
+        except NoSuchKey:
+            title = "(not in the index)"
+        lines.append(f"{key}: {title}")
+    return lines
+
+
+def render(edges, graph):
+    """The edge lines, a blank line, then `<key>: <title>` once per node in order of first appearance."""
+    order = []
+    for e in edges:
+        for key in (e.src, e.dst):
+            if key not in order:
+                order.append(key)
+    return [e.line() for e in edges] + [""] + title_lines(order, graph)
+
+
+def budget_line():
+    return f"stopped after reading {ENTRY_BUDGET} entries; narrow --rel or --depth"
+
+
+def _other(edge, key):
+    return edge.dst if edge.src == key else edge.src
+
+
+def walk(graph, start, direction, rels, depth):
+    """Breadth-first walk of up to `depth` hops from `start`.
+
+    Returns `(edges, truncated)`: each edge once, in visit order. Every entry that an edge reaches is read when it
+    is found, so its title is cached. `truncated` is true when the walk stopped because `graph.reads` reached
+    `ENTRY_BUDGET`; an edge whose far end could not be read is then left out.
+    """
+    graph.node(start)
+    seen, seen_edges, edges = {start}, set(), []
+    frontier = [start]
+    for _ in range(depth):
+        found = []
+        for key in frontier:
+            for edge in graph.edges(key, direction, rels):
+                if edge in seen_edges:
+                    continue
+                far = _other(edge, key)
+                if far not in seen:
+                    if graph.reads >= ENTRY_BUDGET:
+                        return edges, True
+                    try:
+                        graph.node(far)
+                    except NoSuchKey:
+                        pass
+                    seen.add(far)
+                    found.append(far)
+                seen_edges.add(edge)
+                edges.append(edge)
+        frontier = found
+    return edges, False
+
+
+def shortest_path(graph, a, b, rels, depth):
+    """The shortest chain of edges from `a` to `b`, crossing edges in either direction.
+
+    Returns `(hops, truncated)`. `hops` is a list of `(edge, "out" | "in")`, `"out"` when the edge was crossed from
+    its `src`; `[]` when `a == b`; `None` when no chain of at most `depth` hops exists. `truncated` is true when the
+    search stopped at `ENTRY_BUDGET` reads, so a `None` then is not a proof that no chain exists.
+    """
+    if a == b:
+        return [], False
+    came = {a: None}
+    frontier = [a]
+    for _ in range(depth):
+        found = []
+        for key in frontier:
+            if graph.reads >= ENTRY_BUDGET:
+                return None, True
+            for edge in graph.edges(key, "both", rels):
+                far = _other(edge, key)
+                if far in came:
+                    continue
+                came[far] = (key, edge, "out" if edge.src == key else "in")
+                if far == b:
+                    hops = []
+                    while came[far] is not None:
+                        prev, hop_edge, way = came[far]
+                        hops.append((hop_edge, way))
+                        far = prev
+                    return hops[::-1], False
+                found.append(far)
+        frontier = found
+    return None, False
+
+
+def hop_line(edge, way):
+    """One hop of a path, written so that the line reads along the path."""
+    if way == "out":
+        return f"{edge.src} --{edge.rel}--> {edge.dst}"
+    return f"{edge.dst} <--{edge.rel}-- {edge.src}"
+
+
+class SegmentError(Exception):
+    """A segment name that does not name exactly one segment of a text."""
+
+
+class SegmentNotFound(SegmentError):
+    pass
+
+
+class SegmentAmbiguous(SegmentError):
+    """The name is on several `@seg` lines; `lines` holds their 1-indexed numbers."""
+
+    def __init__(self, lines):
+        super().__init__(f"segment name on lines {lines}")
+        self.lines = lines
+
+
+_SURFACE_PREFIX = "<!-- @surface "
+_SEG_PREFIX = "<!-- @seg "
+_CLOSE_SUFFIX = " -->"
+_END_MARKER = "<!-- @end -->"
+
+
+def _marker_body(trimmed, prefix):
+    """The body between `prefix` and ` -->`; none when the line has another shape or its body holds `<!--`."""
+    if not trimmed.startswith(prefix):
+        return None
+    rest = trimmed[len(prefix) :]
+    if not rest.endswith(_CLOSE_SUFFIX):
+        return None
+    body = rest[: -len(_CLOSE_SUFFIX)]
+    return None if "<!--" in body else body
+
+
+def _classify(line):
+    """`("end",)`, `("surface",)`, `("seg", name)` or `None`: port of `classify` in `src/markdown/prompt_markers.rs`."""
+    trimmed = line.strip()
+    if trimmed == _END_MARKER:
+        return ("end",)
+    if _marker_body(trimmed, _SURFACE_PREFIX) is not None:
+        return ("surface",)
+    name = _marker_body(trimmed, _SEG_PREFIX)
+    return None if name is None else ("seg", name)
+
+
+def _scan(text):
+    """Every `@seg` segment of `text`, in order, as `(name, line, text)`: port of `scan` in the same file."""
+    lines = re.findall(r"[^\n]*\n|[^\n]+", text)
+    found, open_at = [], None
+    for idx, line in enumerate(lines):
+        marker = _classify(line)
+        if marker is None:
+            continue
+        if open_at is not None:
+            at, start = open_at
+            found[at][2] = "".join(lines[start:idx])
+            open_at = None
+        if marker[0] == "seg":
+            found.append([marker[1], idx + 1, ""])
+            open_at = (len(found) - 1, idx + 1)
+    if open_at is not None:
+        at, start = open_at
+        found[at][2] = "".join(lines[start:])
+    return found
+
+
+def segment_text(text, name):
+    """The text of the segment `name`: port of `segment_text` in `src/markdown/prompt_markers.rs`.
+
+    Lines split on `\\n` only, each keeping its newline. Raises `SegmentNotFound`, or `SegmentAmbiguous` when the
+    name is on several `@seg` lines.
+    """
+    hits = [s for s in _scan(text) if s[0] == name]
+    if not hits:
+        raise SegmentNotFound(name)
+    if len(hits) > 1:
+        raise SegmentAmbiguous([s[1] for s in hits])
+    return hits[0][2]
+
+
+def split_anchor(anchor):
+    """`("path", "@seg")` for `path#@seg sha256:…`, `("path", "SYMBOL")` for a symbol, `("path", None)` for a file."""
+    target = anchor.split(" sha256:")[0].strip()
+    path, sep, fragment = target.partition("#")
+    return path, (fragment if sep else None)
+
+
+def drifted(box_key):
+    """The repo-relative paths of the entries that the check of `box_key` lists with a changed or gone anchor."""
+    try:
+        answer = codescout.run("box", *_project_args(), box_key, "check", "--json")
+    except codescout.CodescoutError as e:
+        raise Refused(f"codescout failed: {e}") from e
+    suspect = answer.get("suspect") if isinstance(answer, dict) else None
+    if not isinstance(suspect, list):
+        raise Refused(f"`codescout box {box_key} check --json` returned no `suspect` list")
+    paths = set()
+    for line in suspect:
+        path, sep, reason = str(line).partition(": suspect: ")
+        if sep and reason.startswith("anchor ") and ("changed" in reason or "gone" in reason):
+            paths.add(path)
+    return paths
