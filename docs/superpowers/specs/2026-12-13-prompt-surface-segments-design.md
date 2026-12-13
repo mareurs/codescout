@@ -1,0 +1,143 @@
+---
+anchors:
+- build.rs#emit_prompt_surfaces sha256:86adac8f5df6e3b8a32e39343ba14b4d6a67f4db9e0350508b75de47642a5363
+- build.rs#extract_surface sha256:5a23b7441c7d219146415c1060e6779c1f12e007542553319b75cca1512c81d4
+- src/prompts/source.rs#extract_surface sha256:1ed636425ef4b2b050e36a88de7394503a99d8968e3f2773c8230babdfeac41e
+- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:a26218589a804199e395aeb8f1e1eb0557edd8765ca72c5f53601e48a6b8ff88
+- src/librarian/lifecycle/anchor/mod.rs#impl Source/cut sha256:fa8162ecf6cb801e59fda7616207604e43052531619adae9b8ea988e336d061f
+- src/prompts/mod.rs#topic_body sha256:31f5cea2ffa97795959b349f19f01ce6ff1e0d6e4bf7ea2c030b58cffc758edb
+---
+
+# Prompt surfaces in named segments
+
+Date: 2026-12-13. Status: draft, for the operator's approval. Project 1 of 2; project 2 is
+[[2026-12-13-prompt-engineering-graph-design]], which anchors its fragments on these segments.
+
+## Intent
+
+The operator wants every prompt surface of codescout refactored into named segments, so that one
+rule or one block of a prompt can be addressed by name: anchored by a box entry, found, and later
+assembled. The immediate user is the prompt-engineering graph (project 2): a `fragment` entry must
+anchor exactly one rule, and today an anchor reaches no finer than a markdown heading
+(`parse_target`, `src/librarian/lifecycle/anchor/mod.rs:122`), while `## Iron Laws` in
+`src/prompts/source.md` holds six rules under one heading.
+
+The longer aim is step "A" of project 2: code that assembles prompts from segments by name. This
+project must not block it.
+
+## Decided by the operator (2026-12-13)
+
+- **Form S1: markers inside the existing files**, not one file per segment. A prompt stays readable
+  as one file.
+- **Scope:** the two surfaces of `src/prompts/source.md` (`server_instructions`,
+  `onboarding_prompt`), every guide in `src/prompts/guides/`, and
+  `src/prompts/workspace_onboarding_prompt.md`. **Tool descriptions (`tools/list`) are out.**
+
+## Goals
+
+- A segment marker, one family with the existing `@surface` marker:
+  ```
+  <!-- @seg iron-law-full-read -->
+  1. NEVER full-read source → symbols(path) overview, …
+  <!-- @seg iron-law-edit-code -->
+  2. NEVER text-edit structural code → edit_code (LSP-aware).
+  ```
+  A segment runs from its marker line to the next `@seg` marker, the `@end` of its surface, or the
+  end of the file. The marker line is alone on its line (the line-anchored rule of
+  `extract_surface`, `src/prompts/source.rs:46`).
+- **Every byte of a surface lies in exactly one segment** (full coverage), so a surface is the
+  concatenation of its segments. This is what makes step "A" possible later.
+- **The agent receives the same bytes as today.** Markers are removed before the text is compiled in.
+  For every surface in scope, the shipped text after this change equals the shipped text before it,
+  byte for byte.
+- **A new anchor form, `path.md#@<segment>`**, which cuts the segment's text (without its marker
+  line) and hashes it, like a heading anchor cuts a section. It serves every box (`context-map`
+  included), not only project 2.
+- One parser of segment markers in the crate; the build script's copy follows the existing
+  "duplicate of — keep in sync" rule of `extract_surface` and gets a test that the two agree.
+
+## Non-goals
+
+- Assembling a surface from segments at run time (step "A").
+- Tool descriptions; `.codescout/system-prompt.md` (a user file read from disk, not compiled in);
+  `memory-templates.md`; `shape_census.txt`.
+- Changing what any prompt says. Moving a line, rewording or fixing text is out of scope: the
+  byte-equality check forbids it.
+- A segment registry, an index file or any list of segments outside the files themselves.
+
+## Anti-goals
+
+- A second marker system next to `@surface`. `@seg` uses the same comment shape, the same line rule
+  and the same parser module.
+- Markers in shipped bytes. A marker that reaches an agent costs tokens on every session and is noise.
+- A refactor whose equality check could pass on changed text (see Verification).
+
+## Constraints (verified 2026-12-13)
+
+- `build.rs` slices `source.md` into `OUT_DIR` (`emit_prompt_surfaces`, `build.rs:140`) and holds a
+  copy of `extract_surface` (`build.rs:179`), because a build script cannot `use` crate code.
+- Guides are compiled in directly with `include_str!("guides/<topic>.md")`
+  (`src/prompts/mod.rs:744-767`, `topic_body`), and so is `workspace_onboarding_prompt.md`
+  (`src/prompts/mod.rs:1000`). They must go through the build script (or an equivalent const-time
+  strip) so their markers are removed. `src/server.rs:3348` also includes `guides/librarian.md`.
+- Tests read some guides with `include_str!` directly (`src/prompts/mod.rs:2741`, `:2911`); they will
+  see markers unless they read the stripped text.
+- The anchor cut dispatches on the target kind in one place: `Source::cut`
+  (`src/librarian/lifecycle/anchor/mod.rs:242`), with `parse_target` (`:122`) and `Display` (`:55`).
+  Today `path.md#@x` parses as a heading named `@x`; the new form takes precedence when the
+  fragment starts with `@`.
+- `src/prompts/withhold.rs` cuts shipped prose into units (`units_of`); it runs on the stripped text,
+  so markers do not change it.
+
+## Approaches
+
+- **S1, markers in place** — chosen by the operator. Cost: Rust changes in `build.rs`, the guide
+  includes and the anchor subsystem.
+- **S2, one file per segment and a list per surface** — rejected: hundreds of small files, and no
+  file holds a whole prompt, so an agent editing a prompt cannot guess which file to open. Its one
+  advantage (whole-file anchors work today) is bought back by the new anchor form.
+- **(c) A heading per rule** — rejected: changes shipped bytes, the slice cap and snapshot fixtures.
+
+## Design
+
+### Segment names
+
+- Lowercase words joined by `-`, unique within one file. A name says what the segment holds
+  (`iron-law-full-read`, `quickref-know-name`), not where it is (`section-2`).
+- Size: one rule, one list item that is copied or dropped as a unit, or one block that only makes
+  sense whole (a table, a code example with its lead-in). A heading line belongs to the segment that
+  follows it.
+
+### Verification of byte equality
+
+Before the first marker is added, record the shipped text of every surface in scope (the
+`OUT_DIR` slices and every `topic_body` / const body) as a fixture of SHA-256 hashes. After the
+change, a test computes the same hashes from the compiled consts and compares. The fixture is
+removed or turned into a regular snapshot at the end. A test proves it can fail: one marker left
+unstripped makes it red.
+
+### Checks
+
+- A surface in scope with a byte outside any segment, a duplicate name in a file, or a malformed
+  marker fails a test that runs in the gate.
+- The anchor tests gain the segment form: parse, display, cut, and drift when the segment's text
+  changes but the rest of the file does not.
+
+### Prompt editing guide
+
+`src/prompts/README.md` gains a short section: what a segment is, the name rule, that every byte is
+in one, and that the marker is stripped. The "prompt surface moves with the behaviour" rule applies.
+
+## Left to the builder
+
+- Whether guides go through `build.rs` into `OUT_DIR` or are stripped by a `const fn`; whichever
+  keeps one parser and works with the build-script reuse across checkouts noted in
+  `emit_prompt_surfaces`.
+- The segment boundaries and names of each file, within the size rule.
+- The order of files (`source.md` first is suggested: project 2's seed uses it).
+
+## Revisit when
+
+- Step "A" starts: segments become the units the code assembles; a list of segments per surface
+  may appear then, not before.
+- The tool descriptions need fragments: they are Rust strings and need their own design.

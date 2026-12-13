@@ -8,7 +8,9 @@ anchors:
 
 # Prompt engineering graph: prompts decomposed into fragments and features, with traversal verbs
 
-Date: 2026-12-13. Status: draft, for the operator's approval.
+Date: 2026-12-13. Status: draft, for the operator's approval. Project 2 of 2: it rests on project 1,
+[[2026-12-13-prompt-surface-segments-design]], which splits every prompt surface into named
+segments and adds the anchor form `path.md#@<segment>`. A fragment is one segment.
 
 ## Intent
 
@@ -62,7 +64,8 @@ the trigger for moving them into Rust (see Approaches).
 ## Non-goals
 
 - Assembling prompts at run time from the box (step "A").
-- Any change in Rust. No new core verb, no change to `doc graph` (depth 1–3, outgoing only, stays).
+- Any change in Rust beyond project 1. No new core verb, no change to `doc graph` (depth 1–3,
+  outgoing only, stays).
 - The collection in the overseer repository. The template makes it possible; making it is a
   separate step in that repository.
 - The decisions-and-ADR graph. The generic verbs (`graph`, `neighbors`, `path`) will work on it, but
@@ -95,10 +98,11 @@ the trigger for moving them into Rust (see Approaches).
   use: `docs/boxes/codescout/recon/scripts/lessons.py` with `tests/test_lessons.py`.
 - **`codescout box new` copies a template's `scripts/` folder** into the new collection, and takes a
   template by name or by folder path.
-- **There is no CLI or `doc` action that returns a Rust symbol's body.** `compose` can read the text of
-  a `path.md#heading` anchor or a whole-file anchor directly; for a `path#symbol` anchor it prints the
-  anchor and says to read it with `symbols(name=…, include_body=true)`. Most prompt text of codescout
-  is markdown (`src/prompts/source.md` and the guides), so most fragments get heading anchors.
+- **A fragment is one segment of project 1** and is anchored `path.md#@<segment>` (operator,
+  2026-12-13: "refactor the whole surface by segment", form S1). `compose` cuts the segment's text
+  from the file by its marker, with the same rule as project 1's parser. There is no CLI or `doc`
+  action that returns a Rust symbol's body, so a fragment outside the scope of project 1 (a Rust
+  const) prints its anchor and says to read it with `symbols(name=…, include_body=true)`.
 - **Shared checkout.** Many sessions write at once, so one file per node (not one graph file) avoids
   write conflicts, and new entries commit through the box (`commit: new-entries`).
 
@@ -138,7 +142,7 @@ A fragment, for example:
 
 ```markdown
 title: The navigation quickref routes "find X" to codescout tools by what the agent knows
-kind: fragment, anchors: [src/prompts/source.md#Search/Edit decision quickref sha256:…]
+kind: fragment, anchors: [src/prompts/source.md#@quickref-know-name sha256:…]
 
 **Holds:** a table from what the agent knows (a name, a description, a pattern) to the tool to call.
 
@@ -174,8 +178,8 @@ helper module beside the verb files is importable and is not listed as a verb).
      pulled them in, and exit 1 with no composed text.
   4. Order: the `requires` order first (a required fragment before the one that requires it), then the
      order of the asked features.
-  5. Print, per fragment: its key, its anchor, then its text read at the anchor (heading or file), or
-     the read-it-yourself line for a symbol anchor.
+  5. Print, per fragment: its key, its anchor, then its segment text, or the read-it-yourself line
+     for a symbol anchor.
   A feature that no live fragment provides is an error line naming the feature; the rest still
   composes, and the exit code is 1.
   A fragment whose anchor has drifted (the stored hash no longer matches the code, which
