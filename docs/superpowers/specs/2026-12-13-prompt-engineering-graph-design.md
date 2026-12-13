@@ -3,7 +3,7 @@ anchors:
 - src/librarian/lifecycle/relations.rs#rel_of_label sha256:32c4e627a60d7b5865083b526001dcafe8e48e7c318d5817c2349ed06d9d2c41
 - src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:aec46e39786ca2dcd7f699d02fd746f1b16041f934bd242483246e759962324f
 - src/librarian/tools/graph.rs#derived_graph sha256:554e2212f3262f1f76cae9bfb624010dabb44f80ce3f0a40caad2c070a740b68
-- .codescout/box/templates/context-map/readme.md sha256:ec0448923bfea74bf8f86c90f6b7620863fa2b58718f7b4ca74928fd16d6952c
+- .codescout/box/templates/context-map/readme.md sha256:02a1b4c1e040006f8540edbda0bc58e0a6031445cc6cbb924a7484f778325e05
 ---
 
 # Prompt engineering graph: prompts decomposed into fragments and features, with traversal verbs
