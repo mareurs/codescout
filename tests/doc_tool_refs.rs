@@ -444,6 +444,10 @@ fn present_tense_surfaces() -> Vec<PathBuf> {
     }
     walk_md(&root.join("docs/manual"), &mut out);
     walk_md(&root.join("src/prompts/guides"), &mut out);
+    walk_md(
+        &root.join("docs/boxes/context-engineering/composition/files"),
+        &mut out,
+    );
     walk_md(&root.join("docs/architecture"), &mut out);
 
     for f in [

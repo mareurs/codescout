@@ -425,10 +425,14 @@ pub const DEFAULT_AUDIT_CODE_GLOBS: &[&str] = &[
 /// The eval's README and write-up sit outside `runs/` and stay scanned. `*` crosses
 /// `/` under `Glob::new`'s defaults, so a `runs/` at any depth below `data/` is
 /// excluded; that directory was the only one when this was added.
+///
+/// `docs/boxes/context-engineering/composition/files/**` holds the box text files the build
+/// assembles into the prompt surfaces: prompt payloads like `src/prompts/guides/**`, not citations.
 pub const DEFAULT_AUDIT_EXCLUDES: &[&str] = &[
     "docs/agents/**",
     "docs/lessons/**",
     "docs/evals/data/*/runs/**",
+    "docs/boxes/context-engineering/composition/files/**",
     "src/prompts/guides/**",
     "src/prompts/source.md",
     "src/prompts/memory-templates.md",
@@ -2450,12 +2454,12 @@ mod tests {
 
     #[test]
     fn prompt_payload_excludes_survive_a_glob_widening_but_spare_the_readme() {
-        // The four src/prompts entries are inert under today's
-        // DEFAULT_AUDIT_GLOBS — no include pattern reaches that directory
+        // The src/prompts and box-text entries are inert under today's
+        // DEFAULT_AUDIT_GLOBS — no include pattern reaches those directories
         // except `**/README.md`, so the payloads are already silent. They
         // exist for the widening that would END that silence, so the widening
         // is what this test simulates: a default-scan assertion would pass
-        // just as happily with the four entries deleted.
+        // just as happily with the entries deleted.
         let tmp = TempDir::new().unwrap();
         let prompts = tmp.path().join("src/prompts");
         std::fs::create_dir_all(prompts.join("guides")).unwrap();
@@ -2468,8 +2472,17 @@ mod tests {
         }
         std::fs::write(prompts.join("guides/iron-laws-detail.md"), "# Guide\n").unwrap();
         std::fs::write(prompts.join("README.md"), "# Prompts\n").unwrap();
+        // The box text files are prompt payloads too: a `docs/**` widening must not reach them.
+        let box_text = tmp
+            .path()
+            .join("docs/boxes/context-engineering/composition/files/k");
+        std::fs::create_dir_all(&box_text).unwrap();
+        std::fs::write(box_text.join("a.md"), "# Box text\n").unwrap();
 
-        let widened = vec!["src/prompts/**/*.md".to_string()];
+        let widened = vec![
+            "src/prompts/**/*.md".to_string(),
+            "docs/**/*.md".to_string(),
+        ];
         let excludes: Vec<String> = DEFAULT_AUDIT_EXCLUDES
             .iter()
             .map(|s| s.to_string())
@@ -2488,16 +2501,17 @@ mod tests {
         assert_eq!(
             kept,
             vec!["src/prompts/README.md"],
-            "a widened include set must still drop the four payload patterns, \
-             and must still keep the README — its refs are real citations"
+            "a widened include set must still drop the payload patterns \
+             (the box text files among them), and must still keep the README — \
+             its refs are real citations"
         );
 
         // Discriminator: the same widening without the excludes pulls in all five.
         let unguarded = collect_markdown_files(tmp.path(), &widened, &[]).unwrap();
         assert_eq!(
             unguarded.len(),
-            5,
-            "sanity: the widened glob really does reach all five files, so the \
+            6,
+            "sanity: the widened glob really does reach all six files, so the \
              assertion above is measuring the excludes and not the glob"
         );
     }
