@@ -2635,8 +2635,40 @@ mod tests {
     }
 
     /// `(label, raw text)` of each prompt file or `source.md` surface slice that is split into
-    /// `<!-- @seg -->` segments; each content task appends the files it segments.
-    const SEGMENTED: &[(&str, &str)] = &[];
+    /// `<!-- @seg -->` segments; each content task appends the files it segments. A function, not a
+    /// const: a surface slice comes from `extract_surface`, which is not `const`.
+    fn segmented() -> Vec<(&'static str, &'static str)> {
+        let surface = |name| {
+            crate::prompts::source::extract_surface(crate::prompts::source::SOURCE, name)
+                .unwrap_or_else(|| panic!("source.md has no surface {name}"))
+        };
+        vec![
+            (
+                "src/prompts/source.md#server_instructions",
+                surface("server_instructions"),
+            ),
+            (
+                "src/prompts/source.md#onboarding_prompt",
+                surface("onboarding_prompt"),
+            ),
+            (
+                "src/prompts/guides/project-activation-bootstrap.md",
+                include_str!("guides/project-activation-bootstrap.md"),
+            ),
+            (
+                "src/prompts/guides/project-activation-bootstrap-subagent.md",
+                include_str!("guides/project-activation-bootstrap-subagent.md"),
+            ),
+            (
+                "src/prompts/guides/project-activation-bootstrap-reminder.md",
+                include_str!("guides/project-activation-bootstrap-reminder.md"),
+            ),
+            (
+                "src/prompts/guides/iron-laws-detail.md",
+                include_str!("guides/iron-laws-detail.md"),
+            ),
+        ]
+    }
 
     /// What the guard below looks for in text that ships.
     fn holds_seg_marker(text: &str) -> bool {
@@ -2645,7 +2677,7 @@ mod tests {
 
     #[test]
     fn every_segmented_text_is_covered() {
-        for (label, raw) in SEGMENTED {
+        for (label, raw) in segmented() {
             if let Err(e) = crate::markdown::prompt_markers::segments(raw) {
                 panic!("{label} does not parse into segments: {e}");
             }
