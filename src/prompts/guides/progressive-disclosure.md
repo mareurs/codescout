@@ -60,6 +60,12 @@ path. A line wider than the inline budget is shown clipped and marked, and
 `sed -n` or plain `grep` cannot page inside it: print the part you need with
 `grep -o 'PATTERN[^,]*'`.
 
+<!-- @seg write-answer-lines-checked -->
+## What a write answer says
+<!-- serves: create_file, edit_file, edit_code -->
+
+`lines` names the lines the write changed, in the file as it is now (`"313-372"`; at most 10, then `"+N more"`). `checked` names the checks that ran and passed: `syntax` (the edit added no parse error), `symbols` (no symbol was lost). Use `lines` for the next edit instead of reading the file again. An empty `checked` means only that the bytes were written: read the file if the result matters.
+
 <!-- @seg buffer-internals-reading-makes-no-buffer -->
 ## Buffer internals
 
