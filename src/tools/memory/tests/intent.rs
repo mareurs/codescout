@@ -34,10 +34,10 @@ fn refusal(err: &anyhow::Error) -> &RecoverableError {
 }
 
 #[test]
-fn the_schema_advertises_the_ten_intent_actions_in_order() {
+fn the_schema_advertises_the_eight_topic_actions_in_order() {
     assert_eq!(
         advertised(),
-        ["read", "list", "add", "edit", "now", "close", "drop", "write", "delete", "reviewed"]
+        ["read", "list", "add", "edit", "drop", "write", "delete", "reviewed"]
     );
     let schema = Memory.input_schema();
     let mut props: Vec<&str> = schema["properties"]
@@ -50,15 +50,10 @@ fn the_schema_advertises_the_ten_intent_actions_in_order() {
     let mut want = vec![
         "action",
         "topic",
-        "box",
         "subject",
-        "kind",
         "content",
         "old_string",
         "new_string",
-        "new_title",
-        "status",
-        "fields",
         "query",
         "limit",
         "sections",
@@ -68,13 +63,16 @@ fn the_schema_advertises_the_ten_intent_actions_in_order() {
         "project_id",
     ];
     want.sort_unstable();
-    assert_eq!(props, want, "title, bucket and id leave the schema");
+    assert_eq!(
+        props, want,
+        "the box parameters leave the schema, `project_id` stays; the box route still answers"
+    );
 }
 
 #[test]
 fn every_advertised_mutating_action_is_a_write_and_reads_are_not() {
     let actions = advertised();
-    assert_eq!(actions.len(), 10, "{actions:?}");
+    assert_eq!(actions.len(), 8, "{actions:?}");
     for action in &actions {
         let reads = matches!(action.as_str(), "read" | "list");
         assert_eq!(
@@ -99,7 +97,14 @@ fn every_advertised_mutating_action_is_a_write_and_reads_are_not() {
 #[tokio::test]
 async fn the_unadvertised_actions_stay_writes_and_stay_dispatched() {
     let actions = advertised();
-    for action in ["remember", "recall", "forget", "refresh_anchors"] {
+    for action in [
+        "remember",
+        "recall",
+        "forget",
+        "refresh_anchors",
+        "now",
+        "close",
+    ] {
         assert!(
             !actions.iter().any(|a| a == action),
             "`{action}` is not advertised"

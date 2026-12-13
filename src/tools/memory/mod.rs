@@ -1185,8 +1185,8 @@ impl Tool for Memory {
     }
 
     fn description(&self) -> &str {
-        "Project memory. Topics (`topic`): read, list, add, edit or drop a section, write a whole \
-         topic, delete, reviewed. Boxes (`box`): list, read with query, add, edit, now, close."
+        "Project memory topics: read, list, add, edit or drop a section, write a whole topic, \
+         delete, reviewed. Boxes are `codescout box`, not this tool."
     }
 
     fn long_docs(&self) -> Option<&str> {
@@ -1197,11 +1197,11 @@ impl Tool for Memory {
              path-like key such as `\"architecture/overview\"`. A topic is stable reference \
              knowledge, organised in sections.\n\
              \n\
-             **Boxes** (`box`): lifecycle collections (a folder whose `readme.md` declares \
-             `entry_kinds`, `fields` and `statuses`), such as `residuals`. An entry records the \
-             state of a work stream, a finding or a decision. Every box change goes through the \
-             `doc` tool, so the box's own checks apply. An entry made here is written to the \
-             working tree and is not committed.\n\
+             **Boxes** are not in this tool's schema: use `codescout box <key> <verb>` in a shell. \
+             A `box` argument still works for old callers: lifecycle collections (a folder whose \
+             `readme.md` declares `entry_kinds`, `fields` and `statuses`), such as `residuals`. An \
+             entry made here is written to the working tree and is not committed. Every box change \
+             goes through the `doc` tool, so the box's own checks apply.\n\
              \n\
              Pass exactly one of `topic` and `box`.\n\
              \n\
@@ -1259,20 +1259,15 @@ impl Tool for Memory {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["read", "list", "add", "edit", "now", "close", "drop", "write", "delete", "reviewed"],
-                    "description": "add/edit/drop: one topic section. now: a box entry's ## Now. close: a box entry. write: a whole topic. reviewed: re-hash a topic's anchors."
+                    "enum": ["read", "list", "add", "edit", "drop", "write", "delete", "reviewed"],
+                    "description": "add/edit/drop: one topic section. write: a whole topic. reviewed: re-hash a topic's anchors."
                 },
-                "topic": { "type": "string", "description": "Memory topic key, e.g. 'architecture'. Pass topic or box, not both." },
-                "box": { "type": "string", "description": "Box key (a collection), e.g. 'residuals'." },
-                "subject": { "type": "string", "description": "Section heading, or box entry title." },
-                "kind": { "type": "string", "description": "For add to a box: one of its entry_kinds." },
-                "content": { "type": "string", "description": "For add, now, close (the reason), write." },
-                "old_string": { "type": "string", "description": "For edit: text occurring once in the section or entry." },
+                "topic": { "type": "string", "description": "Memory topic key, e.g. 'architecture'." },
+                "subject": { "type": "string", "description": "Section heading." },
+                "content": { "type": "string", "description": "For add, write." },
+                "old_string": { "type": "string", "description": "For edit: text occurring once in the section." },
                 "new_string": { "type": "string", "description": "For edit." },
-                "status": { "type": "string", "description": "For close: a terminal status of the box. For edit of a box entry: a status that is not terminal." },
-                "fields": { "type": "object", "description": "For add to a box: its declared fields. For edit of a box entry: the declared fields to set (null deletes one)." },
-                "new_title": { "type": "string", "description": "For edit of a box entry: its new title, in place of old_string and new_string." },
-                "query": { "type": "string", "description": "For read: search by meaning, in topics or the box." },
+                "query": { "type": "string", "description": "For read: search the topics by meaning." },
                 "limit": { "type": "integer", "description": "For read with query (default 5)." },
                 "sections": {
                     "type": "array",
@@ -1294,9 +1289,8 @@ impl Tool for Memory {
             &input,
             "action",
             &[],
-            "Pass the operation, e.g. action=\"read\". One of: read, list, add, edit, now, \
-             close, drop, write, delete, reviewed. Topic actions take `topic`, box actions \
-             take `box`; read with `query` alone searches the topics by meaning.",
+            "Pass the operation, e.g. action=\"read\". One of: read, list, add, edit, drop, \
+             write, delete, reviewed. read with `query` alone searches the topics by meaning.",
         )?;
         // `reviewed` is the `refresh_anchors` arm: one code path under the advertised and the
         // unadvertised name. `read` with a query and no topic or box runs the `recall` arm
