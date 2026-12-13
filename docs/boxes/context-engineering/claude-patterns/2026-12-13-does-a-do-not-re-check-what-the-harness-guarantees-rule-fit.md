@@ -2,12 +2,13 @@
 kind: entry
 status: open
 title: Does a 'do not re-check what the harness guarantees' rule fit a repository whose law is ALWAYS VERIFY?
-codescout: unverified
+codescout: partial
 created: 2026-12-13
 entry_kind: question
 layer: policy
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 edited:codescout codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 marked_by: none
 retrieved: 2026-12-13
 source: Claude Code/Read, Skill
@@ -21,4 +22,4 @@ surface: tool-description
 
 **Pattern:** the tool names the check that is wasted, because the harness already makes it. It saves a turn per edit.
 
-**codescout:** unverified. `CLAUDE.md` says "Do not hypothesise but ALWAYS VERIFY". The two agree if a tool's error is the verification; an entry should say which codescout writes give that guarantee.
+**codescout:** partial. `edit_code` checks its own write: it re-parses the file, rolls back a replace that lost symbols or broke the syntax, and sets `corruption_check: "skipped"` when it could not check (`src/tools/symbol/edit_code.rs:444-667`). So its answer is the verification, and it says when it is not. No codescout response tells the agent that a re-read is not needed; a write such as `create_file` returns `{"status":"ok",…}` only.

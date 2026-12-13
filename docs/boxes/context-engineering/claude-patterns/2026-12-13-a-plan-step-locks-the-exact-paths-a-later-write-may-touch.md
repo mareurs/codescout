@@ -2,12 +2,13 @@
 kind: entry
 status: open
 title: A plan step locks the exact paths a later write may touch, and writes without its token are refused
-codescout: unverified
+codescout: partial
 created: 2026-12-13
 entry_kind: pattern
 layer: contract
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 edited:codescout codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 marked_by: none
 retrieved: 2026-12-13
 source: Claude Code/DesignSync
@@ -21,4 +22,4 @@ surface: tool-description
 
 **Pattern:** a capability token from a reviewed plan. The order of calls is enforced by the server, not asked for in a prompt.
 
-**codescout:** unverified.
+**codescout:** partial. The dangerous-command gate holds a command and hands back an `@ack_*` handle; a replay runs the held command, not a new one (`src/tools/run_command/observe.rs:199-211`, `get_dangerous`). That binds one action to one token. No codescout call locks a set of paths before a batch of writes.

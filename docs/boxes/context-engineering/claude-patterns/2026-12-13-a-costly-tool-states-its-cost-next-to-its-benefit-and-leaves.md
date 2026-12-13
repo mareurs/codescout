@@ -2,12 +2,13 @@
 kind: entry
 status: open
 title: A costly tool states its cost next to its benefit and leaves the call to judgment
-codescout: unverified
+codescout: partial
 created: 2026-12-13
 entry_kind: pattern
 layer: policy
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 edited:codescout codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 marked_by: none
 retrieved: 2026-12-13
 source: Claude Code/Agent, PushNotification, CronCreate
@@ -21,4 +22,4 @@ surface: tool-description
 
 **Pattern:** a cost model in the description in place of a ban. The model weighs the call; a default ("when in doubt") settles the close cases.
 
-**codescout:** unverified.
+**codescout:** partial. One guide weighs cost against benefit with a threshold: `src/prompts/guides/scribe.md:3` ("about ten entries or twenty box writes … A fork re-reads this conversation, so it costs more than it saves on a small job"). A grep of `src/prompts/**/*.md` for cost wording found no other case, and no codescout tool schema read on 2026-12-13 states a cost.

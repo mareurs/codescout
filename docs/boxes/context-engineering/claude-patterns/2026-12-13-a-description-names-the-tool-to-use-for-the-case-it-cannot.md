@@ -2,12 +2,13 @@
 kind: entry
 status: open
 title: A description names the tool to use for the case it cannot handle
-codescout: unverified
+codescout: has
 created: 2026-12-13
 entry_kind: pattern
 layer: contract
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 edited:codescout codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 marked_by: none
 retrieved: 2026-12-13
 source: Claude Code/WebFetch; easel/chart
@@ -21,4 +22,4 @@ surface: tool-description
 
 **Pattern:** the known failure and its alternative are stated before the first call, so the agent skips the failing try.
 
-**codescout:** unverified.
+**codescout:** has. The `call_graph` description: "For all refs (not call-filtered) use `references`." The `symbol_at` description: "Pass `col` … fall back to `identifier`". The Iron Laws in `src/prompts/source.md:6-10` pair each banned call with the tool to use.

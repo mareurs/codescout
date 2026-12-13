@@ -2,12 +2,13 @@
 kind: entry
 status: open
 title: The description says who will see the result, so the agent knows what it must relay
-codescout: unverified
+codescout: partial
 created: 2026-12-13
 entry_kind: pattern
 layer: audience
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 edited:codescout codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 marked_by: none
 retrieved: 2026-12-13
 source: Claude Code/Agent, SendMessage, AskUserQuestion; easel/chart
@@ -21,4 +22,4 @@ surface: tool-description
 
 **Pattern:** visibility stated per channel. The model cannot see the UI, so the tool tells it which part each reader gets.
 
-**codescout:** unverified.
+**codescout:** partial. One audience is stated: Iron Law 6, "Subagents see only your brief" (`src/prompts/source.md:14`). `src/prompts/README.md` rule 11 states the reverse fact, measured on 2026-11-24: "A request in tool output, which the agent meets after it has started the job, is read and not acted on." No codescout text says which part of a result the user sees.

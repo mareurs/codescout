@@ -2,12 +2,13 @@
 kind: entry
 status: open
 title: A limit of the environment comes with its substitute, and the agent is told not to fake what cannot work
-codescout: unverified
+codescout: has
 created: 2026-12-13
 entry_kind: pattern
 layer: policy
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 edited:codescout codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 marked_by: none
 retrieved: 2026-12-13
 source: claude-artifacts/pages guide
@@ -21,4 +22,4 @@ surface: guide
 
 **Pattern:** each refusal of the sandbox is paired with what to build in its place, and a fake success is named as the failure to avoid.
 
-**codescout:** unverified. Related: the rule "An answer never looks like success when the lookup did not run" in `docs/conventions/what-codescout-owes-an-agent.md`.
+**codescout:** has. Each Iron Law pairs the banned call with its substitute: "NEVER full-read source → symbols(path) overview" (`src/prompts/source.md:6`). The "do not fake it" half is the ADR [[2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays]].

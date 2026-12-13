@@ -2,12 +2,13 @@
 kind: entry
 status: open
 title: 'A field written for a person has its own rules: short, plain, and not a copy of the payload'
-codescout: unverified
+codescout: missing
 created: 2026-12-13
 entry_kind: pattern
 layer: audience
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 edited:codescout codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 marked_by: none
 retrieved: 2026-12-13
 source: Claude Code/Bash, ReportFindings, PushNotification
@@ -21,4 +22,4 @@ surface: tool-schema
 
 **Pattern:** two audiences in one call: the payload for the machine, a label for the person, each with its own length and register.
 
-**codescout:** unverified.
+**codescout:** missing. No codescout tool schema read on 2026-12-13 (the 15 tools of this session) has a label field for a person. The nearest field, `run_command` `effect`, says "Telemetry only; takes no lock."
