@@ -3984,6 +3984,21 @@ mod tests {
         );
     }
 
+    /// The line of a hit by word is the first of the lines that hold the most words, and there is
+    /// none when no line of the body holds a word.
+    // mutation: in `line_with_most_words`, `held > best` -> `held >= best`; the last of the two
+    // fullest lines is then given, and a line that holds no word where there is none to give.
+    #[test]
+    fn line_with_most_words_is_the_first_of_the_fullest_lines_or_none() {
+        let file = "---\ntitle: t\n---\nalpha here\nalpha and beta\nBETA with ALPHA\nnothing\n";
+        let body = file.rsplit_once("---\n").unwrap().1;
+        assert_eq!(
+            line_with_most_words(file, body, &["alpha", "beta"]),
+            Some((5, "alpha and beta".to_string()))
+        );
+        assert_eq!(line_with_most_words(file, body, &["zeta"]), None);
+    }
+
     /// A text that an entry holds is the answer: an entry that holds only its words is not listed,
     /// and there is no note.
     // mutation: in `find`, read the text by word without the test `hits == 0`; `2026-11-04-words`
