@@ -7,6 +7,7 @@ their summaries.
 | --- | --- |
 | `box` | The live `codescout box help` card and the citation grammar |
 | `scribe` | How to hand tracker work to a background fork |
+| `context-miner` | How the context-miner agent searches the project and writes its cited brief |
 
 For example, call `get_guide("box")`. The result includes `topic`, the full
 `body` inline, and a `note` about prior delivery. A repeat fetch still includes

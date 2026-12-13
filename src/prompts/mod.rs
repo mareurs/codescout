@@ -562,6 +562,7 @@ pub const GUIDE_TOPICS: &[&str] = &[
     "symbol-navigation",
     "project-activation-bootstrap",
     "scribe",
+    "context-miner",
 ];
 
 /// The topics `get_guide` lists, advertises in its schema and names in its unknown-topic reply.
@@ -569,7 +570,7 @@ pub const GUIDE_TOPICS: &[&str] = &[
 /// A view over [`GUIDE_TOPICS`] (the internal registry the guard, the opener and automatic
 /// delivery read) plus `box`, whose body is built at call time and so has no registry entry.
 /// The schema, listing and explicit dispatch use this same list.
-pub const PUBLIC_GUIDE_TOPICS: &[&str] = &["box", "scribe"];
+pub const PUBLIC_GUIDE_TOPICS: &[&str] = &["box", "scribe", "context-miner"];
 
 /// Guide topics reachable **only** by an explicit `get_guide(topic)` call, each with the
 /// reason it has no `relevant_guide_topic()` trigger.
@@ -584,10 +585,16 @@ pub const PUBLIC_GUIDE_TOPICS: &[&str] = &["box", "scribe"];
 /// here, so the omission cannot pass silently. It also fails on a stale
 /// entry — a topic listed here that later gains a trigger — while
 /// `pull_only_guide_topics_are_registered_with_real_reasons` fails on one that no longer exists.
-pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[(
-    "scribe",
-    "no tool call marks the moment a finding appears; the companion hook and the fork's brief name the topic",
-)];
+pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
+    (
+        "scribe",
+        "no tool call marks the moment a finding appears; the companion hook and the fork's brief name the topic",
+    ),
+    (
+        "context-miner",
+        "the codescout-companion SubagentStart hook prints it for the context-miner agent; no tool call marks the start of a miner run",
+    ),
+];
 
 /// Sections and shapes deliberately left unserved, each with its reason.
 ///
@@ -795,6 +802,7 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
             "guides/project-activation-bootstrap.md"
         ))),
         "scribe" => Some(stripped!(include_str!("guides/scribe.md"))),
+        "context-miner" => Some(stripped!(include_str!("guides/context-miner.md"))),
         _ => None,
     }
 }
@@ -2682,6 +2690,7 @@ mod tests {
             prompt_file!(include_str!("guides/librarian-runtime.md")),
             prompt_file!(include_str!("guides/tracker-conventions.md")),
             prompt_file!(include_str!("guides/scribe.md")),
+            prompt_file!(include_str!("guides/context-miner.md")),
             prompt_file!(include_str!("guides/scripting.md")),
             prompt_file!(include_str!("guides/progressive-disclosure.md")),
             prompt_file!(include_str!("guides/symbol-navigation.md")),
@@ -2936,7 +2945,10 @@ mod tests {
     /// it takes its `serves:` sections, and the pre-call hold they feed, with it.
     #[test]
     fn public_topics_are_registered_and_the_guard_topic_stays() {
-        assert_eq!(crate::prompts::PUBLIC_GUIDE_TOPICS, ["box", "scribe"]);
+        assert_eq!(
+            crate::prompts::PUBLIC_GUIDE_TOPICS,
+            ["box", "scribe", "context-miner"]
+        );
         for &topic in crate::prompts::PUBLIC_GUIDE_TOPICS {
             if topic != "box" {
                 assert!(
@@ -3188,6 +3200,33 @@ mod tests {
                 !body.contains(banned),
                 "the scribe guide must not contain `{banned}`"
             );
+        }
+    }
+
+    /// The `context-miner` guide is the Haiku miner's whole contract: the brief shape, the two
+    /// depth budgets, the scope limit and the shape of what it files. A required item that
+    /// leaves the copy leaves the contract.
+    #[test]
+    fn context_miner_guide_carries_its_contract_within_its_size_cap() {
+        let body = crate::prompts::topic_body("context-miner").expect("context-miner has a body");
+        assert!(body.len() <= 4000, "guide is {} B", body.len());
+        assert!(body.is_ascii());
+        for required in [
+            "Answer:",
+            "Evidence:",
+            "Known:",
+            "Contradictions:",
+            "Not searched / empty:",
+            "Filed:",
+            "`fast`: about 8 tool calls",
+            "`deep`: about 30",
+            "outside this project",
+            "codescout box miner add",
+            "**Rule:**",
+            "**Applies when:**",
+            "**Because:**",
+        ] {
+            assert!(body.contains(required), "guide lacks {required}");
         }
     }
 
