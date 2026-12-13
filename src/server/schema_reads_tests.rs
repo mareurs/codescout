@@ -484,3 +484,31 @@ async fn a_tool_that_answers_a_key_by_name_does_not_get_the_generic_note_too() {
         );
     }
 }
+
+#[tokio::test]
+async fn every_registered_tool_names_an_unknown_key() {
+    // The check is silently OFF for a tool whose schema lists no `properties` object, so a new
+    // tool that forgets one would drop an unknown key without a word. Every tool must name it.
+    let (_dir, server) = make_server().await;
+    assert!(
+        server.tools.len() >= 10,
+        "an empty population proves nothing: {} tools",
+        server.tools.len()
+    );
+    let silent: Vec<String> = server
+        .tools
+        .iter()
+        .filter(|tool| {
+            crate::tools::param_alias::undeclared_params(
+                &serde_json::json!({ "bogus_key": 1 }),
+                &tool.input_schema(),
+                tool.accepted_undeclared_params(),
+            ) != ["bogus_key"]
+        })
+        .map(|tool| tool.name().to_string())
+        .collect();
+    assert!(
+        silent.is_empty(),
+        "these tools would not name an unknown key (no `properties` in the schema?): {silent:?}"
+    );
+}
