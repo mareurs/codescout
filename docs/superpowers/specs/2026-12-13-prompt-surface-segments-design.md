@@ -32,6 +32,11 @@ project must not block it.
 - **Scope:** the two surfaces of `src/prompts/source.md` (`server_instructions`,
   `onboarding_prompt`), every guide in `src/prompts/guides/`, and
   `src/prompts/workspace_onboarding_prompt.md`. **Tool descriptions (`tools/list`) are out.**
+  *Author's call, from the builder check:* "every guide" includes the three reference guides that
+  are compiled into no shipped const (`iron-laws-detail.md`, `librarian-runtime.md`, `scripting.md`;
+  only tests read them, and `get_guide` refuses them, `src/tools/guide.rs:222`). Project 2's seed
+  anchors fragments in `iron-laws-detail.md`. For these three, "same bytes" means: the stripped
+  text equals the file before markers, and the tests read the stripped text.
 
 ## Goals
 
@@ -53,8 +58,10 @@ project must not block it.
 - **A new anchor form, `path.md#@<segment>`**, which cuts the segment's text (without its marker
   line) and hashes it, like a heading anchor cuts a section. It serves every box (`context-map`
   included), not only project 2.
-- One parser of segment markers in the crate; the build script's copy follows the existing
-  "duplicate of — keep in sync" rule of `extract_surface` and gets a test that the two agree.
+- **One parser of prompt markers in the crate** (`@surface`, `@end`, `@seg`), used by the prompt
+  slicer and by the `edit_file` marker gate (`extract_surface_markers`,
+  `src/markdown/section_edit.rs:29`, today a third parser). The build script keeps its one
+  permitted copy, and a test feeds both the same inputs and requires the same output.
 
 ## Non-goals
 
@@ -76,12 +83,22 @@ project must not block it.
 
 - `build.rs` slices `source.md` into `OUT_DIR` (`emit_prompt_surfaces`, `build.rs:140`) and holds a
   copy of `extract_surface` (`build.rs:179`), because a build script cannot `use` crate code.
-- Guides are compiled in directly with `include_str!("guides/<topic>.md")`
-  (`src/prompts/mod.rs:744-767`, `topic_body`), and so is `workspace_onboarding_prompt.md`
-  (`src/prompts/mod.rs:1000`). They must go through the build script (or an equivalent const-time
-  strip) so their markers are removed. `src/server.rs:3348` also includes `guides/librarian.md`.
-- Tests read some guides with `include_str!` directly (`src/prompts/mod.rs:2741`, `:2911`); they will
-  see markers unless they read the stripped text.
+  **The two copies already disagree** (builder check, verified): `build.rs` finds markers by
+  substring (`source.find(&open)`, `rest.find("<!-- @end -->")`), while `src/prompts/source.rs:46`
+  matches a marker only alone on its line (the F-5 fix). This project makes `build.rs` line-anchored
+  too. That is a behaviour change of the build script; the byte-equality check shows it changes no
+  shipped byte today.
+- Guides are compiled in directly with `include_str!("guides/<topic>.md")`: `topic_body`
+  (`src/prompts/mod.rs:757-770`), the consts `SUBAGENT_OPENING_BODY` and `REMINDER_OPENING_BODY`
+  (`:744-753`, read by `src/tools/core/guide_emit.rs:149, 166`), `workspace_onboarding_prompt.md`
+  (`:1000`) and `guides/librarian.md` in `src/server.rs:3348`. They must go through the build script
+  (or an equivalent const-time strip) so their markers are removed.
+- Tests read guides with `include_str!` directly at about ten sites (`src/prompts/mod.rs:2741, 2911,
+  3702, 5133, 5154, 5199, 5312, 5376, 5392, 5589`); each must read the stripped text.
+- **Existing anchors on in-scope files** (verified: 18 whole-file or heading anchors, in
+  `knowledge/context-map`, `quality/bugs`, `runtime/residuals` and three specs) change hash when a
+  file gains markers. The anchor gate never compares hashes (`src/cli/anchor_gate.rs:14`), so nothing
+  blocks, but their drift reports would turn stale.
 - The anchor cut dispatches on the target kind in one place: `Source::cut`
   (`src/librarian/lifecycle/anchor/mod.rs:242`), with `parse_target` (`:122`) and `Display` (`:55`).
   Today `path.md#@x` parses as a heading named `@x`; the new form takes precedence when the
@@ -115,6 +132,23 @@ Before the first marker is added, record the shipped text of every surface in sc
 change, a test computes the same hashes from the compiled consts and compares. The fixture is
 removed or turned into a regular snapshot at the end. A test proves it can fail: one marker left
 unstripped makes it red.
+
+### Markers and section edits
+
+*Author's call, from the builder check.* A `@seg` marker that opens a segment starting with a heading
+sits on the line just before that heading. The markdown section reader therefore counts a run of
+marker lines directly before a heading as the start of the next section, not the end of the
+previous one. A heading `replace` of section N then neither drops nor needs the marker of section
+N+1. The `edit_file` marker gate extends to `@seg`: a `replace` whose new body drops a marker that
+lay inside the old body is refused unless `force=true`, as `@surface` and `@end` are today.
+
+### Existing anchors
+
+*Author's call.* The commit that adds markers to a file also re-anchors every entry and document
+anchored at that file (`codescout box <box> reaffirm`, or `codescout anchors` for a spec). The text
+they describe has not changed, so the re-anchor is true. The hash rule of File and Heading cuts
+stays as it is: making every cut skip `@seg` lines would change hashing for every box of every
+project.
 
 ### Checks
 
