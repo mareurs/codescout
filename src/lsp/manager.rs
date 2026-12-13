@@ -1626,7 +1626,9 @@ impl LspManager {
         }
 
         let start_time = std::time::Instant::now();
-        let result = LspClient::start(config).await.map(Arc::new);
+        let result = LspClient::start(config)
+            .await
+            .map(|client| Arc::new(client.with_language(&key.language)));
 
         match result {
             Ok(new_client) => {

@@ -619,6 +619,9 @@ pub struct LspClient {
     /// Whether a request nobody awaits any more is cancelled with `$/cancelRequest`. False for a
     /// server that breaks on the cancel; see `init_options::sends_cancel`.
     sends_cancel: bool,
+    /// The language of this client's server (`LspKey::language`), named on every request's log
+    /// lines. Empty until the manager sets it with [`LspClient::with_language`].
+    language: String,
 }
 
 impl LspClient {
@@ -720,6 +723,12 @@ impl LspClient {
         for (_, sender) in map.drain() {
             let _ = sender.send(Err(anyhow::anyhow!(msg)));
         }
+    }
+
+    /// Names the language of this client's server, so that each request's log lines carry it.
+    pub(crate) fn with_language(mut self, language: &str) -> Self {
+        self.language = language.to_string();
+        self
     }
 
     /// Start a language server process and perform the LSP initialize handshake.
@@ -879,6 +888,7 @@ impl LspClient {
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
             sends_cancel: crate::lsp::init_options::sends_cancel(&config.command),
+            language: String::new(),
         };
 
         // Perform the LSP initialize handshake
@@ -1002,6 +1012,7 @@ impl LspClient {
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
             sends_cancel: true,
+            language: String::new(),
         })
     }
 
@@ -1110,7 +1121,10 @@ impl LspClient {
         Err(last_err.unwrap())
     }
 
-    #[tracing::instrument(skip(self, params, timeout), fields(lsp_method = %method))]
+    #[tracing::instrument(
+        skip(self, params, timeout),
+        fields(lsp_method = %method, lsp_language = %self.language)
+    )]
     pub async fn request_with_timeout(
         &self,
         method: &str,
@@ -3021,7 +3035,53 @@ struct Point {
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
             sends_cancel: true,
+            language: String::new(),
         }
+    }
+
+    /// The `lsp response` line named only the method, so a slow server could not be told from the
+    /// others in `debug.log` (runtime/residuals
+    /// 2026-12-13-the-8-s-workspace-symbol-budget-fix-of-95e240ad522e54b8). Every line of a
+    /// request must name the client's language.
+    #[tokio::test]
+    async fn an_lsp_response_log_line_names_the_client_s_language() {
+        use crate::logging::test_support::LogCapture;
+        let client = bare_client(
+            LspTransport::Socket {
+                socket_path: "/unused.sock".into(),
+            },
+            None,
+        )
+        .with_language("rust");
+        let pending = client.pending.clone();
+        let answer = tokio::spawn(async move {
+            loop {
+                if let Some(tx) = pending.lock().unwrap().remove(&1) {
+                    let _ = tx.send(Ok(json!([])));
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+
+        let (capture, guard) = LogCapture::start(tracing::Level::DEBUG);
+        client
+            .request_with_timeout(
+                "workspace/symbol",
+                json!({"query": "x"}),
+                std::time::Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        drop(guard);
+        answer.await.unwrap();
+
+        let log = capture.text();
+        let line = log
+            .lines()
+            .find(|l| l.contains("lsp response"))
+            .unwrap_or_else(|| panic!("no lsp response line in the log:\n{log}"));
+        assert!(line.contains("lsp_language=rust"), "{line}");
     }
 
     /// Registers a request that is waiting for an answer, as `request()` does.
@@ -3749,6 +3809,7 @@ struct Point {
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
             sends_cancel: true,
+            language: String::new(),
         };
 
         assert!(
