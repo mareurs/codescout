@@ -8230,6 +8230,39 @@ mod tests {
         );
     }
 
+    /// URIs of the `sources` whose text holds a `@seg` marker: a line for the author, which no
+    /// text a model reads may hold.
+    fn doc_sources_holding_a_seg_marker(
+        sources: &[crate::mcp_resources::doc::DocSource],
+    ) -> Vec<String> {
+        sources
+            .iter()
+            .filter(|src| crate::prompts::holds_seg_marker(src.content))
+            .map(|src| src.uri.clone())
+            .collect()
+    }
+
+    #[test]
+    fn static_doc_sources_hold_no_seg_marker() {
+        // The check can fail: a source whose text holds a marker is reported.
+        let marked = crate::mcp_resources::doc::DocSource {
+            uri: "doc://marked".into(),
+            name: "marked".into(),
+            description: None,
+            content: "one\n<!-- @seg name -->\ntwo\n",
+        };
+        assert_eq!(
+            doc_sources_holding_a_seg_marker(&[marked]),
+            ["doc://marked"]
+        );
+
+        let holding = doc_sources_holding_a_seg_marker(&super::static_doc_sources());
+        assert!(
+            holding.is_empty(),
+            "these doc:// pages ship a @seg marker (strip the text with `stripped!`): {holding:?}"
+        );
+    }
+
     #[tokio::test]
     async fn static_doc_sources_all_readable() {
         use crate::mcp_resources::{doc::DocProvider, ResourceProvider};

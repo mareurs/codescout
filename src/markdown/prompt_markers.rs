@@ -143,7 +143,7 @@ impl fmt::Display for SegmentError {
             }
             SegmentError::BadName { name, line } => write!(
                 f,
-                "line {line}: segment name {name:?} must be lowercase words joined by `-`"
+                "line {line}: segment name {name:?} must be lowercase letters and digits, words joined by `-`"
             ),
             SegmentError::Duplicate { name, lines } => {
                 write!(f, "segment name {name:?} is used on lines {lines:?}")

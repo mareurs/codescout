@@ -181,7 +181,7 @@ pub fn parse_target(s: &str) -> Result<AnchorTarget, AnchorError> {
             let name = &f.trim()[1..];
             if !is_segment_name(name) {
                 return Err(AnchorError::BadForm(format!(
-                    "`{s}` is not a segment: after `#@` write lowercase words joined by `-` \
+                    "`{s}` is not a segment: after `#@` write lowercase letters and digits, words joined by `-` \
                      (`{path}#@name`); a heading whose text starts with `@` cannot be anchored \
                      by name (anchor the whole file with `{path}`)"
                 )));

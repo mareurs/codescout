@@ -1160,6 +1160,15 @@ pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
     prompt
 }
 
+/// Test-only guard text check: `true` when `text` holds an HTML comment that opens with `@seg`
+/// (`<!-- @seg a -->`, and the typos `<!--@seg a-->` and `<!-- @segment a -->`). A `@seg` line is
+/// for the author; no text that ships may hold one.
+#[cfg(test)]
+pub(crate) fn holds_seg_marker(text: &str) -> bool {
+    text.match_indices("<!--")
+        .any(|(at, opener)| text[at + opener.len()..].trim_start().starts_with("@seg"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2638,6 +2647,16 @@ mod tests {
     /// `<!-- @seg -->` segments; each content task appends the files it segments. A function, not a
     /// const: a surface slice comes from `extract_surface`, which is not `const`.
     fn segmented() -> Vec<(&'static str, &'static str)> {
+        /// One entry from one literal: the label is `src/prompts/` plus the path and the text is
+        /// the file at that path, so a label cannot name another file than its text. The call
+        /// of the file macro stays a literal at the call site, which is what
+        /// `tests/packaged_includes.rs` and `src/librarian/code_refs.rs` read; the macro name is
+        /// matched, not written, so the scans find no call in this macro body.
+        macro_rules! prompt_file {
+            ($mac:ident ! ($path:literal)) => {
+                (concat!("src/prompts/", $path), $mac!($path))
+            };
+        }
         let surface = |name| {
             crate::prompts::source::extract_surface(crate::prompts::source::SOURCE, name)
                 .unwrap_or_else(|| panic!("source.md has no surface {name}"))
@@ -2651,64 +2670,99 @@ mod tests {
                 "src/prompts/source.md#onboarding_prompt",
                 surface("onboarding_prompt"),
             ),
-            (
-                "src/prompts/guides/project-activation-bootstrap.md",
-                include_str!("guides/project-activation-bootstrap.md"),
-            ),
-            (
-                "src/prompts/guides/project-activation-bootstrap-subagent.md",
-                include_str!("guides/project-activation-bootstrap-subagent.md"),
-            ),
-            (
-                "src/prompts/guides/project-activation-bootstrap-reminder.md",
-                include_str!("guides/project-activation-bootstrap-reminder.md"),
-            ),
-            (
-                "src/prompts/guides/iron-laws-detail.md",
-                include_str!("guides/iron-laws-detail.md"),
-            ),
-            (
-                "src/prompts/guides/librarian.md",
-                include_str!("guides/librarian.md"),
-            ),
-            (
-                "src/prompts/guides/librarian-runtime.md",
-                include_str!("guides/librarian-runtime.md"),
-            ),
-            (
-                "src/prompts/guides/tracker-conventions.md",
-                include_str!("guides/tracker-conventions.md"),
-            ),
-            (
-                "src/prompts/guides/scribe.md",
-                include_str!("guides/scribe.md"),
-            ),
-            (
-                "src/prompts/guides/scripting.md",
-                include_str!("guides/scripting.md"),
-            ),
-            (
-                "src/prompts/guides/progressive-disclosure.md",
-                include_str!("guides/progressive-disclosure.md"),
-            ),
-            (
-                "src/prompts/guides/symbol-navigation.md",
-                include_str!("guides/symbol-navigation.md"),
-            ),
-            (
-                "src/prompts/guides/workspace-state.md",
-                include_str!("guides/workspace-state.md"),
-            ),
-            (
-                "src/prompts/workspace_onboarding_prompt.md",
-                include_str!("workspace_onboarding_prompt.md"),
-            ),
+            prompt_file!(include_str!("guides/project-activation-bootstrap.md")),
+            prompt_file!(include_str!(
+                "guides/project-activation-bootstrap-subagent.md"
+            )),
+            prompt_file!(include_str!(
+                "guides/project-activation-bootstrap-reminder.md"
+            )),
+            prompt_file!(include_str!("guides/iron-laws-detail.md")),
+            prompt_file!(include_str!("guides/librarian.md")),
+            prompt_file!(include_str!("guides/librarian-runtime.md")),
+            prompt_file!(include_str!("guides/tracker-conventions.md")),
+            prompt_file!(include_str!("guides/scribe.md")),
+            prompt_file!(include_str!("guides/scripting.md")),
+            prompt_file!(include_str!("guides/progressive-disclosure.md")),
+            prompt_file!(include_str!("guides/symbol-navigation.md")),
+            prompt_file!(include_str!("guides/workspace-state.md")),
+            prompt_file!(include_str!("workspace_onboarding_prompt.md")),
         ]
     }
 
-    /// What the guard below looks for in text that ships.
-    fn holds_seg_marker(text: &str) -> bool {
-        text.contains("<!-- @seg ")
+    /// Lines of `text` that open an HTML comment about `@seg` and are not a `@seg` marker, such
+    /// as `<!--@seg a -->`, `<!-- @segment a -->`, `<!-- @seg a-->` and `<!-- @seg -->`: an author's
+    /// typo that the parser reads as prose, so the text below it joins the segment above.
+    fn seg_near_misses(text: &str) -> Vec<String> {
+        text.lines()
+            .map(str::trim)
+            .filter(|line| {
+                line.starts_with("<!--")
+                    && line.contains("@seg")
+                    && !crate::markdown::prompt_markers::is_seg_marker_line(line)
+            })
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The names of the `@surface` lines of `source`, in order.
+    fn surface_names(source: &str) -> Vec<String> {
+        source
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("<!-- @surface ")?
+                    .strip_suffix(" -->")
+            })
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_seg_near_miss_is_reported_and_a_marker_is_not() {
+        let text = "<!-- @seg ok -->\nbody\n<!--@seg a -->\n<!-- @segment a -->\n\
+                    <!-- @seg a-->\n  <!-- @seg -->\nprose <!-- @seg inline --> prose\n";
+        assert_eq!(
+            seg_near_misses(text),
+            [
+                "<!--@seg a -->",
+                "<!-- @segment a -->",
+                "<!-- @seg a-->",
+                "<!-- @seg -->"
+            ]
+        );
+        for line in [
+            "<!--@seg a -->",
+            "<!-- @segment a -->",
+            "<!-- @seg a-->",
+            "<!-- @seg -->",
+        ] {
+            assert!(holds_seg_marker(line), "the guard misses {line:?}");
+        }
+        assert!(!holds_seg_marker("a <!-- note --> and @seg elsewhere"));
+    }
+
+    #[test]
+    fn no_segmented_text_holds_a_seg_near_miss() {
+        for (label, raw) in segmented() {
+            let near = seg_near_misses(raw);
+            assert!(near.is_empty(), "{label} holds a marker typo: {near:?}");
+        }
+    }
+
+    #[test]
+    fn surface_names_lists_the_surface_lines() {
+        assert_eq!(
+            surface_names(
+                "<!-- @surface one -->\n<!-- @seg a -->\nA\n<!-- @end -->\n \
+                 <!-- @surface two -->\nprose <!-- @surface no --> prose\n<!-- @end -->\n"
+            ),
+            ["one", "two"]
+        );
+        assert_eq!(
+            surface_names(crate::prompts::source::SOURCE),
+            ["server_instructions", "onboarding_prompt"]
+        );
     }
 
     /// Names that open more than one segment over a whole text, each once. `segments` checks
@@ -2777,11 +2831,16 @@ mod tests {
         out
     }
 
-    /// The scope is the two `source.md` surfaces, `workspace_onboarding_prompt.md` and every
-    /// `*.md` in `src/prompts/guides/`, listed from the directory. A guide added without segments
-    /// fails here.
+    /// The scope is read, not listed: every `@surface` of `source.md`, every `*.md` of
+    /// `src/prompts/` that is not out of scope, and every `*.md` in `src/prompts/guides/`. A
+    /// surface, a prompt file or a guide added without segments fails here.
     #[test]
     fn segmented_covers_the_whole_scope() {
+        // Out of scope in `src/prompts/`: `source.md` (its surfaces are in scope, not the file),
+        // the authors' README and `memory-templates.md` (templates the onboarding builder fills,
+        // not a prompt surface; see the spec's non-goals).
+        const OUT_OF_SCOPE: [&str; 3] = ["source.md", "README.md", "memory-templates.md"];
+
         // The check can fail: a scope that holds a guide `labels` lacks, and a label no scope
         // holds, are both reported.
         let synthetic = scope_mismatches(
@@ -2796,23 +2855,32 @@ mod tests {
             ]
         );
 
-        let guides_dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/prompts/guides");
-        let mut scope: Vec<String> = [
-            "src/prompts/source.md#server_instructions",
-            "src/prompts/source.md#onboarding_prompt",
-            "src/prompts/workspace_onboarding_prompt.md",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        for entry in std::fs::read_dir(&guides_dir).expect("read src/prompts/guides") {
-            let path = entry.expect("guides dir entry").path();
-            if path.extension().is_some_and(|ext| ext == "md") {
-                let name = path.file_name().unwrap().to_string_lossy();
-                scope.push(format!("src/prompts/guides/{name}"));
-            }
-        }
+        let prompts_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/prompts");
+        let md_files = |dir: &std::path::Path| -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+                .map(|entry| entry.expect("dir entry").path())
+                .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "md"))
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let mut scope: Vec<String> = surface_names(crate::prompts::source::SOURCE)
+            .iter()
+            .map(|name| format!("src/prompts/source.md#{name}"))
+            .collect();
+        scope.extend(
+            md_files(&prompts_dir)
+                .into_iter()
+                .filter(|name| !OUT_OF_SCOPE.contains(&name.as_str()))
+                .map(|name| format!("src/prompts/{name}")),
+        );
+        scope.extend(
+            md_files(&prompts_dir.join("guides"))
+                .into_iter()
+                .map(|name| format!("src/prompts/guides/{name}")),
+        );
         let labels: Vec<&str> = segmented().into_iter().map(|(label, _)| label).collect();
         let mismatches = scope_mismatches(&scope, &labels);
         assert!(
