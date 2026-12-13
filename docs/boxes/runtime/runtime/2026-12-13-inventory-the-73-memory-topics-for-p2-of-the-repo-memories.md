@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Inventory the 73 memory topics for P2 of the repo-memories ADR: size, reads, citers and target box of each'
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: residual
 log:
 - '2026-12-13 open created codescout:e675389b-a59d-4cfa-ad5c-0a1c2e5c43c1'
+- '2026-12-13 open -> done codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 source: 'architecture session 2026-12-13, operator: file it as a task for another session'
 status_since: 2026-12-13
 topics:
@@ -29,3 +31,7 @@ topics:
 **Output:** one entry of kind `measurement` in `knowledge-log/memory-architecture-session-log`, with the table and the queries to re-run it. Then close this entry.
 
 **Start here:** the amendment of 2026-12-13 in the ADR (P2), F-3 and F-4 of the session log, and the recon entry [[2026-12-13-memory-architecture-the-2026-12-13-adr-amendment-proposed-as]]. Run `codescout box recon lessons` before the first "exists" or "missing" claim.
+
+## Closed
+
+Done: the inventory is filed as 2026-12-13-inventory-of-the-73-memory-topics-for-p2-size-reads-citers in knowledge-log/memory-architecture-session-log (kind friction, because that box declares no measurement kind).
