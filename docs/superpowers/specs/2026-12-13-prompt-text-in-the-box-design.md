@@ -1,12 +1,12 @@
 ---
 anchors:
-- build.rs#emit_prompt_surfaces sha256:6ec75baa39e9ef714b1d458767743717e5d74b7c74b998dddee2d7772f963854
+- build.rs#emit_prompt_surfaces sha256:8088f26e01e13a47e94888c07659bc86a85f41561485ad3c9db23de9d83edaed
 - src/markdown/prompt_markers.rs#strip_segment_markers sha256:7d5ba124b687c2ebe049ee2af2ecea8ffcc6aa96f6348723a37ea37f32e414d5
 - tests/packaged_includes.rs#is_build_generated sha256:352e7a502074e9e278b1501c0910a897032a2d4e3741179e6d0cb3a8243b739a
-- src/librarian/code_refs.rs#read_by_a_program sha256:7c4ca260d3b99898a98bcd13cee227180d59e51e7b257314c0fcb068a63f2da3
+- src/librarian/code_refs.rs#read_by_a_program sha256:67c473cb10dc5c9131269b9363fed7c157cf8c21b5bd19fc7cee04666d7c8a01
 - .codescout/box/templates/context-composition/scripts/compose.py#_read sha256:021539e24ab8d398872eb80855a97c57485400f70dedd2a478d9c9fd748b9ede
-- src/server.rs#static_doc_sources sha256:17e855512089201335f1460691b417c642321010630fc631ca494df77b9ebaef
-- src/librarian/tools/audit_doc_refs/mod.rs#DEFAULT_AUDIT_EXCLUDES sha256:35da0d0485db661bb496266542cfdf528a23162c95d9faacb6e5aa4ca146d9d6
+- src/server.rs#static_doc_sources sha256:fa309f89c6de5e23903b1d1eb742ebf088df7ea32dfc5595a97755c18ad812ea
+- src/librarian/tools/audit_doc_refs/mod.rs#DEFAULT_AUDIT_EXCLUDES sha256:393a70d65782cf79ef8968ab5c182b851bd1bc6cea0246b32c08f8060b8ac2a1
 ---
 
 # Prompt text in the box: every segment's text moves into `context-engineering/composition`, one segment at a time
@@ -231,10 +231,16 @@ because the assembled bytes change legitimately when a prompt is edited.
 ### Scanners that read prompt text
 
 A scanner that reads the raw prompt files reads the assembled text after this step, or it checks marker
-lines only: `tests/doc_tool_refs.rs` (dead tool calls in the guides). A scanner that excludes the prompt
-files also excludes the text files: `audit_doc_refs` (`DEFAULT_AUDIT_EXCLUDES` lists the prompt payloads
-because their example paths are placeholders) gains
+lines only. A scanner that excludes the prompt files also excludes the text files: `audit_doc_refs`
+(`DEFAULT_AUDIT_EXCLUDES` lists the prompt payloads because their example paths are placeholders) gains
 `docs/boxes/context-engineering/composition/files/**`.
+
+`tests/doc_tool_refs.rs` (dead tool calls in the guides) is meant to read the text files too. Step 1 found
+that it cannot yet: the line `workspace(activate, foreign)` in `quickref-activate-home` fails its parameter
+scan, and fixing the line changes shipped prompt bytes, which a byte-neutral step must not do. So the scan
+does not walk the text folder yet, and 25 texts are outside it (9 from the bootstrap guides that it read
+before, 16 from `source.md` that it never read). The residual
+`2026-12-13-doc-tool-refs-does-not-scan-the-prompt-text-files-in-the-box` holds the fix.
 
 ### Fragments of steps 2..n, and `**Provides:**`
 

@@ -165,7 +165,7 @@
 
 - [ ] **Step 2: Run it.** `scripts/with-slot.sh cargo test --lib audit_doc_refs::tests::prompt_payload_excludes` — Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Add `"docs/boxes/context-engineering/composition/files/**"` to `DEFAULT_AUDIT_EXCLUDES`, with one line in the doc comment above it (the text files are prompt payloads too). In `present_tense_surfaces`, add `walk_md(&root.join("docs/boxes/context-engineering/composition/files"), &mut out);`.
+- [ ] **Step 3: Implement.** Add `"docs/boxes/context-engineering/composition/files/**"` to `DEFAULT_AUDIT_EXCLUDES`, with one line in the doc comment above it (the text files are prompt payloads too). In `present_tense_surfaces`, do not add the box text folder yet: its `quickref-activate-home` text fails the parameter scan on `workspace(activate, foreign)`, and a byte-neutral step cannot reword it (the residual `2026-12-13-doc-tool-refs-does-not-scan-the-prompt-text-files-in-the-box` holds the follow-up).
 
 - [ ] **Step 4: Run.** The Step 2 command and `scripts/with-slot.sh cargo test --test doc_tool_refs` — Expected: PASS.
 
