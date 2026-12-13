@@ -1291,6 +1291,10 @@ fn extract_kotlin_class_members(
 
     for child in body.children(&mut cursor) {
         match child.kind() {
+            // tree-sitter-kotlin-ng 1.1.0 reads the body of `class K(val a: Int) { ... }` as an
+            // `enum_class_body` whose declarations sit inside an `ERROR` node. Read an `ERROR`
+            // child as more members: only declaration kinds contribute.
+            "ERROR" => members.extend(extract_kotlin_class_members(child, source, file, prefix)),
             "function_declaration" => {
                 if let Some(name) = child_name(child, source, "name") {
                     members.push(SymbolInfo {
@@ -2483,6 +2487,22 @@ impl S {
         )
         .unwrap();
         assert_eq!((syms[0].start_line, syms[0].start_col), (2, 0));
+    }
+
+    #[test]
+    fn kotlin_members_of_a_class_with_a_primary_constructor_are_extracted() {
+        // The grammar puts such a body in an `enum_class_body` holding an `ERROR` node.
+        let src = "class K(val a: Int) {\n    val v = 1\n    fun m() {}\n}\n";
+        let syms = extract_symbols_from_source(src, Some("kotlin"), Path::new("K.kt")).unwrap();
+        let mut got = Vec::new();
+        fn paths(s: &[SymbolInfo], out: &mut Vec<String>) {
+            for x in s {
+                out.push(x.name_path.clone());
+                paths(&x.children, out);
+            }
+        }
+        paths(&syms, &mut got);
+        assert_eq!(got, ["K", "K/v", "K/m"]);
     }
 
     #[test]
