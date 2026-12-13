@@ -201,10 +201,18 @@ pub(crate) async fn edit(input: Value, ctx: &ToolContext) -> Result<Value> {
         let heading_texts: Vec<String> = all_headings.iter().map(|h| h.text.clone()).collect();
         if let Ok(mut cov) = ctx.section_coverage.lock() {
             if let Some(hint) = cov.unread_hint(&resolved, &heading_texts) {
-                return Ok(json!({"status": "ok", "hint": hint}));
+                return Ok(crate::tools::write_report::annotate(
+                    json!({"status": "ok", "hint": hint}),
+                    crate::tools::write_report::changed_lines(&file_content, &new_content),
+                    &[],
+                ));
             }
         }
     }
 
-    Ok(json!("ok"))
+    Ok(crate::tools::write_report::annotate(
+        json!("ok"),
+        crate::tools::write_report::changed_lines(&file_content, &new_content),
+        &[],
+    ))
 }

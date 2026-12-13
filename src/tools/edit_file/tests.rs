@@ -3961,7 +3961,7 @@ async fn edit_file_replaces_unique_match() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
     let content = std::fs::read_to_string(&file).unwrap();
     assert_eq!(content, "goodbye world\n");
 }
@@ -4049,7 +4049,7 @@ async fn edit_file_empty_new_string_deletes() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
     let content = std::fs::read_to_string(&file).unwrap();
     assert_eq!(content, "aaa ccc\n");
 }
@@ -4128,7 +4128,8 @@ async fn edit_file_replace_all_replaces_all_occurrences() {
 
     // The count of replaced sites is reported, so a caller who meant two sites sees three
     // (docs/issues/2026-11-02-edit-file-replace-all-answers-a-bare-ok-…, U-37/U-38).
-    assert_eq!(result, json!({"status": "ok", "replaced": 3}));
+    assert_eq!(result["status"], "ok");
+    assert_eq!(result["replaced"], json!(3));
     let content = std::fs::read_to_string(&file).unwrap();
     assert_eq!(content, "qux bar qux baz qux\n");
 }
@@ -4153,11 +4154,12 @@ async fn edit_file_replace_all_reports_one_when_one_site_matched() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!({"status": "ok", "replaced": 1}));
+    assert_eq!(result["status"], "ok");
+    assert_eq!(result["replaced"], json!(1));
 }
 
 #[tokio::test]
-async fn edit_file_without_replace_all_keeps_the_bare_ok() {
+async fn edit_file_without_replace_all_answers_no_replaced_count() {
     // The common single-site call stays short: the count is always 1 there.
     let (dir, ctx) = project_ctx().await;
     let file = dir.path().join("test.txt");
@@ -4175,7 +4177,11 @@ async fn edit_file_without_replace_all_keeps_the_bare_ok() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
+    assert!(
+        result.get("replaced").is_none(),
+        "the count belongs to replace_all: {result}"
+    );
 }
 
 #[tokio::test]
@@ -4198,12 +4204,13 @@ async fn edit_file_batch_reports_the_count_of_each_edit_when_one_uses_replace_al
         .await
         .unwrap();
 
-    assert_eq!(result, json!({"status": "ok", "replaced": [3, 1]}));
+    assert_eq!(result["status"], "ok");
+    assert_eq!(result["replaced"], json!([3, 1]));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "qux qux qux baz\n");
 }
 
 #[tokio::test]
-async fn edit_file_batch_without_replace_all_keeps_the_bare_ok() {
+async fn edit_file_batch_without_replace_all_answers_no_replaced_count() {
     let (dir, ctx) = project_ctx().await;
     let file = dir.path().join("test.txt");
     std::fs::write(&file, "foo bar\n").unwrap();
@@ -4222,7 +4229,11 @@ async fn edit_file_batch_without_replace_all_keeps_the_bare_ok() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
+    assert!(
+        result.get("replaced").is_none(),
+        "the count belongs to replace_all: {result}"
+    );
 }
 #[tokio::test]
 async fn edit_file_replace_all_through_a_fallback_match_reports_the_one_window_it_rewrote() {
@@ -4297,7 +4308,7 @@ async fn edit_file_multiline_replace() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
     let content = std::fs::read_to_string(&file).unwrap();
     assert_eq!(content, "fn new_func() {\n    42\n}\n");
 }
@@ -4321,13 +4332,13 @@ async fn edit_file_whitespace_sensitive() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
     let content = std::fs::read_to_string(&file).unwrap();
     assert_eq!(content, "    replaced\n");
 }
 
 #[tokio::test]
-async fn edit_file_returns_ok_string() {
+async fn edit_file_answers_an_object_whose_status_is_ok() {
     let (dir, ctx) = project_ctx().await;
     let file = dir.path().join("test.txt");
     std::fs::write(&file, "hello world\n").unwrap();
@@ -4344,10 +4355,10 @@ async fn edit_file_returns_ok_string() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
     assert!(
-        result.is_string(),
-        "response must be a plain string, not an object"
+        result.is_object(),
+        "the answer is an object that carries status, lines and checked"
     );
 }
 
@@ -5649,7 +5660,7 @@ async fn edit_file_prepend_adds_text_at_start() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
     let content = std::fs::read_to_string(&file).unwrap();
     assert_eq!(content, "line one\nline two\n");
 }
@@ -5668,7 +5679,7 @@ async fn edit_file_append_adds_text_at_end() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
     let content = std::fs::read_to_string(&file).unwrap();
     assert_eq!(content, "line one\nline two\n");
 }
@@ -6077,7 +6088,11 @@ async fn edit_file_stays_silent_on_a_python_edit_that_indents_cleanly() {
         .await
         .unwrap();
 
-    assert_eq!(result, json!("ok"), "a clean edit returns the bare ok");
+    assert_eq!(result["status"], "ok");
+    assert!(
+        result["warning"].is_null(),
+        "a clean edit must not warn: {result}"
+    );
 }
 #[tokio::test]
 async fn edit_file_stays_silent_on_a_file_tree_sitter_already_cannot_parse() {
@@ -6117,9 +6132,8 @@ async fn edit_file_stays_silent_on_a_file_tree_sitter_already_cannot_parse() {
         .await
         .unwrap();
 
-    assert_eq!(
-        result,
-        json!("ok"),
+    assert!(
+        result["warning"].is_null(),
         "an edit that adds no parse error to an already unparseable file must not warn: {result}"
     );
     assert!(std::fs::read_to_string(&path)
@@ -8062,9 +8076,8 @@ async fn a_batch_on_a_file_tree_sitter_already_cannot_parse_stays_silent() {
         .await
         .unwrap();
 
-    assert_eq!(
-        result,
-        json!("ok"),
+    assert!(
+        result["warning"].is_null(),
         "a batch that adds no parse error to an already unparseable file must not warn: {result}"
     );
 }
@@ -8100,4 +8113,185 @@ async fn a_batch_warning_keeps_the_replaced_counts_of_its_replace_all_edits() {
             .is_some_and(|w| w.contains("syntax")),
         "and the warning rides with them: {result}"
     );
+}
+
+// ── CAP-18: the answer names the post-write lines and the checks that passed ─────────────
+
+#[tokio::test]
+async fn edit_file_answer_names_post_write_lines_and_syntax() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("a.rs");
+    std::fs::write(&path, "fn a() {\n    1;\n}\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "old_string": "    1;\n",
+                "new_string": "    1;\n    2;\n    3;\n"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["status"], "ok");
+    assert_eq!(out["lines"], json!(["3-4"]), "{out}");
+    assert_eq!(out["checked"], json!(["syntax"]), "{out}");
+}
+
+#[tokio::test]
+async fn edit_file_on_text_without_a_parser_checks_nothing() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "a\nb\nc\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({"path": path.to_str().unwrap(), "old_string": "b", "new_string": "B"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["lines"], json!(["2-2"]), "{out}");
+    assert_eq!(out["checked"], json!([]), "{out}");
+}
+
+#[tokio::test]
+async fn edit_file_syntax_warning_is_not_listed_as_checked() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("a.rs");
+    std::fs::write(&path, "fn a() {\n    1;\n}\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "old_string": "    1;",
+                "new_string": "    1; let x = (;"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert!(out["warning"].is_string(), "the edit must warn: {out}");
+    assert_eq!(out["checked"], json!([]), "{out}");
+}
+
+#[tokio::test]
+async fn edit_file_replace_all_over_twelve_sites_is_capped() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("many.txt");
+    std::fs::write(&path, "x\ny\n".repeat(12)).unwrap();
+
+    let out = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "old_string": "x",
+                "new_string": "z",
+                "replace_all": true
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let lines = out["lines"].as_array().expect("lines is an array");
+    assert_eq!(lines.len(), 11, "{out}");
+    assert_eq!(lines[10], "+2 more", "{out}");
+    assert_eq!(out["replaced"], json!(12), "{out}");
+}
+
+#[tokio::test]
+async fn edit_file_batch_names_each_edited_place() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("b.rs");
+    std::fs::write(&path, "// one\nfn a() {\n    1;\n    2;\n    3;\n}\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "edits": [
+                    {"old_string": "// one", "new_string": "// uno"},
+                    {"old_string": "    3;", "new_string": "    4;"}
+                ]
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["status"], "ok");
+    assert_eq!(out["lines"], json!(["1-1", "5-5"]), "{out}");
+    assert_eq!(out["checked"], json!(["syntax"]), "{out}");
+}
+
+#[tokio::test]
+async fn edit_file_identical_replacement_names_no_lines() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("same.txt");
+    std::fs::write(&path, "a\nb\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({"path": path.to_str().unwrap(), "old_string": "b", "new_string": "b"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["lines"], json!([]), "{out}");
+}
+
+#[tokio::test]
+async fn edit_file_append_names_the_appended_lines() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("tail.txt");
+    std::fs::write(&path, "a\nb\nc\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "insert": "append",
+                "new_string": "d\ne\n"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["status"], "ok");
+    assert_eq!(out["lines"], json!(["4-5"]), "{out}");
+    assert_eq!(out["checked"], json!([]), "{out}");
+}
+
+#[tokio::test]
+async fn markdown_heading_edit_names_lines_and_checks_nothing() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("doc.md");
+    std::fs::write(&path, "## A\nx\n\n## B\ny\n").unwrap();
+
+    let out = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "heading": "## B",
+                "action": "replace",
+                "body": "z"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["status"], "ok", "{out}");
+    let written = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(written, "## A\nx\n\n## B\n\nz\n", "{out}");
+    assert_eq!(out["lines"], json!(["5-6"]), "{out}");
+    assert_eq!(out["checked"], json!([]), "{out}");
 }
