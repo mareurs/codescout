@@ -532,6 +532,32 @@ mod tests {
     }
 
     #[test]
+    fn removing_or_renaming_an_anchored_segment_warns_and_names_the_segment() {
+        let dir = repo("draft");
+        let hash = "0".repeat(64);
+        let seg = "<!-- @seg a -->\nA\n<!-- @seg b -->\nB\n";
+        write(dir.path(), "docs/guide.md", seg);
+        write(
+            dir.path(),
+            "docs/superpowers/plans/p.md",
+            &format!("---\nanchors:\n- docs/guide.md#@a sha256:{hash}\n---\n\n# P\n"),
+        );
+        commit_all(dir.path(), "guide and plan");
+        // Editing the segment's body is silent; renaming it is the removal the gate names.
+        stage(dir.path(), "docs/guide.md", &seg.replace("A\n", "A2\n"));
+        assert_eq!(gate(dir.path()).code, 0);
+        stage(dir.path(), "docs/guide.md", &seg.replace("seg a", "seg c"));
+        let out = gate(dir.path());
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("docs/guide.md#@a")
+                && out.stdout.contains("the segment is removed or renamed"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[test]
     fn a_file_with_no_grammar_is_noted_not_warned() {
         let dir = repo("draft");
         let hash = "0".repeat(64);

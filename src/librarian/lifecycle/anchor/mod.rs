@@ -111,7 +111,11 @@ impl fmt::Display for AnchorError {
                 join_lines(lines)
             ),
             AnchorError::SegmentNotFound { name } => {
-                write!(f, "segment `{name}` not found in the file")
+                write!(
+                    f,
+                    "segment `{name}` not found in the file (a heading whose text starts with \
+                     `@` cannot be anchored by name: anchor the whole file)"
+                )
             }
             AnchorError::SegmentAmbiguous { name, lines } => write!(
                 f,
@@ -135,7 +139,8 @@ fn join_lines<T: fmt::Display>(lines: &[T]) -> String {
 /// Parse `path`, `path#name_path`, `path.md#heading` or `path.md#@segment`. The text is split at
 /// the first `#`; a `.md` path with a fragment is a heading, or a segment when the fragment starts
 /// with `@` (the name after it must satisfy [`is_segment_name`]), any other path with a fragment is
-/// a symbol, no `#` is the whole file. A `./`, a doubled `/` or an inner `/./` in the path is dropped: one file, one spelling.
+/// a symbol, no `#` is the whole file. A heading whose text starts with `@` has no name form (anchor
+/// the whole file). A `./`, a doubled `/` or an inner `/./` in the path is dropped: one file, one spelling.
 pub fn parse_target(s: &str) -> Result<AnchorTarget, AnchorError> {
     let (path, fragment) = match s.split_once('#') {
         Some((p, f)) => (p, Some(f)),
@@ -177,7 +182,8 @@ pub fn parse_target(s: &str) -> Result<AnchorTarget, AnchorError> {
             if !is_segment_name(name) {
                 return Err(AnchorError::BadForm(format!(
                     "`{s}` is not a segment: after `#@` write lowercase words joined by `-` \
-                     (`{path}#@name`)"
+                     (`{path}#@name`); a heading whose text starts with `@` cannot be anchored \
+                     by name (anchor the whole file with `{path}`)"
                 )));
             }
             Ok(AnchorTarget::Segment {
@@ -647,6 +653,55 @@ mod tests {
                 parse_target(s)
             );
         }
+    }
+
+    #[test]
+    fn the_refusals_of_an_at_fragment_say_a_heading_starting_with_at_cannot_be_anchored_by_name() {
+        // A `.md#@...` fragment is a segment, so a heading whose text starts with `@` has no
+        // name form: both refusals say so and name the way out.
+        let bad = parse_target("a.md#@Bad").unwrap_err().to_string();
+        let missing = target_text(SEGS, &parse_target("p.md#@c").unwrap())
+            .unwrap_err()
+            .to_string();
+        for text in [bad, missing] {
+            assert!(
+                text.contains("heading whose text starts with `@` cannot be anchored by name")
+                    && text.contains("anchor the whole file"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_spaced_at_fragment_is_the_segment_and_a_second_hash_is_a_bad_form() {
+        assert_eq!(
+            parse_target("a.md# @x").unwrap(),
+            AnchorTarget::Segment {
+                path: "a.md".into(),
+                name: "x".into()
+            }
+        );
+        assert_eq!(parse_target("a.md# @x").unwrap().to_string(), "a.md#@x");
+        assert!(matches!(
+            parse_target("a.md#@x#y"),
+            Err(AnchorError::BadForm(_))
+        ));
+    }
+
+    #[test]
+    fn a_segment_ends_at_an_end_marker_or_at_a_surface_marker() {
+        // The `source.md` shape: segments inside a surface, closed by `@end`, then prose, then
+        // the next surface.
+        let source = "<!-- @surface one -->\n<!-- @seg a -->\nA\n<!-- @end -->\nprose\n\
+                      <!-- @surface two -->\n<!-- @seg b -->\nB\n<!-- @end -->\n";
+        let a = target_text(source, &parse_target("s.md#@a").unwrap()).unwrap();
+        assert_eq!(a, "A\n");
+        let b = target_text(source, &parse_target("s.md#@b").unwrap()).unwrap();
+        assert_eq!(b, "B\n");
+        // A segment closed by the next `@surface` line, with no `@end` between.
+        let open = "<!-- @seg a -->\nA\n<!-- @surface two -->\nmid\n<!-- @seg b -->\nB\n";
+        let a = target_text(open, &parse_target("s.md#@a").unwrap()).unwrap();
+        assert_eq!(a, "A\n");
     }
 
     #[test]
