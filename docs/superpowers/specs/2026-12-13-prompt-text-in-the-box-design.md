@@ -1,10 +1,7 @@
 ---
 anchors:
-- build.rs#emit_prompt_surfaces sha256:6ec75baa39e9ef714b1d458767743717e5d74b7c74b998dddee2d7772f963854
-- src/markdown/prompt_markers.rs#strip_segment_markers sha256:7d5ba124b687c2ebe049ee2af2ecea8ffcc6aa96f6348723a37ea37f32e414d5
-- tests/packaged_includes.rs#is_build_generated sha256:352e7a502074e9e278b1501c0910a897032a2d4e3741179e6d0cb3a8243b739a
-- src/librarian/code_refs.rs#read_by_a_program sha256:7c4ca260d3b99898a98bcd13cee227180d59e51e7b257314c0fcb068a63f2da3
-- '.codescout/box/templates/context-composition/scripts/compose.py#_read sha256:021539e24ab8d398872eb80855a97c57485400f70dedd2a478d9c9fd748b9ede'
+- src/server.rs#static_doc_sources sha256:17e855512089201335f1460691b417c642321010630fc631ca494df77b9ebaef
+- src/librarian/tools/audit_doc_refs/mod.rs#DEFAULT_AUDIT_EXCLUDES sha256:35da0d0485db661bb496266542cfdf528a23162c95d9faacb6e5aa4ca146d9d6
 ---
 
 # Prompt text in the box: every segment's text moves into `context-engineering/composition`, one segment at a time
@@ -51,6 +48,11 @@ two places for good. This design moves everything, in steps, and ends with one p
   to the segment's `fragment` entry with `codescout box context-engineering/composition edit <entry>
   --attach <file>`. The file holds exactly the bytes the segment body held, so the assembled prompt is
   byte-identical.
+- **The move covers the 11 delivered files**: `source.md`, `workspace_onboarding_prompt.md` and the nine
+  guides an agent can receive. `iron-laws-detail.md`, `librarian-runtime.md` and `scripting.md` are read
+  only by tests and `get_guide` refuses them (`src/tools/guide.rs`, `previously_pull_only`); no surface
+  entry anchors them. They stay out of the move and keep their text (session's call, after the builder
+  check).
 - **`build.rs` assembles every segmented file**: `src/prompts/source.md` (as today, per surface),
   `src/prompts/workspace_onboarding_prompt.md` and every `src/prompts/guides/*.md`. For each `@box`
   segment it puts in the text file found by the segment name, then strips the `@seg` marker lines as
@@ -145,8 +147,16 @@ with its segment name, and `show` resolves a fragment of the title).
 ### The text file
 
 `files/<entry-key>/<segment name>.md`, holding the segment body as it was, byte for byte (its trailing
-newline included). The fragment entry keeps its description (`**Holds:**`) and its relation lines, and
-loses its anchor: it is the source now. The readme of the collection says so in one line.
+newline included). The fragment entry keeps its description (`**Holds:**`) and its relation lines. Its
+anchor moves from the segment to its own text file (`files/<entry-key>/<name>.md`), so an edit of the
+text still flags the fragment (`judged_kinds: fragment`) and its `**Holds:**` is re-read. The
+collection's `check` verb, when it reports a drifted fragment, also names the surface entries the
+fragment is `**Part of:**`, because the surface entries' anchors on the source files no longer change
+when the text does (session's call, after the builder check).
+
+**When a migrated fragment is superseded**, its text file moves to the new entry's folder (`git mv`) in
+the same commit; a dropped fragment's segment is removed from its source file, and its text file with
+it. Check 2 fails on a leftover. The readme says both in one line.
 
 ### Assembly
 
@@ -168,10 +178,14 @@ longer needed for them.
 A Rust test module beside the other prompt tests, reading the checkout:
 
 1. **No box text in the source.** For every text file, every line with 20 or more non-space characters,
-   trimmed, does not occur as a trimmed line in any of the 14 source files. The test names the text file,
-   the line and the source file and line where it found it.
-2. **One text per `@box`, one `@box` per text.** Every `@box` segment finds exactly one text file; every
-   text file's name is a `@box` segment of some source file.
+   trimmed, that is neither a heading (`#`) nor an HTML comment line (`<!-- … -->`), does not occur as a
+   trimmed line in any of the 14 source files. The test names the text file, the line and the source
+   file and line where it found it. Headings and comment lines are left out because they repeat
+   legitimately: `## Path-relative annotation` is in two guides, and `<!-- serves: … -->` lines repeat
+   inside one guide (measured by the builder check).
+2. **One text per `@box`, one `@box` per text.** A text file is any `*.md` under the collection's
+   `files/*/`. Every `@box` segment finds exactly one; every text file's name is a `@box` segment of some
+   source file.
 3. **Unique segment names** over all 14 files.
 4. **Packaged.** Every text file and every source file that `build.rs` reads is in the package: the test
    reads the `exclude` list of `Cargo.toml` and matches it the way `tests/packaged_includes.rs` matches
@@ -180,22 +194,49 @@ A Rust test module beside the other prompt tests, reading the checkout:
 ### The steps
 
 - **Step 0, the mechanism, with no segment moved.** The `@box` marker, the assembly in `build.rs`, the
-  `OUT_DIR` reads in `mod.rs`, the four checks, the `exclude` entry, `read_by_a_program`, `compose`
-  reading text files, the collection readme line, and `src/prompts/README.md` (where prompt text lives
-  and how to edit it). Every assembled prompt is byte-identical to today's.
-- **Step 1, the 25 fragments that exist.** Attach each text, put `@box` in its segment, drop its anchor,
-  `reaffirm` the `context-map` entries of the changed files. Byte-neutral.
+  `OUT_DIR` reads in `mod.rs` and in `src/server.rs` (the `doc://` page), the four checks, the `exclude`
+  entry, `read_by_a_program`, the two scanners, `compose` reading text files, the `check` verb (a drifted
+  fragment names its surfaces; no finding for a missing `**Provides:**`), the collection readme lines,
+  and `src/prompts/README.md` (where prompt text lives and how to edit it). Every shipped surface is
+  byte-identical to today's.
+- **Step 1, the 25 fragments that exist.** Attach each text, put `@box` in its segment, move its anchor
+  to its text file, `reaffirm` the `context-map` entries of the changed files. Byte-neutral.
 - **Steps 2..n, one source file per step.** File a fragment entry for each segment that has none (its
   title starts with the segment name; `**Part of:**` its surface entry; `**Provides:**` when a feature
   fits), then move the file's segments as in step 1.
-- **Done** when every segment of the 14 files is `@box`. Then check 1 also holds in the strong form: a
+- **Done** when every segment of the 11 delivered files is `@box`.
+
+The first implementation plan covers steps 0 and 1. Each later step gets its own short plan, because
+each files new fragment entries whose `**Holds:**` lines are written by reading the segment (session's
+call, after the builder check). Then check 1 also holds in the strong form: a
   source file holds marker lines only.
 
 ### Byte-neutral, verified
 
-Before and after each step, hash the assembled files in `OUT_DIR` (a `sha256sum` over them, or a test
-that prints the hashes). The step is done only when the two lists are equal. This is a check of the step,
-not a permanent mechanism, because the assembled bytes change legitimately when a prompt is edited.
+Byte-neutral covers every shipped surface, not only the files in `OUT_DIR`: the guides an agent gets,
+the two `source.md` surfaces (already pinned by `tests/fixtures/prompt_surfaces/`), the onboarding
+prompt, and the `doc://` page that `src/server.rs` (`static_doc_sources`) serves from `librarian.md`
+through `stripped!(include_str!(…))`. That page must read the assembled file too, or it would ship a
+bare `<!-- @box -->` line while the `OUT_DIR` hashes still match.
+
+Before and after each step, hash every shipped surface (a test or a script that prints the hashes). The
+step is done only when the two lists are equal. This is a check of the step, not a permanent mechanism,
+because the assembled bytes change legitimately when a prompt is edited.
+
+### Scanners that read prompt text
+
+A scanner that reads the raw prompt files reads the assembled text after this step, or it checks marker
+lines only: `tests/doc_tool_refs.rs` (dead tool calls in the guides). A scanner that excludes the prompt
+files also excludes the text files: `audit_doc_refs` (`DEFAULT_AUDIT_EXCLUDES` lists the prompt payloads
+because their example paths are placeholders) gains
+`docs/boxes/context-engineering/composition/files/**`.
+
+### Fragments of steps 2..n, and `**Provides:**`
+
+Most segments give no feature on their own (a heading, a lead sentence). A fragment filed in steps 2..n
+has `**Part of:**` and, when one fits, `**Provides:**`. The collection's `check` verb stops reporting a
+fragment without `**Provides:**` (template and collection copy together) (session's call, after the
+builder check).
 
 ### How an agent edits a prompt after this
 
