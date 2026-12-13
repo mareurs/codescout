@@ -6469,6 +6469,63 @@ async fn a_cut_notice_counts_a_file_ruled_out_by_its_text_as_searched() {
     );
 }
 
+/// The project-wide search waited on one language server for 0.67 to 2.7 s on 2026-12-13, and the
+/// log could not say which: the `lsp response` line names no language
+/// (runtime/residuals 2026-12-13-the-8-s-workspace-symbol-budget-fix-of-95e240ad522e54b8). Each
+/// language's `workspace/symbol` leg must log its language, its time and its outcome.
+#[tokio::test]
+async fn a_project_wide_search_logs_each_language_leg_with_its_time_and_outcome() {
+    use crate::tools::symbol::Symbols;
+    use std::sync::{Arc as StdArc, Mutex};
+
+    #[derive(Clone)]
+    struct SharedBuf(StdArc<Mutex<Vec<u8>>>);
+    impl std::io::Write for SharedBuf {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
+        type Writer = SharedBuf;
+        fn make_writer(&'a self) -> SharedBuf {
+            self.clone()
+        }
+    }
+
+    let (_dir, _client, ctx) = restricted_search_fixture(1).await;
+    let buf = SharedBuf(StdArc::new(Mutex::new(Vec::new())));
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(buf.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .finish();
+    // A current-thread test runtime runs the spawned legs on this thread, inside the guard.
+    let guard = tracing::subscriber::set_default(subscriber);
+    // Control: a line logged from a spawned task must reach the capture, or an absent leg line
+    // would read the same as a capture that sees nothing.
+    tokio::spawn(async { tracing::debug!("capture control") })
+        .await
+        .unwrap();
+    Symbols.call(json!({"name": "foo"}), &ctx).await.unwrap();
+    drop(guard);
+
+    let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        log.contains("capture control"),
+        "the capture saw nothing:\n{log}"
+    );
+    let leg = log
+        .lines()
+        .find(|l| l.contains("workspace/symbol leg") && l.contains("language=\"rust\""))
+        .unwrap_or_else(|| panic!("no rust leg line in the log:\n{log}"));
+    assert!(leg.contains("elapsed_ms="), "{leg}");
+    assert!(leg.contains("outcome=\"answered\""), "{leg}");
+}
+
 /// A directory search asked the server for every file, so `path="src"` (629 files) took 5629 ms
 /// where the project-wide search, which skips a file whose text lacks the name, took 1212 ms
 /// (2026-12-13, quality/bugs 2026-12-13-a-symbols-name-search-under-a-directory-path-asks). Only

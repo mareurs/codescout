@@ -1211,6 +1211,7 @@ async fn search_project_symbols(
             .map(|h| h.budget(&key, std::time::Instant::now(), PER_LANG_BUDGET))
             .unwrap_or(PER_LANG_BUDGET);
         join_set.spawn(async move {
+            let leg_started = std::time::Instant::now();
             // The mapping lives in `lang_outcome` so its three-into-two collapse is
             // testable; what remains HERE is wiring that only a live LSP reaches.
             let attempt = tokio::time::timeout(budget, async {
@@ -1222,6 +1223,20 @@ async fn search_project_symbols(
             .await;
             let start_failed = matches!(&attempt, Ok((true, _)));
             let attempt = attempt.map(|(_, outcome)| outcome);
+            // One line per leg, naming its server's language: the `lsp response` line of the
+            // client does not, so a slow leg could not be told from the others.
+            tracing::debug!(
+                language = lang,
+                elapsed_ms = leg_started.elapsed().as_millis() as u64,
+                budget_ms = budget.as_millis() as u64,
+                outcome = match &attempt {
+                    Err(_) => "timeout",
+                    Ok(Err(_)) if start_failed => "start failed",
+                    Ok(Err(_)) => "error",
+                    Ok(Ok(_)) => "answered",
+                },
+                "workspace/symbol leg"
+            );
             if let Ok(mut health) = LSP_LEG_HEALTH.lock() {
                 match &attempt {
                     Err(_) => health.note_timeout(
