@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Tracker lifecycle: Built: lifecycle tools, part 1 (landed 2026-11-14 as 18e0ad3c2; checked 2026-11-27: it is an ancestor of experiments, and the branch integration/identity-lifecycle-20261114 no longer exists)'
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-13 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-13
 ---
 
@@ -14,3 +15,7 @@ Plan `docs/superpowers/plans/2026-11-14-tracker-lifecycle-tools-part-1.md`, suba
 Landing rule of 2026-11-14, kept as history (its branch is gone; a later `integration/identity-e4-e8-20261117` exists): Plan D and these tools land on the shared integration branch; `experiments` gets ONE merge from it when the operator says all work is done. Each line: merge integration into its branch, gate that tree, announce by message, `git merge --ff-only` from `.worktrees/integration-identity-lifecycle`, announce again. Docs-only commits (plans, memories, bug files) still go on `experiments` and flow into integration by merging `experiments` into it.
 
 **Part of:** [[tracker-lifecycle-what-is-built-and-what-is-parked-updated]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A build log of the tracker lifecycle plans of 2026-11-11 to 2026-11-14; the code it describes is in src/librarian/lifecycle/ (checked: CHECK_NAMES and the write functions match). Its unfiled open defects and parked items are copied to runtime/residuals, entry 2026-12-13-lifecycle-code-open-defects-and-parked-items-copied-from-an.

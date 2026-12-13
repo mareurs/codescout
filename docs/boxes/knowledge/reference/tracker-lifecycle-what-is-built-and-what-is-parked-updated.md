@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Tracker lifecycle: what is built, and what is parked (updated 2026-11-14, after tools part 1 landed on the integration branch)'
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-13 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-13
 ---
 
@@ -25,3 +26,7 @@ Plans L-A (core), L-B (core completion), a follow-up (30-day grace, ledger-only 
 - [[tracker-lifecycle-open-design-inputs-for-the-l-b2-plan-from]] Tracker lifecycle: Open design inputs for the L-B2 plan (from the write-core final review)
 - [[tracker-lifecycle-parked-not-in-any-plan-yet]] Tracker lifecycle: Parked, not in any plan yet
 - [[tracker-lifecycle-process-lessons]] Tracker lifecycle: Process lessons
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A build log of the tracker lifecycle plans of 2026-11-11 to 2026-11-14; the code it describes is in src/librarian/lifecycle/ (checked: CHECK_NAMES and the write functions match). Its unfiled open defects and parked items are copied to runtime/residuals, entry 2026-12-13-lifecycle-code-open-defects-and-parked-items-copied-from-an.
