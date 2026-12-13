@@ -140,7 +140,19 @@ What it showed:
 - **`exit_when` does not hold yet:** the four stubs still carry `*-state` names. They go when the operator says to delete them.
 - **Whether a stream is still alive is not decided.** All four are `open`; the operator may set `done` per entry.
 
-Left for Task 4: reference (18, of which `infra/` 2), stays (6), delete (1: `zz-probe-shared`), and the delete of the stubs (43 now) when the operator says so.
+**Triage before the reference group, 2026-12-14** (the operator: many topics are old and outdated; look first, and archive many of those already moved). Method: dates and cited paths are a weak signal (nearly every cited path still exists); the content is the signal, so each topic was read and the bugs it names were looked up on disk.
+
+- **Archived at the operator's word (`2b14fa415`):** `fable-tuning` (a self-declared closed record), `kotlin-lsp-rogue-investigation` (bug `fixed`), `language-patterns` (generic advice, 0 reads), `bug-triage-2026-10-27` and `bug-triage-2026-11-09` (snapshots; of 18 slugs in the second: 8 wontfix, 1 fixed, 5 without a file, 4 still open in their own files). Each is an entry in `knowledge/reference` closed `dropped` (text stays, off the lists, found with `--all`) and a stub in its topic.
+- **Still to read, one by one (13):** `tracker-lifecycle-parked-items`, `catalog-sql-hazards`, `reconnaissance`, `test-design-discipline`, `cargo-test-lib-skips-integration`, `headroom-trial-and-langfuse`, `bug-wave-lessons-20261126`, `wine-windows-test-suite`, `rust-analyzer-watcher-symlink-fanout`, `eval-design`, `friction-measurement`, `claude-code-mcp-env`, `codex-hook-content-trust-20261107`.
+- **The 47 entries already moved** get the same triage (title, date, whether the work it records is closed), then `close dropped`.
+
+What it showed:
+- **A stub in the topic root is an instruction surface.** `prompts::tests::instruction_surfaces_share_no_unlisted_passage` reads the top-level memories (not `research/`) and refuses a passage of eight words that two share. The three `*-state` stubs of group 2 broke the shared gate, and so did a stale `SHARED` entry that existed for one of them (fixed in `2153aabc7`). Every root stub now carries wording of its own; run `cargo test --lib -- prompts::tests` after writing root stubs.
+- **A reason written into a closing entry is a claim.** One reason said the bugs of `bug-triage-2026-10-27` were now in `quality/bugs`; the check had mapped only 1 slug and found no file. It was corrected to "not verified" before commit.
+- **`language-patterns.md` had an uncommitted edit by a peer** (1.2 KB committed, 2.1 KB in the tree). The import read the working tree, so the peer's text is in the entry (0 lines missing), but the topic is now a stub. Tell the peer.
+- **A closed entry over the cap** (`bug-triage-2026-10-27`, 8,250 B with its reason) is accepted; `edit` allows it when the edit shrinks it.
+
+Left for Task 4: the 13 topics above, stays (6), delete (1: `zz-probe-shared`), and the delete of the stubs (48 now) when the operator says so.
 
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
