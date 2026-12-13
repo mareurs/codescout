@@ -160,6 +160,35 @@ fn pump_into(
     }
 }
 
+/// Whether this process's stdout and stderr are one open file: `cmd 2>&1` into a pipe or a file, or
+/// both on one terminal. A child that gets one pipe for both streams, copied to this stdout by one
+/// [`Tee`], then reaches the caller's single reader in the order it wrote; with one pipe per stream
+/// the two copy threads race, and the lines of one stream pass those of the other. Unix only: where
+/// the answer is unknown it is `false`, which keeps one pipe per stream.
+#[cfg(unix)]
+pub fn stdout_and_stderr_are_one_file() -> bool {
+    use std::os::fd::{AsFd, BorrowedFd};
+    use std::os::unix::fs::MetadataExt;
+    let identity = |fd: BorrowedFd<'_>| {
+        let file = std::fs::File::from(fd.try_clone_to_owned().ok()?);
+        let meta = file.metadata().ok()?;
+        Some((meta.dev(), meta.ino()))
+    };
+    match (
+        identity(std::io::stdout().as_fd()),
+        identity(std::io::stderr().as_fd()),
+    ) {
+        (Some(out), Some(err)) => out == err,
+        _ => false,
+    }
+}
+
+/// See the unix version: where the two streams cannot be compared, they are not one file.
+#[cfg(not(unix))]
+pub fn stdout_and_stderr_are_one_file() -> bool {
+    false
+}
+
 /// The one line a failed run's row keeps: the last line of `stdout_tail` that starts with
 /// `NOT DONE` when there is one (the verbs of a box refuse that way), else the last three
 /// non-empty lines of `stderr_tail` joined by ` | `, else nothing. One line, at most 400 characters.

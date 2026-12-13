@@ -6,6 +6,7 @@
 //! stdout.
 
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
@@ -15,7 +16,7 @@ use super::env::{self, Installer, PyEnv};
 use super::out::{eprintln_or_lose, stdout_line, stdout_text};
 use super::signals::{self, StoppedBySignal, Watch};
 use super::PyArgs;
-use crate::cli::tee::{reason_of, Sink, Tee};
+use crate::cli::tee::{reason_of, stdout_and_stderr_are_one_file, Sink, Tee};
 use crate::usage::door;
 use crate::util::self_exe::self_exe;
 
@@ -202,6 +203,11 @@ fn forced_installer(value: Option<OsString>) -> Result<Option<String>> {
 /// a pipe, not the caller's own stream, so a script that tests `isatty` on it sees a pipe; and a
 /// process the script leaves running with that stderr loses it when the runner exits.
 ///
+/// When the caller's stdout and stderr are one open file that is not a terminal (`2>&1` into a pipe
+/// or a file), the script's two streams share one pipe, copied to the caller's stdout by one
+/// [`Tee`]: the lines then arrive in the order the script wrote them, `tail` is the tail of both
+/// streams, and the script's stdout is a pipe too. A terminal keeps the script's stdout as it is.
+///
 /// On Python 3.11 and later the interpreter gets `-P`, so it leaves the working directory (stdin)
 /// or the script's own directory off `sys.path`, and a `codescout.py` or `json.py` there shadows
 /// nothing. `-P` is a command-line option: the processes the script starts do not inherit it, so
@@ -223,8 +229,15 @@ fn run_script(env: &PyEnv, script: &str, args: &[String], tail: &mut String) -> 
         .args(args)
         .env("CODESCOUT_BIN", exe)
         .env("CODESCOUT_PROJECT", &env.root)
-        .env("PYTHONPATH", python_path)
-        .stderr(Stdio::piped());
+        .env("PYTHONPATH", python_path);
+    let shared = if stdout_and_stderr_are_one_file() && !std::io::stdout().is_terminal() {
+        let (reader, writer) = std::io::pipe().context("making the pipe of the script")?;
+        command.stdout(writer.try_clone()?).stderr(writer);
+        Some(reader)
+    } else {
+        command.stderr(Stdio::piped());
+        None
+    };
     let watch = Watch::start();
     let mut child = watch.spawn(|| command.spawn()).with_context(|| {
         format!(
@@ -232,10 +245,16 @@ fn run_script(env: &PyEnv, script: &str, args: &[String], tail: &mut String) -> 
             python.display()
         )
     })?;
-    let tee = child
-        .stderr
-        .take()
-        .map(|stream| Tee::start(stream, Sink::Stderr));
+    // The command still holds the write end of a shared pipe: while it does, the tee never sees the
+    // end of the stream.
+    drop(command);
+    let tee = match shared {
+        Some(reader) => Some(Tee::start(reader, Sink::Stdout)),
+        None => child
+            .stderr
+            .take()
+            .map(|stream| Tee::start(stream, Sink::Stderr)),
+    };
     let waited = watch.wait(&mut child);
     // Only after the child ended: its stream is closed then, and `finish` does not wait long.
     if waited.is_ok() {

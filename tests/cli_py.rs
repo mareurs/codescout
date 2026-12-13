@@ -179,6 +179,38 @@ fn a_script_file_runs_and_its_stdout_and_exit_code_pass_through() {
     assert_eq!(stdout_of(&out), "hi\n");
 }
 
+// mutation: give the script one pipe for stderr and the caller's own stdout for stdout even when the
+// caller's two streams are one pipe, so the stderr tee thread writes the lines late and apart.
+#[test]
+fn a_script_that_alternates_its_streams_reaches_a_shared_pipe_in_the_order_it_wrote() {
+    use std::io::Read;
+    let fx = fixture();
+    write_script(
+        &fx,
+        "ordered.py",
+        "import sys\nfor i in range(300):\n    print(f'out{i}', flush=True)\n    \
+         print(f'err{i}', file=sys.stderr, flush=True)\n",
+    );
+    // The caller's stdout and stderr are one pipe: `codescout py ordered.py 2>&1`.
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let mut cmd = py(&fx, &["ordered.py"]);
+    cmd.stdout(writer.try_clone().unwrap()).stderr(writer);
+    let mut child = cmd.spawn().unwrap();
+    // The command holds the write end: without this the read below never sees the end.
+    drop(cmd);
+    let mut shared = String::new();
+    reader.read_to_string(&mut shared).unwrap();
+    assert!(child.wait().unwrap().success(), "{shared}");
+    let seen: Vec<&str> = shared
+        .lines()
+        .filter(|l| l.starts_with("out") || l.starts_with("err"))
+        .collect();
+    let want: Vec<String> = (0..300)
+        .flat_map(|i| [format!("out{i}"), format!("err{i}")])
+        .collect();
+    assert_eq!(seen, want.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
 // mutation: never pass `-` on to the interpreter; read the script from a file named `-`.
 #[test]
 fn a_script_on_stdin_runs() {

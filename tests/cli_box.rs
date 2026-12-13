@@ -2431,6 +2431,39 @@ fn the_verbs_output_reaches_the_terminal_unchanged_in_both_streams() {
     );
 }
 
+// mutation: give the verb one pipe per stream even when the caller's two streams are one file, so
+// the two copy threads write to the caller in whatever order they are scheduled.
+#[test]
+fn a_verb_that_alternates_its_streams_reaches_a_shared_pipe_in_the_order_it_wrote() {
+    use std::io::Read;
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "ordered",
+        "import sys\nfor i in range(300):\n    print(f'out{i}', flush=True)\n    \
+         print(f'err{i}', file=sys.stderr, flush=True)\n",
+    );
+    with_usage_db(&fx);
+    // The caller's stdout and stderr are one pipe: `codescout box l ordered 2>&1`.
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let mut command = box_command(&fx, &fx.root, None, &["l", "ordered"]);
+    command.stdout(writer.try_clone().unwrap()).stderr(writer);
+    let mut child = command.spawn().unwrap();
+    // The command holds the write end: without this the read below never sees the end.
+    drop(command);
+    let mut shared = String::new();
+    reader.read_to_string(&mut shared).unwrap();
+    assert!(child.wait().unwrap().success(), "{shared}");
+    let seen: Vec<&str> = shared
+        .lines()
+        .filter(|l| l.starts_with("out") || l.starts_with("err"))
+        .collect();
+    let want: Vec<String> = (0..300)
+        .flat_map(|i| [format!("out{i}"), format!("err{i}")])
+        .collect();
+    assert_eq!(seen, want.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
 // mutation: drop the `PYTHONUNBUFFERED` the box sets for the verb, so its stdout is block-buffered again.
 #[test]
 fn a_verb_line_printed_without_a_flush_reaches_the_caller_before_the_verb_ends() {

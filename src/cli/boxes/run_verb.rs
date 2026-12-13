@@ -16,8 +16,10 @@
 //! | `CODESCOUT_BOX_CREATED` | a temporary file outside the repository; `doc.create` in the helper appends the repo-relative path of each file it creates, one per line |
 //!
 //! Stdin is the caller's. Stdout and stderr go to the caller's streams through a [`Tee`], byte for
-//! byte, and the last bytes of each are kept in the [`VerbRun`] for the usage row of the run. The
-//! verb's exit code is the result.
+//! byte, and the last bytes of each are kept in the [`VerbRun`] for the usage row of the run. When
+//! the caller's two streams are one file (`2>&1`), the verb's two streams share one pipe, so their
+//! lines arrive in the order the verb wrote them, and the two tails are the same text. The verb's
+//! exit code is the result.
 //!
 //! While the verb runs, SIGINT, SIGTERM and SIGHUP that reach this process go on to it, as they do
 //! in `codescout py` ([`crate::cli::py::signals`]): this process does not end at the signal, so the verb's cleanup
@@ -41,7 +43,7 @@ use super::record::{
 };
 use super::{core, natural};
 use crate::cli::py::signals::Watch;
-use crate::cli::tee::{reason_of, Sink, Tee};
+use crate::cli::tee::{reason_of, stdout_and_stderr_are_one_file, Sink, Tee};
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::load_collection;
@@ -70,8 +72,10 @@ pub struct VerbRun {
     /// The regular files directly in the box folder before the run, repo-relative.
     pub before: BTreeSet<String>,
     /// The last bytes the verb wrote to its stdout (at most 4,096), for the reason of a failed run.
+    /// The tail of both streams, in the order written, when they shared one pipe.
     pub stdout_tail: String,
     /// The last bytes the verb wrote to its stderr (at most 4,096), for the reason of a failed run.
+    /// The same text as `stdout_tail` when the two streams shared one pipe.
     pub stderr_tail: String,
 }
 
@@ -152,7 +156,10 @@ pub fn run_verb(
 /// [`run_verb`] with the verb's stdout sent to `stdout`: a caller whose own stdout is one JSON
 /// document passes [`Sink::Stderr`], so the verb's text does not break it. The verb's stderr goes
 /// to this process's stderr, and its stdin is inherited. Both streams pass through a [`Tee`]
-/// unchanged, and the last bytes of each are in the returned [`VerbRun`]. Because the verb's streams
+/// unchanged, and the last bytes of each are in the returned [`VerbRun`]. When the two sinks are
+/// one file (`stdout` is [`Sink::Stderr`], or this process runs under `2>&1`), the verb's streams
+/// share one pipe and arrive in the order written, and both tails hold the merged stream.
+/// Because the verb's streams
 /// are pipes and not the caller's own, a verb that tests `isatty` on them sees a pipe, and a process
 /// the verb leaves running loses them when this process exits. The verb gets `PYTHONUNBUFFERED=1`, so
 /// a Python verb's text is not held back by the block buffering of a pipe.
@@ -368,6 +375,11 @@ pub fn run_root_and_report(
 /// exit code and the last bytes of its two streams. Both streams pass through a [`Tee`] (stdout to
 /// `stdout`, stderr to this process's stderr), `PYTHONUNBUFFERED=1` is set because the streams are
 /// pipes, and the signals that reach this process go on to the child.
+///
+/// When the two sinks are one file (`stdout` is [`Sink::Stderr`], or this process's own stdout and
+/// stderr are one open file, as under `2>&1`), the child gets one pipe for both streams and one
+/// [`Tee`] copies it, so the lines reach the caller in the order the child wrote them. The two
+/// returned tails are then the same text, the tail of the merged stream.
 fn launch(
     exe: &Path,
     root: &Path,
@@ -387,23 +399,45 @@ fn launch(
     for (name, value) in env {
         command.env(name, value);
     }
-    let command = command
-        // The verb's stdout is a pipe (the tee needs it), and Python block-buffers a pipe: a line
-        // printed without a flush would reach the caller only when the verb ends.
-        .env("PYTHONUNBUFFERED", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    // The verb's stdout is a pipe (the tee needs it), and Python block-buffers a pipe: a line
+    // printed without a flush would reach the caller only when the verb ends.
+    command.env("PYTHONUNBUFFERED", "1");
+    let one_pipe = match stdout {
+        Sink::Stderr => true,
+        Sink::Stdout => stdout_and_stderr_are_one_file(),
+        Sink::Null => false,
+    };
+    let shared = if one_pipe {
+        let (reader, writer) = std::io::pipe().context("cannot make the pipe of the verb")?;
+        command.stdout(writer.try_clone()?).stderr(writer);
+        Some(reader)
+    } else {
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        None
+    };
     let mut child = watch
-        .spawn(|| spawn_when_not_busy(command))
+        .spawn(|| spawn_when_not_busy(&mut command))
         .with_context(|| format!("cannot run {}", exe.display()))?;
-    let out_tee = child.stdout.take().map(|s| Tee::start(s, stdout));
-    let err_tee = child.stderr.take().map(|s| Tee::start(s, Sink::Stderr));
+    // The command still holds the write end of a shared pipe: while it does, the tee never sees the
+    // end of the stream.
+    drop(command);
+    let (out_tee, err_tee) = match shared {
+        Some(reader) => (Some(Tee::start(reader, stdout)), None),
+        None => (
+            child.stdout.take().map(|s| Tee::start(s, stdout)),
+            child.stderr.take().map(|s| Tee::start(s, Sink::Stderr)),
+        ),
+    };
     let (status, _received) = watch
         .wait(&mut child)
         .with_context(|| format!("cannot wait for {}", exe.display()))?;
     // Only after the child ended: its streams are closed then, and `finish` does not wait long.
     let stdout_tail = out_tee.map(Tee::finish).unwrap_or_default();
-    let stderr_tail = err_tee.map(Tee::finish).unwrap_or_default();
+    let stderr_tail = if one_pipe {
+        stdout_tail.clone()
+    } else {
+        err_tee.map(Tee::finish).unwrap_or_default()
+    };
     Ok((exit_code(status), stdout_tail, stderr_tail))
 }
 
