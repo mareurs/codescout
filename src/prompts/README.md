@@ -8,6 +8,8 @@ Read this when touching `source.md` (the single source for the `server_instructi
 
 ## Surfaces
 
+This list names the surfaces. The box `knowledge/context-map` (`codescout box knowledge/context-map`) names who reads each one, when it arrives and what feeds it, and `check` names an entry when the code that holds its text changes.
+
 <!-- audit-doc-refs:ignore-refs `tools/list` — the MCP method name, not a path (the repo root has a tools/ directory, so the audit would read it as a missing file) -->
 
 - `src/prompts/source.md` — the **single editable document** for the next two surfaces. `build.rs` slices it into `OUT_DIR` at compile time; `src/prompts/source.rs::extract_surface` is the matching runtime parser. Edit here.
