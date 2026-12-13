@@ -45,7 +45,33 @@ status_since: 2026-11-27
 
 ## Now
 
--
+2026-11-23: `gate.sh` writes `base`, `behind` and `ahead` on the result line (position of HEAD against `experiments`, read before the lanes run), and `gate_runs.py` prints a position per row and counts integration candidates (first run, behind 0, ahead above 0). Read the count with `python3 -I scripts/gate_runs.py --kind linked`. Lines written before this change have no position and count as "no position recorded".
+
+Why: the log of 2026-11-22 held 49 runs, 42 of them first runs of a linked checkout and 17 of those red, but sessions gate a linked worktree before they rebase it, so "first run" is not "integration gate". The count of four green integrations above was read without that split and must be redone once lines with a position exist.
+
+**Count, 2026-11-23** (`python3 -I scripts/gate_runs.py --kind linked`, 72 runs in the log). Integration candidates (first run, behind 0, ahead above 0): 9, of them 4 red and 5 green. Five are from one session's branches: `cecf7431d` green, `29e53fa14` and `1b7261c47` red, `4ec86da51` red, `50594754d` green. Four are peers' runs: `d3f1f1307` green, `222873f7c` red, `03ccd3bc6` green, `adb0abc58` green. The rerun of `222873f7c` is not counted.
+
+**Causes of the three reds of that session, read from their gate output.**
+
+- `29e53fa14`: LEAN=100 is one test, `prompts::tests::reader_docs_contain_no_retired_call_forms`, red by a peer's memory line (`.codescout/memories/artifact-identity-state.md:146`, from `812174f45`, repaired by `7cc671c1d`). DEFAULT=101 is `No space left on device`: the RAM tier was full, a red of the machine.
+- `1b7261c47`: the same single test in both lanes, the same cause.
+- `4ec86da51`: the Python lane only, `tests/test_box_frictions_schema.py::test_the_readme_declares_the_inbox_tier`, red by the peer commit `ccc0c4782` (the frictions readme says `commit: batched`, the test said `new-entries`), repaired by `64ca5c467`.
+
+None of the three is a defect of the branch under test: two are a peer's defect on `experiments`, one is the machine. The gate found nothing in those branches. It did not read the cause of the red of the peer's run `222873f7c`.
+
+**Step 5 of `docs/RELEASE.md` was not followed three times on 2026-11-23.** The step asks for a new gate run when the delta touches code. Each time the branch was rebased after its gate and merged on targeted tests, after the operator was told the gate had not rerun on the final tip and gave the word.
+
+- `box-timeline-chain`: the rebase took in about 30 Rust files of peers; 73 targeted tests ran, no gate.
+- `box-refusal-fields`: the delta was one test file, `tests/test_box_frictions_schema.py`; that file ran alone.
+- `box-timeline-collapse`: the first rebase took in four Rust files of peers (109 targeted tests ran); the second took in `scripts/gate.sh` and `tests/gate-slot.sh` with no test run.
+
+The log holds no rerun of those heads. A gate of `experiments` at `5654565d2`, run afterwards on a clean detached worktree (two runs on that tree), shows what they could have hidden: Python (2,672 tests), fmt, clippy and the lean lane were green in both runs. The default lane was red twice, for two different reasons: the first run died at the link step with the RAM tier at 100% (the linker text was not read, so the cause is likely the machine and not shown), and the second run failed `server_exit_record a_server_that_is_sent_sigterm_writes_that_into_its_slot`, an open flake of the bugs box that passed 11 of 11 alone. No deterministic red came from the three merges. Two runs on one tree do not prove they were harmless.
+
+**Still owed:** the cause of the red of `222873f7c`, and the decision at ten counted integrations or on 2026-12-21, whichever comes first. The count is 9 of 10.
+
+2026-12-13: the revisit threshold is met on the count (143 integration candidates against the ten of the rule), so the keep/extend/revert decision was due. The operator, through Broca, decided: keep the rule as it is (a linked worktree gates once, at integration). The entry stays open.
+
+Read with `python3 -I scripts/gate_runs.py --kind linked` (282 runs): first runs that are integration candidates 143, red 48 (34%). Since 2026-12-08, the day the `failed` field landed (`a9c0a73c7`), 15 candidates and 1 red (`4b60518da`: LEAN=100 and DEFAULT=100, no names, because it ran before the field existed). Before that day: 128 candidates, 47 red. The log gives no cause for the 48 reds (names exist only from 2026-12-08). Not read: the cause of any of the 48.
 
 
 ## Reaffirmed
