@@ -2761,6 +2761,71 @@ mod tests {
         }
     }
 
+    /// Labels in `scope` that `labels` lacks, and labels not in `scope`, one line each.
+    fn scope_mismatches(scope: &[String], labels: &[&str]) -> Vec<String> {
+        let mut out: Vec<String> = scope
+            .iter()
+            .filter(|s| !labels.contains(&s.as_str()))
+            .map(|s| format!("{s} is in scope and has no segments"))
+            .collect();
+        out.extend(
+            labels
+                .iter()
+                .filter(|l| !scope.iter().any(|s| s == *l))
+                .map(|l| format!("{l} is segmented and is not in scope")),
+        );
+        out
+    }
+
+    /// The scope is the two `source.md` surfaces, `workspace_onboarding_prompt.md` and every
+    /// `*.md` in `src/prompts/guides/`, listed from the directory. A guide added without segments
+    /// fails here.
+    #[test]
+    fn segmented_covers_the_whole_scope() {
+        // The check can fail: a scope that holds a guide `labels` lacks, and a label no scope
+        // holds, are both reported.
+        let synthetic = scope_mismatches(
+            &["src/prompts/guides/new.md".to_string(), "a".to_string()],
+            &["a", "gone"],
+        );
+        assert_eq!(
+            synthetic,
+            [
+                "src/prompts/guides/new.md is in scope and has no segments",
+                "gone is segmented and is not in scope"
+            ]
+        );
+
+        let guides_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/prompts/guides");
+        let mut scope: Vec<String> = [
+            "src/prompts/source.md#server_instructions",
+            "src/prompts/source.md#onboarding_prompt",
+            "src/prompts/workspace_onboarding_prompt.md",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        for entry in std::fs::read_dir(&guides_dir).expect("read src/prompts/guides") {
+            let path = entry.expect("guides dir entry").path();
+            if path.extension().is_some_and(|ext| ext == "md") {
+                let name = path.file_name().unwrap().to_string_lossy();
+                scope.push(format!("src/prompts/guides/{name}"));
+            }
+        }
+        let labels: Vec<&str> = segmented().into_iter().map(|(label, _)| label).collect();
+        let mismatches = scope_mismatches(&scope, &labels);
+        assert!(
+            mismatches.is_empty(),
+            "the segmented list and the prompt scope differ: {mismatches:#?}"
+        );
+        assert_eq!(
+            labels.len(),
+            scope.len(),
+            "a label is listed twice in segmented()"
+        );
+    }
+
     /// A `@seg` line is for the author. Nothing a model is handed may hold one: guides and the
     /// onboarding prompt are stripped at run time, the server instructions at build time.
     #[test]

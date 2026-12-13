@@ -5,8 +5,9 @@
 //! script and the crate share one parser.
 //!
 //! A marker is a line whose trimmed text is exactly the marker comment. Prose that quotes the
-//! marker shape inline does not match. The match is blind to code fences, so a marker inside a
-//! fenced block is a marker; an author indents an example by four spaces or quotes it inline.
+//! marker shape inline does not match. The match is blind to code fences and to indentation, so
+//! a marker alone on its line is a marker wherever it sits; an author quotes an example inline,
+//! with other text on its line.
 //!
 //! A segment runs from the line after its `@seg` marker to the line before the next `@seg`,
 //! `@end` or `@surface` marker, or to the end of the text.
