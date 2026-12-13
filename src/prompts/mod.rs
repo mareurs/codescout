@@ -3832,10 +3832,6 @@ mod tests {
             "the literal output line of a batched box write, quoted by harness.md and the scribe \
              guide",
         ),
-        (
-            "`reindex` refuses when no target has opted in.",
-            "a dated state record in memory artifact-identity-state quotes the librarian guide",
-        ),
     ];
 
     /// Every instruction surface an agent receives here, as it receives it: the repository's
