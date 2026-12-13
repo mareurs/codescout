@@ -21,6 +21,8 @@ from pathlib import Path
 argv = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(argv) + "\\n")
+with open(os.environ["FAKE_LOG"] + ".cwd", "a") as log:
+    log.write(os.getcwd() + "\\n")
 if argv[2] == "list":
     print(open(os.environ["FAKE_LIST"]).read())
 elif argv[2] == "edit" and "--attach" in argv:
@@ -71,9 +73,9 @@ class PromptTextToBoxTests(unittest.TestCase):
     def read(self, rel):
         return (self.root / rel).read_bytes()
 
-    def run_script(self, *args):
+    def run_script(self, *args, cwd=None):
         return subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), *args],
-                              cwd=self.root, env=self.env, capture_output=True, text=True, timeout=30)
+                              cwd=cwd or self.root, env=self.env, capture_output=True, text=True, timeout=30)
 
     def calls(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -157,6 +159,19 @@ class PromptTextToBoxTests(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.edits(), [])
+
+    def test_codescout_runs_in_the_root_whatever_the_callers_directory(self):
+        self.source("src/prompts/one.md", b"<!-- @seg a -->\nabc\n")
+        self.source("src/prompts/two.md", b"")
+        elsewhere = self.root.parent / "elsewhere"
+        elsewhere.mkdir()
+        r = self.run_script("a", cwd=elsewhere)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cwds = Path(str(self.log) + ".cwd").read_text().splitlines()
+        self.assertEqual([c.split("/")[-1] for c in cwds], ["repo"] * 2)  # the list and the attach
+        self.assertEqual({os.path.realpath(c) for c in cwds}, {os.path.realpath(self.root)})
+        self.assertEqual(self.read(f"{FILES}/k-a/a.md"), b"abc\n")
+        self.assertFalse((elsewhere / "docs").exists())
 
     def test_two_names_in_one_file_both_move(self):
         self.source("src/prompts/one.md", b"<!-- @seg a -->\nAA\n<!-- @seg b -->\nBB\n")

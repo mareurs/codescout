@@ -66,9 +66,10 @@ def find_segment(root, sources, name):
     return found
 
 
-def find_fragment(name):
-    out = subprocess.run(["codescout", "box", BOX, "list", "--json"], capture_output=True,
-                         text=True, check=True).stdout
+def find_fragment(root, name):
+    """Live fragments titled `name:`; codescout runs in `root`, whose box the text goes to."""
+    out = subprocess.run(["codescout", "box", BOX, "list", "--json"], cwd=root,
+                         capture_output=True, text=True, check=True).stdout
     return [e for e in json.loads(out)["entries"]
             if e.get("kind") == "fragment" and e.get("title", "").startswith(name + ":")
             and e.get("status") not in DEAD and not e.get("archived")]
@@ -85,7 +86,7 @@ def plan(root, sources, name):
         return f"segment `{name}` in {rel} is already `{BOX_LINE}`"
     if not body:
         return f"segment `{name}` in {rel} has an empty body: nothing to move"
-    frags = find_fragment(name)
+    frags = find_fragment(root, name)
     if len(frags) != 1:
         return (f"segment `{name}`: {len(frags)} live fragments of {BOX} have a title starting `{name}:`"
                 + "".join(f"\n  {f['key']}" for f in frags))
@@ -125,7 +126,7 @@ def main():
                 continue
             tmpfile.parent.mkdir()
             tmpfile.write_bytes(p["body"].encode("utf-8"))
-            subprocess.run(cmd, check=True)
+            subprocess.run(cmd, cwd=root, check=True)
             changed.append(f"{TEXT_DIR}/{p['key']}/{p['name']}.md")
     if args.dry_run:
         return
