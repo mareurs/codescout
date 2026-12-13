@@ -18,6 +18,12 @@ A capture is the snapshot: keep each one outside the repository, since it holds 
 context. `--since <older capture>` compares the tools of the two (the sha256 of each description and
 schema) and names the tools that changed, appeared or left.
 
+A tool's text depends on how the client ran, not only on its version: headless `claude -p` and the
+interactive client send different `Bash` texts, and two headless runs with different prompts and
+`--allowedTools` did too. So re-read a `changed` entry in the mode its quote came from, and compare
+with `--since` only captures made by the same command. A deferred tool enters `tools[]` only after a
+`ToolSearch` call loads it, so a capture run should load the tools that the entries cite.
+
 Read-only: it edits no entry and writes no file. A refusal prints `NOT DONE — <reason>` and exits 2.
 """
 import argparse

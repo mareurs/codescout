@@ -19,6 +19,8 @@ surface: tool-description
 
 **Quote:** `Bash`: "`run_in_background` runs the command detached … re-invokes you when it exits … do not poll its output file while waiting." `McpTaskCheck`: "Never use it to wait for a task or to poll it: the result comes in a task notification."
 
+**Client mode:** the `Bash` quote is from the interactive client. A headless `claude -p` (2.1.346, capture of 2026-12-13) sends a `Bash` text with "re-invokes you when it exits" but without "do not poll its output file while waiting", so the quote check reads `changed` on a headless capture.
+
 **Pattern:** push over poll. A poll costs a turn and its context each time; a wake costs one.
 
 **codescout:** has. `run_command` takes `run_in_background`, and the companion hook wakes the session (`CLAUDE.md`, "Long Tasks — Use the Wake Hook, Do Not Poll").
