@@ -195,7 +195,8 @@ pub(crate) fn validate_payload(kind: &str, p: &Value) -> Result<()> {
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| LibrarianRecoverableError::new("note.text required"))?;
         }
-        "reviewed" => { /* both fields optional */ }
+        // Every payload field is optional; the twin writer adds `content_sha256`.
+        "reviewed" => {}
         "external_signal" => {
             obj.get("source_id")
                 .and_then(|v| v.as_str())
