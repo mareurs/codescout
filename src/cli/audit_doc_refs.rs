@@ -49,7 +49,8 @@ pub struct AuditArgs {
     #[arg(long = "baseline")]
     pub baseline: Option<String>,
 
-    /// With `--baseline`: write the findings that reach `--fail-on` to the file and exit 0.
+    /// With `--baseline`: write the findings that reach `--fail-on` to the file and exit 0. The
+    /// file must be inside the project, and the write takes the project write lock.
     #[arg(long = "write-baseline", requires = "baseline")]
     pub write_baseline: bool,
 
@@ -62,8 +63,9 @@ pub struct AuditArgs {
 pub async fn run(args: AuditArgs) -> Result<()> {
     let common = args.common.clone();
     let output = common.output();
-    // A read, like the MCP `librarian(audit_doc_refs)`: it takes no write lock.
     let ctx = open_ctx(&common).await?;
+    // A read, like the MCP `librarian(audit_doc_refs)`, until it writes the baseline file.
+    let _lock = lock_for(&ctx, &args).await?;
     let v = run_with_ctx(&ctx, &args).await?;
 
     let exit_code = v.get("exit_code").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
@@ -74,6 +76,20 @@ pub async fn run(args: AuditArgs) -> Result<()> {
         std::process::exit(exit_code);
     }
     Ok(())
+}
+
+/// The project write lock for a run: taken only when the run writes the baseline file
+/// (`--write-baseline`), which is the one write of this command. Any other run reads and takes none.
+pub(crate) async fn lock_for(
+    ctx: &crate::librarian::tools::ToolContext,
+    args: &AuditArgs,
+) -> Result<Option<crate::agent::WriteGuard>> {
+    if !args.write_baseline {
+        return Ok(None);
+    }
+    Ok(Some(
+        crate::cli::write_lock::take(ctx, "audit-doc-refs --write-baseline").await?,
+    ))
 }
 
 /// The tool call of `run`: the CLI arguments in the tool's shape.

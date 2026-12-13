@@ -667,9 +667,16 @@ async fn call_with_index_cap(
         let path = repo_root.join(rel);
         if args.write_baseline {
             let at = findings_at_threshold(&all_findings, &args.fail_on);
-            std::fs::write(&path, Baseline::render(&at)).map_err(|e| {
+            // The write door judges the path as the read door below does: a link leaf, a path
+            // that leaves the project and an unwritable file are refused, and the replace is atomic.
+            crate::librarian::util::write_catalogued_file(
+                std::slice::from_ref(&repo_root),
+                &path,
+                Baseline::render(&at),
+            )
+            .map_err(|e| {
                 LibrarianRecoverableError::with_hint(
-                    format!("audit_doc_refs: cannot write the baseline `{rel}`: {e}"),
+                    format!("audit_doc_refs: cannot write the baseline `{rel}`: {e:#}"),
                     "pass a path inside the project that you can write",
                 )
             })?;
@@ -1965,6 +1972,147 @@ mod tests {
         assert_eq!(result.get("tracker_id"), Some(&Value::Null), "{result}");
         assert_eq!(result.get("tracker_path"), Some(&Value::Null), "{result}");
         assert!(!root.join("docs/trackers").exists());
+    }
+
+    /// A guard that removes a file the test must not leave behind if the code under test writes it
+    /// outside the project (the failure it looks for).
+    struct RemoveOnDrop(std::path::PathBuf);
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn baseline_args(path: &str) -> Value {
+        serde_json::json!({
+            "paths": ["docs/**/*.md"],
+            "baseline": path,
+            "write_baseline": true,
+            "fail_on": "any",
+        })
+    }
+
+    fn audit_project() -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        crate::librarian::tools::ToolContext,
+    ) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            ("foo.py", "x = 1\n"),
+            ("docs/spec.md", "See `gone.py`.\n"),
+        ]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+        );
+        (tmp, root, ctx)
+    }
+
+    /// `--write-baseline` writes the baseline inside the project, and the next run reads it back.
+    /// This is the path the write door must keep open.
+    // mutation: refuse every baseline write.
+    #[tokio::test]
+    async fn a_baseline_is_written_inside_the_project_and_read_back() {
+        let (_tmp, root, ctx) = audit_project();
+
+        let written = call(&ctx, baseline_args("docs/base.txt")).await.unwrap();
+
+        assert_eq!(written["exit_code"], 0, "{written}");
+        assert_eq!(written["baseline_written"]["path"], "docs/base.txt");
+        let text = std::fs::read_to_string(root.join("docs/base.txt")).unwrap();
+        assert!(text.contains("gone.py"), "the finding is held: {text}");
+
+        let mut again = baseline_args("docs/base.txt");
+        again["write_baseline"] = Value::Bool(false);
+        let read = call(&ctx, again).await.unwrap();
+        assert_eq!(read["exit_code"], 0, "{read}");
+        assert!(read["baselined"].as_u64().unwrap() >= 1, "{read}");
+    }
+
+    /// A baseline path spelled with `..` is refused, and nothing is written outside the project.
+    // mutation: write with `std::fs::write` and no door.
+    #[tokio::test]
+    async fn a_baseline_path_that_leaves_the_project_is_refused() {
+        let (_tmp, root, ctx) = audit_project();
+        let name = format!(
+            "codescout-baseline-escape-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let outside = root.parent().unwrap().join(&name);
+        let _cleanup = RemoveOnDrop(outside.clone());
+
+        let result = call(&ctx, baseline_args(&format!("../{name}"))).await;
+
+        assert!(result.is_err(), "a path outside the project is refused");
+        assert!(!outside.exists(), "nothing is written outside the project");
+    }
+
+    /// A baseline path that runs through a directory link out of the project is refused.
+    // mutation: write with `std::fs::write` and no door.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_baseline_path_behind_a_link_out_of_the_project_is_refused() {
+        let (_tmp, root, ctx) = audit_project();
+        let elsewhere = tempfile::TempDir::new().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), root.join("out")).unwrap();
+
+        let result = call(&ctx, baseline_args("out/base.txt")).await;
+
+        assert!(result.is_err(), "a path behind a link out is refused");
+        assert!(
+            !elsewhere.path().join("base.txt").exists(),
+            "nothing is written through the link"
+        );
+    }
+
+    /// A baseline path that is itself a link is refused, and the file it points at is untouched.
+    // mutation: write with `std::fs::write` and no door.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_baseline_that_is_a_link_is_refused_and_its_target_is_kept() {
+        let (_tmp, root, ctx) = audit_project();
+        std::fs::write(root.join("target.txt"), "keep\n").unwrap();
+        std::os::unix::fs::symlink(root.join("target.txt"), root.join("base.txt")).unwrap();
+
+        let result = call(&ctx, baseline_args("base.txt")).await;
+
+        assert!(result.is_err(), "a link is not written through");
+        assert_eq!(
+            std::fs::read_to_string(root.join("target.txt")).unwrap(),
+            "keep\n"
+        );
+    }
+
+    /// A call that writes a baseline is a write for the guards: the project write lock and the
+    /// refusal when file writes are off. A call without the flag stays a read.
+    // mutation: leave `audit_doc_refs` in the unconditional reads of `librarian_call_is_write`.
+    #[test]
+    fn writing_a_baseline_is_a_write_and_the_audit_without_it_is_a_read() {
+        use crate::librarian::adapter::librarian_call_is_write as is_write;
+        let with = |extra: Value| {
+            let mut input = serde_json::json!({"action": "audit_doc_refs", "baseline": "b.txt"});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            input
+        };
+        assert!(is_write(
+            "librarian",
+            &with(serde_json::json!({"write_baseline": true}))
+        ));
+        assert!(!is_write(
+            "librarian",
+            &with(serde_json::json!({"write_baseline": false}))
+        ));
+        assert!(!is_write("librarian", &with(serde_json::json!({}))));
+        assert!(!is_write(
+            "librarian",
+            &serde_json::json!({"action": "audit_doc_refs"})
+        ));
     }
 
     #[tokio::test]

@@ -67,7 +67,9 @@ Use each finding's `severity_reason` to see which adjustment applied.
 ## Suppression
 
 Accept known findings in a baseline file with the CLI's `--baseline <file>` (`--write-baseline`
-writes it): `--fail-on` then trips only on a finding the file does not hold.
+writes it): `--fail-on` then trips only on a finding the file does not hold. The file must be
+inside the project: a path that leaves it, runs through a link out of it, or is itself a link is
+refused. Writing the baseline takes the project write lock; a run that only reads takes none.
 
 ## v1 limitations
 

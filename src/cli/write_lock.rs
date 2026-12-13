@@ -237,12 +237,59 @@ mod tests {
         );
     }
 
-    /// `audit-doc-refs` writes no tracker, so it has no lock to take: `--no-emit-tracker` is
+    /// `audit-doc-refs` writes no tracker, so only `--write-baseline` gives it a lock to take (see
+    /// `audit_doc_refs_takes_the_lock_only_to_write_a_baseline`): `--no-emit-tracker` is
     /// accepted and ignored (CI passes it), and `--tracker-id` is no flag.
     // mutation: drop the hidden `--no-emit-tracker` arg; add `--tracker-id` back.
     #[test]
     fn audit_doc_refs_accepts_no_emit_tracker_and_has_no_tracker_id() {
         let _ = audit(&["--no-emit-tracker"]);
         assert!(AuditCli::try_parse_from(["audit-doc-refs", "--tracker-id", "t"]).is_err());
+    }
+
+    /// `audit-doc-refs` is a read, except that `--write-baseline` writes a file: only then does it
+    /// take the project write lock, and a held lock refuses it with the holder named.
+    // mutation: take the lock for every run; or never take it (the baseline is then written under
+    // another session's write).
+    #[tokio::test]
+    async fn audit_doc_refs_takes_the_lock_only_to_write_a_baseline() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/a.md", "x\n")]);
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/project.toml"),
+            "[project]\nname = \"t\"\n[security]\nwrite_lock_timeout_secs = 1\n",
+        )
+        .unwrap();
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+        );
+        let held = take_at(
+            &root,
+            Duration::from_secs(1),
+            "codescout:sid-beta append_entry",
+        )
+        .await
+        .unwrap();
+
+        let read = crate::cli::audit_doc_refs::lock_for(&ctx, &audit(&["--baseline", "b.txt"]))
+            .await
+            .unwrap();
+        assert!(read.is_none(), "a run that writes nothing takes no lock");
+
+        let write_args = audit(&["--baseline", "b.txt", "--write-baseline"]);
+        let err = crate::cli::audit_doc_refs::lock_for(&ctx, &write_args)
+            .await
+            .err()
+            .expect("a held lock refuses a baseline write");
+        assert!(
+            format!("{err:#}").contains("codescout:sid-beta append_entry"),
+            "the refusal names the holder, got: {err:#}"
+        );
+
+        drop(held);
+        let free = crate::cli::audit_doc_refs::lock_for(&ctx, &write_args)
+            .await
+            .unwrap();
+        assert!(free.is_some(), "the lock is taken once it is free");
     }
 }
