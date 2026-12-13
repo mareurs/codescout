@@ -1,11 +1,12 @@
 ---
 anchors:
-- build.rs#emit_prompt_surfaces sha256:86adac8f5df6e3b8a32e39343ba14b4d6a67f4db9e0350508b75de47642a5363
-- build.rs#extract_surface sha256:5a23b7441c7d219146415c1060e6779c1f12e007542553319b75cca1512c81d4
-- src/prompts/source.rs#extract_surface sha256:1ed636425ef4b2b050e36a88de7394503a99d8968e3f2773c8230babdfeac41e
-- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:a26218589a804199e395aeb8f1e1eb0557edd8765ca72c5f53601e48a6b8ff88
-- src/librarian/lifecycle/anchor/mod.rs#impl Source/cut sha256:fa8162ecf6cb801e59fda7616207604e43052531619adae9b8ea988e336d061f
-- src/prompts/mod.rs#topic_body sha256:31f5cea2ffa97795959b349f19f01ce6ff1e0d6e4bf7ea2c030b58cffc758edb
+- build.rs#emit_prompt_surfaces sha256:6ec75baa39e9ef714b1d458767743717e5d74b7c74b998dddee2d7772f963854
+- src/markdown/prompt_markers.rs#extract_surface sha256:2de2f4971413dc83db5c39be2ab5a2c46162ee681135d37f9afbae652cef673e
+- src/markdown/prompt_markers.rs#is_marker_line sha256:6b8db8bc77746c854d505fc805ad33fb92f38c15f6f072408f6f53d5525924ea
+- src/markdown/section_edit.rs#find_lost_surface_markers sha256:92d069cf66811f13eec10a5c10a06239e048d06d66d3a6d20eefb4908dee6356
+- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:db7c08a9d7f96c3ed63cf5b97e523ce7a34f2efb75c674b63ce7b8e6722a7c3f
+- src/librarian/lifecycle/anchor/mod.rs#impl Source/cut sha256:faff298225e754ddc6618d3a2a5ab1aef99d54182f64cd71590297003349fcbc
+- src/prompts/mod.rs#topic_body sha256:02c92eeca32a3d98583e66d3c41e87dcf607ee7579a5a24c7516a40c6d3e9d67
 ---
 
 # Prompt surfaces in named segments

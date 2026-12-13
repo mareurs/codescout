@@ -1,12 +1,13 @@
 ---
 anchors:
-- build.rs#emit_prompt_surfaces sha256:86adac8f5df6e3b8a32e39343ba14b4d6a67f4db9e0350508b75de47642a5363
-- src/prompts/source.rs#extract_surface sha256:1ed636425ef4b2b050e36a88de7394503a99d8968e3f2773c8230babdfeac41e
-- src/markdown/section_edit.rs#compute_section_end sha256:97dd6d3173b649909ae40345e36b977c825cfbd695bc80b1b3f10b06ee8f6861
-- src/markdown/section_edit.rs#extract_surface_markers sha256:ac6f6f4b4b1ce96ee2d20816b9a86731188aaa6484f8ba302bfb5c960b1ae860
-- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:a26218589a804199e395aeb8f1e1eb0557edd8765ca72c5f53601e48a6b8ff88
-- src/prompts/mod.rs#topic_body sha256:31f5cea2ffa97795959b349f19f01ce6ff1e0d6e4bf7ea2c030b58cffc758edb
-- tests/build_rs_reads_its_own_tree.rs#write_probe_crate sha256:ce31cea6ca7033459ad31a419b837191fced3d26fe6d1fc01cd028a215a2c826
+- build.rs#emit_prompt_surfaces sha256:6ec75baa39e9ef714b1d458767743717e5d74b7c74b998dddee2d7772f963854
+- src/markdown/prompt_markers.rs#extract_surface sha256:2de2f4971413dc83db5c39be2ab5a2c46162ee681135d37f9afbae652cef673e
+- src/markdown/prompt_markers.rs#is_marker_line sha256:6b8db8bc77746c854d505fc805ad33fb92f38c15f6f072408f6f53d5525924ea
+- src/markdown/section_edit.rs#compute_section_end sha256:325c1e587f89375d8b563f8e40c7c9959098da414263b4eeba6e45329582ff50
+- src/markdown/section_edit.rs#find_lost_surface_markers sha256:92d069cf66811f13eec10a5c10a06239e048d06d66d3a6d20eefb4908dee6356
+- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:db7c08a9d7f96c3ed63cf5b97e523ce7a34f2efb75c674b63ce7b8e6722a7c3f
+- src/prompts/mod.rs#topic_body sha256:02c92eeca32a3d98583e66d3c41e87dcf607ee7579a5a24c7516a40c6d3e9d67
+- tests/build_rs_reads_its_own_tree.rs#write_probe_crate sha256:6fc80469ed531eca2388d8ab5a877b45e157de0a5c1156c4e57df55707033585
 ---
 
 # Prompt Surface Segments Implementation Plan
@@ -36,7 +37,7 @@ anchors:
 ## Review Focus
 
 1. **A marker line with trailing spaces or a CRLF ending** — it is still a marker and is stripped whole, with its line ending, leaving no blank line. Test in Task 1.
-2. **A marker inside a fenced code block** (an example in a guide or the README) — it IS a marker, as `@surface` is; the README tells authors to indent an example by four spaces or quote it inline. Test in Task 1 pins the fence-blind rule.
+2. **A marker inside a fenced code block** (an example in a guide or the README) — it IS a marker, as `@surface` is; the README tells authors to quote an example inline, with other text on its line. Test in Task 1 pins the fence-blind rule.
 3. **A `replace` or `insert_after` on section N when section N+1 opens with a `@seg` line** — the marker stays with N+1, before its heading. Tests in Task 2.
 4. **`path.md#@x` where the file also has a heading `@x`** — it is a segment target now; a name that breaks the name rule (`#@`, `#@Foo`) is `BadForm`, not a heading. Tests in Task 4.
 5. **A guide read anywhere other than through the stripped text** (a test's `include_str!`, `src/server.rs:3348`, the `CompiledGuides` corpus) — after Task 5 adds markers, a raw read would carry them. Task 3's test asserts that no shipped guide text contains `<!-- @seg`.
@@ -123,18 +124,18 @@ anchors:
 - Modify: `src/prompts/mod.rs` — a `macro_rules! stripped` that takes an expression (a literal `include_str!` at the call site) and returns `&'static str` through a `static LazyLock<String>`; `topic_body`, `load_prompt`'s `RAW_WORKSPACE_ONBOARDING_PROMPT`, and every test that `include_str!`s an in-scope file (lines 2741, 2911, 3702, 5133, 5154, 5199, 5312, 5376, 5392, 5589) go through it; `SUBAGENT_OPENING_BODY` and `REMINDER_OPENING_BODY` become `pub static …: LazyLock<String>`.
 - Modify: `src/tools/core/guide_emit.rs:149,166` (`.as_str()` on the statics), `src/server.rs:3348` (wrap with `stripped!`).
 - Create: `scripts/marker-only-diff.py`, `tests/test_marker_only_diff.py`.
-- Modify: `src/prompts/mod.rs` tests — `SEGMENTED` and two tests (below).
+- Modify: `src/prompts/mod.rs` tests — `segmented()` and two tests (below).
 
 **Interfaces:**
 - Consumes: Task 1's `strip_segment_markers`, `segments`.
 - Produces:
   - `macro_rules! stripped` — `stripped!(include_str!("guides/x.md")) -> &'static str`. Call sites keep the literal `include_str!`, which `src/librarian/code_refs.rs` (`read_by_a_program`) and `tests/packaged_includes.rs` read.
-  - `#[cfg(test)] const SEGMENTED: &[(&str, &str)]` in `src/prompts/mod.rs` tests — `(label, raw text)` of each segmented file or surface slice; empty after this task; each content task appends.
+  - `#[cfg(test)] fn segmented() -> Vec<(&'static str, &'static str)>` in `src/prompts/mod.rs` tests — `(label, raw text)` of each segmented file or surface slice; empty after this task; each content task appends. A function, not a const: a surface slice comes from `extract_surface`, which is not `const`.
   - `scripts/marker-only-diff.py <path>...` — exit 0 when `git diff -U0 HEAD -- <path>` has no `-` line and every `+` line is a `@seg` marker (`is_marker_line` rule re-stated in Python, `@seg` only); exit 1 listing each offending line; exit 2 on a path git does not track.
 
 - [ ] **Step 1: Write the failing tests**
   - `tests/test_marker_only_diff.py` (a temp git repo, as `tests/test_build_git_dirty.py` builds one): `test_added_markers_only_passes`, `test_a_changed_word_fails` (exit 1, names the line), `test_a_removed_line_fails`, `test_a_non_seg_comment_fails` (`<!-- @surface x -->` added → exit 1).
-  - In `src/prompts/mod.rs` tests: `no_shipped_guide_text_holds_a_seg_marker` — for each topic of `GUIDE_TOPICS` via `topic_body`, `SUBAGENT_OPENING_BODY`, `REMINDER_OPENING_BODY`, `SERVER_INSTRUCTIONS`, the onboarding prompts: `!text.contains("<!-- @seg ")`. `every_segmented_text_is_covered` — for each `(label, raw)` in `SEGMENTED`, `segments(raw)` is `Ok`.
+  - In `src/prompts/mod.rs` tests: `no_shipped_guide_text_holds_a_seg_marker` — for each topic of `GUIDE_TOPICS` via `topic_body`, `SUBAGENT_OPENING_BODY`, `REMINDER_OPENING_BODY`, `SERVER_INSTRUCTIONS`, the onboarding prompts: `!text.contains("<!-- @seg ")`. `every_segmented_text_is_covered` — for each `(label, raw)` in `segmented()`, `segments(raw)` is `Ok`.
 
 - [ ] **Step 2: Run them to see them fail**
 
@@ -192,7 +193,7 @@ Each of the three tasks has the same steps; only the file list differs.
 **Size rule (from the spec):** one segment is one rule, one list item copied or dropped as a unit, or one block that only makes sense whole (a table, a code example with its lead-in). A heading line belongs to the segment that follows it, so a `@seg` line that opens a section sits directly above the heading. Names say what the segment holds, not where it is.
 
 - [ ] **Step 1:** Add `@seg` lines to the task's files. Change no other byte.
-- [ ] **Step 2:** Append each file (for `source.md`: each surface slice, via `extract_surface(SOURCE, …)`) to `SEGMENTED` in `src/prompts/mod.rs` tests.
+- [ ] **Step 2:** Append each file (for `source.md`: each surface slice, via `extract_surface(SOURCE, …)`) to `segmented()` in `src/prompts/mod.rs` tests.
 - [ ] **Step 3: Verify**
 
   Run: `python3 scripts/marker-only-diff.py <the task's prompt files>` → exit 0.
@@ -203,11 +204,27 @@ Each of the three tasks has the same steps; only the file list differs.
 ### Task 8: Close the scope and document the segment
 
 **Files:**
-- Modify: `src/prompts/mod.rs` tests — `segmented_covers_the_whole_scope`: the labels in `SEGMENTED` equal the scope list (both `source.md` surfaces, the 12 guides, `workspace_onboarding_prompt.md`).
-- Modify: `src/prompts/README.md` — a section `## Segments`: what a segment is, the marker and name rule, full coverage, the size rule, that `build.rs` and `stripped!` remove the lines, the anchor form `path.md#@<segment>`, and that a marker example in a prompt is indented by four spaces (Review Focus 2). Present tense only.
+- Modify: `src/prompts/mod.rs` tests — `segmented_covers_the_whole_scope`: the labels in `segmented()` equal the scope list (both `source.md` surfaces, the `*.md` files of `src/prompts/guides/` listed at run time, `workspace_onboarding_prompt.md`).
+- Modify: `src/prompts/README.md` — a section `## Segments`: what a segment is, the marker and name rule, full coverage, the size rule, that `build.rs` and `stripped!` remove the lines, the anchor form `path.md#@<segment>`, and that a marker example in a prompt is quoted inline, with other text on its line (Review Focus 2). Present tense only.
 - Modify: `docs/boxes/knowledge/context-map/readme.md` § Anchors and `.codescout/box/templates/context-map/readme.md` — add `--anchor path.md#@segment` to the anchor forms.
 
 - [ ] **Step 1:** Write `segmented_covers_the_whole_scope`; run `scripts/with-slot.sh cargo nextest run --lib segmented_covers` → passes (fails if Tasks 5–7 left a file out).
 - [ ] **Step 2:** Write the README section and the two readme lines.
 - [ ] **Step 3:** Run `./scripts/gate.sh` → green. Report any red lane with its names; do not mark the plan done on red.
 - [ ] **Step 4: Commit** — `docs(prompts): the segment rule; the context map names the segment anchor`.
+
+## Outcome
+
+What the code differs in from the plan above:
+
+- **Task 1:** 7 inline `extract_*` tests moved from `src/prompts/source.rs` to `prompt_markers.rs`, not 10.
+- **`segments()`** also refuses a mid-text `@end` or `@surface` line (`Uncovered` at that line): such a line closes a segment and leaves the lines after it in none.
+- **`is_seg_marker_line`** is one function in `prompt_markers.rs`; `strip_segment_markers`, the `edit_file` section reader and the tests all call it.
+- **Section edits:** `insert_before` and `remove`, as well as the section end, treat a run of `@seg` lines directly before a heading as the start of that heading's section (`seg_run_start` in `section_edit.rs`). Heading anchors do not: `heading_text` still hashes the next section's `@seg` line, as the spec rules.
+- **`segmented()`** is a function, not a const, because a surface slice comes from `extract_surface`. `segmented_covers_the_whole_scope` reads `src/prompts/guides/` at run time, so a guide added without segments fails it.
+- **`scripts/marker-only-diff.py`** is hardened beyond the plan: it ignores colour config, external diff and textconv drivers, passes binary files as a failure, and splits the diff on `\n` only.
+- **Anchor gate:** `src/cli/anchor_gate.rs` maps `SegmentNotFound` to "the segment is removed or renamed", as for a heading.
+- **Tasks 5-7** ran from one brief for the three tasks, and each re-anchored the box entries and documents of its files in a separate commit.
+- **Marker examples:** the parser matches a line by its trimmed text, so a marker alone on its line is a marker whatever its indent or fence. The README tells authors to quote an example inline with other text on its line, not to indent it by four spaces (Review Focus 2 and Task 8 above).
+- **Task 8, readmes:** `docs/boxes/knowledge/context-map/readme.md` holds no `## Anchors` section; the box shows the one in `.codescout/box/templates/context-map/readme.md`, which gained `--anchor path.md#@segment`.
+- **Anchors of this plan** point at the live parser symbols (`prompt_markers.rs#extract_surface`, `#is_marker_line`) in place of the removed copies.
