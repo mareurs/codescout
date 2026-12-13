@@ -146,7 +146,7 @@ pub(crate) fn guide_block(topic: &str) -> Option<Content> {
 /// tells the short form from the whole one. Built here, with the other markers, because
 /// `tests/test_census_guide_deliveries.py::test_markers_match_the_emitter` reads this file.
 pub(crate) fn subagent_opener_block(topic: &str) -> Content {
-    let body = crate::prompts::SUBAGENT_OPENING_BODY;
+    let body = crate::prompts::SUBAGENT_OPENING_BODY.as_str();
     let wrapped = format!(
         "<!-- auto-injected get_guide('{topic}') subagent — first call this session \
          that triggers the topic, short form. -->\n\

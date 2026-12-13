@@ -10,6 +10,26 @@ mod retired_names;
 pub mod source;
 pub mod withhold;
 
+use crate::markdown::prompt_markers::strip_segment_markers;
+use std::sync::LazyLock;
+
+/// A guide or prompt file, read at the call site and stripped once of its `@seg` marker
+/// lines: `stripped!(include_str!("guides/x.md")) -> &'static str`.
+///
+/// The `include_str!` stays a literal at the call site, which is what
+/// `src/librarian/code_refs.rs` (`read_by_a_program`) and `tests/packaged_includes.rs` read. Each
+/// call site gets its own `static`, so the stripped copy is built once per site. Text that holds
+/// no marker is copied unchanged.
+macro_rules! stripped {
+    ($raw:expr) => {{
+        static TEXT: ::std::sync::LazyLock<String> = ::std::sync::LazyLock::new(|| {
+            $crate::markdown::prompt_markers::strip_segment_markers($raw).into_owned()
+        });
+        TEXT.as_str()
+    }};
+}
+pub(crate) use stripped;
+
 /// Static server instructions — tool reference, workflow patterns, steering rules.
 pub const SERVER_INSTRUCTIONS: &str =
     include_str!(concat!(env!("OUT_DIR"), "/server_instructions.md"));
@@ -741,30 +761,40 @@ pub const SESSION_OPENING_GUIDE: &str = "project-activation-bootstrap";
 /// The short body a SUBAGENT's session opener ships in place of the whole
 /// [`SESSION_OPENING_GUIDE`]. It stamps the same session-opener ledger key.
 /// docs/superpowers/specs/2026-11-09-subagent-bootstrap-short-variant-design.md
-pub const SUBAGENT_OPENING_BODY: &str =
-    include_str!("guides/project-activation-bootstrap-subagent.md");
+pub static SUBAGENT_OPENING_BODY: LazyLock<String> = LazyLock::new(|| {
+    strip_segment_markers(include_str!(
+        "guides/project-activation-bootstrap-subagent.md"
+    ))
+    .into_owned()
+});
 
 /// The session opener's REMINDER body: what a model gets after a server restart, in place of
 /// the whole guide. The restart keeps the conversation, so the model still holds the guide;
 /// the reminder names the first step and the recon rule.
 /// docs/superpowers/specs/2026-11-26-guide-resend-on-restart-design.md
-pub const REMINDER_OPENING_BODY: &str =
-    include_str!("guides/project-activation-bootstrap-reminder.md");
+pub static REMINDER_OPENING_BODY: LazyLock<String> = LazyLock::new(|| {
+    strip_segment_markers(include_str!(
+        "guides/project-activation-bootstrap-reminder.md"
+    ))
+    .into_owned()
+});
 
 /// Return the Markdown body of a registered auto-delivery topic or `scribe`.
 /// The public tool checks its own topic list before calling this function.
 /// Keep these cases in sync with [`GUIDE_TOPICS`].
 pub fn topic_body(topic: &str) -> Option<&'static str> {
     match topic {
-        "librarian" => Some(include_str!("guides/librarian.md")),
-        "tracker-conventions" => Some(include_str!("guides/tracker-conventions.md")),
-        "progressive-disclosure" => Some(include_str!("guides/progressive-disclosure.md")),
-        "workspace-state" => Some(include_str!("guides/workspace-state.md")),
-        "symbol-navigation" => Some(include_str!("guides/symbol-navigation.md")),
-        "project-activation-bootstrap" => {
-            Some(include_str!("guides/project-activation-bootstrap.md"))
+        "librarian" => Some(stripped!(include_str!("guides/librarian.md"))),
+        "tracker-conventions" => Some(stripped!(include_str!("guides/tracker-conventions.md"))),
+        "progressive-disclosure" => {
+            Some(stripped!(include_str!("guides/progressive-disclosure.md")))
         }
-        "scribe" => Some(include_str!("guides/scribe.md")),
+        "workspace-state" => Some(stripped!(include_str!("guides/workspace-state.md"))),
+        "symbol-navigation" => Some(stripped!(include_str!("guides/symbol-navigation.md"))),
+        "project-activation-bootstrap" => Some(stripped!(include_str!(
+            "guides/project-activation-bootstrap.md"
+        ))),
+        "scribe" => Some(stripped!(include_str!("guides/scribe.md"))),
         _ => None,
     }
 }
@@ -997,7 +1027,6 @@ pub const INCLUDE_MARKER: &str = "{{include: memory-templates.md}}";
 
 pub(crate) const RAW_ONBOARDING_PROMPT: &str =
     include_str!(concat!(env!("OUT_DIR"), "/onboarding_prompt.md"));
-const RAW_WORKSPACE_ONBOARDING_PROMPT: &str = include_str!("workspace_onboarding_prompt.md");
 const MEMORY_TEMPLATES: &str = include_str!("memory-templates.md");
 
 /// Load a prompt. The workspace prompt has its `{{include: memory-templates.md}}` marker
@@ -1006,7 +1035,8 @@ pub fn load_prompt(name: &str) -> String {
     match name {
         "onboarding_prompt.md" => RAW_ONBOARDING_PROMPT.replace(INCLUDE_MARKER, ""),
         "workspace_onboarding_prompt.md" => {
-            RAW_WORKSPACE_ONBOARDING_PROMPT.replace(INCLUDE_MARKER, MEMORY_TEMPLATES)
+            stripped!(include_str!("workspace_onboarding_prompt.md"))
+                .replace(INCLUDE_MARKER, MEMORY_TEMPLATES)
         }
         other => panic!("unknown prompt: {other}"),
     }
@@ -2604,6 +2634,61 @@ mod tests {
         }
     }
 
+    /// `(label, raw text)` of each prompt file or `source.md` surface slice that is split into
+    /// `<!-- @seg -->` segments; each content task appends the files it segments.
+    const SEGMENTED: &[(&str, &str)] = &[];
+
+    /// What the guard below looks for in text that ships.
+    fn holds_seg_marker(text: &str) -> bool {
+        text.contains("<!-- @seg ")
+    }
+
+    #[test]
+    fn every_segmented_text_is_covered() {
+        for (label, raw) in SEGMENTED {
+            if let Err(e) = crate::markdown::prompt_markers::segments(raw) {
+                panic!("{label} does not parse into segments: {e}");
+            }
+        }
+    }
+
+    /// A `@seg` line is for the author. Nothing a model is handed may hold one: guides and the
+    /// onboarding prompt are stripped at run time, the server instructions at build time.
+    #[test]
+    fn no_shipped_guide_text_holds_a_seg_marker() {
+        for &topic in crate::prompts::GUIDE_TOPICS {
+            let body = crate::prompts::topic_body(topic).unwrap();
+            assert!(
+                !holds_seg_marker(body),
+                "guide '{topic}' ships a @seg marker"
+            );
+        }
+        let shipped: [(&str, &str); 5] = [
+            ("SUBAGENT_OPENING_BODY", SUBAGENT_OPENING_BODY.as_str()),
+            ("REMINDER_OPENING_BODY", REMINDER_OPENING_BODY.as_str()),
+            ("SERVER_INSTRUCTIONS", SERVER_INSTRUCTIONS),
+            ("onboarding_prompt.md", &load_prompt("onboarding_prompt.md")),
+            (
+                "workspace_onboarding_prompt.md",
+                &load_prompt("workspace_onboarding_prompt.md"),
+            ),
+        ];
+        for (label, text) in shipped {
+            assert!(!holds_seg_marker(text), "{label} ships a @seg marker");
+        }
+    }
+
+    /// The guard above passes while no file holds a marker. This one gives it teeth: the same
+    /// wrapper the guides read through removes a marker from text that holds one.
+    #[test]
+    fn stripped_removes_a_seg_marker_from_the_text_it_wraps() {
+        let raw = concat!("one\n", "<!-- @seg name -->\n", "two\n");
+        assert!(holds_seg_marker(raw));
+        let text = stripped!(concat!("one\n", "<!-- @seg name -->\n", "two\n"));
+        assert_eq!(text, "one\ntwo\n");
+        assert!(!holds_seg_marker(text));
+    }
+
     /// The public list is a view of the registry plus `box`, whose body is built at call time. The
     /// guard's topic stays registered: `GuideIndex` reads `GUIDE_TOPICS`, and a topic that leaves
     /// it takes its `serves:` sections, and the pre-call hold they feed, with it.
@@ -2726,7 +2811,7 @@ mod tests {
         ] {
             assert!(!full.contains(banned), "the bootstrap still says {banned}");
         }
-        let short = crate::prompts::SUBAGENT_OPENING_BODY;
+        let short = crate::prompts::SUBAGENT_OPENING_BODY.as_str();
         assert!(
             !full.lines().any(|line| line.contains(".- ")),
             "a list item is glued to the end of the one before it: {full}"
@@ -2738,7 +2823,7 @@ mod tests {
     /// Pin the usage and safety details in the scripting reference.
     #[test]
     fn scripting_guide_carries_its_required_content_within_its_size_cap() {
-        let body = include_str!("guides/scripting.md");
+        let body = stripped!(include_str!("guides/scripting.md"));
         assert!(
             body.len() <= 2150,
             "the scripting guide is {} bytes; the cap is 2150 — shorten wording, \
@@ -2869,7 +2954,7 @@ mod tests {
         // The `SubagentStart` hook hands every stamped subagent the Phase 0/1/2
         // protocol. This body adds only the box pointer and the verification line
         // that the opener carries (`session_opens_with_bootstrap_from_a_non_workspace_tool`).
-        let b = SUBAGENT_OPENING_BODY;
+        let b = SUBAGENT_OPENING_BODY.as_str();
         assert!(b.len() <= 400, "pointer body is {} B", b.len());
         assert!(b.contains("ALWAYS VERIFY"));
         assert!(b.contains("codescout box"));
@@ -2908,7 +2993,7 @@ mod tests {
     #[test]
     fn progressive_disclosure_guide_teaches_the_pipe_fallback_without_internal_capture_details() {
         let pd = crate::prompts::topic_body("progressive-disclosure").expect("guide body");
-        let owner = include_str!("guides/iron-laws-detail.md");
+        let owner = stripped!(include_str!("guides/iron-laws-detail.md"));
         for key in [
             "capture_incomplete",
             "filter_not_run",
@@ -3699,7 +3784,7 @@ mod tests {
     /// template and leave a pointer in `CLAUDE.md`, not here.
     #[test]
     fn tracker_conventions_names_no_repo_specific_artifact_kind() {
-        let guide = include_str!("guides/tracker-conventions.md");
+        let guide = stripped!(include_str!("guides/tracker-conventions.md"));
         for needle in [
             "docs/issues",
             "_TEMPLATE",
@@ -5130,7 +5215,7 @@ mod redesign_invariants {
     /// `iron_laws_detail_gate_names_every_blocked_command`'s.
     #[test]
     fn iron_laws_detail_never_regrows_the_bounded_file_carve_out() {
-        let body = include_str!("guides/iron-laws-detail.md");
+        let body = stripped!(include_str!("guides/iron-laws-detail.md"));
         assert!(
             !body.contains("allowed on bounded files"),
             "B-9 false claim resurfaced: the shell gate has no bounded-file carve-out"
@@ -5151,7 +5236,7 @@ mod redesign_invariants {
     /// command removed from the gate stays named in the guide.
     #[test]
     fn iron_laws_detail_gate_names_every_blocked_command() {
-        let body = include_str!("guides/iron-laws-detail.md");
+        let body = stripped!(include_str!("guides/iron-laws-detail.md"));
         for cmd in crate::util::path_security::SOURCE_ACCESS_COMMANDS {
             assert!(
                 body.contains(&format!("`{cmd}`")),
@@ -5196,7 +5281,7 @@ mod redesign_invariants {
              that enables it: {line}"
         );
 
-        let guide = include_str!("guides/iron-laws-detail.md");
+        let guide = stripped!(include_str!("guides/iron-laws-detail.md"));
         let paragraph = guide
             .split("\n\n")
             .find(|p| p.starts_with("**Read-mode for source code"))
@@ -5309,7 +5394,7 @@ mod redesign_invariants {
         }
         // A move is refused where the checkout has not opted in, and rewrites the moved file's own
         // `[[old-key]]` and `[[old-key:TOKEN]]` citations.
-        let runtime = include_str!("guides/librarian-runtime.md");
+        let runtime = stripped!(include_str!("guides/librarian-runtime.md"));
         assert!(
             !runtime.contains("`move` asks no"),
             "librarian-runtime says a move asks no opt-in; the checkout must have opted in"
@@ -5373,7 +5458,7 @@ mod redesign_invariants {
             }
         }
 
-        let runtime = include_str!("guides/librarian-runtime.md");
+        let runtime = stripped!(include_str!("guides/librarian-runtime.md"));
         for token in ["expects_augmentation", "sidecar"] {
             assert!(
                 runtime.contains(token),
@@ -5389,7 +5474,7 @@ mod redesign_invariants {
     /// can corrupt it, so the safe form names every file and says to stop the processes first.
     #[test]
     fn the_runtime_guide_documents_the_vector_cache() {
-        let runtime = include_str!("guides/librarian-runtime.md");
+        let runtime = stripped!(include_str!("guides/librarian-runtime.md"));
         // The guide wraps lines, so a phrase is compared with its whitespace collapsed.
         let flat = runtime.split_whitespace().collect::<Vec<_>>().join(" ");
         for token in ["from_cache", "reembed=true"] {
@@ -5586,7 +5671,7 @@ mod redesign_invariants {
             librarian.contains("Only `codescout box` records: the MCP `memory` tool writes the entry file and commits nothing"),
             "the librarian guide says the MCP route records nothing"
             );
-        let runtime = include_str!("guides/librarian-runtime.md")
+        let runtime = stripped!(include_str!("guides/librarian-runtime.md"))
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");

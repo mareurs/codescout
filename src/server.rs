@@ -3345,7 +3345,7 @@ fn static_doc_sources() -> Vec<crate::mcp_resources::doc::DocSource> {
                  augmentation lifecycle, librarian actions."
                     .into(),
             ),
-            content: include_str!("prompts/guides/librarian.md"),
+            content: crate::prompts::stripped!(include_str!("prompts/guides/librarian.md")),
         },
     ]
 }
