@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: wontfix
 title: 'concept-search detector: the regex_syntax veto fires on any regex character, so a natural-language grep with ? or . never scores'
+anchors:
+- src/concept_search/detect.rs sha256:89ce21f13190d012837b12acd9548484651334b62a79b6fa65612ca37bc441ab
+closed: 2026-12-13
 created: 2026-12-08
 entry_kind: bug
 log:
 - '2026-12-08 open created codescout:e34a79d8-9715-4b16-862a-ad1d3ab66118'
+- '2026-12-13 open -> wontfix codescout:e6dfda01-f5d2-404f-97ef-a5fa26fb08c3'
 severity: low
-status_since: 2026-12-08
-anchors:
-- src/concept_search/detect.rs sha256:89ce21f13190d012837b12acd9548484651334b62a79b6fa65612ca37bc441ab
+status_since: 2026-12-13
 ---
 
 **What happens:** `detect` (`src/concept_search/detect.rs`, `REGEX_CHARS`) vetoes a pattern as `regex_syntax` when it contains any of `\ ^ $ . * + ? ( ) [ ] { }`. It does not read the pattern as a regex; one character is enough. Checked with the real detector (`codescout concept-replay`, DETECTOR_VERSION 3, scope project): `where is the index built?` is vetoed `regex_syntax`, score 0.0, while `index the main|has no index|never been indexed` scores 0.8 and passes. So a phrase that ends in `?` or `.`, or starts with `(?i)`, is treated as code, and a symbol alternation such as `approve_write|ApproveWrite|resolve_write_or_capture\(` is stopped before the number of `|` can count.
@@ -27,3 +29,7 @@ anchors:
 - **Side finding:** the detector's fired set (7.8%) is not better than an arbitrary grep (8.9% population-weighted); this matches the Task 5 calibration (no separation) and is the open question for the live measure.
 
 **Revised fix direction:** do not add the alternation signal and do not relax the veto on this data. If revisited: strip a lone `(?i)` and a `?`/`.` after a letter and score the cleaned pattern, keep every other veto, and re-measure with `live` data; try a signal other than the `|` count (a repeat grep with different names over the same files).
+
+## Closed
+
+Closed as wontfix on the measurement in this entry (2026-12-08, 30-day window, non-self wins, Wilson 95%). Long alternation: every interval contains the base rate (N>=3 plain 4.7% [1.3-15.5], light N>=5 10.2% [4.4-21.8], base 7.9%), so the rule adds searches without adding precision. `regex_syntax` class A (words plus a lone `(?i)` or `?`/`.`): 0 wins in 7 searched (0% [0-35%]), and 14 of 21 are vetoed again by another rule once cleaned. Class B stays vetoed. The overreach is real but rare (3 of 36,303 greps ended in `?` and a space), so no change to the veto or to `DETECTOR_VERSION`. Reopen only with `live` data and a signal other than the `|` count.
