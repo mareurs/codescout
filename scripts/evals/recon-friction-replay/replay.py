@@ -11,6 +11,8 @@ Usage: replay.py candidates RECON_DIR
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,3 +51,38 @@ def candidates(recon_dir: Path) -> list[Candidate]:
         out.append(Candidate(f.stem, session.group(1) if session else None,
                              title.group(1).strip("'\"") if title else "", body.strip(), paths))
     return out
+
+
+def self_named(query: str, truth: list[str]) -> bool:
+    """True when the basename or the stem of a truth file occurs in the query."""
+    q = query.lower()
+    for t in truth:
+        name = Path(t).name.lower()
+        if name in q or Path(t).stem.lower() in q:
+            return True
+    return False
+
+
+def _outside(path: Path, repo_root: Path) -> None:
+    p, r = Path(path).resolve(), Path(repo_root).resolve()
+    if p == r or r in p.parents:
+        raise ValueError(f"{path} is inside the repository {repo_root}; keep the labels outside until registered")
+
+
+def load_labels(path: Path, repo_root: Path) -> list[dict]:
+    """Read the labels; `self_named` is recomputed, never trusted from the file."""
+    _outside(path, repo_root)
+    rows = json.loads(Path(path).read_text(encoding="utf-8"))
+    out = []
+    for row in rows:
+        if not row.get("query") or not row.get("truth"):
+            raise ValueError(f"label {row.get('key')!r} needs a query and a non-empty truth list")
+        out.append({"key": row["key"], "query": row["query"], "truth": list(row["truth"]),
+                    "self_named": self_named(row["query"], row["truth"])})
+    return out
+
+
+def register(path: Path, repo_root: Path) -> str:
+    """SHA-256 of the label file bytes; the file must lie outside the repository."""
+    _outside(path, repo_root)
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
