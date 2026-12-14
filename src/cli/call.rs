@@ -150,7 +150,8 @@ const UNPARSED_CHARS: usize = 2000;
 /// onward goes through [`crate::usage::door::record_call`] the same way: a refusal is an `Err`
 /// result, the tool is not run.
 struct CallRecord<'a> {
-    ctx: &'a ToolContext,
+    /// The project whose `usage.db` takes the row. `None` writes no row.
+    project: Option<std::sync::Arc<crate::librarian::current_project::CurrentProject>>,
     tool: &'a str,
     started_at: String,
     timer: std::time::Instant,
@@ -162,8 +163,17 @@ struct CallRecord<'a> {
 
 impl<'a> CallRecord<'a> {
     fn start(ctx: &'a ToolContext, tool: &'a str) -> Self {
-        Self::start_with(
-            ctx,
+        Self::for_project(ctx.current_project.clone(), tool)
+    }
+
+    /// The record of a call on `project`, which a context other than the librarian's may name: the
+    /// session id comes from the process's environment and the ledger from [`guide_hints_dir`].
+    fn for_project(
+        project: Option<std::sync::Arc<crate::librarian::current_project::CurrentProject>>,
+        tool: &'a str,
+    ) -> Self {
+        Self::build(
+            project,
             tool,
             std::env::var("CLAUDE_CODE_SESSION_ID")
                 .ok()
@@ -180,8 +190,17 @@ impl<'a> CallRecord<'a> {
         cc_session_id: Option<String>,
         hints_dir: Option<PathBuf>,
     ) -> Self {
+        Self::build(ctx.current_project.clone(), tool, cc_session_id, hints_dir)
+    }
+
+    fn build(
+        project: Option<std::sync::Arc<crate::librarian::current_project::CurrentProject>>,
+        tool: &'a str,
+        cc_session_id: Option<String>,
+        hints_dir: Option<PathBuf>,
+    ) -> Self {
         Self {
-            ctx,
+            project,
             tool,
             started_at: crate::usage::db::now_timestamp(),
             timer: std::time::Instant::now(),
@@ -193,7 +212,7 @@ impl<'a> CallRecord<'a> {
     /// Write the row. A failure to write goes to stderr and never changes what is printed.
     fn write(&self, input: &Value, result: &anyhow::Result<Value>) {
         let latency_ms = i64::try_from(self.timer.elapsed().as_millis()).unwrap_or(i64::MAX);
-        let Some(project) = self.ctx.current_project.as_ref() else {
+        let Some(project) = self.project.as_ref() else {
             return;
         };
         if let Err(e) = crate::usage::door::record_call(
@@ -328,28 +347,65 @@ pub(crate) async fn call_tool(
     if let Some(refusal) = refuse_uncallable(tool) {
         return refusal;
     }
+    let (input, filled) = match prepare_input(
+        &record,
+        tool,
+        raw_input,
+        texts,
+        encoded,
+        stdin,
+        librarian_param_aliases(tool),
+    ) {
+        Ok(prepared) => prepared,
+        Err(answer) => return answer,
+    };
+    let Some(inner) = registered_tool(tool) else {
+        return failure(format!("`{tool}` is not a registered tool"), None);
+    };
+    let result =
+        run_recorded_tail(ctx, &record, tool, &*inner, input, &filled, encoded, None).await;
+    outcome_of_result(result)
+}
+
+/// The input stages of a door call, shared by every family of tools: the JSON parse, the object
+/// check, the `help` action, the control-character guard (unless `encoded`), the `--text` fields,
+/// the collision of an alias with its canonical name (`aliases` are the tool's own), and the
+/// refusal of a `workspace` key.
+///
+/// `Ok` is the input object and the pointers of the fields `--text` filled. `Err` is the answer the
+/// door prints now: a refusal (recorded, except the not-an-object and `workspace` refusals) or the
+/// `help` text.
+fn prepare_input(
+    record: &CallRecord<'_>,
+    tool: &str,
+    raw_input: &str,
+    texts: &[TextArg],
+    encoded: bool,
+    stdin: &mut dyn std::io::Read,
+    aliases: crate::tools::param_alias::AliasMap,
+) -> Result<(Value, Vec<String>), Outcome> {
     let mut input: Value = match serde_json::from_str(raw_input) {
         Ok(v) => v,
         Err(e) => {
             let unparsed: String = raw_input.chars().take(UNPARSED_CHARS).collect();
             let unparsed = json!({"_door": {"unparsed": unparsed}});
-            return record.refuse(
+            return Err(record.refuse(
                 &unparsed,
                 format!("the input is not valid JSON: {e}"),
                 parse_error_hint(raw_input, &e),
-            );
+            ));
         }
     };
     if !input.is_object() {
-        return failure(
+        return Err(failure(
             "the input must be a JSON object (the tool's argument object)",
             Some(
                 "for example: codescout call doc '{\"action\":\"find\",\"kind\":\"spec\"}'".into(),
             ),
-        );
+        ));
     }
     if let Some(answer) = json_help(tool, &input) {
-        return answer;
+        return Err(answer);
     }
     // What a refused row records under `_door.text`: every field the call asked for, as a pointer
     // (the raw string when it is not a valid field), whether or not its source was reached.
@@ -360,35 +416,30 @@ pub(crate) async fn call_tool(
     if !encoded {
         if let Some(hit) = find_control_escape(&input) {
             let (error, hint) = guard_refusal(&hit);
-            return record.refuse(
+            return Err(record.refuse(
                 &annotated(&input, &requested, encoded, None),
                 error,
                 Some(hint),
-            );
+            ));
         }
     }
     let mut filled: Vec<String> = Vec::new();
     if let Err(error) = fill_text_fields(&mut input, texts, stdin, &mut filled) {
-        return record.refuse(&annotated(&input, &requested, encoded, None), error, None);
+        return Err(record.refuse(&annotated(&input, &requested, encoded, None), error, None));
     }
-    if let Some(error) = alias_collision(librarian_param_aliases(tool), &input, &filled) {
-        return record.refuse(&annotated(&input, &requested, encoded, None), error, None);
+    if let Some(error) = alias_collision(aliases, &input, &filled) {
+        return Err(record.refuse(&annotated(&input, &requested, encoded, None), error, None));
     }
     // The MCP server resolves a `workspace` pin and fails loudly when it cannot; the door has one
     // project, so it refuses the key rather than answer from another project in silence.
     if input.get("workspace").is_some() {
-        return failure(
+        return Err(failure(
             "`workspace` is not an argument of `codescout call`: the door runs against one \
              project and does not resolve a workspace pin",
             Some("drop `workspace` and name the project with `--project <dir>`".into()),
-        );
+        ));
     }
-    let Some(inner) = registered_tool(tool) else {
-        return failure(format!("`{tool}` is not a registered tool"), None);
-    };
-    let result =
-        run_recorded_tail(ctx, &record, tool, &*inner, input, &filled, encoded, None).await;
-    outcome_of_result(result)
+    Ok((input, filled))
 }
 
 /// A librarian tool by name, or `None` when `tool` is not registered.
