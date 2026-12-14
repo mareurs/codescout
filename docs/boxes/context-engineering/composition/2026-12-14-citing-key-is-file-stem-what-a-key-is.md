@@ -2,13 +2,14 @@
 kind: entry
 status: current
 title: 'citing-key-is-file-stem: what a key is'
+anchors:
+- docs/boxes/context-engineering/composition/files/2026-12-14-citing-key-is-file-stem-what-a-key-is/citing-key-is-file-stem.md sha256:e209dcc7d6d5560f5319ecd34a6d371c6477c5b5e74d4016474f5188eac8afea
 created: 2026-12-14
 entry_kind: fragment
 log:
 - '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-14 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 status_since: 2026-12-14
-anchors:
-- src/prompts/guides/tracker-conventions.md#@citing-key-is-file-stem sha256:e209dcc7d6d5560f5319ecd34a6d371c6477c5b5e74d4016474f5188eac8afea
 ---
 
 **Holds:** A key is a lowercase file stem; `readme.md` takes its folder's name (a collection's: `<box>-<collection>`).

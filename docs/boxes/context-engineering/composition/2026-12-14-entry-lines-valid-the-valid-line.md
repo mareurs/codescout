@@ -2,13 +2,14 @@
 kind: entry
 status: current
 title: 'entry-lines-valid: the Valid line'
+anchors:
+- docs/boxes/context-engineering/composition/files/2026-12-14-entry-lines-valid-the-valid-line/entry-lines-valid.md sha256:69d1febcb994f3994f82bae99d2a5668f116b69c5e27b0c32e8afab294c10351
 created: 2026-12-14
 entry_kind: fragment
 log:
 - '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-14 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 status_since: 2026-12-14
-anchors:
-- src/prompts/guides/tracker-conventions.md#@entry-lines-valid sha256:69d1febcb994f3994f82bae99d2a5668f116b69c5e27b0c32e8afab294c10351
 ---
 
 **Holds:** The `## Two entry lines the server reads` heading and the `**Valid:**` line: how a claim decays (`invariant`, `dated YYYY-MM-DD`, `conditional — <event>`), that another value is refused and that no line means `dated <its last commit>`.
