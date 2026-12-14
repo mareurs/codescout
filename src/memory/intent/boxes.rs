@@ -1162,9 +1162,10 @@ async fn ranked_entries(
         let Some(path) = boxes.first().and_then(|bx| item_path(bx, item)) else {
             continue;
         };
-        // A semantic page can hold two chunk hits of one artifact; the first is the better
-        // ranked, and the entry is listed once, at that rank.
-        if !seen.insert(id.clone()) {
+        // A semantic page can hold two chunk hits of one file; the first is the better ranked, and
+        // the entry is listed once, at that rank. The file is what counts, not its key: two boxes
+        // can hold files of one stem (a copied or imported file), and a derived item's key is the stem.
+        if !seen.insert(path.clone()) {
             continue;
         }
         let p = Path::new(&path);
@@ -4082,6 +4083,42 @@ mod tests {
                 .unwrap_or_default()
                 .is_empty(),
             "the box that did not open says why: {answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn boxes_query_keeps_the_entries_of_two_boxes_that_share_a_file_stem() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        make_box(&fx, "other").await;
+        // `add` refuses a key a second box holds (keys are repository-wide), so the second file
+        // is copied by hand: a hand-made or imported duplicate. A derived item names its file by
+        // its key, which is the file stem, so two such files have one key.
+        let first = path_of(&add(&fx, "notes", "Alpha shared", "alpha\n").await);
+        let name = Path::new(&first)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        // The path of an answer is below the checkout: copy through the root of the fixture.
+        std::fs::write(format!("{}/{name}", box_dir(&fx, "other")), read(&first)).unwrap();
+        embed_all(&fx).await;
+
+        let answer = boxes_query(&door(&fx).await, &keys(&["notes", "other"]), "alpha", 10)
+            .await
+            .unwrap();
+
+        let mut boxes: Vec<&str> = answer["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["box"].as_str().unwrap())
+            .collect();
+        boxes.sort();
+        assert_eq!(
+            boxes,
+            ["notes", "other"],
+            "one hit per file, none dropped: {answer}"
         );
     }
 

@@ -15342,6 +15342,26 @@ fn a_box_of_several_collections_names_the_collection_whose_type_has_the_verb() {
     assert!(!stdout.contains("work/todo"), "{stdout}");
 }
 
+// mutation: `find --meaning` on the key of a box of several collections is refused again, or
+// searches one collection, or does not say which box it searched.
+#[test]
+fn find_meaning_on_a_box_of_several_collections_searches_all_of_them() {
+    let fx = typed_ledger(TYPED_BUGS);
+    collection_at(&fx, "work/todo", TYPED_TASKS);
+
+    let out = boxed(&fx, &["work", "find", "--meaning", "broken thing"]);
+    let stdout = text(&out.stdout);
+
+    // No embedder here: the text of the collections is searched and a note says no index answered.
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(!stdout.contains("NOT DONE"), "{stdout}");
+    assert!(stdout.contains("no semantic index answered"), "{stdout}");
+    assert!(
+        stdout.contains("2 collections of box work"),
+        "both collections of the box are searched: {stdout}"
+    );
+}
+
 // Pins the required-field refusal of a core type: it names the field and its values.
 #[test]
 fn add_without_the_severity_a_bug_requires_names_it_and_its_values() {
