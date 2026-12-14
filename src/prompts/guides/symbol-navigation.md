@@ -1,55 +1,18 @@
 <!-- @seg symbol-nav-overview -->
-# Symbol Navigation
-
-Per-language tips for codescout's symbol tools — `symbols`, `symbol_at`,
-`references`.
-
+<!-- @box -->
 <!-- @seg generic-hierarchical-nav -->
-## Generic patterns (any language)
-
-- **Hierarchical nav** — a method on a class/struct/object, all languages:
-  `symbols(name="Container/member", include_body=true)`. The `/` is what
-  makes it an exact name-path lookup; a bare name is a substring search,
-  and `exact=true` forces an exact lookup on one.
+<!-- @box -->
 <!-- @seg generic-find-then-read-body -->
-- **Find across the project, then read the body:**
-  `symbols(name="parse_config")` to locate it, then
-  `symbols(name="Config/parse_config", include_body=true)` for the body.
+<!-- @box -->
 <!-- @seg generic-kind-filter -->
-- **Kind filter on a name search:** `symbols(name="X", path="src/models/", kind="struct")`.
-  `kind` filters name searches only: a file or directory overview ignores it. `kind` is one of
-  `function`, `class`, `struct`, `interface`, `type`, `enum`, `module`, `constant`; which one your
-  language's symbols carry varies (see table below).
-  Run `symbols(path)` once on a representative file to see which kinds your LSP emits.
+<!-- @box -->
 <!-- @seg generic-impact-analysis -->
-- **Impact analysis before any structural change:** `references(symbol, path)` lists the call
-  sites; confirm a zero with `grep(pattern, whole_word=true)`.
-
+<!-- @box -->
 <!-- @seg language-quick-reference-table -->
-## Per-language quick reference
-
-Three things vary per language: the name-path form `name` takes, the `kind` to pass, and a
-gotcha.
-
-| Language | `name` name-path form | `kind` for a name search | Gotcha |
-|---|---|---|---|
-| **Rust** | `Type/method`, `impl Trait for Type/method` | `struct` | rust-analyzer reports traits as `kind="interface"`; trait impls use the `impl Trait for Type/method` form |
-| **Python** | `Class/method`, `module_func` | `class` | decorators aren't part of the symbol — search by the decorated function's name |
-| **TS / JS** | `Class/method`, `exportedFunction` | `class`; `function` for arrow fns | React function components are `kind="function"`, not `class` |
-| **Kotlin / Java** | `Class/method`, `Object.companion/method` | `class` (covers classes, objects, annotations) | annotations aren't part of the symbol — search by method name |
-| **Go** | `Type/Method`, `PackageFunc` | `function` (covers funcs + methods) | interfaces use `kind="interface"`; receiver methods stay `Type/Method` |
-| **C#** | `Class/Method`, `Namespace.Class/Method` (nested) | `class`, `interface` | properties surface as `function` getters/setters in some LSPs |
-
+<!-- @box -->
 <!-- @seg language-kind-function-and-type -->
-In every language `kind="function"` matches functions, methods and constructors, and `kind="type"`
-matches only type parameters.
-
+<!-- @box -->
 <!-- @seg related-buffer-handle -->
-## Related
-
-- When `symbols` returns a buffer handle, use the response’s hint to read
-  the matching portion from that handle.
+<!-- @box -->
 <!-- @seg related-iron-law-read-source -->
-- Iron Law 1 (`server_instructions`) — never `read_file` source; use
-  `symbols(path)` for an overview, `symbols(name=..., include_body=true)` for
-  bodies.
+<!-- @box -->
