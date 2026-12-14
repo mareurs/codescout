@@ -52,7 +52,12 @@ fn clip_job_command(command: &str) -> String {
 /// how many are not listed, which ones (those named after the last listed handle, since `jobs`
 /// keeps the command's order), and the route that lists any one of them. `None` when all fit.
 fn jobs_not_listed(
-    job_states: &[(String, crate::tools::output_buffer::JobState, String)],
+    job_states: &[(
+        String,
+        crate::tools::output_buffer::JobState,
+        String,
+        Option<String>,
+    )],
 ) -> Option<String> {
     let omitted = job_states.len().checked_sub(JOBS_LISTED_MAX)?;
     if omitted == 0 {
@@ -156,12 +161,17 @@ pub(super) fn envelope_keys(
             json!(job_states
                 .iter()
                 .take(JOBS_LISTED_MAX)
-                .map(|(id, state, cmd)| {
-                    json!({
+                .map(|(id, state, cmd, unfiltered)| {
+                    let mut job = json!({
                         "handle": id,
                         "state": state.summary(),
                         "command": clip_job_command(cmd),
-                    })
+                    });
+                    // The producer's whole stream of a background pipe, once the job has ended.
+                    if let Some(handle) = unfiltered {
+                        job["unfiltered_output"] = json!(handle);
+                    }
+                    job
                 })
                 .collect::<Vec<_>>()),
         );
@@ -266,24 +276,19 @@ pub(crate) fn capture_can_serve(command: &str) -> bool {
 }
 
 /// The IL-3 refusal for `command`, or `None` when it is allowed to run. The ONE place that decides
-/// it, so `RunCommand::call` and the pager hints (`output::can_append_stage`) agree.
+/// it, so `RunCommand::call` and the pager hints (`output::can_append_stage`) agree. One rule for a
+/// foreground and a background run, because both get the same capture (`inject_tee_in`).
 ///
-/// - **Background:** the verdict of `detect_il3_violation`, worded for a background run. A
-///   background run sends its stdout straight to a log and keeps no unfiltered stream, so what the
-///   pipe's trimmer drops is gone, whatever its last stage is.
-/// - **Foreground:** refused only when `detect_il3_violation` fires AND the capture cannot be spliced
-///   into the command (`capture_can_serve`, which asks the tee's own `tee_splice_point`). A command
-///   it serves runs through the capture and keeps the producer's stream, up to 4 MiB, as
-///   `unfiltered_output`, so there is nothing to refuse. One it does not serve runs untouched, with
-///   no capture, so the trimmer's loss would be real and the refusal stands. That is every command
-///   whose last stage is not a terminal filter, or whose first top-level pipe is followed by a
-///   `;` / `&&` / `||` list or a newline, a comment, a heredoc, `$(` or a backtick, or whose pipe is
-///   nested in a group or substitution, or is `|&`, or that names a buffer ref, or whose splice the
-///   shell does not parse.
-pub(super) fn pipe_refusal(command: &str, run_in_background: bool) -> Option<String> {
-    if run_in_background {
-        return crate::util::path_security::detect_il3_violation(command);
-    }
+/// Refused only when `detect_il3_violation` fires AND the capture cannot be spliced into the
+/// command (`capture_can_serve`, which asks the tee's own `tee_splice_point`). A command
+/// it serves runs through the capture and keeps the producer's stream, up to 4 MiB, as
+/// `unfiltered_output`, so there is nothing to refuse. One it does not serve runs untouched, with
+/// no capture, so the trimmer's loss would be real and the refusal stands. That is every command
+/// whose last stage is not a terminal filter, or whose first top-level pipe is followed by a
+/// `;` / `&&` / `||` list or a newline, a comment, a heredoc, `$(` or a backtick, or whose pipe is
+/// nested in a group or substitution, or is `|&`, or that names a buffer ref, or whose splice the
+/// shell does not parse.
+pub(super) fn pipe_refusal(command: &str) -> Option<String> {
     let (segment, lead) = crate::util::path_security::il3_offender(command)?;
     if capture_can_serve(command) {
         return None;
@@ -291,7 +296,7 @@ pub(super) fn pipe_refusal(command: &str, run_in_background: bool) -> Option<Str
     Some(format!(
         "IL3 violation — piped `{segment}` to a log-trimmer, and the capture cannot be spliced into \
          this command. BLOCKED.\n\n\
-         A foreground pipe keeps the stream of its first command (up to 4 MiB) as `unfiltered_output` \
+         A pipe keeps the stream of its first command (up to 4 MiB) as `unfiltered_output` \
          only when its LAST stage is a terminal filter ({TERMINAL_FILTER_NAMES}) and the first \
          top-level pipe is followed by nothing but the rest of that one pipeline. The capture is not \
          kept when that pipe is followed by a `;`, `&&` or `||` list, a newline, a comment, a heredoc, \
@@ -335,9 +340,10 @@ impl Tool for RunCommand {
              list after the first pipe) returns the filtered result plus `unfiltered_output`, a \
              handle to `cmd`'s stdout (up to 4 MiB); `exit_code` is the filter's and \
              `producer_exit_code` is `cmd`'s. Under `CODESCOUT_GUARDS=strict`, a pipe from an \
-             unbounded command into a trimmer that the capture cannot serve is refused, and so is \
-             every such pipe in the background: run it bare and query the `@cmd_*` buffer. The \
-             default mode runs such a pipe untouched.\n\
+             unbounded command into a trimmer that the capture cannot serve is refused: run it \
+             bare and query the `@cmd_*` buffer. The default mode runs such a pipe untouched. A \
+             pipe under `run_in_background` gets the same capture: its log holds the filter's \
+             output, and the job's `jobs` entry and record name `unfiltered_output` once it ends.\n\
              With `[concept_search]` enabled, a `grep`/`rg` command whose pattern reads as a \
              concept also gets `search_by_description` hits in a second block.\n\
              \n\
@@ -490,17 +496,16 @@ impl Tool for RunCommand {
             // --- Step 1: Resolve @cmd_ buffer references ---
             // IL3 gate runs BEFORE resolve_refs so buffer refs are still visible —
             // `grep PATTERN @cmd_xxx | sort` is allowed (buffer-op). `pipe_refusal` decides the
-            // rest: a BACKGROUND pipe is refused (its log keeps only what the pipe passes). A
-            // foreground pipe is refused when the detector fires AND the capture cannot be spliced
+            // rest, one rule for a foreground and a background run: a pipe is refused when the detector fires AND the capture cannot be spliced
             // into it: last stage not a terminal filter, a list/comment/heredoc/`$(` after the
             // first pipe, a pipe nested in a group or substitution, `|&`, a buffer ref, or a
             // splice the shell does not parse. Such a command would run with no capture, so what
-            // its trimmer drops would be lost. Every other foreground pipe is run through a
+            // its trimmer drops would be lost. Every other pipe is run through a
             // capture that keeps the first command's stream, up to 4 MiB (`unfiltered_output`).
             // `Permissive` skips this gate like the two friction gates (operator ruling
             // 2026-11-22): the pipe then runs untouched, and what its trimmer drops is lost.
             if security.guard_mode == crate::util::path_security::GuardMode::Strict {
-                if let Some(hint) = pipe_refusal(command, run_in_background) {
+                if let Some(hint) = pipe_refusal(command) {
                     return Err(crate::error::RecoverableError::new(hint).into());
                 }
             }

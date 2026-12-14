@@ -5403,20 +5403,20 @@ async fn run_command_buffered_output_has_output_id_before_stdout() {
 async fn il3_blocks_cargo_pipe_grep_via_run_command() {
     // Integration check that the IL3 gate fires through the full run_command
     // path (not just the unit fn). cat|grep is now bounded-LHS and allowed —
-    // use cargo as the canonical unbounded LHS sentinel. A BACKGROUND run is always refused (a
-    // foreground pipe ending in a terminal filter is run with a capture instead), and the refusal
-    // comes before anything runs, so this does not run `cargo test`.
+    // use cargo as the canonical unbounded LHS sentinel. A `;` list after the pipe leaves the
+    // capture out, so the pipe is refused, and the refusal comes before anything runs: this does
+    // not run `cargo test`.
     let (_dir, ctx) = project_ctx().await;
     let err = RunCommand
         .call(
-            json!({ "command": "cargo test | grep FAILED", "run_in_background": true }),
+            json!({ "command": "cargo test | grep FAILED; echo done" }),
             &ctx,
         )
         .await
-        .expect_err("IL3 should block background `cargo test | grep`");
+        .expect_err("IL3 should block `cargo test | grep FAILED; echo done`");
     let msg = err.to_string();
     assert!(msg.contains("IL3 violation"), "missing IL3 marker: {msg}");
-    assert!(msg.contains("@bg_"), "missing rewrite hint: {msg}");
+    assert!(msg.contains("@cmd_"), "missing rewrite hint: {msg}");
 }
 
 #[tokio::test]
@@ -7794,6 +7794,7 @@ fn the_spliced_capture_file_is_bounded_while_the_filter_reads_the_whole_stream()
         cmd.find('|').unwrap(),
         cap.to_str().unwrap(),
         limit,
+        limit,
         None,
     );
     assert!(
@@ -7907,12 +7908,24 @@ async fn a_cut_capture_source_is_marked_truncated_whatever_its_size() {
         "a file AT the bound may have been cut by it"
     );
 
-    let (_, cut, lines, _) =
-        super::output::store_capture("a\nb\n".to_string(), true, "x | grep a", 0, &ctx).unwrap();
+    let (_, cut, lines, _) = super::output::store_capture(
+        "a\nb\n".to_string(),
+        true,
+        "x | grep a",
+        0,
+        &ctx.output_buffer,
+    )
+    .unwrap();
     let cut = cut.expect("a cut source is marked even when it fits");
     assert_eq!((cut.kept_lines, cut.total_lines, lines), (2, 2, 2));
-    let (_, cut, _, _) =
-        super::output::store_capture("a\nb\n".to_string(), false, "x | grep a", 0, &ctx).unwrap();
+    let (_, cut, _, _) = super::output::store_capture(
+        "a\nb\n".to_string(),
+        false,
+        "x | grep a",
+        0,
+        &ctx.output_buffer,
+    )
+    .unwrap();
     assert_eq!(cut, None, "a whole small source is not");
 }
 
@@ -7980,12 +7993,19 @@ async fn store_capture_keeps_exactly_the_limit_and_cuts_one_byte_over() {
     assert_eq!(at_limit.len(), limit, "fixture: exactly the limit");
 
     let (_, cut, lines, _) =
-        super::output::store_capture(at_limit.clone(), false, "x | grep a", 0, &ctx).unwrap();
+        super::output::store_capture(at_limit.clone(), false, "x | grep a", 0, &ctx.output_buffer)
+            .unwrap();
     assert_eq!(cut, None, "exactly the limit is kept whole");
     assert_eq!(lines, 4096);
 
-    let (handle, cut, lines, _) =
-        super::output::store_capture(format!("{at_limit}b"), false, "x | grep a", 0, &ctx).unwrap();
+    let (handle, cut, lines, _) = super::output::store_capture(
+        format!("{at_limit}b"),
+        false,
+        "x | grep a",
+        0,
+        &ctx.output_buffer,
+    )
+    .unwrap();
     let cut = cut.expect("one byte over is cut");
     assert_eq!((cut.kept_lines, cut.total_lines, lines), (4096, 4097, 4097));
     let stored = ctx.output_buffer.get(&handle).unwrap().stdout;
@@ -8000,7 +8020,7 @@ async fn store_capture_keeps_exactly_the_limit_and_cuts_one_byte_over() {
     let crossing = "c".repeat(2000);
     let content = format!("{}{crossing}\ntail\n", line.repeat(limit / line.len() - 1));
     let (handle, cut, lines, _) =
-        super::output::store_capture(content, false, "x | grep a", 0, &ctx).unwrap();
+        super::output::store_capture(content, false, "x | grep a", 0, &ctx.output_buffer).unwrap();
     let cut = cut.expect("over the limit");
     assert_eq!(
         (cut.kept_lines, cut.total_lines, lines),
@@ -8101,17 +8121,17 @@ async fn read_file_renders_the_truncation_notice_not_just_carries_it() {
 
 #[tokio::test]
 async fn il3_blocks_chained_unbounded_pipe() {
-    // Chained pipes off an unbounded LHS still block in the background (was originally
-    // cat|grep|head; cat is now bounded — substitute cargo). Background, so it is refused
-    // before anything runs; a foreground call would run `cargo test`.
+    // Chained pipes off an unbounded LHS still block when the capture cannot serve them (was
+    // originally cat|grep|head; cat is now bounded — substitute cargo). The last stage `cat` is no
+    // terminal filter, so it is refused before anything runs and `cargo test` does not run.
     let (_dir, ctx) = project_ctx().await;
     let err = RunCommand
         .call(
-            json!({ "command": "cargo test | grep zzz | head -5", "run_in_background": true }),
+            json!({ "command": "cargo test | grep zzz | head -5 | cat" }),
             &ctx,
         )
         .await
-        .expect_err("IL3 should block background `cargo test | grep | head`");
+        .expect_err("IL3 should block `cargo test | grep | head | cat`");
     assert!(err.to_string().contains("IL3 violation"));
 }
 
@@ -8120,12 +8140,12 @@ async fn il3_blocks_unbounded_pipe_pre_exec() {
     // IL3 fires before exec — verifies the gate does not depend on actual
     // output size. (Original test built a >MAX_INLINE_TOKENS file behind
     // `cat big.txt | grep`; cat is now bounded-LHS, so we use cargo as the
-    // unconditionally-unbounded LHS.) Background, so it is refused before anything runs (a
-    // foreground pipe ending in a terminal filter would run `cargo test`).
+    // unconditionally-unbounded LHS.) The `|| true` list leaves the capture out, so it is refused
+    // before anything runs and `cargo test` does not run.
     let (_dir, ctx) = project_ctx().await;
     let err = RunCommand
         .call(
-            json!({ "command": "cargo test | grep line0", "run_in_background": true }),
+            json!({ "command": "cargo test | grep line0 || true" }),
             &ctx,
         )
         .await
@@ -8160,30 +8180,6 @@ async fn a_foreground_pipe_from_an_unbounded_producer_is_not_refused() {
     );
 }
 
-#[tokio::test]
-async fn a_background_pipe_from_an_unbounded_producer_is_still_refused() {
-    // A background run sends its stdout straight to a log and keeps no unfiltered stream, so a
-    // pipe from an unbounded producer would lose what its filter drops. It is refused before
-    // anything runs.
-    let (_dir, ctx) = project_ctx().await;
-    let err = RunCommand
-        .call(
-            json!({ "command": "cargo --version | head -1", "run_in_background": true }),
-            &ctx,
-        )
-        .await
-        .expect_err("a background pipe from an unbounded producer must be refused");
-    let msg = err.to_string();
-    assert!(
-        msg.starts_with("IL3 violation"),
-        "missing IL3 marker: {msg}"
-    );
-    assert!(
-        msg.contains("background"),
-        "must say why it is background: {msg}"
-    );
-    assert!(msg.contains("@bg_"), "must name the buffer to query: {msg}");
-}
 #[cfg(unix)]
 #[tokio::test]
 async fn a_foreground_pipe_the_capture_cannot_serve_is_still_refused() {
@@ -8232,40 +8228,48 @@ async fn a_foreground_chain_ending_in_a_filter_is_not_refused() {
     assert_eq!(result["unfiltered_output_lines"], 1, "{result}");
 }
 
+/// Under `CODESCOUT_GUARDS=strict` a background pipe obeys the foreground rule, because it gets the
+/// same capture (`a_background_pipe_keeps_the_producers_stream_as_unfiltered_output`): one the
+/// capture serves runs, one it cannot serve is refused.
 #[tokio::test]
-async fn a_background_pipe_is_refused_whatever_its_last_stage() {
-    // A background run keeps no unfiltered stream even when the pipe ends in a terminal filter.
+async fn a_background_pipe_is_refused_only_when_the_capture_cannot_serve_it() {
     let (_dir, ctx) = project_ctx().await;
-    let err = RunCommand
+    let ran = RunCommand
         .call(
             json!({ "command": "cargo --version | grep cargo | head -1", "run_in_background": true }),
             &ctx,
         )
         .await
-        .expect_err("a background pipe must be refused whatever its last stage");
+        .expect("a background pipe the capture serves runs");
+    assert!(
+        ran["output_id"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("@bg_"),
+        "{ran}"
+    );
+    let err = RunCommand
+        .call(
+            json!({ "command": "cargo --version | grep cargo | cat", "run_in_background": true }),
+            &ctx,
+        )
+        .await
+        .expect_err("a background pipe the capture cannot serve is refused");
     let msg = err.to_string();
     assert!(
         msg.starts_with("IL3 violation"),
         "missing IL3 marker: {msg}"
     );
-    assert!(msg.contains("background"), "{msg}");
+    assert!(msg.contains("terminal filter"), "{msg}");
 }
 
 #[test]
 fn pipe_refusal_decides_the_three_branches() {
     use super::pipe_refusal;
-    // Background: the detector's verdict, whatever the last stage is.
-    for command in ["cargo test | grep x | head -1", "cargo test | grep x | cat"] {
-        let hint = pipe_refusal(command, true).expect(command);
-        assert_eq!(
-            Some(hint),
-            crate::util::path_security::detect_il3_violation(command),
-            "{command}"
-        );
-    }
-    // Foreground, the capture cannot serve it: refused, and the text says why and names the
+    // One rule for a foreground and a background run: both get the same capture.
+    // The capture cannot serve it: refused, and the text says why and names the
     // segment and both routes.
-    let hint = pipe_refusal("cargo test | grep x | cat", false).expect("refused");
+    let hint = pipe_refusal("cargo test | grep x | cat").expect("refused");
     assert!(hint.starts_with("IL3 violation"), "{hint}");
     assert!(hint.contains("`cargo test | grep x | cat`"), "{hint}");
     assert!(hint.contains("terminal filter"), "{hint}");
@@ -8273,25 +8277,21 @@ fn pipe_refusal_decides_the_three_branches() {
     assert!(hint.contains("run_command(\"cargo test\")"), "{hint}");
     assert!(hint.contains("@cmd_"), "{hint}");
     // `|&` pipes stderr too, and the capture leaves such a command untouched: still refused.
-    assert!(pipe_refusal("cargo test |& grep x | head -1", false).is_some());
+    assert!(pipe_refusal("cargo test |& grep x | head -1").is_some());
     // Foreground, the capture serves it: not refused.
-    assert_eq!(pipe_refusal("cargo test | grep x | head -1", false), None);
-    assert_eq!(pipe_refusal("cargo test | grep FAILED", false), None);
+    assert_eq!(pipe_refusal("cargo test | grep x | head -1"), None);
+    assert_eq!(pipe_refusal("cargo test | grep FAILED"), None);
     // R15: a `;` tail after the first pipe means no splice and no fallback, so it is refused.
-    assert!(pipe_refusal("cargo test | grep x | head -1; echo done", false).is_some());
+    assert!(pipe_refusal("cargo test | grep x | head -1; echo done").is_some());
     // R16-5 isolated: `cargo --version | grep x @cmd_abc | head -1` is ONE plain pipeline that
     // ends in a terminal filter (every other condition holds), and the detector fires on its `cargo`
     // producer, so the buffer ref in the second stage is the only thing that disables the capture
     // (`resolve_refs` may mark the call `buffer_only`). Refused in the foreground; the same text
     // without the ref is captured.
-    assert!(pipe_refusal("cargo --version | grep x @cmd_abc | head -1", false).is_some());
-    assert_eq!(
-        pipe_refusal("cargo --version | grep x | head -1", false),
-        None
-    );
+    assert!(pipe_refusal("cargo --version | grep x @cmd_abc | head -1").is_some());
+    assert_eq!(pipe_refusal("cargo --version | grep x | head -1"), None);
     // Nothing for the detector to refuse: not refused in either mode.
-    assert_eq!(pipe_refusal("ls | head -1", false), None);
-    assert_eq!(pipe_refusal("ls | head -1", true), None);
+    assert_eq!(pipe_refusal("ls | head -1"), None);
 }
 
 #[test]
@@ -10768,6 +10768,7 @@ fn store_jobs(
                     log_path,
                     command: unit.repeat(size / unit.len()),
                     state: crate::tools::output_buffer::JobState::Running,
+                    unfiltered_output: None,
                 })
         })
         .collect()
@@ -10986,6 +10987,7 @@ async fn a_job_command_is_clipped_in_escaped_bytes_with_a_marker() {
                 log_path,
                 command: format!("HEAD{}TAIL", unit.repeat(4096 / unit.len())),
                 state: crate::tools::output_buffer::JobState::Running,
+                unfiltered_output: None,
             });
         let (text, parsed) = run_query(&ctx, json!({ "command": format!("echo hi {id}") })).await;
         let shown = parsed["jobs"][0]["command"].as_str().unwrap_or_default();
@@ -11328,7 +11330,7 @@ async fn a_pager_the_il3_gate_or_a_list_would_defeat_is_never_offered() {
         "the premise needs a query the detector would refuse a pager on"
     );
     assert!(
-        super::pipe_refusal(&joined, false).is_some(),
+        super::pipe_refusal(&joined).is_some(),
         "the premise needs a query the foreground gate would refuse a pager on"
     );
     // A list: an appended stage would read the LAST command only.
@@ -13582,6 +13584,111 @@ async fn the_record_reaches_exited_with_the_code_when_the_job_ends() {
     assert_eq!(rec.state, crate::tools::job_record::RecordState::Exited);
     assert_eq!(rec.exit_code, Some(3));
     assert!(rec.finished_at.is_some());
+}
+
+/// A background pipe keeps the producer's stream, as a foreground one does: the log holds the
+/// filter's output, and the job's end names the whole stream as `unfiltered_output` in the record
+/// and in the `jobs` entry of a read, with the producer's own exit status beside the filter's.
+/// docs/boxes/quality/bugs/2026-12-14-a-background-run-command-pipe-keeps-only-the-filtered-lines.md
+#[tokio::test]
+async fn a_background_pipe_keeps_the_producers_stream_as_unfiltered_output() {
+    let (_p, _r, ctx) = record_ctx().await;
+    let result = RunCommand
+        .call(
+            json!({ "command": "seq 1 50000 | grep 4999", "run_in_background": true }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let bg = result["output_id"].as_str().unwrap().to_string();
+    let rec = finished_record(result["record"].as_str().unwrap()).await;
+    assert_eq!(rec.exit_code, Some(0), "{rec:?}");
+    assert_eq!(rec.producer_exit_code, Some(0), "{rec:?}");
+    let log = rec.log_path.clone().expect("the record names its log");
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap().lines().count(),
+        15,
+        "the log holds the filter's output"
+    );
+    let handle = rec
+        .unfiltered_output
+        .clone()
+        .expect("the record names the producer's stream");
+    let entry = ctx.output_buffer.get(&handle).expect("the handle resolves");
+    assert_eq!(entry.stdout.lines().count(), 50000);
+    // A read of the job names the same handle in its `jobs` entry.
+    let read = RunCommand
+        .call(json!({ "command": format!("tail -1 {bg}") }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(
+        read["jobs"][0]["unfiltered_output"],
+        json!(handle),
+        "{read}"
+    );
+    let _ = std::fs::remove_file(&log);
+}
+
+/// A background wait (`producer | grep -m1 ready`) ends when its filter does. The foreground splice
+/// drains up to the capture limit after the filter exits; a background job has no timeout, so the
+/// same drain behind a slow endless producer would keep the job, and the wake it owes, alive for
+/// hours. The background capture keeps what the producer wrote until the filter stopped.
+#[tokio::test]
+async fn a_background_wait_pipe_ends_when_its_filter_does() {
+    let (_p, _r, ctx) = record_ctx().await;
+    let result = RunCommand
+        .call(
+            json!({
+                "command": "sh -c 'while :; do echo ready || exit 1; sleep 0.1; done' | grep -m1 ready",
+                "run_in_background": true,
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let rec = finished_record(result["record"].as_str().unwrap()).await;
+    assert_eq!(rec.exit_code, Some(0), "{rec:?}");
+    let handle = rec
+        .unfiltered_output
+        .clone()
+        .expect("the capture names what the producer wrote");
+    assert!(
+        ctx.output_buffer
+            .get(&handle)
+            .expect("the handle resolves")
+            .stdout
+            .starts_with("ready"),
+        "{handle}"
+    );
+    if let Some(log) = rec.log_path {
+        let _ = std::fs::remove_file(log);
+    }
+}
+
+/// The negative half: a background command with no pipe has no stream to name, and its record
+/// stays byte-compatible with one written before the field existed.
+#[tokio::test]
+async fn a_background_command_without_a_pipe_names_no_unfiltered_output() {
+    let (_p, _r, ctx) = record_ctx().await;
+    let result = RunCommand
+        .call(
+            json!({ "command": "seq 1 5", "run_in_background": true }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let path = result["record"].as_str().unwrap().to_string();
+    let rec = finished_record(&path).await;
+    assert_eq!(rec.unfiltered_output, None);
+    assert_eq!(rec.producer_exit_code, None);
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        !raw.contains("unfiltered_output") && !raw.contains("producer_exit_code"),
+        "an absent stream stays absent in the record: {raw}"
+    );
+    if let Some(log) = rec.log_path {
+        let _ = std::fs::remove_file(log);
+    }
 }
 
 #[tokio::test]

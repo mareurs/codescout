@@ -147,6 +147,17 @@ async fn spawn_background_command(
 ) -> anyhow::Result<Value> {
     use crate::tools::job_record::{record_path, write_record, JobRecord};
 
+    // The capture a foreground pipe gets (`inject_tee_in`, one splice for both paths): the log
+    // holds the filter's output, and the capture file the producer's own stream, stored as an
+    // `@cmd_*` handle when the job ends. A command the splice does not serve runs as written.
+    let TeeInjection {
+        command: effective_command,
+        capture,
+        skipped: tee_skipped,
+        producer_status,
+        ..
+    } = inject_tee_background(resolved_command)?;
+
     let log_tmp = tempfile::Builder::new()
         .prefix("codescout-bg-")
         .suffix(".log")
@@ -155,7 +166,7 @@ async fn spawn_background_command(
     let (log_file, _) = log_tmp.keep()?;
     let log_stderr = log_file.try_clone()?;
 
-    let mut cmd = crate::platform::shell_command_configured(resolved_command);
+    let mut cmd = crate::platform::shell_command_configured(&effective_command);
     crate::tools::invocation_context::apply_to_shell(&mut cmd)?;
     let mut child = cmd
         .current_dir(work_dir)
@@ -169,6 +180,7 @@ async fn spawn_background_command(
         log_path: log_path.clone(),
         command: resolved_command.to_string(),
         state: JobState::Running,
+        unfiltered_output: None,
     });
 
     // The completion record. Written BEFORE the supervisor is spawned, so the
@@ -189,6 +201,8 @@ async fn spawn_background_command(
     let buffer = ctx.output_buffer.clone();
     let supervised_id = ref_id.clone();
     let supervised_record = record_file.clone();
+    let captured = capture.is_some();
+    let original_command = resolved_command.to_string();
     // The key under which the usage recorder and this supervisor meet (`usage::job_ends`): the
     // record path the start result names. A start whose record was not written has none.
     let job_key = first_write
@@ -208,6 +222,28 @@ async fn spawn_background_command(
             JobState::Exited { code } => code.map(i64::from),
             _ => None,
         };
+        // The producer's stream and status, read once the job has ended and named before the
+        // record and the state, so a reader that sees the end sees them too. The guards drop at
+        // the end of this task and remove both files.
+        if let Some(file) = &producer_status {
+            record.producer_exit_code = super::output::read_producer_status(file);
+        }
+        let unfiltered = capture
+            .as_ref()
+            .and_then(super::output::read_capture)
+            .and_then(|read| {
+                super::output::store_capture(
+                    read.text,
+                    read.cut,
+                    &original_command,
+                    exit_code.map_or(-1, |c| c as i32),
+                    &buffer,
+                )
+            });
+        if let Some((handle, ..)) = unfiltered {
+            buffer.set_job_unfiltered(&supervised_id, handle.clone());
+            record.unfiltered_output = Some(handle);
+        }
         // The record is written here, before `set_job_state` and never through it:
         // `set_job_state` silently does nothing once the handle has been evicted,
         // and an evicted live job is exactly the one whose waiter has no other channel.
@@ -242,7 +278,16 @@ async fn spawn_background_command(
          inside a script.",
         ref_id, ref_id
     );
+    if captured {
+        hint.push_str(
+            " The log holds the filter's output; the producer's whole stream is named as \
+             `unfiltered_output` in the job's `jobs` entry and record once it ends.",
+        );
+    }
     let mut response = serde_json::json!({ "output_id": ref_id });
+    if let Some(why) = tee_skipped {
+        response["unfiltered_output_skipped"] = serde_json::json!(why);
+    }
     match first_write {
         Ok(()) => {
             response["record"] = serde_json::json!(record_file.display().to_string());
@@ -364,6 +409,13 @@ fn inject_tee(resolved_command: &str, buffer_only: bool) -> anyhow::Result<TeeIn
     inject_tee_in(resolved_command, buffer_only, &tee_dir())
 }
 
+/// The capture for a background run: the foreground's splice with no drain after the filter (see
+/// `splice_tee`'s `drain_limit`), because a background job has no timeout to end a drain behind a
+/// slow endless producer.
+fn inject_tee_background(resolved_command: &str) -> anyhow::Result<TeeInjection> {
+    inject_tee_with(resolved_command, false, &tee_dir(), 0)
+}
+
 /// `inject_tee` with the capture directory as an argument, so a test can hand it one that
 /// cannot be written to without touching process env.
 ///
@@ -380,6 +432,22 @@ pub(super) fn inject_tee_in(
     resolved_command: &str,
     buffer_only: bool,
     tmp_dir: &std::path::Path,
+) -> anyhow::Result<TeeInjection> {
+    inject_tee_with(
+        resolved_command,
+        buffer_only,
+        tmp_dir,
+        super::output::CAPTURE_STORE_LIMIT_BYTES,
+    )
+}
+
+/// `inject_tee_in` with the bound on what the filter side drains after the filter exits
+/// (`splice_tee`'s `drain_limit`).
+fn inject_tee_with(
+    resolved_command: &str,
+    buffer_only: bool,
+    tmp_dir: &std::path::Path,
+    drain_limit: usize,
 ) -> anyhow::Result<TeeInjection> {
     use super::super::command_summary::{plan_tee_splice, ProducerStatus};
     let untouched = |skipped: Option<String>| TeeInjection {
@@ -475,6 +543,7 @@ pub(super) fn inject_tee_in(
         pipe_pos,
         &tmpfile,
         super::output::CAPTURE_STORE_LIMIT_BYTES,
+        drain_limit,
         producer_status
             .as_ref()
             .map(|(start, file)| ProducerStatus {
@@ -1144,7 +1213,7 @@ pub(crate) async fn run_command_inner(
                             capture_cut,
                             original_command,
                             -1,
-                            ctx,
+                            &ctx.output_buffer,
                         );
                         // The envelope keys go on BEFORE the stdout room is measured, as the
                         // normal path's gate measures them; `call` then leaves them as they are.

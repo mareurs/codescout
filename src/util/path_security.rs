@@ -2435,40 +2435,14 @@ pub fn il3_offender(command: &str) -> Option<(String, String)> {
 /// is operating on already-captured data — `grep PATTERN @cmd_xxx | sort -u`
 /// is fine.
 ///
-/// Returns `Some(hint)` when the command violates IL3; `None` otherwise.
+/// `Some` with a one-line verdict when the command pipes an unbounded producer into a trimmer,
+/// `None` otherwise. The detector only: whether such a pipe is refused is decided by
+/// `run_command::pipe_refusal`, which refuses it only when the capture cannot serve it, in the
+/// foreground and in the background alike.
 pub fn detect_il3_violation(command: &str) -> Option<String> {
-    let (segment, lead) = il3_offender(command)?;
-    let (segment, lead) = (segment.as_str(), lead.as_str());
-    // Route (b) is offered only when the foreground would take the SAME pipe: the foreground refuses
-    // exactly the pipes the capture cannot serve, so a route that ignored this sent the caller to a
-    // second refusal.
-    let foreground = if crate::tools::run_command::capture_can_serve(command) {
-        "\n  (b) run the same pipe in the FOREGROUND (drop run_in_background): it runs through a\n      \
-         capture, and the stream of its first command, up to 4 MiB, is kept as `unfiltered_output`."
-    } else {
-        ""
-    };
-
+    let (segment, _) = il3_offender(command)?;
     Some(format!(
-        "IL3 violation — piped `{segment}` to a log-trimmer in a BACKGROUND run. BLOCKED.\n\n\
-         A background run keeps only what its pipe passes: its log gets the FILTERED\n\
-         output, and what the trimmer drops is gone. {either}\n  \
-         (a) run_command(\"{lead}\", run_in_background=true)  — the log holds the full output\n      \
-         as @bg_xxx; then grep PATTERN @bg_xxx (also: tail -20 @bg_xxx, head -50 @bg_xxx){foreground}\n\n\
-         Bounded LHS (ls, cat, stat, du, diff, awk, sed, non-recursive grep) is allowed,\n\
-         as are pure aggregators on the RHS (wc, grep -c). A pipeline that collapses\n\
-         ANYWHERE (wc, grep -c, sha256sum, git patch-id) is allowed whatever follows it,\n\
-         and field selectors (cut, tr) are 1:1 on records so they never trim.\n\
-         Only unbounded LHS (cargo, npm, pytest, rg, fd, grep -r, bare find, ...) piped to a\n\
-         trimmer (head, tail, grep, sort, ...) is blocked.\n\
-         `git` is unbounded ONLY without an output limiter: `git log -3`,\n\
-         `git status --short`, `git show --stat` are bounded and may be piped;\n\
-         `--oneline` is not a limiter (it bounds width, not line count).\n\
-         Single-line plumbing (rev-parse, patch-id, merge-base, describe) is always bounded,\n\
-         as is plumbing bounded by its argument count (check-ignore without --stdin,\n\
-         cat-file -t/-s/-e). One path does NOT bound `git diff -- <file>` or\n\
-         `git ls-files <path>` — a pathspec expands and a single diff has no size limit.",
-        either = if foreground.is_empty() { "Instead:" } else { "Either:" },
+        "IL3 violation — piped `{segment}` to a log-trimmer"
     ))
 }
 
@@ -8030,45 +8004,15 @@ EOF"#;
     }
 
     #[test]
-    fn il3_error_says_a_background_run_keeps_only_what_its_pipe_passes() {
-        // The refusal now applies to a BACKGROUND run only (a foreground pipe is run with a capture).
-        // Its message must say why, and offer the routes: the bare background run queried through its
-        // `@bg_*` log (a file on disk, not a capped buffer, so no prefix warning belongs here), and the
-        // pipe in the foreground, where the stream is kept (up to 4 MiB) as `unfiltered_output`, but
-        // ONLY when the foreground takes that pipe (`capture_can_serve`).
+    fn il3_verdict_names_the_segment_and_nothing_else() {
+        // The detector's verdict is one line; the refusal text and its routes live in
+        // `run_command::pipe_refusal`, the one place that decides a refusal.
         let hint = detect_il3_violation("cargo test | grep FAILED").expect("should block");
-        assert!(hint.starts_with("IL3 violation"), "{hint}");
-        assert!(hint.contains("BACKGROUND"), "must name the case: {hint}");
-        assert!(
-            hint.contains("run_command(\"cargo test\", run_in_background=true)"),
-            "must offer the bare background run: {hint}"
+        assert_eq!(
+            hint,
+            "IL3 violation — piped `cargo test | grep FAILED` to a log-trimmer"
         );
-        assert!(hint.contains("@bg_"), "must name the log to query: {hint}");
-        assert!(
-            hint.contains("FOREGROUND") && hint.contains("unfiltered_output"),
-            "must offer the foreground route and what it keeps: {hint}"
-        );
-        assert!(
-            hint.contains("up to 4 MiB"),
-            "the capture is bounded: {hint}"
-        );
-        assert!(
-            !hint.contains("unfiltered_truncated"),
-            "the capped-buffer warning does not apply to a background log: {hint}"
-        );
-        // A pipe the foreground refuses too (last stage not a terminal filter): the foreground route is
-        // not offered, only the bare background run.
-        let refused_both = "cargo test | grep FAILED | cat";
-        assert!(!crate::tools::run_command::capture_can_serve(refused_both));
-        let hint = detect_il3_violation(refused_both).expect("should block");
-        assert!(
-            !hint.contains("FOREGROUND") && !hint.contains("unfiltered_output"),
-            "no route to a second refusal: {hint}"
-        );
-        assert!(
-            hint.contains("run_command(\"cargo test\", run_in_background=true)"),
-            "{hint}"
-        );
+        assert!(detect_il3_violation("ls | head -1").is_none());
     }
 
     // ── classify_write_path tests ──────────────────────────────────────

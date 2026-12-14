@@ -605,14 +605,14 @@ pub(crate) fn plan_tee_splice(cmd: &str) -> Option<SplicePlan> {
             start,
             path: "/dev/null",
         };
-        if shell_parses(&splice_tee(cmd, first, "/dev/null", 0, Some(producer))) {
+        if shell_parses(&splice_tee(cmd, first, "/dev/null", 0, 0, Some(producer))) {
             return Some(SplicePlan {
                 pipe_pos: first,
                 producer_start: Some(start),
             });
         }
     }
-    shell_parses(&splice_tee(cmd, first, "/dev/null", 0, None)).then_some(SplicePlan {
+    shell_parses(&splice_tee(cmd, first, "/dev/null", 0, 0, None)).then_some(SplicePlan {
         pipe_pos: first,
         producer_start: None,
     })
@@ -621,11 +621,16 @@ pub(crate) fn plan_tee_splice(cmd: &str) -> Option<SplicePlan> {
 /// `cmd` with the unfiltered-output capture spliced in at `pipe_pos` (the `|` that
 /// [`tee_splice_point`] returned):
 /// `A | ( trap '' XFSZ; ulimit -f <N> 2>/dev/null; exec tee '<tee_path>' 2>/dev/null ) | { B` + a
-/// newline + `s=$?; head -c <store_limit> >/dev/null; exit $s; }`, with `N` =
+/// newline + `s=$?; head -c <drain_limit> >/dev/null; exit $s; }`, with `N` =
 /// [`capture_file_blocks`]`(store_limit)`. The ONE place that builds the shape, for the real splice
 /// (`inject_tee_in`) and for the parse check in [`tee_splice_point`], so what is checked is what
 /// runs. The newline before `s=$?` (not `;`) is load-bearing: a trailing `# comment` in the filter
 /// would otherwise swallow the closing brace.
+///
+/// `drain_limit` bounds what the group reads after the filter exits: the foreground passes the
+/// store limit, so an early-exit filter (`head -N`) still leaves the whole finite stream in the
+/// capture. A background run passes 0: it has no timeout, and a drain behind a slow endless producer
+/// (`tail -f log | grep -m1 ready`) would keep the job alive long after its filter ended.
 ///
 /// With `producer`, `A` is `<head>{ <command>; s=$?; echo $s >| '<path>'; exit $s; }` ([`ProducerStatus`]): the shell
 /// then records the producer's exit status, which a pipeline otherwise loses to its last stage.
@@ -642,6 +647,7 @@ pub(crate) fn splice_tee(
     pipe_pos: usize,
     tee_path: &str,
     store_limit: usize,
+    drain_limit: usize,
     producer: Option<ProducerStatus<'_>>,
 ) -> String {
     let before = cmd[..pipe_pos].trim_end();
@@ -662,7 +668,7 @@ pub(crate) fn splice_tee(
         capture_file_blocks(store_limit),
         tee_path,
         cmd[pipe_pos + 1..].trim_start(),
-        store_limit
+        drain_limit
     )
 }
 
@@ -3142,7 +3148,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         assert!(shell_parses(fooled), "the premise: the original parses");
         let at = fooled.find("a|b").unwrap() + 1;
         assert!(
-            !shell_parses(&splice_tee(fooled, at, "/dev/null", 0, None)),
+            !shell_parses(&splice_tee(fooled, at, "/dev/null", 0, 0, None)),
             "the premise: splicing there does not parse"
         );
         assert_eq!(tee_splice_point(fooled), None);
@@ -3153,6 +3159,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             normal,
             normal.find("| grep").unwrap(),
             "/dev/null",
+            0,
             0,
             None
         )));
@@ -3282,7 +3289,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         let pipe = cmd.find("| grep").unwrap();
         let start = cmd.find("seq").unwrap();
         let status = ProducerStatus { start, path: "/st" };
-        let wrapped = splice_tee(cmd, pipe, "/cap", 0, Some(status));
+        let wrapped = splice_tee(cmd, pipe, "/cap", 0, 0, Some(status));
         assert!(
             wrapped.starts_with(
                 "cd /tmp && { seq 1 3; s=$?; echo $s >| '/st'; exit $s; } | ( trap '' XFSZ;"
@@ -3290,7 +3297,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             "{wrapped}"
         );
         assert!(wrapped.contains("| { grep 2 | head -1\ns=$?;"), "{wrapped}");
-        let plain = splice_tee(cmd, pipe, "/cap", 0, None);
+        let plain = splice_tee(cmd, pipe, "/cap", 0, 0, None);
         assert!(
             plain.starts_with("cd /tmp && seq 1 3 | ( trap '' XFSZ;"),
             "{plain}"
@@ -3301,6 +3308,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             "é | head",
             3,
             "/cap",
+            0,
             0,
             Some(ProducerStatus {
                 start: 1,

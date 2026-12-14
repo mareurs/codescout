@@ -823,14 +823,14 @@ pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
     Some(match err_family {
         "il3_pipe_to_trimmer" => {
             "IL-3 gate condition: a pipe is refused only when its LEFT side is unbounded AND no capture \
-                 can be kept. A FOREGROUND pipe whose last stage is a terminal filter (grep, egrep, \
+                 can be kept. A pipe, foreground or run_in_background, whose last stage is a terminal filter (grep, egrep, \
                  fgrep, rg, head, tail, sed, awk, cut, wc, sort, uniq, tr) and whose first top-level \
                  pipe is followed by one plain pipeline is run through a capture (kept up to 4 MiB) \
                  and returns \
                  `unfiltered_output`, a handle to the first command's stdout. Still refused, for \
                  example: a last stage that is not a terminal filter, a `;`/`&&`/`||`/newline list, \
-                 comment or heredoc after the first pipe, a nested or `|&` pipe, a buffer ref, and \
-                 EVERY such pipe under run_in_background. Unbounded producers \
+                 comment or heredoc after the first pipe, a nested or `|&` pipe, and a buffer ref. \
+                 Unbounded producers \
                  are cargo/npm/pnpm/yarn/python/pytest/go/mvn/gradle/rg/fd, recursive grep, and \
                  `find` without -maxdepth. `git` is unbounded ONLY without an output limiter \
                  (-n, --max-count, -3, --show-current, --porcelain/--short, --stat) — `--oneline` is \
@@ -3239,8 +3239,8 @@ mod tests {
 
     /// Iron Law 3 does not refuse a foreground pipe ending in a terminal filter (it runs through
     /// a capture); the progressive-disclosure guide must say so. Pins the three things that carry
-    /// the meaning: the capture handle (`unfiltered_output`), the case that is still refused
-    /// (`run_in_background`), and the absence of an unconditional "blocked" sentence.
+    /// the meaning: the capture handle (`unfiltered_output`), the background case
+    /// (`run_in_background`, which names the same handle when the job ends), and the absence of an unconditional "blocked" sentence.
     #[test]
     fn progressive_disclosure_guide_states_the_foreground_pipe_capture() {
         let body = crate::prompts::topic_body("progressive-disclosure").expect("guide body");
@@ -3250,7 +3250,7 @@ mod tests {
         );
         assert!(
             body.contains("run_in_background"),
-            "the guide must say a background pipe is still refused"
+            "the guide must say what a background pipe keeps"
         );
         assert!(
             !body.contains("Server-side enforcement blocks this"),
@@ -3810,7 +3810,7 @@ mod tests {
     /// written as it reads; the test normalises it as it does the surfaces.
     const SHARED: &[(&str, &str)] = &[
         (
-            "A foreground pipe that ends in a terminal filter",
+            "A pipe that ends in a terminal filter",
             "the name of the pipe rule: iron-laws-detail defines it, progressive-disclosure \
              applies it",
         ),

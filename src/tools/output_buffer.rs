@@ -571,6 +571,10 @@ pub struct BackgroundJob {
     pub command: String,
     /// Last observed state. Written once by the supervisor task.
     pub state: JobState,
+    /// The `@cmd_*` handle holding the producer's whole stream, for a pipe the capture serves.
+    /// Set by the supervisor when the job ends, before its state; `None` until then and for a job
+    /// with no capture. The log holds the filter's output.
+    pub unfiltered_output: Option<String>,
 }
 
 /// Thread-safe LRU buffer for command output.
@@ -1932,7 +1936,17 @@ impl OutputBuffer {
         }
     }
 
-    /// `(handle, state, command)` for every `@bg_*` handle named in a command.
+    /// Name the `@cmd_*` handle that holds a background pipe's unfiltered stream. Called by the
+    /// supervisor when the job ends, before `set_job_state`, so a read that sees the end state also
+    /// sees the handle. Like `set_job_state`, it does nothing once the job's handle was evicted.
+    pub fn set_job_unfiltered(&self, id: &str, handle: String) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(job) = inner.background_jobs.get_mut(id) {
+            job.unfiltered_output = Some(handle);
+        }
+    }
+
+    /// `(handle, state, command, unfiltered_output)` for every `@bg_*` handle named in a command.
     ///
     /// **This is the read path for job state, and it has to be the envelope.**
     /// A `@bg_*` handle is resolved by textual substitution into the shell
@@ -1941,7 +1955,7 @@ impl OutputBuffer {
     /// belongs to the reader (`tail`), not to the job. Mirrors
     /// [`Self::truncation_notices_in`], including its reason for not widening
     /// `resolve_refs`' return tuple.
-    pub fn job_states_in(&self, command: &str) -> Vec<(String, JobState, String)> {
+    pub fn job_states_in(&self, command: &str) -> Vec<(String, JobState, String, Option<String>)> {
         static BG_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
         let re = BG_RE.get_or_init(|| Regex::new(r"@bg_[0-9a-f]{8}").expect("valid regex"));
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1950,10 +1964,14 @@ impl OutputBuffer {
             .map(|m| m.as_str())
             .filter(|tok| seen.insert(*tok))
             .filter_map(|tok| {
-                inner
-                    .background_jobs
-                    .get(tok)
-                    .map(|j| (tok.to_string(), j.state.clone(), j.command.clone()))
+                inner.background_jobs.get(tok).map(|j| {
+                    (
+                        tok.to_string(),
+                        j.state.clone(),
+                        j.command.clone(),
+                        j.unfiltered_output.clone(),
+                    )
+                })
             })
             .collect()
     }
@@ -2512,6 +2530,7 @@ mod tests {
             log_path: dir.join("never-written.log"),
             command: "true".to_string(),
             state: JobState::Exited { code: Some(0) },
+            unfiltered_output: None,
         }
     }
 
@@ -2520,6 +2539,7 @@ mod tests {
             log_path: dir.join("never-written.log"),
             command: "sleep 1".to_string(),
             state: JobState::Running,
+            unfiltered_output: None,
         }
     }
 
@@ -3829,6 +3849,7 @@ mod tests {
             log_path,
             command: "test-cmd".to_string(),
             state: JobState::Exited { code: Some(0) },
+            unfiltered_output: None,
         }
     }
 
@@ -3838,6 +3859,7 @@ mod tests {
             log_path,
             command: "test-cmd".to_string(),
             state: JobState::Running,
+            unfiltered_output: None,
         }
     }
 
@@ -3853,6 +3875,7 @@ mod tests {
             state: JobState::Failed {
                 error: "no child processes".to_string(),
             },
+            unfiltered_output: None,
         }
     }
 
