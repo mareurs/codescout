@@ -13,13 +13,15 @@ topic: consolidating 26 MCP tools into 21 by renaming artifact to doc, folding i
 created: 2026-09-02
 anchors:
 - src/tools/core/types.rs#Tool/description_cap sha256:fcda83d2930071dd05598c960b5ebb93baf2fa0705247576b27f78dc02ad9a40
-- src/librarian/tools/artifact.rs#Artifact/call sha256:e8d5ad17d4de61e81597e7b304759cbe2941f1201a357d555c59e1a1c5ec6c6c
+- src/librarian/tools/artifact.rs#Artifact/call sha256:4b480a0cd24829cf8ade03a9864fcf938849681e014b2adbc48adf099372b572
 - src/librarian/tools/artifact.rs#callable_actions sha256:9d058f8dfaceb60d805508c236bd3ef76c717b7a7716f765286d842f47538d9e
-- src/tools/markdown/read_markdown.rs#read sha256:39c56f6949c47dc31e41da7c90fbb2ead89aac7714484fa028bb28bd1cab2142
-- src/tools/markdown/edit_markdown.rs#edit sha256:6a4fc8c7e9f332e23ae07143277e6e4e253c7a7a322054633766a7c7d65854f2
+- src/tools/markdown/read_markdown.rs#read sha256:602c452b27aa6f2e142d7aaca4a362f67e510f54b23ca529db1a6be463bfcf72
+- src/tools/markdown/edit_markdown.rs#edit sha256:1ec29653c0a78bf9eaf7b7df6b9bb6130ca9656743d91821e8d19d56151e79d3
 ---
 
 # Tool Surface Collapse — `doc` replaces the artifact family, markdown folds into the file tools
+
+> **Drift note, 2026-12-14 (checked against the code, not rewritten).** Four statements below no longer hold. (1) `edit_file` has no `frontmatter` parameter and refuses it (`3e24ea233`); its schema names the body `body`, with `content` as an alias. (2) `doc` has 15 actions, not 17: `graft` was removed (`37002c66c`), `gather` and `list_stale` are refused as nonexistent (`src/librarian/tools/artifact.rs`), and `rekey_prefix` was added. (3) The audit verb is no longer stamped as `doc.<action>` (`6164cce88`). (4) Line numbers into `artifact.rs` are stale. The `markdown::read` claims still hold.
 
 **Decision, 2026-09-02:** one change, hard cut, on a worktree branch. 26 tools become 21.
 `artifact` is renamed `doc` and absorbs `artifact_event`, `artifact_augment` and

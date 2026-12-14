@@ -1,13 +1,13 @@
 ---
 anchors:
-- src/tools/markdown/read_markdown.rs#read_markdown_default_tiers sha256:e46be4a080e29692a3ba782d3553cdc725325f00a00f17b0466cd66826b57bab
+- src/tools/markdown/read_markdown.rs#read_markdown_default_tiers sha256:c74dde58012f88c8c67e53d45c823c54b6c5121d66145a59c7c570b46ec7418c
 - src/tools/core/types.rs#LINE_SOFT_CAP sha256:927c844f560690513d69d6196aa8b408ac693eb84e779efba7acd0403523c5d0
 ---
 
 # Design: Adaptive `read_markdown` Tiers
 
 **Date:** 2026-04-17
-**Status:** Draft — awaiting approval
+**Status:** Built, then superseded by `docs/superpowers/specs/2026-05-15-read-markdown-render-design.md`. The `read_markdown` tool is a retired name for `read_file` (`src/prompts/retired_names.rs`). The tier logic and `LINE_SOFT_CAP` still match the code; the response shapes below do not (tier 1 carries `headings` and a hint, tier 3 returns `lines`, `headings`, `file_id` and `hint`).
 **Scope:** codescout (`src/tools/markdown.rs`, `src/tools/file.rs`) + `codescout-companion` plugin (`hooks/pre-tool-guard.sh`)
 
 ## Problem

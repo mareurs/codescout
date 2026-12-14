@@ -1,14 +1,14 @@
 ---
 anchors:
 - src/tools/markdown/read_markdown.rs#format_read sha256:d30701964f03994662b1ba03c822d65b383f0dff6fa4944cf7a9cfdf74b66eb3
-- src/tools/markdown/read_markdown.rs#read_markdown_default_tiers sha256:e46be4a080e29692a3ba782d3553cdc725325f00a00f17b0466cd66826b57bab
+- src/tools/markdown/read_markdown.rs#read_markdown_default_tiers sha256:c74dde58012f88c8c67e53d45c823c54b6c5121d66145a59c7c570b46ec7418c
 - src/tools/core/types.rs#HEADINGS_HARD_CAP sha256:46fda1a13c40473dcfa0c8d70d5cf1ece9d8917b094e816414348cce8f627a7c
-- src/tools/markdown/read_markdown.rs#read_markdown_single_heading sha256:23a058d3182fd1adc0703f042f29a208c21ad0f0015cbf5d70eee20f075fc4a0
+- src/tools/markdown/read_markdown.rs#read_markdown_single_heading sha256:c10ce2fcf89423df5f927f90a87b102d94fc249ce0234b8ffc4617951664bd02
 ---
 
 # read_markdown render redesign
 
-**Status:** spec ready for review
+**Status:** Built; drifted since (checked against the code 2026-12-14). Still true: the `{h,l}` heading entries and the `HEADINGS_HARD_CAP` tier boundary. No longer true: the tool name `read_markdown` (a retired name for `read_file`), "drop `format`" (every response carries `"format": "markdown"`), and a `{content, lines}` shape without `headings` (tiers 1 and 2 carry the heading map).
 **Author:** Marius + Claude (Hamsa-audited)
 **Date:** 2026-05-15
 **Tracks:** session work after grouped-output refactor (`file_groups[]`)
