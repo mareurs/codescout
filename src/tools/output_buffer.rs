@@ -239,8 +239,12 @@ pub struct BufferEntry {
 pub struct Truncation {
     /// Lines of real content in the buffer, EXCLUDING the appended sentinel.
     pub kept_lines: usize,
-    /// Lines in the original, untruncated capture.
+    /// Lines in the original, untruncated capture. A LOWER BOUND when `source_cut`.
     pub total_lines: usize,
+    /// The source stream went on past what was read (a capture file at its bound, a producer that
+    /// a filter's early exit stopped), so nobody knows its length and `total_lines` counts only
+    /// the lines read.
+    pub source_cut: bool,
 }
 
 /// Leading token of the marker appended as the last line of a truncated buffer.
@@ -257,14 +261,19 @@ pub const TRUNCATION_SENTINEL_PREFIX: &str = "--- codescout: BUFFER TRUNCATED";
 /// things*, and shipping the sentinel and the notice as separate format strings
 /// would have reproduced it one layer down.
 pub fn truncation_marker(t: Truncation) -> String {
+    let (kept, total) = (t.kept_lines, t.total_lines);
+    let counts = if t.source_cut {
+        format!("{kept} of at least {total} lines kept: the stream went on past what was read")
+    } else {
+        format!(
+            "{kept} of {total} lines kept, {} omitted",
+            total.saturating_sub(kept)
+        )
+    };
     format!(
-        "{TRUNCATION_SENTINEL_PREFIX}: {kept} of {total} lines kept, \
-         {omitted} omitted. Every read of this buffer answers about the prefix only \
-         — a search that finds nothing here has NOT shown the tail does not contain it, \
-         and a hash of it is a valid-looking wrong digest. ---",
-        kept = t.kept_lines,
-        total = t.total_lines,
-        omitted = t.total_lines.saturating_sub(t.kept_lines)
+        "{TRUNCATION_SENTINEL_PREFIX}: {counts}. Every read of this buffer answers about the prefix \
+         only — a search that finds nothing here has NOT shown the tail does not contain it, and a \
+         hash of it is a valid-looking wrong digest. ---"
     )
 }
 
@@ -334,17 +343,24 @@ pub(crate) const RESOLVE_READS: usize = 3;
 /// byte budget: the longest run of WHOLE lines that fits beside the marker, then the marker
 /// line. Whole lines, so line N of the prefix is line N of `text` for every line it keeps.
 /// `total_lines` is the length of the capture `text` came from (more than `text`'s own when
-/// `text` was already cut, in which case its marker is the last line and is never kept).
+/// `text` was already cut, in which case its marker is the last line and is never kept), and
+/// `source_cut` says it is a lower bound ([`Truncation::source_cut`]).
 ///
 /// A single line longer than `room` is not kept at all: a part of a line would make "K of N
 /// lines kept" false.
-fn marked_prefix(text: &str, room: usize, total_lines: usize) -> (String, Truncation) {
+fn marked_prefix(
+    text: &str,
+    room: usize,
+    total_lines: usize,
+    source_cut: bool,
+) -> (String, Truncation) {
     // Room for the widest marker these numbers can give: `kept` and `omitted` are each at most
     // `total_lines`, so the marker for `kept == total_lines`, with `omitted`'s digits counted
     // as `total_lines`'s, and its newline, is never shorter.
     let widest = truncation_marker(Truncation {
         kept_lines: total_lines,
         total_lines,
+        source_cut,
     })
     .len()
         + total_lines.to_string().len()
@@ -358,6 +374,7 @@ fn marked_prefix(text: &str, room: usize, total_lines: usize) -> (String, Trunca
     let t = Truncation {
         kept_lines: crate::util::text::count_lines(prefix),
         total_lines,
+        source_cut,
     };
     (format!("{prefix}{}\n", truncation_marker(t)), t)
 }
@@ -380,6 +397,7 @@ fn fit_streams(
             &stderr,
             stderr_room,
             crate::util::text::count_lines(&stderr),
+            false,
         );
         (cut, Some(t))
     } else {
@@ -391,7 +409,8 @@ fn fit_streams(
             || crate::util::text::count_lines(&stdout),
             |t| t.total_lines,
         );
-        let (cut, t) = marked_prefix(&stdout, stdout_room, total);
+        let source_cut = truncated.is_some_and(|t| t.source_cut);
+        let (cut, t) = marked_prefix(&stdout, stdout_room, total, source_cut);
         (cut, Some(t))
     } else {
         (stdout, truncated)
@@ -867,6 +886,7 @@ impl OutputBuffer {
                     kept_lines: 0,
                     total_lines: cut
                         .map_or_else(|| crate::util::text::count_lines(text), |t| t.total_lines),
+                    source_cut: cut.is_some_and(|t| t.source_cut),
                 };
                 entry.truncated = Some(none_of(&entry.stdout, entry.truncated));
                 if !entry.stderr.is_empty() {
@@ -1518,6 +1538,7 @@ impl OutputBuffer {
                     &content,
                     self.entry_cap(),
                     crate::util::text::count_lines(&content),
+                    false,
                 )
             });
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1651,7 +1672,8 @@ impl OutputBuffer {
             if lines.len() <= cap {
                 (lines, None)
             } else {
-                let (cut, t) = marked_prefix(&lines, cap, crate::util::text::count_lines(&lines));
+                let (cut, t) =
+                    marked_prefix(&lines, cap, crate::util::text::count_lines(&lines), false);
                 (cut, Some(t))
             }
         };
