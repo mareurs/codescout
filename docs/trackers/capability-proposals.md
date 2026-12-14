@@ -58,7 +58,7 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-14 | 2026-11-19 | step 1 merged 2026-11-20, step 2 open | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
 | CAP-15 | 2026-11-20 | proposed | small (decision) or small–medium (default to main) | The worktree write block refuses 166 writes in 14 days: default to the main checkout, cut the worktrees, or keep it |
 | CAP-16 | 2026-12-13 | proposed | — | Text another writer wrote reaches the agent inside a fence whose name is new in each answer |
-| CAP-17 | 2026-12-13 | proposed | — | Optimistic concurrency for codescout writes: reads return a version, writes may name it, a stale write is refused |
+| CAP-17 | 2026-12-13 | deferred 2026-12-14 (conflicts measured at about 1% of writes) | — | Optimistic concurrency for codescout writes: reads return a version, writes may name it, a stale write is refused |
 | CAP-18 | 2026-12-13 | shipped, 2026-12-14 | — | A write answer says what it checked, so the agent knows a re-read adds nothing |
 | CAP-19 | 2026-12-13 | partly shipped (step 1, 2026-12-14) | — | A costly codescout tool states its cost next to its benefit, from measured numbers |
 | CAP-20 | 2026-12-13 | deferred 2026-12-14 (gain measured at 3–10%) | — | A write takes its content from a file or a buffer, so bytes on disk never pass through the model |
@@ -1567,7 +1567,7 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Valid:** dated 2026-12-13
 
-**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-optimistic-concurrency-for-codescout-writes-reads-return-a]] on the operator's call of 2026-12-13.
+**Status:** deferred, 2026-12-14: a peer write between a session's read and write is rare (0.92% of writes in 30 days, 0.57% in 7 days) and the silent loss rarer still (see Measured). Reopen if a harmful case is found, or if the rate passes about 3% on a recipe re-run. Proposed 2026-12-13. Moved from the horizon idea [[2026-12-13-optimistic-concurrency-for-codescout-writes-reads-return-a]] on the operator's call of 2026-12-13.
 
 **Ask.** A read returns the version of what it read. A write may name that version, or the target it believes it acts on. The server refuses a write whose version is no longer live, and the refusal names the live version, so the agent re-reads and redoes the change instead of resending it. This is optimistic concurrency, as in `base_version` of claude-artifacts and `ifVersion` of its `db_write`. A declared belief such as `artifact_title` of `delete_artifact` is the same contract at a coarser grain, so it is one capability, not two.
 
