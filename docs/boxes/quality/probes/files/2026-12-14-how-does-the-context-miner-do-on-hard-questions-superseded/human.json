@@ -61,7 +61,7 @@
  "H3/H#known": true,
  "H3/S": false,
  "H3/S#known": true,
- "H3/E": true,
+ "H3/E": false,
  "H3/E#known": true,
  "H4/H0": true,
  "H4/H0#known": true,

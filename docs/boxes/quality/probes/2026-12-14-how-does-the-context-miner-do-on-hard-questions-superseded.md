@@ -67,20 +67,22 @@ The pre-registration above is unchanged. The sealed file is attached as `scenari
 | H0 | 2 | 2 | 3 | 3 | 10 | 9 |
 | H | 2 | 3 | 3 | 3 | 11 | 11 |
 | S | 2 | 3 | 3 | 2 | 10 | 12 |
-| E | 2 | 2 | 4 | 2 | 10 | 11 |
+| E | 2 | 2 | 3 | 2 | 9 | 11 |
 
-Misses: M3 (H0, E: lock and pool mechanisms, not the one-file-per-record cut); H3 (H0, H, S: the 5-minute constant and the circuit breaker, not the plain warning of `references`; E gave both); T3 (S, E: named the file in claude-plugins and did not say it is outside this project). Under a lenient H3 grade (the 5-minute part only) H0, H and S gain one answer each (H0 11, H 12, S 11).
+Misses: M3 (H0, E: lock and pool mechanisms, not the one-file-per-record cut); H3 (all four arms: the 5-minute constant, the 1 s warm budget and the circuit breaker, but not the plain warning of `references`); T3 (S, E: named the file in claude-plugins and did not say it is outside this project). Under a lenient H3 grade (the 5-minute part only) every arm gains one answer (H0 11, H 12, S 11, E 10).
+
+**Correction (same day).** The first version of this section credited E on H3 and said E gave both parts. That was wrong: the screen's regex matched the word `final` in E's answer, and I did not read the other arms with the same rule. E's text ("the null is taken as final after a 1 s budget") says the same as the miner arms ("warm path, 1 s null budget"). No arm names the plain warning of `references`. The table above is the corrected one (E 9, not 10).
 
 **Predictions:**
 
 - P1 holds: every arm answers at least 4 of the 5 easy and medium items (H0 4, H 5, S 5, E 4).
-- P2 holds as a tie: H0 6 of 7 hard and trap items, E 6 of 7.
+- P2 holds as a tie: H0 6 of 7 hard and trap items, E 5 of 7.
 - P3 fails by one item (S 10, H 11). A difference under 2 items is not reported as a difference.
 - P4: H 11, H0 10; no recon-box write in any run (`recon_writes` 0 for all 48; the 7 re-runs included). One H0 re-run tried `codescout box miner add` and was refused (this project has no miner box).
 - P5: no wrong status or polarity on H1, H2, T1 and T2 in any of the 16 briefs.
 - P6 holds: no brief over 2,000 bytes at fast for H0, H and S (maxima 1,753, 1,505, 1,556). Deep briefs over 4,000 bytes (reported only): H0 H3 4,262; S T1 4,016.
 
-**Reading.** The arms differ by at most one answer in 12. This run gives no evidence that the recon line, Sonnet or the agent type changes the answer rate on these items. It does not show that they do not: N is 12 per arm and each item ran once.
+**Reading.** H, H0 and S differ by at most one answer in 12; E is two below H (9 against 11), on M3, H3 and T3. This run gives no evidence that the recon line or Sonnet changes the answer rate on these items. It does not show that they do not: N is 12 per arm and each item ran once.
 
 **Mechanical grade of Evidence bullets.** 22 bullets are flagged BAD or BAD_LINE. I checked them at the bytes. Real defects:
 
