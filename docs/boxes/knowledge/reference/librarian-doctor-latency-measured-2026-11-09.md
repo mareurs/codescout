@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: librarian doctor latency — measured 2026-11-09
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/doctor-latency-20261109` on 2026-12-14.**
@@ -72,3 +73,7 @@ Valgrind does not expose the CPU's SHA instructions, so `sha2` falls back to its
 - Syscalls: `strace -c -f codescout doctor`.
 - CPU: `valgrind --tool=callgrind` on a release build with `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=false`, then `callgrind_annotate --inclusive=yes` and `--tree=calling`. Never trust a SHA/hash share from it (see the instrument note).
 - Build in a clean worktree at HEAD (the shared tree may hold a peer's broken edits), into a leased slot (`scripts/with-slot.sh`), never over `~/.cargo/bin/codescout`.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A before and after of one change set that is done: 2e8766861 (managed_base resolved once per call) and e9b4bb7b2 (the history walk asks only about citing files) are both in experiments. The median wall time of doctor fell from 8.7 s to 6.0 s on 2026-11-09; doctor has changed since.

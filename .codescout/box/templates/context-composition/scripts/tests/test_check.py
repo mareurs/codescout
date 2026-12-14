@@ -117,3 +117,12 @@ def test_check_writes_nothing(fake, capsys):
         ("box", "context-engineering/composition", "list", "--json"),
         ("box", "context-engineering/composition", "decisions", "--json"),
     }
+
+
+def test_check_reads_the_live_entries_in_parallel(fake, capsys):
+    keys = [fake.add(f"f{i}", f"F{i}") for i in range(12)]
+    fake.doc.delay = 0.05
+    code, lines = run(fake, capsys, *keys)
+    assert code == 0
+    assert fake.doc.max_inflight >= 2
+    assert sorted(g["id"] for g in fake.gets) == sorted(keys)

@@ -38,11 +38,12 @@ def main(argv=None):
                 print(pg.none_found(key, "both", rels, 1))
                 return 0
         else:
-            edges, seen, truncated = [], set(), False
-            for entry in pg.live_entries(box):
-                if graph.reads >= pg.ENTRY_BUDGET:
-                    truncated = True
-                    break
+            edges, seen = [], set()
+            live = pg.live_entries(box)
+            visit = live[: pg.ENTRY_BUDGET]
+            truncated = len(visit) < len(live)
+            graph.prefetch([e["key"] for e in visit])
+            for entry in visit:
                 for edge in graph.edges(entry["key"], "out", rels):
                     if edge not in seen:
                         seen.add(edge)

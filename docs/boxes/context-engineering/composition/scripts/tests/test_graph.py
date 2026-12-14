@@ -129,3 +129,12 @@ def test_two_entries_with_the_same_whole_title_are_still_ambiguous(fake, capsys)
     assert fake.load("graph").main(["verify"]) == 2
     out = capsys.readouterr().out
     assert out.startswith("NOT DONE — ") and "matches 2 entries" in out
+
+
+def test_graph_without_a_key_reads_the_live_entries_in_parallel(fake, capsys):
+    keys = [fake.add(f"f{i}", f"F{i}") for i in range(12)]
+    fake.list_entries(*keys)
+    fake.doc.delay = 0.05
+    assert fake.load("graph").main([]) == 0
+    assert fake.doc.max_inflight >= 2
+    assert len({g["id"] for g in fake.gets}) == len(fake.gets)
