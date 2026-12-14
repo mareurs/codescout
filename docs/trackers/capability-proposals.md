@@ -1569,7 +1569,7 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Valid:** dated 2026-12-13
 
-**Status:** deferred, 2026-12-14: a peer write between a session's read and write is rare (0.92% of writes in 30 days, 0.57% in 7 days) and the silent loss rarer still (see Measured). Reopen if a harmful case is found, or if the rate passes about 3% on a recipe re-run. Proposed 2026-12-13. Moved from the horizon idea [[2026-12-13-optimistic-concurrency-for-codescout-writes-reads-return-a]] on the operator's call of 2026-12-13.
+**Status:** deferred, 2026-12-14, on a count that does not see `run_command` (writes through `codescout box`, `doc` and `py` are not in it; see the coverage caveat under Measured): a peer write between a session's read and write is rare (0.92% of writes in 30 days, 0.57% in 7 days) and the silent loss rarer still (see Measured). Reopen if a harmful case is found, or if the rate passes about 3% on a recipe re-run. Proposed 2026-12-13. Moved from the horizon idea [[2026-12-13-optimistic-concurrency-for-codescout-writes-reads-return-a]] on the operator's call of 2026-12-13.
 
 **Ask.** A read returns the version of what it read. A write may name that version, or the target it believes it acts on. The server refuses a write whose version is no longer live, and the refusal names the live version, so the agent re-reads and redoes the change instead of resending it. This is optimistic concurrency, as in `base_version` of claude-artifacts and `ifVersion` of its `db_write`. A declared belief such as `artifact_title` of `delete_artifact` is the same contract at a coarser grain, so it is one capability, not two.
 
