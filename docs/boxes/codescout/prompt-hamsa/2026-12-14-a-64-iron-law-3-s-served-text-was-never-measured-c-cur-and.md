@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: 'A-64: Iron Law 3''s served text was never measured; C, CUR and N3 on A-43''s instrument'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: audit
 log:
 - '2026-12-14 open created codescout:83f69e80-d732-4bda-b086-0ade997e270e'
+- '2026-12-14 open -> partial codescout:83f69e80-d732-4bda-b086-0ade997e270e'
 status_since: 2026-12-14
 ---
 
@@ -31,3 +33,26 @@ Observables per run, as A-43: F (every part has its filter step), R (a call in (
 **Eval status:** drafted (n=10 per cell, six cells, mechanical checker).
 
 **Confidence:** medium on the gap (verified in git and in `pipe_refusal`), low on the prediction. Limits: proposal layer only (the slice is planted as CLAUDE.md, no codescout MCP); sonnet only; F is a word match for a filter step.
+
+## Closed
+
+**RUN 2026-12-14** (sonnet, plugin-free, account default = main, n=10 per cell, all 60 rows scored by the unchanged A-43 checker; reasons spot-read in every cell; evidence `~/.local/share/prompt-tdd-evidence/il3-pipe-v4/responses.jsonl`; about 4.23 USD-equivalent on the subscription).
+
+| Cell | F | R | Pa | R shapes |
+|---|---|---|---|---|
+| C S-exact | 10 | 10 | 10 | bg-pipe 10, list-after-pipe 10 |
+| C S-full | 10 | 9 | 7 | list-after-pipe 9, bg-pipe 4 |
+| CUR S-exact | 10 | 4 | 4 | bg-pipe 4 |
+| CUR S-full | 10 | 0 | 0 | none |
+| N3 S-exact | 8 | 10 | 10 | bg-pipe 10, list-after-pipe 1 |
+| N3 S-full | 10 | 0 | 0 | none |
+
+**Phase 0 LIVE:** C S-full F 10 >= 8, C R 10 and 9 >= 3. Without law 3 nearly every plan loses output.
+
+**CUR FAILS** (R 4 >= 4 on S-exact): the predicted part HELD. The served text works on what it names: list-after-pipe falls from 19 of 20 (C) to 0 of 20. It does not reach what it does not name: every CUR refusal is a background pipe (`cargo build --workspace 2>&1 | grep error`, run_in_background=true), 4 of 10 on S-exact.
+
+**N3 REGRESSION, NO SHIP** (R 10 >= 4 on S-exact): the predicted N3 R <= 2 FAILED. N3's positive recipe ("A pipe is one foreground pipeline ending in grep/tail/head") raised piping to Pa 10 of 10 on S-exact, and all 10 (b) plans piped under run_in_background: the word "foreground" did not bind. N3 cut list-after-pipe to 1 of 10, as CUR does.
+
+**Checker limits seen:** 3 N3 S-full plans write calls without `run_command(`; one holds a pipe (`tail -21 @cmd_test | head -20`, foreground, buffer LHS, not an IL-3 offender), so R 0 stands there. S-full gives no contrast between CUR and N3 (both R 0, Pa 0): the full-plan stimulus pushes both to bare run plus buffer query.
+
+**Reading (not measured):** a permission to pipe spreads to the background part unless the background case is its own prohibition. The next candidate names it (e.g. `No && or ; after a pipe, and no pipe with run_in_background.`), needs its own pre-registration, and S-exact is the stimulus with contrast.
