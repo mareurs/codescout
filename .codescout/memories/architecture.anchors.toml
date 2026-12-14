@@ -11,11 +11,11 @@ hash = "c69d3d497541ea96471d791db74c765ce7e959e57c9d0ceb7a91043018ba12c9"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "921b40052a9460c828fce0aa49b05f07f00e0c87b8515deb6e0346c108c4cfb1"
+hash = "5cebc33132d6615f415edf6e2e6ccc4033b6a06dfdda08fc45267bf845b78965"
 
 [[anchors]]
 path = "src/prompts/mod.rs"
-hash = "272bf67797ec16d7a9b2a473d38f91988f34bea1b6a7781f1d4d52c420b5db92"
+hash = "9b12897e584426db9d98f07c31d4593a928caf76f8465e3d765582eb047d9f8b"
 
 [[anchors]]
 path = "src/tools/core/path_strip.rs"
@@ -23,7 +23,7 @@ hash = "a6f693a3da87f297904d3f2d46e1752298e3e1630dc529e35689d2085c625abb"
 
 [[anchors]]
 path = "src/prompts/source.md"
-hash = "af3083a6a494b178c4a23003eceb8f51db0aa6ca98135adc8d260221fd7e7a41"
+hash = "639dbb11c6c58d4717aed99ef3e5d38d5481a35f61181021fd40d83535a816dc"
 
 [[anchors]]
 path = ".codescout/system-prompt.md"
@@ -35,7 +35,7 @@ hash = "ab76af2c6bed4ac935889c02ede1e2f175fb9bc6370de70bb6a02ad884a50445"
 
 [[anchors]]
 path = "Cargo.toml"
-hash = "ea6cd1030cebbff14013112fa0aa2e6b500c65af5a970911785bcdf4dc430579"
+hash = "b4b1282df52149917260a3d1136f396ce8c3abfcf3f8c6acec3f3c2817cd5817"
 
 [[anchors]]
 path = "src/tools/core/types.rs"

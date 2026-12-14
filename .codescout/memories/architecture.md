@@ -166,8 +166,9 @@ form exactly is what trips it — writing it without the paren is the documented
 
 Four surfaces exist; three editable via `src/prompts/source.md` + `builders.rs`, and a fourth
 generated-and-committed file. `source.md` holds two `@surface` blocks (`server_instructions`,
-`onboarding_prompt`); each block is a run of `@seg` segments, and the guides are stripped of `@seg`
-lines once at run time:
+`onboarding_prompt`); each block is a run of `@seg` segments, and `build.rs` assembles every
+segmented prompt file at build time (a `<!-- @box -->` body takes its text from a box file, the `@seg` lines
+are removed); the crate reads only the assembled files, through `assembled!`:
 - **`server_instructions`** slice — injected at every MCP session start; no cache, no version bump needed
 - **`onboarding_prompt`** slice — returned by the `Onboarding` tool for one project (run from the shell as `codescout onboard`; it is not in the MCP registry): the agent writes two memories (`development-commands`, `gotchas`), asks the user, commits the `.gitignore` change; no version, no stored copy
 - **`build_system_prompt_draft()`** in `builders.rs` — draft of the workspace flow's system prompt
