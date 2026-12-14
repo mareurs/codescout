@@ -2620,7 +2620,7 @@ mod tests {
             let body = crate::prompts::topic_body(topic).unwrap_or_else(|| {
                 panic!(
                     "GUIDE_TOPICS lists '{topic}' but topic_body returned None — \
-                     add a match arm with include_str!(\"guides/{topic}.md\")"
+                     add a match arm with assembled!(\"guides/{topic}.md\")"
                 )
             });
             assert!(!body.is_empty(), "topic '{topic}' has an empty body");

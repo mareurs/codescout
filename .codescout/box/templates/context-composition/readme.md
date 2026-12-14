@@ -49,7 +49,7 @@ One relation line each, at column 0, with `[[key]]` targets. A target may contin
 - Anchor a segment as `path.md#@segment`; the hash covers the text of that segment alone.
 - Two fragments may share an anchor (`shared_anchor_kinds`).
 - A migrated fragment's text is its file `files/<entry-key>/<segment>.md`, and the fragment anchors that file (no `#`). To change the text, edit that file.
-- `supersede` moves the text file to the new entry's folder (`git mv`, same commit); `drop` removes the segment from its source file, and the text file with it.
+- On supersede, `git mv` the text file into the new entry's folder in the same commit. On drop, delete its segment (the `@seg` and `@box` lines) from the source and `git rm` the text file in the same commit.
 - When `check` names a drifted fragment, re-read its text and the surfaces it is part of. Then `reaffirm` the entry if it is still true, or `supersede` it with a new one.
 
 ## Verbs
