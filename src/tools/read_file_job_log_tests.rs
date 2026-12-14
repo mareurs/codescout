@@ -41,6 +41,7 @@ fn job_with_log(ctx: &crate::tools::ToolContext, dir: &tempfile::TempDir, body: 
         log_path: log,
         command: "echo".to_string(),
         state: JobState::Exited { code: Some(0) },
+        unfiltered_output: None,
     })
 }
 

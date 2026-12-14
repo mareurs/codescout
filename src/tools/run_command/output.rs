@@ -654,7 +654,7 @@ fn plain_slice_window(command: &str) -> Option<(usize, Option<usize>)> {
 /// splice the shell does not parse (the full list is `pipe_refusal`'s).
 fn can_append_stage(query: &str, stage: &str) -> bool {
     crate::util::path_security::is_one_pipeline(query)
-        && super::pipe_refusal(&format!("{query} {stage}"), false).is_none()
+        && super::pipe_refusal(&format!("{query} {stage}")).is_none()
 }
 
 /// Whether `query` can be wrapped in a subshell, `( query; ) 2>&1 >/dev/null | cut -c1-4000`, to
@@ -1292,7 +1292,7 @@ pub(super) fn store_capture(
     source_cut: bool,
     original_command: &str,
     exit_code: i32,
-    ctx: &ToolContext,
+    buffer: &crate::tools::output_buffer::OutputBuffer,
 ) -> Option<(
     String,
     Option<crate::tools::output_buffer::Truncation>,
@@ -1345,7 +1345,7 @@ pub(super) fn store_capture(
     } else {
         (content, None)
     };
-    let (ref_id, held) = ctx.output_buffer.store_truncated_kept(
+    let (ref_id, held) = buffer.store_truncated_kept(
         original_command.to_string(),
         stored,
         String::new(), // unfiltered capture is stdout-only
@@ -1606,7 +1606,13 @@ pub(crate) async fn handle_successful_output_with(
         }
         read.and_then(|read| {
             tee_redacted = read.redacted;
-            store_capture(read.text, read.cut, original_command, exit_code, ctx)
+            store_capture(
+                read.text,
+                read.cut,
+                original_command,
+                exit_code,
+                &ctx.output_buffer,
+            )
         })
     } else {
         None

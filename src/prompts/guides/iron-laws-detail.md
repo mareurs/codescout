@@ -66,11 +66,11 @@ imports.
 ## Iron Law 3: `run_command` output → buffer, not pipe
 
 **Rule:** run an unbounded command bare and query the returned
-`@cmd_*` buffer in a follow-up call. The one exception is a
-**foreground** pipe that ends in a terminal filter — see below.
+`@cmd_*` buffer in a follow-up call. The one exception is a pipe
+that ends in a terminal filter — see below.
 
 <!-- @seg iron-law-run-command-terminal-filter -->
-**A foreground pipe that ends in a terminal filter is allowed.** The
+**A pipe that ends in a terminal filter is allowed.** The
 terminal filters are `grep`, `egrep`, `fgrep`, `rg`, `head`, `tail`,
 `sed`, `awk`, `cut`, `wc`, `sort`, `uniq`, `tr`. When the last stage
 is one of them and the first top-level pipe is followed by one plain
@@ -138,18 +138,17 @@ echo $?`, `cmd | grep X || true`); the first pipe is nested in
 `( )` / `$( )` / `{ }` / backticks; the pipe is `|&`; the command
 names a buffer (`@cmd_*`); or the spliced command does not parse in
 the shell. A prefix list before the first pipe is fine
-(`cd d && cmd | grep X`). **Every such pipe in a
-`run_in_background` call is refused too**, whatever its last stage,
-because a background run sends its stdout straight to a log and keeps
-no unfiltered stream. Error message starts:
+(`cd d && cmd | grep X`). A `run_in_background` call follows the same
+rule and gets the same capture: its log holds the filter's output, and
+the job's `jobs` entry and record name `unfiltered_output` once it ends.
+Error message starts:
 
 > IL3 violation — piped `<cmd>` to a log-trimmer …. BLOCKED.
 
 <!-- @seg iron-law-run-command-gate-messages -->
-The foreground message names the cases above and offers two ways
-out: rewrite it as one plain pipeline ending in a filter, or run the
-command bare and query the `@cmd_*` buffer. The background message
-offers the bare run (`@bg_*` log) or the same pipe in the foreground.
+The message names the cases above and offers two ways out: rewrite
+it as one plain pipeline ending in a filter, or run the command bare
+and query the `@cmd_*` buffer.
 
 <!-- @seg iron-law-run-command-bounded-lhs -->
 **Bounded LHS is allowed.** `ls`, `cat`, `stat`, `du`, `diff`,
