@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Cross-harness session: Codex: codex queue (MEASURED)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 - `codex queue --thread <uuid|name> --message <text>` queued into an idle interactive session. The
@@ -33,3 +34,7 @@ status_since: 2026-12-13
   daemon holds one per loaded thread; the interactive processes export no `CODEX_*` variable.
 
 **Part of:** [[cross-harness-session-messaging-and-wake-paths-measured-2026]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. Behaviour of Codex 0.165.0 measured on 2026-10-29; a third-party product, so the facts age with its version. docs/conventions/reaching-a-peer-session.md does not hold these measurements.

@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Cross-harness session: Outcome: the reaching-peer-sessions skill (2026-10-29)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 - Shipped as `claude-plugins:a4df207` (merge of `feat/peer-skill-cross-harness`) and released as
@@ -33,3 +34,7 @@ status_since: 2026-12-13
 - Parked: extra lines in the args file are ignored silently; "your own Enumerate row" can be misread.
 
 **Part of:** [[cross-harness-session-messaging-and-wake-paths-measured-2026]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A delivery note: the skill shipped as claude-plugins:a4df207 and was released as companion 1.20.24. The spec, plan and tests live in claude-plugins.

@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'session-bridge git hooks: State (all commits local, NOTHING pushed)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 ### codescout, shared checkout, branch `experiments`
@@ -27,3 +28,7 @@ status_since: 2026-12-13
 - Settings (env vars with defaults): `SESSION_BRIDGE_IDENTITY_CMD`, `_TRAILER`, `_COAUTHOR_TRAILER`, `_ACK_VARS`, `_HOLD_NS`.
 
 **Part of:** [[session-bridge-git-hooks-generic-core-state-todo-updated]]
+
+### Closed
+
+Archived 2026-12-14 at the operator's word. A snapshot of commit ids of 2026-09-25. The work landed: c998815fb is in experiments and scripts/session-bridge-git-hooks/ exists.

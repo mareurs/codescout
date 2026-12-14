@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Cross-harness session messaging and wake paths (measured 2026-10-29)
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/cross-harness-session-messaging` on 2026-12-14.**
@@ -33,3 +34,7 @@ Evidence tags: MEASURED (run here), DOCS (first-party page read), REPORT (resear
 - [[cross-harness-session-design-reading]] Cross-harness session: Design reading
 - [[cross-harness-session-outcome-the-reaching-peer-sessions]] Cross-harness session: Outcome: the reaching-peer-sessions skill (2026-10-29)
 - [[cross-harness-session-open-items]] Cross-harness session: Open items
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. Measurements of messaging and wake paths on 2026-10-29 (Codex 0.165.0 and Claude Code of that date); they age with those versions.

@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Gate: TMPDIR on tmpfs vs btrfs for the nextest test phase (2026-11-05)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/gate-tmpdir-tmpfs-20261105` on 2026-12-14.**
@@ -39,3 +40,7 @@ Default-features lane only: `cargo nextest run --workspace --no-fail-fast` throu
 ## Done afterwards, and what is still not done
 
 Done after this measurement (commit 40c24b9f5): scripts/gate.sh gives the two nextest commands a private TMPDIR under /tmp, only when `findmnt -no FSTYPE -T /tmp` is tmpfs and at least 1024 MiB is free (CODESCOUT_GATE_TMPFS_BASE, CODESCOUT_GATE_TMPFS_MIN_MB; `off` disables it). The directory is removed on every exit, and a stale one older than 12 h is swept. Tests: tests/test_python_runner.py. A repeat on a quieter machine is still not done: the 2026-11-05 gate A/B run could not separate this change from cache and load noise (see research/gate-python-beside-rust-20261105).
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The result and its numbers are a comment in scripts/gate.sh (line 229: faster with TMPDIR on tmpfs in 3 of 3 pairs), and line 256 applies the decision.

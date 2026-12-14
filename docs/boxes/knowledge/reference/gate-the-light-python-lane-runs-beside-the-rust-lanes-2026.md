@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Gate: the light Python lane runs beside the Rust lanes (2026-11-05)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/gate-python-beside-rust-20261105` on 2026-12-14.**
@@ -41,3 +42,7 @@ Frozen snapshot: `git clone --local` of HEAD into the scratchpad (own .git; gate
 - Lean in parallel with default needs two leased target dirs (cli_doc.rs reads target/debug/codescout by path), one more ~10G RAM slot, and measurement under contention (swap was full). Not started.
 - Clippy shares cargo's build-directory lock with the test lanes, so it also needs its own target dir to overlap.
 - Open risk: test_build_git_dirty.py waits at most 60 s for cargo; contention on the package-cache lock could trip it. It passed in the after-run.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The result is in the code: scripts/gate.sh runs the light Python lane in the background (line 88) and joins it at the end (line 359). What is left here is a before and after of 2026-11-04 (501 s to 389 s).
