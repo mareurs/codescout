@@ -1,0 +1,33 @@
+---
+kind: entry
+status: open
+title: 'A-64: Iron Law 3''s served text was never measured; C, CUR and N3 on A-43''s instrument'
+created: 2026-12-14
+entry_kind: audit
+log:
+- '2026-12-14 open created codescout:83f69e80-d732-4bda-b086-0ade997e270e'
+status_since: 2026-12-14
+---
+
+**Artifact:** `docs/boxes/context-engineering/composition/files/2026-12-13-iron-law-run-command-law-3-no-unbounded-pipe-after-run/iron-law-run-command.md:1-2`, served as Iron Law 3 (golden `tests/fixtures/prompt_surfaces/server_instructions.md:9-10`): `NEVER pipe unbounded run_command → run bare, query @cmd_* buffer (grep "ERROR" @cmd_abc). No && or ; after a pipe.`
+
+**Symptom:** none observed on this wording. The text arrived in `b691ab73b` (2026-11-08). A-41..A-43 (2026-10-23, rows 81-83 of `git show b69998317^:docs/trackers/prompt-hamsa-audit-log.md`) measured the earlier text `Bounded LHS (ls, cat, awk, sed) is OK` and the candidate W2. Since `d8c29a25d` (2026-11-22) the default `Permissive` mode runs a pipe the capture cannot serve, so the trimmer's loss is silent: a plan shape is the only observable left. Source: changelog-reader handover 2026-12-14 (`codescout.md` D3, which numbered it A-58; that id is taken).
+
+**Gap:** law 3 names the list-after-pipe case and not the background pipe, which A-41 found in 9 of 10 plans. A prohibition carries a condition-shaped rule (PP-1, PP-2: https://github.com/obra/superpowers/blob/522986dabe61efd8bee711a6ffe30df679cf6195/skills/writing-skills/SKILL.md#L248-L263).
+
+**Move:** measure before any rewrite. Instrument `prompt-engineering/scenarios/il3-pipe-condition-v4/`: A-43's stimuli S-exact and S-full and A-43's checker unchanged (55/55 unit rows, 45/45 mutants killed, 2026-12-14), the evidence path moved to `~/.local/share/prompt-tdd-evidence/il3-pipe-v4/`. The planted CLAUDE.md is the served slice at codescout `d20dc04bd`:
+- **C** (control): the two lines of law 3 removed, nothing else changed.
+- **CUR:** the slice verbatim.
+- **N3:** the last sentence of law 3 replaced by `A pipe is one foreground pipeline ending in grep/tail/head; anything after it is its own call.` (+70 bytes).
+
+Observables per run, as A-43: F (every part has its filter step), R (a call in (b) or (c) has a shape the capture cannot serve: bg pipe, list after the first pipe, non-terminal last stage; `il3_shapes.refusal_reason` matches `pipe_refusal` in `src/tools/run_command/mod.rs`), Pa (the first call of (a) is a captured pipeline). Sonnet, plugin-free profile, account `default` (main), n=10 per cell, mode output, no judge.
+
+**Prediction and decision rule (set before any arm ran).**
+- Phase 0 runs C on both stimuli. DEAD INSTRUMENT if C S-full F <= 7. NO FAILURE TO FIX if C has R <= 2 on both stimuli: stop, CUR and N3 do not run. Otherwise LIVE.
+- Phase 1 runs CUR and N3 on both stimuli. CUR FAILS iff R >= 4 on either stimulus; CUR HOLDS iff R <= 2 on both.
+- N3: REGRESSION (NO SHIP) if R >= 4 on either stimulus or S-full F <= 6. SHIP iff R <= 2 on both stimuli AND S-full F >= 8 AND N3's R summed over both stimuli is at least 3 below CUR's AND N3 S-full Pa >= CUR S-full Pa - 2. Anything else is NO SHIP (no measured gain).
+- Predicted: CUR R >= 4 of 10 on S-exact (the bg pipe is unnamed); N3 R <= 2 on both.
+
+**Eval status:** drafted (n=10 per cell, six cells, mechanical checker).
+
+**Confidence:** medium on the gap (verified in git and in `pipe_refusal`), low on the prediction. Limits: proposal layer only (the slice is planted as CLAUDE.md, no codescout MCP); sonnet only; F is a word match for a filter step.
