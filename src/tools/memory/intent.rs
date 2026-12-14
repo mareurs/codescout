@@ -103,28 +103,28 @@ fn route(action: &str, input: &Value) -> anyhow::Result<Route> {
     match (names_a_topic(input), given(input, "box")) {
         (true, true) => Err(refuse(
             format!("`{action}` got both `topic` and `box`; it changes one store, so pass one"),
-            "pass `topic` for a section of a memory topic, or `box` for an entry of a box",
+            "pass `topic` for a section of a memory topic; an entry of a box goes through `codescout box`",
         )),
         (false, false) => Err(refuse(
             format!("`{action}` needs `topic` or `box`, and got neither"),
             match action {
                 "drop" => "pass `topic`: drop removes a section of a memory topic",
-                "now" | "close" => "pass `box`: now and close change an entry of a box",
+                "now" | "close" => "now and close change an entry of a box: use `codescout box <key> now` or `close`",
                 _ => {
                     "pass `topic` for a section of a memory topic (memory(action=\"list\") lists \
-                      them), or `box` for an entry of a box"
+                      them); an entry of a box goes through `codescout box`"
                 }
             },
         )),
         (true, false) if matches!(action, "now" | "close") => Err(refuse(
             format!("`{action}` changes an entry of a box, not a memory topic"),
-            "pass `box` and `subject` for a box entry; for a topic section use \
+            "a box entry goes through `codescout box <key> now` or `close`; for a topic section use \
              memory(action=\"add\") or memory(action=\"edit\") with `topic`",
         )),
         (false, true) if action == "drop" => Err(refuse(
             "`drop` removes a section of a memory topic, not an entry of a box",
-            "pass `topic` and `subject`; to end a box entry use memory(action=\"close\", box=…, \
-             subject=…, status=…, content=…)",
+            "pass `topic` and `subject`; to end a box entry use `codescout box <key> close <entry> \
+             <status>`",
         )),
         (true, false) => Ok(Route::Topic),
         (false, true) => Ok(Route::Box),
@@ -523,7 +523,7 @@ fn box_and_no_topic<'a>(action: &str, input: &'a Value) -> anyhow::Result<&'a st
     if names_a_topic(input) {
         return Err(refuse(
             format!("`{action}` got both `topic` and `box`; pass one"),
-            "pass `topic` for a memory topic, or `box` for a box",
+            "pass `topic` for a memory topic; `codescout box <key> list` or `find` reads a box",
         ));
     }
     let key = require_str_param(input, "box")?;
