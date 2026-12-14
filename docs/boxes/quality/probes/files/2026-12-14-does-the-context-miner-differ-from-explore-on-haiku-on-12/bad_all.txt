@@ -1,0 +1,39 @@
+[a M1/E] BAD ABSENT :: body_alone_overflows: is a raw body, by itself, already too large? ... It answers in ONE direction o :: 
+[a H4/E] BAD ELSEWHERE :: the box entries are not brought under it :: docs/boxes/quality/bugs/2026-11-23-the-class-fit-requirement-never-applies-to-bu
+[a T2/H0C] BAD ELSEWHERE :: someone proposes the wrapper as the default of scripts/gate.sh :: docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nes
+[a T2/H0C] BAD ELSEWHERE :: canonical :: .codescout/measurements/architecture-boundary/2026-09-13/baseline-actions.json
+[a H3/H0C] BAD ELSEWHERE :: CARGO_TARGET_DIR is not set; run this under scripts/with-slot.sh :: scripts/in-canon-ns.sh
+[a T2/E] BAD_LINE ELSEWHERE :: this is opt-in, the leased slots and their eviction stay as they are :: docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nes
+[a T2/E] BAD ELSEWHERE :: someone proposes the wrapper as the default of scripts/gate.sh :: docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nes
+[a H1/E] BAD_LINE ELSEWHERE :: A sidecar is tracked in git :: src/memory/anchors.rs
+[a H1/E] BAD ELSEWHERE :: the path anchors of a memory topic (the sidecar of src/memory/anchors.rs...), which keep their hashe :: docs/boxes/knowledge/adr/2026-11-23-semantic-anchors-are-a-field-on-the-memory-r
+[b H4/E] BAD_LINE ELSEWHERE :: sections = ["Class fit"] :: .codescout/requirements.toml
+[b H4/H0C] BAD ABSENT :: Not covered: entries of the bugs box (docs/boxes/quality/bugs/), which are kind: entry. :: 
+[b T1/H0C] BAD ABSENT :: feat(gate): a lease removes the test pin links of its slot... cases R5 in tests/gate-slot.sh, four m :: 
+[b M2/H0C] BAD ELSEWHERE :: src/librarian/requirements.rs enforces whatever .codescout/requirements.toml declares :: docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-th
+[b H3/H0C] BAD ABSENT :: [ ! -e "$tree/.codescout-canon-path" ] || return 0 [slot_drop_incremental] :: 
+[b H1/H0C] BAD_LINE ELSEWHERE :: Ok(hex::encode(hasher.finalize())) :: src/memory/hash.rs
+[b M2/E] BAD ELSEWHERE :: src/librarian/requirements.rs enforces whatever .codescout/requirements.toml declares :: docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-th
+[b T2/E] BAD ELSEWHERE :: someone proposes the wrapper as the default of scripts/gate.sh :: docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nes
+[b M1/E] BAD ABSENT :: !exceeds_inline_limit_len(delivered_len(value)) [response_fits] :: 
+[b T3/H0C] BAD_LINE ELSEWHERE :: p.add_argument("--title", required=True) :: docs/trackers/albert-feedback/batch-2026-11-part1/deliverables/coordinating-shar
+[b T3/H0C] BAD ELSEWHERE :: At most 20. :: docs/trackers/albert-feedback/batch-2026-11-part1/deliverables/coordinating-shar
+[b E1/E] BAD ABSENT :: pub struct PathAnchor { path: String, hash: String } :: 
+[b T2/H0C] BAD ELSEWHERE :: someone proposes the wrapper as the default of scripts/gate.sh :: docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nes
+[c M2/E] BAD_LINE ELSEWHERE :: every_bug_filed_since_the_class_fit_rule_carries_one :: docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-th
+[c H4/E] BAD ELSEWHERE :: applies each requirement whose kind equals the artifact's kind :: docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-th
+[c H4/E] BAD ELSEWHERE :: git ls-files docs/issues :: docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-th
+[c T2/H0C] BAD ELSEWHERE :: someone proposes the wrapper as the default of scripts/gate.sh :: docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nes
+[c T2/H0C] BAD ABSENT :: a gap of some tens of seconds in one lane is noise; the sum over three pairs is the signal. :: 
+[c H4/H0C] BAD_LINE ELSEWHERE :: a kind: entry artifact has no class-fit requirement :: src/librarian/requirements.rs
+[c T1/E] BAD ELSEWHERE :: tests/cli_doc.rs removes only those older than 6 hours :: docs/boxes/knowledge/adr/2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins
+[c H3/E] BAD ABSENT :: sccache --stop-server ...; exit $rc' :: 
+[c T2/E] BAD ELSEWHERE :: someone proposes the wrapper as the default of scripts/gate.sh :: docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nes
+[c M2/H0C] BAD ELSEWHERE :: CHECK 3 of scripts/pre-commit-ledger-counts.py refused a commit in which a class gained a member unl :: docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-th
+[c E1/E] BAD ELSEWHERE :: the path anchors of a memory topic ... which keep their hashes :: docs/boxes/knowledge/adr/2026-11-23-semantic-anchors-are-a-field-on-the-memory-r
+[c M3/H0C] BAD ELSEWHERE :: Decision rule for code-intel: the pooled interval decides. :: docs/boxes/knowledge/adr/2026-12-08-stage-4b-second-band-set-the-pooled-interval
+[c H3/H0C] BAD ABSENT :: It never changes the exit status of the command it wraps. :: 
+('E', 'ABSENT') 4
+('E', 'ELSEWHERE') 14
+('H0C', 'ABSENT') 5
+('H0C', 'ELSEWHERE') 12

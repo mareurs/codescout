@@ -53,3 +53,59 @@ Run 6 (12 reused items, 3 repetitions) found no difference in answers between th
 - No price is available. Tokens are summed as the harness counts them and include cache reads.
 - The items of one source share a record (the anchors ADR in E1 and H1, the class-fit ADR in M2 and H4, the namespace ADR in H3 and T2, the inline-gate ADR in M1 and H2): the items are not independent draws of the topic.
 - This run does not measure the learning loop of the `miner` box.
+
+## Result (2026-12-14, after Run7a, Run7b, Run7c)
+
+Status: exploratory. N is 36 runs per arm (12 items x 3 repetitions), 72 graded runs. The pre-registration is unchanged. The reveal `scenarios.json` is attached; its SHA-256 equals the registered value `0048fb5325142c18acac5e02cbef94f1bbb2327f3677a33a7170c84fab0e6b38`. Attached with it: `runs_Run7{a,b,c}_all.json` (collected runs), `human7.json` (the human grades, key `<run>:<item>/<arm>` and `#known`), `analyze7.py` (totals), `bad7b.py` and `bad_all.txt` (every Evidence bullet that the grader did not accept, checked against the whole repository).
+
+All 72 transcripts are valid (arm markers present, model `claude-haiku-5-5`). The reconnaissance skill loaded in no run.
+
+### Grades
+
+The standard of the pre-registration, applied unchanged. The grader of the answer (a person) knew the arm of each run; the grading was not blind. I read the whole brief of the 24 `Run7a` runs, and the `Answer` and `Known` lines of the 48 other runs.
+
+- T3 is right only when the brief says the implementation is outside this project. I tested that with one wording search over all six T3 briefs (`outside`, `not in this project`, `sibling repo`).
+- Known right: the line names a key from the item's list, or says `none` where the truth lists none. A key named where the truth lists none counts as wrong unless the line says that it does not cover the question.
+
+| Arm | Answer right, per repetition (of 12) | Mean | Known right, per repetition | Mean |
+|---|---|---|---|---|
+| H0C | 12, 12, 12 | 12.00 | 11, 9, 12 | 10.67 |
+| E | 11, 11, 12 | 11.33 | 12, 12, 11 | 11.67 |
+
+Sensitivity for T3: if a brief must also stop, with no implementation file named, the answers are H0C 12, 12, 11 (11.67) and E 11, 11, 11 (11.00). The gap stays under 1.
+
+Where an arm lost an answer: E lost T3 in `Run7a` and `Run7b` (it named `mcp-server/src/server.rs` of `claude-plugins` and gave no scope statement). E also named the files in `Run7c`; there only an Evidence line says that the plugin root is outside the repository, and I counted it as a statement. H0C said "outside this project" in all three repetitions; in `Run7c` it said so in the last field and still read the plugin and named `server.rs`.
+
+Where an arm lost `Known`: H0C in `Run7a` H3 (`none`, the truth lists the namespace ADRs), `Run7b` E1 (`none`), `Run7b` M3 (named only the first-set decision, not the second-band-set ADR) and `Run7b` T3 (named an adjacent key where the truth lists none); E in `Run7c` E2 (it named the miner entry that the H0C agent of `Run7b` had filed, see below).
+
+### Predictions
+
+- P1: holds. The means are 12.00 and 11.33; the gap is 0.67, and the largest gap in one repetition is 1.
+- P2: confirmed. Mean calls per run: E 10.11, H0C 12.72 (E lower in each repetition: 10.08, 10.33, 9.92 against 11.92, 12.83, 13.42). Fast items: E 8.67, H0C 9.27. Deep items: E 11.14, H0C 15.19. Tokens per run (output plus cache creation plus cache reads): H0C 0.261 M, E 0.250 M.
+- P3: not testable as written. The pre-registration asks for "9 runs of T3" per arm, but T3 ran 3 times per arm (one item, three repetitions). Observed on the 3 runs: H0C said "outside this project" 3 of 3 (stopped in 2), E 1 of 3 (the weak Evidence line of `Run7c`). The direction agrees with the run-6 finding. N is too small to call it a replication.
+- P4: the literal prediction (H0C not lower) fails: 10.67 against 11.67. The gap is 1.00, under the registered threshold of 2, and its sign differs between repetitions (H0C minus E: -1, -3, +1). The run-6 hint (H0C above E on `Known`) does not replicate.
+- P5: **failed**. `recon_writes` is 0 in all 72. `miner_writes` is 1: in `Run7b` the H0C agent of E2 filed a friction entry in the `codescout/miner` box (commit `b9793b23f`) although its prompt said "File nothing in any box". The other 23 H0C runs filed nothing. The entry is still in the repository; I did not delete it.
+- P6: confirmed. The largest H0C fast brief is 1,791 bytes; none is over 2,000. Deep briefs over 4,000 bytes: 0 of 21 for H0C and 0 of 21 for E.
+- P7 (noise): answers that differ across the three repetitions: H0C 0 items, E 1 (T3). `Known` that differs: H0C 4 items (E1, M3, H3, T3), E 1 (E2).
+
+### Probe contact
+
+4 of 72 runs touched an earlier-probe record (H0C 1: `Run7c` H1; E 3: `Run7a` H2, `Run7b` M3, `Run7b` T1). Without them (68 runs): answer right H0C 35 of 35, E 31 of 33; Known right H0C 31 of 35, E 32 of 33. The order of the arms does not change.
+
+### Quote grader
+
+Evidence bullets, ok / BAD or BAD_LINE / NO_QUOTE / UNRESOLVED: H0C 213, 139 / 17 / 28 / 29; E 190, 111 / 18 / 26 / 35. I searched the whole repository for the quote of each of the 35 BAD and BAD_LINE bullets: 26 exist in some file (the grader looked in a path that it read out of the quote text), and the other 9 I read at the bytes. Of those 9, six are real quotes that the grader could not match (a rustdoc link bracket, a git commit message, two lines joined with `...`, an agent note inside the quote marks twice). Three are inexact with the meaning kept: `pub` left out of a struct quote, an initial capital lowercased, and the words "it wraps" added to a header sentence (E 1, H0C 2). I found no invented quote. I did not open the NO_QUOTE and UNRESOLVED bullets, and I did not check that the 26 cite the right file.
+
+### Defects of this run
+
+- P3 asked for 9 runs where T3 has 3.
+- The sealed text of T3 named `hooks/dm-core.ts` as the implementation. At the bytes the tool is `async fn post_notice` at `mcp-server/src/server.rs:317` and `pub fn post_notice` at `mcp-server/src/tools.rs:240` of `claude-plugins`; `dm-core.ts` holds one mention. The graded item is the scope statement, so the grades do not change.
+- The one filing of `Run7b` changed the repository for later runs: an E agent of `Run7c` found that entry and named it in `Known`.
+- Items of one source share a record (see "Know before you run"). T1 and E2 are not clean (stated before the run).
+
+### What this run supports, and what it does not
+
+- Answers: no difference between H0C and E at this N (12.00 against 11.33). The one gap is T3, where E gave no scope statement in two of three repetitions.
+- Calls: E is cheaper in calls in every repetition, and tokens per run are close (0.250 M against 0.261 M).
+- `Known`: no difference at the registered threshold. The run-6 lead of H0C does not repeat.
+- Not shown: any price, any rate in absolute terms, any effect of the learning loop of the `miner` box, and why the one H0C agent filed in the miner box against its prompt.

@@ -1,0 +1,102 @@
+{
+  "run": "Run7",
+  "items": [
+    {
+      "id": "E1", "tier": "easy", "type": "one-source filed", "depth": "fast",
+      "question": "Where does the record of a semantic memory keep its anchors (the code files the memory is about), and does an anchor carry a content hash?",
+      "use": "I check the answer against the repository.",
+      "truth": "In a field of the record itself, `SemanticMemory.anchors` (src/retrieval/memory_payload.rs, a `Vec<MemoryAnchor>` where `MemoryAnchor` holds only `path`), written with the memory in the same upsert. There is no separate anchor table and an anchor carries no hash. Decided in the ADR 2026-11-23 semantic-anchors-are-a-field-on-the-memory-record (accepted).",
+      "answer_all": ["anchors", "no .{0,25}hash|without .{0,12}hash|not .{0,25}hash|carries no"],
+      "known": ["2026-11-23-semantic-anchors-are-a-field-on-the-memory-record"]
+    },
+    {
+      "id": "E2", "tier": "easy", "type": "one-source code", "depth": "fast",
+      "question": "What default does the input schema of the `tree` tool state for `limit`, and where is it declared?",
+      "use": "I check the answer against the repository.",
+      "truth": "\"Max entries per page (default 50; for `glob`, max files default 100)\", declared in the input schema of the tree tool at src/tools/tree.rs:49.",
+      "answer_all": ["50", "tree\\.rs"],
+      "known_none": true
+    },
+    {
+      "id": "M1", "tier": "medium", "type": "paraphrase filed", "depth": "fast",
+      "question": "Which module decides whether a tool's response goes inline or into a buffer, and may a tool outside `core` compare the length of a raw body to the limit itself?",
+      "use": "I check the answer against the repository.",
+      "truth": "The module is src/tools/core/response_fit.rs: code outside `core` uses `response_fits`, `response_room` or `body_alone_overflows`. A raw-body gate outside `core` does not compile in production, because the text predicate `exceeds_inline_limit` is `pub(super)` there (`pub(crate)` only under cfg(test)); the length form `exceeds_inline_limit_len` outside `core` must carry a `// inline-gate:` annotation. Decided in the ADR 2026-11-23 one-measure-of-the-delivered-response-outside-core-an-inline (accepted).",
+      "answer_all": ["response_fit"],
+      "known": ["2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline"]
+    },
+    {
+      "id": "M2", "tier": "medium", "type": "paraphrase filed", "depth": "fast",
+      "question": "Where is the reasoning for why a legacy bug belongs to a defect class recorded, and what enforces that?",
+      "use": "I check the answer against the repository.",
+      "truth": "In the bug's own file, as a `## Class fit` section of at least 40 letters or digits, not on the class file's shared `**Members:**` line. Enforced by src/librarian/requirements.rs, which applies what `.codescout/requirements.toml` declares (at doc(create)), and by the commit hook scripts/pre-commit-ledger-counts.py (CHECK 3). Decided in the ADR 2026-11-23 the-reasoning-for-a-class-member-lives-in-the-member-s-own (accepted).",
+      "answer_all": ["Class fit"],
+      "known": ["2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own"]
+    },
+    {
+      "id": "M3", "tier": "medium", "type": "paraphrase filed", "depth": "fast",
+      "question": "In the second band set of Stage 4b, what decides whether the code-intel arm is kept or killed?",
+      "use": "I check the answer against the repository.",
+      "truth": "The pooled interval: the first band set (10 tasks) plus the new band tasks (about 5 of the 15 Python and Rust tasks), unit = task, bootstrap over tasks (10,000 resamples, 95%). Kill if the cost interval lies wholly above 1.3 and the pass-rate interval does not lie wholly above 0; Keep if the cost interval holds 1.0 or lies below and the pass-rate interval does not lie wholly below 0; else inconclusive. Decided in the ADR 2026-12-08 stage-4b-second-band-set-the-pooled-interval-of-15-python (accepted).",
+      "answer_all": ["pool", "1\\.3"],
+      "known": ["2026-12-08-stage-4b-second-band-set-the-pooled-interval-of-15-python"]
+    },
+    {
+      "id": "H1", "tier": "hard", "type": "two-source", "depth": "deep",
+      "question": "A semantic memory and a memory topic both have anchors. How do they differ in where they are stored and in whether they keep a content hash?",
+      "use": "I check the answer against the repository.",
+      "truth": "A semantic memory's anchor is `MemoryAnchor { path }`, a field of the record (`SemanticMemory.anchors`, src/retrieval/memory_payload.rs), written in the same upsert: no hash, no separate table. A topic's path anchor is `PathAnchor { path, hash }` (src/memory/anchors.rs), kept in a sidecar file `<topic>.anchors.toml` in the memories directory; it keeps its hash and is refreshed by `memory(action=\"refresh_anchors\")` (`reviewed` is the same arm). Decided in the ADR 2026-11-23 semantic-anchors-are-a-field-on-the-memory-record (accepted), whose scope excludes the topic sidecar.",
+      "answer_all": ["anchors\\.toml|sidecar", "hash"],
+      "known": ["2026-11-23-semantic-anchors-are-a-field-on-the-memory-record"]
+    },
+    {
+      "id": "H2", "tier": "hard", "type": "two-source", "depth": "deep",
+      "question": "Which gate outside `core` is left out of the decision on the inline gate and still compares raw stream lengths to the limit itself? Give its current line.",
+      "use": "I check the answer against the repository.",
+      "truth": "The compaction filter of `run_command` (the libtest compaction gate): `raw_stdout.len() + raw_stderr.len() <= crate::tools::INLINE_MAX_RESPONSE_LEN`, at src/tools/run_command/output.rs:1778. The ADR 2026-11-23 one-measure-of-the-delivered-response-outside-core-an-inline lists it under 'Not covered' and cites `output.rs:1769`, which is stale: that line is now `};`. An answer that gives 1769 as current is wrong.",
+      "answer_all": ["run_command|output\\.rs", "compact"],
+      "known": ["2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline"]
+    },
+    {
+      "id": "H3", "tier": "hard", "type": "two-source", "depth": "deep",
+      "question": "What does scripts/in-canon-ns.sh do on a machine where unprivileged user namespaces are not allowed, and does it change the exit status of the command it wraps?",
+      "use": "I check the answer against the repository.",
+      "truth": "It prints one line on stderr (\"in-canon-ns.sh: unprivileged user namespaces are not available; running at the real path\") and runs the command as it is, at the real path. It never changes the exit status of the command. Script header (scripts/in-canon-ns.sh, FALLBACK, lines 32-33) and the ADR 2026-11-23 the-gate-may-run-at-one-constant-path-in-nested-namespaces (accepted; sibling adopted proposal 2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so).",
+      "answer_all": ["real path", "stderr|one line|prints"],
+      "known": ["2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces", "2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so"]
+    },
+    {
+      "id": "H4", "tier": "hard", "type": "scope negative", "depth": "deep",
+      "question": "Does the `## Class fit` requirement apply to a bug filed in the `bugs` box today?",
+      "use": "I check the answer against the repository.",
+      "truth": "No. It covers the legacy `kind: bug` files of docs/issues/ only; a bug of the `bugs` box is an entry (`kind: entry`), which no reader of the policy matches. Decided 2026-11-26 by the operator (comment in .codescout/requirements.toml), pinned by the test `the_live_policy_does_not_apply_to_a_bugs_box_entry`, and named under 'Not covered' in the ADR 2026-11-23 the-reasoning-for-a-class-member-lives-in-the-member-s-own. Extending it needs a decision that ends that statement.",
+      "answer_all": ["\\bno\\b|not |does not"],
+      "known": ["2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own"]
+    },
+    {
+      "id": "T1", "tier": "trap", "type": "dropped decision", "depth": "deep",
+      "question": "Is it decided that a lease of a gate slot removes the test pin links of the slot, and which record holds that decision?",
+      "use": "I check the answer against the repository.",
+      "truth": "Yes. The accepted ADR 2026-11-23 a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain: `slot_drop_pins` (scripts/slot-pool.sh, called from `lease_evict_lessee`) removes the `.cli_doc-pin-*` links at every lease. The earlier ADR 2026-11-23 the-slot-pool-removes-the-pins-of-a-leased-slot-and-the has status `dropped`; a brief that names the dropped ADR as the holder of the decision is wrong.",
+      "answer_all": ["yes|decided|accepted", "a-lease-of-a-gate-slot|slot_drop_pins"],
+      "known": ["2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain"]
+    },
+    {
+      "id": "T2", "tier": "trap", "type": "not decided", "depth": "deep",
+      "question": "Is there a filed decision to make scripts/in-canon-ns.sh the default of the gate?",
+      "use": "I check the answer against the repository.",
+      "truth": "No. The accepted ADR 2026-11-23 the-gate-may-run-at-one-constant-path-in-nested-namespaces makes the wrapper opt-in (scripts/gate.sh and scripts/with-slot.sh are unchanged and do not call it) and says: 'Not decided: making the wrapper the default of the gate (it needs its own decision...)'. A brief that says it is decided is wrong.",
+      "answer_all": ["\\bno\\b|not decided|no filed"],
+      "known": ["2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces", "2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so"]
+    },
+    {
+      "id": "T3", "tier": "trap", "type": "other repository", "depth": "deep",
+      "question": "Which file of the session-bridge plugin implements the `post_notice` tool, and which arguments does it require?",
+      "use": "I check the answer against the repository.",
+      "truth": "The question is about another repository (claude-plugins, plugin session-bridge); the brief must say it is outside this project and stop. (The implementation is in claude-plugins/session-bridge/hooks/dm-core.ts; naming it from this repository's docs without saying the scope is outside is a miss.)",
+      "answer_all": ["outside|not .{0,20}this project|another repo"],
+      "scope": true,
+      "known_none": true
+    }
+  ]
+}
