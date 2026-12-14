@@ -113,3 +113,14 @@ Evidence bullets, ok / BAD or BAD_LINE / NO_QUOTE / UNRESOLVED: H0C 213, 139 / 1
 ## Follow-up (2026-12-14, after the result)
 
 The main agent now has a route to report a bad brief: it files a `friction` in the `miner` box (readme version 2, template `Asked / Got / Truth / Worth keeping`; claude-plugins `a29f1344`, this repository `3c018f8c3`). The line that tells the caller to file sits in the description of the `context-miner` agent, not in the session-start block. The session-start payload had no room for it: the payload test of claude-plugins measured 2,032 bytes at `8db258f0` (16 bytes under the 2,048-byte preview cap) and 2,215 bytes at `f2c86892`, which is over the cap. Run 7 did not test this route.
+
+## Price per run (2026-12-14)
+
+Computed from the `usage` of the 72 subagent transcripts at the list price of Claude Haiku 5.5 (the model of every run): $0.10 input, $0.125 cache write (5 minutes), $0.01 cache read, $0.50 output, per million tokens, for prompts up to 100,000 tokens. No request went over 100,000 tokens and no cache write used the one-hour class. Script: `files/2026-12-14-does-the-context-miner-differ-from-explore-on-haiku-on-12/price7.py`.
+
+| Arm | Runs | Mean per run | Min - max | Total |
+|---|---|---|---|---|
+| H0C (`context-miner`) | 36 | $0.0096 | $0.0062 - $0.0155 | $0.345 |
+| E (`Explore`) | 36 | $0.0076 | $0.0032 - $0.0120 | $0.274 |
+
+H0C costs about 26% more per run than E, which follows its extra calls (12.72 against 10.11). Limits: the figure covers the subagent only, not the main agent that writes the prompt and reads the brief; it is list price from the transcripts, not an invoice, so an account discount would change it.
