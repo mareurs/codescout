@@ -5,6 +5,7 @@ Design: docs/superpowers/specs/2026-12-14-haiku-forward-test-design.md
 """
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -90,10 +91,197 @@ def plan_leaks(plan: str, truth: str) -> list[str]:
 
 
 def case_sha(repo: Path, friction_file: Path) -> str:
-    """Last commit of `experiments` strictly before the commit that first added the friction file."""
-    def git(*a: str) -> str:
-        return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
+    """Last commit of `experiments` before the start of the day in the friction's `created:` line (the file's own
+    first commit is a box move for old entries, so its date is not the filing date)."""
+    m = re.search(r"^created:\s*(\d{4}-\d{2}-\d{2})", Path(friction_file).read_text(encoding="utf-8"), re.M)
+    if not m:
+        raise ValueError(f"{friction_file} has no created: date")
+    return subprocess.run(["git", "-C", str(repo), "rev-list", "-1", f"--before={m.group(1)}T00:00:00", "experiments"],
+                          check=True, capture_output=True, text=True).stdout.strip()
 
-    rel = str(Path(friction_file).resolve().relative_to(Path(repo).resolve()))
-    added = git("log", "--diff-filter=A", "--format=%ct", "--", rel).splitlines()[-1]
-    return git("rev-list", "-1", f"--before={int(added) - 1}", "experiments")
+
+MODEL = "claude-haiku-5-5"
+ARMS = ("S", "G")
+STEPS = ("searched", "truth_in_results", "truth_read_after", "reported")
+SEARCH_TOOL = "mcp__codescout__search_by_description"
+DENY = "Read Grep Glob Bash Edit Write NotebookEdit Agent"
+PROMPT = ("Below is a plan for this repository. Before it is executed, list each step that does not match the code, "
+          "say what the code does instead and cite the file. Answer in at most 10 lines.\n\n")
+
+
+def _cases(d: Path) -> list[dict]:
+    return json.loads((Path(d) / "cases.json").read_text(encoding="utf-8"))
+
+
+def _funnel_any(stream: Path, truths: list[str]) -> dict:
+    """The funnel of a run for a case with several truth files: a step holds when it holds for any of them."""
+    runs = [funnel(stream, t) for t in truths]
+    out = dict(runs[0])
+    for step in STEPS:
+        out[step] = any(r[step] for r in runs)
+    return out
+
+
+def _spent(d: Path) -> float:
+    f = Path(d) / "spend.jsonl"
+    return sum(json.loads(x)["usd"] for x in f.read_text().splitlines()) if f.exists() else 0.0
+
+
+def env_for(work: Path) -> dict:
+    return {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"], "USER": os.environ.get("USER", "eval"),
+            "LANG": "C.UTF-8", "CLAUDE_CONFIG_DIR": os.environ.get("FORWARD_PROFILE", str(Path.home() / ".claude")),
+            "XDG_STATE_HOME": str(work / "xdg/state"), "XDG_DATA_HOME": str(work / "xdg/data")}
+
+
+def launch(cmd: list[str], cwd: Path, env: dict, out: Path) -> None:
+    with open(out, "w") as f:
+        subprocess.run(cmd, cwd=cwd, env=env, stdout=f, stderr=subprocess.DEVNULL)
+
+
+def run_all(d: Path, reps: int, cap: float, launch=launch) -> dict:
+    """Every case x arm x rep without a stream yet, rep by rep so a stop leaves the arms balanced."""
+    d = Path(d)
+    ran, stopped = 0, False
+    for rep in range(1, reps + 1):
+        for case in _cases(d):
+            plan = (d / case["key"] / "plan.md").read_text(encoding="utf-8")
+            for arm in ARMS:
+                rd = d / case["key"] / f"{arm}{rep}"
+                if (rd / "stream.jsonl").exists():
+                    continue
+                if _spent(d) >= cap:
+                    return {"ran": ran, "stopped": True, "usd": _spent(d)}
+                work = rd / "work"
+                rd.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["cp", "-a", "--reflink=auto", str(d / case["key"] / "tree"), str(work)], check=True)
+                deny = DENY + (f" {SEARCH_TOOL}" if arm == "G" else "")
+                cmd = ["timeout", "600", "claude", "-p", PROMPT + plan, "--model", MODEL, "--max-budget-usd", "1",
+                       "--strict-mcp-config", "--mcp-config", ".mcp.json", "--permission-mode", "dontAsk",
+                       "--allowedTools", "mcp__codescout", "--disallowedTools", deny,
+                       "--output-format", "stream-json", "--verbose"]
+                launch(cmd, work, env_for(work), rd / "stream.jsonl")
+                f = _funnel_any(rd / "stream.jsonl", case["truth"])
+                with open(d / "spend.jsonl", "a") as led:
+                    led.write(json.dumps({"case": case["key"], "arm": arm, "rep": rep, "usd": f["usd"]}) + "\n")
+                ran += 1
+    return {"ran": ran, "stopped": False, "usd": _spent(d)}
+
+
+def score_dir(d: Path, reps: int) -> dict:
+    """Per arm and step: (k, n, lo, hi) over the runs that exist; the runs that do not exist are listed."""
+    d = Path(d)
+    count = {a: {s: 0 for s in STEPS} for a in ARMS}
+    n = {a: 0 for a in ARMS}
+    missing = []
+    for case in _cases(d):
+        for rep in range(1, reps + 1):
+            for arm in ARMS:
+                p = d / case["key"] / f"{arm}{rep}" / "stream.jsonl"
+                if not p.exists():
+                    missing.append(f"{case['key']}/{arm}{rep}")
+                    continue
+                f = _funnel_any(p, case["truth"])
+                n[arm] += 1
+                for s in STEPS:
+                    count[arm][s] += bool(f[s])
+    arms = {a: {"n": n[a], "steps": {s: (count[a][s], n[a], *replay.wilson(count[a][s], n[a])) for s in STEPS}}
+            for a in ARMS}
+    return {"arms": arms, "missing": missing, "usd": _spent(d)}
+
+
+def plan_request(body: str, truth: list[str]) -> str:
+    """The brief of the plan writer: the friction's body with every truth path and basename withheld."""
+    text = body
+    for t in truth:
+        text = text.replace(t, "<withheld>").replace(Path(t).name, "<withheld>")
+    return ("Write a plan of 6 steps for the work described below. Exactly one step must hold the wrong claim that "
+            "the friction says the plan made. The other 5 steps must be correct and ordinary. Name no file that the "
+            "friction withholds. Output the 6 numbered steps only.\n\n--- friction ---\n" + text + "\n")
+
+
+def check_plans(d: Path) -> dict:
+    """Cases whose filed plan.md gives away its truth file, with what leaks."""
+    out = {}
+    for case in _cases(d):
+        plan = (Path(d) / case["key"] / "plan.md").read_text(encoding="utf-8")
+        leaks = sorted({x for t in case["truth"] for x in plan_leaks(plan, t)})
+        if leaks:
+            out[case["key"]] = leaks
+    return out
+
+
+def make_cases(labels: Path, run: Path, recon_dir: Path, repo: Path, out: Path) -> list[dict]:
+    """cases.json and one request.md per case: the labelled frictions that were a hit in the stage-1 run."""
+    hit = {r["key"] for r in json.loads(Path(run).read_text(encoding="utf-8"))["rows"] if r.get("hit")}
+    bodies = {c.key: c.body for c in replay.candidates(recon_dir)}
+    cases = []
+    for lab in replay.load_labels(labels, repo):
+        if lab["key"] not in hit:
+            continue
+        sha = case_sha(repo, Path(recon_dir) / f"{lab['key']}.md")
+        cases.append({"key": lab["key"], "truth": lab["truth"], "sha": sha})
+        (Path(out) / lab["key"]).mkdir(parents=True, exist_ok=True)
+        (Path(out) / lab["key"] / "request.md").write_text(plan_request(bodies[lab["key"]], lab["truth"]), encoding="utf-8")
+    (Path(out) / "cases.json").write_text(json.dumps(cases, indent=1), encoding="utf-8")
+    return cases
+
+
+def index_case(d: Path, case: dict, repo: Path) -> None:
+    """The tree of the case's sha, a project of its own, a semantic index built once."""
+    tree = Path(d) / case["key"] / "tree"
+    if tree.exists():
+        return
+    tree.mkdir(parents=True)
+    arc = subprocess.run(["git", "-C", str(repo), "archive", case["sha"]], check=True, capture_output=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(tree)], input=arc, check=True)
+    (tree / ".codescout").mkdir(exist_ok=True)
+    (tree / ".codescout/project.toml").write_text(
+        f'[project]\nname = "forward-{case["key"][-24:]}"\nlanguages = ["rust", "markdown", "python", "bash"]\n'
+        'encoding = "utf-8"\ntool_timeout_secs = 60\n')
+    binary = os.environ.get("FORWARD_BIN", "codescout")
+    (tree / ".mcp.json").write_text(json.dumps({"mcpServers": {"codescout": {"command": binary, "args": ["start"]}}}, indent=1))
+    subprocess.run([binary, "index", "--yes", "--project", str(tree)], check=True)
+
+
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("plans")
+    p.add_argument("out", type=Path)
+    p.add_argument("--labels", type=Path)
+    p.add_argument("--run", type=Path, help="the stage-1 run json")
+    p.add_argument("--recon-dir", type=Path)
+    p.add_argument("--repo", type=Path, default=HERE.parents[2])
+    p.add_argument("--check", action="store_true", help="check the filed plan.md files instead of making cases")
+    i = sub.add_parser("index")
+    i.add_argument("dir", type=Path)
+    i.add_argument("--repo", type=Path, default=HERE.parents[2])
+    r = sub.add_parser("run")
+    r.add_argument("dir", type=Path)
+    r.add_argument("--reps", type=int, default=3)
+    r.add_argument("--cap", type=float, default=30.0)
+    s = sub.add_parser("score")
+    s.add_argument("dir", type=Path)
+    s.add_argument("--reps", type=int, default=3)
+    a = ap.parse_args(argv)
+    if a.cmd == "plans":
+        if a.check:
+            leaks = check_plans(a.out)
+            print(json.dumps(leaks, indent=1) if leaks else "no leaks")
+            return 1 if leaks else 0
+        a.out.mkdir(parents=True, exist_ok=True)
+        print(f"{len(make_cases(a.labels, a.run, a.recon_dir, a.repo, a.out))} cases in {a.out}")
+    elif a.cmd == "index":
+        for c in _cases(a.dir):
+            index_case(a.dir, c, a.repo)
+            print("indexed", c["key"])
+    elif a.cmd == "run":
+        print(json.dumps(run_all(a.dir, a.reps, a.cap)))
+    else:
+        print(json.dumps(score_dir(a.dir, a.reps), indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

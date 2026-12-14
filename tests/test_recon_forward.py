@@ -97,7 +97,7 @@ def test_plan_leaks_names_what_leaks():
     assert leaks("nothing here", TRUTH) == []
 
 
-def test_case_sha_is_the_last_commit_before_the_friction_was_added(tmp_path):
+def test_case_sha_is_the_last_commit_before_the_day_the_friction_was_created(tmp_path):
     def git(*a, day):
         env = {**os.environ, "GIT_AUTHOR_DATE": f"2026-01-0{day}T12:00:00", "GIT_COMMITTER_DATE": f"2026-01-0{day}T12:00:00",
                "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -105,8 +105,94 @@ def test_case_sha_is_the_last_commit_before_the_friction_was_added(tmp_path):
     git("init", "-q", "-b", "experiments", day=1)
     shas = []
     for day, name in ((1, "one"), (2, "two"), (3, "friction.md")):
-        (tmp_path / name).write_text(name)
+        (tmp_path / name).write_text(f"---\ncreated: 2026-01-03\n---\n{name}")
         git("add", "--", name, day=day)
         git("commit", "-q", "-m", name, day=day)
         shas.append(git("rev-parse", "HEAD", day=day))
     assert load().case_sha(tmp_path, tmp_path / "friction.md") == shas[1]
+
+
+def case_dir(tmp_path, key="c1", truth=("src/a.rs",)):
+    d = tmp_path / "data"
+    (d / key / "tree").mkdir(parents=True, exist_ok=True)
+    (d / key / "plan.md").write_text("1. step one\n2. step two\n")
+    (d / "cases.json").write_text(json.dumps([{"key": key, "truth": list(truth), "sha": "abc"}]))
+    return d
+
+
+def stub(streams):
+    """A launch() that writes the next prepared stream and records the command."""
+    calls = []
+
+    def launch(cmd, cwd, env, out):
+        calls.append(cmd)
+        Path(out).write_text("\n".join(json.dumps(e) for e in streams[len(calls) - 1]) + "\n")
+    return launch, calls
+
+
+FOUND = [use(1, SEARCH, {"query": "q"}), got(1, "src/a.rs"), use(2, READ, {"path": TRUTH}), got(2, "x"), final("src/a.rs", 0.3)]
+MISSED = [use(1, GREP, {"pattern": "x"}), got(1, "nothing"), final("no idea", 0.2)]
+
+
+def test_run_gives_each_arm_its_tools_and_a_prompt_that_names_none(tmp_path):
+    d = case_dir(tmp_path)
+    launch, calls = stub([FOUND, MISSED])
+    got_run = load().run_all(d, reps=1, cap=30.0, launch=launch)
+    assert got_run["ran"] == 2 and got_run["stopped"] is False
+    s, g = calls
+    assert "mcp__codescout__search_by_description" not in s[s.index("--disallowedTools") + 1]
+    assert "mcp__codescout__search_by_description" in g[g.index("--disallowedTools") + 1]
+    prompt = s[s.index("-p") + 1]
+    assert "step one" in prompt and "search" not in prompt.lower().split("step one")[0] and "grep" not in prompt.lower()
+    assert (d / "c1" / "S1" / "stream.jsonl").exists() and (d / "c1" / "G1" / "stream.jsonl").exists()
+
+
+def test_run_stops_at_the_cap_and_says_so(tmp_path):
+    d = case_dir(tmp_path)
+    launch, calls = stub([FOUND, MISSED])
+    r = load().run_all(d, reps=1, cap=0.0, launch=launch)
+    assert r["ran"] == 0 and r["stopped"] is True and calls == []
+    launch, calls = stub([FOUND, MISSED])
+    r = load().run_all(d, reps=1, cap=0.3, launch=launch)
+    assert r["ran"] == 1 and r["stopped"] is True
+
+
+def test_run_skips_a_run_that_already_has_a_stream(tmp_path):
+    d = case_dir(tmp_path)
+    launch, calls = stub([FOUND, MISSED])
+    load().run_all(d, reps=1, cap=30.0, launch=launch)
+    launch2, calls2 = stub([])
+    assert load().run_all(d, reps=1, cap=30.0, launch=launch2)["ran"] == 0 and calls2 == []
+
+
+def test_score_counts_steps_per_arm_and_reports_missing_runs(tmp_path):
+    d = case_dir(tmp_path)
+    launch, _ = stub([FOUND, MISSED])
+    mod = load()
+    mod.run_all(d, reps=1, cap=30.0, launch=launch)
+    sc = mod.score_dir(d, reps=2)
+    assert sc["arms"]["S"]["steps"]["searched"][:2] == (1, 1) and sc["arms"]["S"]["steps"]["reported"][:2] == (1, 1)
+    assert sc["arms"]["G"]["steps"]["reported"][:2] == (0, 1) and sc["arms"]["G"]["steps"]["searched"][:2] == (0, 1)
+    assert sorted(sc["missing"]) == ["c1/G2", "c1/S2"]
+    assert round(sc["usd"], 2) == 0.5
+
+
+def test_score_of_a_case_with_two_truth_files_counts_either(tmp_path):
+    d = case_dir(tmp_path, truth=("src/z.rs", "src/a.rs"))
+    launch, _ = stub([FOUND, MISSED])
+    mod = load()
+    mod.run_all(d, reps=1, cap=30.0, launch=launch)
+    assert mod.score_dir(d, reps=1)["arms"]["S"]["steps"]["truth_in_results"][:2] == (1, 1)
+
+
+def test_request_redacts_the_truth_file_from_the_friction_body(tmp_path):
+    req = load().plan_request("The plan said `src/a.rs` holds X; in a.rs the code has Y.", ["src/a.rs"])
+    assert "src/a.rs" not in req and "a.rs" not in req and "6 steps" in req
+
+
+def test_check_plans_lists_the_cases_whose_plan_leaks(tmp_path):
+    d = case_dir(tmp_path)
+    (d / "c1" / "plan.md").write_text("1. open src/a.rs\n")
+    assert load().check_plans(d) == {"c1": ["path"]}
+    (d / "c1" / "plan.md").write_text("1. open the file\n")
+    assert load().check_plans(d) == {}
