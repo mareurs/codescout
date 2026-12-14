@@ -605,32 +605,59 @@ pub(crate) fn plan_tee_splice(cmd: &str) -> Option<SplicePlan> {
             start,
             path: "/dev/null",
         };
-        if shell_parses(&splice_tee(cmd, first, "/dev/null", 0, 0, Some(producer))) {
+        if shell_parses(&splice_tee(
+            cmd,
+            first,
+            "/dev/null",
+            0,
+            AfterFilter::Drain(0),
+            Some(producer),
+        )) {
             return Some(SplicePlan {
                 pipe_pos: first,
                 producer_start: Some(start),
             });
         }
     }
-    shell_parses(&splice_tee(cmd, first, "/dev/null", 0, 0, None)).then_some(SplicePlan {
+    shell_parses(&splice_tee(
+        cmd,
+        first,
+        "/dev/null",
+        0,
+        AfterFilter::Drain(0),
+        None,
+    ))
+    .then_some(SplicePlan {
         pipe_pos: first,
         producer_start: None,
     })
 }
 
+/// What the filter side of a [`splice_tee`] does once the filter exits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AfterFilter<'a> {
+    /// Read up to this many bytes the filter left unread, so `tee` copies a finite stream to its
+    /// end: an early-exit filter (`head -N`) still leaves the whole stream in the capture. The
+    /// foreground passes the store limit; its timeout ends a drain behind a slow endless producer.
+    Drain(usize),
+    /// Stop `tee` through the pid it wrote to this file, and write `cut` there when it was still
+    /// running. A background job has no timeout, and a reader of the producer's pipe keeps a quiet
+    /// producer that polls its stdout (`tail -f log | grep -m1 ready`) alive after the filter ends;
+    /// stopped, `tee` frees it as the plain pipeline would. A `tee` still running had not reached
+    /// the stream's end, so `cut` marks the capture as a prefix (`output::read_tee_stop`).
+    StopTee(&'a str),
+}
+
 /// `cmd` with the unfiltered-output capture spliced in at `pipe_pos` (the `|` that
 /// [`tee_splice_point`] returned):
 /// `A | ( trap '' XFSZ; ulimit -f <N> 2>/dev/null; exec tee '<tee_path>' 2>/dev/null ) | { B` + a
-/// newline + `s=$?; head -c <drain_limit> >/dev/null; exit $s; }`, with `N` =
+/// newline + `s=$?; <after>; exit $s; }`, with `N` =
 /// [`capture_file_blocks`]`(store_limit)`. The ONE place that builds the shape, for the real splice
 /// (`inject_tee_in`) and for the parse check in [`tee_splice_point`], so what is checked is what
 /// runs. The newline before `s=$?` (not `;`) is load-bearing: a trailing `# comment` in the filter
 /// would otherwise swallow the closing brace.
 ///
-/// `drain_limit` bounds what the group reads after the filter exits: the foreground passes the
-/// store limit, so an early-exit filter (`head -N`) still leaves the whole finite stream in the
-/// capture. A background run passes 0: it has no timeout, and a drain behind a slow endless producer
-/// (`tail -f log | grep -m1 ready`) would keep the job alive long after its filter ended.
+/// `after` is what the group does once the filter exits ([`AfterFilter`]).
 ///
 /// With `producer`, `A` is `<head>{ <command>; s=$?; echo $s >| '<path>'; exit $s; }` ([`ProducerStatus`]): the shell
 /// then records the producer's exit status, which a pipeline otherwise loses to its last stage.
@@ -647,7 +674,7 @@ pub(crate) fn splice_tee(
     pipe_pos: usize,
     tee_path: &str,
     store_limit: usize,
-    drain_limit: usize,
+    after: AfterFilter<'_>,
     producer: Option<ProducerStatus<'_>>,
 ) -> String {
     let before = cmd[..pipe_pos].trim_end();
@@ -661,14 +688,23 @@ pub(crate) fn splice_tee(
         }
         None => before.to_string(),
     };
+    let (tee, after) = match after {
+        AfterFilter::Drain(limit) => (
+            format!("tee '{tee_path}' 2>/dev/null"),
+            format!("head -c {limit} >/dev/null"),
+        ),
+        AfterFilter::StopTee(pid) => (
+            format!("sh -c 'echo $$ >| \"$0\"; exec tee \"$1\" 2>/dev/null' '{pid}' '{tee_path}'"),
+            format!("kill $(cat '{pid}' 2>/dev/null) 2>/dev/null && echo cut >| '{pid}'"),
+        ),
+    };
     format!(
-        "{} | ( trap '' XFSZ; ulimit -f {} 2>/dev/null; exec tee '{}' 2>/dev/null ) | {{ {}\ns=$?; \
-         head -c {} >/dev/null; exit $s; }}",
+        "{} | ( trap '' XFSZ; ulimit -f {} 2>/dev/null; exec {} ) | {{ {}\ns=$?; {}; exit $s; }}",
         producer_side,
         capture_file_blocks(store_limit),
-        tee_path,
+        tee,
         cmd[pipe_pos + 1..].trim_start(),
-        drain_limit
+        after
     )
 }
 
@@ -3148,7 +3184,14 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         assert!(shell_parses(fooled), "the premise: the original parses");
         let at = fooled.find("a|b").unwrap() + 1;
         assert!(
-            !shell_parses(&splice_tee(fooled, at, "/dev/null", 0, 0, None)),
+            !shell_parses(&splice_tee(
+                fooled,
+                at,
+                "/dev/null",
+                0,
+                AfterFilter::Drain(0),
+                None
+            )),
             "the premise: splicing there does not parse"
         );
         assert_eq!(tee_splice_point(fooled), None);
@@ -3160,7 +3203,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             normal.find("| grep").unwrap(),
             "/dev/null",
             0,
-            0,
+            AfterFilter::Drain(0),
             None
         )));
     }
@@ -3289,7 +3332,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         let pipe = cmd.find("| grep").unwrap();
         let start = cmd.find("seq").unwrap();
         let status = ProducerStatus { start, path: "/st" };
-        let wrapped = splice_tee(cmd, pipe, "/cap", 0, 0, Some(status));
+        let wrapped = splice_tee(cmd, pipe, "/cap", 0, AfterFilter::Drain(0), Some(status));
         assert!(
             wrapped.starts_with(
                 "cd /tmp && { seq 1 3; s=$?; echo $s >| '/st'; exit $s; } | ( trap '' XFSZ;"
@@ -3297,7 +3340,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             "{wrapped}"
         );
         assert!(wrapped.contains("| { grep 2 | head -1\ns=$?;"), "{wrapped}");
-        let plain = splice_tee(cmd, pipe, "/cap", 0, 0, None);
+        let plain = splice_tee(cmd, pipe, "/cap", 0, AfterFilter::Drain(0), None);
         assert!(
             plain.starts_with("cd /tmp && seq 1 3 | ( trap '' XFSZ;"),
             "{plain}"
@@ -3309,13 +3352,43 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             3,
             "/cap",
             0,
-            0,
+            AfterFilter::Drain(0),
             Some(ProducerStatus {
                 start: 1,
                 path: "/st",
             }),
         );
         assert!(!off_boundary.contains("echo $?"), "{off_boundary}");
+    }
+
+    /// The background shape (`AfterFilter::StopTee`) parses wherever the drain shape does: the two
+    /// differ only in fixed text around `tee` and after the filter, and `tee_splice_point` parse-checks
+    /// the drain shape alone. `tee` writes its pid to the file, and the group stops it and marks `cut`.
+    #[test]
+    fn splice_tee_stop_tee_shape_parses_and_names_the_pid_file() {
+        let cmd = "cd /tmp && tail -f log | grep -m1 ready # done";
+        let pipe = cmd.find("| grep").unwrap();
+        let start = cmd.find("tail").unwrap();
+        let stop = splice_tee(
+            cmd,
+            pipe,
+            "/cap",
+            0,
+            AfterFilter::StopTee("/pid"),
+            Some(ProducerStatus { start, path: "/st" }),
+        );
+        assert!(shell_parses(&stop), "{stop}");
+        assert!(
+            stop.contains(
+                "exec sh -c 'echo $$ >| \"$0\"; exec tee \"$1\" 2>/dev/null' '/pid' '/cap'"
+            ),
+            "{stop}"
+        );
+        assert!(
+            stop.contains("s=$?; kill $(cat '/pid' 2>/dev/null) 2>/dev/null && echo cut >| '/pid'; exit $s; }"),
+            "{stop}"
+        );
+        assert!(!stop.contains("head -c"), "{stop}");
     }
 
     /// R19 + R23: the timeout path replays a filter only when the replay is provably pure. Every rule

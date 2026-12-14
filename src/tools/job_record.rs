@@ -94,9 +94,9 @@ pub struct JobRecord {
     /// on purpose: the wake hook ignores any other schema.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_path: Option<String>,
-    /// The `@cmd_*` handle that holds the producer's whole stream, for a job whose command is a
-    /// pipe the capture serves (`tee_splice_point`); the log holds the filter's output. Set when
-    /// the job ends. Absent, never `null`, for every other job, as `log_path` is.
+    /// The `@cmd_*` handle that holds the producer's stream up to where the filter stopped (one the
+    /// filter cut short ends in the truncation marker), for a job whose command is a pipe the capture
+    /// serves (`tee_splice_point`); the log holds the filter's output. Set when the job ends. Absent, never `null`, for every other job, as `log_path` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfiltered_output: Option<String>,
     /// The exit status of the pipe's producer, beside `exit_code`, which is the filter's. Set when
