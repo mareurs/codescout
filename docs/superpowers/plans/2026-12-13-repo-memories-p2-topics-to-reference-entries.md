@@ -157,7 +157,7 @@ What it showed:
 - **`language-patterns.md` had an uncommitted edit by a peer** (1.2 KB committed, 2.1 KB in the tree). The import read the working tree, so the peer's text is in the entry (0 lines missing), but the topic is now a stub. Tell the peer.
 - **A closed entry over the cap** (`bug-triage-2026-10-27`, 8,250 B with its reason) is accepted; `edit` allows it when the edit shrinks it.
 
-Left for Task 4: the 3 topics above, the 47 moved entries to triage, stays (6; `architecture` is being fixed by a peer, leave it until their commit), delete (1: `zz-probe-shared`), and the delete of the stubs (60 now) when the operator says so.
+Left for Task 4: the 3 topics above, the 47 moved entries to triage, stays (6; `architecture` is being fixed by a peer, leave it until their commit), delete (1: `zz-probe-shared`), and the delete of the stubs (50 now, counted on disk) when the operator says so.
 
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
