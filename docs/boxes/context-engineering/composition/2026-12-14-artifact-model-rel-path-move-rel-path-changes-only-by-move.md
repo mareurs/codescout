@@ -2,13 +2,14 @@
 kind: entry
 status: current
 title: 'artifact-model-rel-path-move: rel_path changes only by move'
+anchors:
+- docs/boxes/context-engineering/composition/files/2026-12-14-artifact-model-rel-path-move-rel-path-changes-only-by-move/artifact-model-rel-path-move.md sha256:8c18e7a9a7235163f361f045333e3eae55f7f9cd7adfa1266718b512a12bcbb3
 created: 2026-12-14
 entry_kind: fragment
 log:
 - '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-14 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 status_since: 2026-12-14
-anchors:
-- src/prompts/guides/librarian.md#@artifact-model-rel-path-move sha256:8c18e7a9a7235163f361f045333e3eae55f7f9cd7adfa1266718b512a12bcbb3
 ---
 
 **Holds:** `rel_path` is no frontmatter field; `update` cannot change it; use `move`.
