@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Rust 1.97.1 -> 1.99.1: findings and decision (2026-11-05)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/rust-toolchain-upgrade-20261105` on 2026-12-14.**
@@ -52,3 +53,7 @@ The operator decided on 2026-11-05 to move the pin from 1.97.1 to 1.99.1 and sai
 - Toolchains in rustup now: stable (1.99.1), 1.99.1, 1.97.1. The pacman `rustup` package has no update. Only the Docker eval image (`tools/setup-ab-eval/agent-cs.Dockerfile`) still pins 1.97.1; the operator told us to leave it.
 - Cleaned 2026-11-05: worktree rust-1.99.1, branch chore/rust-1.99.1, RAM slot-3 contents, toolchains 1.88 and 1.95.0. Kept 1.97.1: worktrees mutation-slot-0/1 and .codex/worktrees/615e/codescout pin it. sccache max is 20 GiB.
 - Open queue: tracker b9a5f911cf1cfcfa.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The decision was carried out: rustc is 1.99.1 and rust-toolchain.toml pins it (checked 2026-12-14). The release notes in it were read, not measured. The working document docs/research/2026-11-05-rust-toolchain-upgrade.md stays.

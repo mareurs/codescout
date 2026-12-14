@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Setup A/B fresh tasks: onboarding RA-22992 blocked, the dense embedder model file is gone from disk (2026-11-09)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/setup-ab-dense-model-missing-20261109` on 2026-12-14.**
@@ -21,3 +22,7 @@ Tried and ruled out: the repo copy /home/marius/work/claude/codescout/models/Cod
 Not done, needs the operator: (a) recover the lost file from the running container (root, read-only, from /proc/<pid>/map_files if llama.cpp still maps it; sudo is passwordless on this host but I did not use it), (b) convert a new gguf from the repo's models/CodeRankEmbed HF directory with a current llama.cpp (new bytes, so embeddings differ slightly from earlier study indexes), or (c) use another embedder for the new indexes (changes the arm). Also restore /home/marius/models so a restart of the live container works.
 
 Side effects cleaned: sab-qdrant, sab-dense, sab-sparse and volume sab-qv-index removed by exact name; no sab container or template volume left. A copy of the unusable repo gguf sits in fresh-tasks-v2-onb/models with NOTE.txt (can be deleted).
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A block in a study that has been idle since 2026-11-10: the dense model file was gone from /home/marius/models, and the two ways to recover it needed the operator. Its side effects were cleaned.

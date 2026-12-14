@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Sakana Fugu — Integration Analysis for codescout
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/sakana-fugu-integration` on 2026-12-14.**
@@ -42,3 +43,7 @@ Commercial, hosted, proprietary **multi-agent orchestration system exposed as a 
 - Source code fans out to an opaque frontier-model pool; opt-out is coarse. Deliberate decision needed for proprietary code.
 
 See also [[research/agent-memory-frameworks]].
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. Intelligence about an external product (researched 2026-06-25); the text itself says it will go stale and must be re-verified before use. Nothing was built from it.
