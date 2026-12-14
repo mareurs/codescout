@@ -1,74 +1,88 @@
-# Scratch box: plan and residual kinds, a frictions template, a sharper start prompt
+# Scratch box: plan, friction and residual kinds, promoted by role when the session is gone
 
-**Status:** short design, 2026-12-14. Not yet approved.
-**Size:** a small change (three small parts). It extends [[2026-11-21-box-lifetimes-templates-promotion-design]] (D1, D6) and the scratch box built in `docs/superpowers/plans/2026-11-29-scratch-box.md`.
+**Status:** short design, 2026-12-14, revised after the operator's decisions. Not yet approved.
+**Size:** a small change (four small parts). It extends [[2026-11-21-box-lifetimes-templates-promotion-design]] (D1, D4, D6) and the scratch box built in `docs/superpowers/plans/2026-11-29-scratch-box.md`.
 
 ## Intent
 
-A session gets a box for what it needs for a while and git must not hold: its plan, its tasks and what it leaves undone. The session learns at start what the box is and how short its life is. Problems with the box itself reach a permanent place, so the box improves.
+A session gets a box for what it needs for a while and git must not hold: its plan, its tasks, the problems it meets and the work it leaves undone. The session learns at start what the box is and how short its life is. What must outlive the session (frictions, residuals) reaches its permanent place by itself when the agent did not move it.
 
 The operator did not know `codescout box scratch` existed (2026-12-14). The box is built; the start text does not make a session use it. On 2026-12-14 six open entries stood in three sessions: handovers and todos, no plans.
 
 ## What exists (read 2026-12-14)
 
-- Template `scratch` (`src/cli/boxes/templates/scratch/readme.md`): lifetime `scratch`, singleton, kinds `note`, `todo`, `question`, `ruling`. Created by the first `codescout box scratch add`. Built in, so every project that runs codescout has it.
+- Template `scratch` (`src/cli/boxes/templates/scratch/readme.md`): lifetime `scratch`, singleton, kinds `note`, `todo`, `question`, `ruling`. The first `codescout box scratch add` creates the box. The template is built in, so every project that runs codescout has it.
 - Kinds are named in three places: the template readme, the `USAGE` string of `src/cli/boxes/scratch.rs`, and the test `the_scratch_template_is_a_singleton_session_box_with_four_kinds` (`src/cli/boxes/templates.rs`).
+- `sweep_one` (`scratch.rs`) handles the box of a session that is not live: it removes a box with no open entry, lists a box younger than 14 days, and for an older one writes each open entry to `expired.log` and removes the box. It has the resident root, not a checkout.
+- `roles::apply` (`src/cli/boxes/roles.rs`) replaces a role of `.codescout/box/roles.toml` in the key slot of a call and in the target of `new`. `scratch promote --to` does not resolve roles. This repository has no `roles.toml`.
 - The start text is `SCRATCH_SESSION_TEXT` in `hooks/scratch-pointer.mjs` of the `codescout-companion` plugin (another repository). Its comments record that a bare fact moved 0 of 6 fresh sessions and an instruction tied to a step of the task worked.
-- `codescout box new` lists no `frictions` template. `quality/frictions` of this repository has its own readme, with an `admit` gate and `scripts/friction-probe.py`; a project outside this one cannot make it with `box new`.
+- The companion has no `SessionEnd` hook. Its `Stop` hooks run at the end of every turn.
 
 ## Goals
 
-1. A session can file a `plan` (the steps of this session) and a `residual` (work it leaves undone) in its scratch box.
-2. The start text teaches the kinds, the expiry and the one duty at the end: promote or close.
-3. A template `frictions` makes a permanent collection in any project; the scratch readme and the start text name it.
+1. A session can file a `plan`, a `friction` and a `residual` in its scratch box, besides the four kinds of today.
+2. A `friction` is promoted to the role `frictions` and a `residual` to the role `residuals`. In this repository the roles are `quality/frictions` and `runtime/residuals`. Another repository sets its own roles in `.codescout/box/roles.toml` and has the same pattern.
+3. When a session is gone and its box still holds an open `friction` or `residual`, the sweep promotes it, so the agent need not.
+4. The start text teaches the kinds, the expiry, and what to do when work runs out: list the box; do, close or promote what is open; when every entry is closed or promoted, propose to the operator to end the session.
 
 ## Non-goals
 
-- Creating the box at session start. The first `add` still creates it. An eager box would leave an empty box for every subagent.
-- A `friction` kind in the scratch box. A friction must outlive the session; scratch does not.
-- Changing the 14-day expiry, `promote`, or the root view.
+- A `frictions` template or a second collection in the scratch box. One box, one collection, more kinds.
+- Creating the box at session start. The first `add` still creates it.
+- A `SessionEnd` hook, and a new `Stop` hook. Both stay possible later (see Revisit).
+- Changing the 14-day expiry, `promote` by a named target, or the root view.
 
 ## Anti-goals
 
-- A second way to do one job. `residual` promotes into the existing `residuals` template; it does not get its own collection.
-- The heavy machinery of `quality/frictions` (admission gate, probe script) in the generic template. A project that wants it adds it.
+- A second way to do one job: a friction is filed once, in the scratch box, and promoted by the same `promote` code the agent uses.
+- Losing an entry silently. A role that is missing, or a target that refuses the entry, leaves the entry open, and the expiry log names it as today.
+- A reprimand at every turn end. The "out of work" duty is text at start, not a blocking hook.
 
-## Approaches (frictions)
+## Approaches
 
-1. **A `friction` kind in the scratch box.** Cheap to write. A friction not promoted dies after 14 days, so what is worth keeping is lost first.
-2. **A new template `frictions`: a permanent ledger in git.** The session files there directly. Nothing expires. Costs one template. **Picked** (operator answer via Broca, 2026-12-14).
-3. **Only the existing `quality/frictions`.** No new surface, but it exists in this repository only, so it fails "reusable in other projects".
+**Where frictions live.** (1) A `friction` kind in the scratch box; (2) a new `frictions` template, a permanent ledger; (3) only the existing `quality/frictions`. The operator first picked 2, then replaced it: the collection stays in the scratch box as a kind, and the system promotes it (this design). The objection to (1), that a friction dies after 14 days, no longer holds because Goal 3 moves it.
+
+**Who moves it when the agent did not.** (A) a new `SessionEnd` hook: runs in the session's own checkout, but exists for Claude Code only and misses a killed session; (B) the sweep promotes before it removes: works for every client and after a crash, but the command that writes into git-tracked files is the root view, and it writes into the checkout of the session that runs it; (C) both. **B picked** (operator answer via Broca, 2026-12-14).
 
 ## Decisions
 
-**D1 — Two kinds.** `plan` and `residual` join `note`, `todo`, `question`, `ruling`. `plan` ends `done` or `dropped`. `residual` is promoted (to `runtime/residuals` or a box the project names) or closed. The name `residual` follows the `worklog` template and `residuals`. *My call:* the operator said "reziduuri" and "plan".
+**D1 — Three kinds.** `plan` (the steps of this session; ends `done` or `dropped`), `friction` (a call cost a turn, or a codescout surface misled; promoted) and `residual` (work left undone; promoted) join `note`, `todo`, `question`, `ruling`. The names follow the `worklog` template. *My call:* the field set stays empty; a friction body says the tool and what happened, as `quality/frictions` does.
 
-**D2 — The template `frictions`.** A built-in ledger, one per project, default address `quality/frictions`. Kind `friction`; fields `severity` (low, med, high) and `tool`; statuses `inbox`, `open`, `fixed`, `wontfix`, `duplicate`. No `admit` gate. In this repository `quality/frictions` stays as it is; the new template does not replace it. *My call:* the field set is the smallest that ranks entries; the builder may add `session`.
+**D2 — Roles name the targets.** `scratch promote --to` accepts a role: it resolves a name with no `/` through `roles::load`, as `apply` does for `new`. A kind has a default role: `friction` → `frictions`, `residual` → `residuals`; `promote <entry>` with no `--to` uses it. In this repository, `.codescout/box/roles.toml` is added with `frictions = "quality/frictions"` and `residuals = "runtime/residuals"`.
 
-**D3 — The start text.** `SCRATCH_SESSION_TEXT` is rewritten as an instruction tied to a step of the task: file a plan when you plan, a residual when you leave work undone, a friction when a call cost you a turn. It states that the box expires 14 days after the session stops, and that `plan` and `residual` entries must be promoted or closed before the end. The text keeps the current byte budget order of magnitude; the builder measures it.
+**D3 — The sweep promotes.** `sweep_one` for a session that is not live, before it removes the box or writes `expired.log`: each open `friction` and `residual` is promoted through D2. An entry that cannot be promoted (no role, refusal) stays open and follows today's rule. The promoted entry carries `**Promoted from:**` with the session id, so a reader sees it was moved by the sweep. *My call:* it runs at once when the session is not live, without waiting for 14 days, because the point is that nothing is lost.
 
-**D4 — The scratch readme.** It lists six kinds and names `codescout box frictions note --tool scratch` as the place for a problem with the scratch box itself.
+**D4 — The start text.** `SCRATCH_SESSION_TEXT` is rewritten as instructions tied to steps: file a `plan` when you plan, a `friction` when a call cost you a turn, a `residual` when you leave work undone. It states that the box expires 14 days after the session stops, that a dead session's `friction` and `residual` are promoted by the next `codescout box`, and the "out of work" duty of Goal 4. The builder keeps it as short as seven kinds allow and measures it with fresh sessions, as the hook's comments describe.
+
+**D5 — The scratch readme.** It lists the seven kinds and the default role of `friction` and `residual`.
 
 ## Constraints
 
 - Written in English (repository rule). Agent-facing text states the current situation only, with no history.
 - The hook text lives in another repository (`codescout-companion`, marketplace `sdd-misc-plugins`). Its change ships on its own release path, after the binary change.
-- `./scripts/gate.sh` before completion; targeted tests in a worktree.
-- Prompt-surface rule: a behaviour change updates the prompt surfaces in the same change (`src/prompts/README.md`).
+- `promote` commits nothing. `quality/frictions` has `commit: batched`; the commit of a promoted entry follows that collection's own rule. The builder checks what commits an entry that the sweep promoted.
+- `./scripts/gate.sh` before completion; targeted tests in a worktree. Prompt-surface rule: update the prompt surfaces in the same change (`src/prompts/README.md`).
 
 ## What this costs against the IRON LAW
 
-- Simplicity: one new template. Justified: without it, other projects have no home for frictions.
-- Token economy: the start text grows. The builder keeps it as short as the six kinds allow.
+- Simplicity: no new template and no new hook; three kinds and one function. The root view gains a writer, which is the cost of covering every client.
+- Token economy: the start text grows by about three kinds. The builder keeps it short.
+- Lenient: a `promote` with no `--to` does what the agent meant, by the kind's default role.
+
+## Revisit when
+
+- The measurement shows the start text does not move fresh sessions to the "out of work" duty: add a `Stop` hook for it.
+- A killed session's entries land in the wrong checkout too often: add the `SessionEnd` hook (A).
 
 ## Left to the builder
 
-- Whether the template `frictions` ships a `scripts/note.py` (the `note` verb that attaches failed calls, as in `quality/frictions`) or only the core verbs.
-- The exact wording of D3, tested with fresh sessions (the hook's own comments give the method: tie the instruction to a step).
+- Which checkout the sweep writes into when `codescout box` runs in a linked worktree (the worktree writes its own files, per the box card).
 - How a project outside this repository sends frictions upstream (skill `export-feedback` exists).
+- The exact wording of D4.
 
 ## Not verified
 
-- That `entry_kinds` is the only place the binary validates kinds for a scratch box (three mentions found by grep; no other `ruling` use in `src/` is a kind list).
+- That `entry_kinds` is the only place the binary validates kinds for a scratch box (three mentions found by grep).
+- That the root view can call the `add` of another collection, which `promote` needs, from `sweep_one`, which holds a resident root and no `Place` of a checkout.
+- What commits a promoted entry that a sweep wrote (see Constraints).
 - The release path of the companion plugin source repository.
-- Whether `box new frictions` can use a default address of `quality/frictions` for a project with no `quality` box.
