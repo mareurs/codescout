@@ -172,7 +172,17 @@ What the triage found that was not an archive: the `structural_edit` row of `whi
 
 What the delete left behind: 33 of the 53 names are quoted as a memory name in about 100 places outside the boxes. Most are archived issues and plans, which describe history and are not edited. Six were comments in live code, scripts and tests; they now name the box entry (`057158dd2` for `src/server.rs`, `75695d737` for the other five). The gate on that change was green except one test (`companion_surfaces_reference_only_real_tools`) that a peer fixed in `171c66b20` after the gate had started; the test alone passes on the final tree, and the full gate was not run again. Lesson for the next delete: search for the topic names in code and scripts first, and write the box key in a comment, not a memory name.
 
-Left: stays (6 topics and `onboarding`; needs `src/map/mod.rs` `MEMORY_ROWS`, `src/map/gather.rs` and prompt edits with the gate).
+**Stays group done 2026-12-14, in a form the scout changed** (recon `2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map`; the operator chose variant A). There is no code change in `src/map/`: the topics are product surface for every project, and only three were over the 8 KB cap. Each of the three moved its one big section to a `knowledge/reference` entry, after the section was checked against the tree, and kept a pointer:
+
+| Topic | Moved | Entry | Topic size | Commit |
+|-|-|-|-|-|
+| `development-commands` | the pre-commit gate | `the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of` | 11,612 → 4,974 B | `882c5645d` |
+| `architecture` | Module Structure | `module-structure-of-src-which-concern-owns-which-subtree` | 12,637 → 6,767 B | `679e57ffb` |
+| `conventions` | Environment-Agnostic Tuning; Testing Patterns | `environment-agnostic-tuning-never-ship-a-measured-constant`, `testing-patterns-the-cache-invalidation-sandwich-no-env` | 13,311 → 7,652 B | `c2de3482f` |
+
+The other four stay untouched: `gotchas` is a stub that points to the box `laws`, `onboarding` is a flow file, `domain-glossary` (4.1 KB) and `project-overview` (2.6 KB) are under the cap. The checks found wrong text in each moved section (for example four paths in `architecture` that no longer resolve), and the entries carry the corrected text with the check date. `topic_cap_bytes = 8192` in `.codescout/project.toml` stops regrowth after the next `./scripts/rb.sh` and `/mcp`.
+
+Left in Task 4: nothing. Groups 0 to 2, the `reference` triage, the delete of `zz-probe-shared` (`2103c4bdc`) and the delete of the 53 stubs are recorded above; the stays group was the last.
 
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
