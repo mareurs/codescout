@@ -2025,11 +2025,18 @@ fn the_path_parameter_of_symbols_states_what_a_name_search_costs() {
     let text = schema["properties"]["path"]["description"]
         .as_str()
         .expect("`path` has a string description");
-    for part in [" ms", " s ", "no path", "unknown"] {
+    // The numbers are medians of the builds that carry the directory-search fix (usage.db,
+    // recipe `tool-cost.py`). Re-measure before you change one, and change this test with it.
+    for part in [
+        "under 0.1 s on a file",
+        "under 1 s on a directory",
+        "3 to 5 s with no path",
+        "unknown",
+    ] {
         assert!(
             text.contains(part),
-            "the `path` description of `symbols` must name `{part}` (cost on a file in ms, on a \
-             directory and with no path in s, and when no path is right); it says: {text}"
+            "the `path` description of `symbols` must say `{part}` (the cost of a name search on \
+             a file, on a directory and with no path, and when no path is right); it says: {text}"
         );
     }
 }
