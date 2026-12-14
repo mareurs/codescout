@@ -740,9 +740,9 @@ fn a_dead_friction_with_no_frictions_collection_stays_open_and_the_view_answers(
         .lines()
         .find(|l| l.starts_with("scratch: s-0: "))
         .unwrap_or_else(|| panic!("a promote line is in the root view: {}", all(&o)));
-    assert!(
-        line.starts_with("scratch: s-0: promoted 0, left open 1 ("),
-        "{line}"
+    assert_eq!(
+        line, "scratch: s-0: promoted 0, left open 1 (no target for kind friction)",
+        "{text}"
     );
     // The sweep lists the box with its expiry, as it lists any box with an open entry.
     assert!(
@@ -760,10 +760,21 @@ fn a_dead_friction_with_no_frictions_collection_stays_open_and_the_view_answers(
     assert!(list.contains(&key), "the entry stays open: {list}");
 }
 
-// mutation: resolve the checkout of the promote step from the main checkout instead of the call's
-// `--project`; the entry then lands in the main checkout.
+/// Every file below `dir` with its bytes, sorted.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    files_under(dir)
+        .into_iter()
+        .map(|f| {
+            let bytes = std::fs::read(&f).unwrap();
+            (f, bytes)
+        })
+        .collect()
+}
+
+// mutation: run the promote step in a linked worktree; the dead session's entry then lands on the
+// worktree's branch and its source is marked promoted.
 #[test]
-fn a_linked_worktree_promotes_into_its_own_checkout() {
+fn a_linked_worktree_promotes_nothing() {
     let fx = fx();
     collection(&fx, "work/residuals", "residual");
     commit_all(&fx);
@@ -772,25 +783,30 @@ fn a_linked_worktree_promotes_into_its_own_checkout() {
         &fx.root,
         &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "wt"],
     );
-    let key = dead_entry(&fx, "s-0", "residual", "Left over", DAY * 2);
+    dead_entry(&fx, "s-0", "residual", "Left over", DAY * 2);
+    let box_before = snapshot(&fx.boxes().join("s-0"));
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
+    assert_eq!(git(&wt, &["status", "--porcelain"]), "");
     let o = boxed(&fx, claude("s-1"), &["--project", wt.to_str().unwrap()]);
     let text = out(ok(&o));
+    assert!(!all(&o).contains("scratch: s-0: promoted"), "{}", all(&o));
+    assert_eq!(snapshot(&fx.boxes().join("s-0")), box_before, "{text}");
+    assert!(entries_in(&wt.join("docs/boxes/work/residuals")).is_empty());
+    assert!(entries_in(&fx.root.join("docs/boxes/work/residuals")).is_empty());
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), "", "{text}");
+    assert_eq!(git(&wt, &["status", "--porcelain"]), "", "{text}");
+    // The root view of the main checkout promotes it.
+    let o = boxed(&fx, claude("s-1"), &[]);
     assert!(
-        text.lines()
+        out(ok(&o))
+            .lines()
             .any(|l| l == "scratch: s-0: promoted 1, left open 0"),
         "{}",
         all(&o)
     );
-    let filed = entries_in(&wt.join("docs/boxes/work/residuals"));
-    assert_eq!(filed.len(), 1, "{filed:?}");
-    let entry = std::fs::read_to_string(&filed[0]).unwrap();
-    assert!(
-        entry.contains(&format!("scratch box of session s-0, entry {key}")),
-        "{entry}"
-    );
-    assert!(
-        entries_in(&fx.root.join("docs/boxes/work/residuals")).is_empty(),
-        "nothing in the main checkout"
+    assert_eq!(
+        entries_in(&fx.root.join("docs/boxes/work/residuals")).len(),
+        1
     );
 }
 

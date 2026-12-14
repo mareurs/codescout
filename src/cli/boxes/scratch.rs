@@ -14,7 +14,7 @@
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
@@ -786,7 +786,7 @@ impl Scratch<'_> {
             Err(refused) => return Ok(refused),
         };
         let out = self
-            .promote_entry(&found, &to, kind.as_deref(), &fields, place)
+            .promote_entry(&found, &to, kind.as_deref(), &fields, place, Mover::Agent)
             .await?;
         // A refusal carries no notes, as the target's own refusal never did.
         Ok(if out.code == 2 {
@@ -846,7 +846,8 @@ impl Scratch<'_> {
 
     /// The entry `found`, whole, filed in `to` through its own `add` with the fields of the
     /// destination (`fields`, and the defaults of [`PROMOTE_FIELDS`] for a declared field the call
-    /// did not give), and only then `promoted` here. `kind` overrides the kind of the entry.
+    /// did not give), and only then `promoted` here. `kind` overrides the kind of the entry. The
+    /// `**Promoted from:**` line names the root view that moved it, when `mover` is one.
     async fn promote_entry(
         &self,
         found: &Found,
@@ -854,15 +855,13 @@ impl Scratch<'_> {
         kind: Option<&str>,
         fields: &[(String, String)],
         place: &Place<'_>,
+        mover: Mover<'_>,
     ) -> Result<Outcome, anyhow::Error> {
         let loaded = self.load()?;
         let body = frontmatter::parse(&found.text)
             .map(|(_, body)| body.trim().to_string())
             .unwrap_or_default();
-        let from = format!(
-            "**Promoted from:** scratch box of session {}, entry {}",
-            self.id, found.key
-        );
+        let from = format!("{}{}", promoted_from(self.id, &found.key), mover.said());
         let body = if body.is_empty() {
             format!("{from}\n")
         } else {
@@ -917,13 +916,7 @@ impl Scratch<'_> {
         };
         let not_committed =
             (filed.code != 0).then(|| not_committed_line(&target_key, to, &flat(&reason)));
-        let closed = format!("**Promoted to:** {to}, entry {target_key}");
-        let marked = self
-            .closed_text(&loaded, &found.text, PROMOTED, Some(&closed))
-            .and_then(|text| {
-                atomic_write(&found.path, &text)
-                    .map_err(|e| format!("cannot write {}: {e}", found.path.display()))
-            });
+        let marked = self.mark_promoted(&loaded, found, to, &target_key);
         let mut out = filed;
         match marked {
             Ok(()) => {
@@ -960,28 +953,21 @@ impl Scratch<'_> {
         Ok(out)
     }
 
-    /// The open entry `key` promoted as `promote <entry>` with no `--to`: to the default target of its
-    /// kind, with no field given. `Err` is why it stays open, a refusal of the target or an error.
-    async fn promote_default(
+    /// The source `found` moved to `promoted`, its `## Closed` section naming the entry `target_key`
+    /// of `to`.
+    fn mark_promoted(
         &self,
         loaded: &LoadedCollection,
-        key: &str,
-        place: &Place<'_>,
+        found: &Found,
+        to: &str,
+        target_key: &str,
     ) -> Result<(), String> {
-        let found = self.entry(loaded, key)?;
-        let to = target_of(place.root, &found.kind, None)?;
-        let out = self
-            .promote_entry(&found, &to, None, &[], place)
-            .await
-            .map_err(|e| one_line(&e))?;
-        if out
-            .stdout
-            .contains(&format!("scratch entry {}: promoted", found.key))
-        {
-            return Ok(());
-        }
-        let said = out.stdout.trim();
-        Err(said.strip_prefix("NOT DONE — ").unwrap_or(said).to_string())
+        let closed = format!("**Promoted to:** {to}, entry {target_key}");
+        self.closed_text(loaded, &found.text, PROMOTED, Some(&closed))
+            .and_then(|text| {
+                atomic_write(&found.path, &text)
+                    .map_err(|e| format!("cannot write {}: {e}", found.path.display()))
+            })
     }
 
     /// `end`: remove the box when no entry is open, else refuse and name the open ones.
@@ -1034,6 +1020,83 @@ struct Found {
     text: String,
 }
 
+/// Who moves a scratch entry into a box of the checkout: the agent with its own `promote`, or the
+/// root view of a call (its session id, `None` when it has none).
+#[derive(Debug, Clone, Copy)]
+enum Mover<'a> {
+    Agent,
+    RootView { caller: Option<&'a str> },
+}
+
+impl Mover<'_> {
+    /// What the `**Promoted from:**` line says after its entry: nothing for the agent.
+    fn said(&self) -> String {
+        match self {
+            Mover::Agent => String::new(),
+            Mover::RootView { caller: Some(id) } => {
+                format!(" (moved by the root view of session {id})")
+            }
+            Mover::RootView { caller: None } => {
+                " (moved by the root view of a call with no session)".to_string()
+            }
+        }
+    }
+}
+
+/// The `**Promoted from:**` line of the entry `key` of the scratch box of session `id`, without the
+/// mover.
+fn promoted_from(id: &str, key: &str) -> String {
+    format!("**Promoted from:** scratch box of session {id}, entry {key}")
+}
+
+/// Whether `text` holds the `**Promoted from:**` line of the entry `key` of session `id`, with or
+/// without its mover.
+fn carries_promoted_from(text: &str, id: &str, key: &str) -> bool {
+    let line = promoted_from(id, key);
+    text.lines().map(str::trim_end).any(|l| {
+        l == line
+            || l.strip_prefix(line.as_str())
+                .is_some_and(|rest| rest.starts_with(" (moved by "))
+    })
+}
+
+/// The collections of the checkout `root` that `to` names: the one it aims at, or each collection of
+/// the box it names. `None` when it names none that loads.
+fn target_collections(root: &Path, to: &str) -> Option<Vec<LoadedCollection>> {
+    use crate::librarian::lifecycle::collection::load_collection_lenient;
+    let found: Vec<LoadedCollection> = match super::names::aim(root, to) {
+        super::names::Aim::Collection(target) => load_collection_lenient(root, &target)
+            .ok()
+            .into_iter()
+            .collect(),
+        super::names::Aim::Box { collections, .. } => collections
+            .iter()
+            .filter_map(|a| load_collection_lenient(root, &a.to_string()).ok())
+            .collect(),
+    };
+    (!found.is_empty()).then_some(found)
+}
+
+/// The key of the entry of `targets` that holds the `**Promoted from:**` line of the scratch entry
+/// `found` of session `id`: the entry a run filed before it stopped. Only the entries with the title
+/// of `found` are read.
+fn filed_before(
+    root: &Path,
+    targets: &[LoadedCollection],
+    found: &Found,
+    id: &str,
+) -> Option<String> {
+    targets
+        .iter()
+        .flat_map(|loaded| loaded.node().entries.iter())
+        .filter(|entry| entry.meta.title == found.title)
+        .find(|entry| {
+            std::fs::read_to_string(root.join(&entry.rel_path))
+                .is_ok_and(|text| carries_promoted_from(&text, id, &found.key))
+        })
+        .map(|entry| entry.key.to_string())
+}
+
 /// The line for a promote whose target answered with exit 1 and a key: the entry is filed, and a
 /// step after the filing failed. A failed commit leaves the files in the working tree; a failed step
 /// after a good commit leaves nothing to commit.
@@ -1084,7 +1147,8 @@ fn with_keys(stdout: &str, keys: &[(&str, Value)]) -> String {
 /// How long a scratch box of a session that is not live stays after its newest file changed.
 pub(super) const SCRATCH_TTL_DAYS: u64 = 14;
 
-/// A box with a file changed less than this long ago is never removed.
+/// A box with a file changed less than this long ago is never removed, and its entries are never
+/// promoted by the root view.
 pub(super) const SCRATCH_FRESH_GUARD_SECS: u64 = 3600;
 
 /// The most listed boxes the root view's text shows, soonest expiry first; the rest are counted.
@@ -1141,7 +1205,7 @@ pub(super) fn report_and_expire(
 
 /// The step of the root view that promotes the open `friction` and `residual` entries of the scratch
 /// boxes of the sessions that are gone, into the checkout of the call, before the view reads the
-/// boxes: one line per box that held one ([`promote_dead_in`]). Any other call gets no line.
+/// boxes ([`promote_dead_in`], worded by [`promote_lines`]). Any other call gets no line.
 pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) -> Vec<String> {
     if !super::skeleton::is_bare_view(args) {
         return Vec::new();
@@ -1150,32 +1214,88 @@ pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) 
     let Ok(root) = super::project_root(args, cwd) else {
         return Vec::new();
     };
+    // The scratch boxes are shared by every worktree of the repository: an entry promoted here would
+    // live only on the worktree's branch, and a branch dropped unmerged would lose it. Only the main
+    // checkout promotes.
+    if crate::util::path_security::is_linked_worktree(&root) {
+        return Vec::new();
+    }
     let Ok(boxes_dir) = resident::scratch_boxes_dir(&root) else {
         return Vec::new();
     };
     let liveness = super::liveness::liveness_from(crate::platform::home_dir());
     let rec = Recorder::of(session);
-    promote_dead_in(
+    let all = promote_dead_in(
         &root,
         &boxes_dir,
         session.id.as_deref(),
         &*liveness,
         &rec,
         SystemTime::now(),
+        SCRATCH_PROMOTE_BUDGET,
     )
-    .await
+    .await;
+    promote_lines(&all, super::wants_json(args))
 }
 
-/// [`promote_dead`] for the checkout `root` and the scratch boxes under `boxes_dir`, at `now`.
-///
-/// Per box folder (skipping `own` and what [`report_and_expire`] skips): a live session's box, a box
-/// with a file changed less than [`SCRATCH_FRESH_GUARD_SECS`] ago, and a box that cannot be read
-/// are left alone (the sweep of the view reports the last). Each open entry of a kind of
-/// [`PROMOTE_TARGETS`] is promoted to the default target of its kind, as `promote <entry>` with no
-/// `--to` does, and the new entry is written or recorded through `rec` as any `add` of the caller.
-/// A refusal or an error leaves the entry open and is counted; it never stops the other entries or
-/// boxes. The line of a box: `scratch: <id>: promoted <n>, left open <m>`, with the first refusal
-/// in parentheses when `m > 0`.
+/// How long the promote step of the root view may take. The companion's SessionStart hook runs
+/// `codescout box --json` and kills it after 3000 ms, and the view itself needs part of that. An
+/// entry the step has no time left for stays open for the next root view.
+const SCRATCH_PROMOTE_BUDGET: Duration = Duration::from_millis(1500);
+
+/// The cause of an entry left open because the step ran out of [`SCRATCH_PROMOTE_BUDGET`].
+const BUDGET_SPENT: &str = "time budget spent";
+
+/// The cause of an entry left open because another writer held the project write lock.
+const LOCK_BUSY: &str = "write lock busy";
+
+/// What the promote step of the root view did with one scratch box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Promoted {
+    pub session: String,
+    pub promoted: usize,
+    pub left: usize,
+    /// Why the first entry left open stays open: a short fixed cause.
+    pub cause: Option<String>,
+}
+
+impl Promoted {
+    fn line(&self) -> String {
+        let mut line = format!(
+            "scratch: {}: promoted {}, left open {}",
+            self.session, self.promoted, self.left
+        );
+        if let Some(cause) = &self.cause {
+            let _ = write!(line, " ({cause})");
+        }
+        line
+    }
+}
+
+/// The lines of the promote step: one per box, the boxes with an entry left open capped at
+/// [`SCRATCH_LISTED_SHOWN`] and the rest counted on one line (`--json` gives them all).
+pub(super) fn promote_lines(all: &[Promoted], json: bool) -> Vec<String> {
+    let (mut lines, mut shown, mut more) = (Vec::new(), 0, 0);
+    for p in all {
+        if p.left > 0 && !json {
+            if shown == SCRATCH_LISTED_SHOWN {
+                more += 1;
+                continue;
+            }
+            shown += 1;
+        }
+        lines.push(p.line());
+    }
+    if more > 0 {
+        lines.push(format!(
+            "scratch: {more} more boxes with entries left open (codescout box --json)"
+        ));
+    }
+    lines
+}
+
+/// [`promote_dead`] for the checkout `root` and the scratch boxes under `boxes_dir`, at `now`,
+/// within `budget`.
 pub(super) async fn promote_dead_in(
     root: &Path,
     boxes_dir: &Path,
@@ -1183,7 +1303,8 @@ pub(super) async fn promote_dead_in(
     liveness: &dyn Fn(&str) -> Liveness,
     rec: &Recorder,
     now: SystemTime,
-) -> Vec<String> {
+    budget: Duration,
+) -> Vec<Promoted> {
     let today = DateTime::<Utc>::from(now).date_naive();
     let dir_of = |id: &str| Ok(boxes_dir.join(id));
     let place = Place {
@@ -1192,69 +1313,163 @@ pub(super) async fn promote_dead_in(
         rec,
         today,
     };
-    let mut lines = Vec::new();
+    let mut step = PromoteStep {
+        place: &place,
+        deadline: Instant::now() + budget,
+        lock_root: crate::cli::write_lock::lock_root_for(root, root),
+        mover: Mover::RootView { caller: own },
+        halt: None,
+    };
+    let mut all = Vec::new();
     for id in session_box_ids(boxes_dir, own) {
-        if let Some(line) = promote_box(boxes_dir, &id, liveness, now, &place).await {
-            lines.push(line);
+        if let Some(p) = step.promote_box(boxes_dir, &id, liveness, now).await {
+            all.push(p);
         }
     }
-    lines
+    all
 }
 
-/// [`promote_dead_in`] for the box of `id`: its line, or `None` when it was left alone or held no
-/// open entry to promote.
-async fn promote_box(
-    boxes_dir: &Path,
-    id: &str,
-    liveness: &dyn Fn(&str) -> Liveness,
-    now: SystemTime,
-    place: &Place<'_>,
-) -> Option<String> {
-    if matches!(liveness(id), Liveness::Live { .. }) {
-        return None;
-    }
-    let dir = boxes_dir.join(id);
-    // A clock that puts a file in the future makes it fresh, as in `sweep_one`.
-    let newest = newest_mtime(&dir).ok()??;
-    if now.duration_since(newest).unwrap_or_default().as_secs() < SCRATCH_FRESH_GUARD_SECS {
-        return None;
-    }
-    let scratch = Scratch {
-        dir: &dir,
-        id,
-        own: false,
-        json: false,
-        today: place.today,
-    };
-    let loaded = scratch.load().ok()?;
-    let keys: Vec<String> = rows(&loaded)
-        .iter()
-        .filter(|row| {
-            row.live
-                && PROMOTE_TARGETS
-                    .iter()
-                    .any(|(kind, _)| *kind == row.node.meta.entry_kind)
-        })
-        .map(|row| row.node.key.to_string())
-        .collect();
-    if keys.is_empty() {
-        return None;
-    }
-    let (mut promoted, mut left, mut first) = (0, 0, None);
-    for key in &keys {
-        match scratch.promote_default(&loaded, key, place).await {
-            Ok(()) => promoted += 1,
-            Err(why) => {
-                left += 1;
-                first.get_or_insert(why);
+/// One run of the promote step: where it files, until when it may run, which lock it must find
+/// free, who it says moved the entries, and the cause that stopped it, once one did.
+struct PromoteStep<'a> {
+    place: &'a Place<'a>,
+    deadline: Instant,
+    lock_root: PathBuf,
+    mover: Mover<'a>,
+    halt: Option<&'static str>,
+}
+
+impl PromoteStep<'_> {
+    /// The box of `id`: what was done, or `None` when it was left alone or held no open entry to
+    /// promote. A live session's box, a box with a file changed less than
+    /// [`SCRATCH_FRESH_GUARD_SECS`] ago and a box that cannot be read are left alone (the sweep of
+    /// the view reports the last).
+    async fn promote_box(
+        &mut self,
+        boxes_dir: &Path,
+        id: &str,
+        liveness: &dyn Fn(&str) -> Liveness,
+        now: SystemTime,
+    ) -> Option<Promoted> {
+        if matches!(liveness(id), Liveness::Live { .. }) {
+            return None;
+        }
+        let dir = boxes_dir.join(id);
+        // A clock that puts a file in the future makes it fresh, as in `sweep_one`.
+        let newest = newest_mtime(&dir).ok()??;
+        if now.duration_since(newest).unwrap_or_default().as_secs() < SCRATCH_FRESH_GUARD_SECS {
+            return None;
+        }
+        let scratch = Scratch {
+            dir: &dir,
+            id,
+            own: false,
+            json: false,
+            today: self.place.today,
+        };
+        let loaded = scratch.load().ok()?;
+        let keys: Vec<String> = rows(&loaded)
+            .iter()
+            .filter(|row| {
+                row.live
+                    && PROMOTE_TARGETS
+                        .iter()
+                        .any(|(kind, _)| *kind == row.node.meta.entry_kind)
+            })
+            .map(|row| row.node.key.to_string())
+            .collect();
+        if keys.is_empty() {
+            return None;
+        }
+        let mut p = Promoted {
+            session: id.to_string(),
+            promoted: 0,
+            left: 0,
+            cause: None,
+        };
+        for key in &keys {
+            match self.promote_one(&scratch, &loaded, key).await {
+                Ok(()) => p.promoted += 1,
+                Err(cause) => {
+                    p.left += 1;
+                    p.cause.get_or_insert(cause);
+                }
             }
         }
+        Some(p)
     }
-    let mut line = format!("scratch: {id}: promoted {promoted}, left open {left}");
-    if let Some(why) = first {
-        let _ = write!(line, " ({})", flat(&why));
+
+    /// The open entry `key` promoted as `promote <entry>` with no `--to` would: to the default target
+    /// of its kind, with no field given. An entry the target already holds with this entry's
+    /// `**Promoted from:**` line (a run that stopped between the target's `add` and the mark of the
+    /// source) is marked, and filed no second time. The step never waits on the project write lock:
+    /// a lock held by another writer, or a spent budget, stops it, and every entry after that stays
+    /// open. `Err` is the short cause the entry stays open.
+    async fn promote_one(
+        &mut self,
+        scratch: &Scratch<'_>,
+        loaded: &LoadedCollection,
+        key: &str,
+    ) -> Result<(), String> {
+        if let Some(cause) = self.halt {
+            return Err(cause.to_string());
+        }
+        let Some(remaining) = self
+            .deadline
+            .checked_duration_since(Instant::now())
+            .filter(|r| !r.is_zero())
+        else {
+            return Err(self.stop(BUDGET_SPENT));
+        };
+        let root = self.place.root;
+        let found = scratch
+            .entry(loaded, key)
+            .map_err(|_| "cannot read the entry".to_string())?;
+        let no_target = || format!("no target for kind {}", found.kind);
+        let to = target_of(root, &found.kind, None).map_err(|_| no_target())?;
+        let targets = target_collections(root, &to).ok_or_else(no_target)?;
+        if let Some(target_key) = filed_before(root, &targets, &found, scratch.id) {
+            return scratch
+                .mark_promoted(loaded, &found, &to, &target_key)
+                .map_err(|_| "cannot mark the scratch entry".to_string());
+        }
+        // Try the lock once: a free one is taken and dropped, a held one stops the step. The `add`
+        // below takes it again, with its own wait, bounded by what is left of the budget.
+        match crate::cli::write_lock::take_at(
+            &self.lock_root,
+            Duration::ZERO,
+            "box scratch promote",
+        )
+        .await
+        {
+            Ok(guard) => drop(guard),
+            Err(_) => return Err(self.stop(LOCK_BUSY)),
+        }
+        let filing = scratch.promote_entry(&found, &to, None, &[], self.place, self.mover);
+        let out = match tokio::time::timeout(remaining, filing).await {
+            Err(_) => return Err(self.stop(BUDGET_SPENT)),
+            Ok(Err(_)) => return Err(format!("error writing {to}")),
+            Ok(Ok(out)) => out,
+        };
+        if out
+            .stdout
+            .contains(&format!("scratch entry {}: promoted", found.key))
+        {
+            Ok(())
+        } else if out.stdout.contains("a live entry already has this title") {
+            Err(format!("{to} holds a live entry with this title"))
+        } else if out.code != 2 && target_key_of(&out.stdout, false).is_some() {
+            Err("filed, and the scratch entry is not marked".to_string())
+        } else {
+            Err(format!("{to} refused it"))
+        }
     }
-    Some(line)
+
+    /// Stop the step for `cause`: every entry after this one stays open with it.
+    fn stop(&mut self, cause: &'static str) -> String {
+        self.halt = Some(cause);
+        cause.to_string()
+    }
 }
 
 /// The ids of the scratch boxes under `boxes_dir`, sorted: every folder but `own`, [`EXPIRED_LOG`]
@@ -3186,13 +3401,27 @@ mod promote_dead_tests {
             super::expiry_tests::set_mtimes(&self.boxes().join(id), self.now - AGE);
         }
 
-        /// The step of the root view, as the caller `own` with the recorder `rec`.
+        /// The step of the root view, as the caller `own` with the recorder `rec`: its text lines.
         async fn promote(
             &self,
             own: Option<&str>,
             liveness: &dyn Fn(&str) -> Liveness,
             rec: &Recorder,
         ) -> Vec<String> {
+            let all = self
+                .promote_within(own, liveness, rec, SCRATCH_PROMOTE_BUDGET)
+                .await;
+            promote_lines(&all, false)
+        }
+
+        /// The step of the root view within `budget`: what it did per box.
+        async fn promote_within(
+            &self,
+            own: Option<&str>,
+            liveness: &dyn Fn(&str) -> Liveness,
+            rec: &Recorder,
+            budget: Duration,
+        ) -> Vec<Promoted> {
             promote_dead_in(
                 self.checkout.path(),
                 &self.boxes(),
@@ -3200,8 +3429,23 @@ mod promote_dead_tests {
                 liveness,
                 rec,
                 self.now,
+                budget,
             )
             .await
+        }
+
+        /// The file names of the entries filed in the collection `docs/boxes/<address>`.
+        fn filed_names(&self, address: &str) -> Vec<String> {
+            let dir = self.checkout.path().join(format!("docs/boxes/{address}"));
+            let Ok(read) = std::fs::read_dir(&dir) else {
+                return Vec::new();
+            };
+            let mut names: Vec<String> = read
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .filter(|n| n != "readme.md")
+                .collect();
+            names.sort();
+            names
         }
 
         fn entry_path(&self, id: &str, key: &str) -> PathBuf {
@@ -3261,9 +3505,10 @@ mod promote_dead_tests {
         assert!(text.contains("\nentry_kind: friction\n"), "{text}");
         assert!(text.contains("\nseverity: med\n"), "{text}");
         assert!(text.contains("\ntitle: A retry\n"), "{text}");
+        // The root view names itself and its caller in the provenance line.
         assert!(
             text.trim_end().ends_with(&format!(
-                "**Promoted from:** scratch box of session gone-1, entry {friction}"
+                "**Promoted from:** scratch box of session gone-1, entry {friction} (moved by the root view of session caller-1)"
             )),
             "{text}"
         );
@@ -3375,19 +3620,46 @@ mod promote_dead_tests {
         let friction = p.add("a-1", "friction", "No home").await;
         let residual = p.add("b-2", "residual", "Has a home").await;
         let lines = p.promote(None, &dead, &Recorder::none()).await;
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(
-            lines[0].starts_with("scratch: a-1: promoted 0, left open 1 ("),
-            "{lines:?}"
+        assert_eq!(
+            lines,
+            [
+                "scratch: a-1: promoted 0, left open 1 (no target for kind friction)",
+                "scratch: b-2: promoted 1, left open 0",
+            ]
         );
-        assert!(lines[0].contains("frictions"), "{lines:?}");
-        assert!(!lines[0].contains('\n'), "{lines:?}");
-        assert_eq!(lines[1], "scratch: b-2: promoted 1, left open 0");
         assert_eq!(p.status("a-1", &friction), "open");
         assert_eq!(p.status("b-2", &residual), "promoted");
     }
 
-    // mutation: promote an entry that is not open, or let the duplicate refusal mark the source.
+    /// Run `add` of the checkout on `runtime/residuals` with the title `title` and the body `body`:
+    /// an entry filed there before the step runs. Its file name.
+    async fn file_residual(p: &P, title: &str, body: &str) -> String {
+        let args: Vec<String> = [
+            "--title", title, "--kind", "residual", "--text", "body", "-",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut reason = String::new();
+        let out = write::add(
+            p.checkout.path(),
+            "runtime/residuals",
+            &args,
+            false,
+            &mut body.as_bytes(),
+            &mut reason,
+            &Recorder::none(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        let names = p.filed_names("runtime/residuals");
+        assert_eq!(names.len(), 1, "{names:?}");
+        names[0].clone()
+    }
+
+    // mutation: promote an entry that is not open, or file the entry again after a crash between the
+    // target's add and the mark of the source.
     #[tokio::test]
     async fn a_second_run_does_not_file_a_second_entry() {
         let p = P::new();
@@ -3397,26 +3669,191 @@ mod promote_dead_tests {
         let open_text = std::fs::read(p.entry_path("gone-1", &key)).unwrap();
         let lines = p.promote(None, &dead, &Recorder::none()).await;
         assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        let names = p.filed_names("runtime/residuals");
+        assert_eq!(names.len(), 1, "{names:?}");
+        let target = p
+            .checkout
+            .path()
+            .join("docs/boxes/runtime/residuals")
+            .join(&names[0]);
+        let filed = std::fs::read(&target).unwrap();
+        // A caller with no session id is named so.
+        assert!(
+            String::from_utf8_lossy(&filed).contains(&format!(
+                "**Promoted from:** scratch box of session gone-1, entry {key} (moved by the root view of a call with no session)\n"
+            )),
+            "{}",
+            String::from_utf8_lossy(&filed)
+        );
         // The second run, once the box is old again, finds nothing open.
         p.age("gone-1");
         let lines = p.promote(None, &dead, &Recorder::none()).await;
         assert!(lines.is_empty(), "{lines:?}");
-        assert_eq!(p.filed("runtime/residuals").len(), 1);
-        // A second sweep that read the entry open before the first marked it: the target refuses
-        // the duplicate title, and the entry stays open as that sweep found it.
+        // A run that died between the target's add and the mark of the source: the source is open
+        // again, and the next run marks it, naming the entry already filed.
         std::fs::write(p.entry_path("gone-1", &key), &open_text).unwrap();
         p.age("gone-1");
         let lines = p.promote(None, &dead, &Recorder::none()).await;
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines[0].starts_with("scratch: gone-1: promoted 0, left open 1 ("),
-            "{lines:?}"
-        );
-        assert!(lines[0].contains("already has this title"), "{lines:?}");
-        assert_eq!(p.filed("runtime/residuals").len(), 1);
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.filed_names("runtime/residuals"), names);
         assert_eq!(
-            std::fs::read(p.entry_path("gone-1", &key)).unwrap(),
-            open_text
+            std::fs::read(&target).unwrap(),
+            filed,
+            "the target is not written"
+        );
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        let target_key = names[0].trim_end_matches(".md");
+        let source = std::fs::read_to_string(p.entry_path("gone-1", &key)).unwrap();
+        assert!(
+            source.contains(&format!(
+                "## Closed\n\n**Promoted to:** residuals, entry {target_key}\n"
+            )),
+            "{source}"
+        );
+    }
+
+    // mutation: match the provenance line of another entry, or require the mover the root view
+    // writes; an agent's own promote filed this one.
+    #[tokio::test]
+    async fn an_entry_filed_with_the_plain_provenance_line_marks_the_source() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let name = file_residual(
+            &p,
+            "Left over",
+            &format!(
+                "What happened.\n\n**Promoted from:** scratch box of session gone-1, entry {key}\n"
+            ),
+        )
+        .await;
+        let target = p
+            .checkout
+            .path()
+            .join("docs/boxes/runtime/residuals")
+            .join(&name);
+        let filed = std::fs::read(&target).unwrap();
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        assert_eq!(p.filed_names("runtime/residuals"), [name]);
+        assert_eq!(std::fs::read(&target).unwrap(), filed);
+    }
+
+    // mutation: mark the source on any duplicate title, without the provenance line of this entry.
+    #[tokio::test]
+    async fn a_duplicate_title_without_this_entrys_provenance_leaves_the_source_open() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let source = std::fs::read(p.entry_path("gone-1", &key)).unwrap();
+        // The same title, filed by hand; and one that names another entry of the session.
+        let name = file_residual(
+            &p,
+            "Left over",
+            "Another body.\n\n**Promoted from:** scratch box of session gone-1, entry 2026-01-01-other\n",
+        )
+        .await;
+        let target = p
+            .checkout
+            .path()
+            .join("docs/boxes/runtime/residuals")
+            .join(&name);
+        let filed = std::fs::read(&target).unwrap();
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines,
+            ["scratch: gone-1: promoted 0, left open 1 (residuals holds a live entry with this title)"]
+        );
+        assert_eq!(std::fs::read(p.entry_path("gone-1", &key)).unwrap(), source);
+        assert_eq!(p.filed_names("runtime/residuals"), [name]);
+        assert_eq!(std::fs::read(&target).unwrap(), filed);
+    }
+
+    // mutation: wait on the write lock, or drop the probe; the step then blocks for the holder's
+    // time or files under it.
+    #[tokio::test]
+    async fn a_held_write_lock_leaves_the_entries_open_and_the_step_returns_at_once() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let first = p.add("a-1", "residual", "First").await;
+        let second = p.add("b-2", "residual", "Second").await;
+        let before = std::fs::read(p.entry_path("a-1", &first)).unwrap();
+        let held = crate::cli::write_lock::take_at(
+            p.checkout.path(),
+            Duration::from_secs(1),
+            "codescout:other add",
+        )
+        .await
+        .unwrap();
+        let started = Instant::now();
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        let took = started.elapsed();
+        drop(held);
+        assert!(took < Duration::from_millis(500), "{took:?}");
+        assert_eq!(
+            lines,
+            [
+                "scratch: a-1: promoted 0, left open 1 (write lock busy)",
+                "scratch: b-2: promoted 0, left open 1 (write lock busy)",
+            ]
+        );
+        assert_eq!(std::fs::read(p.entry_path("a-1", &first)).unwrap(), before);
+        assert_eq!(p.status("b-2", &second), "open");
+        assert!(p.filed_names("runtime/residuals").is_empty());
+    }
+
+    // mutation: drop the budget check; a spent budget then still files.
+    #[tokio::test]
+    async fn a_spent_budget_leaves_the_entries_open() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let before = std::fs::read(p.entry_path("gone-1", &key)).unwrap();
+        let all = p
+            .promote_within(None, &dead, &Recorder::none(), Duration::ZERO)
+            .await;
+        assert_eq!(
+            promote_lines(&all, false),
+            ["scratch: gone-1: promoted 0, left open 1 (time budget spent)"]
+        );
+        assert_eq!(std::fs::read(p.entry_path("gone-1", &key)).unwrap(), before);
+        assert!(p.filed_names("runtime/residuals").is_empty());
+    }
+
+    // mutation: drop the cap of the lines of boxes left open, cap the JSON too, or cap the boxes
+    // whose entries were all promoted.
+    #[tokio::test]
+    async fn the_lines_of_boxes_left_open_are_capped_and_counted() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        for n in 1..=5 {
+            p.add(&format!("f-{n}"), "friction", "No home").await;
+        }
+        p.add("r-1", "residual", "Has a home").await;
+        let all = p
+            .promote_within(None, &dead, &Recorder::none(), SCRATCH_PROMOTE_BUDGET)
+            .await;
+        assert_eq!(
+            promote_lines(&all, false),
+            [
+                "scratch: f-1: promoted 0, left open 1 (no target for kind friction)",
+                "scratch: f-2: promoted 0, left open 1 (no target for kind friction)",
+                "scratch: f-3: promoted 0, left open 1 (no target for kind friction)",
+                "scratch: r-1: promoted 1, left open 0",
+                "scratch: 2 more boxes with entries left open (codescout box --json)",
+            ]
+        );
+        let json = promote_lines(&all, true);
+        assert_eq!(json.len(), 6, "{json:?}");
+        assert_eq!(
+            json[4],
+            "scratch: f-5: promoted 0, left open 1 (no target for kind friction)"
         );
     }
 
