@@ -1587,7 +1587,9 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Costs.** IRON LAW 4, token economy: every read that can precede a write carries a version. IRON LAW 1, simplicity: a new optional parameter on several writes. Absent, today's behaviour stays, so the IRON LAW 6 leniency holds.
 
-**What would show it wrong.** No measurement yet of how often two sessions write the same file or entry between one's read and its write. If that never happens on this checkout, the bytes are not worth it.
+**Measured 2026-12-14** (recipe [[2026-12-14-how-often-does-another-session-write-a-file-between-a]], usage.db, 2026-11-14 to 2026-12-14): 19607 writes follow a read of the same path in the same session; in 181 of them (0.92%) another session wrote that path in between, on 71 paths and 47 sessions. By kind of the late write: `edit_file` 1.14% (158 of 13909), `edit_code replace` 0.22% (5 of 2272), `insert` 0.66%. Most of these cannot lose a change: `edit_file` refuses by itself when its `old_string` changed, and a peer often edits another part of the file. The silent case is `edit_code replace` of a symbol the peer rewrote, at most 5 calls in 30 days, and the count says a peer wrote the file, not that the symbol changed. Reads that go through `grep` or `run_command` are not counted, so the real rate may be higher.
+
+**What would show it wrong.** It happens (about 1% of writes after a read), so the premise holds; the loss it prevents is rare, at most 5 silent `replace` overwrites in 30 days. The bytes (a version in every read answer: 42213 `read_file` calls in 30 days) outweigh that gain unless a harm per conflict is shown. Open: take the 5 `replace` cases and read what each peer write changed.
 
 **Rests on:** [[2026-12-13-a-write-names-the-version-it-read-and-a-stale-write-is]] and [[2026-12-13-a-parameter-that-states-what-the-agent-believes-the-state-is]] (the Claude patterns, validated by the operator on 2026-12-13), [[shared-checkout-commit-sequence]].
 
