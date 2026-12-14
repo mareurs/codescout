@@ -18,7 +18,7 @@ statuses:
   promoted: terminal
   dropped: terminal
 template: miner-box
-template_version: 1
+template_version: 2
 ---
 
 # Context miner log
@@ -27,32 +27,23 @@ The log of the context miner of this repository. It ends when every entry is ter
 
 ## What goes here
 
-- `friction`: a search that cost calls. The answer was in one place and the miner looked in another first, a memory was stale, or `box find` missed what `search_by_description` found. Say what the miner searched and where the answer was.
-- `win`: a search route that found the answer fast. Say which route and what it saved.
+Two authors file here: the miner (its search routes) and the main agent that gets the brief (what the brief cost it).
+
+- `friction`: a cost. Miner: a search that cost calls, because the answer was elsewhere, a memory was stale, or `box find` missed what `search_by_description` found. Main agent: a brief that cost you a turn, because a claim was wrong, a quote is not in the file, `Known` was missing or wrong, the answer was for another question, or the brief ran over its size limit.
+- `win`: a route or a brief that saved calls. Say which, and what it saved.
 - `lesson`: one rule that the next miner run must follow, written after a friction or a win. The miner reads every open lesson before it searches (`codescout box miner lessons`). In a linked worktree every `codescout box miner ...` command takes `--project <main>` after `box`; the hook prints the right command.
 
-File at most one friction or win and one lesson per run, and only when the search cost at least 3 calls more than the shortest route, or two sources disagreed.
+The miner files at most one friction or win and one lesson per run, and only when the search cost at least 3 calls more than the shortest route, or two sources disagreed. The main agent files one friction per bad brief.
 
-## Lessons
-
-File a lesson when a friction or a win taught a rule that the next run can apply without reading that entry. One lesson holds one rule. Cite the entry that taught it.
-
-`codescout box miner add --kind lesson --title "<topic>: <rule in one line>" --text body -`, with the body from the entry template below. In a linked worktree add `--project <main>` after `box`.
-
-A lesson stays `open` while the miner must read it. The operator or a main agent ends it, not the miner:
-
-- `promoted`: the rule moved into the miner's guide or into a rule. The entry names where in a `**Promoted to:**` line.
-- `dropped`: the rule was wrong, or the cause is gone. The entry says why in one line.
-
-Keep lessons short. The miner reads all open lessons on every run, so a lesson that costs more tokens than it saves must be promoted or dropped.
+`codescout box miner add --kind friction|win|lesson --title "<topic>: <one line>" --text body -`, with the body from the template below.
 
 ## How an entry ends
 
-The operator or a main agent ends an entry when it reviews the box. The miner leaves its entries `open`.
+The operator or a main agent ends an entry at review. The miner leaves its entries `open`. A lesson stays `open` while the miner must read it. Keep lessons short: the miner reads all of them on every run.
 
-- `done`: finished, and nothing is worth keeping.
-- `promoted`: the content went to a box that lasts, or to a file. The entry names it in a `**Promoted to:**` line.
-- `dropped`: nobody will act on it. The entry says why in one line.
+- `done`: finished, nothing worth keeping.
+- `promoted`: the rule or content moved into the miner's guide, a box that lasts, or a file. A `**Promoted to:**` line names where.
+- `dropped`: nobody will act on it, or the rule was wrong. One line says why.
 
 A confirmed win stays `open` until it is promoted or dropped.
 
@@ -62,13 +53,23 @@ A confirmed win stays `open` until it is promoted or dropped.
 
 ## Entry template
 
-Friction and win:
+Miner friction and win:
 
 **Searched:** <what the miner looked for and the route it took, with the calls it cost>
 
 **Found in:** <where the answer was, with path:line or a box key, or "nowhere">
 
 **Worth keeping:** <the lesson in one line, or the route that worked, or "nothing">
+
+Main-agent friction:
+
+**Asked:** <the question and depth you sent>
+
+**Got:** <the claim or the gap that cost you, with the line of the brief>
+
+**Truth:** <what the repository holds, with path:line or a box key>
+
+**Worth keeping:** <the rule for the next brief, or "nothing">
 
 Lesson:
 
