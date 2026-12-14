@@ -89,3 +89,10 @@ Tests `server::tests::prompt_surfaces_reference_only_real_tools`,
 `prompts::tests::claude_md_contains_no_deprecated_tool_names`, and
 `prompts::tests::claude_md_gate_lists_its_four_commands_in_the_load_bearing_order` catch stale
 tool names / a moved gate sentence across these surfaces at build time.
+
+To edit a segment whose body is `<!-- @box -->`, edit its text file,
+`docs/boxes/context-engineering/composition/files/<entry-key>/<segment>.md`, then `reaffirm` its
+fragment in `context-engineering/composition`. Three reference guides (`iron-laws-detail.md`,
+`librarian-runtime.md`, `scripting.md`) have no delivered surface and keep their text in source.
+A reader of the raw prompt files sees only markers for a moved segment: read the assembled text
+(`assembled!` in Rust, `read_guide` in `scripts/probe_guide_section_use.py`).
