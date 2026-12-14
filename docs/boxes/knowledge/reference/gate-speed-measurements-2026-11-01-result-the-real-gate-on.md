@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Gate speed measurements (2026-11-01): RESULT: the real gate on nextest (2026-11-01, branch feat/gate-nextest-20261101 at a1d7ca6c5 before two rebases; MERGED fast-forward into experiments at d510270e4 on 2026-11-01, NOT pushed; the merged-result gate on 9e6920f1f gave TOTAL=497 PYTHON=144 FMT=4 CLIPPY=70 LEAN=105 DEFAULT=174, lean 5960/5960 and default 8797/8797, all exits 0; the second rebase added one docs-only peer commit and was checked with issueclusters/resultcaps/committedpaths/doctool_refs, 147/147, not a full gate; ./scripts/gate.sh --check in the worktree)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 - GATE SECONDS -> TOTAL=500 PYTHON=146 FMT=4 CLIPPY=76 LEAN=111 DEFAULT=163. Exits: PYTHON_LIGHT=0 FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0. Green.
@@ -22,3 +23,7 @@ status_since: 2026-12-13
 - The token: GITHUB_TOKEN and GITHUB_PERSONAL_ACCESS_TOKEN come from ~/.config/shell/secrets.env, sourced by ~/.bashrc:118 into the shell that launches claude. ~/work/mirela/.envrc exports them too (sessions under mirela/ only). A new value reaches a session only when it starts from a new shell.
 
 **Part of:** [[gate-speed-measurements-2026-11-01]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A measurement of the gate of 2026-11-01 (2007 s with libtest, 500 s with nextest, under heavy load). scripts/gate.sh has been rewritten since (a leased slot pool, a lean and a default lane), so the numbers no longer describe it.

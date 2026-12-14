@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Gate lean-tree measurements (2026-10-31)
 anchors:
 - src/operator_rules/corpus.rs sha256:214eb450c02f46052281480c8d3188cf1feca33d8ecb1a327853ff340afd6eb9
@@ -9,13 +9,14 @@ anchors:
 - docs/PROGRESSIVE_DISCOVERABILITY.md sha256:3bb2521e9e18f622d510b0f98cccaca536326332041c9912837922f044b830e3
 - src/lsp/watch_fanout.rs sha256:7d48170ac5d1de67197fc2143e3d5c21d9ab3ba6b15c5c5781441c1f0123c589
 - docs/superpowers/specs/2026-10-31-gate-ram-tier-design.md sha256:88746b5e10081cef63b19a9799d42efee357b6225d1478b9b678a1de8cde4850
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 - '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/gate-lean-tree-20261031` on 2026-12-14.**
@@ -39,3 +40,7 @@ An atime trace (zero every atime, run, list files whose atime moved) is BROKEN b
 
 ## Design pointer
 Isolation = a separate feature from the RAM tier (spec docs/superpowers/specs/2026-10-31-gate-ram-tier-design.md). Natural shape: full checkout of HEAD (0.4-1.3 s) + the session's own paths carried in, the way scripts/mutation-probe.sh carries the working tree (patch for tracked edits, copy for untracked), then lease a slot. Needs its own brainstorm and spec; open question: how the gate decides which files are "mine" (explicit paths, session provenance, or git index).
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The question (can the gate run from a lean tree) was answered: it saves under 70 MiB and about 1 s, so it is not a RAM or time lever. The aim, isolation from other sessions' files, is met another way: scripts/gate.sh leases a slot of the pool (scripts/slot-pool.sh). One lesson may last and was not looked for elsewhere: an atime trace is broken by git, because touch -a changes ctime and git then re-reads every file.

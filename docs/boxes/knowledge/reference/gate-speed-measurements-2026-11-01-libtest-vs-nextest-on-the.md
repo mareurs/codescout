@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Gate speed measurements (2026-11-01): libtest vs nextest on the same lib binary (default features)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 - nextest (process per test): 72.3 s and 72.0 s (second run at load median 37.9), 79.9 s in the rusage run. 8192/8192 passed every time.
@@ -18,3 +19,7 @@ status_since: 2026-12-13
 - REFUTED: glibc returning memory (GLIBC_TUNABLES mmap_threshold=32MiB, trim_threshold=16GiB) -> sys 7226 s, wall 999.6 s, maxrss 7797 MiB. Worse, not better. The lib test binary uses glibc malloc (jemalloc is set only in src/main.rs).
 
 **Part of:** [[gate-speed-measurements-2026-11-01]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A measurement of the gate of 2026-11-01 (2007 s with libtest, 500 s with nextest, under heavy load). scripts/gate.sh has been rewritten since (a leased slot pool, a lean and a default lane), so the numbers no longer describe it.

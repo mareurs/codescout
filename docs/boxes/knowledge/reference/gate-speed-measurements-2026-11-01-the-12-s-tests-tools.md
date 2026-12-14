@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Gate speed measurements (2026-11-01): The 12 s tests (tools::config::tests::projectstatus*, ~26 tests >= 15 s under nextest)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 - One alone: 12.0 s in both runners -> a fixed cost, not contention.
@@ -17,3 +18,7 @@ status_since: 2026-12-13
 - FIXED (branch feat/gate-nextest-20261101, commit 2a4198ab1): `[profile.dev.package.sha2] opt-level = 3`. tools::config::tests::project_status_compact_shape 11.815 s -> 0.564 s (same test, same runner, alone).
 
 **Part of:** [[gate-speed-measurements-2026-11-01]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A measurement of the gate of 2026-11-01 (2007 s with libtest, 500 s with nextest, under heavy load). scripts/gate.sh has been rewritten since (a leased slot pool, a lean and a default lane), so the numbers no longer describe it.
