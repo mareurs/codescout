@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'session-bridge git hooks: Remaining (in order) (1 of 2)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 1. DONE `a124f888a` (+ archive commit): bug `2c807e2fa` decided (an amend of an acked commit is silent; the hook skips a bare co-author token that this run's `CODESCOUT_INDEX_ACK` names), suite 22/22 with a control, wrapper `tests/prepare_commit_msg_session_id_script.rs` runs it in the gate, gate green (`@bg_00000027`), bug archived as fixed (patch-id `1fad73341371`). Gap check result: `tests/hooks-discrimination.sh` and `tests/pre-push-foreign-session-guard.sh` are NOT unwired; `.github/workflows/ci.yml` runs them (jobs `shell-tests`, `push-guard-tests`), but `./scripts/gate.sh` does not. The earlier claim "no lane runs it" held only for the prepare-commit-msg suite.
@@ -20,3 +21,7 @@ status_since: 2026-12-13
 5. DONE 2026-11-17: Albert's bundle is kept as received in `docs/trackers/albert-feedback/` (`readme.md` + `batch-2026-11-part1/`), landed on `experiments` as `e86071beb` (gate green, not pushed); the subtree is excluded in `.codescout/key-space.toml` (control: without it key-gate reports 3 new problems); scripts have exec bits cleared and nothing is run; the ledger readme links it (commit after `e86071beb`). Why not inside the ledger: `place` in `src/librarian/lifecycle/layout.rs` rejects non-markdown files below a lifecycle folder and reads every `.md` in a subfolder as an entry. Notice 14 told `codescout-e9`: the box spec has no part for reporter material (their call). Doc-ref audit on a fresh clone: 3 `high` findings, none in files this change touches. Old text of this item, kept for the facts:
 
 **Part of:** [[session-bridge-git-hooks-generic-core-state-todo-updated]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The work is finished: trailer adoption landed as c998815fb, the claude-plugins side is merged, the operator kept codescout's own pre-push guard (2026-11-17), and the last three commits carry a Session-Id trailer (checked 2026-12-14). The three open questions for the maintainer are filed in runtime/residuals (entry 2026-12-14-session-bridge-git-hooks-three-questions-for-the-maintainer).
