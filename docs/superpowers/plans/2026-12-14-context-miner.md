@@ -34,7 +34,7 @@ anchors:
 1. **An older codescout binary without `guide`** (exit 2, empty stdout): the miner payload is still valid and tells the miner to call `get_guide("context-miner")` first. Test in Task 5.
 2. **A linked worktree:** lessons are read from `<main>`, and every box command printed to the miner carries `--project <main>`. Test in Task 5.
 3. **Many or long lessons:** the lessons part is cut at 2,000 bytes on a line boundary and ends with the overflow line. Test in Task 5.
-4. **A project with no `miner` box, or no codescout box at all:** the payload prints the exact `codescout box new ... box-templates/miner-box ...` command and no lessons; nothing throws. Test in Task 5.
+4. **A project with no `miner` box, or no codescout box at all:** the payload prints no lessons and tells the miner to file nothing and to write `Filed: none (no miner box; the parent can make it with: <the exact codescout box new ... box-templates/miner-box ... command>)`; the miner never runs `box new` (it stages `.gitignore` in a shared checkout); nothing throws. Test in Task 5.
 5. **Agent type matching:** `context-miner` and `codescout-companion:context-miner` match; `context-miner-v2` and `general-purpose` do not. Test in Task 5.
 
 ---
@@ -338,7 +338,7 @@ git commit -m "feat(companion): SubagentStart gives the context miner its guide 
 - Modify: `codescout-companion/README.md` (hook table row and a changelog line), `codescout-companion/.claude-plugin/plugin.json` (version, through the release script)
 - Create: a probe entry in `quality/probes` (codescout) holding the pre-registration and, later, the result
 
-- [ ] **Step 1: Gate codescout.** Run `./scripts/gate.sh` in codescout. Expected: all stages pass. Then `./scripts/rb.sh`; the operator runs `/mcp` to restart the server.
+- [ ] **Step 1: Gate codescout.** Order matters: the codescout binary and the MCP server restart come before the companion release, because the agent's fallback `get_guide("context-miner")` fails against an older server and the hook's `codescout guide` needs the new binary; a companion released first leaves the miner without a guide. Before the gate, check whether a peer-owned test still fails (at the last run `tools::symbol::references_settle_tests::a_wait_that_ran_out_makes_no_call_hierarchy_calls` failed in a peer's dirty `src/tools/symbol/`): rule on it before reading the gate as red. Run `./scripts/gate.sh` in codescout. Expected: all stages pass. Then `./scripts/rb.sh` (it builds the shared working tree, so it ships a peer's uncommitted src files too: check `git status --porcelain -- src` first); the operator runs `/mcp` to restart the server.
 
 - [ ] **Step 2: Release the companion** with `scripts/release.sh codescout-companion <next patch>` in claude-plugins. Check that the five profile caches (`~/.claude`, `~/.claude-sdd`, `~/.claude-kat`, `~/.claude-stef`, `~/.claude-albert`) hold `agents/context-miner.md` and `box-templates/miner-box/`, and that each `installed_plugins.json` `installPath` starts with its own profile root. The operator cold-restarts the sessions (hooks resolve the install path at launch).
 
