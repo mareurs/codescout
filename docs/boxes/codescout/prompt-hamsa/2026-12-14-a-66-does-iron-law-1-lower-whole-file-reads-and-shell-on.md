@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: failed
 title: 'A-66: does Iron Law 1 lower whole-file reads and shell on source in a plan to read one function'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: audit
 log:
 - '2026-12-14 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-14 open -> failed codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-14
 ---
 
@@ -26,3 +28,7 @@ status_since: 2026-12-14
 **Eval status:** drafted. No arm has run.
 
 **Confidence:** low-medium on the prediction; high on the instrument (mutation-tested).
+
+## Closed
+
+Phase 0 stopped by the pre-registered rule: C (law 1 removed) had B 2 of 10, at or below the stop mark of 2, and the predicted C B >= 3 did not occur. CUR did not run. The margin is one run, inside the noise band; law 1 is a deletion candidate, not a strip.
