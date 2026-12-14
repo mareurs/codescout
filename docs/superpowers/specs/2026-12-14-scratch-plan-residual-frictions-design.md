@@ -1,6 +1,6 @@
 # Scratch box: plan, friction and residual kinds, promoted by role when the session is gone
 
-**Status:** short design, 2026-12-14, revised after the operator's decisions. Not yet approved.
+**Status:** short design, 2026-12-14, approved by the operator the same day. Plan: `docs/superpowers/plans/2026-12-14-scratch-plan-friction-residual.md`.
 **Size:** a small change (four small parts). It extends [[2026-11-21-box-lifetimes-templates-promotion-design]] (D1, D4, D6) and the scratch box built in `docs/superpowers/plans/2026-11-29-scratch-box.md`.
 
 ## Intent
@@ -50,7 +50,7 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 
 **D2 — Roles name the targets.** `scratch promote --to` accepts a role: it resolves a name with no `/` through `roles::load`, as `apply` does for `new`. A kind has a default role: `friction` → `frictions`, `residual` → `residuals`; `promote <entry>` with no `--to` uses it. In this repository, `.codescout/box/roles.toml` is added with `frictions = "quality/frictions"` and `residuals = "runtime/residuals"`.
 
-**D3 — The sweep promotes.** `sweep_one` for a session that is not live, before it removes the box or writes `expired.log`: each open `friction` and `residual` is promoted through D2. An entry that cannot be promoted (no role, refusal) stays open and follows today's rule. The promoted entry carries `**Promoted from:**` with the session id, so a reader sees it was moved by the sweep. *My call:* it runs at once when the session is not live, without waiting for 14 days, because the point is that nothing is lost.
+**D3 — The root view promotes.** A new async step of `box::run`, beside `skeleton::ensure` and `pending::sweep`, runs before the root view reads the scratch boxes. For each session that is not live and is not the caller, each open `friction` and `residual` is promoted through D2. `sweep_one` stays sync and unchanged: it then finds fewer open entries, and removes the box or writes `expired.log` as before. An entry that cannot be promoted (no role, refusal) stays open and follows today's rule. The promoted entry carries `**Promoted from:**` with the session id, so a reader sees it was moved by the sweep. *My call:* it runs at once when the session is not live, without waiting for 14 days, because the point is that nothing is lost.
 
 **D4 — The start text.** `SCRATCH_SESSION_TEXT` is rewritten as instructions tied to steps: file a `plan` when you plan, a `friction` when a call cost you a turn, a `residual` when you leave work undone. It states that the box expires 14 days after the session stops, that a dead session's `friction` and `residual` are promoted by the next `codescout box`, and the "out of work" duty of Goal 4. The builder keeps it as short as seven kinds allow and measures it with fresh sessions, as the hook's comments describe.
 
@@ -83,6 +83,5 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 ## Not verified
 
 - That `entry_kinds` is the only place the binary validates kinds for a scratch box (three mentions found by grep).
-- That the root view can call the `add` of another collection, which `promote` needs, from `sweep_one`, which holds a resident root and no `Place` of a checkout.
 - What commits a promoted entry that a sweep wrote (see Constraints).
 - The release path of the companion plugin source repository.
