@@ -46,7 +46,7 @@ Run: `scripts/with-slot.sh cargo test --lib -- the_path_parameter_of_symbols_sta
 Expected: FAIL, the message names ` ms` as missing. This failure is the mutation proof: the test sees the sentence absent.
 
 - [ ] **Step 3: Append the sentence in `Symbols::input_schema`.** The `path` description becomes exactly:
-`File, directory, or glob. Without a name argument, returns an overview of that path. With a name, a search takes about 30 ms on a file, 0.5 to 5 s on a directory, 3 to 8 s with no path (medians); leave the path out only when the file is unknown.`
+`File, directory, or glob. Without a name argument, returns an overview of that path. With a name, a search takes under 0.1 s on a file, under 1 s on a directory, 3 to 5 s with no path (medians); leave the path out only when the file is unknown.`
 Edit the string literal only; use `edit_file` on that line, not a structural edit.
 
 - [ ] **Step 4: Run the test and the budget gate.**
@@ -81,7 +81,7 @@ git commit -m "feat(symbols): the path parameter states what a name search costs
 - [ ] **Step 1: Re-run the recipe** and compare with the spec table.
 
 Run: `python3 -I docs/boxes/system/recipes/files/2026-12-13-what-does-each-codescout-tool-cost-in-time-and-in-context/tool-cost.py > <scratchpad>/tool-cost.out`
-Expected: the `symbols per mode` rows of name searches fall inside the ranges of the text (file 25 to 36 ms; directory 490 to 4991 ms; no path 3065 to 8397 ms). If one row left its range, stop and report; the text is wrong.
+Expected: the `symbols per mode` rows of name searches fall inside the ranges of the text (superseded: the first run mixed builds; the numbers of the text come from builds that carry the fix `373adb062`: see the spec). If one row left its range, stop and report; the text is wrong.
 
 - [ ] **Step 2: File the falsifier.**
 
