@@ -30,3 +30,7 @@ The registry and its count: memory `architecture` § Tool Registry / Count. The 
 - `~/.cargo/bin/codescout` symlink → `target/release/codescout` (release build only)
 - Qdrant (optional, for semantic search)
 - LSP servers installed locally (per language)
+
+## Direction from 2026-12-08: shrink the tool surface, keep the box
+
+The user plans to decrease codescout's MCP tool surface and make the harness lighter, slowly, because it is a burden now. The box, the decision lifecycle and the overseer must survive. The stable part is the box CLI (`codescout box`) and its `--json` read contract that the overseer calls (`box decisions --json`, `box timeline --json`). Measurements taken while the surface changes (gate 2 S2, Stage 4b arms) are not verdicts on the target design. Remove one surface at a time, ranked by usage data; no big rewrite.

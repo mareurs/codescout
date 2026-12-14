@@ -44,6 +44,25 @@ The engine this test calls, `wip_author_diagnostic_in`, ran with the default att
 
 Private evidence: .codescout/resident-private/independent-transfer-20261028/gate.log, gate-result.json, gate-isolated-probes.json and the named isolated probe log. These are retained locally in the main repository and excluded from Git.
 
+
+### 2026-11-07 frozen research checkout observation
+
+The unchanged research adapter checkout at fe8bb4b34f5e7912f9b16c4c0bf1ff73a3a10a23 still contains AttributionEnv::default() in the directory-swap test; b33315316 is not its ancestor (git merge-base --is-ancestor exited 1). Its required source gate failed the same fallback assertion in both lanes: lean 5239 passed/1 failed/11 ignored (symlink variant), default 7881 passed/1 failed/14 ignored (world-writable variant). Python light, formatting and clippy exited 0. The hostile-marker assertion preceding the fallback assertion did not fail. Source HEAD/status were unchanged before and after; full gate wall time 940.38 seconds. This is an observation on the pre-fix research source, not evidence that the fix on experiments regressed.
+
+Resident evidence: /home/marius/.cache/codescout-resident/codescout/differential-oracle-20261107/reused-source-gate.log and source-gate-process.json. Dependent admission timed out without a provider call or reading credentials. No experiment outcome was scored from this failure. The precise timing cause in this new run is not instrumented; the known real-history scan mechanism is a lead, not a new measured attribution. A separate targeted control uses an empty transcript history without modifying source; it does not retroactively turn the failed gate green.
+
+### 2026-11-09 pinned-source gate observation
+
+The new research/evidence-protocol-20261109 worktree at the same fe8bb4b34f5e7912f9b16c4c0bf1ff73a3a10a23 base ran its source gate. Python light/FMT/CLIPPY/LEAN exited0; DEFAULT failed the existing directory-swap test at attribution.rs:1338 with the symlink fallback got None assertion. Result7881passed/1failed/14ignored,2250.96s for that library run. No Rust/source test was edited for the new Python effort package. This is another observation on the previously documented pre-fix source, not a claim of regression on current experiments. The failed gate remains failed; no broad rerun or product patch was made. Evidence is preserved with the onboarding readiness audit. The exact timing cause of this occurrence was not instrumented.
+
+### 2026-11-09 short-root gate and empty-history controls
+
+A later full gate on the unchanged fe8bb4b34f5e7912f9b16c4c0bf1ff73a3a10a23 research base failed four attribution tests in DEFAULT: directory-swap fallback plus the main-arm, buffer-only-arm and bounded-many-files WIP-author assertions. All returned None. Other failures in that gate had separate temporary-path and fixture-pollution causes; they are recorded in the native qualification report. This full gate remains FAILED.
+
+Same-source focused controls used TMPDIR=/var/tmp/ep9-01a15, FILE_PROVENANCE_ROOTS pointing to an empty owned directory, and FILE_PROVENANCE_CODEX_ROOTS_JSON=[]; source/no_history contracts were read before choosing these overrides. The four a_red_ tests passed in 0.81s, including all three previously failing WIP-author tests. The directory-swap test passed separately in 0.71s. Both jobs exited 0. No Rust source was edited, no fix was cherry-picked and no whole-gate rerun was made. This supports the known real-history dependency as a lead; the original failing run's timing cause was not instrumented.
+
+Completed logs gate-attribution-empty-history.log and gate-directory-empty-history.log are retained in the effort-steering native-phase-cli-20261109 evidence directory with hashes in verification-summary.json. No repair outcome or paid request was produced.
+
 ## Hypotheses tried
 
 - Running the exact named test alone with a short private /var/tmp directory: passed once.

@@ -7,6 +7,7 @@ tags:
 - cluster/selector-narrower-than-its-population
 closed: 2026-12-08
 opened: 2026-11-09
+severity: medium
 ---
 
 ## Summary
