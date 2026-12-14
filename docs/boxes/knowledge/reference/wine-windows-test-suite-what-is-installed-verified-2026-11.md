@@ -10,7 +10,7 @@ revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---
 
-- Wine 11.21, default prefix `~/.wine` (win64, emulating Windows 10.0.19045; `cmd.exe`, `conhost.exe`,
+- Wine 11.21 (11.23 on 2026-12-14), default prefix `~/.wine` (win64, emulating Windows 10.0.19045; `cmd.exe`, `conhost.exe`,
   `wineconsole.exe` exist). A backup of the prefix from before Node/pyright: `~/.wine.bak-20261108` (1.9 GB);
   delete it when the prefix is known good.
 - Rust target `x86_64-pc-windows-gnu` and mingw-w64 gcc.
