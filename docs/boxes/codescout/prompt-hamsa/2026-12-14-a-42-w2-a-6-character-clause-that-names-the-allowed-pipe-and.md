@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: held
 title: 'A-42: W2, a 6-character clause that names the allowed pipe and both refused shapes, removed every refused shape'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: audit
 log:
 - '2026-12-14 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-14 open -> held codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-14
 ---
 
@@ -26,3 +28,7 @@ status_since: 2026-12-14
 **Why `held`:** the predicted effect (a short clause teaches the allowed shape and both refused shapes) held on the registered rule: R 0 of 10.
 
 **Limits:** proposal layer; the sonnet alias only; the real headroom gate `the_tier_split_leaves_real_headroom_in_the_persistent_channel` was not run (W2 is 1706 characters against about 1710). Evidence: `~/.local/share/prompt-tdd-evidence/il3-pipe-v2/responses.jsonl` (not in this repository). Cost about 2.92 USD-equivalent.
+
+## Closed
+
+Backfilled from the retired tracker row 82. W2 PASS 10 of 10 and REFUSED 0 on the registered rule; completeness was left to A-43.

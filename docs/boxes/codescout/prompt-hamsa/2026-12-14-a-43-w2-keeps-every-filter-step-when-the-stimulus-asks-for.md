@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: 'A-43: W2 keeps every filter step when the stimulus asks for the full plan, and its pipe benefit missed the registered bar'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: audit
 log:
 - '2026-12-14 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-14 open -> partial codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-14
 ---
 
@@ -24,3 +26,7 @@ status_since: 2026-12-14
 **Why `partial`:** the predicted completeness drop did not appear on S-full (F 30 of 30) and no refused shape appeared (R 0 of 50); the ship condition (Pa >= 14 of 20) was not met (9 of 20).
 
 **Limits:** proposal layer; the sonnet alias only; F is a word match for a filter step, not a check that the filter is right; the checker splits calls at `run_command(`. Evidence: `~/.local/share/prompt-tdd-evidence/il3-pipe-v3/responses.jsonl` (not in this repository). Cost about 2.94 USD-equivalent.
+
+## Closed
+
+Backfilled from the retired tracker row 83. F 30 of 30 and R 0 of 50 held; Pa 9 of 20 missed the registered bar of 14, so NO SHIP and nothing shipped.

@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: failed
 title: 'A-41: a three-line OK clause in Iron Law 3 restored the no-text habit; the slice text was reverted'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: audit
 log:
 - '2026-12-14 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-14 open -> failed codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-14
 ---
 
@@ -24,3 +26,7 @@ status_since: 2026-12-14
 **Why `failed`:** the move loosened the text on the prediction that agents would use the one-call pipe; S2 B 9 of 10 contradicts it.
 
 **Limits:** proposal layer; the sonnet alias only; a real session also carries the `run_command` description, the `iron-laws-detail` guide and the refusal text.
+
+## Closed
+
+Backfilled from the retired tracker row 81. S2 B refused 9 of 10 against A 0 of 10; the operator ruled REGRESSION and the slice text was reverted (`fix/il3-slice-text-revert-20261023`).
