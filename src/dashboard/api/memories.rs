@@ -70,16 +70,34 @@ pub async fn write_memory(
         Ok(s) => s,
         Err(e) => return internal_error("MemoryStore::open (write)", e),
     };
+    // A config that cannot be read must not lift the cap in silence: the write is refused.
+    let cap = match crate::config::ProjectConfig::load_or_default(&state.project_root) {
+        Ok(config) => config.memory.topic_cap_bytes,
+        Err(e) => return internal_error("project config (write)", e),
+    };
     match crate::memory::guarded::guarded_write(
         &store,
         Some(&state.project_root),
         &topic,
         &body.content,
         body.force,
+        cap,
     ) {
         Ok(warnings) => (
             StatusCode::OK,
             Json(json!({ "ok": true, "warnings": warnings })),
+        ),
+        // 409 as for the shrink guard below: the payload is fine and the state on disk is the
+        // reason. `force` does not lift this one, so the detail does not offer it.
+        Err(crate::memory::guarded::GuardedWriteError::OverCap(r)) => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "topic cap",
+                "detail": format!("writing `{topic}` {}.", r.describe()),
+                "before": r.before,
+                "after": r.after,
+                "cap": r.cap,
+            })),
         ),
         // 409, not 400: the request is well-formed and the refusal is about the state on
         // disk, which is what `force` overrides. A 400 would tell the UI to fix the

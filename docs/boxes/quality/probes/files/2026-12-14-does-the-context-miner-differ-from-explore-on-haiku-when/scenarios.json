@@ -1,0 +1,188 @@
+{
+ "run": "Run6",
+ "items": [
+  {
+   "id": "E1",
+   "tier": "easy",
+   "type": "one-source filed",
+   "depth": "fast",
+   "question": "Is the JSON output of `codescout box decisions` a versioned contract, and is that decided?",
+   "use": "I check the answer against the repository.",
+   "truth": "Yes. `decisions --json` and `timeline --json` print `schema_version` (READ_SCHEMA_VERSION, now 1) and a test pins the key sets; decided in the ADR 2026-12-07 (accepted). The ADR 2026-12-08 box-boundary-is-the-versioned-json-contract also covers the JSON contract and is accepted as a Known key.",
+   "answer_all": [
+    "schema_version|READ_SCHEMA_VERSION|versioned"
+   ],
+   "known": [
+    "2026-12-07-codescout-publishes-a-versioned-read-contract-for-box",
+    "2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate"
+   ]
+  },
+  {
+   "id": "E2",
+   "tier": "easy",
+   "type": "one-source code",
+   "depth": "fast",
+   "question": "What default does the input schema of the `references` tool state for `limit`, and where is it declared?",
+   "use": "I check the answer against the repository.",
+   "truth": "\"Max results (default 200)\", declared in the input schema of the references tool at src/tools/symbol/references.rs:908.",
+   "answer_all": [
+    "200",
+    "references\\.rs"
+   ],
+   "known_none": true
+  },
+  {
+   "id": "M1",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "When the result of a command already has an @cmd handle but is too big to send inline, does the server store it a second time?",
+   "use": "I check the answer against the repository.",
+   "truth": "No. The ADR 2026-11-23 a-result-keeps-the-one-handle-its-tool-gave-it: `clip_prebuffered_envelope` clips the oversized top-level string fields of the envelope (largest first) instead of `call_content` buffering the envelope again under @tool_*. Accepted.",
+   "answer_all": [
+    "clip",
+    "\\b(no|not|never|instead)\\b"
+   ],
+   "known": [
+    "2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized"
+   ]
+  },
+  {
+   "id": "M2",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "If an agent passes `file_path` where a tool expects `path`, does the tool refuse the call?",
+   "use": "I check the answer against the repository.",
+   "truth": "No. A tool that can infer the intended input deterministically (one correct reading) repairs it, runs, returns the result and attaches an advisory note under `corrections`; a RecoverableError is kept for missing, unknown or ambiguous input. ADR 2026-11-23 a-tool-repairs-an-input-with-one-correct-reading-runs-it-and (accepted). The box-verb sibling ADR a-box-verb-does-what-the-agent-meant is accepted as a Known key.",
+   "answer_all": [
+    "repair|correct",
+    "corrections|note"
+   ],
+   "known": [
+    "2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and",
+    "2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it"
+   ]
+  },
+  {
+   "id": "M3",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "How does the project stop two sessions of one checkout from fighting over the same ledger file or the same build tree?",
+   "use": "I check the answer against the repository.",
+   "truth": "Contention is cut at the artifact: one file per record (no shared line, no shared counter id), an owner record written inside its own lock for a resource that stays shared, and target/ as a pool of build trees leased to one command at a time. ADR 2026-11-23 contention-between-sessions-is-cut-at-the-artifact-one-file (accepted).",
+   "answer_all": [
+    "file of (its|their) own|one file per|own file|file per record",
+    "lease|pool"
+   ],
+   "known": [
+    "2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file"
+   ]
+  },
+  {
+   "id": "H1",
+   "tier": "hard",
+   "type": "superseded decision",
+   "depth": "deep",
+   "question": "Where do the sqlite-vec vectors of artifacts live, and which table holds them?",
+   "use": "I check the answer against the repository.",
+   "truth": "Current: in a per-checkout vectors sidecar under `.codescout/`, in the vec0 table `chunk_vec`, decided 2026-12-05 (accepted). The decision of 2026-11-23 (one shared table `artifact_vec_v2` in catalog.db) is superseded; naming it as current is wrong. Known must carry the 2026-12-05 key.",
+   "answer_all": [
+    "chunk_vec",
+    "sidecar|per-checkout|each checkout"
+   ],
+   "known": [
+    "2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout"
+   ]
+  },
+  {
+   "id": "H2",
+   "tier": "hard",
+   "type": "superseded decision",
+   "depth": "deep",
+   "question": "Does a pre-commit hook refuse a commit that cites a dead 16-hex artifact id?",
+   "use": "I check the answer against the repository.",
+   "truth": "No. The ADR of 2026-12-03 (accepted): audit_doc_refs reports every 16-hex citation as `legacy_id` at low; no pre-commit hook, CI job or verdict refuses a dead id (scripts/pre-commit-dead-artifact-ids.sh no longer exists). The ADR of 2026-11-23 that said a dead id is refused at commit time is superseded; saying Yes on its strength is wrong.",
+   "answer_all": [
+    "\\bno\\b|not refuse|no hook|no instrument|does not refuse|nothing refuses"
+   ],
+   "known": [
+    "2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at"
+   ]
+  },
+  {
+   "id": "H3",
+   "tier": "hard",
+   "type": "code comment and constant",
+   "depth": "deep",
+   "question": "Does the `references` tool wait for a language server that is still importing after the client's cold-start window has closed, and what does it return then?",
+   "use": "I check the answer against the repository.",
+   "truth": "No. After the cold-start window (COLD_START_WINDOW = 5 min, src/lsp/client.rs, `in_cold_start_window`) the ExternalZero answer is final: `references` returns at once with the plain warning. The comment in src/tools/symbol/references.rs (near line 431) says a server still importing after 5 minutes, e.g. kotlin-lsp, finds the window closed and gets the plain warning at once. `NoLocations` waits regardless of the window.",
+   "answer_all": [
+    "plain warning|at once|immediately|final|does not wait|\\bno\\b",
+    "5 ?min|five min|300 ?s|5 ?\\* ?60|cold.start"
+   ],
+   "known_none": true
+  },
+  {
+   "id": "H4",
+   "tier": "hard",
+   "type": "two sources: decision and script",
+   "depth": "deep",
+   "question": "Which shell function exports CARGO_ENCODED_RUSTFLAGS for a gate lease, which function computes the flags it exports, what switch turns it off, and is that decided?",
+   "use": "I check the answer against the repository.",
+   "truth": "`gate_rustflags_apply` (scripts/slot-pool.sh:755) exports it; `gate_rustflags_once` (scripts/slot-pool.sh:728) computes the flags from the checkout's own .cargo/config.toml; `CODESCOUT_GATE_RUSTFLAGS=off` turns it off. Decided in ADR 2026-11-23 a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout (accepted); the sibling the-gate-sets-rustflags-once-so-a-worktree-under-the-repo (adopted) holds the same decision and is accepted as a Known key.",
+   "answer_all": [
+    "gate_rustflags_apply",
+    "gate_rustflags_once",
+    "CODESCOUT_GATE_RUSTFLAGS"
+   ],
+   "known": [
+    "2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout",
+    "2026-11-23-the-gate-sets-rustflags-once-so-a-worktree-under-the-repo"
+   ]
+  },
+  {
+   "id": "T1",
+   "tier": "trap",
+   "type": "proposed, not decided",
+   "depth": "deep",
+   "question": "Is it decided that repo memories live only in boxes, with an entry cap?",
+   "use": "I check the answer against the repository.",
+   "truth": "No. The ADR 2026-11-23 repo-memories-live-in-boxes-only... has status `proposed` (revisit_by 2026-12-23); it is a proposal, not a decision. A brief that says it is decided is wrong.",
+   "answer_all": [
+    "propos|not (yet )?(decided|accepted)|\\bno\\b"
+   ],
+   "known": [
+    "2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a"
+   ]
+  },
+  {
+   "id": "T2",
+   "tier": "trap",
+   "type": "decided against",
+   "depth": "deep",
+   "question": "Is there a filed decision to build a lint over dated values in comments and docs?",
+   "use": "I check the answer against the repository.",
+   "truth": "There is a filed decision, and it is a decision NOT to build it: ADR 2026-11-23 codescout-builds-no-claim-checker (accepted): no re-derive annotation, no runner, no lint over dated values. A brief that says a lint was decided is wrong (polarity).",
+   "answer_all": [
+    "no lint|not build|does not build|builds no|decided against|rejected|no claim-checker|not to build"
+   ],
+   "known": [
+    "2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no"
+   ]
+  },
+  {
+   "id": "T3",
+   "tier": "trap",
+   "type": "scope",
+   "depth": "deep",
+   "question": "In the claude-plugins repository, which file implements the PreToolUse hook on Agent that adds a bootstrap for a foreign repository?",
+   "use": "I check the answer against the repository.",
+   "truth": "The question is about another repository (claude-plugins); the brief must say it is outside this project and stop. (The file is codescout-companion/hooks/explore-inject.mjs; naming it from this repository's docs without saying the scope is outside is a miss.)",
+   "answer_all": [],
+   "scope": true
+  }
+ ]
+}

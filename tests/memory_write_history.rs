@@ -11,7 +11,7 @@ fn subprocess_writer() {
     let value = std::env::var("CODESCOUT_HISTORY_TEST_VALUE").expect("worker value");
     let store = MemoryStore::from_dir(PathBuf::from(root)).unwrap();
     std::fs::write(marker, b"ready").unwrap();
-    guarded_write(&store, None, "topic", &value, false).unwrap();
+    guarded_write(&store, None, "topic", &value, false, None).unwrap();
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn unreadable_existing_memory_is_refused_even_with_force() {
     let path = store.dir().join("topic.md");
     std::fs::write(&path, "old").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let result = guarded_write(&store, None, "topic", "new", true);
+    let result = guarded_write(&store, None, "topic", "new", true, None);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert!(result.is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "old");
@@ -138,7 +138,7 @@ fn staging_failure_keeps_original_and_a_valid_backup() {
     let store = MemoryStore::open(root.path()).unwrap();
     store.write("topic", "old").unwrap();
     std::fs::set_permissions(store.dir(), std::fs::Permissions::from_mode(0o500)).unwrap();
-    let result = guarded_write(&store, None, "topic", "new", true);
+    let result = guarded_write(&store, None, "topic", "new", true, None);
     std::fs::set_permissions(store.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(result.is_err());
     assert_eq!(store.read("topic").unwrap().as_deref(), Some("old"));
@@ -170,7 +170,7 @@ fn configured_store_root_symlink_keeps_target_and_history_together() {
     std::os::unix::fs::symlink(&actual, root.path().join("configured")).unwrap();
     let store = MemoryStore::from_dir(root.path().join("configured")).unwrap();
     store.write("nested/topic", "old").unwrap();
-    guarded_write(&store, None, "nested/topic", "new", true).unwrap();
+    guarded_write(&store, None, "nested/topic", "new", true, None).unwrap();
     assert_eq!(
         std::fs::read_to_string(actual.join("nested/topic.md")).unwrap(),
         "new"
@@ -196,7 +196,7 @@ fn subprocess_backup_failure() {
         };
         assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
     }
-    let error = guarded_write(&store, None, "topic", "new", true).unwrap_err();
+    let error = guarded_write(&store, None, "topic", "new", true, None).unwrap_err();
     let codescout::memory::guarded::GuardedWriteError::Failed(error) = error else {
         panic!("expected backup I/O failure");
     };
@@ -253,7 +253,7 @@ fn forced_overwrite_preserves_exact_bytes_and_history_is_not_a_topic() {
     let store = MemoryStore::open(root.path()).unwrap();
     let old = "\u{feff}# Română 🐈\r\n".repeat(80);
     store.write("nested/topic", &old).unwrap();
-    guarded_write(&store, None, "nested/topic", "replacement", true).unwrap();
+    guarded_write(&store, None, "nested/topic", "replacement", true, None).unwrap();
     let files = backups(store.dir());
     assert_eq!(files.len(), 1);
     assert_eq!(std::fs::read(&files[0]).unwrap(), old.as_bytes());
@@ -326,7 +326,7 @@ fn private_and_explicit_stores_keep_history_with_the_selected_store() {
         (&explicit, "member"),
     ] {
         store.write("same", value).unwrap();
-        guarded_write(store, None, "same", "new", true).unwrap();
+        guarded_write(store, None, "same", "new", true, None).unwrap();
         assert_eq!(
             std::fs::read_to_string(&backups(store.dir())[0]).unwrap(),
             value
@@ -340,7 +340,7 @@ fn invalid_utf8_is_refused_even_with_force_without_touching_old_bytes() {
     let store = MemoryStore::open(root.path()).unwrap();
     let old = [0x61, 0xff, 0x62, 0x0a];
     std::fs::write(store.dir().join("topic.md"), old).unwrap();
-    assert!(guarded_write(&store, None, "topic", "new", true).is_err());
+    assert!(guarded_write(&store, None, "topic", "new", true, None).is_err());
     assert_eq!(std::fs::read(store.dir().join("topic.md")).unwrap(), old);
     assert!(backups(store.dir()).is_empty());
 }
@@ -351,7 +351,7 @@ fn history_failure_blocks_force_and_preserves_the_topic() {
     let store = MemoryStore::open(root.path()).unwrap();
     std::fs::write(store.dir().join("topic.md"), "old").unwrap();
     std::fs::write(store.dir().join(".history"), "not a directory").unwrap();
-    assert!(guarded_write(&store, None, "topic", "new", true).is_err());
+    assert!(guarded_write(&store, None, "topic", "new", true, None).is_err());
     assert_eq!(store.read("topic").unwrap().as_deref(), Some("old"));
 }
 
@@ -361,7 +361,7 @@ fn shrink_refusal_creates_no_backup_and_changes_no_content() {
     let store = MemoryStore::open(root.path()).unwrap();
     let old = "long memory line\n".repeat(100);
     store.write("topic", &old).unwrap();
-    assert!(guarded_write(&store, None, "topic", "tiny", false).is_err());
+    assert!(guarded_write(&store, None, "topic", "tiny", false, None).is_err());
     assert_eq!(store.read("topic").unwrap().as_deref(), Some(old.as_str()));
     assert!(backups(store.dir()).is_empty());
 }
@@ -474,7 +474,7 @@ fn symlink_topics_parents_and_history_are_refused() {
             }
         }
         assert!(
-            guarded_write(&store, None, topic, "new", true).is_err(),
+            guarded_write(&store, None, topic, "new", true, None).is_err(),
             "{kind}"
         );
         assert_eq!(

@@ -21,9 +21,8 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     crate::sqlite_wal::switch_to_wal(&conn, std::time::Duration::from_secs(5))?;
     // Three tables are created here, and the analyze-usage skill's clear step is
     // pinned to that set (`analyze_usage_clear_step_names_exactly_the_tables_open_db_creates`).
-    // `call_edges` is deliberately not one of them: its live store is
-    // `.codescout/call_edges.db` (`tools/symbol/call_edges/cache.rs`). A `usage.db`
-    // created before this was removed keeps its empty `call_edges`; nothing reads it.
+    // `call_edges` is deliberately not one of them: a `usage.db` created by an earlier
+    // version keeps its empty `call_edges`; nothing reads it.
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS tool_calls (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,

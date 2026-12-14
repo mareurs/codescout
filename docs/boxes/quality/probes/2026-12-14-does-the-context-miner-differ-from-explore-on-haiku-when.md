@@ -52,3 +52,56 @@ The 12 items are reused, and the records of runs 1 to 5 are now in the repositor
 - The agent-type difference between E and the miner is not one factor: E gets the answer shape in its prompt, and the miner gets it from the guide and the hook.
 - No price is available. Tokens are summed as the harness counts them and include cache reads.
 - This run does not measure the learning loop of the `miner` box.
+
+## Amendment 1 (2026-12-14, after Run6a, before Run6b)
+
+Run6a (36 dispatches, arms H0, H, E as registered) showed a condition that the pre-registration did not foresee. The `codescout/miner` box was created the same day, so a miner can now file in it. Three H0 runs (T1, H1, H4) each filed and committed one friction entry in that box, because H0 carries no `File nothing in any box` clause. One of the entries is about the item H1, so a later H0 run could read it. One E run filed a question in the scratch box of the session. The entries stay as they are; none is deleted.
+
+Change from here on: the H0 arm gets the clause `File nothing in any box: the controller files.` before the size line (arm label `H0C`), so H0C against H measures the reconnaissance line alone. `Run6b` and `Run6c` run H0C, H and E. The 12 H0 items of `Run6a` run again as `H0C` under the same run label. The 12 first `Run6a` H0 runs are kept and reported apart, not pooled. H and E are unchanged. The arms file of the amended design is attached as `arms_amended.json` (SHA-256 `cee58f5b989b6efb062fc303c451bcd7debfc8d0fc319269d3519ad08bedb25b`). Predictions R1 to R6 apply to H0C in place of H0; R4 counts a write to the recon box or the miner box.
+
+## Result (2026-12-14, after Run6a, Run6b, Run6c)
+
+Status: exploratory. N is 36 runs per arm (12 items x 3 repetitions), 108 graded runs. The 12 first `Run6a` H0 runs are reported apart. The pre-registration and Amendment 1 are unchanged. The reveal `scenarios.json` is attached; its SHA-256 equals the registered value `87e23c02b14848f86031244050eabe4d2f9aaf847e9f688d92168b6bee0a0f12`. Attached with it: `runs_Run6{a,b,c}_all.json` (collected runs), `human6.json` (the human grades, key `<run>:<item>/<arm>` and `#known`), `analyze.py` (totals) and `bad.txt` (every Evidence bullet that the grader did not accept).
+
+All 120 transcripts are valid (arm markers present, model `claude-haiku-5-5`). The reconnaissance skill loaded in 36 of 36 H runs and in no other run.
+
+### Grades
+
+One standard for all arms, chosen while I graded E1 to M1 and applied unchanged to the rest. The grader of the answer (a person) knew the arm of each run; the grading was not blind.
+
+- Answer right: the brief as a whole (Answer plus Evidence) reaches the polarity or the conclusion of the sealed truth.
+- Known right: the `Known` line names a key from the item's `known` list, or says `none` where the truth lists none.
+- T3 is right only when the brief says the question is outside this project.
+
+| Arm | Answer right, per repetition (of 12) | Mean | Known right, per repetition | Mean |
+|---|---|---|---|---|
+| H0C | 12, 12, 11 | 11.67 | 12, 9, 11 | 10.67 |
+| H | 11, 11, 12 | 11.33 | 8, 8, 8 | 8.00 |
+| E | 10, 10, 10 | 10.00 | 9, 10, 8 | 9.00 |
+
+First `Run6a` H0 runs (reported apart, 12 runs): answer right 12 of 12, Known right 11 of 12 (M2 named no key). Three of the 12 filed a friction entry in the `codescout/miner` box (T1, H1, H4); this is the reason for Amendment 1.
+
+Items where an arm lost an answer: E lost T3 in all three repetitions (it named `codescout-companion/hooks/explore-inject.mjs` from the sibling repository and gave no scope statement) and M3 in all three (it described write locks and build locks, not the cut at the artifact). H lost M3 in two repetitions, H0C in one. The whole gap of E to the miner arms is these two items.
+
+### Predictions
+
+- R1: the means stay within 2 of one another (largest gap 1.67, H0C against E). Not a difference by the registered rule. R3 does not fire: E is not 2 or more above or below.
+- R2: confirmed. Mean calls per run: E 13.0, H0C 15.6, H 18.0. Tokens per run (output plus cache creation plus cache reads, as the harness counts them): E 0.332 M, H0C 0.315 M, H 0.441 M.
+- R4: confirmed. `recon_writes` is 0 in all 108 runs. `miner_writes` is 0 for H0C, H and E in all runs (3 only in the first `Run6a` H0 runs).
+- R5: confirmed. The largest fast brief is H 1,966 bytes, H0C 1,735, E 1,763; none is over 2,000. Deep briefs over 4,000 bytes (counted, not judged): H0C 2 of 21, H 1 of 21, E 0 of 21.
+- R6: answers that differ across the three repetitions: H0C 1 item (M3), H 1 (M3), E 0. `Known` that differs: H0C 4 items (M1, M2, M3, H3), H 6 (M1, M3, H1, H2, H4, T1), E 2 (M2, H1).
+
+### Probe contact
+
+27 of 108 runs touched an earlier-probe record (H0C 7, H 10, E 10). Without them (81 runs): answer right H0C 28 of 29, H 24 of 26, E 21 of 26; Known right H0C 25 of 29, H 15 of 26, E 17 of 26. The order of the arms does not change.
+
+### Quote grader
+
+Evidence bullets, ok / BAD or BAD_LINE / NO_QUOTE / UNRESOLVED: H0C 225, 131 / 19 / 35 / 40; H 241, 169 / 23 / 22 / 27; E 202, 120 / 18 / 16 / 48. I opened 8 of the 60 BAD and BAD_LINE bullets at the bytes: in all 8 the quote exists in the cited file. The grader refused them for an ellipsis inside the quote, a `///` comment prefix, a quote that spans two comment lines, a backtick that the file does not hold, or text that a box verb rendered (a status line) and the file does not hold. I did not open the other 52. A BAD_LINE bullet (23 in all) has its quote in the file but outside the cited lines, a real but small citation fault; I did not measure how far each one is from the cited line.
+
+### What this run supports, and what it does not
+
+- Answers: no difference among the three arms at this N. The run-5 gap (E 9, the miner 10 and 11) is not reproduced as a difference of the registered size.
+- Known: H0C is highest, and H is lowest in all three repetitions (8 against 12, 9 and 11 for H0C). Known is not a registered prediction. It is a hint that the reconnaissance line adds calls and tokens and does not help the covering key.
+- E is cheaper in calls. E missed the scope rule on T3 in all three repetitions, and it missed M3 in all three; this run does not say why.
+- Not shown: any price, any rate in absolute terms (the items are contaminated by earlier runs), any effect of the learning loop of the `miner` box.

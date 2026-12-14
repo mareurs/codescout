@@ -1126,9 +1126,6 @@ impl EditCode {
         for path in &lsp_files {
             ctx.lsp.notify_file_changed(path).await;
             ctx.agent
-                .invalidate_call_edges_for(ctx.workspace_override.as_deref(), path)
-                .await;
-            ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), path.clone())
                 .await;
         }
@@ -1519,18 +1516,12 @@ impl EditCode {
             write_lines(&full_path, &lines, content.ends_with('\n'))?;
             ctx.lsp.notify_file_changed(&full_path).await;
             ctx.agent
-                .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &full_path)
-                .await;
-            ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path)
                 .await;
             return Err(RecoverableError::with_hint(msg, hint).into());
         }
 
         ctx.lsp.notify_file_changed(&full_path).await;
-        ctx.agent
-            .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &full_path)
-            .await;
         ctx.agent
             .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path.clone())
             .await;
@@ -1928,18 +1919,12 @@ impl EditCode {
             write_lines(&full_path, &lines, content.ends_with('\n'))?;
             ctx.lsp.notify_file_changed(&full_path).await;
             ctx.agent
-                .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &full_path)
-                .await;
-            ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path)
                 .await;
             return Err(RecoverableError::with_hint(msg, hint).into());
         }
 
         ctx.lsp.notify_file_changed(&full_path).await;
-        ctx.agent
-            .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &full_path)
-            .await;
         ctx.agent
             .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path.clone())
             .await;
@@ -2232,9 +2217,6 @@ impl EditCode {
         crate::util::fs::atomic_write(&full_path, &final_content)?;
         let insert_path = full_path.clone();
         ctx.lsp.notify_file_changed(&full_path).await;
-        ctx.agent
-            .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &full_path)
-            .await;
         ctx.agent
             .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path)
             .await;

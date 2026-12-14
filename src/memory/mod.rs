@@ -55,7 +55,7 @@ pub use crate::util::shrink_guard::{ShrinkReport, SHRINK_GUARD_MIN_BYTES};
 /// residual `2026-11-26-a-document-write-on-an-opted-in-checkout-leaves-codescout`), the
 /// index freshness sidecar (`.codescout/index-state.json`, written by `codescout index` and
 /// copied into `.codescout/` by prebuilt index setups), and the call-edges cache database with
-/// its SQLite WAL sidecars (`.codescout/call_edges.db*`, written by `call_graph`). Spelled
+/// its SQLite WAL sidecars (`.codescout/call_edges.db*`, left by an earlier codescout version). Spelled
 /// like `private-memories/` (no leading slash): each entry holds a slash, so git anchors it
 /// to the repository root either way.
 ///

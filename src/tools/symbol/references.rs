@@ -156,7 +156,7 @@ async fn resolve_binding_by_position(
 /// `textDocument/references` returns only the definition for a symbol that has
 /// callers — the signal an agent uses to delete supposedly-dead code. The
 /// LSP/chunk indices share that staleness; raw source text does not. Walks the
-/// project for same-language source files (mirroring call_graph Phase B bounds)
+/// project for same-language source files
 /// and returns up to a few files OTHER than `def_file` where `ident` appears as
 /// a whole word. A non-empty result proves the empty LSP set is incomplete.
 ///

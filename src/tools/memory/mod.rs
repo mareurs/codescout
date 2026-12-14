@@ -206,6 +206,36 @@ fn shrink_guard_error(topic: &str, r: &crate::memory::ShrinkReport) -> Recoverab
     )
 }
 
+/// The refusal a `memory` write or section verb gets when it would grow a topic past the project's
+/// `topic_cap_bytes`. It names the sizes, the way out, and that `force` is not one.
+fn cap_error(topic: &str, r: &crate::memory::guarded::CapReport) -> RecoverableError {
+    RecoverableError::with_hint(
+        format!("memory topic cap: write to '{topic}' {}", r.describe()),
+        "Shorten the topic, or file the new text as a box entry with `codescout box add`. \
+         `force` lifts the shrink guard and not this cap.",
+    )
+    .with_extra(
+        "cap",
+        json!({ "before": r.before, "after": r.after, "cap": r.cap }),
+    )
+}
+
+/// The `topic_cap_bytes` that limits this call's write, or `None` when nothing does.
+///
+/// A private topic and a topic of another project (`project_id`) have no cap: the setting belongs
+/// to the project whose shared store the call writes to, and only the active project's config is
+/// at hand here.
+async fn topic_cap(input: &Value, ctx: &ToolContext) -> anyhow::Result<Option<usize>> {
+    if parse_bool_param(&input["private"]) || input.get("project_id").is_some() {
+        return Ok(None);
+    }
+    ctx.agent
+        .with_project_at(ctx.workspace_override.as_deref(), |p| {
+            Ok(p.config.memory.topic_cap_bytes)
+        })
+        .await
+}
+
 /// Build the "topic not found" error for memory reads. Rather than a bare
 /// warning telling the caller to go run `list`, the response embeds a *preview*
 /// of the store — up to five `did_you_mean` suggestions, plus the full
@@ -1152,9 +1182,11 @@ impl Tool for Memory {
     }
 
     /// `project` is refused by name ("the key is `project_id`"), so the generic note would
-    /// only repeat the refusal.
+    /// only repeat the refusal. `box`, `kind`, `status`, `fields` and `new_title` are the keys
+    /// of the box route (`intent.rs`): read, never advertised, so the generic note would say
+    /// "not applied" about keys the call used.
     fn accepted_undeclared_params(&self) -> &'static [&'static str] {
-        &["project"]
+        &["project", "box", "kind", "status", "fields", "new_title"]
     }
 
     fn is_write(&self, input: &Value) -> bool {
@@ -1324,6 +1356,8 @@ impl Tool for Memory {
                 // read the wrong file and could clear a destructive write or block a
                 // harmless one.
                 let mut warnings: Vec<String> = Vec::new();
+                // The project's cap on a shared topic; the private branch below passes none.
+                let cap = topic_cap(&input, ctx).await?;
 
                 // Resolved BEFORE the write, because anchors are seeded inside
                 // `guarded_write` and it needs the root to resolve them against. A
@@ -1344,8 +1378,12 @@ impl Tool for Memory {
                                 topic,
                                 content,
                                 force,
+                                None,
                             ) {
                                 Ok(_) => Ok(()),
+                                Err(crate::memory::guarded::GuardedWriteError::OverCap(r)) => {
+                                    Err(cap_error(topic, &r).into())
+                                }
                                 Err(crate::memory::guarded::GuardedWriteError::Shrink(r)) => {
                                     Err(shrink_guard_error(topic, &r).into())
                                 }
@@ -1362,8 +1400,12 @@ impl Tool for Memory {
                         topic,
                         content,
                         force,
+                        cap,
                     ) {
                         Ok(w) => warnings.extend(w),
+                        Err(crate::memory::guarded::GuardedWriteError::OverCap(r)) => {
+                            return Err(cap_error(topic, &r).into())
+                        }
                         Err(crate::memory::guarded::GuardedWriteError::Shrink(r)) => {
                             return Err(shrink_guard_error(topic, &r).into())
                         }

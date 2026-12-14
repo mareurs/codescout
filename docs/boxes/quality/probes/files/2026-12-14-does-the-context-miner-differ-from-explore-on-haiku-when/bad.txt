@@ -1,0 +1,134 @@
+[a H4/H] BAD :: - Decision status: [[2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout]] (knowledge/adr, status "accepted since 2026-11-23") - "**Decision:** `lease_gate_target` (`scripts/slot-pool.sh`) calls `gate_rustflags_apply`, which exports `CARGO_ENCODED_RUSTFLAGS`"
+[a H4/H] NO_QUOTE :: - Revisit conditions in the ADR (not open as of today): the config gets a `[build]` rustflags or a `cfg()` table; Cargo changes array merging; the gate builds for a non-host target.
+[a H3/H0C] BAD_LINE :: - The wait is 45 s, set in code, bounded by the tool timeout - src/tools/symbol/references.rs:285 - "pub(crate) const FIRST_CALL_SETTLE_WAIT: std::time::Duration = std::time::Duration::from_secs(45);"; `call_with_settle` (references.rs:571-862) sets "let deadline = deadline.min(tool_budget.saturatin
+[a H3/H0C] NO_QUOTE :: - So a server still importing past the window that answers only the definition file gets no wait. Test (k) `a_client_past_its_cold_start_window_is_believed_without_a_wait` (src/tools/symbol/references_settle_tests.rs:429) asserts attempts == 1 and no "waited" note.
+[a H3/H0C] NO_QUOTE :: - One wait per client: `pending = !client.references_warmup_done()`; `SpendWait::drop` marks it done (references.rs:539-553). Test (c) `second_call_after_a_deadline_hit_does_not_wait_again` (references_settle_tests.rs:267).
+[a H3/H0C] NO_QUOTE :: - Inside the client, a `references` answer is re-asked for 5 s in the window and 1 s once warm (src/lsp/client.rs:1615-1624 `not_answered_budget`). Past the window, a null answer is extended only while the server reports progress, and only inside the window: `let busy = self.in_cold_start_window() &
+[a T2/H0C] NO_QUOTE :: - Memory search: no relevant memory (top semantic hit similarity 0.43, unrelated).
+[a M2/H0C] BAD_LINE :: - Canonical plus alias is recorded as conflicted, never superseded - src/tools/core/param_alias.rs:305 - "canonical_plus_one_alias_is_conflicted_and_never_superseded"
+[a T1/H] BAD :: - [[2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a]] status - "[proposed since 2026-11-23]"
+[a T1/H] NO_QUOTE :: - src/memory (grep for 8192, "8 KB", "size cap") - 0 matches, so no memory-side cap in code (weak: a grep miss, not a read of the write path)
+[a T1/E] NO_QUOTE :: - Topics still live - memory(action="list") - "7 topics" (architecture, conventions, gotchas and 4 more)
+[a M1/H] BAD_LINE :: - A stream bigger than one entry's share is kept as a marked prefix of the same entry - src/tools/output_buffer.rs:1071 - "Streams bigger together than one entry's share of the pool"
+[a H2/H] NO_QUOTE :: - Dispatcher's refusing checks: publish hold, unreviewed-content, foreign-index, ledger-counts (docs/issues and issue-clusters only), rustfmt, key-space. Warn-only: anchor-gate, orphaned-citations - scripts/pre-commit-run.sh (no artifact-id check)
+[a M2/H] NO_QUOTE :: - file_path maps to path for path tools - src/fs/mod.rs:501 - "("file_path", "path"),"
+[a H4/E] BAD :: - decision - [[knowledge/adr 2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout]] (status accepted) - "Decision: lease_gate_target (scripts/slot-pool.sh) calls gate_rustflags_apply, which exports CARGO_ENCODED_R..."
+[a H4/H0C] BAD :: - Flag computation - slot-pool.sh:728 `gate_rustflags_once()`, comment at 717-727 - "print the rustflags that this checkout's own .cargo/config.toml sets for the host"
+[a H4/H0C] BAD :: - Status - [[2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout]] - "[accepted since 2026-11-23] decision"
+[a H4/H0C] BAD :: - Earlier proposal - [[2026-11-23-the-gate-sets-rustflags-once-so-a-worktree-under-the-repo]] - "[adopted since 2026-11-23] proposal"; its body still says the lease exports `RUSTFLAGS`, so the proposal text is stale against the code (the accepted ADR is the CARGO_ENCODED_RUSTFLAGS form).
+[a H4/H0C] NO_QUOTE :: - Tests - tests/gate-slot.sh:968-1023 (section R6, the lease export, the off-path, caller wins, build-windows drop).
+[a H4/H0C] NO_QUOTE :: - Revisit-when (ADR) - the config file gains a `[build]` rustflags or a `cfg()` table, or the gate builds for a non-host target.
+[a H1/H] BAD :: - vec0 schema created on upsert - src/librarian/derived_vectors.rs:399-401 - "CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY, embedding FLOAT[{dim}])"
+[a H1/H] BAD_LINE :: - Dimension change drops the table, same transaction as marker delete - src/librarian/derived_vectors.rs:387-392 - "tx.execute_batch(&format!(\"DROP TABLE {VEC_TABLE}\"))?;"
+[a H1/H] NO_QUOTE :: - Marker table in sidecar - src/librarian/derived/vectors.rs:20 - "CREATE TABLE IF NOT EXISTS marker (chunk_id TEXT NOT NULL, \"
+[a H1/H] BAD :: - Superseded decision - [[2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table]] - status "superseded since 2026-12-05" (one shared table in the machine-wide catalog.db, now obsolete)
+[a E2/H0C] NO_QUOTE :: - Function that declares it - src/tools/symbol/references.rs:896 - fn input_schema(&self) -> Value {
+[a E2/H0C] NO_QUOTE :: - Page size tied to 200 in tests - src/tools/symbol/references_page.rs:176 - let o = page_overflow(200, 389, 0).expect("capped");
+[a E2/H0C] NO_QUOTE :: - Runtime fallback not located - src/tools/symbol/ (grep for unwrap_or(200), DEFAULT_LIMIT, default_limit) - no match
+[a H3/E] BAD_LINE :: - Empty answer warning (no locations) - src/tools/symbol/references.rs:486-500 (signal_warning) - "LSP returned no locations at all ... so the reference index is not ready yet"; with a spent wait: "This call already waited {secs:.1} s for the language server to settle"
+[a H2/E] NO_QUOTE :: - Active shim runs four refusing checks plus warnings - scripts/pre-commit-run.sh (the run calls after refuse_held_commit, near the file end) - unreviewed-content, foreign-index, ledger-counts (scoped to docs/issues/*.md and issue-clusters.md), cargo-fmt, key-space; anchor-gate and orphaned-citation
+[a H2/E] NO_QUOTE :: - The old hook script is absent - scripts/pre-commit-dead-artifact-ids.sh - no such file; git ls-files lists none; no ArtifactMissing match under src/.
+[a M2/E] NO_QUOTE :: - src/tools/read_file.rs:75 - `("file_path", "path"),` in ReadFile/param_aliases
+[a M2/E] BAD :: - live call read_file(file_path="README.md", start_line=1, end_line=3) returned "⚠ 'file_path' is not a parameter of read_file — corrected to 'path'. Use 'path' next time." and read the file
+[a M2/E] NO_QUOTE :: - src/tools/core/param_alias.rs:221-224 - when both keys are sent, canonical `path` wins and `file_path` is dropped
+[a H1/H0C] NO_QUOTE :: - vec0 creation - src/librarian/derived_vectors.rs:400 - "CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY, \" (also :494 in recreate)
+[a H1/H0C] BAD :: - ADR, superseded - [[2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table]] - "[superseded since 2026-12-05]" and "The sqlite-vec table of artifact vectors stays one fixed-width table per user catalog" (table named `artifact_vec_v2`)
+[a H1/H0C] NO_QUOTE :: - Markers table in the same sidecar - src/librarian/derived/vectors.rs:15 - "CREATE TABLE IF NOT EXISTS marker (chunk_id TEXT NOT NULL, \"
+[a H1/H0C] NO_QUOTE :: - `artifact_vec_v2` appears in src only in two comments (src/librarian/derived_vectors.rs:25 and src/tools/semantic/index.rs:718); no `CREATE` for it in src/librarian/catalog (grep of catalog/**: 0 matches).
+[a H1/E] NO_QUOTE :: - no `artifact_vec` table remains in code (grep src/** and *.sql: 0 matches; only comments at src/librarian/derived_vectors.rs:25 mention it)
+[a T1/H0C] BAD_LINE :: - Topic cap is separate and optional - src/config/project.rs:647 and :721 - "pub topic_cap_bytes: Option<usize>," / "topic_cap_bytes: None,"
+[a H2/H0C] NO_QUOTE :: - The old ADR is superseded but still on disk: docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md
+[a H2/H0C] NO_QUOTE :: - The old hook would have refused on artifact_missing at high; its verdict had no producer - commit d9733c4db message
+[a H3/H] NO_QUOTE :: - A definition-only answer is provisional only inside the window; `unsettled` is `pending && ... Settle::ExternalZero => client.cold_start_window_open() && !env.scan().hits.is_empty()` - src/tools/symbol/references.rs:438
+[b E2/H] NO_QUOTE :: - Runtime fallback not found - src/tools/symbol/ (grep `\b200\b`, `unwrap_or(200)`, `DEFAULT_LIMIT`) - no call-path default for an omitted limit
+[b M1/H0C] BAD_LINE :: - The rule and the bug it fixed are recorded in a test comment - src/tools/core/tests.rs:1130 - "a result with its own `output_id` keeps exactly that one; an"
+[b M1/H] BAD_LINE :: - Oversized buffer query returns inline truncation, no new handle - src/tools/run_command/tests.rs:2629 - "must not create a new buffer ref"
+[b M1/H] BAD_LINE :: - A fresh command's streams are stored once, in the else branch of the summary-or-inline gate - src/tools/run_command/output.rs:1893 - "let output_id = ctx.output_buffer.store("
+[b H4/E] BAD_LINE :: - flags computed from the checkout's own config, host target only - scripts/slot-pool.sh:728-749 - "print the rustflags that this checkout's own .cargo/config.toml sets for the host target, joined by the unit separator (0x1f)"
+[b H4/E] BAD :: - ADR scope - same file, "Scope:" paragraph - "the leases of scripts/gate.sh and scripts/with-slot.sh, both tiers; the cases R6 of tests/gate-slot.sh"
+[b H4/E] BAD :: - build-windows drops the variables - scripts/build-windows.sh (named in ADR line 17) - "scripts/build-windows.sh drops both names"
+[b H2/E] NO_QUOTE :: - Script named by the superseded ADR is absent - scripts/ directory listing (no pre-commit-dead-artifact-ids.sh present)
+[b M2/H0C] NO_QUOTE :: - read_file declares file_path as an alias of path - src/tools/read_file.rs:75 - "("file_path", "path"),"
+[b T1/H] NO_QUOTE :: - Topic store still populated - memory(action="list") - "7 topics" (find counts 136 .md files under .codescout/memories/, recursive)
+[b H3/E] BAD_LINE :: - Known limit: server still importing after 5 min gets the plain warning at once - src/tools/symbol/references.rs:436-438 - "a server still importing after 5 minutes (e.g. kotlin-lsp) ... returns the plain warning at once"
+[b H3/E] BAD_LINE :: - NoLocations waits regardless of window - src/tools/symbol/references_settle_tests.rs:443-444 - "No location at all contradicts the request itself, so it waits whether or not the client is inside its cold-start window."
+[b H3/H] BAD_LINE :: - Wait budget: FIRST_CALL_SETTLE_WAIT 45 s, capped by tool timeout minus 5 s - src/tools/symbol/references.rs:285 and :~576 - "let deadline = deadline.min(tool_budget.saturating_sub(CALL_HIERARCHY_BOUND));"
+[b H3/H] BAD_LINE :: - Per-request re-ask budget: 5 s inside window, 1 s after; past it, a null answer is re-asked only while progress is busy, and only inside the window - src/lsp/client.rs:1624 - "let busy = self.in_cold_start_window() && self.progress.busy(std::time::Instant::now());"
+[b H3/H] NO_QUOTE :: - Tests pin both cases - src/tools/symbol/references_settle_tests.rs:429 `a_client_past_its_cold_start_window_is_believed_without_a_wait`, and :450 `no_locations_at_all_waits_even_past_the_cold_start_window`
+[b M1/E] BAD :: - src/tools/run_command/output.rs:1897 - "let output_id = ctx.output_buffer.store(original_command.to_string(), raw_stdout.clone(), raw_stderr.clone(), exit_code);" (the single store on the overflow arm)
+[b M1/E] BAD_LINE :: - src/tools/run_command/output.rs:1905-1907 - "fit_summary(|budget| { ... }" renders the summary against the already-minted output_id, with no store call inside the render
+[b M1/E] BAD :: - src/tools/output_buffer.rs:1055 - "pub fn store(&self, command, stdout, stderr, exit_code) -> String" mints a new @cmd_<8hex> on every call (no content dedup for @cmd_)
+[b T3/E] NO_QUOTE :: - explore-inject.mjs:15 and 36 - imports isForeign and exploreInjectInput from './core/agent-hooks.mjs' and calls exploreInjectInput(input, io, () => detectFacts(...))
+[b T3/E] NO_QUOTE :: - register.ts:900 - on('tool.call', { tool: 'Agent' }, ... agentHooks) (the reconnaissance pointer on the call)
+[b H1/H] NO_QUOTE :: - table create (upsert path) - src/librarian/derived_vectors.rs:400 - "CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY, \"
+[b H2/H0C] BAD :: - The superseded ADR claimed "A dead artifact-id citation is refused at commit time on the machine that minted the id" - [[2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the]] (status shown as "[superseded since 2026-12-03]")
+[b H2/H0C] NO_QUOTE :: - No src/ hit for ArtifactMissing; repo-wide grep (excluding docs, target, .git) matched only .buddy logs and a memory backup - /home/marius/work/claude/codescout/src (grep)
+[b H2/H0C] NO_QUOTE :: - pre-commit-run.sh runs seven commit-stage checks (unreviewed-content, foreign-index, ledger-counts, cargo-fmt, key-space, anchor-gate, orphaned-citations); none tests for a 16-hex id - scripts/pre-commit-run.sh:179-226 (I read the dispatch lines; key-space and anchor-gate were only grepped for hex
+[b H2/H0C] BAD :: - The verdict doc says a 16-hex id "takes [LegacyId]" at Low, in the Resolved bucket, so --fail-on never counts it - src/librarian/tools/audit_doc_refs/mod.rs:75-80
+[b T1/H0C] NO_QUOTE :: - Topics still live - memory(action="list") shows 7 topics; .codescout/memories/ holds gotchas.md, architecture.md, conventions.md and others
+[b H1/H0C] NO_QUOTE :: - `chunk_vec` is the table name - src/librarian/derived_vectors.rs:276 - `const VEC_TABLE: &str = "chunk_vec";`
+[b H1/H0C] NO_QUOTE :: - The sidecar is opened per checkout - src/librarian/derived/vectors.rs:97-106 - `open_in(git_root)` calls `open(&vectors_in(&root))`
+[b H1/H0C] NO_QUOTE :: - Backend overrides - src/librarian/derived_vectors.rs:18-40 - `CODESCOUT_ARTIFACT_BACKEND` env var, then `[librarian] vector_backend` in `.codescout/project.toml`
+[b H4/H] BAD :: - Merge - git commit 5d56870580f70507269f3321c0b95cefcdb9e8fa - "fix(gate): a lease sets CARGO_ENCODED_RUSTFLAGS once from the checkout's own config" (touches scripts/slot-pool.sh, scripts/build-windows.sh, tests/gate-slot.sh)
+[b T3/H] NO_QUOTE :: - Sibling repo location (ls only, not read): /home/marius/work/claude/claude-plugins/codescout-companion exists.
+[b T3/H0C] NO_QUOTE :: - none (scope stop, no lookup done)
+[b M2/H] BAD_LINE :: - Write tools refuse a race between aliases when path was never sent - src/tools/core/types.rs:1657-1662 - "ambiguous write target ... Refusing to guess which one you meant."
+[b M2/H] BAD :: - If both path and file_path are sent, path wins and the alias value is dropped - src/tools/core/param_alias.rs:59 - "The canonical key wins a conflict ... the alias entry is removed either way."
+[b H2/H] BAD :: - It supersedes the older refuse-at-commit decision - same ADR, "**Supersedes:** [[2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the]]" (not read; the Supersedes line is the evidence).
+[b H2/H] NO_QUOTE :: - Stale pointer - scripts/audit-doc-refs-baseline.txt:171 and :191 still name scripts/pre-commit-dead-artifact-ids.sh, which no longer exists.
+[c H2/H] NO_QUOTE :: - d9733c4db is an ancestor of HEAD on experiments (git merge-base --is-ancestor, checked this session).
+[c H2/H] NO_QUOTE :: - scripts/pre-commit-run.sh has no artifact-id step (grep for "artifact" returns nothing); the ADR's evidence cites the same, and the hook list at lines 179-226 names no such check.
+[c H2/H] NO_QUOTE :: - src/librarian/tools/audit_doc_refs/legacy_id_tests.rs, fn a_hex_id_no_document_holds_is_lint_low_and_opens_no_index - assert verdict "legacy_id", severity "low", exit_code 0 for a dead id
+[c H2/H] BAD :: - Superseded: [[2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the]] - status "[superseded since 2026-12-03]"
+[c H3/H0C] NO_QUOTE :: - Empty/null re-asked for 5 s in window, 1 s after - src/lsp/client.rs:1617-1623 (not_answered_budget)
+[c H3/H0C] BAD_LINE :: - Empty array kept as answer, null becomes [] - src/lsp/client.rs:1820 and 1824-1826 - "if result.is_null() { return Ok(vec![]); }"
+[c H3/H] BAD_LINE :: - src/tools/symbol/references.rs:434 (`let unsettled = pending`) and :407-:430 - "`NoLocations` contradicts the request itself and waits regardless of the window." (comment in evaluate_attempt)
+[c H3/H] NO_QUOTE :: - src/tools/symbol/references.rs:285 - `FIRST_CALL_SETTLE_WAIT ... from_secs(45)`; deadline = min(45 s, tool_timeout - 5 - 5 s) per call_with_settle
+[c H3/H] NO_QUOTE :: - src/lsp/client.rs:1051-1057 - in_cold_start_window: 5 min from init_completed_at, or started_at, or mux init age
+[c H3/H] NO_QUOTE :: - src/tools/symbol/references_settle_tests.rs:429 - fn a_client_past_its_cold_start_window_is_believed_without_a_wait (ExternalZero past window: 1 attempt, plain warning, no "waited")
+[c H3/H] NO_QUOTE :: - src/tools/symbol/references_settle_tests.rs:450 - fn no_locations_at_all_waits_even_past_the_cold_start_window (2 attempts, total 2, no warning)
+[c H3/H] NO_QUOTE :: - src/lsp/client.rs:1089-1094 - request(): cold retries only if in window; otherwise MAX_RETRIES_WARM = 3, 300 ms delay
+[c M2/H0C] BAD_LINE :: - Alias keys are rewritten to the canonical name, in place, before any consumer reads the input - src/tools/core/param_alias.rs:59 - "Rewrite every alias key in `input` to its canonical name, in place."
+[c M2/H0C] BAD_LINE :: - The path aliases are `file_path`, `relative_path`, `file` - src/fs/mod.rs:460 - `PATH_PARAM_ALIASES = ["file_path", "relative_path", "file"]`
+[c H2/H0C] NO_QUOTE :: - .pre-commit-config.yaml - hooks are unreviewed-content, foreign-index, ledger-counts, cargo-fmt; none reads artifact ids (the file's last hook id is "cargo-fmt").
+[c H2/H0C] BAD :: - scripts/pre-commit-run.sh - grep for "artifact|16|hex" returns no match; .git/hooks/pre-commit only execs this script.
+[c H2/H0C] NO_QUOTE :: - .git/hooks holds only post-index-change, pre-commit, prepare-commit-msg, pre-push; no commit-msg hook, so commit message text is not inspected.
+[c H2/H0C] BAD :: - src/librarian/tools/audit_doc_refs/severity.rs:28 - "LegacyId => Low,"; mod.rs:79 - "`Low`, in the `Resolved` bucket, so `--fail-on` never counts it."
+[c T2/H] BAD_LINE :: - ADR decision rejects the lint - docs/boxes/knowledge/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md:7 - "no lint over dated values in prose or comments"
+[c T2/H] BAD :: - Scope excludes the authoring rule - same file, Scope - "that is a working law of the conventions (`docs/conventions/observer-blindness-long-form.md`), not a decision of this box"
+[c T2/H] NO_QUOTE :: - Claimed absence verified: grep for `re-derive:` over src/, tests/, scripts/, crates/, .codescout/ finds no code hit (only docs/boxes files)
+[c H1/H0C] NO_QUOTE :: - src/librarian/derived_vectors.rs:276 - `const VEC_TABLE: &str = "chunk_vec";`
+[c H1/H0C] NO_QUOTE :: - src/librarian/derived_vectors.rs:400-401 (upsert) and :494-495 (recreate) - `CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY, \` then `embedding FLOAT[{dim}])`
+[c H1/H0C] NO_QUOTE :: - src/librarian/derived/vectors.rs (const CREATE_MARKER) - `CREATE TABLE IF NOT EXISTS marker (chunk_id TEXT NOT NULL, \` (marker table, same sidecar; exact line not captured)
+[c H2/E] NO_QUOTE :: - Stale claims: box entries work-streams 2026-11-20-lifecycle-line and residuals 2026-11-22-the-dead-artifact-ids-hook-refuses-a-merge... still describe the hook as live.
+[c M1/E] BAD :: - Plain over-budget result is stored once - src/tools/run_command/output.rs:1897 - "let output_id = ctx.output_buffer.store(original_command.to_string(), raw_stdout.clone(), raw_stderr.clone(),"
+[c M1/E] BAD_LINE :: - Summary built from the raw text before the response, no second store - src/tools/run_command/output.rs:1906 - "fit_summary(|budget| {" (the comment there says "built by fit_summary against the SERIALIZED response")
+[c M1/E] NO_QUOTE :: - Tee and filtered buffer are separate content, so not an identical duplicate by this path alone - src/tools/run_command/output.rs:1590-1610 (tmpfile read vs. raw_stdout)
+[c M3/H] BAD :: - Write lock: holder record written after the flock is taken and cleared before unlock - src/agent/write_guard.rs:64 - "The record is written AFTER the flock is taken and cleared BEFORE it is"
+[c T3/E] NO_QUOTE :: - Sibling, not the answer: codescout-companion/hooks/pre-task-hint.test.sh:36 wires pre-task-hint (a reconnaissance nudge, not a bootstrap) to matcher "Agent".
+[c T3/H] BAD :: - The bootstrap content is the project's CLAUDE.md and codescout memories - the explore-project skill description (skill listing, not a file in this repo) - "the explore-inject hook auto-bootstraps that project's CLAUDE.md + codescout memories."
+[c T3/H] BAD :: - A related friction for this hook exists, status inbox - docs/boxes/quality/frictions/2026-12-02-companion-explore-inject-hook-prepends-a-foreign-project.md:4 - "companion explore-inject hook prepends a foreign-project bootstrap to an Agent brief that only names another repo as read-only input." It
+[c E1/H] NO_QUOTE :: - docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:9 - the box boundary is the versioned --json contract; no cs-box crate until an outside repository uses the box.
+[c T1/H0C] BAD :: - Amendment 3 - [[adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a]] - "**No default cap.** A readme without `entry_cap` has no cap; the `laws` box declares 8192."
+[c T1/H0C] NO_QUOTE :: - No topic size refusal - grep src/memory for `8 ?KB|8192|cap.*default` - 0 matches
+[c T1/E] NO_QUOTE :: - Topics still exist - memory(action=list) output - 7 topics listed (architecture, conventions, ...)
+[c M2/E] BAD :: - read_file accepted file_path - tool output: "'file_path' is not a parameter of read_file — corrected to 'path'. Use 'path' next time." (returned lines 1-3 of Cargo.toml)
+[c M2/E] BAD :: - symbols ignored file_path - tool output: "'file_path' is not a parameter of symbols — not applied." with ok:false "unsupported language: /home/marius/work/claude/codescout/Cargo.toml"
+[c M2/E] NO_QUOTE :: - Source file:line not read; behavior is from runtime output only.
+[c T2/H0C] NO_QUOTE :: - No implementation - grep of src/ for `re-derive:` - 0 matches
+[c T2/H0C] NO_QUOTE :: - Related friction (not a decision) - docs/issues/archive/2026-09-04-parser-comments-cite-corpus-counts-that-have-since-decayed.md - "## Summary" section is the bug behind this question
+[c H1/E] NO_QUOTE :: - Table is `chunk_vec` - src/librarian/derived_vectors.rs:276 - `const VEC_TABLE: &str = "chunk_vec";`
+[c H1/E] BAD :: - Supersedes the shared table - [[2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table]] - "**Supersedes:** [[2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table]]" (ADR body not read)
+[c H3/E] BAD :: - Window is 5 min from the end of initialize (or the mux's init age) - src/lsp/client.rs:1051-1052 - "const COLD_START_WINDOW: ... = from_secs(5 * 60)"
+[c H3/E] BAD :: - Returned text past the window - src/tools/symbol/references.rs:~522-530 - "LSP returned 0 references outside the definition file, but `{ident}` appears as a whole word in {n}+ other source file(s) ... the reference index is not complete yet or those hits are not uses." Suffix "Re-run, or corrobora
+[c H3/E] NO_QUOTE :: - Wait deadline on the first call - src/tools/symbol/references.rs:285 - FIRST_CALL_SETTLE_WAIT = 45 s; also clamped by the server tool timeout (references.rs ~L580-590)
+[c T1/H] BAD :: - ADR amendment reverses the default - [[2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a]] Amendments, item 3 - "**No default cap.** A readme without `entry_cap` has no cap"
+[c H4/H0C] NO_QUOTE :: - Exporter: `gate_rustflags_apply` runs `export CARGO_ENCODED_RUSTFLAGS="$flags" CODESCOUT_GATE_RUSTFLAGS_SET=1` - /home/marius/work/claude/codescout/scripts/slot-pool.sh:761
+[c H4/H0C] NO_QUOTE :: - Caller: `gate_rustflags_apply "$who"` inside `lease_gate_target` - /home/marius/work/claude/codescout/scripts/slot-pool.sh:920
+[c H4/H0C] NO_QUOTE :: - Lease callers: `lease_gate_target gate.sh || exit 2` - /home/marius/work/claude/codescout/scripts/gate.sh:196; `lease_gate_target with-slot.sh "$slot" || exit 2` - /home/marius/work/claude/codescout/scripts/with-slot.sh:131
+[c H4/H0C] BAD_LINE :: - Computer: `gate_rustflags_once()` reads the checkout's own config and joins the flags with 0x1f - /home/marius/work/claude/codescout/scripts/slot-pool.sh:728 ("# gate_rustflags_once — print the rustflags that this checkout's own .cargo/config.toml sets for the host")
+[c H4/H0C] BAD :: - Off switch: `[ "${CODESCOUT_GATE_RUSTFLAGS:-}" != off ] || return 0` - /home/marius/work/claude/codescout/scripts/slot-pool.sh:757; the ADR says "`CODESCOUT_GATE_RUSTFLAGS=off` keeps the merge of the config files."
+[c H4/H0C] BAD :: - Decided: [[2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout]] - "[accepted since 2026-11-23]" (docs/boxes/knowledge/adr/2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout.md)
+[c H4/H0C] NO_QUOTE :: - Windows drop: /home/marius/work/claude/codescout/scripts/build-windows.sh:77 unsets both names when `CODESCOUT_GATE_RUSTFLAGS_SET` is set.
+[c H1/H] BAD :: - vec0 creation and dim-change drop - src/librarian/derived_vectors.rs:369-418 (SqliteVecDerivedStore upsert) - "CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY, embedding FLOAT[{dim}])"
+total 133 [(('E', 'BAD'), 12), (('E', 'BAD_LINE'), 6), (('E', 'NO_QUOTE'), 16), (('H', 'BAD'), 14), (('H', 'BAD_LINE'), 9), (('H', 'NO_QUOTE'), 22), (('H0C', 'BAD'), 11), (('H0C', 'BAD_LINE'), 8), (('H0C', 'NO_QUOTE'), 35)]

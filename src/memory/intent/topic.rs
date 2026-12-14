@@ -23,7 +23,8 @@ pub(crate) enum TopicVerb<'a> {
 }
 
 /// Applies `verb` to `topic` through [`guarded_section_write`]: the read, the edit and the write
-/// happen under one lease, with no shrink guard, and `anchor_root: None` skips the anchor step.
+/// happen under one lease, with no shrink guard, and `anchor_root: None` skips the anchor step. `cap`
+/// is the project's `topic_cap_bytes`, as in [`guarded_section_write`].
 ///
 /// The section functions never see the topic, so a refusal of theirs (a missing section, an
 /// ambiguous name, an `old_string` not in the section) names only the section. This puts the topic
@@ -33,9 +34,10 @@ pub(crate) fn apply(
     store: &MemoryStore,
     anchor_root: Option<&Path>,
     topic: &str,
+    cap: Option<usize>,
     verb: TopicVerb,
 ) -> Result<(SectionChange, Vec<String>), GuardedWriteError> {
-    guarded_section_write(store, anchor_root, topic, |doc| {
+    guarded_section_write(store, anchor_root, topic, cap, |doc| {
         match verb {
             TopicVerb::Add { subject, content } => append_to_section(doc, subject, content),
             TopicVerb::Edit {
@@ -76,6 +78,7 @@ mod tests {
             &store,
             None,
             "notes",
+            None,
             TopicVerb::Add {
                 subject: "S",
                 content: "old text",
@@ -92,6 +95,7 @@ mod tests {
             &store,
             None,
             "notes",
+            None,
             TopicVerb::Edit {
                 subject: "S",
                 old_string: "old",
@@ -102,7 +106,14 @@ mod tests {
         assert!(edited.new_section.contains("new text"), "{edited:?}");
         assert!(!edited.content.contains("old text"), "{}", edited.content);
 
-        let (dropped, _) = apply(&store, None, "notes", TopicVerb::Drop { subject: "S" }).unwrap();
+        let (dropped, _) = apply(
+            &store,
+            None,
+            "notes",
+            None,
+            TopicVerb::Drop { subject: "S" },
+        )
+        .unwrap();
         assert!(!dropped.content.contains("## S"), "{}", dropped.content);
         assert!(
             dropped.content.contains("## Keep\n\nkept"),
@@ -121,7 +132,7 @@ mod tests {
         let xyz = "# T\n\n## X\n\n```\nstray\n\n## Y\n\n```\n\n## Z\n\nz\n\n```\n";
         for (doc, subject, open) in [(d1, "Now", 11), (xyz, "X", 16), (xyz, "Y", 16)] {
             let (_dir, store) = store_with(doc);
-            let err = apply(&store, None, "notes", TopicVerb::Drop { subject }).unwrap_err();
+            let err = apply(&store, None, "notes", None, TopicVerb::Drop { subject }).unwrap_err();
             let GuardedWriteError::Failed(e) = err else {
                 panic!("expected Failed, got {err}");
             };
@@ -154,7 +165,7 @@ mod tests {
             TopicVerb::Drop { subject: "Absent" },
         ];
         for verb in verbs {
-            let err = apply(&store, None, "notes", verb).unwrap_err();
+            let err = apply(&store, None, "notes", None, verb).unwrap_err();
             let GuardedWriteError::Failed(e) = err else {
                 panic!("expected Failed, got {err}");
             };
