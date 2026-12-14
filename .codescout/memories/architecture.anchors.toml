@@ -3,7 +3,7 @@
 
 [[anchors]]
 path = "src/tools/mod.rs"
-hash = "aec1e96c79fbe7fb7760aa58c12dcf7c181b01a51c1d6b6ca5533b83137ed3e4"
+hash = "1a3727711866604ca7ddc42463d81fce400fa95cd28743afad0821393bfc79a4"
 
 [[anchors]]
 path = "src/lib.rs"
@@ -11,11 +11,11 @@ hash = "c69d3d497541ea96471d791db74c765ce7e959e57c9d0ceb7a91043018ba12c9"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "fb14cdf6e6dbca9319d1f0d0448e66bd1c7472e4609afe8dfb8bb7302d552850"
+hash = "b6f88c3a8588add14f77701ae198e56b2b581b25b79f7832b4f18bb5b823387b"
 
 [[anchors]]
 path = "src/prompts/mod.rs"
-hash = "df9a87affdcb31ca76ebff81e55329465bef01771f87e6c502a0328bff35197e"
+hash = "b45855e38bc901d0a8e5d2a0941148f766a1b547f5c6e0b87edfe9d3a299b658"
 
 [[anchors]]
 path = "src/tools/core/path_strip.rs"
@@ -23,7 +23,7 @@ hash = "a6f693a3da87f297904d3f2d46e1752298e3e1630dc529e35689d2085c625abb"
 
 [[anchors]]
 path = "src/prompts/source.md"
-hash = "639dbb11c6c58d4717aed99ef3e5d38d5481a35f61181021fd40d83535a816dc"
+hash = "20fafdf1eb2a2d8bb5dc9212d1f89d46d60aa042f9dbe215969e17f19556638c"
 
 [[anchors]]
 path = ".codescout/system-prompt.md"
@@ -31,7 +31,7 @@ hash = "5e0c91669d167958bdaa7dde42678cb88c40485d640aba2339a2392330fe496f"
 
 [[anchors]]
 path = "src/prompts/workspace_onboarding_prompt.md"
-hash = "ab76af2c6bed4ac935889c02ede1e2f175fb9bc6370de70bb6a02ad884a50445"
+hash = "336b22b5d66209188a686d58fc84ad69a4c4bc822e64a06b7052b255edd0f159"
 
 [[anchors]]
 path = "Cargo.toml"
@@ -39,7 +39,7 @@ hash = "b4b1282df52149917260a3d1136f396ce8c3abfcf3f8c6acec3f3c2817cd5817"
 
 [[anchors]]
 path = "src/tools/core/types.rs"
-hash = "f36de735da597fc7f030add76f0155f11ddae0929aaf6724b8c50b0d45025fa3"
+hash = "32c54882025f23dfcf46662674ef398cecd02a13346f16494c1e4db45a102f06"
 
 [[anchors]]
 path = "src/tools/output.rs"
@@ -47,7 +47,7 @@ hash = "580156d6e5fd836bc495a9b01d60ee51ad02381cbe28bd298650d520f9ebfed3"
 
 [[anchors]]
 path = "src/agent/mod.rs"
-hash = "e5cb5b8f45c6fb7c98d3157c3dce18ee4d3ec953442477bf479eddd526acb898"
+hash = "61e8fdace913369ea159ec2c9d63cab1e5474779a1db7a83d721d38eea1cfc86"
 
 [[anchors]]
 path = "src/lsp/ops.rs"
