@@ -506,7 +506,7 @@ impl CodeScoutServer {
         // CC windows don't collide), fall back to the companion's
         // .codescout/cc_session_id file, then a random uuid. See
         // docs/issues/archive/2026-06-14-get-guide-reinjects-on-mcp-restart.md and
-        // memory `claude-code-mcp-env`.
+        // box knowledge/reference, entry `claude-code-stdio-mcp-session-conversation-lifecycle-vs-mcp`.
         let guide_project_root = agent.project_root().await;
         let cc_session_id =
             resolve_cc_session_id(env.cc_session_id.clone(), guide_project_root.as_deref());
