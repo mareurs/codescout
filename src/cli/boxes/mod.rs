@@ -1460,6 +1460,9 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     // skeleton comes first: the sweep and the view then see what it made.
     let skeleton_lines = skeleton::ensure(&args, &cwd).await;
     let sweep_lines = pending::sweep(&args, &cwd).await;
+    // The root view only: the friction and residual entries of the scratch boxes of the sessions
+    // that are gone go to their targets before the view reads the scratch boxes.
+    let promoted_lines = scratch::promote_dead(&args, &cwd, &session).await;
     // The entry an editing verb is about to change, read before the verb runs (best effort: `None`
     // leaves the usage row as it was).
     let before = usage_input(&args)
@@ -1491,6 +1494,12 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     done.outcome = with_reading(done.outcome, reading, wants_json(&args));
     pending::attach(&args, &mut done.outcome, &sweep_lines);
     pending::attach_lines(&args, &mut done.outcome, "skeleton", &skeleton_lines);
+    pending::attach_lines(
+        &args,
+        &mut done.outcome,
+        "scratch_promoted",
+        &promoted_lines,
+    );
     record_box_run(
         &args,
         &done,

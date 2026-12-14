@@ -693,3 +693,146 @@ fn the_first_scratch_add_of_a_session_prints_no_core_card_and_leaves_it_for_the_
     let o = ok(&boxed(&fx, claude("s-card"), &["new"])).clone();
     assert!(!out(&o).contains("box core:"), "{}", all(&o));
 }
+
+/// A ledger collection of the checkout at `docs/boxes/<address>` that takes the entry kinds `kinds`.
+fn collection(fx: &Fx, address: &str, kinds: &str) {
+    let dir = fx.root.join("docs/boxes").join(address);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        format!("---\ntitle: c\nlifetime: ledger\nentry_kinds: [{kinds}]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n---\nBody.\n"),
+    )
+    .unwrap();
+}
+
+/// An entry of `kind` titled `title` in the box of the session `id`, the whole box then `age` old;
+/// its key.
+fn dead_entry(fx: &Fx, id: &str, kind: &str, title: &str, age: Duration) -> String {
+    let key = key_of(ok(&boxed(
+        fx,
+        claude(id),
+        &["scratch", "add", "--json", "--kind", kind, "--title", title],
+    )));
+    age_files(&fx.boxes().join(id), age);
+    key
+}
+
+/// The entry files of the collection folder `dir` (its readme left out).
+fn entries_in(dir: &Path) -> Vec<PathBuf> {
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    files_under(dir)
+        .into_iter()
+        .filter(|f| f.file_name().unwrap() != "readme.md")
+        .collect()
+}
+
+// mutation: let a refusal of the promote step fail the root view, or remove the box from that
+// step; the view then exits non-zero or lists no box.
+#[test]
+fn a_dead_friction_with_no_frictions_collection_stays_open_and_the_view_answers() {
+    let fx = fx();
+    let key = dead_entry(&fx, "s-0", "friction", "No home", DAY * 2);
+    let o = boxed(&fx, claude("s-1"), &[]);
+    let text = out(ok(&o));
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("scratch: s-0: "))
+        .unwrap_or_else(|| panic!("a promote line is in the root view: {}", all(&o)));
+    assert!(
+        line.starts_with("scratch: s-0: promoted 0, left open 1 ("),
+        "{line}"
+    );
+    // The sweep lists the box with its expiry, as it lists any box with an open entry.
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("scratch: s-0 1 open, expires ")),
+        "{text}"
+    );
+    assert!(fx.boxes().join("s-0").is_dir());
+    assert!(!fx.boxes().join("expired.log").exists());
+    let list = out(ok(&boxed(
+        &fx,
+        claude("s-1"),
+        &["scratch", "--session", "s-0", "list"],
+    )));
+    assert!(list.contains(&key), "the entry stays open: {list}");
+}
+
+// mutation: resolve the checkout of the promote step from the main checkout instead of the call's
+// `--project`; the entry then lands in the main checkout.
+#[test]
+fn a_linked_worktree_promotes_into_its_own_checkout() {
+    let fx = fx();
+    collection(&fx, "work/residuals", "residual");
+    commit_all(&fx);
+    let wt = fx.root.parent().unwrap().join("wt");
+    git(
+        &fx.root,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "wt"],
+    );
+    let key = dead_entry(&fx, "s-0", "residual", "Left over", DAY * 2);
+    let o = boxed(&fx, claude("s-1"), &["--project", wt.to_str().unwrap()]);
+    let text = out(ok(&o));
+    assert!(
+        text.lines()
+            .any(|l| l == "scratch: s-0: promoted 1, left open 0"),
+        "{}",
+        all(&o)
+    );
+    let filed = entries_in(&wt.join("docs/boxes/work/residuals"));
+    assert_eq!(filed.len(), 1, "{filed:?}");
+    let entry = std::fs::read_to_string(&filed[0]).unwrap();
+    assert!(
+        entry.contains(&format!("scratch box of session s-0, entry {key}")),
+        "{entry}"
+    );
+    assert!(
+        entries_in(&fx.root.join("docs/boxes/work/residuals")).is_empty(),
+        "nothing in the main checkout"
+    );
+}
+
+// mutation: attach the lines under another key, or print them as text under `--json`.
+#[test]
+fn the_json_root_view_carries_scratch_promoted() {
+    let fx = fx();
+    collection(&fx, "work/residuals", "residual");
+    commit_all(&fx);
+    dead_entry(&fx, "s-0", "residual", "Left over", DAY * 2);
+    let o = boxed(&fx, claude("s-1"), &["--json"]);
+    let v: serde_json::Value =
+        serde_json::from_str(&out(ok(&o))).unwrap_or_else(|e| panic!("{e}: {}", all(&o)));
+    assert_eq!(
+        v["scratch_promoted"],
+        serde_json::json!(["scratch: s-0: promoted 1, left open 0"]),
+        "{v}"
+    );
+    assert_eq!(
+        entries_in(&fx.root.join("docs/boxes/work/residuals")).len(),
+        1
+    );
+}
+
+// mutation: run the promote step for a call that is not the root view.
+#[test]
+fn a_call_that_is_not_the_root_view_promotes_nothing() {
+    let fx = fx();
+    collection(&fx, "work/residuals", "residual");
+    commit_all(&fx);
+    dead_entry(&fx, "s-0", "residual", "Left over", DAY * 2);
+    for args in [
+        &["work/residuals", "list"][..],
+        &["--help"][..],
+        &["scratch", "list"][..],
+    ] {
+        let o = boxed(&fx, claude("s-1"), args);
+        assert!(
+            !all(&o).contains("scratch: s-0: promoted"),
+            "{args:?}: {}",
+            all(&o)
+        );
+    }
+    assert!(entries_in(&fx.root.join("docs/boxes/work/residuals")).is_empty());
+}

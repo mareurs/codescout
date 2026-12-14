@@ -960,6 +960,30 @@ impl Scratch<'_> {
         Ok(out)
     }
 
+    /// The open entry `key` promoted as `promote <entry>` with no `--to`: to the default target of its
+    /// kind, with no field given. `Err` is why it stays open, a refusal of the target or an error.
+    async fn promote_default(
+        &self,
+        loaded: &LoadedCollection,
+        key: &str,
+        place: &Place<'_>,
+    ) -> Result<(), String> {
+        let found = self.entry(loaded, key)?;
+        let to = target_of(place.root, &found.kind, None)?;
+        let out = self
+            .promote_entry(&found, &to, None, &[], place)
+            .await
+            .map_err(|e| one_line(&e))?;
+        if out
+            .stdout
+            .contains(&format!("scratch entry {}: promoted", found.key))
+        {
+            return Ok(());
+        }
+        let said = out.stdout.trim();
+        Err(said.strip_prefix("NOT DONE — ").unwrap_or(said).to_string())
+    }
+
     /// `end`: remove the box when no entry is open, else refuse and name the open ones.
     fn end(&self) -> Result<Outcome, anyhow::Error> {
         let loaded = self.load()?;
@@ -1102,6 +1126,140 @@ pub(super) fn report_and_expire(
     liveness: &dyn Fn(&str) -> Liveness,
     now: SystemTime,
 ) -> Vec<ScratchLine> {
+    session_box_ids(boxes_dir, own)
+        .into_iter()
+        .filter_map(|id| {
+            let action = sweep_one(boxes_dir, &id, liveness, now)?;
+            Some(ScratchLine {
+                session: id,
+                open: action.0,
+                action: action.1,
+            })
+        })
+        .collect()
+}
+
+/// The step of the root view that promotes the open `friction` and `residual` entries of the scratch
+/// boxes of the sessions that are gone, into the checkout of the call, before the view reads the
+/// boxes: one line per box that held one ([`promote_dead_in`]). Any other call gets no line.
+pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) -> Vec<String> {
+    if !super::skeleton::is_bare_view(args) {
+        return Vec::new();
+    }
+    // A root that cannot be resolved is the view's own refusal; no scratch folder, no box.
+    let Ok(root) = super::project_root(args, cwd) else {
+        return Vec::new();
+    };
+    let Ok(boxes_dir) = resident::scratch_boxes_dir(&root) else {
+        return Vec::new();
+    };
+    let liveness = super::liveness::liveness_from(crate::platform::home_dir());
+    let rec = Recorder::of(session);
+    promote_dead_in(
+        &root,
+        &boxes_dir,
+        session.id.as_deref(),
+        &*liveness,
+        &rec,
+        SystemTime::now(),
+    )
+    .await
+}
+
+/// [`promote_dead`] for the checkout `root` and the scratch boxes under `boxes_dir`, at `now`.
+///
+/// Per box folder (skipping `own` and what [`report_and_expire`] skips): a live session's box, a box
+/// with a file changed less than [`SCRATCH_FRESH_GUARD_SECS`] ago, and a box that cannot be read
+/// are left alone (the sweep of the view reports the last). Each open entry of a kind of
+/// [`PROMOTE_TARGETS`] is promoted to the default target of its kind, as `promote <entry>` with no
+/// `--to` does, and the new entry is written or recorded through `rec` as any `add` of the caller.
+/// A refusal or an error leaves the entry open and is counted; it never stops the other entries or
+/// boxes. The line of a box: `scratch: <id>: promoted <n>, left open <m>`, with the first refusal
+/// in parentheses when `m > 0`.
+pub(super) async fn promote_dead_in(
+    root: &Path,
+    boxes_dir: &Path,
+    own: Option<&str>,
+    liveness: &dyn Fn(&str) -> Liveness,
+    rec: &Recorder,
+    now: SystemTime,
+) -> Vec<String> {
+    let today = DateTime::<Utc>::from(now).date_naive();
+    let dir_of = |id: &str| Ok(boxes_dir.join(id));
+    let place = Place {
+        root,
+        dir_of: &dir_of,
+        rec,
+        today,
+    };
+    let mut lines = Vec::new();
+    for id in session_box_ids(boxes_dir, own) {
+        if let Some(line) = promote_box(boxes_dir, &id, liveness, now, &place).await {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+/// [`promote_dead_in`] for the box of `id`: its line, or `None` when it was left alone or held no
+/// open entry to promote.
+async fn promote_box(
+    boxes_dir: &Path,
+    id: &str,
+    liveness: &dyn Fn(&str) -> Liveness,
+    now: SystemTime,
+    place: &Place<'_>,
+) -> Option<String> {
+    if matches!(liveness(id), Liveness::Live { .. }) {
+        return None;
+    }
+    let dir = boxes_dir.join(id);
+    // A clock that puts a file in the future makes it fresh, as in `sweep_one`.
+    let newest = newest_mtime(&dir).ok()??;
+    if now.duration_since(newest).unwrap_or_default().as_secs() < SCRATCH_FRESH_GUARD_SECS {
+        return None;
+    }
+    let scratch = Scratch {
+        dir: &dir,
+        id,
+        own: false,
+        json: false,
+        today: place.today,
+    };
+    let loaded = scratch.load().ok()?;
+    let keys: Vec<String> = rows(&loaded)
+        .iter()
+        .filter(|row| {
+            row.live
+                && PROMOTE_TARGETS
+                    .iter()
+                    .any(|(kind, _)| *kind == row.node.meta.entry_kind)
+        })
+        .map(|row| row.node.key.to_string())
+        .collect();
+    if keys.is_empty() {
+        return None;
+    }
+    let (mut promoted, mut left, mut first) = (0, 0, None);
+    for key in &keys {
+        match scratch.promote_default(&loaded, key, place).await {
+            Ok(()) => promoted += 1,
+            Err(why) => {
+                left += 1;
+                first.get_or_insert(why);
+            }
+        }
+    }
+    let mut line = format!("scratch: {id}: promoted {promoted}, left open {left}");
+    if let Some(why) = first {
+        let _ = write!(line, " ({})", flat(&why));
+    }
+    Some(line)
+}
+
+/// The ids of the scratch boxes under `boxes_dir`, sorted: every folder but `own`, [`EXPIRED_LOG`]
+/// and a name [`resident::check_session_id`] refuses. A missing or unreadable `boxes_dir` has none.
+fn session_box_ids(boxes_dir: &Path, own: Option<&str>) -> Vec<String> {
     let Ok(read) = std::fs::read_dir(boxes_dir) else {
         return Vec::new();
     };
@@ -1114,16 +1272,7 @@ pub(super) fn report_and_expire(
         })
         .collect();
     ids.sort_unstable();
-    ids.into_iter()
-        .filter_map(|id| {
-            let action = sweep_one(boxes_dir, &id, liveness, now)?;
-            Some(ScratchLine {
-                session: id,
-                open: action.0,
-                action: action.1,
-            })
-        })
-        .collect()
+    ids
 }
 
 /// [`report_and_expire`] for the box of `id`: its open count and what was done, or `None` when the
@@ -2518,7 +2667,7 @@ mod expiry_tests {
         }
     }
 
-    fn set_mtimes(dir: &Path, at: SystemTime) {
+    pub(super) fn set_mtimes(dir: &Path, at: SystemTime) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
@@ -2925,5 +3074,387 @@ mod expiry_tests {
         let three = scratch_text(&[listed("a", 3), listed("b", 2), listed("c", 1)]);
         assert_eq!(three.lines().count(), 3, "{three}");
         assert!(!three.contains("more boxes"), "{three}");
+    }
+}
+
+#[cfg(test)]
+mod promote_dead_tests {
+    use super::*;
+    use crate::cli::boxes::batch;
+    use crate::cli::boxes::tests::Repo;
+
+    /// Older than [`SCRATCH_FRESH_GUARD_SECS`]: the age every box of these tests has.
+    const AGE: Duration = Duration::from_secs(2 * 3600);
+
+    /// The `severity` field of the real `quality/frictions`: a required enum.
+    const SEVERITY: &str =
+        "fields:\n  severity:\n    type: enum\n    values: [low, med, high]\n    required: true\n";
+
+    fn dead(_: &str) -> Liveness {
+        Liveness::Dead
+    }
+
+    /// A checkout, a resident root outside it, and the moment the root view runs.
+    struct P {
+        checkout: Repo,
+        resident: tempfile::TempDir,
+        now: SystemTime,
+    }
+
+    impl P {
+        fn new() -> P {
+            P {
+                checkout: Repo::new(),
+                resident: tempfile::tempdir().unwrap(),
+                now: SystemTime::now(),
+            }
+        }
+
+        fn boxes(&self) -> PathBuf {
+            resident::scratch_boxes_dir_under(self.checkout.path(), self.resident.path()).unwrap()
+        }
+
+        /// A ledger collection at `docs/boxes/<address>` that takes the entry kinds `kinds`, with
+        /// the readme lines `extra`.
+        fn collection(&self, address: &str, kinds: &str, extra: &str) {
+            self.checkout.write(
+                &format!("docs/boxes/{address}/readme.md"),
+                &format!(
+                    "---\ntitle: C\nlifetime: ledger\nentry_kinds: [{kinds}]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n{extra}---\nThe readme body.\n"
+                ),
+            );
+        }
+
+        /// An opted-in checkout, every file committed.
+        fn commit_all(&self) {
+            self.checkout
+                .write(".gitignore", "/.codescout/derived.db*\n");
+            // The identity of the commits the writes of a `new-entries` target make.
+            self.git(&["config", "user.name", "t"]);
+            self.git(&["config", "user.email", "t@example.com"]);
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", "fixture"]);
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            let mut cmd = std::process::Command::new("git");
+            cmd.args(args).current_dir(self.checkout.path());
+            for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+                cmd.env_remove(var);
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        }
+
+        /// An entry of `kind` titled `title` in the box of `id`, then every file of that box [`AGE`]
+        /// old; its key.
+        async fn add(&self, id: &str, kind: &str, title: &str) -> String {
+            let words: Vec<String> = [
+                "add", "--kind", kind, "--title", title, "--text", "body", "-",
+            ]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+            let dir_of = |id: &str| {
+                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
+            };
+            let rec = Recorder::none();
+            let place = Place {
+                root: self.checkout.path(),
+                dir_of: &dir_of,
+                rec: &rec,
+                today: Utc::now().date_naive(),
+            };
+            let session = Session::new(Some(id.to_string()), None);
+            let out = run_in(
+                &words,
+                false,
+                false,
+                &session,
+                &mut "What happened.\n".as_bytes(),
+                &place,
+            )
+            .await;
+            assert_eq!(out.code, 0, "{out:?}");
+            self.age(id);
+            out.stdout.lines().next().unwrap().to_string()
+        }
+
+        /// Every file of the box of `id` [`AGE`] old.
+        fn age(&self, id: &str) {
+            super::expiry_tests::set_mtimes(&self.boxes().join(id), self.now - AGE);
+        }
+
+        /// The step of the root view, as the caller `own` with the recorder `rec`.
+        async fn promote(
+            &self,
+            own: Option<&str>,
+            liveness: &dyn Fn(&str) -> Liveness,
+            rec: &Recorder,
+        ) -> Vec<String> {
+            promote_dead_in(
+                self.checkout.path(),
+                &self.boxes(),
+                own,
+                liveness,
+                rec,
+                self.now,
+            )
+            .await
+        }
+
+        fn entry_path(&self, id: &str, key: &str) -> PathBuf {
+            self.boxes()
+                .join(id)
+                .join(COLLECTION_DIR)
+                .join(format!("{key}.md"))
+        }
+
+        /// The status of the entry `key` in the box of `id`, as its file says it.
+        fn status(&self, id: &str, key: &str) -> String {
+            let loaded = load_collection_dir(&self.boxes().join(id), COLLECTION_DIR).unwrap();
+            let node = loaded.node();
+            let entry = node.entries.iter().find(|e| e.key.as_str() == key).unwrap();
+            entry.meta.status.clone()
+        }
+
+        /// The texts of the entries filed in the collection `docs/boxes/<address>` (its readme left
+        /// out).
+        fn filed(&self, address: &str) -> Vec<String> {
+            let dir = self.checkout.path().join(format!("docs/boxes/{address}"));
+            let Ok(read) = std::fs::read_dir(&dir) else {
+                return Vec::new();
+            };
+            read.map(|e| e.unwrap().path())
+                .filter(|p| p.file_name().unwrap() != "readme.md")
+                .map(|p| std::fs::read_to_string(p).unwrap())
+                .collect()
+        }
+    }
+
+    // mutation: promote every open entry whatever its kind, skip the residual, leave the source open,
+    // or count the promoted entries wrong.
+    #[tokio::test]
+    async fn the_root_view_promotes_the_friction_and_residual_of_a_dead_session() {
+        let p = P::new();
+        p.collection(
+            "quality/frictions",
+            "friction",
+            &format!("commit: batched\n{SEVERITY}"),
+        );
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let friction = p.add("gone-1", "friction", "A retry").await;
+        let residual = p.add("gone-1", "residual", "Left over").await;
+        let note = p.add("gone-1", "note", "Just a note").await;
+        let rec = Recorder::new(Some("caller-1".to_string()), None);
+        let lines = p.promote(Some("caller-1"), &dead, &rec).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 2, left open 0"]);
+        assert_eq!(p.status("gone-1", &friction), "promoted");
+        assert_eq!(p.status("gone-1", &residual), "promoted");
+        assert_eq!(p.status("gone-1", &note), "open");
+
+        let frictions = p.filed("quality/frictions");
+        assert_eq!(frictions.len(), 1, "{frictions:?}");
+        let text = &frictions[0];
+        assert!(text.contains("\nentry_kind: friction\n"), "{text}");
+        assert!(text.contains("\nseverity: med\n"), "{text}");
+        assert!(text.contains("\ntitle: A retry\n"), "{text}");
+        assert!(
+            text.trim_end().ends_with(&format!(
+                "**Promoted from:** scratch box of session gone-1, entry {friction}"
+            )),
+            "{text}"
+        );
+        let residuals = p.filed("runtime/residuals");
+        assert_eq!(residuals.len(), 1, "{residuals:?}");
+        assert!(
+            residuals[0].contains("\nentry_kind: residual\n"),
+            "{}",
+            residuals[0]
+        );
+        assert!(
+            residuals[0].contains(&format!("session gone-1, entry {residual}")),
+            "{}",
+            residuals[0]
+        );
+
+        // The batched target records its new entry under the caller's session, for its flush; the
+        // `new-entries` target commits its new entry at once.
+        let set = batch::read_records(p.checkout.path()).unwrap();
+        let records = set
+            .by_session
+            .get("caller-1")
+            .expect("a record of the caller");
+        assert!(
+            records
+                .iter()
+                .any(|r| r.path.starts_with("docs/boxes/quality/frictions/") && r.verb == "add"),
+            "{records:?}"
+        );
+        assert!(
+            !set.by_session.contains_key("gone-1"),
+            "no record of the dead session"
+        );
+        let unstaged = p.git(&[
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            "docs/boxes/runtime/residuals",
+        ]);
+        assert_eq!(unstaged, "", "the residual is committed");
+    }
+
+    // mutation: drop the live check, count `Live` as not live, or drop the `own` skip.
+    #[tokio::test]
+    async fn a_live_session_and_the_callers_own_box_are_not_touched() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let live = p.add("live-1", "residual", "Live work").await;
+        let mine = p.add("mine-1", "residual", "My work").await;
+        let gone = p.add("gone-1", "residual", "Gone work").await;
+        let before_live = std::fs::read(p.entry_path("live-1", &live)).unwrap();
+        let before_mine = std::fs::read(p.entry_path("mine-1", &mine)).unwrap();
+        let liveness = |id: &str| {
+            if id == "live-1" {
+                Liveness::Live { pid: 7 }
+            } else {
+                Liveness::Dead
+            }
+        };
+        let lines = p
+            .promote(Some("mine-1"), &liveness, &Recorder::none())
+            .await;
+        // The dead box beside them is promoted: the step ran.
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &gone), "promoted");
+        assert_eq!(
+            std::fs::read(p.entry_path("live-1", &live)).unwrap(),
+            before_live
+        );
+        assert_eq!(
+            std::fs::read(p.entry_path("mine-1", &mine)).unwrap(),
+            before_mine
+        );
+        let residuals = p.filed("runtime/residuals");
+        assert_eq!(residuals.len(), 1, "{residuals:?}");
+        assert!(
+            residuals[0].contains("\ntitle: Gone work\n"),
+            "{residuals:?}"
+        );
+    }
+
+    // mutation: drop the fresh guard; a box written in the last hour is then promoted.
+    #[tokio::test]
+    async fn a_box_changed_in_the_last_hour_is_not_promoted() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Fresh work").await;
+        super::expiry_tests::set_mtimes(
+            &p.boxes().join("gone-1"),
+            p.now - Duration::from_secs(SCRATCH_FRESH_GUARD_SECS - 60),
+        );
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(p.status("gone-1", &key), "open");
+        assert!(p.filed("runtime/residuals").is_empty());
+    }
+
+    // mutation: abort the sweep at the first refusal, or let the error of one box drop the line of
+    // the next.
+    #[tokio::test]
+    async fn a_refusal_of_one_box_does_not_stop_the_others() {
+        let p = P::new();
+        // No `frictions` collection: the friction of `a-1` cannot be promoted.
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let friction = p.add("a-1", "friction", "No home").await;
+        let residual = p.add("b-2", "residual", "Has a home").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].starts_with("scratch: a-1: promoted 0, left open 1 ("),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains("frictions"), "{lines:?}");
+        assert!(!lines[0].contains('\n'), "{lines:?}");
+        assert_eq!(lines[1], "scratch: b-2: promoted 1, left open 0");
+        assert_eq!(p.status("a-1", &friction), "open");
+        assert_eq!(p.status("b-2", &residual), "promoted");
+    }
+
+    // mutation: promote an entry that is not open, or let the duplicate refusal mark the source.
+    #[tokio::test]
+    async fn a_second_run_does_not_file_a_second_entry() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let open_text = std::fs::read(p.entry_path("gone-1", &key)).unwrap();
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        // The second run, once the box is old again, finds nothing open.
+        p.age("gone-1");
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(p.filed("runtime/residuals").len(), 1);
+        // A second sweep that read the entry open before the first marked it: the target refuses
+        // the duplicate title, and the entry stays open as that sweep found it.
+        std::fs::write(p.entry_path("gone-1", &key), &open_text).unwrap();
+        p.age("gone-1");
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("scratch: gone-1: promoted 0, left open 1 ("),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains("already has this title"), "{lines:?}");
+        assert_eq!(p.filed("runtime/residuals").len(), 1);
+        assert_eq!(
+            std::fs::read(p.entry_path("gone-1", &key)).unwrap(),
+            open_text
+        );
+    }
+
+    // mutation: remove the box or write the log from the promote step; `sweep_one` then finds no
+    // box to list.
+    #[tokio::test]
+    async fn a_dead_friction_with_no_frictions_collection_is_then_listed_by_the_sweep() {
+        let p = P::new();
+        p.commit_all();
+        let key = p.add("gone-1", "friction", "No home").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("scratch: gone-1: promoted 0, left open 1 ("),
+            "{lines:?}"
+        );
+        assert_eq!(p.status("gone-1", &key), "open");
+        let swept = report_and_expire(&p.boxes(), None, &dead, p.now);
+        assert_eq!(swept.len(), 1, "{swept:?}");
+        assert_eq!(swept[0].open, 1);
+        assert!(
+            matches!(swept[0].action, ScratchAction::Listed { .. }),
+            "{swept:?}"
+        );
+        assert!(!p.boxes().join(EXPIRED_LOG).exists());
+    }
+
+    // mutation: count a box with no friction or residual open as a line.
+    #[tokio::test]
+    async fn a_box_with_only_other_kinds_open_gives_no_line() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let note = p.add("gone-1", "note", "A note").await;
+        let todo = p.add("gone-1", "todo", "A todo").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(p.status("gone-1", &note), "open");
+        assert_eq!(p.status("gone-1", &todo), "open");
     }
 }
