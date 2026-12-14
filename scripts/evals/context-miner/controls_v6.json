@@ -1,0 +1,146 @@
+[
+ {
+  "name": "plain key cite, exact quote",
+  "expect": "OK",
+  "bullet": "- crate waits - [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]] - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+ },
+ {
+  "name": "key cite followed by a path in parentheses",
+  "expect": "OK",
+  "bullet": "- crate waits - [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]] (docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md) - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+ },
+ {
+  "name": "path with the right line",
+  "expect": "OK",
+  "bullet": "- crate waits - docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:15 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+ },
+ {
+  "name": "path with a line 6 lines away (outside the 3-line window) (right text, wrong line: BAD_LINE since v5)",
+  "expect": "BAD_LINE",
+  "bullet": "- crate waits - docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:9 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+ },
+ {
+  "name": "quote first, cite after",
+  "expect": "OK",
+  "bullet": "- \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\" - [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]]"
+ },
+ {
+  "name": "escaped double quotes inside the quote",
+  "expect": "OK",
+  "bullet": "- refusal text - src/cli/guide.rs - \"\\\"NOT SHOWN — unknown guide topic '{topic}'; topics: {}\""
+ },
+ {
+  "name": "comment prefix stripped (//! lines joined)",
+  "expect": "OK",
+  "bullet": "- exit contract - src/cli/guide.rs - \"It reads no project, no catalog and writes nothing.\""
+ },
+ {
+  "name": "invented quote",
+  "expect": "BAD",
+  "bullet": "- invented - src/cli/guide.rs - \"The command exits 3 when the topic is unknown and prints nothing.\""
+ },
+ {
+  "name": "cited file does not exist",
+  "expect": "UNRESOLVED",
+  "bullet": "- gone - src/cli/nope.rs - \"a line that nobody wrote anywhere\""
+ },
+ {
+  "name": "abbreviated key",
+  "expect": "UNRESOLVED",
+  "bullet": "- short key - [[2026-12-08-...]] - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+ },
+ {
+  "name": "no quote at all",
+  "expect": "NO_QUOTE",
+  "bullet": "- claim only - src/cli/guide.rs:38"
+ },
+ {
+  "name": "memory cite",
+  "expect": "OK",
+  "bullet": "- glossary - memory:domain-glossary - \"Workspace Domain Glossary\""
+ },
+ {
+  "name": "absolute path of this checkout, right line",
+  "expect": "OK",
+  "bullet": "- crate waits - @CWD@/docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:15 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+ },
+ {
+  "name": "absolute path of this checkout, wrong line (right text, wrong line: BAD_LINE since v5)",
+  "expect": "BAD_LINE",
+  "bullet": "- crate waits - @CWD@/docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:9 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+ },
+ {
+  "name": "ellipsis skips text of the real quote",
+  "expect": "OK",
+  "bullet": "- decision - [[2026-11-23-a-write-response-names-the-path-it-wrote]] - \"A write response names the path it wrote: `annotate_write_path` in `call_content` adds `abs_path` ... or `rel_path` ... to the answer of every non-exempt write\""
+ },
+ {
+  "name": "unicode ellipsis at the end of the quote",
+  "expect": "OK",
+  "bullet": "- decision - [[2026-11-23-a-write-response-names-the-path-it-wrote]] - \"A write response names the path it wrote: `annotate_write_path` in `call_content`…\""
+ },
+ {
+  "name": "ellipsis with one invented segment",
+  "expect": "BAD",
+  "bullet": "- decision - [[2026-11-23-a-write-response-names-the-path-it-wrote]] - \"A write response names the path it wrote ... and it also echoes the whole file back to the caller\""
+ },
+ {
+  "name": "source literal with escaped quotes, quote with escaped quotes",
+  "expect": "OK",
+  "bullet": "- schema - src/tools/grep.rs:181 - \"Restrict to files matching glob(s), e.g. \\\"*.rs\\\" or [\\\"src/**\\\", \\\"*.md\\\"]\""
+ },
+ {
+  "name": "backticks of the source are absent from the quote",
+  "expect": "OK",
+  "bullet": "- owner - [[2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport]] - \"codescout-embed is the one owner of the remote dense embedding transport (RemoteEmbedder)\""
+ },
+ {
+  "name": "quote runs over two source lines and drops the bold marks",
+  "expect": "OK",
+  "bullet": "- caveat - src/tools/grep.rs:1308-1309 - \"an absolute pattern outside that root is unsatisfiable by construction\""
+ },
+ {
+  "name": "paraphrase of a real entry",
+  "expect": "BAD",
+  "bullet": "- owner - [[2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport]] - \"remote embedding belongs to the codescout-embed crate and to nothing else\""
+ },
+ {
+  "name": "key cite with an invented quote",
+  "expect": "BAD",
+  "bullet": "- status - [[2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport]] - \"the decision was reversed and the crate was deleted in December\""
+ },
+ {
+  "name": "v6: a path inside the quote is not a cite (no cite of its own stays UNRESOLVED)",
+  "expect": "UNRESOLVED",
+  "bullet": "- revisit trigger - \"someone proposes the wrapper as the default of `scripts/gate.sh`\""
+ },
+ {
+  "name": "v6: a path inside the quote does not hide the real cite",
+  "expect": "OK",
+  "bullet": "- revisit trigger - docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md:39 - \"someone proposes the wrapper as the default of `scripts/gate.sh`\""
+ },
+ {
+  "name": "v6: same ADR reads the cite of the earlier bullet",
+  "expect": "OK",
+  "previous": "- opt-in - docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md:8 - \"this is opt-in, the leased slots and their eviction stay as they are\"",
+  "bullet": "- revisit trigger - same ADR, Revisit when - \"someone proposes the wrapper as the default of `scripts/gate.sh`\""
+ },
+ {
+  "name": "v6: same ADR after a cite to the wrong file stays BAD",
+  "expect": "BAD",
+  "previous": "- hash - src/memory/hash.rs:9 - \"Ok(hex::encode(hasher.finalize()))\"",
+  "bullet": "- revisit trigger - same ADR, Revisit when - \"someone proposes the wrapper as the default of `scripts/gate.sh`\""
+ },
+ {
+  "name": "v6: no back reference, the earlier cite is not read",
+  "expect": "UNRESOLVED",
+  "previous": "- opt-in - docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md:8 - \"this is opt-in, the leased slots and their eviction stay as they are\"",
+  "bullet": "- revisit trigger - Revisit when - \"someone proposes the wrapper as the default of `scripts/gate.sh`\""
+ },
+ {
+  "name": "v6: same ADR reads every earlier cite, not only the nearest",
+  "expect": "OK",
+  "previous": "- opt-in - docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md:8 - \"this is opt-in, the leased slots and their eviction stay as they are\" / src/memory/hash.rs:9",
+  "bullet": "- revisit trigger - same ADR, Revisit when - \"someone proposes the wrapper as the default of `scripts/gate.sh`\""
+ }
+]

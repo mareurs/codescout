@@ -124,3 +124,25 @@ Computed from the `usage` of the 72 subagent transcripts at the list price of Cl
 | E (`Explore`) | 36 | $0.0076 | $0.0032 - $0.0120 | $0.274 |
 
 H0C costs about 26% more per run than E, which follows its extra calls (12.72 against 10.11). Limits: the figure covers the subagent only, not the main agent that writes the prompt and reads the brief; it is list price from the transcripts, not an invoice, so an account discount would change it.
+
+## Grader v6 (2026-12-14, after the result)
+
+The 35 BAD and BAD_LINE bullets of run 7 were read one by one (cites against quotes). Two defects of the v5 grader caused most of them, so `scripts/evals/context-miner/grade_v6.py` (SHA-256 `45dfe66eb0b46348e92b5d8f2f09820895d9294eeac4234a70cd90cdc090ed88`, controls `controls_v6.json`, SHA-256 `073a7d06b4e0a1baba9ac6ea367ffa7743a1308111f52d454424faece7105067`, 28 of 28 controls pass; v5 stays as it is) changes two rules:
+
+1. A cite is read from the bullet without its quoted strings. A path inside a quote (``"... `scripts/gate.sh`"``) is text of the quote. v5 read it as a cite and looked for the quote in that file.
+2. A bullet that says "same file", "same ADR", "same entry" reads the cites of the earlier bullets of its brief, without line numbers.
+
+Nothing else changes: a paraphrase, a wrong file and a wrong line fail as in v5. Re-grade of the 72 briefs with `cmp_v5_v6.py` (in the attachments):
+
+| Arm | Grade | v5 | v6 |
+|---|---|---|---|
+| H0C | OK | 139 | 158 |
+| H0C | BAD + BAD_LINE | 17 | 11 |
+| H0C | UNRESOLVED | 29 | 16 |
+| E | OK | 111 | 128 |
+| E | BAD + BAD_LINE | 18 | 12 |
+| E | UNRESOLVED | 35 | 24 |
+
+Moves: 26 UNRESOLVED to OK, 10 BAD to OK, 2 BAD to UNRESOLVED (one bullet with a malformed key, one with no cite), none the other way. The rates still do not separate the arms: OK of all graded bullets is 158 of 213 against 128 of 190.
+
+Limits: the "same ADR" rule accepts a quote that is in any earlier cited file of the brief, so a quote taken from file A but attributed to "same file" B passes when A was cited before. Run 7 data is not re-published with v6: the result section above keeps the v5 numbers. Run 8 must use v6 and register its SHA-256 before dispatch.
