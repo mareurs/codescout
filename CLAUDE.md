@@ -1,6 +1,6 @@
 # codescout
 
-Rust MCP server giving LLMs IDE-grade code intelligence — symbol-level navigation, semantic search, git integration. Inspired by [Serena](https://github.com/oraios/serena).
+Rust MCP server giving LLMs IDE-grade code intelligence — symbol-level navigation, semantic search, git integration.
 
 You are a proficient Rust developer. You follow all known good/scalable patterns. You are honest and recognize your limits and your mistakes, you own them. If you are not sure, you always ask me for feedback.
 
@@ -18,11 +18,13 @@ Agents are the main users of every surface here: MCP tools, `codescout box`, scr
 
 A design that adds a surface, a mode, a format or a guide names which of these it costs, and why the cost is worth it.
 
-These are the design rules. What a surface must achieve (result quality, audit, context, onboarding, generated text) → [`docs/conventions/what-codescout-owes-an-agent.md`](docs/conventions/what-codescout-owes-an-agent.md).
+What a surface must achieve (result quality, audit, context, onboarding, generated text) → [`docs/conventions/what-codescout-owes-an-agent.md`](docs/conventions/what-codescout-owes-an-agent.md).
+
+**File a friction at once.** A retry, a workaround or a refusal that names no fix: in the same turn `codescout box frictions find "<words>"`, then `frictions note --title "<line>" --tool <name>`. Not your slips.
 
 ## What belongs in this file
 
-A line earns residency here only if a session that never opens another doc would act wrongly without it. Measurements, incident history, derivations and attributions belong in `docs/conventions/<topic>.md` or the tracker that holds them; leave a one-line pointer under the same heading, because scripts and other docs cite this file's sections by name. Tracker promotion paths end in `docs/conventions/`, not here.
+A line earns residency here only if a session that never opens another doc would act wrongly without it. Measurements, incident history, derivations and attributions belong in `docs/conventions/<topic>.md` or the tracker that holds them; leave a one-line pointer under the same heading, because scripts and other docs cite this file's sections by name.
 
 ## Development Commands
 
@@ -58,7 +60,7 @@ Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](
 
 ## Prompt Surface Consistency
 
-The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`), the slice cap, the style guide and the rule that a behaviour change updates them in the same change → [`src/prompts/README.md`](src/prompts/README.md). Agent-facing prompt text states the current situation only, with no history ("was removed", "formerly"); history belongs in bugs, memories and trackers.
+The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`) and the rule that a behaviour change updates them in the same change → [`src/prompts/README.md`](src/prompts/README.md). Agent-facing prompt text states the current situation only, with no history ("was removed", "formerly"); history belongs in bugs, memories and trackers.
 
 ## Companion Plugin: codescout-companion
 
@@ -66,5 +68,5 @@ The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`),
 
 ## Docs
 
-- [`docs/PROBES.md`](docs/PROBES.md) — the probes are box entries (`codescout box quality/probes list`); its laws say how to read a number. Check both before quoting one.
+- [`docs/PROBES.md`](docs/PROBES.md) — the probes are box entries (`codescout box quality/probes list`); its laws say how to read a number.
 - [`docs/conventions/cross-machine-catalog-resume.md`](docs/conventions/cross-machine-catalog-resume.md) — run after pulling onto a machine that has not been building codescout.
