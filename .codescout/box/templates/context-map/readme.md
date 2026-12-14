@@ -38,8 +38,8 @@ A surface is one text that reaches an agent: the server instructions, a tool des
 - Title: `<who> reads <what>, <when>`.
 - `reader`: the part that reads the text, for example `every MCP client`, `a model after a tool call`, `every subagent`.
 - Body, three lines:
-  - `**When:**` the event that delivers the text, with the `file:line` of the code that sends it.
-  - `**Fed by:**` what fills the text at run time (a config key, a status, a memory), with `file:line`.
+  - `**When:**` the event that delivers the text, with the file and symbol of the code that sends it. Write no line number: it goes stale at the next commit of the file.
+  - `**Fed by:**` what fills the text at run time (a config key, a status, a memory), with file and symbol.
   - `**Holds / Must not hold:**` what the text says, and what it must not say.
 - Read the code before you write a line. A line you did not check against the code is a guess.
 
