@@ -489,8 +489,8 @@ async fn read_box(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
         return Err(refuse(
             format!("`read` with `box` searches box `{key}` and needs `query`"),
             format!(
-                "pass query=…, or list the entries with memory(action=\"list\", box=\"{key}\") \
-                 and read one at its path"
+                "pass query=…, or list the entries with `codescout box {key} list` and read one \
+                 at its path"
             ),
         ));
     };

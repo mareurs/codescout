@@ -285,7 +285,6 @@ All persistent state is split between **per-project local files** and a
 <project-root>/
 └── .codescout/
     ├── project.toml      # Configuration
-    ├── call_edges.db      # Cross-file call graph cache (SQLite)
     └── memories/          # Markdown knowledge files
         ├── topic-a.md
         └── debugging/
@@ -327,7 +326,7 @@ is no per-project Qdrant instance.
 | `tree-sitter` + language grammars | Offline AST parsing |
 | `git2` | Git operations (blame, log, diff) |
 | `qdrant-client` | gRPC client for Qdrant vector storage |
-| `rusqlite` | SQLite — `call_edges.db` cache + legacy memory migration reader |
+| `rusqlite` | SQLite — `usage.db` + legacy memory migration reader |
 | `reqwest` (rustls + ring) | HTTP client for embedder / reranker / sparse services |
 | `rustls` | TLS via the `ring` crypto provider (small binary footprint) |
 | `fastembed` | Local CPU embeddings (optional, `local-embed` feature — not the default substrate) |

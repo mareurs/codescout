@@ -215,9 +215,6 @@ impl Tool for CreateFile {
         }
         ctx.lsp.notify_file_changed(&resolved).await;
         ctx.agent
-            .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &resolved)
-            .await;
-        ctx.agent
             .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)
             .await;
         Ok(crate::tools::write_report::annotate(

@@ -347,9 +347,6 @@ async fn commit_edit(
         .await;
     ctx.lsp.notify_file_changed(resolved).await;
     ctx.agent
-        .invalidate_call_edges_for(ctx.workspace_override.as_deref(), resolved)
-        .await;
-    ctx.agent
         .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved.to_path_buf())
         .await;
     Ok(())
@@ -741,9 +738,6 @@ impl Tool for EditFile {
                 .await;
             ctx.lsp.notify_file_changed(&resolved).await;
             ctx.agent
-                .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &resolved)
-                .await;
-            ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)
                 .await;
             let mut answer = if any_replace_all {
@@ -805,9 +799,6 @@ impl Tool for EditFile {
             };
             crate::util::fs::atomic_write(&resolved, &new_content)?;
             ctx.lsp.notify_file_changed(&resolved).await;
-            ctx.agent
-                .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &resolved)
-                .await;
             ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)
                 .await;

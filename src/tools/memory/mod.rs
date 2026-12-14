@@ -1182,9 +1182,11 @@ impl Tool for Memory {
     }
 
     /// `project` is refused by name ("the key is `project_id`"), so the generic note would
-    /// only repeat the refusal.
+    /// only repeat the refusal. `box`, `kind`, `status`, `fields` and `new_title` are the keys
+    /// of the box route (`intent.rs`): read, never advertised, so the generic note would say
+    /// "not applied" about keys the call used.
     fn accepted_undeclared_params(&self) -> &'static [&'static str] {
-        &["project"]
+        &["project", "box", "kind", "status", "fields", "new_title"]
     }
 
     fn is_write(&self, input: &Value) -> bool {
