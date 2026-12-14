@@ -167,7 +167,7 @@ pub(super) fn envelope_keys(
                         "state": state.summary(),
                         "command": clip_job_command(cmd),
                     });
-                    // The producer's whole stream of a background pipe, once the job has ended.
+                    // The producer's stream of a background pipe, once the job has ended.
                     if let Some(handle) = unfiltered {
                         job["unfiltered_output"] = json!(handle);
                     }
@@ -343,7 +343,8 @@ impl Tool for RunCommand {
              unbounded command into a trimmer that the capture cannot serve is refused: run it \
              bare and query the `@cmd_*` buffer. The default mode runs such a pipe untouched. A \
              pipe under `run_in_background` gets the same capture: its log holds the filter's \
-             output, and the job's `jobs` entry and record name `unfiltered_output` once it ends.\n\
+             output, and the job's `jobs` entry and record name `unfiltered_output` once it ends; \
+             a capture its filter cut short ends in the truncation marker.\n\
              With `[concept_search]` enabled, a `grep`/`rg` command whose pattern reads as a \
              concept also gets `search_by_description` hits in a second block.\n\
              \n\

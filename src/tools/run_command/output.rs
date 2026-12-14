@@ -1251,7 +1251,8 @@ pub(super) fn read_capture(tmp: &TmpfileGuard) -> Option<CaptureRead> {
 /// shell exit status (outside 0 to 255) is not trusted either.
 ///
 /// A producer stopped by the filter closing the pipe has status 141 (`128 + SIGPIPE`): that is not a
-/// failure of the command, and happens only when the stream outran the bounded drain (4 MiB).
+/// failure of the command. In the foreground it happens only when the stream outran the bounded drain
+/// (4 MiB); in the background, whenever the filter ended before the stream did.
 pub(super) fn read_producer_status(file: &TmpfileGuard) -> Option<i32> {
     use std::io::Read;
     let mut text = String::new();
@@ -1264,6 +1265,18 @@ pub(super) fn read_producer_status(file: &TmpfileGuard) -> Option<i32> {
         .ok()?;
     let code: i32 = text.trim().parse().ok()?;
     (0..=255).contains(&code).then_some(code)
+}
+
+/// Whether the filter side of a background splice stopped a `tee` that was still running
+/// (`AfterFilter::StopTee` writes `cut` over the pid in `file`): such a `tee` had not reached the
+/// stream's end, so the capture is a prefix. `false` when `tee` had ended on its own, and when the
+/// file cannot be read.
+pub(super) fn read_tee_stop(file: &TmpfileGuard) -> bool {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(&file.0)
+        .and_then(|f| f.take(16).read_to_string(&mut text))
+        .is_ok_and(|_| text.trim() == "cut")
 }
 
 /// What [`read_capture`] read of a capture file.

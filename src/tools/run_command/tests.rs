@@ -915,7 +915,7 @@ fn a_tee_capture_that_cannot_be_created_degrades_instead_of_refusing() {
     let good = tempdir().unwrap();
     let bad = good.path().join("does-not-exist");
 
-    let degraded = super::inner::inject_tee_in("echo hi | head -1", false, &bad)
+    let degraded = super::inner::inject_tee_in("echo hi | head -1", false, &bad, false)
         .expect("an unusable capture dir must degrade, not refuse the command");
     assert_eq!(
         degraded.command, "echo hi | head -1",
@@ -932,12 +932,13 @@ fn a_tee_capture_that_cannot_be_created_degrades_instead_of_refusing() {
 
     // Control: no terminal filter means no capture is wanted, so nothing is skipped and the
     // unusable directory is never consulted.
-    let plain = super::inner::inject_tee_in("echo hi", false, &bad).unwrap();
+    let plain = super::inner::inject_tee_in("echo hi", false, &bad, false).unwrap();
     assert_eq!(plain.command, "echo hi");
     assert!(plain.skipped.is_none(), "nothing wanted, nothing skipped");
 
     // Positive: a usable directory still captures — the degrade path is not the only path.
-    let captured = super::inner::inject_tee_in("echo hi | head -1", false, good.path()).unwrap();
+    let captured =
+        super::inner::inject_tee_in("echo hi | head -1", false, good.path(), false).unwrap();
     assert!(
         captured.command.contains("exec tee '"),
         "a usable dir must splice the tee; got: {}",
@@ -6683,7 +6684,8 @@ async fn a_status_the_shell_never_wrote_is_absent_and_not_zero() {
 #[test]
 fn the_producer_status_file_lives_and_dies_with_the_injection() {
     let dir = tempfile::tempdir().unwrap();
-    let injected = super::inner::inject_tee_in("seq 1 3 | head -1", false, dir.path()).unwrap();
+    let injected =
+        super::inner::inject_tee_in("seq 1 3 | head -1", false, dir.path(), false).unwrap();
     let status = injected.producer_status.as_ref().expect("a status file");
     assert!(
         injected.command.starts_with(&format!(
@@ -6711,7 +6713,8 @@ fn the_producer_status_file_lives_and_dies_with_the_injection() {
 #[test]
 fn inject_tee_in_wraps_the_filter_in_a_draining_group() {
     let dir = tempdir().unwrap();
-    let injected = super::inner::inject_tee_in("seq 1 3 | head -1", false, dir.path()).unwrap();
+    let injected =
+        super::inner::inject_tee_in("seq 1 3 | head -1", false, dir.path(), false).unwrap();
     let cap = injected
         .capture
         .as_ref()
@@ -6745,7 +6748,7 @@ fn inject_tee_in_wraps_the_filter_in_a_draining_group() {
     assert_eq!(injected.filter.as_deref(), Some("head -1"));
 
     // Control: nothing captured, nothing to name.
-    let plain = super::inner::inject_tee_in("echo hi", false, dir.path()).unwrap();
+    let plain = super::inner::inject_tee_in("echo hi", false, dir.path(), false).unwrap();
     assert_eq!(plain.filter, None);
 }
 
@@ -6800,7 +6803,7 @@ async fn a_filter_exit_status_survives_the_drain() {
 async fn a_comment_after_the_filter_runs_the_command_untouched() {
     let command = "seq 1 10 | head -2 # why";
     let dir = tempdir().unwrap();
-    let injected = super::inner::inject_tee_in(command, false, dir.path()).unwrap();
+    let injected = super::inner::inject_tee_in(command, false, dir.path(), false).unwrap();
     assert_eq!(injected.command, command, "not spliced");
     assert!(injected.capture.is_none());
 
@@ -7577,7 +7580,8 @@ async fn a_semicolon_tail_after_the_filter_runs_untouched_with_no_capture() {
 fn inject_tee_in_splices_a_chain_at_its_first_pipe() {
     let dir = tempdir().unwrap();
     let injected =
-        super::inner::inject_tee_in("seq 1 3 | grep 2 | head -1", false, dir.path()).unwrap();
+        super::inner::inject_tee_in("seq 1 3 | grep 2 | head -1", false, dir.path(), false)
+            .unwrap();
     let cap = injected
         .capture
         .as_ref()
@@ -7794,7 +7798,7 @@ fn the_spliced_capture_file_is_bounded_while_the_filter_reads_the_whole_stream()
         cmd.find('|').unwrap(),
         cap.to_str().unwrap(),
         limit,
-        limit,
+        crate::tools::command_summary::AfterFilter::Drain(limit),
         None,
     );
     assert!(
@@ -13616,6 +13620,12 @@ async fn a_background_pipe_keeps_the_producers_stream_as_unfiltered_output() {
         .expect("the record names the producer's stream");
     let entry = ctx.output_buffer.get(&handle).expect("the handle resolves");
     assert_eq!(entry.stdout.lines().count(), 50000);
+    assert!(
+        !entry
+            .stdout
+            .contains(crate::tools::output_buffer::TRUNCATION_SENTINEL_PREFIX),
+        "a stream the filter read to its end is whole, so no marker"
+    );
     // A read of the job names the same handle in its `jobs` entry.
     let read = RunCommand
         .call(json!({ "command": format!("tail -1 {bg}") }), &ctx)
@@ -13659,6 +13669,64 @@ async fn a_background_wait_pipe_ends_when_its_filter_does() {
             .stdout
             .starts_with("ready"),
         "{handle}"
+    );
+    if let Some(log) = rec.log_path {
+        let _ = std::fs::remove_file(log);
+    }
+}
+
+/// A quiet producer that polls its stdout (`tail -f`) ends when every reader of its pipe has
+/// closed: the plain `tail -f log | grep -m1 ready` ends as soon as grep does. The capture's `tee`
+/// is such a reader, blocked in `read()` on a producer that writes nothing more, so the background
+/// splice stops `tee` once the filter exits. Linux only: BSD `tail -f` does not see a closed pipe,
+/// so the plain pipeline waits there too.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_background_tail_follow_wait_ends_when_its_filter_does() {
+    let (p, _r, ctx) = record_ctx().await;
+    let log = p.path().join("server.log");
+    std::fs::write(&log, "boot\nready\n").unwrap();
+    let result = RunCommand
+        .call(
+            json!({
+                "command": format!("tail -f '{}' | grep -m1 ready", log.display()),
+                "run_in_background": true,
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let rec = finished_record(result["record"].as_str().unwrap()).await;
+    assert_eq!(rec.exit_code, Some(0), "the filter's status: {rec:?}");
+    if let Some(log) = rec.log_path {
+        let _ = std::fs::remove_file(log);
+    }
+}
+
+/// A background capture that the filter's early exit cut short is a PREFIX of the stream, and the
+/// handle says so with the truncation marker, as a foreground capture cut at its bound does: a
+/// search of it that finds nothing must not read as "the stream does not hold it".
+#[tokio::test]
+async fn a_background_capture_cut_by_an_early_filter_is_marked_cut() {
+    let (_p, _r, ctx) = record_ctx().await;
+    let result = RunCommand
+        .call(
+            json!({ "command": "seq 1 1000000 | head -1", "run_in_background": true }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let rec = finished_record(result["record"].as_str().unwrap()).await;
+    assert_eq!(rec.exit_code, Some(0), "{rec:?}");
+    assert_eq!(rec.producer_exit_code, Some(141), "{rec:?}");
+    let handle = rec.unfiltered_output.clone().expect("a prefix was kept");
+    let entry = ctx.output_buffer.get(&handle).expect("the handle resolves");
+    assert!(
+        entry
+            .stdout
+            .contains(crate::tools::output_buffer::TRUNCATION_SENTINEL_PREFIX),
+        "{} lines and no marker",
+        entry.stdout.lines().count()
     );
     if let Some(log) = rec.log_path {
         let _ = std::fs::remove_file(log);

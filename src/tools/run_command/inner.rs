@@ -155,8 +155,9 @@ async fn spawn_background_command(
         capture,
         skipped: tee_skipped,
         producer_status,
+        tee_stop,
         ..
-    } = inject_tee_background(resolved_command)?;
+    } = inject_tee_in(resolved_command, false, &tee_dir(), true)?;
 
     let log_tmp = tempfile::Builder::new()
         .prefix("codescout-bg-")
@@ -224,7 +225,7 @@ async fn spawn_background_command(
         };
         // The producer's stream and status, read once the job has ended and named before the
         // record and the state, so a reader that sees the end sees them too. The guards drop at
-        // the end of this task and remove both files.
+        // the end of this task and remove the files.
         if let Some(file) = &producer_status {
             record.producer_exit_code = super::output::read_producer_status(file);
         }
@@ -232,9 +233,11 @@ async fn spawn_background_command(
             .as_ref()
             .and_then(super::output::read_capture)
             .and_then(|read| {
+                // A `tee` stopped while it still ran had not reached the stream's end.
+                let stopped = tee_stop.as_ref().is_some_and(super::output::read_tee_stop);
                 super::output::store_capture(
                     read.text,
-                    read.cut,
+                    read.cut || stopped,
                     &original_command,
                     exit_code.map_or(-1, |c| c as i32),
                     &buffer,
@@ -280,8 +283,9 @@ async fn spawn_background_command(
     );
     if captured {
         hint.push_str(
-            " The log holds the filter's output; the producer's whole stream is named as \
-             `unfiltered_output` in the job's `jobs` entry and record once it ends.",
+            " The log holds the filter's output; the producer's stream, up to where the filter \
+             stopped, is named as `unfiltered_output` in the job's `jobs` entry and record once it \
+             ends.",
         );
     }
     let mut response = serde_json::json!({ "output_id": ref_id });
@@ -338,12 +342,13 @@ pub(super) fn tee_path_is_safe(path: &str) -> bool {
         })
 }
 
-/// A temp file for the producer's exit status, under the same rules as the capture file (unpredictable
-/// name, forward-slash path, [`tee_path_is_safe`]), or `None` when it cannot be made. The caller then
-/// splices without the status wrapper: this file is a bonus and never a reason to refuse a command.
-fn producer_status_file(tmp_dir: &std::path::Path) -> Option<TmpfileGuard> {
+/// A temp file beside the capture (the producer's exit status, `tee`'s pid), under the same rules as
+/// the capture file (unpredictable name, forward-slash path, [`tee_path_is_safe`]), or `None` when it
+/// cannot be made. Never a reason to refuse a command: without a status file the splice leaves the
+/// producer unwrapped, and without a pid file a background run takes no capture.
+fn side_file(tmp_dir: &std::path::Path, prefix: &str) -> Option<TmpfileGuard> {
     let path = tempfile::Builder::new()
-        .prefix("codescout-producer-status-")
+        .prefix(prefix)
         .tempfile_in(tmp_dir)
         .ok()?
         .into_temp_path();
@@ -383,6 +388,10 @@ pub(super) struct TeeInjection {
     /// (`SplicePlan::producer_start` was `Some` and the file could be made); read back with
     /// `output::read_producer_status` once the command has ended.
     pub(super) producer_status: Option<TmpfileGuard>,
+    /// Deletes the file `tee` writes its pid to when dropped; `Some` only for a background run
+    /// (`AfterFilter::StopTee`). The filter side stops `tee` once the filter exits and writes `cut`
+    /// there when it was still running; read back with `output::read_tee_stop`.
+    pub(super) tee_stop: Option<TmpfileGuard>,
 }
 
 #[cfg(test)]
@@ -406,14 +415,7 @@ fn tee_dir() -> std::path::PathBuf {
 }
 
 fn inject_tee(resolved_command: &str, buffer_only: bool) -> anyhow::Result<TeeInjection> {
-    inject_tee_in(resolved_command, buffer_only, &tee_dir())
-}
-
-/// The capture for a background run: the foreground's splice with no drain after the filter (see
-/// `splice_tee`'s `drain_limit`), because a background job has no timeout to end a drain behind a
-/// slow endless producer.
-fn inject_tee_background(resolved_command: &str) -> anyhow::Result<TeeInjection> {
-    inject_tee_with(resolved_command, false, &tee_dir(), 0)
+    inject_tee_in(resolved_command, buffer_only, &tee_dir(), false)
 }
 
 /// `inject_tee` with the capture directory as an argument, so a test can hand it one that
@@ -428,28 +430,16 @@ fn inject_tee_background(resolved_command: &str) -> anyhow::Result<TeeInjection>
 /// The `tee_path_is_safe` tripwire below is a different kind of failure — a path the shell
 /// must not be handed — and stays a refusal.
 /// docs/issues/archive/2026-09-24-run-command-refuses-a-filtered-command-when-tmp-is-full.md
+///
+/// `background` picks what the filter side does once the filter exits (`AfterFilter`): the
+/// foreground drains up to the store limit, a background run stops `tee` (`TeeInjection::tee_stop`).
 pub(super) fn inject_tee_in(
     resolved_command: &str,
     buffer_only: bool,
     tmp_dir: &std::path::Path,
+    background: bool,
 ) -> anyhow::Result<TeeInjection> {
-    inject_tee_with(
-        resolved_command,
-        buffer_only,
-        tmp_dir,
-        super::output::CAPTURE_STORE_LIMIT_BYTES,
-    )
-}
-
-/// `inject_tee_in` with the bound on what the filter side drains after the filter exits
-/// (`splice_tee`'s `drain_limit`).
-fn inject_tee_with(
-    resolved_command: &str,
-    buffer_only: bool,
-    tmp_dir: &std::path::Path,
-    drain_limit: usize,
-) -> anyhow::Result<TeeInjection> {
-    use super::super::command_summary::{plan_tee_splice, ProducerStatus};
+    use super::super::command_summary::{plan_tee_splice, AfterFilter, ProducerStatus};
     let untouched = |skipped: Option<String>| TeeInjection {
         command: resolved_command.to_string(),
         capture: None,
@@ -457,6 +447,7 @@ fn inject_tee_with(
         filter: None,
         prefix: None,
         producer_status: None,
+        tee_stop: None,
     };
     if buffer_only {
         return Ok(untouched(None));
@@ -474,6 +465,16 @@ fn inject_tee_with(
              {} ({why}). The command ran normally; only the `unfiltered_output` buffer is missing.",
             tmp_dir.display(),
         )))
+    };
+    // Made before the capture file, so a refusal here leaves nothing behind. A background run with
+    // no pid file takes no capture: a drain in its place would hold a quiet producer open for good.
+    let tee_stop = if background {
+        match side_file(tmp_dir, "codescout-tee-pid-") {
+            Some(file) => Some(file),
+            None => return Ok(skip(&"the file for the pid of `tee` could not be made")),
+        }
+    } else {
+        None
     };
     // Use tempfile::NamedTempFile for unpredictable path (SF-3).
     // persist() converts it to a regular file we manage via TmpfileGuard.
@@ -537,13 +538,16 @@ fn inject_tee_with(
     // `producer_exit_code`. It never refuses the command and never skips the capture.
     let producer_status = plan
         .producer_start
-        .and_then(|start| Some((start, producer_status_file(tmp_dir)?)));
+        .and_then(|start| Some((start, side_file(tmp_dir, "codescout-producer-status-")?)));
     let command = super::super::command_summary::splice_tee(
         resolved_command,
         pipe_pos,
         &tmpfile,
         super::output::CAPTURE_STORE_LIMIT_BYTES,
-        drain_limit,
+        match &tee_stop {
+            Some(file) => AfterFilter::StopTee(&file.0),
+            None => AfterFilter::Drain(super::output::CAPTURE_STORE_LIMIT_BYTES),
+        },
         producer_status
             .as_ref()
             .map(|(start, file)| ProducerStatus {
@@ -558,6 +562,7 @@ fn inject_tee_with(
         filter: Some(filter),
         prefix: Some(prefix),
         producer_status: producer_status.map(|(_, file)| file),
+        tee_stop,
     })
 }
 
@@ -930,6 +935,8 @@ pub(crate) async fn run_command_inner(
         filter: tee_filter,
         prefix: tee_prefix,
         producer_status,
+        // `None` here: only a background run stops `tee`.
+        tee_stop: _,
     } = inject_tee(resolved_command, buffer_only)?;
 
     // --- Step 5: Execute command ---

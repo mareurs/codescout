@@ -141,6 +141,8 @@ the shell. A prefix list before the first pipe is fine
 (`cd d && cmd | grep X`). A `run_in_background` call follows the same
 rule and gets the same capture: its log holds the filter's output, and
 the job's `jobs` entry and record name `unfiltered_output` once it ends.
+When the filter stops early (`grep -m1`, `head`), that capture is a
+prefix and ends in the truncation marker.
 Error message starts:
 
 > IL3 violation — piped `<cmd>` to a log-trimmer …. BLOCKED.
