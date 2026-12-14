@@ -61,7 +61,7 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-17 | 2026-12-13 | proposed | — | Optimistic concurrency for codescout writes: reads return a version, writes may name it, a stale write is refused |
 | CAP-18 | 2026-12-13 | shipped, 2026-12-14 | — | A write answer says what it checked, so the agent knows a re-read adds nothing |
 | CAP-19 | 2026-12-13 | partly shipped (step 1, 2026-12-14) | — | A costly codescout tool states its cost next to its benefit, from measured numbers |
-| CAP-20 | 2026-12-13 | proposed | — | A write takes its content from a file or a buffer, so bytes on disk never pass through the model |
+| CAP-20 | 2026-12-13 | deferred 2026-12-14 (gain measured at 3–10%) | — | A write takes its content from a file or a buffer, so bytes on disk never pass through the model |
 | CAP-21 | 2026-12-13 | proposed | — | The person's yes for an action is asked by the tool through MCP elicitation, not given by the model |
 
 **Open: 18 of 21** — all but CAP-5, CAP-7 and CAP-12. CAP-16 to CAP-21 were added 2026-12-13, moved from `knowledge/horizon`; CAP-15 was added 2026-11-20, CAP-14 2026-11-19 and CAP-13 2026-10-04, all three as open; the other twelve are as derived 2026-09-02 by reading each entry's
@@ -1648,7 +1648,7 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Valid:** dated 2026-12-13
 
-**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-a-write-takes-its-content-from-a-file-or-a-buffer-so-bytes]] on the operator's call of 2026-12-13.
+**Status:** deferred, 2026-12-14: the measured gain is small (see Open questions, question 2). Reopen if the share passes about 20%. Proposed 2026-12-13. Moved from the horizon idea [[2026-12-13-a-write-takes-its-content-from-a-file-or-a-buffer-so-bytes]] on the operator's call of 2026-12-13.
 
 **Ask.** A codescout write can take its content from a file path or an `@cmd_*` / `@file_*` buffer, so text that is already on disk or in a buffer reaches the file without the model retyping it. claude-artifacts' `publish_files` takes `path` for each file so "their bytes do not pass through you".
 
@@ -1661,7 +1661,7 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 **Open questions.**
 
 1. The input form: a second parameter beside `content`, or `content` that accepts a handle.
-2. Whether the count from usage.db comes first.
+2. Whether the count from usage.db comes first. **Answered 2026-12-14: yes, and the count is small.** usage.db, 2026-11-14 to 2026-12-14: 3412 `create_file` calls, 3171 with content of at least 500 characters (23.3 MB). A call counts as retyping when long distinctive lines of its content occur in the output of an earlier call of the same session (`cc_session_id`). Strict match (2 of 3 probe lines): 87 calls, 2.7%, 0.34 MB, 1.4% of the bytes (`read_file` 63, `run_command` 22, `grep` 2). Loose match (1 of 3, an upper bound that also counts a new file written after a similar one): 302 calls, 9.5%, 2.09 MB, 9% of the bytes. Blind spots: content copied with `cp` is not a `create_file` call, and content seen in an earlier session is not counted. 314 of the 3412 calls had `overwrite=true`; whether `edit_file` would have been cheaper for them is not measured.
 
 **Costs.** IRON LAW 1, simplicity: a second input form beside inline `content`. A path source must keep the write door's checks: the key check, the audit and the commit step.
 
