@@ -46,8 +46,9 @@ Index. One sha for all cases (cheap, but the code under each friction changes). 
 keys listed in the measurement entry `...stage-1-hit-5-9-30-by-chunk-rank-and`. Labels (truth file, wrong
 claim) are the stage-1 labels and are not changed.
 
-**Pinned sha.** The last commit of `experiments` before the friction was filed (`git rev-list -1 --before`
-the friction's commit time). Each case runs on a reflink copy of that tree, with the semantic index built for
+**Pinned sha.** The last commit of `experiments` before the start of the day in the friction's `created:` line
+(`git rev-list -1 --before`). The first commit of an old entry is a box move, so its date is not the filing date.
+A case whose truth file is absent at that sha is dropped and reported. Each case runs on a reflink copy of that tree, with the semantic index built for
 that sha, the frozen binary, a plugin-free profile and a unique project name, as in
 `scripts/evals/onboarding-map-find-test/run.py`.
 
