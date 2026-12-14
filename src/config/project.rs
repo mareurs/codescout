@@ -640,6 +640,11 @@ pub struct MemorySection {
     /// Protected topics go through a staleness-check + merge + user-approval flow.
     #[serde(default = "default_protected_topics")]
     pub protected: Vec<String>,
+    /// The most bytes a write may leave a shared memory topic with when it makes the topic
+    /// larger: a write over this size that grows the topic is refused, and one that shrinks
+    /// or keeps it passes. `None`, the default, sets no limit.
+    #[serde(default)]
+    pub topic_cap_bytes: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -713,6 +718,7 @@ impl Default for MemorySection {
             semantic_anchor_min_similarity: default_semantic_anchor_min_similarity(),
             semantic_anchor_top_n: default_semantic_anchor_top_n(),
             protected: default_protected_topics(),
+            topic_cap_bytes: None,
         }
     }
 }
@@ -1511,6 +1517,17 @@ mod tests {
         let toml = "[project]\nname = \"test\"\n[memory]\nstaleness_drift_threshold = 0.5\n";
         let config: ProjectConfig = toml::from_str(toml).unwrap();
         assert!((config.memory.staleness_drift_threshold - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn topic_cap_is_off_unless_the_project_sets_it() {
+        let off: ProjectConfig = toml::from_str("[project]\nname = \"test\"").unwrap();
+        assert_eq!(off.memory.topic_cap_bytes, None);
+
+        let on: ProjectConfig =
+            toml::from_str("[project]\nname = \"test\"\n[memory]\ntopic_cap_bytes = 8192\n")
+                .unwrap();
+        assert_eq!(on.memory.topic_cap_bytes, Some(8192));
     }
 
     #[test]

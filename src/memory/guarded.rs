@@ -42,13 +42,48 @@ use std::path::Path;
 pub enum GuardedWriteError {
     /// The shrink guard refused. Carries the report so the caller can show the numbers.
     Shrink(Box<ShrinkReport>),
+    /// The topic would grow past the project's `topic_cap_bytes`. Carries the sizes so the caller
+    /// can show them.
+    OverCap(Box<CapReport>),
     /// The write itself failed.
     Failed(anyhow::Error),
+}
+
+/// The sizes of a write that the topic cap refused, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapReport {
+    /// The topic as it is on disk; 0 for a topic that does not exist yet.
+    pub before: usize,
+    /// The topic as the write would leave it.
+    pub after: usize,
+    /// The limit the project set.
+    pub cap: usize,
+}
+
+impl CapReport {
+    /// The refusal as a sentence, for a caller that shows it as it is.
+    pub fn describe(&self) -> String {
+        format!(
+            "would grow the topic from {} B to {} B, over the {} B this project allows (`topic_cap_bytes` in [memory] of .codescout/project.toml); \
+             a write that does not make the topic larger passes",
+            self.before, self.after, self.cap
+        )
+    }
+}
+
+/// `Some` when a write that takes a topic from `before` to `after` bytes crosses `cap` by growing it.
+///
+/// A topic over the cap may shrink or stay as it is: refusing that would stop the very edit that
+/// brings the topic back under the limit.
+fn over_cap(before: usize, after: usize, cap: Option<usize>) -> Option<CapReport> {
+    let cap = cap?;
+    (after > cap && after > before).then_some(CapReport { before, after, cap })
 }
 
 impl std::fmt::Display for GuardedWriteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::OverCap(r) => write!(f, "topic cap refused: {}", r.describe()),
             Self::Shrink(r) => write!(f, "shrink guard refused: {r:?}"),
             Self::Failed(e) => write!(f, "{e}"),
         }
@@ -70,14 +105,25 @@ impl std::fmt::Display for GuardedWriteError {
 /// already on disk by then, so reporting it as a failed write would be a lie — but it is
 /// returned rather than only logged, because a caller who asked to save something is
 /// entitled to know a part of it silently degraded.
+///
+/// `cap` is the project's `topic_cap_bytes`, `None` for a store that has none (the private store,
+/// a member project's). A write that leaves the topic over it and larger than it was is refused
+/// as [`GuardedWriteError::OverCap`], before the shrink guard and whatever `force` says.
 pub fn guarded_write(
     store: &MemoryStore,
     anchor_root: Option<&Path>,
     topic: &str,
     content: &str,
     force: bool,
+    cap: Option<usize>,
 ) -> Result<Vec<String>, GuardedWriteError> {
     let transaction = WriteTransaction::begin(store, topic).map_err(GuardedWriteError::Failed)?;
+    // `force` lifts the shrink guard and not the cap: the cap is a limit the project set, and a
+    // flag any caller can pass would make it a suggestion.
+    let before = transaction.existing().map_or(0, str::len);
+    if let Some(report) = over_cap(before, content.len(), cap) {
+        return Err(GuardedWriteError::OverCap(Box::new(report)));
+    }
     if !force {
         if let Some(report) = transaction
             .existing()
@@ -100,7 +146,9 @@ pub fn guarded_write(
 /// first one's section.
 ///
 /// There is no shrink guard: a section verb names the one section it changes, so dropping a
-/// section that is most of the topic is the request, not a truncation. A missing topic is refused
+/// section that is most of the topic is the request, not a truncation. The cap does apply: a verb
+/// that makes the topic larger and leaves it over `cap` is refused as `OverCap`, as in
+/// [`guarded_write`]. A missing topic is refused
 /// (`Failed` with a `RecoverableError`) rather than created, because the verbs edit a topic that
 /// `memory(action="write")` made. `anchor_root` and the returned warnings mean what they mean in
 /// [`guarded_write`].
@@ -108,6 +156,7 @@ pub(crate) fn guarded_section_write(
     store: &MemoryStore,
     anchor_root: Option<&Path>,
     topic: &str,
+    cap: Option<usize>,
     edit: impl FnOnce(&str) -> anyhow::Result<SectionChange>,
 ) -> Result<(SectionChange, Vec<String>), GuardedWriteError> {
     let transaction = WriteTransaction::begin(store, topic).map_err(GuardedWriteError::Failed)?;
@@ -124,6 +173,9 @@ pub(crate) fn guarded_section_write(
         ));
     };
     let change = edit(existing).map_err(GuardedWriteError::Failed)?;
+    if let Some(report) = over_cap(existing.len(), change.content.len(), cap) {
+        return Err(GuardedWriteError::OverCap(Box::new(report)));
+    }
     let warnings = write_then_anchor(&transaction, anchor_root, &change.content, |root, dir| {
         crate::memory::anchors::update_anchors_on_section_write(root, dir, topic, &change)
     })?;
@@ -277,7 +329,7 @@ mod tests {
                 s.spawn(move || {
                     barrier.wait();
                     retry_on_lock_timeout(|| {
-                        guarded_section_write(store, None, "notes", |doc| {
+                        guarded_section_write(store, None, "notes", None, |doc| {
                             if doc.contains(&format!("## {other}")) {
                                 saw_other.fetch_add(1, Ordering::SeqCst);
                             }
@@ -315,7 +367,7 @@ mod tests {
         store.write("t", &before).unwrap();
 
         let (change, warnings) =
-            guarded_section_write(&store, None, "t", |doc| drop_section(doc, "Big")).unwrap();
+            guarded_section_write(&store, None, "t", None, |doc| drop_section(doc, "Big")).unwrap();
 
         let after = store.read("t").unwrap().unwrap();
         assert_eq!(after, change.content);
@@ -336,7 +388,7 @@ mod tests {
         let store = store_in(dir.path());
         let called = std::cell::Cell::new(false);
 
-        let err = guarded_section_write(&store, None, "absent", |doc| {
+        let err = guarded_section_write(&store, None, "absent", None, |doc| {
             called.set(true);
             append_to_section(doc, "S", "text")
         })
@@ -376,9 +428,9 @@ mod tests {
         }
         let cite = |doc: &str| append_to_section(doc, "S", "see `src/a.rs`");
 
-        guarded_section_write(&store, None, "private", cite).unwrap();
+        guarded_section_write(&store, None, "private", None, cite).unwrap();
         // The control: the same write with an anchor root records the citation.
-        guarded_section_write(&store, Some(root), "project", cite).unwrap();
+        guarded_section_write(&store, Some(root), "project", None, cite).unwrap();
 
         let sidecar = |topic| crate::memory::anchors::anchor_path_for_topic(store.dir(), topic);
         assert!(
@@ -400,14 +452,140 @@ mod tests {
             .collect();
         store.write("t", &before).unwrap();
 
-        let refused = guarded_write(&store, None, "t", "stub\n", false);
+        let refused = guarded_write(&store, None, "t", "stub\n", false, None);
         assert!(
             matches!(refused, Err(GuardedWriteError::Shrink(_))),
             "{refused:?}"
         );
         assert_eq!(store.read("t").unwrap().unwrap(), before);
 
-        guarded_write(&store, None, "t", "stub\n", true).unwrap();
+        guarded_write(&store, None, "t", "stub\n", true, None).unwrap();
         assert_eq!(store.read("t").unwrap().unwrap(), "stub\n");
+    }
+
+    /// A topic of `len` bytes on one line, so the shrink guard (bytes and lines) stays out of it.
+    fn topic_of(len: usize) -> String {
+        "x".repeat(len)
+    }
+
+    // mutation: `guarded_write` ignores `cap`.
+    #[test]
+    fn a_write_that_grows_a_topic_past_the_cap_is_refused_and_writes_nothing() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+        store.write("t", &topic_of(100)).unwrap();
+
+        let refused = guarded_write(&store, None, "t", &topic_of(300), false, Some(200));
+
+        let Err(GuardedWriteError::OverCap(r)) = refused else {
+            panic!("expected OverCap, got {refused:?}");
+        };
+        assert_eq!((r.before, r.after, r.cap), (100, 300, 200));
+        assert_eq!(store.read("t").unwrap().unwrap(), topic_of(100));
+    }
+
+    // mutation: the refusal drops the `after > before` condition, so it fires on any topic over the cap.
+    #[test]
+    fn a_write_that_does_not_grow_a_topic_over_the_cap_passes() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+        store.write("t", &topic_of(300)).unwrap();
+
+        guarded_write(&store, None, "t", &topic_of(250), false, Some(200)).unwrap();
+        assert_eq!(store.read("t").unwrap().unwrap(), topic_of(250));
+        // The same size again is not growth either.
+        guarded_write(&store, None, "t", &topic_of(250), false, Some(200)).unwrap();
+    }
+
+    // mutation: the comparison reads `>=`, so a topic of exactly `cap` bytes is refused.
+    #[test]
+    fn a_topic_of_exactly_the_cap_is_written() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+
+        guarded_write(&store, None, "t", &topic_of(200), false, Some(200)).unwrap();
+        let refused = guarded_write(&store, None, "t", &topic_of(201), false, Some(200));
+        assert!(
+            matches!(refused, Err(GuardedWriteError::OverCap(_))),
+            "{refused:?}"
+        );
+    }
+
+    // mutation: a missing topic counts as no topic, so a first write is never refused.
+    #[test]
+    fn a_first_write_over_the_cap_is_refused() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+
+        let refused = guarded_write(&store, None, "new", &topic_of(300), false, Some(200));
+
+        let Err(GuardedWriteError::OverCap(r)) = refused else {
+            panic!("expected OverCap, got {refused:?}");
+        };
+        assert_eq!(r.before, 0);
+        assert!(store.read("new").unwrap().is_none());
+    }
+
+    // mutation: a `None` cap is read as zero.
+    #[test]
+    fn without_a_cap_a_topic_grows_as_far_as_it_likes() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+
+        guarded_write(&store, None, "t", &topic_of(50_000), false, None).unwrap();
+        assert_eq!(store.read("t").unwrap().unwrap().len(), 50_000);
+    }
+
+    // mutation: `force` skips the cap as it skips the shrink guard.
+    #[test]
+    fn force_lifts_the_shrink_guard_and_not_the_cap() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+        store.write("t", &topic_of(100)).unwrap();
+
+        let refused = guarded_write(&store, None, "t", &topic_of(300), true, Some(200));
+
+        assert!(
+            matches!(refused, Err(GuardedWriteError::OverCap(_))),
+            "{refused:?}"
+        );
+        assert_eq!(store.read("t").unwrap().unwrap(), topic_of(100));
+    }
+
+    // mutation: `guarded_section_write` ignores `cap`.
+    #[test]
+    fn a_section_verb_that_grows_a_topic_past_the_cap_is_refused_and_writes_nothing() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+        let before = "# T\n\n## S\n\nbody\n";
+        store.write("t", before).unwrap();
+
+        let refused = guarded_section_write(&store, None, "t", Some(40), |doc| {
+            append_to_section(doc, "S", &topic_of(100))
+        });
+
+        let Err(GuardedWriteError::OverCap(r)) = refused else {
+            panic!("expected OverCap, got {refused:?}");
+        };
+        assert_eq!((r.before, r.cap), (before.len(), 40));
+        assert!(r.after > r.before, "{r:?}");
+        assert_eq!(store.read("t").unwrap().unwrap(), before);
+    }
+
+    #[test]
+    fn a_section_verb_that_shrinks_a_topic_over_the_cap_passes() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+        let big = format!("# T\n\n## Keep\n\nshort\n\n## Big\n\n{}\n", topic_of(300));
+        store.write("t", &big).unwrap();
+
+        guarded_section_write(&store, None, "t", Some(100), |doc| drop_section(doc, "Big"))
+            .unwrap();
+
+        let after = store.read("t").unwrap().unwrap();
+        assert!(
+            after.len() < big.len() && !after.contains("## Big"),
+            "{after}"
+        );
     }
 }

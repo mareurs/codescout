@@ -160,7 +160,7 @@ async fn topic_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::R
         // The private store has no anchors and no semantic copy, as for `write`.
         ctx.agent
             .with_project_at(ctx.workspace_override.as_deref(), |p| {
-                applied(&p.private_memory, None, topic, verb).map(|_| ())
+                applied(&p.private_memory, None, topic, None, verb).map(|_| ())
             })
             .await?;
         return Ok(json!("ok"));
@@ -185,8 +185,9 @@ async fn topic_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::R
         }
     }
     let anchor_root = super::anchor_root_for(input, ctx).await;
+    let cap = super::topic_cap(input, ctx).await?;
     let store = crate::memory::MemoryStore::from_dir(dirs.primary.clone())?;
-    let (content, mut warnings) = applied(&store, anchor_root.as_deref(), topic, verb)?;
+    let (content, mut warnings) = applied(&store, anchor_root.as_deref(), topic, cap, verb)?;
     reembed(ctx, input, topic, &content, &dirs.primary, &mut warnings).await;
     Ok(if warnings.is_empty() {
         json!("ok")
@@ -254,11 +255,13 @@ fn applied(
     store: &crate::memory::MemoryStore,
     anchor_root: Option<&Path>,
     topic: &str,
+    cap: Option<usize>,
     verb: TopicVerb,
 ) -> anyhow::Result<(String, Vec<String>)> {
-    match topic::apply(store, anchor_root, topic, verb) {
+    match topic::apply(store, anchor_root, topic, cap, verb) {
         Ok((change, warnings)) => Ok((change.content, warnings)),
         Err(GuardedWriteError::Shrink(r)) => Err(super::shrink_guard_error(topic, &r).into()),
+        Err(GuardedWriteError::OverCap(r)) => Err(super::cap_error(topic, &r).into()),
         Err(GuardedWriteError::Failed(mut e)) => {
             if let Some(r) = e.downcast_mut::<RecoverableError>() {
                 // `apply` already put the topic on the message; the directory goes beside it.

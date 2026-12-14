@@ -1987,6 +1987,110 @@ async fn write_refuses_a_destructive_overwrite() {
     );
 }
 
+/// Gives the project of `ctx` a `topic_cap_bytes`, and checks that the active project now holds it:
+/// a cap that never reached the config would let every test below pass for the wrong reason.
+async fn with_topic_cap(dir: &tempfile::TempDir, ctx: &ToolContext, cap: usize) {
+    std::fs::write(
+        dir.path().join(".codescout/project.toml"),
+        format!("[project]\nname = \"capped\"\n[memory]\ntopic_cap_bytes = {cap}\n"),
+    )
+    .unwrap();
+    ctx.agent.activate(dir.path().to_path_buf()).await.unwrap();
+    let read = ctx
+        .agent
+        .with_project(|p| Ok(p.config.memory.topic_cap_bytes))
+        .await
+        .unwrap();
+    assert_eq!(
+        read,
+        Some(cap),
+        "test setup: the cap is in the active config"
+    );
+}
+
+// mutation: `Memory::call` passes `None` where it passes the project's cap.
+#[tokio::test]
+async fn write_and_section_verbs_refuse_to_grow_a_shared_topic_past_the_project_cap() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    with_topic_cap(&dir, &ctx, 200).await;
+    let small = "x".repeat(100);
+    Memory
+        .call(
+            json!({"action": "write", "topic": "t", "content": small}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let err = Memory
+        .call(
+            json!({"action": "write", "topic": "t", "content": "x".repeat(300)}),
+            &ctx,
+        )
+        .await
+        .expect_err("growing a topic from 100 B to 300 B with a cap of 200 B must be refused");
+    assert!(err.to_string().contains("memory topic cap"), "{err}");
+
+    let err = Memory
+        .call(
+            json!({"action": "write", "topic": "t", "content": "x".repeat(300), "force": true}),
+            &ctx,
+        )
+        .await
+        .expect_err("force lifts the shrink guard and not the cap");
+    assert!(err.to_string().contains("memory topic cap"), "{err}");
+
+    Memory
+        .call(
+            json!({"action": "write", "topic": "u", "content": "# U\n\n## S\n\nbody\n"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let err = Memory
+        .call(
+            json!({"action": "add", "topic": "u", "subject": "S", "content": "y".repeat(300)}),
+            &ctx,
+        )
+        .await
+        .expect_err("a section verb that grows a topic past the cap must be refused");
+    assert!(err.to_string().contains("memory topic cap"), "{err}");
+
+    let on_disk = |topic: &'static str| ctx.agent.with_project(move |p| p.memory.read(topic));
+    assert_eq!(on_disk("t").await.unwrap(), Some(small));
+    assert_eq!(
+        on_disk("u").await.unwrap(),
+        Some("# U\n\n## S\n\nbody\n".into())
+    );
+}
+
+// mutation: the refusal ignores `private`, so a note that only this machine keeps is capped as well.
+#[tokio::test]
+async fn a_private_topic_and_a_shrinking_write_pass_under_a_project_cap() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    with_topic_cap(&dir, &ctx, 200).await;
+
+    Memory
+        .call(
+            json!({"action": "write", "topic": "p", "content": "x".repeat(300), "private": true}),
+            &ctx,
+        )
+        .await
+        .expect("a private topic has no cap");
+
+    ctx.agent
+        .with_project(|p| p.memory.write("big", &"x".repeat(400)))
+        .await
+        .unwrap();
+    Memory
+        .call(
+            json!({"action": "write", "topic": "big", "content": "x".repeat(300)}),
+            &ctx,
+        )
+        .await
+        .expect("a topic over the cap may shrink and stay over it");
+}
+
 #[tokio::test]
 async fn forced_writes_preserve_history_in_the_selected_store_and_refuse_invalid_bytes() {
     let (_dir, ctx) = test_ctx_with_project().await;
