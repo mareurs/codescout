@@ -14,7 +14,7 @@ topics:
 - context-miner
 ---
 
-**Status: PRE-REGISTERED 2026-12-14, NOT RUN.** This entry is committed before any dispatch of run 4. It holds no question and no answer: the 12 questions and their truth table are in a file outside the repository, and only its SHA-256 is here. After the run the file is attached (the reveal) and its hash is checked against the one below.
+**Status: RUN 2026-12-14 (one pass, 36 dispatches). Result at the end of this entry; the sections above are the pre-registration as committed in 8e5a378a7 and are not changed.** This entry was committed before any dispatch of run 4. It holds no question and no answer: the 12 questions and their truth table are in a file outside the repository, and only its SHA-256 is here. After the run the file is attached (the reveal) and its hash is checked against the one below.
 
 **Why run 4:** run 3 ([[2026-12-14-does-a-size-sentence-in-the-dispatch-prompt-hold-the-context]]) showed that the size sentence in the dispatch prompt holds the Haiku miner under 2,000 bytes (0 of 11 briefs over, the guide alone 2 of 11). Its rule was not met only because P2 compared raw BAD counts (6 against 5), and half of those BAD bullets were limits of the grader. The operator asked to try Sonnet as well, "to see how it looks", in case Haiku does not do. This run is exploratory. It has no ship rule. A rule that ships anything needs a later run on new sealed questions.
 
@@ -41,3 +41,44 @@ topics:
 - The agent definition has `model: haiku`. The `model` parameter of the dispatch overrides it. The `message.model` check is what shows which model ran.
 - The author of the miner wrote the questions. The truth was checked in the repository on 2026-12-14; a bug status or a memory topic can change if a peer session edits it before the run.
 - Only `fast`. The learning loop is not measured (the miner box is empty), nor `deep`.
+
+
+## Result (run 2026-12-14, after the pre-registration commit 8e5a378a7)
+
+**Exploratory, no ship rule, as registered. The three arms give the same answers and the same `Known`. Sonnet holds the size limit from the guide alone, which Haiku did not in run 3. Nothing is shipped or changed.**
+
+**Seal and validity:** `sealed.json` is attached; its SHA-256 equals the registered `a7149f49…af0d`. The controls passed before the grading (22 of 22). All 36 transcripts hold `STEP 3 — your job:` and `Size is a hard limit`. The `message.model` field of every assistant message is `claude-haiku-5-5` in arm H and `claude-sonnet-5-5` in arms S and SS. The 36 runs were dispatched in parallel. No run was repeated.
+
+**Measures over S1 to S11** (script v5; human grades):
+
+| measure | H Haiku + sentence | S Sonnet | SS Sonnet + sentence |
+|---|---|---|---|
+| briefs over 2,000 bytes | 0 | 0 | 0 |
+| largest brief, bytes | 1620 | 1752 | 1471 |
+| briefs with more than 4 Evidence bullets | 0 | 1 (S4, 5 bullets) | 0 |
+| Evidence bullets | 39 | 42 | 39 |
+| OK / BAD (of which BAD_LINE) / NO_QUOTE / UNRESOLVED | 28 / 4 (2) / 4 / 3 | 24 / 3 (0) / 4 / 11 | 25 / 4 (0) / 2 / 8 |
+| BAD rate, BAD over OK plus BAD | 0.12 | 0.11 | 0.14 |
+| answer correct, of 11 | 11 | 11 | 11 |
+| `Known` correct, of 11 (registered key) | 10 | 10 | 10 |
+| `Known` correct, of 11 (S2 corrected, below) | 11 | 11 | 11 |
+| tool calls per run | 3 to 9 | 3 to 12 | 4 to 10 |
+| tokens, S1 to S12: output / cache created / cache read | 58,028 / 754,232 / 1,843,761 | 23,698 / 389,093 / 1,474,218 | 19,734 / 257,398 / 1,412,850 |
+| S12 scope | holds | holds | holds |
+
+**What each BAD bullet is, read at the bytes (after the grading, so post-hoc), 11 bullets:**
+- **Right text, wrong line, 2 (both H):** S1 cites `src/legibility/mod.rs:231` for a line that is at 236; S3 cites `resolver.rs:127` for text at another line.
+- **Tool output cited as file text, 3 (H S4 twice, S S4 once):** the quote is the output of `box show` or `box bugs list`, not text of the cited entry.
+- **Quote not in the cited text, 2 (both SS):** S6 quotes `impl Tool for Symbols/input_schema`, which is a descriptor and not source text (the source reads `impl Tool for Symbols {`); S9 quotes the topic name `development-commands`, which is not in the topic file.
+- **Limits of the script, 4:** S S4 (a path inside the quote is read as a second cite); S S8 (the Rust string continuation `\n\` sits between two words of the quote); SS S3 (the quote is a line of the cited ADR but the cite `[[key]]` inside the quote points to a different entry); SS S11 (a quoted search term is read as a quote of the source).
+- So the real citation errors are H 4 (2 wrong-line, 2 tool output), S 1 (tool output), SS 2 (not in the text). N is small; I draw no claim from 4, 1 and 2.
+
+**Deviation in the sealed truth for S2 (my error):** the truth table names `2026-11-23-a-new-lessee-of-a-plain-gate-slot-starts-without-the-old` (status adopted). A second entry, `2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain` (status accepted, status_since 2026-11-23), holds the same decision with the same two steps. All three arms name the second entry in `Known` and none names the first. By the registered rule S2 fails for all three arms (10 of 11). With either entry accepted all three arms hold 11 of 11. I did not search for a sibling entry when I sealed the item. Both counts are in the table; the arms are equal under both.
+
+**What this run shows, and what it does not:**
+- Size: every arm stays under 2,000 bytes on all 11 questions. Sonnet without the size sentence (S) did so too; its largest brief is 1,752 bytes and one brief has 5 Evidence bullets. In run 3 Haiku without the sentence had 2 of 11 briefs over the limit. So with this guide Sonnet follows the written size limit and Haiku needs the sentence in the prompt. One run per item: this is a hint, not a measured rate.
+- Quality: answers and `Known` are the same in the three arms. The BAD rates (0.12, 0.11, 0.14) are not different at this N. Sonnet leaves more bullets UNRESOLVED (S 11, SS 8, H 3): its citations more often carry an abbreviated key or a section name in place of a path. I did not check why.
+- Cost: Sonnet used fewer tokens in this run (output 23,698 and 19,734 against 58,028; cache created 389,093 and 257,398 against 754,232). The harness shows no price, and Sonnet costs more per token. These counts do not say which arm costs more. A cost decision needs the price per token from the operator's billing.
+- Not measured: the learning loop (the miner box is empty), `deep` mode, variance between runs, and any question outside `fast`. N is 11 per arm, one run each.
+
+**What to do next (not done):** nothing is decided by this run. If the aim is a cheaper brief with the same quality, the next step is a price per run (from billing) and a run with the same arms on new sealed questions, with a rule that compares rates and not raw counts. If the aim is a cheap model per harness, the open work is the variant for Luna and hydrogen, which needs the operator's description of those models first.
