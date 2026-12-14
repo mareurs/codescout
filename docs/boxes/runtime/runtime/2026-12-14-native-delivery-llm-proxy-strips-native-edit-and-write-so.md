@@ -1,11 +1,12 @@
 ---
 kind: entry
 status: open
-title: 'native-delivery: llm-proxy strips native Edit and Write, so the key cannot reach them on this machine'
+title: 'native-delivery: llm-proxy stripped native Edit and Write (lifted 2026-12-14); probes 2-5 of the native path'
 created: 2026-12-14
 entry_kind: note
 log:
 - '2026-12-14 open created codescout:75840d0b-294c-4395-8871-c0310db04460'
+- '2026-12-14 edited:title codescout:75840d0b-294c-4395-8871-c0310db04460'
 status_since: 2026-12-14
 topics:
 - native-delivery
@@ -26,3 +27,5 @@ Probe 3 (19:40 UTC, same prompt as probe 2, `claude -p`, .claude-stef, cwd claud
 Statistics: in claude-plugins, edits now appear as native:Edit and native:Write. s2_live_measure.py ignores them until Release B; the codescout root is not affected because the key is on only in claude-plugins. The first paragraph's consequence (1) above no longer holds; (2) is settled.
 
 Probe 4 (19:45 UTC, `claude -p`, .claude-stef, cwd claude-plugins): one native Edit of codescout-companion/hooks/subagent-guidance.mjs, a file with an anchored entry. Row 112947: native:Edit, 53 ms, success, deliveries_json holds engine `anchored-entries` with the key `anchored:knowledge/patterns/2026-11-24-a-result-too-large-for-the-context-becomes-a-pointer-and-a`. The session quoted the delivered block (`box entries anchored at codescout-companion/hooks/subagent-guidance.mjs ... knowledge/patterns 2026-11-24-a-result-too-large-...`) as extra context that came back with the Edit result, so the text reaches the model, not only the database. The file was restored with `git checkout`; the working tree of claude-plugins was clean afterwards. Delivery is now shown for native Read (row 112897) and native Edit (row 112947); for native Write only the row is shown (probe 3). The 53 ms against 23-28 ms of the rows without delivery is a gap of one probe; its cause is not checked. Still open: p50 and p95 of latency_ms after one working day (precondition (i), about 150 ms), and Monitor with the proxy no longer stripping it.
+
+Probe 5 (19:50 UTC, `claude -p`, .claude-stef, cwd claude-plugins, proxy no longer stripping Monitor): the tool list held Edit, Write, Read and mcp__codescout__run_command; Monitor was not in it at first and ToolSearch `select:Monitor` loaded it, so it is a deferred tool and now reaches the model. A Monitor call (`echo monitor-probe`) was refused by the plugin (`monitorRefused` in register.ts) with: "Monitor is not used here. For a long job call run_command(command, run_in_background=true), then end your turn: the codescout-companion hook wakes the session when the job ends. Do not poll. In a subagent, where no wake arrives, run the command in the foreground with timeout_secs." No row was written to usage.db. So with STRIP_TOOLS lifted for Monitor, the guard still steers the agent to run_command.
