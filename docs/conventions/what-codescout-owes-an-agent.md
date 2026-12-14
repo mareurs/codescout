@@ -30,7 +30,7 @@ Figures marked *usage* come from `.codescout/usage.db` of this checkout, `client
 
 **Fixed cost is measured at the first turn.** The first turn held 7.4k tokens bare, 31k with codescout and 43k with the full setup, and every later turn reads it again (memory `research/setup-ab-audit-cs-usage-20261109`). A change to a resident surface states its bytes before and after.
 
-**A refusal does the job or hands over the exact next call.** Do not rank guards by how often they fire: the Iron Law guards fire most and recover best (memory `infra/friction-measurement`).
+**A refusal does the job or hands over the exact next call.** Do not rank guards by how often they fire: the Iron Law guards fire most and recover best (`codescout box codescout/tool-usage-patterns show 2026-11-25-t-25-il-3-refusals-are-42-of-all-tool-errors-and-the-error`).
 
 ## Onboarding
 
