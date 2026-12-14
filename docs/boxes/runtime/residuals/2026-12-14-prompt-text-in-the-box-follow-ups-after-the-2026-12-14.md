@@ -15,7 +15,7 @@ The prompt-text-in-the-box project (spec `docs/superpowers/specs/2026-12-13-prom
 **Verified on 2026-12-14**
 - `build.rs` never clears `OUT_DIR/prompts` (it only calls `create_dir_all`, `build.rs:208`). A source file dropped from `PROMPT_SOURCES` leaves its assembled copy in an old `OUT_DIR`; a clean build does not.
 - No check reads `files/`. A `*.md` that is filed there under a wrong segment name is ignored, and `composition check` stays silent.
-- `cli_box::two_skeleton_calls_at_once_leave_one_valid_skeleton` (`tests/cli_box.rs`) failed once in the first `cargo nextest` lane of one of three gates, on a clean checkout, and passed alone 6 times in 6. The panic text printed only the combined output of the loser, so the line that matched `was not made` is not known. Reproduce it under load before you call it a flake or a race in `make_index`.
+- `cli_box::two_skeleton_calls_at_once_leave_one_valid_skeleton` (`tests/cli_box.rs`) failed once in the first `cargo nextest` lane of one of three gates, on a clean checkout, and passed alone 6 times in 6. The failure text is now in bug `2026-11-26-cli-box-two-skeleton-calls-at-once-leave-one-valid-skeleton`, with the likely cause: a refused root-ledger make is read as "the other call made it" only when the ledger already exists (`src/cli/boxes/skeleton.rs`). 150 runs under CPU load did not reproduce it; the fix is the owner's call.
 
 **From the final review of the project, not re-checked**
 - The tests of `scripts/prompt-text-to-box.py` assert only the return code on a refusal, not the reason in the message.
