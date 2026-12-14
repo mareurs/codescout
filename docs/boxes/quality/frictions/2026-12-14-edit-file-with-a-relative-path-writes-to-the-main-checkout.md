@@ -1,0 +1,24 @@
+---
+kind: entry
+status: inbox
+title: edit_file with a relative path writes to the main checkout, not to the worktree I work in; only the wrote_to field shows it
+created: 2026-12-14
+entry_kind: friction
+friction_kind: other
+log:
+- '2026-12-14 inbox created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+session: 5096a360-12a5-4ffd-b225-3ed00704000f
+severity: med
+status_since: 2026-12-14
+tool: edit_file
+---
+
+**KNOWN (related, closed wontfix):** [[2026-11-22-a-write-to-the-main-checkout-is-refused-with-git-worktrees]]. That entry says a guard refused such a write. On 2026-12-14 no guard fired.
+
+**What happened (2026-12-14):** I worked in `.worktrees/claude-md-trim` and called `edit_file(path="src/prompts/mod.rs", ...)` with the bash `cwd` set to the worktree. The edit went to `<project>/src/prompts/mod.rs`, the main checkout that peers share. The only sign was `"wrote_to": "<project>"` in the answer. I saw it because the test in the worktree would have failed, so I ran `git diff` in both. A peer's uncommitted files sat in the same checkout; my line was the only change in `mod.rs`, so I reversed it by hand.
+
+**Cost:** 2 corrective edits and 2 verification calls, plus a background test run that I had to discard. With a peer editing the same file, it would have cost a lost or mixed edit.
+
+**Why it pulls off the flow:** `run_command` takes `cwd`, so the worktree looks like the working directory. `edit_file` has no `cwd`; the working tree is the active project, which is the main checkout. The rule in `CLAUDE.md` says "work in a linked worktree", and its tools do not follow the worktree by default.
+
+**Possible fix (not tried):** when the path is relative, the active project has linked worktrees, and the shell `cwd` of the session is inside one, refuse with the two ways out: pass the absolute worktree path, or `workspace=<worktree>`.
