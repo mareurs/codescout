@@ -60,7 +60,7 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-16 | 2026-12-13 | proposed | — | Text another writer wrote reaches the agent inside a fence whose name is new in each answer |
 | CAP-17 | 2026-12-13 | proposed | — | Optimistic concurrency for codescout writes: reads return a version, writes may name it, a stale write is refused |
 | CAP-18 | 2026-12-13 | shipped, 2026-12-14 | — | A write answer says what it checked, so the agent knows a re-read adds nothing |
-| CAP-19 | 2026-12-13 | proposed | — | A costly codescout tool states its cost next to its benefit, from measured numbers |
+| CAP-19 | 2026-12-13 | partly shipped (step 1, 2026-12-14) | — | A costly codescout tool states its cost next to its benefit, from measured numbers |
 | CAP-20 | 2026-12-13 | proposed | — | A write takes its content from a file or a buffer, so bytes on disk never pass through the model |
 | CAP-21 | 2026-12-13 | proposed | — | The person's yes for an action is asked by the tool through MCP elicitation, not given by the model |
 
