@@ -12,7 +12,7 @@ log:
 status_since: 2026-12-14
 ---
 
-**Holds:** What the `hint` guesses, the `$.field` placeholder, `json_path` on `@tool_*` only, and a clipped wide line.
+**Holds:** The `$.field` placeholder and `json_path` on `@tool_*` only. What the `hint` guesses and the clipped wide line are left to the response: `read_file` names the `grep -o` route itself.
 
 **Part of:** [[2026-12-13-a-model-reads-a-tool-use-guide-after-a-tool-call-that-a]]
 
