@@ -3810,11 +3810,6 @@ mod tests {
     /// written as it reads; the test normalises it as it does the surfaces.
     const SHARED: &[(&str, &str)] = &[
         (
-            "cargo clippy --workspace --all-targets --features local-embed -- -D warnings",
-            "the gate: CLAUDE.md and memory development-commands each state it, and two tests \
-             pin both copies to the same lanes",
-        ),
-        (
             "A foreground pipe that ends in a terminal filter",
             "the name of the pipe rule: iron-laws-detail defines it, progressive-disclosure \
              applies it",
@@ -4840,15 +4835,17 @@ mod tests {
              Directive as found: {directive:?}"
         );
     }
-    /// The gate's test-lane commands are restated in one more LIVE surface, the memory that
-    /// calls itself "the executable summary" of `scripts/gate.sh`. The order test above
-    /// reads only `CLAUDE.md`, so that copy can drift unseen. A surface that names the lean
-    /// lane must name the current one; the retired lean form is the discriminating needle,
-    /// because `cargo test --workspace` occurs legitimately in
+    /// The gate's test-lane commands are restated in one more place, the box entry that calls itself
+    /// "the executable summary" of `scripts/gate.sh` (the memory `development-commands` points to it).
+    /// The order test above reads only `CLAUDE.md`, so that copy can drift unseen. A surface that
+    /// names the lean lane must name the current one; the retired lean form is the discriminating
+    /// needle, because `cargo test --workspace` occurs legitimately in
     /// `cargo test --workspace --doc`.
     #[test]
     fn live_gate_surfaces_name_the_same_test_lanes_as_claude_md() {
-        const SURFACES: [&str; 1] = [".codescout/memories/development-commands.md"];
+        const SURFACES: [&str; 1] = [
+            "docs/boxes/knowledge/reference/the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of.md",
+        ];
         const LANES: [&str; 2] = [
             "cargo nextest run --workspace --no-default-features",
             "cargo nextest run --workspace",

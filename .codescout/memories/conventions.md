@@ -2,7 +2,7 @@
 
 ## Pre-Commit Requirements
 
-Run `./scripts/gate.sh` before a commit; the order of its Cargo commands is load-bearing. The commands, their order and why: memory `development-commands` § The pre-commit gate. Full evidence and measurements: `docs/conventions/gate-ordering.md`.
+Run `./scripts/gate.sh` before a commit; the order of its Cargo commands is load-bearing. The commands, their order and why: `codescout box knowledge/reference show the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of`. Full evidence and measurements: `docs/conventions/gate-ordering.md`.
 ## Error Handling
 
 - `RecoverableError` for expected, input-driven failures → `isError: false` (sibling calls survive)
