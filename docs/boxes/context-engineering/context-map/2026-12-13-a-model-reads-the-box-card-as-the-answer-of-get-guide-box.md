@@ -13,5 +13,5 @@ anchors:
 ---
 
 **When:** on `get_guide(topic="box")`, the topic that `server_instructions` names for tracking work (`src/prompts/source.md`, § Deeper guidance). The answer is always inline, never a buffer (`force_inline`, `src/tools/guide.rs`). A parent call then records that the card was seen (`stamp_box_card`), so the next `codescout box <key>` prints one core line, not the card.
-**Fed by:** `box_topic_body` (`src/tools/guide.rs:153`): the card as the running binary prints it, from `crate::cli::boxes::core::help_text`, then the `## Citing` part of the `tracker-conventions` guide. The card cannot drift from the binary.
+**Fed by:** `box_topic_body` (`src/tools/guide.rs`): the card as the running binary prints it, from `crate::cli::boxes::core::help_text`, then the `## Citing` part of the `tracker-conventions` guide. The card cannot drift from the binary.
 **Holds / Must not hold:** holds the box card and the citation grammar. Must not hold a second copy of the grammar: `tracker-conventions` stays its one home ([[2026-12-13-a-model-reads-the-librarian-and-box-guides-after-a-doc-call]]). Only the parent principal stamps the card; a subagent shares the parent's box ledger and the parent may not have seen it.
