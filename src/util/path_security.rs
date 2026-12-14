@@ -3162,40 +3162,24 @@ pub fn check_source_file_access(command: &str, project_root: &Path) -> Option<St
     // `run_command` starts at the project root, so that is the cwd until a `cd`
     // says otherwise — which is exactly the old "relative is inside by
     // construction" assumption, now written down as state instead of assumed.
-    let mut cwd = Cwd::At(project_root.to_path_buf());
     let mut blocked: Option<String> = None;
     // Every run holding an offender, not just the first: the rerun offered below must
     // not carry a second blocked clause, or it is refused on its first use.
     let mut offending_runs: Vec<usize> = Vec::new();
-    for (run_idx, run) in runs.iter().enumerate() {
-        let stages = split_outside_quotes(run, SOURCE_GATE_STAGE_SEPARATORS);
-        // Only a `cd` that is a whole run moves the shell for later runs.
-        if stages.len() == 1 {
-            if let Some(next) = cd_effect(&stages[0], &cwd) {
-                cwd = next;
-                continue;
-            }
+    for reader in reader_segments(&runs, cmd_re, project_root) {
+        // The first offender of a run is the one the hint names; the run is already counted.
+        if offending_runs.last() == Some(&reader.run_idx) {
+            continue;
         }
-        for seg in &stages {
-            // Only the *first token* of a segment is the actual command being executed.
-            // Matching against the first token (not the full segment string) prevents
-            // false positives from quoted arguments containing command names, e.g.:
-            //   git commit -m "feat: tail-50 of log, output_buffer.rs"
-            // The executed command, not the first word: `do cat x` and `( cat x )` read x.
-            let (exec, stdin_fed) = executed_reader_command(shell_tokens(seg));
-            let first_token = exec.into_iter().next().unwrap_or_default();
-            if !cmd_re.is_match(&first_token) {
-                continue;
-            }
-            // The file must live inside the project, because the hint routes to
-            // symbols/read_file and those resolve against the active project. A reader run by
-            // `xargs` reads paths the segment does not name, so there is nothing to resolve:
-            // it is refused as an unresolvable path is.
-            if stdin_fed || segment_reads_project_source(seg, ext_re, project_root, &cwd) {
-                blocked.get_or_insert_with(|| seg.clone());
-                offending_runs.push(run_idx);
-                break;
-            }
+        // The file must live inside the project, because the hint routes to
+        // symbols/read_file and those resolve against the active project. A reader run by
+        // `xargs` reads paths the segment does not name, so there is nothing to resolve:
+        // it is refused as an unresolvable path is.
+        if reader.stdin_fed
+            || segment_reads_project_source(&reader.seg, ext_re, project_root, &reader.cwd)
+        {
+            blocked.get_or_insert_with(|| reader.seg.clone());
+            offending_runs.push(reader.run_idx);
         }
     }
     let blocked = blocked?;
@@ -3292,6 +3276,112 @@ pub fn check_source_file_access(command: &str, project_root: &Path) -> Option<St
     Some(format!(
         "{clause_note}{rerun_note}{unresolved_note}{stdin_note}{remedy}"
     ))
+}
+
+/// A segment of a command whose executed command is a source reader ([`SOURCE_ACCESS_COMMANDS`]),
+/// with the shell's working directory for it.
+struct ReaderSegment {
+    /// The sequential run (`&&`, `||`, `;`, newline) the segment belongs to.
+    run_idx: usize,
+    seg: String,
+    cwd: Cwd,
+    /// The reader gets its paths on stdin (`xargs cat`): the segment names none.
+    stdin_fed: bool,
+}
+
+/// The reader segments of `runs`, in command order, for a shell that starts at `start`.
+///
+/// The one walk that the strict source gate ([`check_source_file_access`]) and the delivery of
+/// what rests on a read file ([`project_source_reads`]) share. A `cd` that is a whole run moves
+/// the shell for the runs after it; a pipeline inside one run shares a single cwd, since
+/// `cd x | cmd` puts the `cd` in a subshell. Only the *executed* command of a segment counts, so a
+/// quoted argument naming a reader (`git commit -m "tail-50 of log"`) is not one, and `do cat x`,
+/// `( cat x )`, `sudo cat x` and `xargs cat` are.
+fn reader_segments(runs: &[String], cmd_re: &Regex, start: &Path) -> Vec<ReaderSegment> {
+    let mut cwd = Cwd::At(start.to_path_buf());
+    let mut readers = Vec::new();
+    for (run_idx, run) in runs.iter().enumerate() {
+        let stages = split_outside_quotes(run, SOURCE_GATE_STAGE_SEPARATORS);
+        // Only a `cd` that is a whole run moves the shell for later runs.
+        if stages.len() == 1 {
+            if let Some(next) = cd_effect(&stages[0], &cwd) {
+                cwd = next;
+                continue;
+            }
+        }
+        for seg in stages {
+            let (exec, stdin_fed) = executed_reader_command(shell_tokens(&seg));
+            let first_token = exec.into_iter().next().unwrap_or_default();
+            if cmd_re.is_match(&first_token) {
+                readers.push(ReaderSegment {
+                    run_idx,
+                    seg,
+                    cwd: cwd.clone(),
+                    stdin_fed,
+                });
+            }
+        }
+    }
+    readers
+}
+
+/// The project source files that the shell readers of `command` read, as absolute paths under
+/// `project_root`, in command order and without duplicates, for a shell that starts at `start`
+/// (the project root, or the directory a `run_command` `cwd` names).
+///
+/// The strict gate asks the same question of the same walk ([`reader_segments`]) and answers
+/// "cannot tell" with a refusal. This answers it with nothing: a path with an unexpanded
+/// expansion, a `..`, a relative path after a `cd` that was not resolved, a path an `xargs` reader
+/// gets on stdin, or a token that is not a file is left out. Its caller delivers what rests on
+/// each file (docs/superpowers/specs/2026-12-14-shell-source-reads-deliver-anchored-context-design.md),
+/// which is advice, so a miss costs a block and never a refusal.
+pub(crate) fn project_source_reads(
+    command: &str,
+    project_root: &Path,
+    start: &Path,
+) -> Vec<PathBuf> {
+    static CMD_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
+    static EXT_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
+    let (Some(cmd_re), Some(ext_re)) = (
+        CMD_RE
+            .get_or_init(|| {
+                Regex::new(&format!(r"\b({})\b", SOURCE_ACCESS_COMMANDS.join("|"))).ok()
+            })
+            .as_ref(),
+        EXT_RE
+            .get_or_init(|| Regex::new(SOURCE_EXTENSIONS).ok())
+            .as_ref(),
+    ) else {
+        return Vec::new();
+    };
+    let runs = split_outside_quotes(&strip_heredoc_bodies(command), &["&&", "||", ";", "\n"]);
+    let mut files: Vec<PathBuf> = Vec::new();
+    for reader in reader_segments(&runs, cmd_re, start) {
+        let Cwd::At(base) = &reader.cwd else {
+            continue;
+        };
+        if reader.stdin_fed {
+            continue;
+        }
+        for tok in shell_tokens(&reader.seg) {
+            if tok.starts_with('-') || !ext_re.is_match(&tok) || has_unexpanded_expansion(&tok) {
+                continue;
+            }
+            let path = Path::new(&tok);
+            if path.components().any(|c| matches!(c, Component::ParentDir)) {
+                continue;
+            }
+            let abs = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                base.join(path)
+            };
+            if abs.starts_with(project_root) && abs.is_file() && !files.contains(&abs) {
+                files.push(abs);
+            }
+        }
+    }
+    files
 }
 
 /// The part of the source gate's refusal that hands back what it did NOT block: the
@@ -3423,6 +3513,7 @@ fn has_unquoted_comment(s: &str) -> bool {
 /// `cd` it could not, and behaves exactly like the pre-`cd`-tracking gate — every
 /// relative token counts as in-project. Two variants rather than three because
 /// "no `cd` yet" is just `At(project_root)`: that is where `run_command` starts.
+#[derive(Clone)]
 enum Cwd {
     At(PathBuf),
     Unknown,
@@ -6393,6 +6484,56 @@ mod tests {
                 "`{cmd}` runs no reader"
             );
         }
+    }
+
+    /// What a shell reader of project source reads, for the delivery of what rests on each file: the
+    /// files the gate would refuse under strict, minus every path it cannot resolve.
+    #[test]
+    fn project_source_reads_names_the_files_a_shell_reader_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        for f in ["src/a.rs", "src/b.py", "sub/c.rs", "README.md"] {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), "x\n").unwrap();
+        }
+        let reads = |cmd: &str| -> Vec<String> {
+            project_source_reads(cmd, &root, &root)
+                .iter()
+                .map(|p| {
+                    p.strip_prefix(&root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        };
+        assert_eq!(reads("sed -n '40,55p' src/a.rs"), ["src/a.rs"]);
+        // Command order, no duplicates, the other commands of the call ignored.
+        assert_eq!(
+            reads("grep -n fn src/a.rs; sed -n 1,5p src/a.rs; echo ....; head -3 src/b.py; cat src/a.rs"),
+            ["src/a.rs", "src/b.py"]
+        );
+        // A `cd` moves the shell for the runs after it.
+        assert_eq!(reads("cd sub && cat c.rs"), ["sub/c.rs"]);
+        // Not a reader, not source, not a file, not resolvable, not in the project: nothing.
+        for cmd in [
+            "grep -n fn src/a.rs",
+            "cat README.md",
+            "cat src/missing.rs",
+            "cat $F.rs",
+            "cd sub && cat ../src/a.rs",
+            "cd \"$X\" && cat src/a.rs",
+            "find . -name '*.rs' | xargs cat",
+            "cat <<'EOF'\nsrc/a.rs\nEOF",
+            "cat /etc/x.rs",
+        ] {
+            assert!(reads(cmd).is_empty(), "{cmd}: {:?}", reads(cmd));
+        }
+        // The shell starts where `run_command`'s `cwd` puts it.
+        assert_eq!(
+            project_source_reads("cat c.rs", &root, &root.join("sub")),
+            [root.join("sub/c.rs")]
+        );
     }
 
     /// Like `sudo`, both joined the shared head rule, so IL-3 sees through them too.

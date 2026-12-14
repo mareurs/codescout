@@ -4325,6 +4325,46 @@ async fn a_read_of_a_file_a_spec_is_anchored_at_carries_the_document_line() {
     );
 }
 
+/// A shell read of a file through `run_command` delivers what a `read_file` of it delivers: the box
+/// entry and the spec anchored at it, once per ledger
+/// (docs/superpowers/specs/2026-12-14-shell-source-reads-deliver-anchored-context-design.md).
+#[tokio::test]
+async fn a_shell_read_of_a_file_carries_its_anchored_context() {
+    let (_tmp, root, mut ctx) = anchored_project().await;
+    write_anchored_spec(&root, "draft");
+    // The default mode: under `strict` the source gate refuses the read before it runs.
+    ctx.agent = ctx
+        .agent
+        .with_guard_mode(crate::util::path_security::GuardMode::Permissive);
+    let run = |command: &'static str| {
+        let ctx = &ctx;
+        async move {
+            joined_text(
+                &crate::tools::run_command::RunCommand
+                    .call_content(serde_json::json!({ "command": command }), ctx)
+                    .await
+                    .unwrap(),
+            )
+        }
+    };
+    // The control: `grep` is not a shell reader of the file, so nothing is delivered.
+    let control = run("grep -n fn src/a.rs").await;
+    assert!(!control.contains("box entries anchored"), "{control}");
+    let text = run("sed -n 1,1p src/a.rs").await;
+    assert!(text.contains(ANCHORED_E2E_HEADER), "{text}");
+    assert!(
+        text.contains(&format!(
+            "\n{DOCS_E2E_HEADER}\n- docs/superpowers/specs/s.md: Lifetimes"
+        )),
+        "{text}"
+    );
+    let again = run("cat src/a.rs").await;
+    assert!(
+        !again.contains("box entries anchored") && !again.contains("documents that rest on"),
+        "once per ledger: {again}"
+    );
+}
+
 #[tokio::test]
 async fn an_archived_spec_is_not_pushed() {
     let (_tmp, root, ctx) = anchored_project().await;

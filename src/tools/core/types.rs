@@ -1497,6 +1497,19 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// The files this call names, for the path engines (`engines::path_delivery`: the box entries
+    /// and documents that rest on a file, a spec's drift): the `path` field, by default. `root` is
+    /// the project root the call runs in, for a tool that names files inside another argument
+    /// (`run_command`, whose shell readers name them in `command`). A path may be relative to the
+    /// root or absolute; `call_content` resolves it and keeps only files under the boxes' root.
+    fn named_files(&self, input: &Value, _root: Option<&std::path::Path>) -> Vec<String> {
+        input
+            .get("path")
+            .and_then(Value::as_str)
+            .map(|p| vec![p.to_string()])
+            .unwrap_or_default()
+    }
+
     /// The grep this call is, when it is one a concept-shaped pattern can be checked on: only
     /// `grep` and a `run_command` that runs a `grep`/`rg` answer. `root` is the resolved project root,
     /// which decides a file scope by a stat. `call_content` asks with `None` first, and again with
@@ -1712,11 +1725,13 @@ pub trait Tool: Send + Sync {
                 None
             };
         // Captured BEFORE `self.call` consumes `input`, like `write_path`, but for every tool:
-        // the file this call names, for the `anchored-entries` engine. One string, never `input`.
-        let named_path: Option<String> = input
-            .get("path")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        // the files this call names, for the path engines. The root is resolved for it here,
+        // before the call, because a tool may need it to tell a file from a word (`run_command`).
+        let named_root = ctx
+            .agent
+            .project_root_for(ctx.workspace_override.as_deref())
+            .await;
+        let named_files: Vec<String> = self.named_files(&input, named_root.as_deref());
         // Whether this call writes, for the `anchor-teach` engine: captured BEFORE `self.call`
         // consumes `input`, because `is_write` may read it.
         let is_write_call = self.is_write(&input);
@@ -1772,26 +1787,33 @@ pub trait Tool: Send + Sync {
             .project_root_for(ctx.workspace_override.as_deref())
             .await;
         // The file this call names, relative to the root that holds the boxes, when it is a file
-        // the path lookups below can match.
+        // the path lookups below can match, once each, in the order the tool named them.
         let anchor_root: Option<std::path::PathBuf> = project_root.as_deref().map(boxes_root_of);
-        let anchored_path: Option<String> = match (
-            named_path.as_deref(),
-            project_root.as_deref(),
-            anchor_root.as_deref(),
-        ) {
-            (Some(path), Some(root), Some(anchor)) => {
-                // The path is relative to the project root or absolute; an anchor is relative to
-                // the root that holds the boxes, which is a workspace member's repository.
-                let abs = if std::path::Path::new(path).is_absolute() || path.starts_with('@') {
-                    path.to_string()
-                } else {
-                    root.join(path).to_string_lossy().into_owned()
-                };
-                anchored_rel_path(&abs, anchor).filter(|rel| anchor.join(rel).is_file())
+        let anchored_paths: Vec<String> = match (project_root.as_deref(), anchor_root.as_deref()) {
+            (Some(root), Some(anchor)) => {
+                let mut rels: Vec<String> = Vec::new();
+                for path in &named_files {
+                    // The path is relative to the project root or absolute; an anchor is
+                    // relative to the root that holds the boxes, which is a workspace member's
+                    // repository.
+                    let abs = if std::path::Path::new(path).is_absolute() || path.starts_with('@') {
+                        path.to_string()
+                    } else {
+                        root.join(path).to_string_lossy().into_owned()
+                    };
+                    if let Some(rel) =
+                        anchored_rel_path(&abs, anchor).filter(|rel| anchor.join(rel).is_file())
+                    {
+                        if !rels.contains(&rel) {
+                            rels.push(rel);
+                        }
+                    }
+                }
+                rels
             }
-            _ => None,
+            _ => Vec::new(),
         };
-        // The three path lookups of `engines::path_delivery` for the file this call names: the
+        // The three path lookups of `engines::path_delivery` for each file this call names: the
         // live box entries anchored at it, and, for a spec or plan, its drift and (for a write
         // that was not held) whether it lacks anchors. AFTER a successful `self.call` (a failed
         // call returned above and delivers nothing) and BEFORE the ledger lock of the post-phase
@@ -1800,24 +1822,29 @@ pub trait Tool: Send + Sync {
         // parking a runtime worker. They never fail the call. An anchor names a file, so a path
         // that is not one (a directory, a glob, a missing file) skips the lookups and their
         // fingerprint stat of every entry file, for the cost of one stat.
-        let path_facts: Option<crate::engines::path_delivery::PathFacts> =
-            match (anchored_path.as_ref(), anchor_root.as_ref()) {
-                (Some(rel), Some(root)) => {
-                    let (root, rel) = (root.clone(), rel.clone());
+        let path_facts: Vec<crate::engines::path_delivery::PathFacts> =
+            match (anchored_paths.is_empty(), anchor_root.as_ref()) {
+                (false, Some(root)) => {
+                    let root = root.clone();
                     let held_write = is_held_write(&val);
                     tokio::task::spawn_blocking(move || {
-                        crate::engines::path_delivery::path_facts(
-                            &root,
-                            &rel,
-                            is_write_call,
-                            held_write,
-                        )
+                        anchored_paths
+                            .iter()
+                            .map(|rel| {
+                                crate::engines::path_delivery::path_facts(
+                                    &root,
+                                    rel,
+                                    is_write_call,
+                                    held_write,
+                                )
+                            })
+                            .collect()
                     })
                     .await
                     .map_err(|e| tracing::debug!(error = %e, "path_facts: lookup failed"))
-                    .ok()
+                    .unwrap_or_default()
                 }
-                _ => None,
+                _ => Vec::new(),
             };
         // The spelling a tool shows for a path (`display_path`) and the forward-slash spelling
         // (`to_forward_slash`) differ only when the root's own name holds a backslash. A value
@@ -1940,40 +1967,50 @@ pub trait Tool: Send + Sync {
                     (Some(dir), Some(key)) => Some((dir.to_path_buf(), key.to_string())),
                     _ => None,
                 };
-                if let (None, Some(facts)) = (&principal, path_facts.as_ref()) {
-                    let path = crate::engines::path_delivery::deliver_path_for(
-                        None,
-                        None,
-                        facts,
-                        &mut emitted,
-                    );
-                    // The path engines never set a hint: `blocks` and `deliveries` are all this
-                    // call takes from them, so a hint one sets later must not be dropped silently.
-                    debug_assert!(path.hint.is_none(), "a path engine set a hint");
-                    blocks.extend(path.blocks);
-                    deliveries.extend(path.deliveries);
+                if principal.is_none() {
+                    for facts in &path_facts {
+                        let path = crate::engines::path_delivery::deliver_path_for(
+                            None,
+                            None,
+                            facts,
+                            &mut emitted,
+                        );
+                        // The path engines never set a hint: `blocks` and `deliveries` are all
+                        // this call takes from them, so a hint one sets later must not be dropped
+                        // silently.
+                        debug_assert!(path.hint.is_none(), "a path engine set a hint");
+                        blocks.extend(path.blocks);
+                        deliveries.extend(path.deliveries);
+                    }
                 }
                 (hint, blocks, deliveries, principal)
             };
             // A keyed principal: the guide lock is released before the anchored ledger's file
             // lock is taken, and the locked read-modify-write runs on the blocking pool. The
             // delivery is advice: a failure here delivers nothing this call and never fails it.
-            if let (Some((dir, key)), Some(facts)) = (principal, path_facts) {
+            if let (Some((dir, key)), false) = (principal, path_facts.is_empty()) {
                 match tokio::task::spawn_blocking(move || {
-                    crate::engines::path_delivery::deliver_path_for(
-                        Some(&dir),
-                        Some(&key),
-                        &facts,
-                        &mut crate::tools::guide_ledger::GuideLedger::anonymous(None),
-                    )
+                    path_facts
+                        .iter()
+                        .map(|facts| {
+                            crate::engines::path_delivery::deliver_path_for(
+                                Some(&dir),
+                                Some(&key),
+                                facts,
+                                &mut crate::tools::guide_ledger::GuideLedger::anonymous(None),
+                            )
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .await
                 {
-                    Ok(path) => {
-                        // As in the anonymous branch above: a path engine's hint is never kept.
-                        debug_assert!(path.hint.is_none(), "a path engine set a hint");
-                        blocks.extend(path.blocks);
-                        deliveries.extend(path.deliveries);
+                    Ok(paths) => {
+                        for path in paths {
+                            // As in the anonymous branch above: a path engine's hint is never kept.
+                            debug_assert!(path.hint.is_none(), "a path engine set a hint");
+                            blocks.extend(path.blocks);
+                            deliveries.extend(path.deliveries);
+                        }
                     }
                     Err(e) => tracing::debug!(error = %e, "deliver_path_for: delivery failed"),
                 }
