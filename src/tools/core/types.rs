@@ -1637,16 +1637,8 @@ pub trait Tool: Send + Sync {
             &self.input_schema(),
             self.accepted_undeclared_params(),
         );
-        let param_notice = {
-            let notices: Vec<String> = [
-                crate::tools::param_alias::correction_notice(self.name(), &corrections),
-                crate::tools::param_alias::undeclared_notice(self.name(), &ignored),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            (!notices.is_empty()).then(|| notices.join(" "))
-        };
+        let (param_notice, param_corrections) =
+            crate::tools::param_alias::advisory(self.name(), &corrections, &ignored);
         // Ruling 6 (ADR amendment above): two aliases racing for one canonical
         // key, with the canonical never supplied directly, is genuine
         // ambiguity — "more than one plausible reading" — and the ADR's
@@ -1685,28 +1677,9 @@ pub trait Tool: Send + Sync {
                 .into());
             }
         }
-        // Ruling 9: the advisory is an OBJECT keyed by what was corrected, plus
-        // its own `hint` — matching the shape `find.rs`/`update.rs` already use
-        // for `corrections`, not a bare string (a third shape for one concept).
-        // Built ONCE, after normalization, before `self.call`; cloned into each
-        // render site below.
-        let param_corrections: Option<Value> = (!corrections.is_empty() || !ignored.is_empty())
-            .then(|| {
-                let mut c = serde_json::json!({
-                    "params": corrections.iter().map(|c| serde_json::json!({
-                        "received": c.received,
-                        "canonical": c.canonical,
-                        "conflicted": c.conflicted,
-                        "superseded_by": c.superseded_by,
-                    })).collect::<Vec<_>>(),
-                    "hint": param_notice.clone().unwrap_or_default(),
-                });
-                // Only when there is something to name: an alias-only call keeps its shape.
-                if !ignored.is_empty() {
-                    c["ignored"] = serde_json::json!(ignored);
-                }
-                c
-            });
+        // The advisory (`param_notice`, `param_corrections`) was built above by
+        // `param_alias::advisory`, once, after normalization and before `self.call`;
+        // each render site below clones it.
 
         // Captured BEFORE `self.call` consumes `input` — never clone `input`
         // itself (some tools, e.g. `create_file`/`edit_file`, carry whole

@@ -194,6 +194,48 @@ fn a_read_action_prints_the_tools_json_and_exits_0() {
     assert_eq!(v["items"][0]["title"], "Door One", "{v}");
 }
 
+// mutation: drop `SERVER_CALLABLE` from `is_callable`, or answer "not a registered tool" for a
+// server tool.
+#[test]
+fn a_server_tool_prints_its_schema_and_its_own_refusal() {
+    let fx = fixture(1);
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let schema = codescout(
+        &fx,
+        &[
+            "call",
+            "search_by_description",
+            "--schema",
+            "--project",
+            &dir,
+        ],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(schema.status.code(), Some(0), "{}", printed(&schema));
+    assert!(printed(&schema)["properties"].get("query").is_some());
+
+    let out = codescout(
+        &fx,
+        &[
+            "call",
+            "search_by_description",
+            r#"{"query":""}"#,
+            "--project",
+            &dir,
+        ],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", printed(&out));
+    let v = printed(&out);
+    assert_eq!(v["ok"], false, "{v}");
+    assert!(
+        v["error"].as_str().is_some_and(|e| e.contains("non-empty")),
+        "the tool's own refusal, not the door's: {v}"
+    );
+}
+
 /// `codescout call doc <input>` with its stdout replaced by `stdout`.
 fn door_to(fx: &Fixture, input: &Value, stdout: Stdio) -> Output {
     let dir = fx.project.path().to_str().unwrap().to_owned();

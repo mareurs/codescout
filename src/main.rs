@@ -327,8 +327,9 @@ enum Commands {
     #[command(name = "box")]
     Box(codescout::cli::boxes::BoxArgs),
 
-    /// Run one MCP librarian tool's own `call` from a shell or a script. Callable tools: `doc`
-    /// (every `doc` action). The input is the MCP tool's argument object, for example
+    /// Run one MCP tool's own `call` from a shell or a script. Callable tools: `doc` (every `doc`
+    /// action), `librarian` and `search_by_description` (semantic search of the code index). The
+    /// input is the MCP tool's argument object, for example
     /// `codescout call doc '{"action":"find","kind":"spec"}'`. Give it as a JSON object, as
     /// `@<file>` to read it from a file, or as `-` to read it from stdin. Output is one JSON
     /// value on stdout: exit 0 and the tool's result, or exit 1 and

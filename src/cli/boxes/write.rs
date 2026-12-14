@@ -574,7 +574,7 @@ fn parse_object(raw: &str, origin: &str) -> Result<Map<String, Value>, Refusal> 
                  object, or send the JSON on stdin"
             )
         },
-        hint: parse_error_hint(raw, &e),
+        hint: parse_error_hint("doc", raw, &e),
     })?;
     match value {
         Value::Object(map) => Ok(map),
@@ -611,7 +611,7 @@ fn input_of(src: &Source<'_>, stdin: &mut dyn Read) -> Result<Map<String, Value>
     };
     if !src.encoded {
         if let Some(hit) = find_control_escape(&Value::Object(obj.clone())) {
-            let (reason, hint) = guard_refusal(&hit);
+            let (reason, hint) = guard_refusal("doc", &hit);
             return Err(Refusal {
                 reason,
                 hint: Some(hint),

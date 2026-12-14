@@ -183,7 +183,7 @@ pub(crate) fn find_control_escape(input: &Value) -> Option<ControlHit> {
 
 /// The refusal for a hit: `(error, hint)`. The hint is two lines: the
 /// `--text` form first, then the `--encoded` declaration for an encoder.
-pub(crate) fn guard_refusal(hit: &ControlHit) -> (String, String) {
+pub(crate) fn guard_refusal(tool: &str, hit: &ControlHit) -> (String, String) {
     let target = if hit.pointer.is_empty() {
         "the input".to_string()
     } else {
@@ -201,14 +201,14 @@ pub(crate) fn guard_refusal(hit: &ControlHit) -> (String, String) {
     };
     let hint = format!(
         "{}\nIf this JSON came from jq or json.dumps, add --encoded.",
-        text_hint_line(field)
+        text_hint_line(tool, field)
     );
     (error, hint)
 }
 
 /// The `--text` hint for a JSON parse error that sits at a backslash, else
 /// `None`. A stray `\` (`C:\Users`, `\d`) makes the text invalid JSON.
-pub(crate) fn parse_error_hint(raw: &str, err: &serde_json::Error) -> Option<String> {
+pub(crate) fn parse_error_hint(tool: &str, raw: &str, err: &serde_json::Error) -> Option<String> {
     let (line, column) = (err.line(), err.column());
     if line == 0 || column == 0 {
         return None;
@@ -224,12 +224,12 @@ pub(crate) fn parse_error_hint(raw: &str, err: &serde_json::Error) -> Option<Str
         || at
             .checked_sub(1)
             .is_some_and(|before| bytes.get(before) == Some(&b'\\'));
-    near_backslash.then(|| text_hint_line("body"))
+    near_backslash.then(|| text_hint_line(tool, "body"))
 }
 
-fn text_hint_line(field: &str) -> String {
+fn text_hint_line(tool: &str, field: &str) -> String {
     format!(
-        "Send the text raw instead: codescout call doc '<json without {field}>' --text {field} - <<'EOF' … EOF"
+        "Send the text raw instead: codescout call {tool} '<json without {field}>' --text {field} - <<'EOF' … EOF"
     )
 }
 
@@ -589,7 +589,7 @@ mod tests {
     fn guard_refusal_shows_text_first_and_encoded_second() {
         let input = json!({"body": "C:\temp"});
         let hit = find_control_escape(&input).expect("a tab is refused");
-        let (error, hint) = guard_refusal(&hit);
+        let (error, hint) = guard_refusal("doc", &hit);
         assert!(
             error.contains("`/body`") && error.contains("\\t"),
             "{error}"
@@ -617,7 +617,7 @@ mod tests {
     fn guard_refusal_uses_the_pointer_as_the_field_when_it_is_nested() {
         let input = json!({"patch": {"body_edits": [{"content": "x\u{c}y"}]}});
         let hit = find_control_escape(&input).expect("a form feed is refused");
-        let (_, hint) = guard_refusal(&hit);
+        let (_, hint) = guard_refusal("doc", &hit);
         assert!(
             hint.lines()
                 .next()
@@ -631,7 +631,7 @@ mod tests {
     fn parse_error_hint_names_text_when_the_error_is_at_a_backslash() {
         let raw = r#"{"body":"C:\Users"}"#;
         let err = serde_json::from_str::<Value>(raw).expect_err("a stray backslash");
-        let hint = parse_error_hint(raw, &err).expect("the error sits at a backslash");
+        let hint = parse_error_hint("doc", raw, &err).expect("the error sits at a backslash");
         assert!(hint.contains("--text body -"), "{hint}");
         assert!(!hint.contains('\n'), "one line: {hint}");
     }
@@ -640,13 +640,35 @@ mod tests {
     fn parse_error_hint_finds_the_backslash_on_a_later_line() {
         let raw = "{\n  \"a\": \"x\",\n  \"body\": \"see \\d+\"\n}";
         let err = serde_json::from_str::<Value>(raw).expect_err("a stray backslash");
-        assert!(parse_error_hint(raw, &err).is_some(), "{err}");
+        assert!(parse_error_hint("doc", raw, &err).is_some(), "{err}");
+    }
+
+    // mutation: put the literal `doc` back into `text_hint_line`.
+    #[test]
+    fn the_text_hint_names_the_tool_it_is_given() {
+        let input = json!({"query": "a\tb"});
+        let hit = find_control_escape(&input).expect("a tab is refused");
+        let (_, hint) = guard_refusal("search_by_description", &hit);
+        assert!(
+            hint.lines().next().unwrap().contains(
+                "codescout call search_by_description '<json without query>' --text query -"
+            ),
+            "{hint}"
+        );
+        let raw = r#"{"query":"C:\Users"}"#;
+        let err = serde_json::from_str::<Value>(raw).expect_err("a stray backslash");
+        let hint = parse_error_hint("search_by_description", raw, &err).expect("at a backslash");
+        assert!(
+            hint.contains("codescout call search_by_description "),
+            "{hint}"
+        );
+        assert!(!hint.contains("call doc"), "{hint}");
     }
 
     #[test]
     fn parse_error_hint_is_none_for_a_missing_brace() {
         let raw = r#"{"body":"text""#;
         let err = serde_json::from_str::<Value>(raw).expect_err("a missing brace");
-        assert!(parse_error_hint(raw, &err).is_none());
+        assert!(parse_error_hint("doc", raw, &err).is_none());
     }
 }
