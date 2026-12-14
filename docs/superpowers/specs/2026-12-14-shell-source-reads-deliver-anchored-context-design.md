@@ -11,7 +11,7 @@ anchors:
 
 # A shell read of project source delivers what a `read_file` of it delivers, and Iron Law 1 drops "(never cat/sed/awk)"
 
-Status: draft, 2026-12-14. Source: hamsa A-65 (`docs/boxes/codescout/prompt-hamsa/2026-12-14-a-65-iron-law-1-carries-an-exemption-clause-that-code.md`), which holds the field counts and the code check this design rests on.
+Status: implemented, 2026-12-14 (`8ba5da906`, merged in `644079b6d`; not released). The file bound of step 3 is 3 files per command (`SHELL_READ_FILES_DELIVERED`). Parser cost, measured on a debug build: 52 µs for `sed -n 1600,1629p src/tools/core/types.rs; echo ....; grep -n ... src/tools/core/types.rs`, 19 µs for `cargo test --lib -- foo 2>&1 | tail -20`. Source: hamsa A-65 (`docs/boxes/codescout/prompt-hamsa/2026-12-14-a-65-iron-law-1-carries-an-exemption-clause-that-code.md`), which holds the field counts and the code check this design rests on.
 
 ## Decision
 
@@ -59,4 +59,4 @@ Status: draft, 2026-12-14. Source: hamsa A-65 (`docs/boxes/codescout/prompt-hams
 
 ## Confidence
 
-Medium. High that the loss is the anchored context alone (checked in code and by one call each). Medium on the cost of running the parser on every command, which is not measured.
+Medium. High that the loss is the anchored context alone (checked in code and by one call each), and that the parser's cost per call is small (52 µs at most on a debug build, against a process spawn). Medium that the delivered context changes what agents do: the field count after release says.

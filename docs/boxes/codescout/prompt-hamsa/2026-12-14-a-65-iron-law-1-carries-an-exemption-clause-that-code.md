@@ -31,3 +31,5 @@ status_since: 2026-12-14
 ## Closed
 
 Phase 0 stopped by the pre-registered rule: C (law 1 removed) had Sh 0 of 10, so there is no shell failure to fix, and 9 of 10 plans were OTHER-SHAPE (a grep of the import lines), so the checker is dead for part (a). CUR and P did not run; the prediction has no arm to compare against.
+
+**Shipped to experiments, 2026-12-14:** `8ba5da906` (merge `644079b6d`, gate green): `run_command` delivers the anchored context of up to 3 source files its shell readers read, and law 1 reads `Line-range read_file is right for imports/glue.` Not released. Measure after release: the A-65 `sed` range count in main sessions, against 60 of 197 sessions (1,939 calls) from 2026-11-27 to 2026-12-14.
