@@ -887,7 +887,7 @@ pub(crate) fn attach_workspace_notice_to_error(
 /// MCP client identity resolved from the `initialize` handshake's `clientInfo`.
 /// This is the protocol-proper, agent-agnostic source — every MCP client sends
 /// it. Verified live for Claude Code: name="claude-code", version="2.1.177"
-/// (see codescout memory `claude-code-mcp-env`).
+/// (box knowledge/reference, closed entry `claude-code-stdio-mcp-mcp-client-capabilities-cross-checked`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientIdentity {
     pub name: String,

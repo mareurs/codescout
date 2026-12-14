@@ -168,7 +168,11 @@ What the triage found that was not an archive: the `structural_edit` row of `whi
 
 **`zz-probe-shared` deleted** (`2103c4bdc`): no code or probe used it.
 
-Left: stays (6 topics and `onboarding`; needs `src/map/mod.rs` `MEMORY_ROWS`, `src/map/gather.rs` and prompt edits with the gate), Task 5, and the delete of the stubs (53 now, counted on disk by size under 1 KB and a box command in the text) when the operator says so.
+**The 53 stubs deleted, 2026-12-14**, on the operator's word ("da", after the plan said that `memory list` would fall from about 60 topics to 7). Three commits: `39daa4a8c` (32 `research/` topics; the directory is gone), `3e0ac4b69` (2 of `infra/`, 19 of the root) and `2103c4bdc` (`zz-probe-shared`, the one fixture that no code used). `memory list` names 7 topics now: `architecture`, `conventions`, `development-commands`, `domain-glossary`, `gotchas`, `onboarding`, `project-overview`. The `.history/` backups are untracked and stayed.
+
+What the delete left behind: 33 of the 53 names are quoted as a memory name in about 100 places outside the boxes. Most are archived issues and plans, which describe history and are not edited. Six were comments in live code, scripts and tests; they now name the box entry (`057158dd2` for `src/server.rs`, `75695d737` for the other five). The gate on that change was green except one test (`companion_surfaces_reference_only_real_tools`) that a peer fixed in `171c66b20` after the gate had started; the test alone passes on the final tree, and the full gate was not run again. Lesson for the next delete: search for the topic names in code and scripts first, and write the box key in a comment, not a memory name.
+
+Left: stays (6 topics and `onboarding`; needs `src/map/mod.rs` `MEMORY_ROWS`, `src/map/gather.rs` and prompt edits with the gate) and Task 5 (refuse a shared memory write over 8 KB, `src/tools/memory/mod.rs`).
 
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 

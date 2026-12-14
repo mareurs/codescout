@@ -225,7 +225,7 @@ echo
 # a green line asserting nothing. With `local-embed` out of `default` there is nothing here to
 # opt out of, the export is gone, and the limit is printed at the end of the run instead.
 
-# Test temp files on tmpfs. Measured 2026-11-05 (memory research/gate-tmpdir-tmpfs-20261105), nextest phase of
+# Test temp files on tmpfs. Measured 2026-11-05 (box knowledge/reference, entry `gate-tmpdir-on-tmpfs-vs-btrfs-for-the-nextest-test-phase`; closed, read it with `show <key> --full --all`), nextest phase of
 # the default lane: faster with TMPDIR on tmpfs in 3 of 3 pairs (4 s at low load, 27 s and 31 s at high load; n=3,
 # load not controlled) and more stable, and the tests used at most 38 MB there. Only the two nextest commands
 # get it: clippy, the doctest steps and the Python lane were not measured. It is used only when the base is a

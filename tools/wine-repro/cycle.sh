@@ -5,7 +5,7 @@
 # Usage: cycle.sh <exe name in C:\codescout-bin> <port> <label>
 # Needs: C:\node, C:\pyright (pyright 1.1.413), C:\pybig (make-project.sh), the exe copied to
 #        C:\codescout-bin (built with `--no-default-features --features http` for
-#        x86_64-pc-windows-gnu). See the codescout memory `wine-windows-test-suite`.
+#        x86_64-pc-windows-gnu). See the box knowledge/reference entry `wine-windows-test-suite-set-up-2026-11-08`.
 #
 # `wineserver -k` stops EVERY process in the default prefix. Do not run it while something else
 # uses that prefix.
