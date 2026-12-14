@@ -439,7 +439,10 @@ fn merge_field_flags(
 /// The fields the target of an `add` declares: those of the collection, or of every collection of a
 /// box that has several, since the kind that picks one is not read yet. A collection that cannot be
 /// loaded declares none here.
-fn declared_fields(root: &Path, aimed: &super::names::Aim) -> BTreeMap<String, FieldType> {
+pub(super) fn declared_fields(
+    root: &Path,
+    aimed: &super::names::Aim,
+) -> BTreeMap<String, FieldType> {
     let targets = match aimed {
         super::names::Aim::Collection(target) => vec![target.clone()],
         super::names::Aim::Box { collections, .. } => {

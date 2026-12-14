@@ -60,6 +60,14 @@ const MAX_KEY_SUFFIX: u32 = 100;
 /// The refusal of a call with no session id.
 const NO_SESSION: &str = "no session id (CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>";
 
+/// The target of a kind when `promote` is given no `--to`: a bare collection name, or the role of
+/// that name in `.codescout/box/roles.toml`.
+const PROMOTE_TARGETS: &[(&str, &str)] = &[("friction", "frictions"), ("residual", "residuals")];
+
+/// A field the destination wants that `promote` fills when the destination declares it and the call
+/// gave none: kind, field, value.
+const PROMOTE_FIELDS: &[(&str, &str, &str)] = &[("friction", "severity", "med")];
+
 /// The verbs, in the order the refusal of an unknown one names them.
 const VERBS: &str = "add, list, show, close, promote, end";
 
@@ -69,7 +77,7 @@ const USAGE: &str = concat!(
     "  list            the open entries (--all: every entry); also with no verb\n",
     "  show <entry> [--full]\n",
     "  close <entry> done|dropped [--text reason -]\n",
-    "  promote <entry> --to BOX/COLL [--kind K]  file it in a box of the checkout\n",
+    "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction and residual have a default target; --<field> V goes to the destination\n",
     "  end             remove the box; every entry closed or promoted first\n",
     "  --session <id>  on any verb but add: the box of another session\n",
 );
@@ -265,6 +273,30 @@ fn problems_text(problems: &[crate::librarian::lifecycle::write::WriteProblem]) 
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(" | ")
+}
+
+/// The box and collection `promote` files an entry of `kind` in. With `to`, a name with no `/` that a
+/// role of `.codescout/box/roles.toml` has becomes the role's address and anything else stays as
+/// given. With no `to`, the bare name of the kind in [`PROMOTE_TARGETS`], through the same role lookup.
+fn target_of(root: &Path, kind: &str, to: Option<&str>) -> Result<String, String> {
+    let named = match to {
+        Some(to) if to.contains('/') => return Ok(to.to_string()),
+        Some(to) => to,
+        None => PROMOTE_TARGETS
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, name)| *name)
+            .ok_or_else(|| {
+                let kinds: Vec<&str> = PROMOTE_TARGETS.iter().map(|(k, _)| *k).collect();
+                format!(
+                    "`{kind}` has no default target; give --to <box>/<collection>; kinds with one: {}",
+                    kinds.join(", ")
+                )
+            })?,
+    };
+    Ok(super::roles::load(root)
+        .remove(named)
+        .unwrap_or_else(|| named.to_string()))
 }
 
 /// The value after the flag at `args[i]`, or why there is none.
@@ -633,10 +665,12 @@ impl Scratch<'_> {
         Ok(Outcome { code: 0, stdout })
     }
 
-    /// `promote <entry> --to <box>/<collection> [--kind K]`: the entry, whole, goes to a box of the
-    /// checkout through its own `add`, and only then is it `promoted` here.
+    /// `promote <entry> [--to <box>/<collection>] [--kind K] [--<field> V]...`: the entry, whole,
+    /// goes to a box of the checkout through its own `add`, and only then is it `promoted` here. With
+    /// no `--to`, the kind of the entry picks the target ([`target_of`]).
     async fn promote(&self, args: &[String], place: &Place<'_>) -> Result<Outcome, anyhow::Error> {
         let (mut wanted, mut to, mut kind) = (None, None, None);
+        let mut fields: Vec<(String, String)> = Vec::new();
         let mut notes = Vec::new();
         let mut i = 0;
         while i < args.len() {
@@ -664,19 +698,32 @@ impl Scratch<'_> {
                     wanted = Some(arg.to_string());
                     i += 1;
                 }
+                None if arg.starts_with("--") && arg.len() > 2 => {
+                    // A field of the destination: `--name V` or `--name=V`.
+                    if let Some((name, value)) = arg[2..].split_once('=') {
+                        fields.push((name.to_string(), value.to_string()));
+                        i += 1;
+                    } else if let Some(value) = args.get(i + 1).filter(|v| !v.starts_with("--")) {
+                        fields.push((arg[2..].to_string(), value.clone()));
+                        i += 2;
+                    } else {
+                        notes.push(write::no_value_note(arg));
+                        i += 1;
+                    }
+                }
                 None => {
                     notes.push(format!(
-                        "ignored {arg:?}: promote takes an entry, --to and --kind"
+                        "ignored {arg:?}: promote takes an entry, --to, --kind and --<field> V"
                     ));
                     i += 1;
                 }
             }
         }
-        let (Some(wanted), Some(to)) = (wanted, to) else {
+        let Some(wanted) = wanted else {
             return Ok(not_done(
                 self.json,
                 &format!(
-                    "promote needs an entry and a target; codescout box {} promote <entry> --to <box>/<collection>",
+                    "promote needs an entry; codescout box {} promote <entry> [--to <box>/<collection>]",
                     self.named()
                 ),
             ));
@@ -695,6 +742,33 @@ impl Scratch<'_> {
                 ),
             ));
         }
+        let to = match target_of(place.root, &found.kind, to.as_deref()) {
+            Ok(to) => to,
+            Err(why) => return Ok(not_done(self.json, &why)),
+        };
+        let out = self
+            .promote_entry(&found, &to, kind.as_deref(), &fields, place)
+            .await?;
+        // A refusal carries no notes, as the target's own refusal never did.
+        Ok(if out.code == 2 {
+            out
+        } else {
+            read::with_notes(out, &notes, self.json)
+        })
+    }
+
+    /// The entry `found`, whole, filed in `to` through its own `add` with the fields of the
+    /// destination (`fields`, and the defaults of [`PROMOTE_FIELDS`] for a declared field the call
+    /// did not give), and only then `promoted` here. `kind` overrides the kind of the entry.
+    async fn promote_entry(
+        &self,
+        found: &Found,
+        to: &str,
+        kind: Option<&str>,
+        fields: &[(String, String)],
+        place: &Place<'_>,
+    ) -> Result<Outcome, anyhow::Error> {
+        let loaded = self.load()?;
         let body = frontmatter::parse(&found.text)
             .map(|(_, body)| body.trim().to_string())
             .unwrap_or_default();
@@ -707,8 +781,8 @@ impl Scratch<'_> {
         } else {
             format!("{body}\n\n{from}\n")
         };
-        let kind = kind.unwrap_or_else(|| found.kind.clone());
-        let add_args: Vec<String> = [
+        let kind = kind.map_or_else(|| found.kind.clone(), str::to_string);
+        let mut add_args: Vec<String> = [
             "--title",
             &found.title,
             "--kind",
@@ -720,10 +794,23 @@ impl Scratch<'_> {
         .iter()
         .map(|s| s.to_string())
         .collect();
+        for (name, value) in fields {
+            add_args.push(format!("--{name}"));
+            add_args.push(value.clone());
+        }
+        let declared = write::declared_fields(place.root, &super::names::aim(place.root, to));
+        for (for_kind, field, value) in PROMOTE_FIELDS {
+            let declares = declared.keys().any(|d| d.eq_ignore_ascii_case(field));
+            let given = fields.iter().any(|(n, _)| n.eq_ignore_ascii_case(field));
+            if *for_kind == kind && declares && !given {
+                add_args.push(format!("--{field}"));
+                add_args.push((*value).to_string());
+            }
+        }
         let mut reason = String::new();
         let filed = write::add(
             place.root,
-            &to,
+            to,
             &add_args,
             self.json,
             &mut body.as_bytes(),
@@ -739,7 +826,7 @@ impl Scratch<'_> {
             _ => return Ok(filed),
         };
         let not_committed =
-            (filed.code != 0).then(|| not_committed_line(&target_key, &to, &flat(&reason)));
+            (filed.code != 0).then(|| not_committed_line(&target_key, to, &flat(&reason)));
         let closed = format!("**Promoted to:** {to}, entry {target_key}");
         let marked = self
             .closed_text(&loaded, &found.text, PROMOTED, Some(&closed))
@@ -780,7 +867,7 @@ impl Scratch<'_> {
                 out.stdout.push_str(&format!("{line}\n"));
             }
         }
-        Ok(read::with_notes(out, &notes, self.json))
+        Ok(out)
     }
 
     /// `end`: remove the box when no entry is open, else refuse and name the open ones.
@@ -1505,6 +1592,168 @@ mod tests {
                 .any(|e| { e.unwrap().file_name() != "readme.md" }),
             "no target entry"
         );
+    }
+
+    /// A ledger collection at `docs/boxes/<address>` that takes the entry kinds `kinds`, with the
+    /// readme lines `extra` (a `fields:` block, say).
+    fn collection_at(t: &T, address: &str, kinds: &str, extra: &str) {
+        t.checkout.write(
+            &format!("docs/boxes/{address}/readme.md"),
+            &format!(
+                "---\ntitle: C\nlifetime: ledger\nentry_kinds: [{kinds}]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n{extra}---\nThe readme body.\n"
+            ),
+        );
+    }
+
+    /// The `severity` field of the real `quality/frictions`: a required enum.
+    const SEVERITY: &str =
+        "fields:\n  severity:\n    type: enum\n    values: [low, med, high]\n    required: true\n";
+
+    /// `add --kind <kind> --title <title>` as `s-1`; the key it printed.
+    async fn add_kind(t: &T, kind: &str, title: &str) -> String {
+        let out = t
+            .call(
+                &session("s-1"),
+                &[
+                    "add", "--kind", kind, "--title", title, "--text", "body", "-",
+                ],
+                "What happened.\n",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        out.stdout.lines().next().unwrap().to_string()
+    }
+
+    /// The text of the entry `key` filed in the collection folder `dir` of the checkout.
+    fn filed(t: &T, dir: &str, key: &str) -> String {
+        std::fs::read_to_string(t.checkout.path().join(format!("{dir}/{key}.md")))
+            .unwrap_or_else(|e| panic!("{dir}/{key}.md: {e}"))
+    }
+
+    // mutation: refuse a promote with no `--to`, or file under a name that is not the bare
+    // collection name of the kind.
+    #[tokio::test]
+    async fn promote_with_no_to_files_a_residual_in_the_collection_named_residuals() {
+        let t = T::new();
+        collection_at(&t, "runtime/residuals", "residual", "");
+        t.commit_all();
+        let key = add_kind(&t, "residual", "Left over").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, "docs/boxes/runtime/residuals", &target_key);
+        assert!(target.contains("\nentry_kind: residual\n"), "{target}");
+        assert!(
+            target.trim_end().ends_with(&format!(
+                "**Promoted from:** scratch box of session s-1, entry {key}"
+            )),
+            "{target}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+        let filed_entries =
+            std::fs::read_dir(t.checkout.path().join("docs/boxes/runtime/residuals"))
+                .unwrap()
+                .filter(|e| e.as_ref().unwrap().file_name() != "readme.md")
+                .count();
+        assert_eq!(filed_entries, 1, "one target entry");
+    }
+
+    // mutation: drop the `PROMOTE_FIELDS` pair, or send it when the destination does not declare
+    // the field.
+    #[tokio::test]
+    async fn promote_with_no_to_files_a_friction_in_frictions_with_the_default_severity() {
+        let t = T::new();
+        collection_at(&t, "quality/frictions", "friction", SEVERITY);
+        t.commit_all();
+        let key = add_kind(&t, "friction", "A retry").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, "docs/boxes/quality/frictions", &target_key);
+        assert!(target.contains("\nseverity: med\n"), "{target}");
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: let the default overwrite the value of the call, or send both.
+    #[tokio::test]
+    async fn a_given_severity_wins_over_the_default() {
+        let t = T::new();
+        collection_at(&t, "quality/frictions", "friction", SEVERITY);
+        t.commit_all();
+        for (n, flags) in [&["--severity", "high"][..], &["--severity=high"][..]]
+            .into_iter()
+            .enumerate()
+        {
+            let key = add_kind(&t, "friction", &format!("A retry {n}")).await;
+            let mut words = vec!["promote", key.as_str()];
+            words.extend_from_slice(flags);
+            let out = t.call(&session("s-1"), &words, "").await;
+            assert_eq!(out.code, 0, "{flags:?}: {out:?}");
+            let target_key = out.stdout.lines().next().unwrap().to_string();
+            let target = filed(&t, "docs/boxes/quality/frictions", &target_key);
+            assert!(target.contains("\nseverity: high\n"), "{flags:?}: {target}");
+            assert!(!target.contains("severity: med"), "{flags:?}: {target}");
+        }
+    }
+
+    // mutation: read the bare name without the roles of `roles.toml`.
+    #[tokio::test]
+    async fn a_role_of_roles_toml_names_the_target() {
+        let t = T::new();
+        collection_at(&t, "quality/frictions", "friction", SEVERITY);
+        collection_at(&t, "quality/other", "friction", SEVERITY);
+        t.checkout.write(
+            ".codescout/box/roles.toml",
+            "[roles]\nfrictions = \"quality/other\"\n",
+        );
+        t.commit_all();
+        let key = add_kind(&t, "friction", "A retry").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, "docs/boxes/quality/other", &target_key);
+        assert!(target.contains("\nseverity: med\n"), "{target}");
+        assert!(
+            !t.checkout
+                .path()
+                .join(format!("docs/boxes/quality/frictions/{target_key}.md"))
+                .exists(),
+            "nothing in the box the bare name would have named"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "promoted", "{out:?}");
+    }
+
+    // mutation: file a note somewhere when no default is known, or name no kind in the refusal.
+    #[tokio::test]
+    async fn a_kind_with_no_default_and_no_to_is_refused_and_the_entry_stays_open() {
+        let t = T::new();
+        collection_at(&t, "quality/frictions", "friction, note", SEVERITY);
+        t.commit_all();
+        let key = t.add("s-1", "A plain note").await;
+        let before = std::fs::read(t.entry_path("s-1", &key)).unwrap();
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("friction, residual"), "{out:?}");
+        assert!(out.stdout.contains("`note`"), "{out:?}");
+        assert_eq!(std::fs::read(t.entry_path("s-1", &key)).unwrap(), before);
+        assert_eq!(status_of(&t, "s-1", &key), "open");
+    }
+
+    // mutation: mark the entry promoted when the default collection is missing.
+    #[tokio::test]
+    async fn a_missing_default_collection_leaves_the_entry_open() {
+        let t = T::new();
+        collection_at(&t, "runtime/residuals", "residual", "");
+        t.commit_all();
+        let key = add_kind(&t, "friction", "A retry").await;
+        let before = std::fs::read(t.entry_path("s-1", &key)).unwrap();
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("frictions"), "{out:?}");
+        assert_eq!(std::fs::read(t.entry_path("s-1", &key)).unwrap(), before);
+        assert_eq!(status_of(&t, "s-1", &key), "open");
     }
 
     // mutation: read exit 1 of the target's `add` as a refusal: the target entry is filed while the
