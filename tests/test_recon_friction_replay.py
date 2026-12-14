@@ -113,3 +113,65 @@ def test_lexical_hits_lists_files_with_any_token(tmp_path):
     assert m.lexical_hits(tmp_path, ["alpha"]) == {"a.txt"}
     assert m.lexical_hits(tmp_path, ["alpha", "gamma"]) == {"a.txt", "b.txt"}
     assert m.lexical_hits(tmp_path, []) == set()
+
+
+def test_wilson_5_of_20():
+    lo, hi = load().wilson(5, 20)
+    assert abs(lo - 0.112) < 0.001 and abs(hi - 0.469) < 0.001
+
+
+def test_wilson_zero_n_is_0_1():
+    assert load().wilson(0, 0) == (0.0, 1.0)
+
+
+def repo_with(tmp_path, files):
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name, text in files.items():
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    return tmp_path
+
+
+def label(key, query, truth, named=False):
+    return {"key": key, "query": query, "truth": truth, "self_named": named}
+
+
+def test_a_missing_truth_file_is_dropped_not_missed(tmp_path):
+    m = load()
+    root = repo_with(tmp_path, {"here.rs": "x"})
+    rows = m.score([label("k", "some query", ["gone.rs"])], root, lambda q: ["here.rs"])
+    assert rows[0]["dropped"] is True and rows[0]["rank"] is None and rows[0]["win"] is False
+    s = m.summarize(rows)
+    assert s["n"] == 0 and s["dropped"] == 1
+
+
+def test_win_means_truth_in_top_n_and_not_in_lexical_hits(tmp_path):
+    m = load()
+    root = repo_with(tmp_path, {"t.rs": "unrelated text", "u.rs": "chunks follow syntax"})
+    q = "chunks follow syntax"
+    rows = m.score([label("w", q, ["t.rs"]), label("l", q, ["u.rs"])], root, lambda _q: ["x.rs", "t.rs", "u.rs"])
+    by = {r["key"]: r for r in rows}
+    assert by["w"]["rank"] == 2 and by["w"]["lexical_found"] is False and by["w"]["win"] is True
+    assert by["l"]["lexical_found"] is True and by["l"]["win"] is False
+
+
+def test_self_named_win_is_counted_apart(tmp_path):
+    m = load()
+    root = repo_with(tmp_path, {"t.rs": "unrelated"})
+    rows = m.score([label("s", "about zzzzzz", ["t.rs"], named=True),
+                    label("r", "about zzzzzz", ["t.rs"], named=False)], root, lambda _q: ["t.rs"])
+    s = m.summarize(rows)
+    assert s["wins"] == 2 and s["self_wins"] == 1 and s["wins_excl_self"] == 1 and s["hit_at_top"] == 2
+
+
+def test_first_truth_file_sets_the_rank_and_rank_beyond_top_is_no_win(tmp_path):
+    m = load()
+    root = repo_with(tmp_path, {"a.rs": "x", "b.rs": "x"})
+    hits = ["p", "q", "r", "s", "t", "u", "a.rs"]
+    two = m.score([label("two", "zzzzzz", ["a.rs", "b.rs"])], root, lambda _q: ["z", "b.rs", "a.rs"])
+    far = m.score([label("far", "zzzzzz", ["a.rs"])], root, lambda _q: hits, top=5)
+    assert two[0]["rank"] == 2
+    assert far[0]["rank"] == 7 and far[0]["win"] is False

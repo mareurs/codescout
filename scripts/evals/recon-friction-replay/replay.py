@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -107,3 +109,48 @@ def lexical_hits(root: Path, tokens: list[str]) -> set[str]:
             raise RuntimeError(f"git grep failed in {root}: {run.stderr.strip()[:200]}")
         hits.update(line for line in run.stdout.splitlines() if line)
     return hits
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Wilson score interval of k successes in n trials; (0, 1) when n is 0."""
+    if n == 0:
+        return (0.0, 1.0)
+    p = k / n
+    denom = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return (centre - half, centre + half)
+
+
+def score(labels: list[dict], root: Path, search: Callable[[str], list[str]], top: int = 5) -> list[dict]:
+    """One row per label: rank of the first truth file, lexical result, win and self-win.
+
+    A label none of whose truth files exists under `root` is dropped, not missed. A win is a hit within
+    `top` whose truth file is not among the lexical hits; a self-win is a win of a self-named label."""
+    rows = []
+    for lab in labels:
+        base = {"key": lab["key"], "rank": None, "hit": False, "lexical_found": False,
+                "win": False, "self_win": False, "dropped": False}
+        if not any((Path(root) / t).exists() for t in lab["truth"]):
+            rows.append({**base, "dropped": True})
+            continue
+        paths = search(lab["query"])
+        rank = next((i for i, p in enumerate(paths, 1) if p in lab["truth"]), None)
+        lexical = lexical_hits(root, lexical_tokens(lab["query"]))
+        found = any(t in lexical for t in lab["truth"])
+        hit = rank is not None and rank <= top
+        win = hit and not found
+        rows.append({**base, "rank": rank, "hit": hit, "lexical_found": found, "win": win,
+                     "self_win": win and lab["self_named"]})
+    return rows
+
+
+def summarize(rows: list[dict]) -> dict:
+    """Counts of the scored rows, and the Wilson interval of the hit rate; dropped rows are not in `n`."""
+    scored = [r for r in rows if not r["dropped"]]
+    hits = sum(r["hit"] for r in scored)
+    wins = sum(r["win"] for r in scored)
+    self_wins = sum(r["self_win"] for r in scored)
+    return {"n": len(scored), "dropped": len(rows) - len(scored), "hit_at_top": hits, "wins": wins,
+            "self_wins": self_wins, "wins_excl_self": wins - self_wins,
+            "hit_interval": wilson(hits, len(scored))}
