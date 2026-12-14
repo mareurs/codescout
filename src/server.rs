@@ -14289,12 +14289,12 @@ mod guide_hint_tests {
     async fn a_refusal_carries_the_gate_condition_once_per_family() {
         let (_dir, server) = make_server().await;
 
-        // IL-3: a BACKGROUND pipe is refused pre-execution, so nothing actually runs. (Foreground
-        // would run `cargo test`.)
+        // IL-3: a pipe whose last stage is no terminal filter is refused pre-execution, so nothing
+        // actually runs. (One that ends in a filter would run `cargo test`.)
         let first = server
             .call_tool_by_name(
                 "run_command",
-                json!({"command": "cargo test | grep FAILED", "run_in_background": true}),
+                json!({"command": "cargo test | grep FAILED | cat"}),
             )
             .await
             .expect("dispatch ok");
@@ -14327,7 +14327,7 @@ mod guide_hint_tests {
         let second = server
             .call_tool_by_name(
                 "run_command",
-                json!({"command": "cargo build | head -5", "run_in_background": true}),
+                json!({"command": "cargo build | head -5 | cat"}),
             )
             .await
             .expect("dispatch ok");
@@ -14360,7 +14360,7 @@ mod guide_hint_tests {
         let refused = server
             .call_tool_by_name(
                 "run_command",
-                json!({"command": "cargo test | grep FAILED", "run_in_background": true}),
+                json!({"command": "cargo test | grep FAILED | cat"}),
             )
             .await
             .expect("dispatch ok");
@@ -17095,10 +17095,6 @@ mod guide_hint_tests {
         async fn call(server: &CodeScoutServer, principal: Option<&str>, command: &str) -> usize {
             let mut arguments = serde_json::Map::new();
             arguments.insert("command".to_string(), json!(command));
-            // A background pipe is refused; a foreground one ending in a filter would run `cargo test`.
-            if command.contains(" | ") {
-                arguments.insert("run_in_background".to_string(), json!(true));
-            }
             if let Some(p) = principal {
                 arguments.insert(crate::session_key::PRINCIPAL_ARG_KEY.to_string(), json!(p));
             }
@@ -17134,13 +17130,13 @@ mod guide_hint_tests {
         // IL-3 refuses pre-execution, so nothing runs. The first refusal of the
         // family carries the gate condition as a second block.
         assert_eq!(
-            call(&server, None, "cargo test | grep FAILED").await,
+            call(&server, None, "cargo test | grep FAILED | cat").await,
             2,
             "control: the parent's first IL-3 refusal carries the gate condition"
         );
         call(&server, Some("conv-A/agentZZZZZZZZZZZZ"), "echo sub").await;
         assert_eq!(
-            call(&server, None, "cargo build | head -5").await,
+            call(&server, None, "cargo build | head -5 | cat").await,
             1,
             "the parent's second IL-3 refusal must not repeat the gate condition after a \
              subagent hop: its one-shot notices live only in memory, so a repeat here \
