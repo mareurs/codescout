@@ -1027,9 +1027,7 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
         id: "write_report.lines",
         coverage: Coverage::Probed {
             marker: Marker::TextContains("+5 more"),
-            mutation: Mutation::NotYet(
-                "the marker push in changed_lines has not been deleted and the test observed red",
-            ),
+            mutation: Mutation::Killed,
             cited_test: "more_than_ten_ranges_are_capped",
         },
     },
