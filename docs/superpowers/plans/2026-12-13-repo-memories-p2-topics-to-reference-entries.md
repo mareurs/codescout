@@ -160,7 +160,15 @@ What it showed:
 - **`language-patterns.md` had an uncommitted edit by a peer** (1.2 KB committed, 2.1 KB in the tree). The import read the working tree, so the peer's text is in the entry (0 lines missing), but the topic is now a stub. Tell the peer.
 - **A closed entry over the cap** (`bug-triage-2026-10-27`, 8,250 B with its reason) is accepted; `edit` allows it when the edit shrinks it.
 
-Left for Task 4: the 47 moved entries to triage, stays (6; `architecture` is being fixed by a peer, leave it until their commit), delete (1: `zz-probe-shared`), and the delete of the stubs (53 now, counted on disk by size under 1 KB and a box command in the text) when the operator says so.
+**Triage of the moved entries, 2026-12-14 (done).** The operator asked to look at the moved entries and archive the outdated ones. `knowledge/reference` went from about 145 live entries to 74 (188 in all; the closed ones stay on disk and are found with `--all`). Each closing carries a written reason, and a reason is a claim: three were corrected before commit (a count of 41 citers that was 34, a residual key, and a topic count).
+
+What decided each entry, in order of weight: (1) a result that the code now carries (a comment in `scripts/gate.sh`, a `filter.rs` prompt, a pinned toolchain) makes the note history; (2) a measurement of a third-party product ages with its version; (3) an experiment with a before and no after is a debt, so it stays (`promoting-the-background-job-*`); (4) an index with live parts stays, or its parts become orphans.
+
+What the triage found that was not an archive: the `structural_edit` row of `which-cs-hint-classes-…` is stale (`edit_file` applies a structural edit now; correction written, entry still `SUSPECT` until a peer commits `src/tools/edit_file/mod.rs`); four open items went to `runtime/residuals` (the four classifiers of `box` calls, the guide-ledger GC cost, the session-bridge hook questions, MCP v2). The verb `import` cannot make an index of more than about 35 parts (cap 8 KB); `eval-design` was built by a script.
+
+**`zz-probe-shared` deleted** (`2103c4bdc`): no code or probe used it.
+
+Left: stays (6 topics and `onboarding`; needs `src/map/mod.rs` `MEMORY_ROWS`, `src/map/gather.rs` and prompt edits with the gate), Task 5, and the delete of the stubs (53 now, counted on disk by size under 1 KB and a box command in the text) when the operator says so.
 
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
