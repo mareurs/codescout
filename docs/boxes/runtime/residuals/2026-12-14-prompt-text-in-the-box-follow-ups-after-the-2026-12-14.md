@@ -1,0 +1,24 @@
+---
+kind: entry
+status: open
+title: 'prompt text in the box: follow-ups after the 2026-12-14 migration'
+created: 2026-12-14
+direction: memory-and-surface
+entry_kind: residual
+log:
+- '2026-12-14 open created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+status_since: 2026-12-14
+---
+
+The prompt-text-in-the-box project (spec `docs/superpowers/specs/2026-12-13-prompt-text-in-the-box-design.md`) ended on 2026-12-14 with 191 of 266 segments moved. These follow-ups remain; each is small.
+
+**Verified on 2026-12-14**
+- `build.rs` never clears `OUT_DIR/prompts` (it only calls `create_dir_all`, `build.rs:208`). A source file dropped from `PROMPT_SOURCES` leaves its assembled copy in an old `OUT_DIR`; a clean build does not.
+- No check reads `files/`. A `*.md` that is filed there under a wrong segment name is ignored, and `composition check` stays silent.
+- `cli_box::two_skeleton_calls_at_once_leave_one_valid_skeleton` (`tests/cli_box.rs`) failed once in the first `cargo nextest` lane of one of three gates, on a clean checkout, and passed alone 6 times in 6. The panic text printed only the combined output of the loser, so the line that matched `was not made` is not known. Reproduce it under load before you call it a flake or a race in `make_index`.
+
+**From the final review of the project, not re-checked**
+- The tests of `scripts/prompt-text-to-box.py` assert only the return code on a refusal, not the reason in the message.
+- When an `--attach` fails midway, the script gives no line that says which segments were moved and which were not.
+
+**Decision pending:** the 68 segments of `iron-laws-detail.md`, `librarian-runtime.md` and `scripting.md` stay in source until the proposal `2026-12-14-a-composition-fragment-of-a-reference-document-takes-no-part` is decided.
