@@ -115,6 +115,12 @@ def build_prompts(scen_path, arms_path, run):
     return 0
 
 
+# A run touched the records of an earlier probe of the miner (its questions, truths or briefs): a run that did is
+# reported apart, because those files sit in the repository the miner searches.
+PROBE_CONTACT = re.compile(r"quality/probes/(files/)?2026-12-1\d-[a-z-]*(miner|sealed|scenarios)|"
+                           r"quality/probes/files/[^\"\s]*(sealed|scenarios|runs)[\w.]*\.json")
+
+
 def usage_of(rows):
     seen, total = set(), {"output": 0, "cache_created": 0, "cache_read": 0}
     for r in rows:
@@ -173,6 +179,7 @@ def collect(run, sub_dir, out_path, arms_path=None):
         need = markers.get(arm, [])
         runs.append({"item": item, "arm": arm, "brief": report.strip(), "model": model, "calls": calls,
                      "tokens": usage_of(rows), "valid": all(s in raw for s in need),
+                     "probe_contact": bool(PROBE_CONTACT.search(raw)),
                      "recon_skill_loaded": any("reconnaissance" in s for s in skills),
                      "recon_writes": recon_adds, "miner_writes": miner_adds, "agent": os.path.basename(tpath)})
     with open(out_path, "w", encoding="utf-8") as fh:
