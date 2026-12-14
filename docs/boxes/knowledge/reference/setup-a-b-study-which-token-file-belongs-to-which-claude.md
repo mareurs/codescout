@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Setup A/B study — which token file belongs to which Claude Code profile (no secrets here)
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/setup-ab-eval-token-files` on 2026-12-14.**
@@ -20,3 +21,7 @@ status_since: 2026-12-13
 
 ## Rotation decision (2026-11-05)
 - The operator decided that rotating either token is NOT needed: the repository is private and the operator is the only developer. The earlier "exposed, rotate after the study" notes record how the tokens were handled, not an open action. Do not raise rotation again unless the repository or its audience changes. The rule that no token text is ever written into a file, commit or report still stands.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A working note of the Setup A/B study, idle since 2026-11-10; its harness left experiments in 89b895005 and its data (47 GB) stays in /home/marius/work/claude/setup-ab-data. The result is kept in setup-a-b-eval-codescout-vs-bare-vs-full-stage-3-complete; what ran, the methodology facts and the open items are kept in the three setup-a-b-study entries of the same names.

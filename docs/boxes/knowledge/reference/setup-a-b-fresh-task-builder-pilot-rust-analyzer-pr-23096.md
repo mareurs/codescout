@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Setup A/B: fresh-task builder pilot (rust-analyzer PR #23096, 2026-11-04)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/setup-ab-eval-fresh-builder-pilot` on 2026-12-14.**
@@ -41,3 +42,7 @@ About 10 GB disk and about 5 minutes build; control about 8 minutes per state, t
 
 ## Open
 Builder tool not written (this was a throwaway probe). Next: decide the F2P specification rule, pick the repos and tasks, write the builder with the steps above, run controls for the validated candidates (nushell 16, rust-analyzer 6, zellij 7, uv 6 clean PRs; list in memory research/harder-task-benchmarks-20261104).
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A working note of the Setup A/B study, idle since 2026-11-10; its harness left experiments in 89b895005 and its data (47 GB) stays in /home/marius/work/claude/setup-ab-data. The result is kept in setup-a-b-eval-codescout-vs-bare-vs-full-stage-3-complete; what ran, the methodology facts and the open items are kept in the three setup-a-b-study entries of the same names.

@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Harder-task benchmarks for: Primary-source findings (fetched 2026-11-04)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 - **Multi-SWE-bench** (https://arxiv.org/html/2504.02605v1, read chars 0-100000 of 120825). 1,632 instances, 8 languages. Rust: 239 instances in 10 repos (ripgrep 14, clap 132, nushell 14, rayon 2, serde 2, bat 10, fd 14, bytes 5, tokio 25, tracing 21); 66 easy / 126 medium / 47 hard (by annotator time estimate, not by filtering). Rust resolved rate, Table 4: 0.42-15.90 % across 3 methods x 9 (2025-era) models; best is MopenHands + Claude-3.7-Sonnet 15.90 % (same cell for Python: 52.20 %). Tokens and $ per issue ARE reported (Tables 7, 8; Rust GPT-4o $0.1155-0.1565 per issue). Contamination handling: not stated in the visible text. No retrieval-tool ablation in the visible text.
@@ -23,3 +24,7 @@ status_since: 2026-12-13
 - Localization methods (no usable benchmark numbers): LocAgent / Loc-Bench (https://arxiv.org/html/2503.09089v1), OrcaLoca 65.33 % function match on SWE-bench Lite (https://arxiv.org/abs/2502.00350), RepoGraph (https://arxiv.org/html/2410.14684), SWERank Large 83.21 % Acc@1 file-level on Lite (secondary page only).
 
 **Part of:** [[harder-task-benchmarks-for-code-intelligence-tool-evaluation]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A working note of the Setup A/B study, idle since 2026-11-10; its harness left experiments in 89b895005 and its data (47 GB) stays in /home/marius/work/claude/setup-ab-data. The result is kept in setup-a-b-eval-codescout-vs-bare-vs-full-stage-3-complete; what ran, the methodology facts and the open items are kept in the three setup-a-b-study entries of the same names.

@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Setup A/B: audit of how the codescout arms used codescout in the past study runs (2026-11-09)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/setup-ab-audit-cs-usage-20261109` on 2026-12-14.**
@@ -24,3 +25,7 @@ Not invalid by the missing-languages defect (old tasks went through prepare_inde
 7. Failures are not navigation failures: ruff-15626 is a grader artifact (agent-edited fixtures not restored); ruff-15309 cs passes are memorised gold comments (pre-cutoff task), full fails on a snapshot no tool could reveal; coreutils-6575 fails in all arms (output not byte-checked against GNU cksum; only opus bare.0 passed by comparing with od -c).
 
 Hypotheses not verified: that fixing items 2-3 closes most of the cost gap; that the unprefixed names cause the sonnet errors; that references/call_graph would have prevented any failure (those tasks also fail bare).
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A working note of the Setup A/B study, idle since 2026-11-10; its harness left experiments in 89b895005 and its data (47 GB) stays in /home/marius/work/claude/setup-ab-data. The result is kept in setup-a-b-eval-codescout-vs-bare-vs-full-stage-3-complete; what ran, the methodology facts and the open items are kept in the three setup-a-b-study entries of the same names.

@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Setup A/B: results of the pool-v2 cs/full screen (2026-11-10/11)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/setup-ab-fresh-v2-cs-screen-results-20261111` on 2026-12-14.**
@@ -23,3 +24,7 @@ The two failures, each read by an opus subagent and checked by me in the logs:
 Tool use over the 12 runs (stream.dedup.jsonl): run_command 169, edit_file 105, grep 102, read_file 89, edit_code 43, symbols 28, workspace 10, references 1, call_graph 0, symbol_at 0, semantic_search 0, memory/onboarding/get_guide 0. So the LSP and semantic tools stay unused with profile v2 and onboarded images, as in the old study (see [[research/setup-ab-audit-cs-usage-20261109]]). Friction seen in the two readers' transcripts: edit_file refused on `fn`, IL3 pipe block, read_file range overlapping a symbol, unprefixed tool names `symbols`/`read_file` (No such tool), rustfmt/clippy absent and no network for rustup in the image; each cost 1-2 turns, none caused a failure.
 
 Context: [[research/setup-ab-fresh-v2-cs-registration-20261110]] (registration, prescan, frozen-tree incident).
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A working note of the Setup A/B study, idle since 2026-11-10; its harness left experiments in 89b895005 and its data (47 GB) stays in /home/marius/work/claude/setup-ab-data. The result is kept in setup-a-b-eval-codescout-vs-bare-vs-full-stage-3-complete; what ran, the methodology facts and the open items are kept in the three setup-a-b-study entries of the same names.

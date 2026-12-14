@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Setup A/B fresh live tasks: not onboarded, codescout arms would lose the LSP tools (measured 2026-11-09)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/setup-ab-fresh-onboarding-20261109` on 2026-12-14.**
@@ -20,3 +21,7 @@ Measured with the study's own mcp_probe in a throwaway container (--network none
 Probe outputs: job tmp onboard-probe/ (not git).
 
 Consequence: the fresh live tasks (`kind: live`, bare only, no Qdrant template) have had NO onboarding or index. The pool v2 screens are bare-arm, so they are unaffected. Running the cs/full arms on them needs `arms.prepare_index` per task image first (onboarding, set daily embeddings, memories cleanup, `codescout index`, commit config only, index state untracked), then re-verify 21 tools in the committed image, then a new bundle/registration. Do one task first (RA-22992) and measure time and cost; one heavy docker job at a time.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A working note of the Setup A/B study, idle since 2026-11-10; its harness left experiments in 89b895005 and its data (47 GB) stays in /home/marius/work/claude/setup-ab-data. The result is kept in setup-a-b-eval-codescout-vs-bare-vs-full-stage-3-complete; what ran, the methodology facts and the open items are kept in the three setup-a-b-study entries of the same names.

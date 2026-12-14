@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Setup A/B fresh tasks, batch 2 (2026-11-06): why candidates were dropped, and the builder gaps they exposed'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/setup-ab-fresh-batch2-20261106` on 2026-12-14.**
@@ -25,3 +26,7 @@ Pool v1 check (done): for all nine controls, no test binary hash differs between
 **Standing audit for every exit-3 task, before the readers:** (1) every F2P test is defined by the test patch or exists at base; (2) base and gold binary hashes are equal for the binaries holding kept tests; (3) no ENOSPC/Bus error/OOM/offline-download signature in the logs.
 
 **SDD builder items (not yet built):** refuse F2P tests that only the gold patch defines; refuse a hash change between base and gold; classify ENOSPC/Bus error/OOM as infrastructure error, never `gate-failed`; fetch all dependencies in the warm step; diagnose the tree mismatch.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A working note of the Setup A/B study, idle since 2026-11-10; its harness left experiments in 89b895005 and its data (47 GB) stays in /home/marius/work/claude/setup-ab-data. The result is kept in setup-a-b-eval-codescout-vs-bare-vs-full-stage-3-complete; what ran, the methodology facts and the open items are kept in the three setup-a-b-study entries of the same names.

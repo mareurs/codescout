@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Harder-task benchmarks for: Validation pass over the six best repos (gh + git only, 2026-11-04; no build, no model)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 Script: job tmp `pool_validate.py`; output `.../pool-feasibility-2026-11-04/validated.json`. Scope: nushell, rust-analyzer, obscura, zellij, uv, ruff candidates with >= 3 Rust source files, >= 1 test path, issue created after 2026-07-01 (116 PRs). Checks per PR: single linked issue, issue is not a PR, bug-like text or label, no feature label, title not chore/docs, issue body >= 250 chars, test hunks add test fns or asserts (not snapshot-only), 15-500 Rust source lines, 3-15 files, lexical overlap of added test words with the issue text.
@@ -17,3 +18,7 @@ Script: job tmp `pool_validate.py`; output `.../pool-feasibility-2026-11-04/vali
 - Obscura is probably the wrong repo to mine for difficulty: its five fresh tasks saturated; obscura#414 is already in the screen pool.
 
 **Part of:** [[harder-task-benchmarks-for-code-intelligence-tool-evaluation]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A working note of the Setup A/B study, idle since 2026-11-10; its harness left experiments in 89b895005 and its data (47 GB) stays in /home/marius/work/claude/setup-ab-data. The result is kept in setup-a-b-eval-codescout-vs-bare-vs-full-stage-3-complete; what ran, the methodology facts and the open items are kept in the three setup-a-b-study entries of the same names.

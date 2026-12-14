@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Setup A/B fresh pool v1: gold/empty replay through the real grader (2026-11-06/07)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/setup-ab-fresh-replay-20261107` on 2026-12-14.**
@@ -26,3 +27,7 @@ Parser finding: the four v1 nushell records (19283, 19172, 18976, 18863) carry t
 Consequence: with the strict parser a correct patch fails a nushell task in about 1 run in 8 (1 of 8 gold replays). Pool v2 must re-derive the nushell records with the tolerant parser before any screen. Batch-1 corrections file must list 18863 (artifact + hazard test `mixed_str_length_result_does_replace_last`) and the two artifacts already known (19172 opus, 19283 sonnet).
 
 Open: P2P hazard tests (reader verdict 'hazard') exist in 18863 (2), 19172 (1), 19052 (2), and are not excluded anywhere yet. Operator decision pending.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A working note of the Setup A/B study, idle since 2026-11-10; its harness left experiments in 89b895005 and its data (47 GB) stays in /home/marius/work/claude/setup-ab-data. The result is kept in setup-a-b-eval-codescout-vs-bare-vs-full-stage-3-complete; what ran, the methodology facts and the open items are kept in the three setup-a-b-study entries of the same names.
