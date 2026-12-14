@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Headroom proxy trial + local Langfuse observability infra (set up 2026-06-19)
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `infra/headroom-trial-and-langfuse` on 2026-12-14.**
@@ -110,3 +111,7 @@ marked `upstream_5xx`.
 Routing: remove `env.ANTHROPIC_BASE_URL` from the 3 settings.json (backups: session scratchpad
 `settings.{main,sdd,kat}.bak.json`). Transforms: uncomment STRIP_TOOLS / TRIM_BASH_DESCRIPTION in llm-proxy/.env.
 Then `systemctl --user restart llm-proxy`.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. 0 reads and 1 citer in 30 days. Checked on 2026-12-14: its "Shakeout - LIVE" section is false (ANTHROPIC_UPSTREAM_URL is commented out in ~/agents/llm-proxy/.env, so traffic goes direct to Anthropic; headroom-proxy runs idle), and STRIP_TOOLS is active where the entry says it is off. llm-proxy, headroom-proxy and Langfuse do run; their ops live in ~/agents/llm-proxy.
