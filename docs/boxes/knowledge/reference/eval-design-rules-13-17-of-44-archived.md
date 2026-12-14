@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Eval design rules 13-17 of 44 (archived)
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-14
 ---
 
@@ -114,3 +115,7 @@ Where a project ships its own guard, a probe should **reproduce that guard's sam
 exactly** rather than approximate it — then a disagreement is a finding. And an instrument
 that cannot resolve a difference should say so in its own output: printing an explicit
 `edge` verdict below the resolution limit makes that automatic rather than remembered.
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. Rules 1 to 36 of the topic eval-design (August 2026, from the hidden-information and setup A/B campaigns). Checked on 2026-12-14: only 5 of the 36 titles are quoted anywhere else, each by one historical document; rules 38 to 44, which are kept, are quoted by 34 entries of quality/review-catches (counted on 2026-12-14). Whether an author applies these rules without quoting them is not known. The history of each lesson is in knowledge-log/prompt-surface-measurement-session-log. Rule 18 holds a measurement (6 dependency mechanisms over 8 corpora, 2026-08-26) whose script is in quality/probes.
