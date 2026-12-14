@@ -59,7 +59,7 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-15 | 2026-11-20 | proposed | small (decision) or small–medium (default to main) | The worktree write block refuses 166 writes in 14 days: default to the main checkout, cut the worktrees, or keep it |
 | CAP-16 | 2026-12-13 | proposed | — | Text another writer wrote reaches the agent inside a fence whose name is new in each answer |
 | CAP-17 | 2026-12-13 | proposed | — | Optimistic concurrency for codescout writes: reads return a version, writes may name it, a stale write is refused |
-| CAP-18 | 2026-12-13 | proposed | — | A write answer says what it checked, so the agent knows a re-read adds nothing |
+| CAP-18 | 2026-12-13 | shipped, 2026-12-14 | — | A write answer says what it checked, so the agent knows a re-read adds nothing |
 | CAP-19 | 2026-12-13 | proposed | — | A costly codescout tool states its cost next to its benefit, from measured numbers |
 | CAP-20 | 2026-12-13 | proposed | — | A write takes its content from a file or a buffer, so bytes on disk never pass through the model |
 | CAP-21 | 2026-12-13 | proposed | — | The person's yes for an action is asked by the tool through MCP elicitation, not given by the model |
@@ -1595,7 +1595,7 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Valid:** dated 2026-12-13
 
-**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-a-write-answer-says-what-it-checked-so-the-agent-knows-a-re]] on the operator's call of 2026-12-13.
+**Status:** shipped, 2026-12-14 (`ad8c94843`, `80521d08a`, `009171c8b`, `29e1e85f7`, `744fa5de8`). The answers of `create_file`, `edit_file` and `edit_code` carry `lines` and `checked`; the guide section is `What a write answer says`. Open: the 30-day re-read falsifier of the spec. Moved from the horizon idea [[2026-12-13-a-write-answer-says-what-it-checked-so-the-agent-knows-a-re]] on the operator's call of 2026-12-13.
 
 **Ask.** Each codescout write answer names what it checked and what it did not, in one short field. When the field says the write was checked, a re-read gives the agent nothing new, and the answer can say so. The repository's law is ALWAYS VERIFY: the answer is the verification, stated, not a request for trust. Claude Code's `Read` says "Do NOT re-read a file you just edited to verify — Edit/Write would have errored if the change failed".
 
@@ -1629,6 +1629,7 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 - One guide weighs cost against benefit with a threshold: `src/prompts/guides/scribe.md:3`.
 - No codescout tool schema read on 2026-12-13 states a cost.
 - Costs are measured but not told to the agent. The recipe [[2026-12-13-what-does-each-codescout-tool-cost-in-time-and-in-context]] (`system/recipes`, script attached) measures them from `.codescout/usage.db`. Its run of 2026-12-13 (client `claude-code`, 30 days, 193103 rows): by time, `references` p90 20024 ms with 24.6% of calls at 10 s or more, `librarian reindex` p90 84468 ms (14 rows), a `symbols` name search with no path p50 2990 to 8398 ms and under a directory without a body p50 5606 ms, against 24 to 36 ms on a file; by context, the `get_guide` topics `librarian`, `iron-laws-detail`, `progressive-disclosure` and `tracker-conventions` send 16 to 28 KB at p50, `workspace status` 13575 bytes. `run_command` time is the command's own (builds, tests), not a cost the tool can state.
+- The `references` figure above mixes calls from before and after the two fixes of [[2026-12-08-references-119-of-469-claude-code-calls-in-30d-took-10-s-or]] (`b0f513d20` and `5cf5094b9`, in the binary built 2026-12-07). Re-measured 2026-12-13 at `d1a55a321` from `.codescout/usage.db`, client `claude-code`, calls from 2026-12-07 12:00 UTC: 45 calls, 6 at 10 s or more (13.3%, against 25.4% in the 30 days to 2026-12-04), p50 1445 ms, p90 17871 ms. 45 calls are too few for a settled number; that bug closes at about 100. A stated cost for `references` waits for that number.
 - Missing: which axis each description names, time or context bytes; a one-line cost in the description of each costly tool, and a way to keep the number current. A cold and a warm language server are not told apart in usage.db, so that split needs another instrument.
 
 **Open questions.**

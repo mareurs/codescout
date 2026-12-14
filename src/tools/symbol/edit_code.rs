@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::error::RecoverableError;
+use crate::tools::write_report::{annotate, changed_lines, syntax_checked, Check};
 use crate::tools::{optional_bool_param, Tool, ToolContext};
 use crate::usage::completeness_cause::Cause;
 use crate::util::text::{
@@ -433,6 +434,42 @@ pub(super) fn attach_advice(response: &mut Value, advice: Option<Value>) {
         response["advice"] = advice;
     }
 }
+/// The checks a `replace` or `remove` ran and passed. `Clean` means the file did not regress
+/// and no symbol was dropped; `Unverified` means the symbol extraction failed, so only the
+/// answer's `corruption_check: "skipped"` speaks. Every other verdict rolled the write back and
+/// never reaches an answer. `symbols_known` is true when the AST of the file existed before and
+/// after the write: `Clean` without it means nothing was compared. `syntax` is listed only for
+/// a file whose grammar parsed it after the write (see `write_report::syntax_checked`).
+pub(super) fn checked_for(
+    verdict: &CorruptionVerdict,
+    path: &std::path::Path,
+    after: &str,
+    symbols_known: bool,
+) -> Vec<Check> {
+    if *verdict != CorruptionVerdict::Clean {
+        return Vec::new();
+    }
+    let mut checked = syntax_checked(path, after);
+    if symbols_known {
+        checked.push(Check::Symbols);
+    }
+    checked
+}
+
+/// Write `lines` (the ranges of the file as it stands after the write that differ from
+/// `before`) and `checked` onto a success answer. A read failure names no lines.
+fn annotate_write(
+    response: Value,
+    before: &str,
+    path: &std::path::Path,
+    verdict: &CorruptionVerdict,
+    symbols_known: bool,
+) -> Value {
+    let after = std::fs::read_to_string(path).unwrap_or_default();
+    let checked = checked_for(verdict, path, &after, symbols_known);
+    annotate(response, changed_lines(before, &after), &checked)
+}
+
 /// Finish a `replace` response: mark an unverified edit, then attach the callers advice.
 ///
 /// Kept as one function because both steps write next to the single-valued `hint`, and the
@@ -1561,7 +1598,13 @@ impl EditCode {
                 }
             }
         }
-        Ok(response)
+        Ok(annotate_write(
+            response,
+            &content,
+            &full_path,
+            &verdict,
+            pre_ast.is_some() && post_ast.is_some(),
+        ))
     }
 
     // Eight arguments with `reindent`. The caller's options (`at_line`, `attributes`,
@@ -1892,7 +1935,7 @@ impl EditCode {
             .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &full_path)
             .await;
         ctx.agent
-            .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path)
+            .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path.clone())
             .await;
         let mut response =
             json!({ "status": "ok", "replaced_lines": format!("{}-{}", start + 1, end) });
@@ -1938,7 +1981,13 @@ impl EditCode {
             extract_err,
             advice_for(&callers, &sym.name, name_path, rel_path),
         );
-        Ok(response)
+        Ok(annotate_write(
+            response,
+            &content,
+            &full_path,
+            &verdict,
+            pre_ast.is_some() && post_ast.is_some(),
+        ))
     }
 
     // Eight arguments with `reindent`; see `do_replace` for why these are not bundled.
@@ -2175,6 +2224,7 @@ impl EditCode {
             final_content
         };
         crate::util::fs::atomic_write(&full_path, &final_content)?;
+        let insert_path = full_path.clone();
         ctx.lsp.notify_file_changed(&full_path).await;
         ctx.agent
             .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &full_path)
@@ -2193,6 +2243,16 @@ impl EditCode {
         if let Some(r) = range_repair {
             response["warning"] = json!(r.warning(&sym.name));
         }
-        Ok(response)
+        // `repaired` means the escape-decoding repair rewrote the body, which the answer says.
+        let checked = if repaired {
+            Vec::new()
+        } else {
+            syntax_checked(&insert_path, &final_content)
+        };
+        Ok(annotate(
+            response,
+            changed_lines(&content, &final_content),
+            &checked,
+        ))
     }
 }

@@ -3,19 +3,19 @@
 
 [[anchors]]
 path = "src/operator_rules/corpus.rs"
-hash = "a8c4288db097c7f1e65bc25f083925c2769c324975490290eb2b13e6351a72cd"
+hash = "0adbe38012fe5a7a5e9ae4b8952840f5da5f6309c07ff162a4bb3da8c3cd4f12"
 
 [[anchors]]
 path = "docs/trackers/operator-rules.md"
-hash = "105954fa594fc6ca9f05ee095911d69e2ab4f8ff285eafd12de31705e5a5103c"
+hash = "2b70d1bb076bde01d6498a218cf8632da27a12d28847aa633122fef0c629100b"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "cce80cadc38211a6736729eb6d9d488364ec27e382fda4b726f65ee25068007a"
+hash = "3427f0ebbbca54fcdeffb8653efdfcf8465e2fd83f05125919a34e70516e8b90"
 
 [[anchors]]
 path = "docs/PROGRESSIVE_DISCOVERABILITY.md"
-hash = "4a32fa7e1461ced82d13055a49065fc39976bdc39645e1f35fa2bd5cd9a3daa3"
+hash = "c83e432b0bf6005ac577f15a563fb82dfe9f9396d5683b47617dd69e2a5629b3"
 
 [[anchors]]
 path = "src/lsp/watch_fanout.rs"
@@ -23,4 +23,4 @@ hash = "626d3799d26ddb98060e9e60b23593b78f151372994dcdf0fee6624b9ad6ad33"
 
 [[anchors]]
 path = "docs/superpowers/specs/2026-10-31-gate-ram-tier-design.md"
-hash = "8a6dc0d00a868b5d48eeab67039d49cad4b460d94c35c5a5146deeffa220b998"
+hash = "18cfbe0d7dd72c93ef86e83ded8c69f064fb3e50777cdcab40ab99b0fbf118a0"

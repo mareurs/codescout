@@ -7,7 +7,7 @@ Run `./scripts/gate.sh` before a commit; the order of its Cargo commands is load
 
 - `RecoverableError` for expected, input-driven failures → `isError: false` (sibling calls survive)
 - `anyhow::bail!` for genuine tool failures → `isError: true` (fatal)
-- Write tools return `json!("ok")`, which `annotate_write_path` (`src/tools/core/types.rs`) promotes to `{"status":"ok", "abs_path"|"rel_path": …}` naming the path written — never echo content back. Reserve richer responses only for genuinely new info (e.g. LSP diagnostics after a write).
+- Write tools return `json!("ok")`, which `annotate_write_path` (`src/tools/core/types.rs`) promotes to `{"status":"ok", "abs_path"|"rel_path": …}` naming the path written — never echo content back. Reserve richer responses only for genuinely new info (e.g. LSP diagnostics after a write). The writers of file content (`create_file`, `edit_file`, `edit_code` replace/insert/remove) also answer `lines` (post-write ranges) and `checked` (the checks that ran and passed), set through `tools::write_report::annotate`; a new success path of those tools must go through it.
 - See `get_guide("error-handling")` for the full decision tree
 
 ## Repair-and-Continue Input Handling

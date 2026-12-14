@@ -130,3 +130,61 @@ A text that says "three events" is wrong by two: it leaves out `Rekey` and `Adop
 - **Limit of the rule.** A pair that reads a file before editing it may be more careful in other ways too, so a lift is evidence of use, not proof that delivery caused it. The read of an entry file by a native tool is not seen, so both shares are floors.
 - **Recipe:** `python3 -I docs/research/data/2026-11-24-s2-delivery-replay/s2_live_measure.py <repo root> --since '2026-12-08 16:00'`. The earliest ruling is 2026-12-22 16:00 UTC.
 - **If S2 fails this rule,** the text of **Decides when** applies: S3 to S5 are dropped, and S1 and S1.5 stay.
+
+**2026-12-13 — a proposal after an architecture review (Snow Lion): one record, one rendered index, one door. The operator has not ruled on it.** The Decision and the S2 pass rule stay as they are. The two points under "Open for the operator" change this entry only when the operator rules on them.
+
+**Valid:** dated 2026-12-13
+
+**Measured on 2026-12-13** (`.codescout/usage.db`, rows from 2026-11-13; files at `experiments` `981dc3035`). The operator said on 2026-12-08 that measurements taken while the surface changes may read wrong, so these are a state, not a verdict.
+- Agents made 19,254 `call:box` calls and 759 `memory` calls: 25 to 1. Of the 451 topic reads, 24 carry a `query`. `memory` with a `box` argument has about 20 calls, so the CLI is the door of the boxes.
+- Topics: 73 files, 576,763 B, 22 over 8 KB; no frontmatter. Since `5e2766cef` (2026-11-27) a topic read prints `Record metadata: created=… · updated=…`, taken from git or from a `.metadata.toml` sidecar (`src/memory/metadata.rs`; 4 sidecars on disk, 1 tracked), so a topic can own three files. Box entries: 1,842 files in 55 collections, 103 over 8 KB.
+- Two anchor mechanisms still exist: 19 `.anchors.toml` sidecars and 229 entries with `anchors:`. Two retrieval stacks still exist (`SemanticMemoryStore`, `src/memory/semantic_store.rs:51`; `box_query`, `src/memory/intent/boxes.rs:1631`).
+- S2 at 5.2 days (`s2_live_measure.py --since '2026-12-08 16:00'`, no ruling): reach 86 of 138 pairs (62.3%); (a) 40 of 112 (35.7%); (e) 1 of 40 delivered entries read before the edit, 0 of 56 not delivered; (b) 2,152 B per pair over all pairs.
+- A grep of `src/`, `crates/` and `Cargo.toml` for a chat or messages endpoint finds none: codescout has no generative client.
+
+**What the field does** (primary sources, read 2026-12-13):
+- Anthropic, "Effective context engineering for AI agents" (2025-09-29, `https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents`): agents keep "lightweight identifiers (file paths, stored queries, web links, etc.)" and load data at run time; `CLAUDE.md` goes in up front and `glob` and `grep` fetch the rest, "effectively bypassing the issues of stale indexing"; "file sizes suggest complexity; naming conventions hint at purpose; timestamps can be a proxy for relevance".
+- Anthropic memory tool (`https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool`): "a directory of memory files", client-side, six commands (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`). Its guidance asks the application to cap the size of a file and to delete files not accessed for a long time.
+- Claude Code auto-memory (the system prompt of the session that wrote this): one fact per file, frontmatter `name`, `description`, `type`, and an index `MEMORY.md` with one line per memory.
+- Secondary sources only, not verified: a plain-file agent at 74.0% on LoCoMo against 68.5% for a graph store; files degrade when facts change; automatic consolidation destroys valid facts through wrong deletes. No measured comparison of delivery modes was found.
+
+So the field converged on files, a small index with descriptions, and reads on demand. Its open problem is validity over time. The boxes already have that part (statuses, `supersede`, hashed anchors, `revisit_by`, `stale_after`); the topics have dates only.
+
+**The proposal.** Five layers; a layer depends only on the layers below it.
+1. **Record:** one markdown file with frontmatter (a one-line `description`, dates, status, anchors). The only source of truth.
+2. **Type and place:** as [[2026-12-08-box-v2-partition-a-core-set-of-entry-types-is-named-once]] decides.
+3. **Index:** `derived.db`, tantivy, vectors. Regenerable; never a source.
+4. **Delivery:** the index at session start, a line at an anchored file, and pull. `GuideLedger` holds what each principal already got.
+5. **Policy:** who consolidates and who forgets (the hygiene sweep, the overseer, the agent). Outside the binary; it reads the `--json` contract.
+
+The steps, ordered by gain against risk:
+- **P1. One index, with the description a record already has.** Corrected on 2026-12-13 after reconnaissance ([[2026-12-13-memory-architecture-the-2026-12-13-adr-amendment-proposed-as]]): the first text of P1 asked for an index rendered once by the binary with a byte budget, and that exists. `src/map/mod.rs` renders the project map (at most 8 rows and 500 characters) into the server instructions since 2026-12-01 (`docs/superpowers/specs/2026-12-01-onboarding-generated-map-design.md`). Two things are left. (a) A second list: the SessionStart hook line `codescout MEMORIES:` (`claude-plugins/codescout-companion/hooks/session-start.mjs:244`), built by the JS reader of F-2. (b) `memory(action="list")` prints bare names, although 69 of 73 topics start with an H1 title (4,646 characters in all). A box `list` already prints the title of each entry, so P2 gives (b) with no new code. Pass for (a): one list at session start, and the share of main sessions that read a memory (63.8% in F-3) does not fall.
+
+- **P2. A topic becomes an entry of a type `reference`.** It gains frontmatter, dates, a cap and `supersede`. Then `memory(topic=…)`, the `.anchors.toml` sidecars and `SemanticMemoryStore` go away. This is S3 and S5.
+- **P3. Forgetting by evidence, never automatic.** A hygiene step joins `stale_after` with the last read in `usage.db` and proposes a close. A person or an agent decides; git keeps the history.
+- **P4. Consolidation is `promote`, run by the host.** The staging collection of Box v2 is the episodic step: a draft goes to the ledger of its type or expires. The server stays passive.
+- **P5. Fewer places.** Collections with no hot entry (`quality/copilot`, `quality/opencode`, `quality/review-catches` on 2026-12-13) are candidates to end, one at a time, ranked by use.
+
+**Alternatives considered:**
+- A vector or graph store as the source. Lost: task A3 of this entry shows that similarity does not separate duplicates from neighbours, and 24 of 451 topic reads use a query.
+- A generative model in the server for distillation. Lost: it ends the passive server, and it loses facts without a trace.
+
+**Change scenarios absorbed:** ten times the entries (the index has a fixed budget, and layer 3 rebuilds from files); a new harness (delivery is in the server and the CLI); a second repository (the types ship with the binary); memory outside git ([[2026-11-22-a-local-box-the-box-structure-outside-git-with-a-local-git]] uses the same record).
+
+**Confidence:** medium for what is left of P1, and for P2 and P3; low for the order of P5.
+
+**Open for the operator:**
+1. **Decouple or not.** This entry drops S3 to S5 if S2 fails. The review finds two separate bets: one store rests on the traffic (25 to 1), on two stacks and on topics that have dates but no status, no `supersede` and no review date; delivery at the edit is a bet on behaviour. The review recommends that S2 decides delivery only.
+2. **What is left of P1.** The index is built (see P1). The choice is now smaller: remove the hook's second list (a), in another repository and in five profiles; or show H1 titles in `memory(action="list")` (b), on a surface that S5 removes; or neither, and let P2 bring the descriptions.
+
+
+**A limit of rule (e), for the ruling:** it counts a `show` after a delivered line. A title of `laws` or `adr` is written as a rule, so an agent can use the line without a `show`. Rule (e) can therefore fail while delivery helps; the script cannot see that case.
+
+**Not rechecked:** the three copies of the name list (F-4, 2026-11-23). The session that wrote this saw one list of bare names from the SessionStart hook, cut to the first topics.
+
+**2026-12-13, the operator's answer.** The session put the two open points to the operator with its recommendations, and the operator answered "go". The session reads this as: P1 starts now and does not wait for S2. The answer was given to the first text of P1, which reconnaissance then showed to be built already, so it does not cover the smaller choice of point 2; the session put that choice to the operator again and wrote no code.
+ It also reads it as agreement that S2 decides delivery only; the operator did not say that in words, so the **Decides when** text above stays until the operator confirms it at the S2 ruling (earliest 2026-12-22).
+
+**2026-12-14, the operator's ruling on open point 1 (decouple).** The operator chose to decouple P2 from S2 (asked in a session that ran `s2_live_measure.py` first). S2 decides delivery only. S3 to S5 no longer drop if S2 fails; this replaces the second sentence of **Decides when** above. The pass rule of S2 is unchanged: a window of 14 days from 2026-12-08 16:00 UTC, at least 150 combinations in each group, a lift of at least 15 points. State at the time: 5.3 days, no ruling; 40 delivered and 56 not delivered combinations; lift +2.5 points. The rule was not touched after that reading. Open point 2 (what is left of P1) is still open, and this ruling does not approve the P2 plan (`docs/superpowers/plans/2026-12-13-repo-memories-p2-topics-to-reference-entries.md`, a draft).
+
+**2026-12-14, later the same day: the operator approves the P2 plan as the basis of work and rules open point 2: neither.** The hook line `codescout MEMORIES:` stays, `memory(action="list")` is not changed, and the descriptions come through entry titles at P2. This replaces the two limits of the paragraph above. The plan (`docs/superpowers/plans/2026-12-13-repo-memories-p2-topics-to-reference-entries.md`, `f2b6b0fb3`) is approved as a plan; the operator has not yet said to start Task 1, so no collection is made and no topic moves. The ADR stays `proposed`.

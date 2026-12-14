@@ -3,12 +3,12 @@
 
 [[anchors]]
 path = "docs/research/2026-07-03-mcp-guidance-findings.md"
-hash = "8ba97c10171fae3ee7657cb9f025e68edc214025e6327a0558ef8f6440090e07"
+hash = "3baa80d65f5873725a75300f83544bbd733dae9833b8342172c7245e919b3626"
 
 [[anchors]]
 path = "src/librarian/tools/get.rs"
-hash = "4ecf5c3d2dffde0d938d9a173623798dfdd320b6428c47968531aafd1004c608"
+hash = "7ae6c4edf6eb2410cf119aae359089554d2ae539526ab0fe59cc686701653a60"
 
 [[anchors]]
 path = "src/tools/guide.rs"
-hash = "b4115e2e43fcb6a952ef0630c3aac86cc14f453ba1b59285a0e0bf5970f03dc6"
+hash = "158a9a56852c06f6f0ca45c4704ee58be964301de62ff6ba65b7575b29828597"

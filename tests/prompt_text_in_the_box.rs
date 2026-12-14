@@ -278,8 +278,8 @@ fn the_checkout_passes_all_three_checks() {
     // The population is not empty: a check over zero sources passes over nothing.
     assert_eq!(
         sources.len(),
-        14,
-        "PROMPT_SOURCES is the 14 segmented files"
+        15,
+        "PROMPT_SOURCES is the 15 segmented files"
     );
     for (path, text) in &sources {
         assert!(

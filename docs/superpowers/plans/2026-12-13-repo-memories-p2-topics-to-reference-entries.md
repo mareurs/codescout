@@ -1,0 +1,183 @@
+# P2: shared memory topics become box entries — Implementation Plan (APPROVED AS A PLAN 2026-12-14; Task 1 waits for the operator's go)
+
+> **For agentic workers:** the operator approved this plan on 2026-12-14 but has not said to start. Do not run Task 1 until the operator says so. Then use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
+
+**Goal:** Move the shared topics of `.codescout/memories/` into box entries, one group at a time, with a route left behind for every read.
+
+**Architecture:** A topic becomes one entry (or an index entry with child entries when it is over 8 KB) in a ledger collection. The cut by `## ` heading, the `entry_cap` and `promote` already exist in the binary (S1, S1.5). The move is a script on top of them, not new server code. The server changes only at the end, for the six names of `MEMORY_ROWS`.
+
+**Tech Stack:** `codescout box` verbs (`add`, `promote`, `check`), `codescout box repoint`, `codescout py`, `.codescout/usage.db`.
+
+**Spec:** `docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md` (amendment of 2026-12-13, P2; steps S3 and S5). Numbers: `docs/boxes/knowledge-log/memory-architecture-session-log/2026-12-13-inventory-of-the-73-memory-topics-for-p2-size-reads-citers.md` (the table and the script `files/<key>/inventory.py`; re-run it before each group, because the numbers are a state, not a verdict).
+
+## Gates (gates 2 and 3 must be open before Task 1)
+
+1. **S2 is not a gate.** Ruling A, given by the operator on 2026-12-14: S2 decides delivery only; S3–S5 do not drop if S2 fails. S2 itself stays as fixed on 2026-12-08 (window of 14 days from 2026-12-08 16:00 UTC, 150 combinations in each group, a lift of 15 points). State on 2026-12-14: 5.3 days, no ruling; groups of 40 and 56 combinations; lift +2.5 points. The rule was not changed.
+2. **Operator approval of this plan.** Given on 2026-12-14 (basis of work). Task 1 starts only when the operator says so; the ADR stays `proposed`.
+3. **Operator ruling B.** Given on 2026-12-14: neither. The hook line `codescout MEMORIES:` stays and `memory(action="list")` is not changed; descriptions come through entry titles at P2. The earlier options were the hook line (`claude-plugins/codescout-companion/hooks/session-start.mjs:244`) and H1 titles in `memory(action="list")`.
+
+## Global Constraints
+
+- Move by group, never all at once (ADR alternative B, the rewrite trap).
+- Do not push. Commit by pathspec in this shared checkout.
+- Keep `codescout box` and its `--json` read contract stable: the overseer reads `box decisions --json` and `box timeline --json`.
+- An entry is at most 8192 B (`entry_cap`). A body over it is cut at `## ` headings; a body with none is refused.
+- No topic moves before the inventory lists who cites it, and the inventory is re-run first.
+- Pass for a moved topic (S3): no read of it ends without a route to its entry.
+
+## Review Focus
+
+- **The map names six topics.** `MEMORY_ROWS` in `src/map/mod.rs` renders `development-commands`, `gotchas`, `architecture`, `conventions`, `domain-glossary` and `project-overview` as `memory <topic>` rows. A moved topic must still resolve there, or the map must change in the same commit.
+- **Other repositories use the same tool.** `/home/marius/work/claude/overseer/.codescout/memories/` holds topics (`architecture`, `conventions`, `onboarding`). Removing `memory(topic=…)` breaks them. P2 therefore does not remove the tool.
+- **Private and member topics have no box.** `.codescout/private-memories/` (4 entries) and `.codescout/projects/<id>/memories` still use `memory` and `SemanticMemoryStore`. They wait for the horizon entry `2026-11-22-a-local-box-the-box-structure-outside-git-with-a-local-git`.
+- **A stub still earns reads.** `gotchas` is a stub since 2026-11-23 and still had 19 reads in 12 sessions on 2026-12-13.
+- **`onboarding` is written by a flow.** The onboarding prompt and `src/tools/run_command/tests.rs` expect the file; it stays.
+- **Anchors differ in kind.** A sidecar `.anchors.toml` holds content hashes for paths; an entry anchor is checked by `check` and `heal`. A move must carry each anchor over, or say which one it dropped.
+
+## File Structure
+
+- Create: `docs/boxes/knowledge/reference/readme.md` — the ledger for `reference` entries (copy the shape of `docs/boxes/knowledge/laws/readme.md`: `entry_cap: 8192`, `in-force: deferred` with `revisit_by`, `superseded` and `dropped` terminal).
+- Create: `docs/boxes/knowledge/research/readme.md` — the research ledger (`reference: deferred`), unless Task 1 finds that one collection serves both.
+- Create: a migration script for `codescout py`, kept beside the inventory script (location decided in Task 2).
+- Modify, late: `src/map/mod.rs` (`MEMORY_ROWS`), `src/map/gather.rs`, `src/tools/memory/mod.rs` (write refusal over 8 KB), and the prompts under `src/prompts/` that name `memory(action="read", topic=…)`.
+
+## Task 1: The target collections
+
+**Files:** Create `docs/boxes/knowledge/reference/readme.md` and, if needed, `docs/boxes/knowledge/research/readme.md`.
+
+**Interfaces:**
+- Produces: collection addresses `knowledge/reference` and `knowledge/research`; each accepts `codescout box <key> add --kind reference`.
+
+- [x] **Step 1:** Find out how a collection is created today. The `codescout box` card lists templates (`adr`, `constitution`, `laws`, `probes`, `residuals`, …); the skill `codescout-companion:box-layout` covers when a box is wanted. Not verified here: whether a `reference` template exists.
+- [x] **Step 2:** Write the readme. Kinds: `reference`. Statuses: `new: open`, `in-force: deferred`, `superseded`, `dropped` (terminal). `anchored_kinds: [reference]`.
+- [x] **Step 3:** Run `codescout box knowledge/reference check`. Expected: no findings.
+- [x] **Step 4:** Add one throw-away entry over 8192 B with `## ` headings. Expected: an index entry and one child per section. Close it as `dropped`.
+- [x] **Step 5:** Commit by pathspec.
+
+**Done 2026-12-14** (`daef7546f`, `0f98bf044`). Findings that Task 2 must use:
+- There is no `reference` template. `box new laws` gives `type: law` with a Rule/Why/How body, so the readme is hand-written, in the shape of `knowledge/laws`. Only `knowledge/reference` was made; `knowledge/research` was not (open question 1: one collection, until the operator says otherwise).
+- `initial_status` must be of class `open`, so it is `new`. A moved topic is filed with `status: in-force`, and that needs `revisit_by`: send JSON `{"title", "kind", "status": "in-force", "fields": {"revisit_by": "YYYY-MM-DD"}, "body"}` (`@file`); a `--revisit_by` flag is ignored.
+- Over the cap, an add makes an index entry (90 B for three sections) with a `## Parts` list and one child entry per section. A child key is the heading alone (`alpha`), not prefixed by its parent.
+- A second add whose heading equals the title of a live entry is refused whole (`the section Alpha would become a child entry with the title of the live entry Alpha`). Task 2 must rename a colliding heading, for example with the topic's H1 as prefix, before it adds. A dropped entry is not live, but it keeps its file name.
+
+## Task 2: The migration verb (dry run first)
+
+**Done 2026-12-14.** The migration is the box verb `codescout box knowledge/reference import '{"topic": "<name>", "apply": true}'`, as `bugs import` is for legacy bug files. A verb writes only through the door of the box and runs no `git`, so it files the entry and prints the rest as lines to run. Changes from the first text of this task:
+- **No repoint.** The stub keeps every citation of a topic resolving (S3's pass rule), and `box repoint` would rewrite a bare key such as `architecture` in every document. Citations are repointed later, if at all.
+- **No created date.** The core `add` sets `created` to today and takes no other value. The entry body starts with `**Moved from the topic ... on <today>.**` and, when the topic has a `.metadata.toml`, `The topic was last updated <date>.`
+- **Anchors are a printed line,** `codescout anchors <entry path> --anchor <p1> --anchor <p2> …`: the JSON of `add` has no anchors key, and that verb replaces the whole list, so one call names every path. Not yet run on a real entry: Task 3 checks it.
+- **The stub is a printed `memory(action="write", …)` line.** A topic with 0 reads in 30 days and no citer is deleted with `git rm` instead.
+
+**Files:** Create `docs/boxes/knowledge/reference/scripts/import.py`; Test: `docs/boxes/knowledge/reference/scripts/tests/test_import.py` (13 tests, fake `codescout` module; the verb-policy tests `tests/test_box_verbs_*` pass).
+
+- [x] **Step 1:** `test_apply_files_the_topic_whole_and_prints_the_key`: the body after the H1 is in the entry whole, behind one added line. (The cut at `## ` headings is the core `add`, tested in Task 1.)
+- [x] **Step 2:** `test_the_anchors_of_the_sidecar_become_one_command_line` and `test_a_topic_without_a_sidecar_prints_no_anchor_line`.
+- [x] **Step 2b:** `test_colliding_heading_is_renamed`, `test_a_heading_repeated_inside_the_topic_is_renamed_once`, `test_two_topics_with_the_same_headings_both_file`. A clashing `## X` becomes `## <title>: X`; a heading in a code fence is untouched.
+- [x] **Step 3:** `test_the_updated_date_of_the_metadata_sidecar_is_named`.
+- [x] **Step 4:** Implemented through `codescout.box.add`. Title: the H1, else the last name (`test_a_topic_without_a_title_line_takes_its_last_name`). Refusals: a missing topic or a bad name, a stub, a live title, a refusal of the core.
+- [x] **Step 5:** The stub text is printed (`next, stub:`). The delete or the stub is run by the person or agent that applies the plan, after the inventory is re-run.
+- [x] **Step 6:** Dry run on `research/setup-ab-fresh-v2-screen-20261109`: a plan of 1,366 bytes, nothing written.
+
+## Task 3: Pilot with one topic
+
+**Done 2026-12-14** on `research/setup-ab-fresh-v2-screen-20261109` (1.3 KB, 0 reads, 0 citers in the inventory). Entry `knowledge/reference/setup-a-b-fresh-pool-v2-bare-arm-screen-2026-11-08-09` (`367d2f99b`); stub commit `59ea5913e`.
+
+- [x] **Step 1:** `import` with `"apply": true` filed the entry, `in-force`, `revisit_by` 2027-03-14.
+- [x] **Step 2:** Checks. The topic body is in the entry whole (a byte check in Python: `body in entry`). `memory(action="read", topic=…)` returns the stub with the route `codescout box knowledge/reference show <key> --full`. `codescout box knowledge/reference check` and `codescout box check` report no findings.
+- [x] **Step 3:** Committed by pathspec. The stop for the operator before Task 4 is kept.
+
+Findings for Task 4:
+- **A stub write makes a sidecar.** `memory(action="write")` creates `<topic>.metadata.toml` (`updated`, `updated_hash`), untracked. The pilot committed it with the stub, as `catalog-sql-hazards.metadata.toml` is tracked. A deleted topic leaves none. The stub write needs `force: true`, because it cuts the topic by more than half.
+- **The entry key comes from the title, not from the topic name:** `setup-a-b-fresh-pool-v2-bare-arm-screen-2026-11-08-09`. The stub prints it, so the route holds; a citation of the old topic name resolves through the stub only.
+- **The `anchors` line is untested on a real entry.** The pilot topic has no sidecar. Pick a topic with one (31 have) for the first group, and run the printed `codescout anchors …` line before the stub.
+- **`created` is UTC.** The entry says `created: 2026-12-13` and its first line says `2026-12-14` (local date). Harmless.
+
+## Task 4: Group order (one group per pass; re-run the inventory before each)
+
+Groups follow S3 and the inventory (counts as of 2026-12-13):
+
+| Group | Topics | Why this place in the order |
+|-|-|-|
+| `*-state` | 4: `albert-feedback-state`, `artifact-identity-state` (41 KB, 47 reads), `lsp-worktree-routing-state-20261118`, `research/python-script-runner-state-20261117` | S3 names them first; precedent `box-pattern-state` (2026-11-20). Each needs a live stream box; check that before the move. |
+| `research/*` | 43 (225 KB; the 44th, `python-script-runner-state-20261117`, is in the first group); 12 have no read and no citer | Few citers: none in `src/` or hooks; one in a `CLAUDE*.md` file (`hint-channel-authority`); 10 are cited by box entries, which `box repoint` rewrites. |
+| reference | 18 | Rule-like topics (for example `test-design-discipline`, `claude-code-mcp-env`) may go to `laws` instead; the operator rules on each. |
+| stays until the map changes | 6 (`MEMORY_ROWS` five, `onboarding`) | Last: needs `src/map/mod.rs`, `src/map/gather.rs` and prompt edits in the same change. |
+| delete | `zz-probe-shared` | A probe fixture; check which probe uses it first. |
+
+- [ ] **Step 1 (per group):** Re-run `inventory.py 30 --md`; compare with the table of this plan's spec. If a topic gained a citer in `src/` or the hooks, move it to the last group.
+- [ ] **Step 2 (per group):** Run the script in dry run, give the operator the plan, then run it live.
+- [ ] **Step 3 (per group):** Pass rule: `memory read` of each moved topic returns a route; `codescout box check` is clean; the reads of the group in `usage.db` still end in a `show` of the entry (measure after 7 days, not on the day).
+- [ ] **Step 4 (per group):** Commit by pathspec; one commit per group.
+
+### Task 4 progress
+
+**Group 0 (small, safe) done 2026-12-14**, on the operator's go (Broca, "start with the 12 `research/` topics with no read, one with a sidecar"): the pilot and 11 more, all `research/` topics with 0 reads in 30 days and no citer (`cs-verified-product-path-20261106` has the sidecar). Entries in `knowledge/reference`; commits `d008d633f` (stubs) and `7334f2f1c` (verb fix, child titles). Each topic became a stub first; on the operator's word ("poti sterge", 2026-12-14) the 12 stubs were then deleted (`ad1d02948`, 25 files with their sidecars; checked on disk, because `memory(action="delete")` answers `ok` also when it fails). The text lives in the entries, and git keeps the topics. The first line of each entry, `Moved from the topic ...`, now names a topic that is gone. 31 `research/` topics remain, then `*-state`, reference, stays and the one delete.
+
+What the group showed, for the next groups:
+- **`codescout anchors` does not take a box entry.** The verb prints `codescout box knowledge/reference reaffirm <key> --anchor <p> …` instead; run on `cs-verified-product-path`, it stored the hash of the path. A topic write also re-hashes the sidecar of the stub (`…anchors.toml` shows as modified); it is committed with the stub.
+- **`memory` is not callable through `codescout call`,** so a stub is one MCP `memory(action="write", force=true)` call per topic. Eleven calls ran in one turn; there is no batch.
+- **A body over the cap makes entries whose titles are bare headings** (`Done`, `Traps paid for`). `hint-channel-slices-20261105` gave 6 children. Their titles were prefixed by hand (`Hint channel slices 1-2: …`); the verb now prefixes every heading when the body is over 8192 B (`test_a_body_over_the_cap_gets_a_prefix_on_every_heading`).
+- **Fidelity check.** For the 11: the topic body (from `HEAD` before the stub commit) is in one entry whole, or, for the split topic, every non-heading line is in some entry (0 missing). A check run after the stub commit compares the stub: do it before the stub is committed.
+- **`box check` notes** a path outside the repository that the old topic cited (a gone scratchpad); the text moved as it was.
+
+**Group 1 done 2026-12-14** (`441ff811a` stubs, `5a6ea7f22` verb and anchors): the other 31 `research/` topics (187 KB; 9 over the cap, 10 with a sidecar), all stubs; none deleted, because each has a read or a citer. `research/` now holds 32 stubs and one live state topic (`python-script-runner-state-20261117`).
+
+What it showed:
+- **Eight topics were refused at first,** all over the cap: a child key is the title cut at about 58 characters, so a long prefix `<whole title>: <heading>` gave each child the key of the index entry. The prefix is now the short title (up to the first ` — `, `:` or ` (`, at most 30 characters).
+- **One section was over the cap on its own** (8,252 B, in `session-bridge-git-hooks-generalization-20261117`). The verb now cuts such a section at blank lines, or at line boundaries in a long list, into parts `(1 of N)`; a code fence is never cut. Five tests cover it (31 in all).
+- **An anchor must be UTF-8 text and the file must exist.** `rtk-evaluation` had a PDF anchor: left out, the `.rs` anchor kept. `session-bridge-git-hooks…` had an issue file that moved to `docs/issues/archive/`: anchored there.
+- **The batch script lost its last line** (the list had no final newline). The count `== ` lines against the list length caught it; count before you trust a loop.
+- **Fidelity:** before the stubs were written, every non-heading line of each of the 31 topics was found in the entries (0 missing), and each stub's key was checked to exist.
+- **`box check`** lists four entries that cite a path outside the repository (scratchpads, `/tmp`); the text moved as it was.
+
+**Group 2 done 2026-12-14** (`10ea9932d` stubs; entries committed by `add`): the four `*-state` topics (92 KB) are `stream` entries in `runtime/work-streams`, all `open`, and their topics are stubs.
+
+What it showed:
+- **The destination was already there.** `runtime/work-streams` has `exit_when: no memory topic named *-state is left`, and `box-pattern-for-trackers` (24 KB) is the precedent. The plan's "each needs a live stream box" was answered by one shared collection; `knowledge/reference` would have cut a state at 8 KB. The collection has no `entry_cap`, so each topic is one entry, with no split.
+- **Anchors cannot follow.** `add --anchor` is refused for kind `stream` (only `decision` is anchored here). The entries carry a section `## Code it rests on` with the paths as text. `artifact-identity-state` lists 24 paths, `albert-feedback-state` 6; the other two had no sidecar.
+- **Fidelity:** every non-heading line of the four topics is in its entry (0 missing).
+- **Entry keys read `2026-12-13-…`** although the day is 2026-12-14 (the key date is UTC).
+- **`exit_when` does not hold yet:** the four stubs still carry `*-state` names. They go when the operator says to delete them.
+- **Whether a stream is still alive is not decided.** All four are `open`; the operator may set `done` per entry.
+
+**Triage before the reference group, 2026-12-14** (the operator: many topics are old and outdated; look first, and archive many of those already moved). Method: dates and cited paths are a weak signal (nearly every cited path still exists); the content is the signal, so each topic was read and the bugs it names were looked up on disk.
+
+- **Archived at the operator's word (`2b14fa415`):** `fable-tuning` (a self-declared closed record), `kotlin-lsp-rogue-investigation` (bug `fixed`), `language-patterns` (generic advice, 0 reads), `bug-triage-2026-10-27` and `bug-triage-2026-11-09` (snapshots; of 18 slugs in the second: 8 wontfix, 1 fixed, 5 without a file, 4 still open in their own files). Each is an entry in `knowledge/reference` closed `dropped` (text stays, off the lists, found with `--all`) and a stub in its topic.
+- **Still to read, one by one (13):** `tracker-lifecycle-parked-items`, `catalog-sql-hazards`, `reconnaissance`, `test-design-discipline`, `cargo-test-lib-skips-integration`, `headroom-trial-and-langfuse`, `bug-wave-lessons-20261126`, `wine-windows-test-suite`, `rust-analyzer-watcher-symlink-fanout`, `eval-design`, `friction-measurement`, `claude-code-mcp-env`, `codex-hook-content-trust-20261107`.
+- **The 47 entries already moved** get the same triage (title, date, whether the work it records is closed), then `close dropped`.
+
+What it showed:
+- **A stub in the topic root is an instruction surface.** `prompts::tests::instruction_surfaces_share_no_unlisted_passage` reads the top-level memories (not `research/`) and refuses a passage of eight words that two share. The three `*-state` stubs of group 2 broke the shared gate, and so did a stale `SHARED` entry that existed for one of them (fixed in `2153aabc7`). Every root stub now carries wording of its own; run `cargo test --lib -- prompts::tests` after writing root stubs.
+- **A reason written into a closing entry is a claim.** One reason said the bugs of `bug-triage-2026-10-27` were now in `quality/bugs`; the check had mapped only 1 slug and found no file. It was corrected to "not verified" before commit.
+- **`language-patterns.md` had an uncommitted edit by a peer** (1.2 KB committed, 2.1 KB in the tree). The import read the working tree, so the peer's text is in the entry (0 lines missing), but the topic is now a stub. Tell the peer.
+- **A closed entry over the cap** (`bug-triage-2026-10-27`, 8,250 B with its reason) is accepted; `edit` allows it when the edit shrinks it.
+
+Left for Task 4: the 13 topics above, stays (6), delete (1: `zz-probe-shared`), and the delete of the stubs (48 now) when the operator says so.
+
+## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
+
+**Files:** Modify `src/tools/memory/mod.rs`; its tests in `src/tools/memory/tests.rs`.
+
+- [ ] **Step 1:** Test: a topic write of a shared topic over 8 KB is refused and names `knowledge/reference` as the target.
+- [ ] **Step 2:** Implement the refusal. A private topic and a member topic are not refused: they have no box yet.
+- [ ] **Step 3:** Update `src/prompts/` text that names the topic read as the way to get repo knowledge (`project-activation-bootstrap*.md`, `workspace_onboarding_prompt.md`), following `src/prompts/README.md`.
+- [ ] **Step 4:** Run `./scripts/gate.sh`.
+
+## Not in this plan
+
+- Removing `memory(topic=…)`, `SemanticMemoryStore` and the sidecars. They stay while private topics, member topics and other repositories (the overseer) use them. This is a P2b that waits for the local box (horizon) and a notice to those repositories.
+- The hook line (ruling B) and the five plugin profiles.
+- P3 to P5.
+
+## Open questions for the operator
+
+1. One collection `reference` and one `research`, or one for both? (Task 1.)
+2. Rule-like topics: `laws` or `reference`? (Task 4, group 3.)
+3. A stub or a deletion for a topic with reads? The plan stubs when the inventory shows a read in 30 days.
+4. Box v2 (accepted 2026-12-08) will name a core type set; its types are not built. This plan uses collection readmes, which work today. If the type set ships first, the readmes become one-line type names; no entry changes.
+
+## Self-review
+
+- Spec coverage: S3 (state topics, research) is Task 4 groups 1–2; S5 as far as it is safe is Task 5; the move of the six map names is the last group.
+- Confidence: medium for Tasks 1–3 (the verbs exist); low for the order of groups 3–5 and for the claim that no other repository depends on a topic (only the overseer was looked at).
+- Not verified: how a new collection is created; whether `promote` and `add` accept `--anchor` for a path in a moved topic's sidecar; whether each `*-state` topic has a live stream box.

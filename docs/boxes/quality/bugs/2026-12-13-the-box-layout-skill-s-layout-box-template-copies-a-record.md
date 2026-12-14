@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'The box-layout skill needs a rewrite: it knows five boxes, no target makes a box, no template contract, and its layout-box record verb fails the write-door guard'
 anchors:
 - tests/test_box_verbs_write_only_through_the_door.py sha256:ef0e260c1c30640fa10617b7e8bbf8b848ee858ae22270f8ec595992218073de
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: bug
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 - '2026-12-13 edited:title codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 open -> fixed codescout:581c036b-ff07-4884-b1bc-581260ce2bc0'
 severity: med
 status_since: 2026-12-13
 ---
@@ -48,3 +50,13 @@ The operator, 2026-12-13: the skill needs a refactor or a rewrite, because codes
 
 
 **Resume:** decide the rewrite scope above with the operator; fix `record.py` within it, in claude-plugins (and the helper, if that route); then run box-layout step 7 for [[2026-12-13-box-layout-2026-12-13]]: make `codescout/layout` and `record` its two rows (`mv:system/debug`, `new:… system/recipes`, both approved, done).
+
+## Closed
+
+Fixed in claude-plugins, merged to main as a4c3af60 (record.py fix 0f794fad; rewrite around "the layout is what codescout box --json lists", boxes.md, layout_changes.py). Operator OK to close: 2026-12-14.
+
+Verified at the bytes on a clean clone of codescout (2ac5c1d50): `codescout box new <claude-plugins>/codescout-companion/skills/box-layout/layout-box` then the reproduction line of this bug gives `81 passed` (was `1 failed, 74 passed`); the made `record.py` has 0 uses of `subprocess`. The five gaps: (1) a row may name any box; (2) a row into a box not in boxes[] writes its rule (boxes.md "A row to a new box"); (3) the template contract is written whole (boxes.md "Templates"); (4) the suite runs this repository's scan() over every box template; (5) the survey runs `codescout box <address> check --json` for scripts_index.
+
+The skill text is live after release.sh; a session that loads the installed cache before that still runs the old skill.
+
+Not done by this fix: the Resume line (run box-layout step 7 for [[2026-12-13-box-layout-2026-12-13]]: make codescout/layout and record its two rows) is a separate run in this repository.

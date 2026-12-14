@@ -15,7 +15,7 @@ hash = "84770010161f455c1aeda0d7d69a76437ec83de3623256dd1b974032514e2933"
 
 [[anchors]]
 path = "docs/superpowers/specs/2026-11-25-typed-state-file-homes-design.md"
-hash = "d2d0e0a9d710edff5adc11f142e3c0812f7c968d2eeb7e5a6c7c332d6dbbdd0c"
+hash = "010c0652506aa3ab047ea9470556747b02287be188e35928b36ffd4bb37f5b6d"
 
 [[anchors]]
 path = "docs/boxes/knowledge/adr/2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone.md"
@@ -51,7 +51,7 @@ hash = "f9c0e0d7837307c296946aa20965fd205abcd55a434ae92f3c0f199a87c54ae4"
 
 [[anchors]]
 path = "docs/superpowers/plans/2026-11-30-artifact-identity-plan-e8-roadmap-the-old-catalog-is-deleted.md"
-hash = "09a222f28c523e77ff71107598bf601687a341cfd0acb5efe46e09f780bae204"
+hash = "7b26f54101c98d9934002caad2662e856aee60416ecea439d5b9257f74281071"
 
 [[anchors]]
 path = "docs/superpowers/plans/2026-11-30-artifact-identity-plan-e8-0-live-code-leaves-the-catalog-module.md"
@@ -63,7 +63,7 @@ hash = "b3208357e5b62b4d0cccb03f8c0c347822cbad276167e321719abe39182544ba"
 
 [[anchors]]
 path = "docs/TAXONOMY.md"
-hash = "5a18f4ddf2f7b02567e7e1ab9c9d20625d60b535147f1bbdda9d155a0200ba4b"
+hash = "a37db511366a4de9ad6a16942c343e3cf21234a58c314af45ab07712ac3c9269"
 
 [[anchors]]
 path = "src/cli/doc.rs"
@@ -83,11 +83,11 @@ hash = "7a8e99ca30f2e2cc68c421f289acbd1476e14a6d85094ecc1c84e8395758faa3"
 
 [[anchors]]
 path = ".codescout/key-space.toml"
-hash = "c99cde9176f69c68e7045d1b4cb38b87d3f8e3a84ea2b0907adcab0f065e6725"
+hash = "95a3a3f81a725392b82e9cb8b31e3792a5d8d358a9296a9efdac41d1dd2b54ff"
 
 [[anchors]]
 path = "src/librarian/tools/mod.rs"
-hash = "42f973002db704dda393704523165566d7e4acd87f93d08bf0a423aabee5c693"
+hash = "1542e9a59f3ec850d9b0565bb213b2929a3990a016290e7b642d7079cb083a64"
 
 [[anchors]]
 path = "docs/superpowers/plans/2026-11-27-artifact-identity-plan-e7e1-reads-never-fall-back-to-the-old-catalog.md"

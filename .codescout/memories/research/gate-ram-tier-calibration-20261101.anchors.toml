@@ -3,8 +3,8 @@
 
 [[anchors]]
 path = "docs/conventions/gate-ram-tier.md"
-hash = "61f49c204cebdfbc84790b3cb4a51992502b142a8875c964b36c9139e609288b"
+hash = "84ebbd6522dd48ccabd75b241f0933ec533e9d766ba837dc2338fd6d3329d117"
 
 [[anchors]]
 path = "src/lib.rs"
-hash = "ed54b3f52ba4f817e1946d0ebdde211127aaa8c5780b86f2f704c280727c118f"
+hash = "c69d3d497541ea96471d791db74c765ce7e959e57c9d0ceb7a91043018ba12c9"

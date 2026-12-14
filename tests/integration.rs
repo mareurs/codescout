@@ -92,7 +92,7 @@ async fn workflow_read_search_replace() {
         )
         .await
         .unwrap();
-    assert_eq!(replace_result, json!("ok"));
+    assert_eq!(replace_result["status"], "ok");
 
     // Step 4: Verify the change
     let read_after = ReadFile

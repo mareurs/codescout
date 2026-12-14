@@ -8,6 +8,7 @@ use crate::tools::edit_repair::{
     decode_literal_escapes, decode_literal_escapes_incl_quotes, finalize_edit_content,
     RepairResult, REPAIR_NOTE,
 };
+use crate::tools::write_report::{annotate, changed_lines, syntax_checked};
 use crate::util::text::{leading_ws, reindent_block};
 
 /// Returns definition keywords for a specific language.
@@ -775,7 +776,16 @@ impl Tool for EditFile {
                     "edits": "Repaired collapsed separators and preserved literal line breaks in the edit text."
                 });
             }
-            return Ok(answer);
+            let checked = if broke_syntax {
+                Vec::new()
+            } else {
+                syntax_checked(std::path::Path::new(path), &content)
+            };
+            return Ok(annotate(
+                answer,
+                changed_lines(&original, &content),
+                &checked,
+            ));
         }
 
         // Prepend/append mode — no string match needed.
@@ -814,7 +824,11 @@ impl Tool for EditFile {
             ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)
                 .await;
-            return Ok(json!("ok"));
+            return Ok(annotate(
+                json!("ok"),
+                changed_lines(&content, &new_content),
+                &[],
+            ));
         }
 
         let old_string = super::require_str_param_or(
@@ -1017,7 +1031,7 @@ fn unreadable_edits(given: &Value) -> crate::error::RecoverableError {
 ///
 /// A bare "ok" cannot tell a `replace_all` that hit the intended two sites from one that hit
 /// three or one (U-37, U-38). Without `replace_all` the count is always 1, so `replaced` is
-/// `None` and the short answer stays.
+/// `None` and the answer carries no `replaced`.
 fn with_replaced(answer: Value, replaced: Option<usize>) -> Value {
     let Some(n) = replaced else { return answer };
     match answer {
@@ -1073,11 +1087,15 @@ async fn perform_edit(
                 let new_content = repaired.into_content();
                 commit_edit(ctx, &resolved, &new_content).await?;
                 return Ok(with_replaced(
-                    json!({
-                        "status": "ok",
-                        "applied_via": "escape-decoded match",
-                        "note": "old_string matched after decoding literal newline/tab escapes; verify the result"
-                    }),
+                    annotate(
+                        json!({
+                            "status": "ok",
+                            "applied_via": "escape-decoded match",
+                            "note": "old_string matched after decoding literal newline/tab escapes; verify the result"
+                        }),
+                        changed_lines(&content, &new_content),
+                        &[],
+                    ),
                     replace_all.then_some(dcount),
                 ));
             }
@@ -1110,11 +1128,15 @@ async fn perform_edit(
                 let new_content = repaired.into_content();
                 commit_edit(ctx, &resolved, &new_content).await?;
                 return Ok(with_replaced(
-                    json!({
-                        "status": "ok",
-                        "applied_via": "escape-decoded match (quotes)",
-                        "note": "old_string matched after decoding escaped quotes; verify the result"
-                    }),
+                    annotate(
+                        json!({
+                            "status": "ok",
+                            "applied_via": "escape-decoded match (quotes)",
+                            "note": "old_string matched after decoding escaped quotes; verify the result"
+                        }),
+                        changed_lines(&content, &new_content),
+                        &[],
+                    ),
                     replace_all.then_some(dcount),
                 ));
             }
@@ -1163,12 +1185,15 @@ async fn perform_edit(
                 }
             }
             return Ok(with_replaced(
-                json!({
-                    "status": "ok",
-                    "applied_via": "crlf-tolerant match",
-                    "lines": format!("{}-{}", w.start_line, w.end_line),
-                    "note": "old_string matched after tolerating \\r\\n vs \\n line-ending differences; verify the result"
-                }),
+                annotate(
+                    json!({
+                        "status": "ok",
+                        "applied_via": "crlf-tolerant match",
+                        "note": "old_string matched after tolerating \\r\\n vs \\n line-ending differences; verify the result"
+                    }),
+                    changed_lines(&content, &new_content),
+                    &syntax_checked(std::path::Path::new(path), &new_content),
+                ),
                 // This path rewrites one window, whatever `replace_all` says.
                 replace_all.then_some(1),
             ));
@@ -1230,12 +1255,15 @@ async fn perform_edit(
                     }
                 }
                 return Ok(with_replaced(
-                    json!({
-                        "status": "ok",
-                        "applied_via": "whitespace-normalized match",
-                        "lines": format!("{}-{}", w.start_line, w.end_line),
-                        "note": "old_string matched after normalizing indentation/line-endings; verify the result"
-                    }),
+                    annotate(
+                        json!({
+                            "status": "ok",
+                            "applied_via": "whitespace-normalized match",
+                            "note": "old_string matched after normalizing indentation/line-endings; verify the result"
+                        }),
+                        changed_lines(&content, &new_content),
+                        &syntax_checked(std::path::Path::new(path), &new_content),
+                    ),
                     // One window is rewritten, whatever `replace_all` says.
                     replace_all.then_some(1),
                 ));
@@ -1301,7 +1329,11 @@ async fn perform_edit(
     let replaced = replace_all.then_some(match_count);
     if let Some(note) = repair_note {
         return Ok(with_replaced(
-            json!({ "status": "ok", "note": note }),
+            annotate(
+                json!({ "status": "ok", "note": note }),
+                changed_lines(&content, &new_content),
+                &[],
+            ),
             replaced,
         ));
     }
@@ -1320,10 +1352,14 @@ async fn perform_edit(
                 && !crate::ast::has_indentation_errors(&content, lang))
         {
             return Ok(with_replaced(
-                json!({
-                    "status": "ok",
-                    "warning": SYNTAX_WARNING
-                }),
+                annotate(
+                    json!({
+                        "status": "ok",
+                        "warning": SYNTAX_WARNING
+                    }),
+                    changed_lines(&content, &new_content),
+                    &[],
+                ),
                 replaced,
             ));
         }
@@ -1338,7 +1374,14 @@ async fn perform_edit(
         }
     }
 
-    Ok(with_replaced(json!("ok"), replaced))
+    Ok(with_replaced(
+        annotate(
+            json!("ok"),
+            changed_lines(&content, &new_content),
+            &syntax_checked(std::path::Path::new(path), &new_content),
+        ),
+        replaced,
+    ))
 }
 
 #[cfg(test)]

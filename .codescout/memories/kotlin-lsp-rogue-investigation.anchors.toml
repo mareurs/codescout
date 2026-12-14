@@ -7,8 +7,8 @@ hash = "b0ac9ec437b898e41869b2bc2c153dcb51d5854024cad1260f6b37e01a9c6b4a"
 
 [[anchors]]
 path = "src/lsp/mux/process.rs"
-hash = "141fe76092aba81bf0cdaeb22269ec88aac96bdaf1bcc20be7cf6b9f0a434200"
+hash = "1206993bac90383bd435dabb523db22487c3cc987f7fe569261896216e37706f"
 
 [[anchors]]
 path = "src/lsp/servers/mod.rs"
-hash = "c06b3cc57857f67301c895a40f3abed9fddb304aed535f9ae4fab7f7f09a9f3a"
+hash = "0799803999d5e83e279275b6f8a19c28699b9c80dbfa0d64279de22021f065a3"

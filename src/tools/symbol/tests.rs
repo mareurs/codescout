@@ -6375,7 +6375,18 @@ async fn ctx_with_client(
     root: &std::path::Path,
     client: Arc<crate::lsp::mock::MockLspClient>,
 ) -> ToolContext {
-    let lsp = crate::lsp::mock::MockLspProvider::with_shared_client(client);
+    ctx_with_provider(
+        root,
+        crate::lsp::mock::MockLspProvider::with_shared_client(client),
+    )
+    .await
+}
+
+/// A context for the project at `root` whose language servers come from `lsp`.
+async fn ctx_with_provider(
+    root: &std::path::Path,
+    lsp: Arc<dyn crate::lsp::ops::LspProvider>,
+) -> ToolContext {
     let agent = Agent::new(Some(root.to_path_buf())).await.unwrap();
     ToolContext {
         agent,
@@ -6641,6 +6652,78 @@ async fn a_project_wide_search_does_not_ask_workspace_symbol_of_a_server_that_la
     assert!(
         out.to_string().contains(".card-grid") && out.to_string().contains("a.css"),
         "the per-file pass must find the selector: {out}"
+    );
+}
+
+/// Records when each language's server is asked for, and keeps `slow` waiting 300 ms before it is
+/// ready. Every language is served by the same mock client.
+struct StartOrderProvider {
+    client: Arc<crate::lsp::mock::MockLspClient>,
+    slow: &'static str,
+    log: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[async_trait::async_trait]
+impl crate::lsp::ops::LspProvider for StartOrderProvider {
+    async fn get_or_start(
+        &self,
+        language: &str,
+        _workspace_root: &std::path::Path,
+        _mux_override: Option<bool>,
+    ) -> anyhow::Result<Arc<dyn crate::lsp::ops::LspClientOps>> {
+        self.log.lock().unwrap().push(format!("asked {language}"));
+        if language == self.slow {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        self.log.lock().unwrap().push(format!("ready {language}"));
+        Ok(Arc::clone(&self.client) as Arc<dyn crate::lsp::ops::LspClientOps>)
+    }
+
+    async fn notify_file_changed(&self, _path: &std::path::Path) {}
+
+    async fn shutdown_all(&self) {}
+}
+
+/// On a cold start the first call after a restart paid the `css` and `html` server starts one
+/// after the other, after every `workspace/symbol` leg had ended (2450 ms on 2026-12-13, the legs
+/// done at 1.03 s). A language whose server lacks `workspace/symbol` gets its server asked for
+/// together with the legs, so its start overlaps theirs.
+#[tokio::test]
+async fn a_project_wide_search_starts_the_css_server_while_the_legs_run() {
+    use crate::tools::symbol::Symbols;
+
+    let (dir, client, _ctx) = restricted_search_fixture(1).await;
+    std::fs::create_dir_all(dir.path().join("static")).unwrap();
+    std::fs::write(
+        dir.path().join("static/a.css"),
+        ".card-grid { display: grid; }\n",
+    )
+    .unwrap();
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ctx = ctx_with_provider(
+        dir.path(),
+        Arc::new(StartOrderProvider {
+            client,
+            slow: "rust",
+            log: log.clone(),
+        }),
+    )
+    .await;
+
+    Symbols
+        .call(json!({"name": "card-grid"}), &ctx)
+        .await
+        .unwrap();
+
+    let log = log.lock().unwrap().clone();
+    let position = |entry: &str| {
+        log.iter()
+            .position(|l| l == entry)
+            .unwrap_or_else(|| panic!("no `{entry}` in {log:?}"))
+    };
+    assert!(
+        position("asked css") < position("ready rust"),
+        "the css server must be asked for while the rust leg waits: {log:?}"
     );
 }
 
@@ -13908,4 +13991,146 @@ async fn edit_code_rename_outside_the_root_refuses_without_naming_an_approval() 
     assert!(!text.contains("approve_"), "{text}");
     assert!(!text.contains("@ack_"), "rename mints no handle: {text}");
     assert!(text.contains("project root"), "{text}");
+}
+
+// --- CAP-18: write answers name the post-write lines and the checks that passed ---
+
+/// `src/lib.rs` holds `a` (lines 1-3) and `b` (lines 4-6); the mock LSP knows both.
+async fn lines_checked_fixture() -> (tempfile::TempDir, ToolContext, std::path::PathBuf) {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = root.join("src").join("lib.rs");
+    std::fs::write(
+        &file,
+        "fn a() -> u8 {\n    1\n}\nfn b() -> u8 {\n    2\n}\n",
+    )
+    .unwrap();
+    let sym = |name: &str, start: u32, end: u32| SymbolInfo {
+        name: name.to_string(),
+        name_path: name.to_string(),
+        kind: SymbolKind::Function,
+        file: file.clone(),
+        start_line: start,
+        end_line: end,
+        start_col: 3,
+        children: vec![],
+        range_start_line: None,
+        detail: None,
+    };
+    let lsp = MockLspProvider::with_client(
+        MockLspClient::new().with_symbols(&file, vec![sym("a", 0, 2), sym("b", 3, 5)]),
+    );
+    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+    let ctx = ToolContext {
+        agent,
+        lsp,
+        output_buffer: buf(),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    };
+    (dir, ctx, file)
+}
+
+#[tokio::test]
+async fn edit_code_replace_answers_the_new_lines_and_keeps_the_old_range() {
+    let (_dir, ctx, _file) = lines_checked_fixture().await;
+
+    let out = EditCode
+        .call(
+            json!({
+                "action": "replace", "symbol": "a", "path": "src/lib.rs",
+                "body": "fn a() -> u8 {\n    let x = 1;\n    let y = x;\n    y\n}",
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(out["lines"], json!(["2-4"]), "{out}");
+    assert_eq!(
+        out["replaced_lines"], "1-3",
+        "the OLD range keeps its meaning: {out}"
+    );
+    assert_eq!(out["checked"], json!(["syntax", "symbols"]), "{out}");
+}
+
+#[tokio::test]
+async fn edit_code_remove_names_the_seam() {
+    let (_dir, ctx, file) = lines_checked_fixture().await;
+
+    let out = EditCode
+        .call(
+            json!({"action": "remove", "symbol": "a", "path": "src/lib.rs"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "fn b() -> u8 {\n    2\n}\n"
+    );
+    assert_eq!(out["lines"], json!(["1-1"]), "the seam at the top: {out}");
+    assert_eq!(out["removed_lines"], "1-3", "{out}");
+    assert_eq!(out["checked"], json!(["syntax", "symbols"]), "{out}");
+}
+
+#[tokio::test]
+async fn edit_code_insert_names_the_inserted_lines() {
+    let (_dir, ctx, file) = lines_checked_fixture().await;
+
+    let out = EditCode
+        .call(
+            json!({
+                "action": "insert", "symbol": "b", "path": "src/lib.rs",
+                "body": "fn c() -> u8 {\n    3\n}", "position": "after",
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    // The range must cover the inserted function, whatever separator line the insert adds.
+    let written = std::fs::read_to_string(&file).unwrap();
+    let lines = out["lines"].as_array().expect("lines is an array");
+    assert_eq!(lines.len(), 1, "one inserted block: {out}");
+    let (a, b) = lines[0].as_str().unwrap().split_once('-').unwrap();
+    let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+    let named: Vec<&str> = written.lines().skip(a - 1).take(b - a + 1).collect();
+    assert!(
+        named.contains(&"fn c() -> u8 {") && named.contains(&"    3"),
+        "the named lines must hold the inserted function: {named:?} of\n{written}"
+    );
+    assert_eq!(out["checked"], json!(["syntax"]), "{out}");
+}
+
+#[test]
+fn edit_code_checked_lists_only_what_ran_and_passed() {
+    use crate::symbol::edit::CorruptionVerdict::{Clean, Unverified};
+    use crate::tools::write_report::Check::{Symbols, Syntax};
+    let rs = std::path::Path::new("a.rs");
+    let c = std::path::Path::new("a.c");
+    let checked = super::edit_code::checked_for;
+    assert_eq!(
+        checked(&Clean, rs, "fn a() {}\n", true),
+        vec![Syntax, Symbols]
+    );
+    // No AST on either side of the write: nothing compared the symbols.
+    assert_eq!(checked(&Clean, rs, "fn a() {}\n", false), vec![Syntax]);
+    // No grammar for C: nothing was parsed.
+    assert!(checked(&Clean, c, "int f( {\n", false).is_empty());
+    // The file does not parse after the write.
+    assert_eq!(checked(&Clean, rs, "fn a( {\n", true), vec![Symbols]);
+    // Symbol extraction failed: only `corruption_check: "skipped"` speaks.
+    assert!(checked(&Unverified, rs, "fn a() {}\n", true).is_empty());
 }

@@ -680,7 +680,19 @@ impl LspClient {
                 }
             }
         } else if let Some(method) = msg.get("method").and_then(|v| v.as_str()) {
-            tracing::debug!("{}: {}", notification_label, method);
+            // The text of a server message says what the server is doing (pyright: how many
+            // files it found, when its analysis starts); the method alone does not.
+            match msg.pointer("/params/message").and_then(|v| v.as_str()) {
+                Some(text) if matches!(method, "window/logMessage" | "window/showMessage") => {
+                    tracing::debug!(
+                        "{}: {} {}",
+                        notification_label,
+                        method,
+                        text.chars().take(300).collect::<String>()
+                    );
+                }
+                _ => tracing::debug!("{}: {}", notification_label, method),
+            }
             progress.observe(&msg, std::time::Instant::now());
         }
     }
@@ -1182,6 +1194,7 @@ impl LspClient {
             }
         }
         in_flight.sent = true;
+        tracing::debug!("lsp request sent");
 
         // Await response with timeout
         let outcome = tokio::time::timeout(timeout, rx).await;
@@ -1235,6 +1248,15 @@ impl LspClient {
             .into());
         }
 
+        tracing::debug!(
+            lsp_language = %self.language,
+            method,
+            uri = params
+                .pointer("/textDocument/uri")
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
+            "lsp notify"
+        );
         let msg = json!({
             "jsonrpc": "2.0",
             "method": method,
@@ -3088,6 +3110,86 @@ struct Point {
             .find(|l| l.contains("lsp response"))
             .unwrap_or_else(|| panic!("no lsp response line in the log:\n{log}"));
         assert!(line.contains("lsp_language=rust"), "{line}");
+    }
+
+    /// The slow `python` leg of 2026-12-13 could not be explained from `debug.log`: a bare pyright
+    /// answers `workspace/symbol` in 1 ms, and the log held neither what the codescout client had
+    /// sent it nor what the server said it was doing (the text of its `window/logMessage`). The
+    /// client logs, at DEBUG, each request when it is sent, each document notification with its file,
+    /// and the text of each server message.
+    #[tokio::test]
+    async fn the_client_logs_what_it_sends_and_what_the_server_says() {
+        use crate::logging::test_support::LogCapture;
+        let client = bare_client(
+            LspTransport::Socket {
+                socket_path: "/unused.sock".into(),
+            },
+            None,
+        )
+        .with_language("python");
+        let pending = client.pending.clone();
+        let answer = tokio::spawn(async move {
+            loop {
+                if let Some(tx) = pending.lock().unwrap().remove(&1) {
+                    let _ = tx.send(Ok(json!([])));
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+
+        let (capture, guard) = LogCapture::start(tracing::Level::DEBUG);
+        client
+            .request_with_timeout(
+                "workspace/symbol",
+                json!({"query": "x"}),
+                std::time::Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        client
+            .notify(
+                "textDocument/didOpen",
+                json!({"textDocument": {"uri": "file:///w/a.py", "languageId": "python", "version": 1, "text": "x = 1"}}),
+            )
+            .await
+            .unwrap();
+        LspClient::dispatch_lsp_message(
+            json!({"jsonrpc": "2.0", "method": "window/logMessage",
+                   "params": {"type": 3, "message": "Found 3977 source files"}}),
+            &client.pending,
+            &client.writer,
+            &ProgressTracker::default(),
+            "LSP server request",
+            "LSP notification",
+        )
+        .await;
+        drop(guard);
+        answer.await.unwrap();
+
+        let log = capture.text();
+        let has = |needles: &[&str]| log.lines().any(|l| needles.iter().all(|n| l.contains(n)));
+        assert!(
+            has(&[
+                "lsp request sent",
+                "lsp_method=workspace/symbol",
+                "lsp_language=python"
+            ]),
+            "no line for the sent request:\n{log}"
+        );
+        assert!(
+            has(&[
+                "lsp notify",
+                "textDocument/didOpen",
+                "file:///w/a.py",
+                "python"
+            ]),
+            "no line for the sent notification:\n{log}"
+        );
+        assert!(
+            has(&["window/logMessage", "Found 3977 source files"]),
+            "the server message text is not logged:\n{log}"
+        );
     }
 
     /// Registers a request that is waiting for an answer, as `request()` does.

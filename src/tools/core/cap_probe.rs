@@ -1020,6 +1020,19 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             cited_test: "the_root_view_says_how_many_hot_entries_it_shows_of_how_many",
         },
     },
+    // -- src/tools/write_report.rs --
+    ProbeRow {
+        // BOUND: the cited test changes 15 separate lines against `MAX_RANGES` 10. The answer's
+        // `lines` array then ends in `"+5 more"`, written by `changed_lines`.
+        id: "write_report.lines",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("+5 more"),
+            mutation: Mutation::NotYet(
+                "the marker push in changed_lines has not been deleted and the test observed red",
+            ),
+            cited_test: "more_than_ten_ranges_are_capped",
+        },
+    },
     // -- src/librarian/preview/default.rs --
     ProbeRow {
         // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited

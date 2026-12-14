@@ -27,6 +27,7 @@ pub const PROMPT_SOURCES: &[&str] = &[
     "src/prompts/guides/project-activation-bootstrap-reminder.md",
     "src/prompts/guides/project-activation-bootstrap-subagent.md",
     "src/prompts/guides/scribe.md",
+    "src/prompts/guides/context-miner.md",
     "src/prompts/guides/scripting.md",
     "src/prompts/guides/symbol-navigation.md",
     "src/prompts/guides/tracker-conventions.md",

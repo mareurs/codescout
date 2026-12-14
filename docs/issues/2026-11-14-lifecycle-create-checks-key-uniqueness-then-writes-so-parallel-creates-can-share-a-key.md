@@ -1,10 +1,11 @@
 ---
 id: e620f5f67712182b
 kind: bug
-status: open
+status: wontfix
 title: 'Lifecycle create checks key uniqueness, then writes: two parallel creates in different collections can share a key'
 tags:
 - cluster/unclassified
+closed: 2026-11-17
 opened: 2026-11-14
 severity: low
 unverified: Reproduction not run. The race is read from the code by two reviewers; no test shows two parallel creates both passing.
@@ -34,7 +35,9 @@ Branch `integration/identity-lifecycle-20261114` at `18e0ad3c2`. Not on `experim
 
 ## Root cause
 
-Unknown beyond the code reading above. The key is unique across the repository (the lowercase file stem), but the only atomic guard is per path.
+The premise is false for every caller. `entry_mode` and `collection_mode` have one caller each (`create.rs`, the `doc` tool's `create` action). `doc(action="create")` is a write call: `adapter.rs` `is_write` returns true for every advertised `doc` action that is not a read, and the test `an_unadvertised_or_missing_doc_action_is_not_a_write_and_every_advertised_one_keeps_its_answer` pins that (55 adapter tests pass, run 2026-11-17). `CodeScoutServer::acquire_write_guard_if_writing` (`src/server.rs`) then takes the in-process async mutex and the `.codescout/write.lock` flock before the tool body runs, and holds both until the call ends. Two creates in one checkout therefore run one after the other, and the second `check_key` sees the first file. Two checkouts have two key spaces, so they cannot clash.
+
+Residual gap, not worth a fix: a create with `repo` naming a root other than the locked project's root, from two sessions whose active projects differ, holds two different locks. `repo` is a legacy argument.
 
 ## Evidence
 
@@ -59,7 +62,7 @@ Run the doctor after parallel creates. It reports duplicate keys.
 
 ## Resume
 
-Open. Parked in the memory `tracker-lifecycle-parked-items` (§ Parked from tools part 1). Pick up with plan L-B2 part 2 or when Plan D creates entries in bulk.
+Closed `wontfix` on 2026-11-17: the check and the write already run under the write gate. Reopen only with a captured pair of creates that both passed.
 
 ## References
 

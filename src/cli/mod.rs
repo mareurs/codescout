@@ -18,6 +18,7 @@ pub mod constitution_check;
 pub mod doc;
 pub mod doc_augment;
 pub mod doc_event;
+pub mod guide;
 pub mod help_grammar;
 pub mod hot_view;
 pub mod index;
