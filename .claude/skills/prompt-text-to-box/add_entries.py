@@ -11,9 +11,14 @@ TABLE.json:
 
 `features` files each feature entry. `fragments` files one fragment per segment, anchored at
 `<source>#@<name>`, with `**Holds:**`, `**Part of:** [[surface]]` and `**Provides:** [[feature key]]`.
-`feature` is the index into `features`; its key is read from the box by the title, so file the
-features first. A title that a live entry holds is answered with "do not file it again": that call
-counts as done, so a run that stopped halfway can run again. `--dry-run` prints the calls only.
+`feature` is the index into `features`. The key of a feature is read from the box: the one live
+`feature` entry with that title (none or two: refused), so file the features first.
+
+A run that stopped halfway can run again. A feature whose title a live entry holds is skipped. A
+fragment is skipped when a live fragment titled `<name>: …` exists, whatever its summary. `--dry-run`
+prints the calls only. Run from the repository root: `source` is read there. A segment of `source`
+that the table does not name is listed as a note; a fragment that names a segment `source` lacks is
+refused.
 """
 import json
 import re
@@ -22,7 +27,7 @@ import sys
 from pathlib import Path
 
 BOX = "context-engineering/composition"
-BOX_DIR = Path("docs/boxes") / BOX
+SEG = re.compile(r"^<!-- @seg (\S+) -->\s*$", re.M)
 
 
 class TableError(Exception):
@@ -32,9 +37,15 @@ class TableError(Exception):
 def load_table(path):
     """The table at `path`, or a TableError that names the first thing wrong with it."""
     table = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(table, dict):
+        raise TableError("the table is not a JSON object")
     for key in ("surface", "source", "features", "fragments"):
         if key not in table:
             raise TableError(f"the table has no `{key}`")
+    for key in ("features", "fragments"):
+        items = table[key]
+        if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+            raise TableError(f"`{key}` is not a list of objects")
     for n, f in enumerate(table["features"]):
         if not f.get("title") or not f.get("body"):
             raise TableError(f"feature {n} needs a title and a body")
@@ -49,24 +60,65 @@ def load_table(path):
         if frag["name"] in names:
             raise TableError(f"fragment {frag['name']} is listed twice")
         names.add(frag["name"])
-        if not isinstance(frag["feature"], int) or not 0 <= frag["feature"] < len(titles):
+        index = frag["feature"]
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(titles):
             raise TableError(f"fragment {frag['name']}: `feature` is not an index of `features`")
     return table
 
 
-def feature_key(title, box_dir=BOX_DIR):
-    """The entry key of the feature entry titled `title`: the stem of the file that holds that title."""
-    pattern = re.compile(r"^title: " + re.escape(title) + r"$", re.M)
-    for path in sorted(box_dir.glob("*.md")):
-        if pattern.search(path.read_text(encoding="utf-8")):
-            return path.stem
-    raise TableError(f"no feature entry titled {title!r}: file the features first")
+def segments_of(source, root=Path(".")):
+    """The segment names of the file `source`, in order: its `<!-- @seg NAME -->` lines."""
+    path = root / source
+    if not path.is_file():
+        raise TableError(f"`source` {source} is not a file under {root.resolve()}")
+    return SEG.findall(path.read_text(encoding="utf-8"))
 
 
-def fragment_body(frag, table, box_dir=BOX_DIR):
-    key = feature_key(table["features"][frag["feature"]]["title"], box_dir)
+def check_coverage(table, root=Path(".")):
+    """Refuse a fragment whose segment `source` lacks; return the segments that have no fragment."""
+    have = set(segments_of(table["source"], root))
+    named = {f["name"] for f in table["fragments"]}
+    unknown = sorted(named - have)
+    if unknown:
+        raise TableError(f"no segment of {table['source']} is named: {', '.join(unknown)}")
+    return sorted(have - named)
+
+
+def live(entries, kind):
+    return [e for e in entries if e.get("kind") == kind and e.get("status") == "current"
+            and not e.get("archived")]
+
+
+def feature_key(title, entries):
+    """The key of the one live feature entry titled `title`."""
+    found = [e["key"] for e in live(entries, "feature") if e.get("title") == title]
+    if not found:
+        raise TableError(f"no live feature entry titled {title!r}: file the features first")
+    if len(found) > 1:
+        raise TableError(f"{len(found)} live feature entries are titled {title!r}: {', '.join(found)}")
+    return found[0]
+
+
+def fragment_key(name, entries):
+    """The key of a live fragment titled `<name>: …`, or None."""
+    for e in live(entries, "fragment"):
+        if e.get("title", "").startswith(f"{name}: "):
+            return e["key"]
+    return None
+
+
+def fragment_body(frag, table, entries):
+    key = feature_key(table["features"][frag["feature"]]["title"], entries)
     return (f"**Holds:** {frag['holds']}\n\n**Part of:** [[{table['surface']}]]\n\n"
             f"**Provides:** [[{key}]]\n")
+
+
+def box_entries():
+    r = subprocess.run(["codescout", "box", BOX, "list", "--json"], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout)["entries"]
+    except (ValueError, KeyError):
+        raise TableError(f"`codescout box {BOX} list --json` gave no entries list: {r.stderr.strip()[-200:]}")
 
 
 def run(args, stdin, dry):
@@ -75,8 +127,6 @@ def run(args, stdin, dry):
         return
     r = subprocess.run(["codescout", "box", BOX, *args], input=stdin, capture_output=True, text=True)
     print((r.stdout + r.stderr).strip()[-300:])
-    if r.returncode == 2 and "do not file it again" in r.stdout + r.stderr:
-        return
     if r.returncode:
         sys.exit(f"FAILED: {args}")
 
@@ -88,12 +138,24 @@ def main(argv):
         sys.exit(__doc__)
     try:
         table = load_table(argv[0])
+        uncovered = check_coverage(table)
+        if uncovered:
+            print(f"note: {len(uncovered)} segment(s) of {table['source']} have no fragment in the "
+                  f"table: {', '.join(uncovered)}")
+        entries = box_entries()
         if argv[1] == "features":
             for f in table["features"]:
+                if any(e.get("title") == f["title"] for e in live(entries, "feature")):
+                    print(f"skip: a live feature is titled {f['title']!r}")
+                    continue
                 run(["add", "--kind", "feature", "--title", f["title"], "--text", "body", "-"], f["body"], dry)
         else:
             for frag in table["fragments"]:
-                body = fragment_body(frag, table)
+                have = fragment_key(frag["name"], entries)
+                if have:
+                    print(f"skip: {frag['name']} is filed as {have}")
+                    continue
+                body = fragment_body(frag, table, entries)
                 run(["add", "--kind", "fragment", "--title", f"{frag['name']}: {frag['summary']}",
                      "--anchor", f"{table['source']}#@{frag['name']}", "--text", "body", "-"], body, dry)
     except (TableError, OSError, json.JSONDecodeError) as e:
