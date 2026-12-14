@@ -172,16 +172,16 @@ What the triage found that was not an archive: the `structural_edit` row of `whi
 
 What the delete left behind: 33 of the 53 names are quoted as a memory name in about 100 places outside the boxes. Most are archived issues and plans, which describe history and are not edited. Six were comments in live code, scripts and tests; they now name the box entry (`057158dd2` for `src/server.rs`, `75695d737` for the other five). The gate on that change was green except one test (`companion_surfaces_reference_only_real_tools`) that a peer fixed in `171c66b20` after the gate had started; the test alone passes on the final tree, and the full gate was not run again. Lesson for the next delete: search for the topic names in code and scripts first, and write the box key in a comment, not a memory name.
 
-Left: stays (6 topics and `onboarding`; needs `src/map/mod.rs` `MEMORY_ROWS`, `src/map/gather.rs` and prompt edits with the gate) and Task 5 (refuse a shared memory write over 8 KB, `src/tools/memory/mod.rs`).
+Left: stays (6 topics and `onboarding`; needs `src/map/mod.rs` `MEMORY_ROWS`, `src/map/gather.rs` and prompt edits with the gate).
 
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
-**Files:** Modify `src/tools/memory/mod.rs`; its tests in `src/tools/memory/tests.rs`.
+**Done 2026-12-14 as `afbed0822`, in a form the scout changed.** The recon entry `2026-12-14-repo-memories-p2-task-5-puts-a-rule-of-this-repo-into` records why: the refusal is product code that every project runs, `knowledge/reference` is a box of this repository, three of the seven kept topics are over 8 KB already, and the growth that motivated the task stopped on 2026-11-19. The operator chose an opt-in cap (variant A).
 
-- [ ] **Step 1:** Test: a topic write of a shared topic over 8 KB is refused and names `knowledge/reference` as the target.
-- [ ] **Step 2:** Implement the refusal. A private topic and a member topic are not refused: they have no box yet.
-- [ ] **Step 3:** Update `src/prompts/` text that names the topic read as the way to get repo knowledge (`project-activation-bootstrap*.md`, `workspace_onboarding_prompt.md`), following `src/prompts/README.md`.
-- [ ] **Step 4:** Run `./scripts/gate.sh`.
+- `[memory] topic_cap_bytes` in `.codescout/project.toml`, off by default (`src/config/project.rs`).
+- `guarded_write` and `guarded_section_write` take `cap: Option<usize>` and refuse as `GuardedWriteError::OverCap` a write that leaves the topic over the cap and larger than it was. A topic over the cap may shrink or stay. `force` does not lift it. The tool, the section verbs (`add`, `edit`, `drop`) and the dashboard (409) all reach it.
+- The private store and a `project_id` topic have no cap. `write_onboarding_memories` still calls `store.write` and is not capped: its text is small and generated.
+- Steps 3 (prompt text) and the 8 KB default of the first plan are dropped: an opt-in cap changes no prompt. This repository does not set the key yet: `.codescout/project.toml` is ignored by git, so the setting would be local to one machine.
 
 ## Not in this plan
 
