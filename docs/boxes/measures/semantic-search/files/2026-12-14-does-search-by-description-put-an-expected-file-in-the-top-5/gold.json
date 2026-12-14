@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "note": "Expected files were fixed from the file tree before the first run. Never edit a question after a result; add one. A path ending in / matches any file below it.",
+  "workspaces": [
+    {
+      "name": "codescout",
+      "root": "{repo}",
+      "project_id": null,
+      "questions": [
+        {"q": "split a source file into chunks that follow the syntax tree", "expected": ["src/embed/ast_chunker.rs"]},
+        {"q": "download and run an embedding model on the local machine", "expected": ["crates/codescout-embed/src/local.rs"]},
+        {"q": "notice that the index no longer matches the files on disk", "expected": ["src/retrieval/drift.rs"]},
+        {"q": "stop two processes from indexing the same project at the same time", "expected": ["src/retrieval/index_lock.rs", "src/retrieval/index_owner.rs"]},
+        {"q": "load the vector search extension into a sqlite connection", "expected": ["src/sqlite_vec_ext.rs"]},
+        {"q": "find the section of a markdown file under a given heading", "expected": ["src/markdown/"]}
+      ]
+    },
+    {
+      "name": "eduplanner-ui",
+      "root": "{mirela}",
+      "project_id": "eduplanner-ui",
+      "questions": [
+        {"q": "let the user pick a room that is free at a given time", "expected": ["eduplanner-ui/src/hooks/api/useFindRoom.ts", "eduplanner-ui/src/hooks/api/useRoomAvailability.ts"]},
+        {"q": "client state that remembers which lessons are selected on the calendar", "expected": ["eduplanner-ui/src/stores/lessonSelectionStore.ts"]},
+        {"q": "track whether the backend can be reached right now", "expected": ["eduplanner-ui/src/stores/connectivityStore.ts"]},
+        {"q": "parse server-sent events from a streaming http response", "expected": ["eduplanner-ui/src/lib/sse/"]},
+        {"q": "keep the login token in browser storage", "expected": ["eduplanner-ui/src/lib/auth/token-storage.ts"]},
+        {"q": "stream the answer of the chat assistant into the screen", "expected": ["eduplanner-ui/src/hooks/api/useChatStream.ts", "eduplanner-ui/src/stores/chatStore.ts"]}
+      ]
+    },
+    {
+      "name": "eduplanner-mobile",
+      "root": "{mirela}",
+      "project_id": "eduplanner-mobile",
+      "questions": [
+        {"q": "who is signed in and which tokens they hold", "expected": ["eduplanner-mobile/src/store/auth.ts"]},
+        {"q": "remember which language the user chose", "expected": ["eduplanner-mobile/src/store/language.ts"]},
+        {"q": "light or dark appearance preference", "expected": ["eduplanner-mobile/src/store/theme.ts"]},
+        {"q": "the list of notices the user has received", "expected": ["eduplanner-mobile/src/store/notifications.ts", "eduplanner-mobile/src/screens/notifications/"]},
+        {"q": "a teacher states when they can and cannot teach", "expected": ["eduplanner-mobile/src/store/availability.ts", "eduplanner-mobile/src/screens/availability/"]},
+        {"q": "show what changed in the app since the last version", "expected": ["eduplanner-mobile/src/store/changelog.ts", "eduplanner-mobile/src/screens/changelog/"]}
+      ]
+    }
+  ]
+}
