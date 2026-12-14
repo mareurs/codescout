@@ -531,7 +531,7 @@ def tmpdir_lines(root):
 
 
 def test_nextest_lanes_get_a_private_tmpfs_tmpdir(tmp_path):
-    # Measured 2026-11-05 (memory research/gate-tmpdir-tmpfs-20261105): the nextest phase ran faster with
+    # Measured 2026-11-05 (box knowledge/reference, entry `gate-tmpdir-on-tmpfs-vs-btrfs-for-the-nextest-test-phase`): the nextest phase ran faster with
     # TMPDIR on tmpfs in 3 of 3 pairs. Only the nextest commands get it; clippy and the doctest steps
     # keep the caller's TMPDIR, because those were not measured.
     fixture = gate_fixture(tmp_path)

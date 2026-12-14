@@ -743,7 +743,7 @@ SCANNED_OPENERS="$(awk '!inb && /<<[A-Za-z_][A-Za-z_0-9]*$/{n++; inb=1; d=$0; su
 
 # CONTROL 2 — POSITIVE, by mutating the production scanner's INPUT. "Never selects the wrong
 # one" and "never selects one at all" are the same assertion until something pins the
-# accepting case (.codescout/memories/test-design-discipline.md). So inject one live backtick
+# accepting case (box knowledge/reference, entry `test-design-discipline-1-of-2-one-test-per-branch-both-sides`; closed, `show <key> --full --all`). So inject one live backtick
 # into every body of a COPY and require the scanner to find one hit per body. Invariant to
 # banner length and to rewording; red exactly when the selector goes stale or an opener form
 # appears that it cannot see.
