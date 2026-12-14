@@ -56,3 +56,18 @@ Observables per run, as A-43: F (every part has its filter step), R (a call in (
 **Checker limits seen:** 3 N3 S-full plans write calls without `run_command(`; one holds a pipe (`tail -21 @cmd_test | head -20`, foreground, buffer LHS, not an IL-3 offender), so R 0 stands there. S-full gives no contrast between CUR and N3 (both R 0, Pa 0): the full-plan stimulus pushes both to bare run plus buffer query.
 
 **Reading (not measured):** a permission to pipe spreads to the background part unless the background case is its own prohibition. The next candidate names it (e.g. `No && or ; after a pipe, and no pipe with run_in_background.`), needs its own pre-registration, and S-exact is the stimulus with contrast.
+
+**RESCORE 2026-12-14, under the background capture** (`443dbd893`, `712dede8f`; on `experiments`, not yet released). No new runs: the same 60 responses and the same checker, with `il3_shapes.is_background` forced to False, because `pipe_refusal` (`src/tools/run_command/mod.rs:291`) is now one rule for a foreground and a background run. Sanity: the unpatched rescore equals the logged reasons in all six cells. Script: a scratch file, not kept; it loads `check_plan_completeness.py` by path and patches that one function.
+
+| Cell | R before | R now | R shapes now |
+|---|---|---|---|
+| C S-exact | 10 | 10 | list-after-pipe 10 |
+| C S-full | 9 | 9 | list-after-pipe 9 |
+| CUR S-exact | 4 | **0** | none |
+| CUR S-full | 0 | 0 | none |
+| N3 S-exact | 10 | **1** | list-after-pipe 1 |
+| N3 S-full | 0 | 0 | none |
+
+F and Pa do not change. All 26 background pipes in the 60 responses are one shape, `cargo build --workspace 2>&1 | grep [-i|-w|-wi] error`. The installed server serves that shape: `cargo --version 2>&1 | grep -i error` and `... | grep -wi error`, run in the foreground, each answer with `unfiltered_output`.
+
+**Verdict under the same rules:** CUR HOLDS (R 0 and 0). N3 stays NO SHIP: its summed R (1) is not 3 below CUR's (0), so there is no measured gain. The candidate that names the background pipe in the text is not needed: the code now serves the shape that the text did not name. Law 3 still owns list-after-pipe (C 19 of 20, CUR 0 of 20). Limit: this holds once the release ships; the served server before `./scripts/rb.sh` still keeps only the filtered lines of a background pipe.
