@@ -49,7 +49,6 @@ memory.refresh_anchors 19
 artifact.delete 18
 memory.remember 17
 onboarding 13
-call_graph 11
 index.verify 11
 workspace.list_projects 11
 artifact_event.list 8

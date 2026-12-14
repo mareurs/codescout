@@ -99,8 +99,8 @@ Pass `detail_level: "full"` to any tool that supports it:
 
 > **Status:** experimental — see [Experimental Features](../experimental/index.md).
 
-Some locator tools — `grep`, `references`, `tree`, `symbols`, and
-`call_graph` — emit **ripgrep-faithful plain text** instead of JSON when the
+Some locator tools — `grep`, `references`, `tree`, and
+`symbols` — emit **ripgrep-faithful plain text** instead of JSON when the
 result fits inline. The wire form is selected by the tool (declared as
 `OutputForm::Text` in the `Tool` trait), not by a parameter.
 
@@ -147,7 +147,6 @@ context for the actual work.
 | `references` | yes | One line per reference |
 | `tree` (with glob) | yes | One path per line |
 | `symbols` | yes | Name + kind + file:line |
-| `call_graph` | yes | File-grouped edge tree, top-20 files with `… N more` |
 
 `semantic_search`, `memory(list|read)`, and `IndexStatus` are queued to
 opt in — see `docs/ROADMAP.md` *What's Next*.

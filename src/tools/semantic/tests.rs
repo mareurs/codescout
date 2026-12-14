@@ -262,11 +262,14 @@ fn preview_truncation_works() {
     assert_eq!(truncate("short"), "short");
 }
 
-#[tokio::test]
-async fn semantic_search_schema_has_scope() {
+#[test]
+fn semantic_search_schema_does_not_advertise_the_library_scope() {
     let schema = SemanticSearch.input_schema();
     let props = schema["properties"].as_object().unwrap();
-    assert!(props.contains_key("scope"), "should accept scope parameter");
+    assert!(
+        !props.contains_key("scope"),
+        "`scope` still parses but is not advertised"
+    );
 }
 
 #[test]

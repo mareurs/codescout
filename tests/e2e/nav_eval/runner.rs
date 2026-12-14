@@ -1,10 +1,10 @@
 use crate::e2e::nav_eval::matchers::{
-    match_call_graph, match_references, match_symbol_at_def, match_symbols, MatchResult,
+    match_references, match_symbol_at_def, match_symbols, MatchResult,
 };
 use crate::e2e::nav_eval::types::{Case, Expected, ToolUnderTest, Verdict};
 use codescout::agent::Agent;
 use codescout::lsp::manager::LspManager;
-use codescout::tools::symbol::{CallGraph, References, SymbolAt, Symbols};
+use codescout::tools::symbol::{References, SymbolAt, Symbols};
 use codescout::tools::{Tool, ToolContext};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -85,7 +85,6 @@ async fn invoke(ctx: &ToolContext, case: &Case) -> anyhow::Result<serde_json::Va
         ToolUnderTest::Symbols => Symbols.call(case.input.clone(), ctx).await,
         ToolUnderTest::SymbolAt => SymbolAt.call(case.input.clone(), ctx).await,
         ToolUnderTest::References => References.call(case.input.clone(), ctx).await,
-        ToolUnderTest::CallGraph => CallGraph.call(case.input.clone(), ctx).await,
     }
 }
 
@@ -126,10 +125,6 @@ fn grade(case: &Case, result: anyhow::Result<serde_json::Value>) -> MatchResult 
                 must_not_include,
                 min_count,
             } => match_references(&value, must_include, must_not_include, *min_count),
-            Expected::CallGraph {
-                must_include_edges,
-                must_not_include_edges,
-            } => match_call_graph(&value, must_include_edges, must_not_include_edges),
             Expected::NoResult => MatchResult {
                 verdict: Verdict::SilentWrong,
                 evidence: format!("expected RecoverableError; got Ok: {value}"),

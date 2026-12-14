@@ -27,7 +27,7 @@ pub(crate) fn references_completeness_hint(refs_total: usize, call_sites: usize)
         Some(format!(
             "references found {refs_total}, but call-hierarchy found {call_sites} call sites — \
              rust-analyzer's textDocument/references is incomplete for this symbol. \
-             Use call_graph(symbol, direction=\"callers\") for the authoritative caller set."
+             Use grep(pattern, whole_word=true) for the call sites."
         ))
     } else {
         None
@@ -267,7 +267,7 @@ pub(crate) fn corroboration_incomplete_warning(
     }
     let gap = scan.coverage.describe()?;
     Some(format!(
-        "LSP returned 0 references outside the definition file, and the text-scan cross-check for `{ident}` {gap} — so this zero is unconfirmed, not a proven absence. Corroborate with grep / call_graph(direction='callers') before treating this symbol as unused."
+        "LSP returned 0 references outside the definition file, and the text-scan cross-check for `{ident}` {gap} — so this zero is unconfirmed, not a proven absence. Corroborate with grep(pattern, whole_word=true) before treating this symbol as unused."
     ))
 }
 
@@ -459,14 +459,8 @@ pub(super) fn is_server_timeout(e: &anyhow::Error) -> bool {
 }
 
 /// A first-attempt server timeout as a `RecoverableError` that keeps its message and names the
-/// fallback: the server is still starting (`cold`) or busy, and grep / call_graph answer meanwhile.
-pub(super) fn timeout_with_fallback(
-    e: &anyhow::Error,
-    ident: &str,
-    name_path: &str,
-    rel_path: &str,
-    cold: bool,
-) -> anyhow::Error {
+/// fallback: the server is still starting (`cold`) or busy, and grep answers meanwhile.
+pub(super) fn timeout_with_fallback(e: &anyhow::Error, ident: &str, cold: bool) -> anyhow::Error {
     let state = if cold {
         "The server is still starting or indexing"
     } else {
@@ -480,9 +474,7 @@ pub(super) fn timeout_with_fallback(
         .unwrap_or_else(|| e.to_string());
     crate::error::RecoverableError::with_hint(
         message,
-        format!(
-            "{state}. Meanwhile use grep(pattern=\"{ident}\", whole_word=true) or call_graph(symbol=\"{name_path}\", path=\"{rel_path}\", direction=\"callers\"), then retry."
-        ),
+        format!("{state}. Meanwhile use grep(pattern=\"{ident}\", whole_word=true), then retry."),
     )
     .into()
 }
@@ -498,7 +490,7 @@ fn signal_warning(
     waited_secs: Option<f32>,
 ) -> Option<(String, Cause)> {
     const CORROBORATE: &str =
-        "corroborate with grep / call_graph(direction='callers') before treating this symbol as unused.";
+        "corroborate with grep(pattern, whole_word=true) before treating this symbol as unused.";
     let tail = |rerun: &str| {
         match waited_secs {
         None => format!(" {rerun}, or {CORROBORATE}"),
@@ -693,8 +685,6 @@ impl References {
                 return Err(timeout_with_fallback(
                     &e,
                     ident,
-                    name_path,
-                    rel_path,
                     used_now().0.cold_start_window_open(),
                 ));
             }
@@ -915,17 +905,7 @@ impl Tool for References {
                 "symbol": { "type": "string", "description": "Symbol identifier (e.g. 'MyStruct/my_method')" },
                 "path": { "type": "string", "description": "File containing the symbol" },
                 "offset": { "type": "integer", "description": "Skip N results; overflow.next_offset says where to go on" },
-                "limit": { "type": "integer", "description": "Max results (default 200)" },
-                "scope": {
-                    "description": "'project' (default), 'libraries', 'all', or 'lib:<name>' — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
-                    "default": "project",
-                    // Nested combinator, not root-level — see the identical comment in
-                    // src/tools/symbol/symbols.rs's "scope" property for the full rationale.
-                    "oneOf": [
-                        { "type": "string", "enum": ["project", "libraries", "all"] },
-                        { "type": "string", "pattern": "^lib:.+$" }
-                    ]
-                }
+                "limit": { "type": "integer", "description": "Max results (default 200)" }
             }
         })
     }

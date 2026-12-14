@@ -2000,25 +2000,20 @@ println!("{} {}", x, y);
     }
 }
 
-#[tokio::test]
-async fn symbols_schema_includes_scope() {
-    let tool = Symbols;
-    let schema = tool.input_schema();
-    assert!(schema["properties"]["scope"].is_object());
-}
-
-#[tokio::test]
-async fn get_symbols_overview_schema_includes_scope() {
-    let tool = Symbols;
-    let schema = tool.input_schema();
-    assert!(schema["properties"]["scope"].is_object());
-}
-
-#[tokio::test]
-async fn find_referencing_symbols_schema_includes_scope() {
-    let tool = References;
-    let schema = tool.input_schema();
-    assert!(schema["properties"]["scope"].is_object());
+/// The library `scope` is not advertised: 12 calls in 36 days carried it. The parameter still
+/// parses (`Scope::parse` in `library::scope`), so a caller that learned it from the output of
+/// `workspace(action="register_library")` keeps working, and this test pins only the schema.
+#[test]
+fn the_library_scope_is_not_in_the_schema_of_symbols_or_references() {
+    for (name, schema) in [
+        ("symbols", Symbols.input_schema()),
+        ("references", References.input_schema()),
+    ] {
+        assert!(
+            schema["properties"].get("scope").is_none(),
+            "`{name}` does not advertise `scope`"
+        );
+    }
 }
 
 #[tokio::test]
@@ -7324,7 +7319,7 @@ fn corroborate_scan_ignores_a_compiled_twin_of_the_definition_file() {
 
     assert!(scan.hits.is_empty(), "the twin is not a use: {scan:?}");
     assert!(
-        scan.coverage.is_complete(),
+        scan.coverage.describe().is_none(),
         "and the twins must not spend the file budget (cap 2, one real candidate): {scan:?}"
     );
     // A `.js` with no `.ts` source is real source and still corroborates.
@@ -7437,7 +7432,7 @@ fn corroborate_scan_does_not_cross_into_another_language_family() {
 
     assert!(scan.hits.is_empty(), "{scan:?}");
     assert!(
-        scan.coverage.is_complete(),
+        scan.coverage.describe().is_none(),
         "other-language files are not unexamined candidates, so nothing is left unexamined: \
          {scan:?}"
     );
@@ -9377,40 +9372,6 @@ async fn position_tools_say_what_to_do_for_a_directory_or_a_non_source_path() {
             );
         }
     }
-}
-
-#[tokio::test]
-async fn call_graph_honors_workspace_override_for_relative_path() {
-    use crate::tools::symbol::call_graph::CallGraph;
-
-    let dir_a = tempdir().unwrap();
-    let dir_b = tempdir().unwrap();
-    std::fs::create_dir_all(dir_a.path().join(".codescout")).unwrap();
-    std::fs::create_dir_all(dir_b.path().join(".codescout")).unwrap();
-    std::fs::write(dir_a.path().join("pin_marker.txt"), "x").unwrap();
-    let root_a = std::fs::canonicalize(dir_a.path()).unwrap();
-
-    let agent = Agent::new(Some(dir_b.path().to_path_buf())).await.unwrap();
-    let mut ctx = test_ctx_with_agent(agent);
-    ctx.workspace_override = Some(root_a);
-
-    let err = CallGraph
-        .call(
-            json!({ "symbol": "Whatever", "path": "pin_marker.txt" }),
-            &ctx,
-        )
-        .await
-        .unwrap_err()
-        .to_string();
-
-    assert!(
-        !err.contains("path not found"),
-        "pinned relative path must resolve against workspace A, not default B; got: {err}"
-    );
-    assert!(
-        err.contains("unsupported file type"),
-        "resolution should reach get_lsp_client's language guard on the .txt marker; got: {err}"
-    );
 }
 
 #[tokio::test]

@@ -222,7 +222,7 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
                 ));
             }
             table.push_str(
-                "\nUse `project_id: \"<id>\"` in `search_by_description` / `memory` to scope to a specific project, or pass an absolute workspace path on a single call to pin it. `symbols` has no project param — scope it with `path` (its `scope` is a different axis: project/libraries/all).\n",
+                "\nUse `project_id: \"<id>\"` in `search_by_description` / `memory` to scope to a specific project, or pass an absolute workspace path on a single call to pin it. `symbols` has no project param — scope it with `path`.\n",
             );
             segs.push(StatusSegment {
                 text: table,
@@ -558,6 +558,7 @@ pub const GUIDE_TOPICS: &[&str] = &[
     "project-activation-bootstrap",
     "scribe",
     "context-miner",
+    "write-answers",
 ];
 
 /// The topics `get_guide` lists, advertises in its schema and names in its unknown-topic reply.
@@ -788,6 +789,7 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
         }
         "scribe" => Some(assembled!("guides/scribe.md")),
         "context-miner" => Some(assembled!("guides/context-miner.md")),
+        "write-answers" => Some(assembled!("guides/write-answers.md")),
         _ => None,
     }
 }
@@ -2675,6 +2677,7 @@ mod tests {
             prompt_file!(include_str!("guides/tracker-conventions.md")),
             prompt_file!(include_str!("guides/scribe.md")),
             prompt_file!(include_str!("guides/context-miner.md")),
+            prompt_file!(include_str!("guides/write-answers.md")),
             prompt_file!(include_str!("guides/scripting.md")),
             prompt_file!(include_str!("guides/progressive-disclosure.md")),
             prompt_file!(include_str!("guides/symbol-navigation.md")),
@@ -4930,10 +4933,6 @@ mod tests {
         (
             "architecture.md",
             "it lists the call forms the tool-surface collapse retired, so no surface reintroduces them",
-        ),
-        (
-            "test-design-discipline.md",
-            "a lesson about the hook chain of the retired `edit_markdown`, kept as history",
         ),
     ];
 

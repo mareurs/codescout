@@ -163,61 +163,6 @@ pub fn match_references(
     }
 }
 
-pub fn match_call_graph(
-    value: &Value,
-    must_include_edges: &[(String, String)],
-    must_not_include_edges: &[(String, String)],
-) -> MatchResult {
-    // Merge callers + callees arrays; each edge uses "caller"/"callee" keys.
-    let mut edges_concat: Vec<(String, String)> = vec![];
-    for key in ["callers", "callees"] {
-        if let Some(arr) = value.get(key).and_then(|v| v.as_array()) {
-            for e in arr {
-                let src = e
-                    .get("caller")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let dst = e
-                    .get("callee")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                edges_concat.push((src, dst));
-            }
-        }
-    }
-    let edge_pairs = edges_concat;
-
-    let missing: Vec<&(String, String)> = must_include_edges
-        .iter()
-        .filter(|e| !edge_pairs.contains(e))
-        .collect();
-    let forbidden_hit: Vec<&(String, String)> = must_not_include_edges
-        .iter()
-        .filter(|e| edge_pairs.contains(e))
-        .collect();
-
-    let evidence = format!("edge_pairs={edge_pairs:?}");
-
-    if !missing.is_empty() {
-        return MatchResult {
-            verdict: Verdict::SilentWrong,
-            evidence: format!("{evidence} — missing {missing:?}"),
-        };
-    }
-    if !forbidden_hit.is_empty() {
-        return MatchResult {
-            verdict: Verdict::Partial,
-            evidence: format!("{evidence} — forbidden present {forbidden_hit:?}"),
-        };
-    }
-    MatchResult {
-        verdict: Verdict::Correct,
-        evidence,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,22 +274,5 @@ mod tests {
         ]});
         let r = match_references(&v, &[rloc("a.rs", 10)], &[rloc("tests.rs", 99)], 1);
         assert_eq!(r.verdict, Verdict::Partial);
-    }
-
-    #[test]
-    fn cg_correct_with_required_edges() {
-        let v = json!({"callees": [
-            {"caller": "a", "callee": "b"},
-            {"caller": "b", "callee": "c"},
-        ]});
-        let r = match_call_graph(&v, &[("a".to_string(), "b".to_string())], &[]);
-        assert_eq!(r.verdict, Verdict::Correct);
-    }
-
-    #[test]
-    fn cg_silent_wrong_missing_edge() {
-        let v = json!({"callees": []});
-        let r = match_call_graph(&v, &[("a".to_string(), "b".to_string())], &[]);
-        assert_eq!(r.verdict, Verdict::SilentWrong);
     }
 }

@@ -18,7 +18,6 @@ The navigation tools (`symbols`, `references`) accept an optional **`scope`** pa
 | `symbols` | Find symbols by name pattern across the project or within a file; also provides a symbol tree for a file, directory, or glob |
 | `symbol_at` | Inspect a symbol at a position via LSP — definition location and/or hover (type + docs); auto-discovers libraries |
 | `references` | All callers and usages of a given symbol |
-| `call_graph` | Transitive call graph for a symbol — callers, callees, or both |
 | `edit_code` | Mutate a symbol: `action="replace"` rewrites a body, `action="insert"` injects adjacent code, `action="remove"` deletes a symbol, `action="rename"` renames across the codebase via LSP |
 
 ---
@@ -108,8 +107,7 @@ Just-in-time guidance, and the documents the librarian indexes.
 `doc` and `librarian` are not MCP tools. An agent runs them through `run_command` as
 `codescout call doc '<json>'` (find, read, create, update, move and link specs, plans, ADRs,
 trackers and bug files) and `codescout call librarian '<json>'` (context packing, reindex,
-staleness and reference audits, link scans, the `doctor` checks). `memory(box=…)` reaches
-boxes without the shell.
+staleness and reference audits, link scans, the `doctor` checks). Boxes are `codescout box`, also run through `run_command`.
 
 ---
 

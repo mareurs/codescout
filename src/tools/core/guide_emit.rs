@@ -435,8 +435,8 @@ mod tests {
 
     const PD: &str = "progressive-disclosure";
     const PD_CORE: [&str; 2] = ["Output budgets", "Reading a buffer"];
-    /// The eight tools that route an overflow to `progressive-disclosure`.
-    const PD_ROUTED_TOOLS: [&str; 8] = [
+    /// The seven tools that route an overflow to `progressive-disclosure`.
+    const PD_ROUTED_TOOLS: [&str; 7] = [
         "run_command",
         "grep",
         "read_file",
@@ -444,7 +444,6 @@ mod tests {
         "search_by_description",
         "symbols",
         "references",
-        "call_graph",
     ];
 
     /// The `§ <heading>` of each delivered section block, sorted.

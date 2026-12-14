@@ -747,15 +747,6 @@ impl Tool for SemanticSearch {
                 "path": { "type": "string", "description": "Search only this file or directory, relative to the selected index root (e.g. src/)." },
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
                 "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
-                "scope": {
-                    "description": "'project' (default), 'libraries', 'all', or 'lib:<name>'.",
-                    // Nested combinator, not root-level — see the identical comment in
-                    // src/tools/symbol/symbols.rs's "scope" property for the full rationale.
-                    "oneOf": [
-                        { "type": "string", "enum": ["project", "libraries", "all"] },
-                        { "type": "string", "pattern": "^lib:.+$" }
-                    ]
-                },
                 "include_memories": { "type": "boolean", "default": false, "description": "Also search semantic memories." },
                 "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Filter Markdown under archive/. 'only' searches archived Markdown. 'include' includes archives when docs are enabled." },
                 "project_id": { "type": "string", "description": "Filter to a workspace project ID." },

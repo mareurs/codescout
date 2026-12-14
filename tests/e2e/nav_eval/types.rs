@@ -7,7 +7,6 @@ pub enum ToolUnderTest {
     Symbols,
     SymbolAt,
     References,
-    CallGraph,
 }
 
 #[derive(Debug, Clone)]
@@ -36,10 +35,6 @@ pub enum Expected {
         must_include: Vec<RefLoc>,
         must_not_include: Vec<RefLoc>,
         min_count: usize,
-    },
-    CallGraph {
-        must_include_edges: Vec<(String, String)>,
-        must_not_include_edges: Vec<(String, String)>,
     },
     NoResult,
 }

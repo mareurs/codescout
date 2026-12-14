@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Which hook output field: Check on the real configs (2026-11-09, evening)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 - Claude Code: `buddy` 0.11.14, `codescout-companion` and `hint-echo` enabled in all four profiles; this session received the real hook's `grep` hint and `Parallel writes` hint.
@@ -17,3 +18,7 @@ status_since: 2026-12-13
 - Trust is bound to content, so any edit under `~/.codex/plugins/cache/` invalidates it again. Re-run the same repair, or re-approve with `/hooks` in Codex.
 
 **Part of:** [[which-hook-output-field-reaches-the-model-and-which-reaches]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. An install or trust check of 2026-11-09 and 2026-11-10 against Codex 0.167.0 and the plugin state of that day (for example hook approvals marked modified); it describes one machine state, not the channel mapping. The mapping stays in which-hook-output-field-result-same-in-both-harnesses.

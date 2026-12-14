@@ -2712,7 +2712,7 @@ async fn edit_file_replace_all_on_markdown_passes_through() {
 async fn edit_file_single_replace_on_markdown_no_longer_gated() {
     // Since edit_markdown folded into edit_file (Task 8), plain old_string/new_string
     // edits work uniformly regardless of extension and regardless of replace_all —
-    // only heading/action/frontmatter/heading-addressed edits[] trip the markdown
+    // only heading/action/heading-addressed edits[] trip the markdown
     // redirect. This is the negation of the old gate this test used to assert.
     let (dir, ctx) = project_ctx().await;
     let md_file = dir.path().join("doc.md");
@@ -2937,7 +2937,7 @@ async fn librarian_guard_fires_on_every_edit_file_write_path() {
 /// `docs/issues/2026-09-03-markdown-grammar-librarian-guard-has-zero-test-coverage.md`
 ///
 /// Both sites pass `Access::Write`. The guard refuses a declared `entry_prefix` on every
-/// write shape (a heading edit, a batch, a frontmatter patch), so the table's refusing rows
+/// write shape (a heading edit, a batch), so the table's refusing rows
 /// are ledgers, and a stamped `id:` is a control that must pass on each shape.
 ///
 /// **The `stamped` rows are the discriminators**: delete them and what remains is satisfied
@@ -2956,35 +2956,19 @@ async fn librarian_guard_fires_on_the_markdown_grammar_write_route() {
     const PLAIN: &str = "---\nkind: notes\n---\n\n## S\n\nalpha\n";
 
     // Every shape that routes into the heading grammar (`heading_grammar`, edit_file/mod.rs),
-    // chosen so the table spans a body edit, a batch and a frontmatter patch.
+    // chosen so the table spans a body edit and a batch.
     let heading_edit = json!({"heading": "## S", "action": "edit",
                               "old_string": "alpha", "new_string": "beta"});
     let batch_edit = json!({"edits": [{"heading": "## S", "action": "edit",
                                        "old_string": "alpha", "new_string": "beta"}]});
-    let frontmatter_edit = json!({"frontmatter": {"set": {"status": "fixed"}}});
 
     let cases: Vec<(&str, serde_json::Value, &str, &str, bool)> = vec![
-        // A stamped `id:` alone is not a refusal reason, for any access: the guard keeps a
-        // declared `entry_prefix` only.
-        (
-            "frontmatter",
-            frontmatter_edit.clone(),
-            "stamped",
-            STAMPED,
-            false,
-        ),
         // A ledger refuses every access, body writes included: its PREFIX-N counter is
         // server-allocated, so no direct write to it is safe.
         ("heading edit", heading_edit.clone(), "ledger", LEDGER, true),
         ("batch edits[]", batch_edit.clone(), "ledger", LEDGER, true),
-        (
-            "frontmatter",
-            frontmatter_edit.clone(),
-            "ledger",
-            LEDGER,
-            true,
-        ),
-        // A body edit on a merely-stamped file is ALLOWED, as is its frontmatter write.
+        // A stamped `id:` alone is not a refusal reason, for any access: the guard keeps a
+        // declared `entry_prefix` only. A body edit on a merely-stamped file is ALLOWED.
         (
             "heading edit",
             heading_edit.clone(),
@@ -3001,13 +2985,6 @@ async fn librarian_guard_fires_on_the_markdown_grammar_write_route() {
         ),
         // Controls: nothing about a plain markdown file is guarded, either access.
         ("heading edit", heading_edit.clone(), "plain", PLAIN, false),
-        (
-            "frontmatter",
-            frontmatter_edit.clone(),
-            "plain",
-            PLAIN,
-            false,
-        ),
     ];
 
     // Failures are ACCUMULATED, not asserted per row, and that is load-bearing rather than
@@ -5900,7 +5877,7 @@ async fn edit_file_passes_multiline_non_source() {
 #[tokio::test]
 async fn edit_file_md_gate_no_longer_blocks_non_insert() {
     // Since Task 8, plain old_string/new_string on .md is no longer gated at all —
-    // only heading/action/frontmatter/heading-addressed edits[] trip the markdown
+    // only heading/action/heading-addressed edits[] trip the markdown
     // redirect. This is the negation of the old gate this test used to assert.
     let (dir, ctx) = project_ctx().await;
     let md = dir.path().join("test.md");
@@ -7182,10 +7159,7 @@ async fn grep_identifier_pattern_adds_suggestion() {
         suggestion.contains("references(symbol='WriteMemory')"),
         "got: {suggestion}"
     );
-    assert!(
-        suggestion.contains("call_graph(symbol='WriteMemory'"),
-        "got: {suggestion}"
-    );
+    assert!(!suggestion.contains("call_graph"), "got: {suggestion}");
 }
 
 #[tokio::test]
@@ -8355,4 +8329,17 @@ async fn edit_file_on_an_already_broken_file_does_not_list_syntax() {
         .unwrap();
 
     assert_eq!(out["checked"], json!([]), "{out}");
+}
+
+#[test]
+fn the_three_content_writers_ask_for_the_write_answers_guide() {
+    use crate::tools::symbol::EditCode;
+    let none = json!({});
+    assert_eq!(EditFile.relevant_guide_topic(&none), Some("write-answers"));
+    assert_eq!(
+        CreateFile.relevant_guide_topic(&none),
+        Some("write-answers")
+    );
+    assert_eq!(EditCode.relevant_guide_topic(&none), Some("write-answers"));
+    assert!(crate::prompts::topic_body("write-answers").is_some());
 }

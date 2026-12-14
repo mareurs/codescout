@@ -71,7 +71,7 @@ cross it inline.
 
 Phase 1 is read-only delegation, and the exposed set is an explicit allowlist:
 
-`symbols` · `symbol_at` · `references` · `call_graph` · `tree` · `grep` ·
+`symbols` · `symbol_at` · `references` · `tree` · `grep` ·
 `semantic_search` · `read_file` · `get_guide`
 
 Every other tool — all writes, `run_command`, `workspace`, and every librarian

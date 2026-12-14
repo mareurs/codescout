@@ -892,9 +892,9 @@ async fn a_deterministic_error_on_a_later_attempt_keeps_the_partial_answer() {
 }
 
 /// (k) A first attempt that times out on the server (`LspClient::request_with_timeout`) names the
-/// cold window and the grep / call_graph fallback, instead of the generic "retry in a moment".
+/// cold window and the grep fallback, instead of the generic "retry in a moment".
 #[tokio::test]
-async fn a_first_attempt_timeout_offers_the_grep_and_call_graph_fallback() {
+async fn a_first_attempt_timeout_offers_the_grep_fallback() {
     let fx = fixture_scripted(true, |_, _| {
         vec![Err(
             "LSP request timed out after 30s: textDocument/references".to_string(),
@@ -927,10 +927,7 @@ async fn a_first_attempt_timeout_offers_the_grep_and_call_graph_fallback() {
         hint.contains("grep(pattern=\"helper\", whole_word=true)"),
         "{hint}"
     );
-    assert!(
-        hint.contains("call_graph(symbol=\"helper\", path=\"src/lib.rs\", direction=\"callers\")"),
-        "{hint}"
-    );
+    assert!(!hint.contains("call_graph"), "{hint}");
 }
 
 /// (m) The production timeout is a `RecoverableError` whose `Display` already appends the generic
@@ -947,7 +944,7 @@ fn a_production_timeout_message_carries_no_generic_hint() {
     .into();
     assert!(is_server_timeout(&e));
 
-    let out = timeout_with_fallback(&e, "helper", "Mod/helper", "src/lib.rs", true);
+    let out = timeout_with_fallback(&e, "helper", true);
     let rec = out
         .downcast_ref::<crate::error::RecoverableError>()
         .expect("a recoverable error");
@@ -964,12 +961,7 @@ fn a_production_timeout_message_carries_no_generic_hint() {
         "one retry hint, not two: {shown}"
     );
     assert!(!shown.contains("retry in a moment"), "{shown}");
-    assert!(
-        shown.contains(
-            "call_graph(symbol=\"Mod/helper\", path=\"src/lib.rs\", direction=\"callers\")"
-        ),
-        "{shown}"
-    );
+    assert!(!shown.contains("call_graph"), "{shown}");
     assert!(!rec.message.contains(" — hint:"), "{}", rec.message);
 }
 

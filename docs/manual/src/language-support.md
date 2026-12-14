@@ -61,7 +61,6 @@ is configured and no tree-sitter grammar is bundled.
 | `symbols`                 | Yes          | Yes      | No             |
 | `references`              | Yes          | Yes      | No             |
 | `symbol_at`               | Yes          | Yes      | No             |
-| `call_graph`              | Yes          | Yes      | No             |
 | `edit_code`               | Yes          | Yes      | No             |
 | `semantic_search`         | Yes          | Yes      | Yes            |
 | File tools                | Yes          | Yes      | Yes            |

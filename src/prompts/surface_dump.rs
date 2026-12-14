@@ -38,6 +38,7 @@ fn dump_every_shipped_surface() {
         "project-activation-bootstrap",
         "scribe",
         "context-miner",
+        "write-answers",
     ] {
         let body = topic_body(topic).unwrap_or_else(|| panic!("no guide body for {topic}"));
         write(&format!("guide-{topic}.md"), body);

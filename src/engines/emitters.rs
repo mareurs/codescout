@@ -712,6 +712,30 @@ mod tests {
         assert!(e.is_empty(), "got {} block(s)", e.blocks.len());
     }
 
+    /// CAP-18: a write answer is small, so the topic that explains `lines` and `checked` must not
+    /// wait for an overflow, and it must arrive once per session.
+    #[test]
+    fn write_answers_ships_on_a_small_response_once() {
+        let v = json!({"status": "ok", "lines": ["2-2"], "checked": []});
+        let mut c = ctx(&v, Some("edit_file"));
+        c.content_topic = Some("write-answers");
+        let mut ledger = GuideLedger::default();
+        let Emitted::Claimed(first) = emit_guide_sections(&c, &mut ledger) else {
+            panic!("a named content topic must claim");
+        };
+        assert!(
+            !first.is_empty(),
+            "the first write call must deliver the topic"
+        );
+        let Emitted::Claimed(second) = emit_guide_sections(&c, &mut ledger) else {
+            panic!("a named content topic must claim");
+        };
+        assert!(
+            second.is_empty(),
+            "the second write call must not repeat it"
+        );
+    }
+
     #[test]
     fn progressive_disclosure_ships_when_the_response_overflowed() {
         let v = json!({});

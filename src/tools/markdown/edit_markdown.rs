@@ -7,9 +7,9 @@ use serde_json::{json, Value};
 use super::super::{parse_bool_param, ToolContext};
 use crate::error::RecoverableError;
 use crate::markdown::section_edit::{
-    apply_frontmatter_mutation, apply_planned_edits, find_consumed_subsections,
-    perform_scoped_edit, perform_section_edit_ext, plan_batch, prefix_scoped_error,
-    require_dispatchable_action, require_new_string, subsection_guard_error, SECTION_EDIT_ACTIONS,
+    apply_planned_edits, find_consumed_subsections, perform_scoped_edit, perform_section_edit_ext,
+    plan_batch, prefix_scoped_error, require_dispatchable_action, require_new_string,
+    subsection_guard_error, SECTION_EDIT_ACTIONS,
 };
 
 pub(crate) const LONG_DOCS: &str =
@@ -20,8 +20,7 @@ pub(crate) const LONG_DOCS: &str =
      | 2 | `read_file(path, headings=[...])` | Read target sections (one call, multiple sections) |\n\
      | 3a | `edit_file(path, heading, action, body)` | Whole-section: replace (body only — heading preserved), insert, remove |\n\
      | 3b | `edit_file(path, heading, action=\"edit\", old_string, new_string)` | Surgical: scoped string replacement within a section |\n\
-     | 3c | `edit_file(path, edits=[...])` | Batch: multiple edits across sections, atomic |\n\
-     | 3d | `edit_file(path, frontmatter={set: {status: \"fixed\"}})` | Mutate the YAML frontmatter block (status flips, closed dates, etc.) without sed. Combinable with any body edit above — one atomic write covers both. |\n\n\
+     | 3c | `edit_file(path, edits=[...])` | Batch: multiple edits across sections, atomic |\n\n\
      ### Action semantics — pick the right verb\n\n\
      | Action | Effect on target section | Use when |\n\
      |---|---|---|\n\
@@ -57,18 +56,8 @@ pub(crate) async fn edit(input: Value, ctx: &ToolContext) -> Result<Value> {
         crate::util::librarian_guard::Access::Write,
     )?;
 
-    // Working buffer — frontmatter mutation (if requested) lands here first,
-    // then body edits run on the result. One atomic_write at the end keeps
-    // mixed frontmatter+body edits transactional.
+    // Working buffer — the body edits run on it; one atomic_write at the end.
     let mut new_content = file_content.clone();
-
-    // ── Frontmatter mutation (optional) ──────────────────────────
-    let frontmatter_changed = if input["frontmatter"].is_object() {
-        new_content = apply_frontmatter_mutation(&new_content, &input["frontmatter"])?;
-        true
-    } else {
-        false
-    };
 
     // ── Body edit mode detection ─────────────────────────────────
     let has_edits = input["edits"].is_array();
@@ -84,10 +73,10 @@ pub(crate) async fn edit(input: Value, ctx: &ToolContext) -> Result<Value> {
     }
 
     let has_body_edit = has_edits || has_heading || has_action;
-    if !frontmatter_changed && !has_body_edit {
+    if !has_body_edit {
         return Err(RecoverableError::with_hint(
             "no operation specified",
-            "Pass `frontmatter: {set:{...}, delete:[...]}`, `edits=[...]`, or `heading`+`action`.",
+            "Pass `edits=[...]`, or `heading`+`action`.",
         )
         .into());
     }
@@ -95,14 +84,13 @@ pub(crate) async fn edit(input: Value, ctx: &ToolContext) -> Result<Value> {
     if has_edits {
         // ── Batch mode ───────────────────────────────────────────
         // Every edit resolves its heading against `snapshot` (the buffer as it
-        // stood right after frontmatter mutation, before any body edit) rather
-        // than a running mutated buffer — this is what makes the batch
-        // order-independent. See `plan_batch`.
+        // stood before any body edit) rather than a running mutated buffer —
+        // this is what makes the batch order-independent. See `plan_batch`.
         let edits = input["edits"].as_array().unwrap();
         let snapshot = new_content.clone();
         let planned = plan_batch(&snapshot, edits, input["force"].as_bool().unwrap_or(false))?;
         new_content = apply_planned_edits(&snapshot, planned);
-    } else if has_body_edit {
+    } else {
         // ── Single edit mode ─────────────────────────────────────
         let heading = crate::tools::require_str_param_or_hint(
             &input,

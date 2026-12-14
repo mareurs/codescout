@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Which hook output field: New-user install checks (2026-11-09, last)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 - README/CLAUDE.md said `@claude-plugins`; the marketplace registers as `sdd-misc-plugins` (the `name` in `marketplace.json`). On a clean `CLAUDE_CONFIG_DIR` `claude plugin install buddy@claude-plugins` fails ("Plugin buddy not found in marketplace claude-plugins"). Fixed and pushed: claude-plugins `fb78597` (README, with Codex install steps) and `f6f5c60` (CLAUDE.md).
@@ -16,3 +17,7 @@ status_since: 2026-12-13
 - Not tested: a user without an SSH key for GitHub on Claude Code, `/hooks` typed by hand in Codex (the start prompt and the Hooks screen were tested on 2026-11-10, see below), the project-level `extraKnownMarketplaces` block of claude-plugins CLAUDE.md, one run and one model per harness.
 
 **Part of:** [[which-hook-output-field-reaches-the-model-and-which-reaches]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. An install or trust check of 2026-11-09 and 2026-11-10 against Codex 0.167.0 and the plugin state of that day (for example hook approvals marked modified); it describes one machine state, not the channel mapping. The mapping stays in which-hook-output-field-result-same-in-both-harnesses.

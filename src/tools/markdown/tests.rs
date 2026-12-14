@@ -233,10 +233,8 @@ async fn edit_file_takes_body_and_still_accepts_content_as_an_alias() {
 
 /// The deliberate ASYMMETRY, pinned so nobody "fixes" it into consistency
 /// without meeting the argument. `edits[]` ITEMS keep `content` while the
-/// tool's own parameter is `body`, because the rule being applied is about a
-/// contrasting sibling (`frontmatter`) that an item does not have — and
-/// because `normalize_params` rewrites top-level keys only, so a renamed item
-/// key would have no alias to repair it.
+/// tool's own parameter is `body`, because `normalize_params` rewrites
+/// top-level keys only, so a renamed item key would have no alias to repair it.
 ///
 /// The `body` on the same call is not decoration: it is what makes this a test
 /// of the asymmetry rather than of batch mode, and it fails if a future change
@@ -3456,98 +3454,6 @@ async fn heading_not_found_error_uses_single_quotes_not_debug() {
     );
 }
 
-// ── apply_frontmatter_mutation wrapper tests ────────────────────────────────
-
-#[test]
-fn frontmatter_set_flips_status_in_place() {
-    use crate::markdown::section_edit::apply_frontmatter_mutation;
-    let src = "---\nstatus: open\nopened: 2026-04-24\nclosed:\n---\n\n# BUG: ...\nbody\n";
-    let param = json!({"set": {"status": "fixed", "closed": "2026-05-17"}});
-    let out = apply_frontmatter_mutation(src, &param).unwrap();
-    assert_eq!(
-        out,
-        "---\nstatus: fixed\nopened: 2026-04-24\nclosed: 2026-05-17\n---\n\n# BUG: ...\nbody\n"
-    );
-}
-
-#[test]
-fn frontmatter_delete_removes_key_preserves_body() {
-    use crate::markdown::section_edit::apply_frontmatter_mutation;
-    let src = "---\nstatus: open\nlegacy_field: yes\n---\nbody\n";
-    let param = json!({"delete": ["legacy_field"]});
-    let out = apply_frontmatter_mutation(src, &param).unwrap();
-    assert_eq!(out, "---\nstatus: open\n---\nbody\n");
-}
-
-#[test]
-fn frontmatter_set_and_delete_combined_atomic() {
-    use crate::markdown::section_edit::apply_frontmatter_mutation;
-    let src = "---\nstatus: open\nlegacy: x\n---\nbody\n";
-    let param = json!({"set": {"status": "fixed"}, "delete": ["legacy"]});
-    let out = apply_frontmatter_mutation(src, &param).unwrap();
-    assert_eq!(out, "---\nstatus: fixed\n---\nbody\n");
-}
-
-#[test]
-fn frontmatter_set_bootstraps_block_on_file_without_frontmatter() {
-    use crate::markdown::section_edit::apply_frontmatter_mutation;
-    let src = "# Title\n\nbody\n";
-    let param = json!({"set": {"status": "fixed", "kind": "bug"}});
-    let out = apply_frontmatter_mutation(src, &param).unwrap();
-    let a = "---\nstatus: fixed\nkind: bug\n---\n\n# Title\n\nbody\n";
-    let b = "---\nkind: bug\nstatus: fixed\n---\n\n# Title\n\nbody\n";
-    assert!(out == a || out == b, "got: {out:?}");
-}
-
-#[test]
-fn frontmatter_bootstrap_does_not_double_blank_when_body_already_blank_first() {
-    use crate::markdown::section_edit::apply_frontmatter_mutation;
-    let src = "\nbody\n";
-    let param = json!({"set": {"status": "fixed"}});
-    let out = apply_frontmatter_mutation(src, &param).unwrap();
-    assert_eq!(out, "---\nstatus: fixed\n---\n\nbody\n");
-}
-
-#[test]
-fn frontmatter_bootstrap_on_empty_file_produces_block_only() {
-    use crate::markdown::section_edit::apply_frontmatter_mutation;
-    let src = "";
-    let param = json!({"set": {"status": "fixed"}});
-    let out = apply_frontmatter_mutation(src, &param).unwrap();
-    assert_eq!(out, "---\nstatus: fixed\n---\n");
-}
-
-#[test]
-fn frontmatter_delete_only_on_file_without_frontmatter_is_noop() {
-    use crate::markdown::section_edit::apply_frontmatter_mutation;
-    let src = "# Title\n\nbody\n";
-    let param = json!({"delete": ["legacy_field"]});
-    let out = apply_frontmatter_mutation(src, &param).unwrap();
-    assert_eq!(out, "# Title\n\nbody\n");
-}
-
-#[test]
-fn frontmatter_empty_set_and_delete_rejected() {
-    use crate::markdown::section_edit::apply_frontmatter_mutation;
-    let src = "---\nstatus: open\n---\nbody\n";
-    let param = json!({});
-    let err = apply_frontmatter_mutation(src, &param)
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("at least one"), "got: {err}");
-}
-
-#[test]
-fn frontmatter_param_not_object_rejected() {
-    use crate::markdown::section_edit::apply_frontmatter_mutation;
-    let src = "---\nstatus: open\n---\nbody\n";
-    let param = json!("not an object");
-    let err = apply_frontmatter_mutation(src, &param)
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("must be an object"), "got: {err}");
-}
-
 #[test]
 fn replace_preserves_trailing_horizontal_rule_separator() {
     // F-3: a `---` separator between two same-level sections must survive a
@@ -4617,29 +4523,40 @@ async fn a_markdown_range_page_text_counts_the_lines_it_shows() {
     );
 }
 
-/// A frontmatter edit writes the file: the edit lands in the file.
+/// `frontmatter` is not a parameter. A call that carries it is refused, even beside a body edit
+/// that would otherwise land, so the key is never dropped without a word; the refusal names the
+/// calls that replace it.
 #[tokio::test]
-async fn a_frontmatter_edit_writes_the_file() {
+async fn a_frontmatter_argument_is_refused_and_writes_nothing() {
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("bug.md");
-    std::fs::write(
-        &path,
-        "---\nkind: bug\nstatus: open\n---\n\n## Summary\n\nold\n",
-    )
-    .unwrap();
+    let before = "---\nkind: bug\nstatus: open\n---\n\n## Summary\n\nold\n";
+    std::fs::write(&path, before).unwrap();
 
-    crate::tools::edit_file::EditFile
-        .call(
-            json!({ "path": path.to_str().unwrap(), "frontmatter": { "set": { "status": "fixed" } } }),
-            &ctx,
-        )
-        .await
-        .expect("the frontmatter edit succeeds");
-
-    assert!(
-        std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("status: fixed"),
-        "the file carries the edit"
-    );
+    for input in [
+        json!({ "path": path.to_str().unwrap(), "frontmatter": { "set": { "status": "fixed" } } }),
+        json!({ "path": path.to_str().unwrap(), "frontmatter": { "set": { "status": "fixed" } },
+                "heading": "## Summary", "action": "replace", "body": "new" }),
+    ] {
+        let err = crate::tools::edit_file::EditFile
+            .call(input, &ctx)
+            .await
+            .expect_err("a frontmatter argument is refused");
+        let re = err
+            .downcast_ref::<crate::error::RecoverableError>()
+            .expect("a recoverable refusal");
+        assert!(
+            re.message.contains("no `frontmatter` parameter"),
+            "got: {}",
+            re.message
+        );
+        let hint = match &re.guidance {
+            Some(crate::error::Guidance::Hint(h)) => h.clone(),
+            other => panic!("the refusal carries a hint, got {other:?}"),
+        };
+        for call in ["box <box> edit", "call doc", "old_string"] {
+            assert!(hint.contains(call), "the hint names `{call}`: {hint}");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
 }

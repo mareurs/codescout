@@ -347,7 +347,6 @@ impl Tool for RunCommand {
              - `cwd`: subdirectory relative to project root.\n\
              - `timeout_secs`: default 30; raise for long builds.\n\
              - `run_in_background=true`: detach and return immediately.\n\
-             - `interactive=true`: spawn with stdin/stdout for REPLs.\n\
              - `effect`: `\"read\"` or `\"write\"` (default) — what the command does to files. \
              Recorded in telemetry so reads and writes are separable; it takes no lock. A call \
              declared `read` is also checked afterwards for a changed working tree (recorded, \
@@ -384,7 +383,6 @@ impl Tool for RunCommand {
                 "cwd": { "type": "string", "description": "Subdirectory of project root." },
                 "acknowledge_risk": { "type": "boolean", "description": "Bypass dangerous-command check. Prefer @ack_* handle from the rejection." },
                 "run_in_background": { "type": "boolean", "description": "Detach, return immediately. For long-running or `&` commands." },
-                "interactive": { "type": "boolean", "description": "Interactive stdin/stdout; elicits input per output chunk. For REPLs/prompts." },
                 "effect": { "type": "string", "enum": ["read", "write"], "default": "write", "description": "Effect on files. Telemetry only; takes no lock." }
             }
         })

@@ -32,6 +32,7 @@ pub const PROMPT_SOURCES: &[&str] = &[
     "src/prompts/guides/symbol-navigation.md",
     "src/prompts/guides/tracker-conventions.md",
     "src/prompts/guides/workspace-state.md",
+    "src/prompts/guides/write-answers.md",
 ];
 
 /// Why an assembly stopped; the build prints it and fails.

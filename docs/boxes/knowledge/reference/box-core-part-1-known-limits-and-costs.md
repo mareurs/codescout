@@ -17,4 +17,6 @@ status_since: 2026-12-13
 - A `check.py` that exits 1 records as a success row, like a `check` with findings.
 - `run_verb_with` (`pub`, `src/cli/boxes/run_verb.rs`) finds scripts through `names::script`. Fixed in `9ace0ecbb` (2026-11-21): `names::script` returns `None` for `find`, `help`, `list` and `show`, so a caller cannot run `list.py`; `check.py` is found.
 
+**Checked 2026-12-14:** `~/.local/state/codescout/guide_hints` now holds 5,489 files (2,470 when measured), so the guide-ledger GC cost of the first limit has probably grown. It was not measured again.
+
 **Part of:** [[box-core-part-1-what-was-deferred-what-costs-what-2026-11-21]]

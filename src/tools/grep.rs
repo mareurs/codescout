@@ -780,8 +780,7 @@ impl Tool for Grep {
             result["suggestion"] = json!(format!(
                 "Pattern looks like a symbol name. Consider: \
                  symbols(name='{name}') for declarations, \
-                 references(symbol='{name}') for direct callers, \
-                 call_graph(symbol='{name}', direction='callers') for transitive blast radius."
+                 references(symbol='{name}') for callers."
             ));
         }
         if skipped_binary > 0 {

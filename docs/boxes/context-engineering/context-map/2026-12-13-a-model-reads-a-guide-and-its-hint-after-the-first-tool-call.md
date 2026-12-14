@@ -6,8 +6,8 @@ anchors:
 - src/tools/core/guide_emit.rs#inject_hint sha256:b78787868766a5ce7e72c01d560885417fedf152d96e62dff17336c5ef8da868
 - src/tools/core/guide_emit.rs#guide_blocks_for sha256:a0f9893c238717900894f66c9b28724221259acfb4ed70c859e169c593159593
 - src/tools/core/guide_emit.rs#MAX_AUTO_INJECT_GUIDE_BYTES sha256:0c2c23fb8e975e1681c134480b767b775db7b21fe6a95f01bb97c439cd4173e5
-- src/prompts/mod.rs#topic_body sha256:3366d690b2b8ca204ae8be5a457118f17217b28d995b02f59320ed420245aa4e
-- src/prompts/mod.rs#GUIDE_TOPICS sha256:41d726b55178bfdc1aea058197b56ac8c90c94f3bdc2c10224a29b6cd43d19e8
+- src/prompts/mod.rs#topic_body sha256:f81663f4b7b159cf7d0c9e95397df3affc500fed1fa2d26cf1276e23450ca8cd
+- src/prompts/mod.rs#GUIDE_TOPICS sha256:97a194fa411060e59c6eeb12b38df5ac0805c0f1a14e0681004a8de1a25dc902
 created: 2026-12-13
 entry_kind: surface
 log:
@@ -30,3 +30,5 @@ status_since: 2026-12-14
 2026-12-13: Reread after the context-miner guide: GUIDE_TOPICS and topic_body gained one pull-only topic; the registry, the stripped! wrapping and the delivery rules are unchanged. Line of topic_body refreshed to :792.
 
 2026-12-14: Reread after merging experiments into prompt-text-in-the-box: topic_body gained the context-miner arm, read through assembled! like the others; context-miner joined PROMPT_SOURCES (no @box in it, so its text is unchanged). When, Fed by and Holds/Must not hold still describe the code; line of topic_body refreshed to :779.
+
+2026-12-14: Reread after a1c1f5ed0: GUIDE_TOPICS and topic_body gained the topic write-answers, read through assembled! like the others; the delivery rules (once per topic and session, the ledger, serves: sections, the size cap, progressive-disclosure only on overflow) are unchanged.
