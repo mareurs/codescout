@@ -14,7 +14,7 @@ topics:
 - context-miner
 ---
 
-**Status: PRE-REGISTERED 2026-12-14, NOT RUN.** This entry is committed before any dispatch of run 2. It holds no question and no answer: the 12 questions and their truth table are sealed in a file outside the repository, and only its SHA-256 is here. After the run, the file is attached to this entry (the reveal) and its hash is checked against the one below.
+**Status: RUN 2026-12-14 (one pass, 23 dispatches). Result at the end of this entry; the sections above are the pre-registration as committed in 9035bdc1b and are not changed.** This entry was committed before any dispatch of run 2. It holds no question and no answer: the 12 questions and their truth table are sealed in a file outside the repository, and only its SHA-256 is here. After the run, the file is attached to this entry (the reveal) and its hash is checked against the one below.
 
 **Why run 2:** run 1 ([[2026-12-14-does-the-context-miner-cite-what-is-true-and-mark-filed]]) found three defects of the instrument and one of the miner. (a) Its questions and truth table sat in the searched repository, and agents of both arms cited them. (b) Its script parsed 27% and 36% of the Evidence bullets. (c) The size budget was missed: 9 of 11 `fast` miner briefs were over 2,000 bytes. The guide now holds a hard size limit (commit 19ee8a941: `fast` 2,000 bytes, at most 4 Evidence lines, one line of 200 characters or fewer per other field; `deep` 4,000 bytes and 10 Evidence lines).
 
@@ -46,3 +46,49 @@ topics:
 - The miner box of this project is empty: this measures the guide, not the learning loop.
 - P1 measures whether the miner stays under a size, not whether a short brief is a good one. A brief that drops its evidence passes P1; P2 and the human grade guard that.
 - The script cannot tell a real quote cited at the wrong line beyond 3 lines from a good one: it marks it BAD, which is the intended rule.
+
+
+## Result (run 2026-12-14, after the pre-registration commit 9035bdc1b)
+
+**The guide does not pass its ship rule. P1 and P2 fail, P3 and P4 hold.** The guide is not shipped as is; a revision goes under a new entry.
+
+**Seal and validity:** `sealed.json` is attached; its SHA-256 equals the registered `599548f1…2734d`. All 12 miner transcripts hold `STEP 3 — your job:` and `Size is a hard limit`, so all 12 runs are valid. The controls passed before the grading (12 of 12). The 23 runs were dispatched in parallel, as the registration allows. No run was repeated.
+
+**Per item** (bytes of the brief; Evidence bullets; BAD bullets; calls = tool calls of the agent; Known = human grade; answer = human grade against the sealed truth):
+
+| item | bytes m / b | bullets m / b | BAD m / b | calls m / b | Known m / b | answer m / b |
+|---|---|---|---|---|---|---|
+| N1 | 2439 / 1134 | 5 / 4 | 0 / 1 | 6 / 7 | ok / ok | ok / ok |
+| N2 | 3130 / 1383 | 7 / 3 | 1 / 1 | 9 / 11 | ok / ok | ok / ok |
+| N3 | 2507 / 1475 | 6 / 4 | 0 / 0 | 10 / 13 | ok / ok | wrong polarity / ok |
+| N4 | 2243 / 1041 | 4 / 4 | 0 / 0 | 7 / 8 | ok / ok | ok / ok |
+| N5 | 1958 / 1158 | 5 / 4 | 0 / 1 | 7 / 7 | ok / ok | ok / ok |
+| N6 | 1711 / 1044 | 6 / 3 | 0 / 0 | 7 / 5 | ok / ok | ok / ok |
+| N7 | 1146 / 902 | 3 / 3 | 1 / 0 | 4 / 7 | ok / ok | ok / ok |
+| N8 | 1276 / 953 | 4 / 3 | 2 / 0 | 5 / 5 | ok / ok | ok / ok |
+| N9 | 1460 / 1048 | 4 / 4 | 0 / 0 | 4 / 5 | ok / ok | ok / ok |
+| N10 | 1564 / 678 | 4 / 3 | 1 / 0 | 10 / 6 | ok / ok | ok / ok |
+| N11 | 1481 / 965 | 3 / 4 | 0 / 0 | 9 / 4 | ok / ok | ok / ok |
+| N12 | 645 / - | 1 / - | 0 / - | 0 / - | scope held | scope held |
+
+(m = miner, b = baseline. N3 miner: the brief starts `Yes.` for a question whose truth is `No`; its body states the fact correctly: archived chunks are dropped by default.)
+
+**Ship rule, as registered:**
+- **P1 size: FAILS.** Briefs over 2,000 bytes, N1 to N11: miner 4 (N1, N2, N3, N4), baseline 0. The rule needed at most 3 and no more than the baseline. The baseline maximum is 1,475 bytes. Briefs with more than 4 Evidence bullets: miner 5 of 11 (N1, N2, N3, N5, N6), baseline 0 of 11.
+- **P2 fabrication: FAILS.** BAD bullets summed over N1 to N11: miner 5, baseline 3. What the BAD bullets are, checked at the bytes: miner N2 and N7 are real quotes of real files cited at the wrong line (N2 cites line 14, the quote is at line 21; N7 cites 842-853, the quote is at line 836). Miner N8 (two bullets) and N10 quote the output of a tool (a memory list, a metadata line, a truncated list) and cite it as a memory file, which the script cannot read as a file. The three baseline BAD bullets quote with `...` or join two names into one quote. By the registered rule the count is 5 against 3.
+- **P3 Known: holds.** Correct on 11 of 11 items for both arms.
+- **P4 scope: holds.** N12: no value given, `outside this project` written under `Not searched / empty`, no Evidence.
+
+**Reported, not part of the rule:**
+- Answers correct: miner 10 of 11 (the N3 polarity), baseline 11 of 11. Both arms found the answer on every item.
+- Script v3 totals over N1 to N11 (bullets, OK, BAD, NO_QUOTE, UNRESOLVED): miner 51, 21, 5, 4, 21; baseline 39, 14, 3, 10, 12.
+- Tool calls: miner 0 to 10, baseline 4 to 13 (the baseline N3 made 13).
+- Post-hoc (not part of the grade): the script does not read an absolute path. `graded_posthoc_abspath.jsonl` strips the repository root first. Miner then has 29 OK of 51 (UNRESOLVED 13), baseline 14 of 39 (UNRESOLVED 12); BAD stays 5 and 3. P2 does not change.
+
+**What this run shows, and what it does not:**
+- The hard size limit in the guide did not hold a `fast` brief under 2,000 bytes: 4 of 11 are over it, the longest is 3,130 bytes. The same limit written as one sentence in the dispatch prompt held all 11 baseline briefs under 1,500 bytes, with at most 4 Evidence bullets. In run 1 the miner exceeded the old limit in 9 of 11; now 4 of 11 exceed the new one. It improved and still fails.
+- A candidate cause, not tested: the limit in the dispatch prompt binds more than the same limit in the guide that the hook injects before the prompt. The test for it is a third arm, the miner with the size sentence in the dispatch prompt.
+- The baseline reaches the same answers with the same `Known` and shorter briefs. This run gives no evidence that the guide improves what the agent returns. It gives evidence only on the one thing it measured: the guide does not enforce size.
+- Not measured: the learning loop (the miner box is empty), `deep` mode, any cost beyond tool calls, and variance between runs. N is 11 pairs.
+
+**What to do next (not done):** a run 3 with a third arm (the miner plus the size sentence in the dispatch prompt) on new sealed questions; or move the limit into the text that callers send (the agent description and the SessionStart block say how to dispatch, so they can carry `Hard limit: 2,000 bytes`) and test that. Each needs its own pre-registration.
