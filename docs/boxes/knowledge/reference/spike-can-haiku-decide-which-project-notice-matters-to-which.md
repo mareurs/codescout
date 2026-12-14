@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Spike: can Haiku decide which project notice matters to which session? (2026-11-15)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 **Moved from the topic `research/session-notice-relevance-spike-20261115` on 2026-12-14.**
@@ -60,3 +61,7 @@ notice per session, from the session's transcript tail (`transcript_path` in the
 - The quote is a free anti-hallucination check: drop a verdict whose quote is not in the transcript.
 - The quote is also the nudge text: "notice N matters because you said: <quote>".
 - Precision comes from the quote rule, not from "when unsure, say yes".
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The spike became code: claude-plugins session-bridge/mcp-server/src/filter.rs holds the prompt as FILTER_PROMPT ("Spike prompt v2, verbatim") with the quote rule (at most 15 words, a quote absent from the transcript tail voids the verdict, a failed call is fail-open). Not checked: whether the hit rates measured here (7 of 7 relevant, 0 invented quotes) still hold with the shipped prompt.
