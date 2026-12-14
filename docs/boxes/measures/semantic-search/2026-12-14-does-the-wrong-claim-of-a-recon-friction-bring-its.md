@@ -33,3 +33,5 @@ topics:
 **Does not check:** the index at the time of the friction (today's index is used); the quality of a hit beyond its path; frictions without a cited code path (24 of 61); labeler error (two labels cite a plan document as the truth file); whether an agent would have read the hit. The frictions are plans that failed, so they are a biased sample.
 
 **Known weakness, stated before the run:** 12 of 33 queries name a truth file or its stem, so they are close to self-wins by design. The count of wins excluding them is the one that matters.
+
+**Correction after the run (2026-12-14):** the `self_named` flag matched a truth file's stem as a substring, so 11 of the 12 flagged labels matched a generic word (`update`, `write`, `index` ...) and only one, `schema.sql`, named its file; it was dropped. The weakness above was therefore not real: after the fix no scored query names its truth file. The result is in [[2026-12-14-recon-friction-replay-stage-1-hit-5-9-30-by-chunk-rank-and]].
