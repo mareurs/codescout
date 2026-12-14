@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: Reconnaissance — promoted rules (distilled from docs/trackers/reconnaissance-patterns.md)
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-14
 ---
 
@@ -116,3 +117,7 @@ Before asserting what a function or tool emits, run it once and read the output;
 ## Implementer briefs ask where the brief was wrong
 
 Every implementer brief asks for a "where this brief was wrong" field. (`statement-validity-session-log:W-4`.)
+
+## Closed
+
+Archived 2026-12-14 at the operator's word, except two rules that moved to the entry reconnaissance-rules-kept-a-companion-fix-waits-for-a. Not kept: rules on budget gates, buffer summaries and shell exit status (marginal); a green check that cannot fail and what a measurement cannot see (the reconnaissance skill covers them); a red gate measured with git stash (docs/conventions/shared-checkout-commit-sequence.md says do not stash); three incidents the text itself marks unverified.
