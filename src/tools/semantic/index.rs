@@ -715,7 +715,7 @@ fn integrity_verdict(
 /// `code_chunks` for the project and the shared memory store, and nothing else.
 /// The librarian's artifact chunk vectors live in a *separate* per-project
 /// store (`artifact_chunks_<base>_<hash>` on Qdrant, or the sqlite-vec
-/// `artifact_vec_v2` escape hatch) which this tool never constructs — the core
+/// `chunk_vec` sidecar escape hatch) which this tool never constructs — the core
 /// `ToolContext` carries no catalog and no artifact store, so it cannot.
 ///
 /// Measured 2026-09-04: this surface returned `verdict: "complete"`,

@@ -22,8 +22,9 @@ pub enum ArtifactBackend {
     /// [`artifact_collection_name`]. The older shared `artifacts` collection is
     /// superseded, not read. Needs a reachable Qdrant daemon.
     Qdrant,
-    /// Escape hatch — the in-process sqlite-vec `artifact_vec_v2` table. No
-    /// daemon; works fully offline on low-end / locked-down machines.
+    /// Escape hatch — the in-process sqlite-vec `chunk_vec` table in the per-checkout
+    /// sidecar ([`SqliteVecDerivedStore`]). No daemon; works fully offline on low-end /
+    /// locked-down machines.
     SqliteVec,
 }
 
