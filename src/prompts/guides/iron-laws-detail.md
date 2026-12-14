@@ -189,7 +189,7 @@ no file argument reads stdin and hangs the command.
 
 <!-- @seg iron-law-run-command-read-mode -->
 **Read-mode for source code is blocked under `CODESCOUT_GUARDS=strict` — content readers, not every
-command.** The default, `permissive`, lets the shell read source. Two predicates must BOTH hold within one compound segment:
+command.** The default, `permissive`, lets the shell read source, and such a read gets the box entries and documents that rest on the file, as a `read_file` of it does. Two predicates must BOTH hold within one compound segment:
 its *first token* is a content-reading command — `cat`, `head`,
 `tail`, `sed`, `awk`, `less`, `more` — **and** the segment names a
 source-file extension. So `cat src/foo.rs` refuses with

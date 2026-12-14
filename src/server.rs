@@ -9987,8 +9987,8 @@ mod tests {
             None,
             "{instructions}"
         );
-        // What the arm keeps: the source-reading law (including `cat/sed/awk` even when
-        // `run_command` is withheld), the `edit_code` quickref bullet even when `edit_file` is
+        // What the arm keeps: the source-reading law (its `read_file` line even when `run_command`
+        // is withheld), the `edit_code` quickref bullet even when `edit_file` is
         // withheld, the prohibition-only mention of `grep` on the `references` route, and no
         // empty `## Deeper guidance` heading.
         assert!(
@@ -9996,8 +9996,8 @@ mod tests {
             "{instructions}"
         );
         assert!(
-            instructions.contains("cat/sed/awk"),
-            "cat/sed/awk must survive withholding run_command: {instructions}"
+            instructions.contains("read_file is right for imports/glue"),
+            "law 1's read_file line must survive withholding run_command: {instructions}"
         );
         assert!(
             instructions.contains("Structural code edit → edit_code"),

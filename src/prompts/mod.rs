@@ -5548,15 +5548,14 @@ mod redesign_invariants {
     #[test]
     fn the_source_file_shell_block_is_described_as_a_strict_mode_gate() {
         let slice = build_server_instructions(None, &[]);
-        let line = slice
-            .lines()
-            .find(|l| l.contains("cat/sed/awk"))
-            .expect("Iron Law 3 names cat/sed/awk");
-        assert!(
-            !line.contains("blocked") || line.contains("CODESCOUT_GUARDS=strict"),
-            "the server-instructions line says the source block holds without naming the mode \
-             that enables it: {line}"
-        );
+        // No served line may say a shell read of source is blocked without naming the mode.
+        for line in slice.lines().filter(|l| l.contains("blocked")) {
+            assert!(
+                line.contains("CODESCOUT_GUARDS=strict"),
+                "the server-instructions line says the source block holds without naming the \
+                 mode that enables it: {line}"
+            );
+        }
 
         let guide = assembled!("guides/iron-laws-detail.md");
         let paragraph = guide

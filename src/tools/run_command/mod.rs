@@ -17,6 +17,10 @@ use serde_json::{json, Value};
 
 pub struct RunCommand;
 
+// cap-class: NOT_A_CAP — bounds how many files of one shell command get their anchored-context blocks; the command's output reaches the caller whole, and a file not served arrives on the next call that names it
+/// How many files one `run_command` delivers the anchored context of ([`RunCommand::named_files`]).
+const SHELL_READ_FILES_DELIVERED: usize = 3;
+
 /// Most background jobs one response lists in `jobs`.
 ///
 /// `jobs` names every live job the command mentions, and each entry carries the job's command, so
@@ -420,6 +424,35 @@ impl Tool for RunCommand {
             return None;
         }
         crate::concept_search::pending_from_command(input.get("command")?.as_str()?, root)
+    }
+
+    /// The project source files the command's shell readers read (`cat`, `sed`, `head`, …), so a
+    /// shell read gets what a `read_file` of the file gets: the box entries and documents that rest
+    /// on it (docs/superpowers/specs/2026-12-14-shell-source-reads-deliver-anchored-context-design.md).
+    /// The shell starts where `cwd` puts it. At most [`SHELL_READ_FILES_DELIVERED`] files, in
+    /// command order; the rest arrive on the next call that names them.
+    fn named_files(&self, input: &Value, root: Option<&std::path::Path>) -> Vec<String> {
+        let (Some(command), Some(root)) = (input.get("command").and_then(Value::as_str), root)
+        else {
+            return Vec::new();
+        };
+        let start = match input.get("cwd").and_then(Value::as_str) {
+            // The call refuses a `cwd` that leaves the root; there is nothing to deliver for it.
+            Some(sub)
+                if std::path::Path::new(sub)
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir)) =>
+            {
+                return Vec::new();
+            }
+            Some(sub) => root.join(sub),
+            None => root.to_path_buf(),
+        };
+        crate::util::path_security::project_source_reads(command, root, &start)
+            .into_iter()
+            .take(SHELL_READ_FILES_DELIVERED)
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
