@@ -1,4 +1,5 @@
-//! `codescout call <tool> '<json>'` — the generic door onto an MCP librarian tool.
+//! `codescout call <tool> '<json>'` — the generic door onto an MCP librarian tool, and onto the
+//! server's semantic search.
 //!
 //! The door runs the MCP tool's own `call` on the context [`open_ctx`] builds, so a caller outside
 //! an MCP session (a shell script, a Python script) gets every action of the tool with the guards
@@ -6,6 +7,10 @@
 //! one-shot process needs around the tool: the parameter aliases
 //! the MCP dispatcher applies, and the project write lock for a call the server would also treat
 //! as a write.
+//!
+//! A second family, [`SERVER_CALLABLE`], holds the server's own read tools. They run on
+//! `cli::tool_ctx` (the cheap context when the input names no `project_id`), print the tool's
+//! whole result with no `@tool_*` handle, and write one `call:<tool>` row.
 //!
 //! It runs no server-side session state: a CLI process has no agent state to read.
 //!
@@ -83,7 +88,7 @@ fn is_callable(tool: &str) -> bool {
 /// Arguments of `codescout call`.
 #[derive(Debug, Args)]
 pub struct CallArgs {
-    /// The tool to call. Callable: `doc`, `librarian`.
+    /// The tool to call. Callable: `doc`, `librarian`, `search_by_description`.
     pub tool: String,
     /// The tool's argument object, as the MCP tool takes it: a JSON object, `@<file>` to read it
     /// from a file, or `-` to read it from stdin. A markdown field goes after it, raw, with `--text`.
