@@ -1,0 +1,384 @@
+{
+ "sessions": 33,
+ "no_transcript": 0,
+ "totals": {
+  "other": 10457,
+  "read": 6467,
+  "grep": 5026,
+  "symbols": 905,
+  "semantic": 4
+ },
+ "rows": [
+  {
+   "key": "2026-11-24-box-files-the-derived-index-scan-is-a-ninth-listing",
+   "session_id": "72b5fd28-6ef7-470e-a187-fd7e23bdd49d",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-11-24-box-files-the-first-spec-said-edit-commits-its-files-and-a",
+   "session_id": "72b5fd28-6ef7-470e-a187-fd7e23bdd49d",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "other": 30,
+    "read": 32,
+    "grep": 28,
+    "symbols": 23
+   },
+   "window_calls": 113
+  },
+  {
+   "key": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing",
+   "session_id": "72b5fd28-6ef7-470e-a187-fd7e23bdd49d",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-11-24-identity-e5-e8-decision-d8-omits-the-params-file-home-that",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "read": 334,
+    "other": 291,
+    "grep": 217,
+    "symbols": 28
+   },
+   "window_calls": 870
+  },
+  {
+   "key": "2026-11-25-box-list-ranks-design-list-sorts-by-created-the-hot-view-by",
+   "session_id": "f28fefc6-99c0-4659-8dd2-25250cd05f33",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-11-25-box-list-ranks-design-no-core-verb-moves-an-entry-between",
+   "session_id": "f28fefc6-99c0-4659-8dd2-25250cd05f33",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-11-25-e7b-2-the-params-refusal-list-misses-doc-update-with-patch",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "other": 1698,
+    "read": 968,
+    "grep": 729,
+    "symbols": 152
+   },
+   "window_calls": 3547
+  },
+  {
+   "key": "2026-11-26-bug-archived-chunks-the-proposed-status-filter-goes-stale-on",
+   "session_id": "4d587796-97c7-4017-a03b-fa6004d082db",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "symbols": 6,
+    "grep": 10,
+    "semantic": 2,
+    "read": 2
+   },
+   "window_calls": 20
+  },
+  {
+   "key": "2026-11-26-e7c-2-scope-the-e7c-1-plan-calls-graft-and-gather-file",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "grep": 42,
+    "other": 33,
+    "read": 49,
+    "symbols": 5
+   },
+   "window_calls": 129
+  },
+  {
+   "key": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "other": 935,
+    "read": 599,
+    "grep": 459,
+    "symbols": 46
+   },
+   "window_calls": 2039
+  },
+  {
+   "key": "2026-11-26-guide-resend-my-plan-stored-the-last-root-the-guide-text-is",
+   "session_id": "9e5f6732-9d0f-44f4-b520-802d438dc2c4",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "grep": 2
+   },
+   "window_calls": 2
+  },
+  {
+   "key": "2026-11-28-box-readme-once-the-design-assumed-post-compact-re-serves",
+   "session_id": "8be1f019-5144-4ade-800f-60c84abd9d46",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "grep": 33,
+    "read": 16,
+    "symbols": 2,
+    "other": 10
+   },
+   "window_calls": 61
+  },
+  {
+   "key": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from",
+   "session_id": "6abd98ad-82c2-47cb-8a70-67e2ecbdc85d",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "grep": 11,
+    "symbols": 5,
+    "read": 3
+   },
+   "window_calls": 19
+  },
+  {
+   "key": "2026-11-29-box-lifetimes-spec-d1-built-the-scratch-box-on-a-temp",
+   "session_id": "8c541498-0714-4837-82e3-307dbc08b5d7",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-11-29-box-lifetimes-spec-the-scratch-box-s-session-source-was",
+   "session_id": "8c541498-0714-4837-82e3-307dbc08b5d7",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "grep": 12,
+    "read": 14,
+    "other": 9
+   },
+   "window_calls": 35
+  },
+  {
+   "key": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read",
+   "session_id": "8c541498-0714-4837-82e3-307dbc08b5d7",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "grep": 14,
+    "read": 14,
+    "other": 9
+   },
+   "window_calls": 37
+  },
+  {
+   "key": "2026-11-30-e8-1a-the-writer-guard-cuts-each-file-at-its-first-cfg-test",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "grep": 839,
+    "other": 2001,
+    "read": 1031,
+    "symbols": 212
+   },
+   "window_calls": 4083
+  },
+  {
+   "key": "2026-12-04-artifact-identity-e8-4-removing-the-startup-catalog-open",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "other": 1140,
+    "read": 757,
+    "grep": 551,
+    "symbols": 62
+   },
+   "window_calls": 2510
+  },
+  {
+   "key": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "read": 917,
+    "other": 1442,
+    "grep": 649,
+    "symbols": 78
+   },
+   "window_calls": 3086
+  },
+  {
+   "key": "2026-12-04-e8-5-schema-sql-alone-is-not-the-old-catalog-s-shape",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "grep": 839,
+    "other": 2001,
+    "read": 1031,
+    "symbols": 212
+   },
+   "window_calls": 4083
+  },
+  {
+   "key": "2026-12-04-e8-5-the-doctor-submodule-tests-never-held-a-catalog-only",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "other": 629,
+    "grep": 373,
+    "read": 521,
+    "symbols": 39
+   },
+   "window_calls": 1562
+  },
+  {
+   "key": "2026-12-06-artifact-identity-e8-6-the-roadmap-row-drifted-from-the-tree",
+   "session_id": "71d13fb6-69a1-4c81-a031-75bc3b531573",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already",
+   "session_id": "e3a26c2d-0ae0-44fb-8117-42e084102d9f",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "read": 24,
+    "grep": 30,
+    "other": 14
+   },
+   "window_calls": 68
+  },
+  {
+   "key": "2026-12-08-four-tools-leave-plan-expects-a-never-indexed-main-refusal",
+   "session_id": "0e605d6d-986a-4cca-a9c9-899cdfc9a34c",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "grep": 45,
+    "other": 43,
+    "read": 44,
+    "semantic": 1,
+    "symbols": 15
+   },
+   "window_calls": 148
+  },
+  {
+   "key": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a",
+   "session_id": "75840d0b-294c-4395-8871-c0310db04460",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "read": 82,
+    "grep": 90,
+    "other": 95,
+    "semantic": 1,
+    "symbols": 13
+   },
+   "window_calls": 281
+  },
+  {
+   "key": "2026-12-09-box-v2-types-a-new-built-in-template-name-changes-what",
+   "session_id": "97821387-518c-4fff-b9c7-a07bac4fa3ef",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-12-13-claude-patterns-snapshot-a-box-verb-wrote-its-state-file",
+   "session_id": "38ed83f7-5955-40ee-8f5d-796e0e9241e6",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "other": 68,
+    "grep": 38,
+    "read": 16,
+    "symbols": 2
+   },
+   "window_calls": 124
+  },
+  {
+   "key": "2026-12-13-context-engineering-the-missing-verdict-for-version-on-write",
+   "session_id": "38ed83f7-5955-40ee-8f5d-796e0e9241e6",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "symbols": 2,
+    "grep": 8,
+    "other": 4
+   },
+   "window_calls": 14
+  },
+  {
+   "key": "2026-12-13-memory-architecture-the-2026-12-13-adr-amendment-proposed-as",
+   "session_id": "e675389b-a59d-4cfa-ad5c-0a1c2e5c43c1",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "symbols": 3,
+    "read": 11,
+    "grep": 7,
+    "other": 2
+   },
+   "window_calls": 23
+  },
+  {
+   "key": "2026-12-13-prompt-engineering-graph-a-helper-module-beside-the-verbs",
+   "session_id": "475155e2-5664-42bc-ae5e-c201e7800a13",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot",
+   "session_id": "475155e2-5664-42bc-ae5e-c201e7800a13",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-12-14-repo-memories-p2-task-5-puts-a-rule-of-this-repo-into",
+   "session_id": "fe51138d-4a63-442e-ae09-6ae7f64fed8d",
+   "start_found": false,
+   "filed": true,
+   "counts": {},
+   "window_calls": 0
+  },
+  {
+   "key": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map",
+   "session_id": "fe51138d-4a63-442e-ae09-6ae7f64fed8d",
+   "start_found": true,
+   "filed": true,
+   "counts": {
+    "other": 3,
+    "read": 2
+   },
+   "window_calls": 5
+  }
+ ]
+}
