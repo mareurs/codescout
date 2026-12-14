@@ -11,11 +11,11 @@ hash = "c69d3d497541ea96471d791db74c765ce7e959e57c9d0ceb7a91043018ba12c9"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "5cebc33132d6615f415edf6e2e6ccc4033b6a06dfdda08fc45267bf845b78965"
+hash = "fb14cdf6e6dbca9319d1f0d0448e66bd1c7472e4609afe8dfb8bb7302d552850"
 
 [[anchors]]
 path = "src/prompts/mod.rs"
-hash = "9b12897e584426db9d98f07c31d4593a928caf76f8465e3d765582eb047d9f8b"
+hash = "df9a87affdcb31ca76ebff81e55329465bef01771f87e6c502a0328bff35197e"
 
 [[anchors]]
 path = "src/tools/core/path_strip.rs"

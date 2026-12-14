@@ -19,11 +19,11 @@ src/
                        allowlist walker), write_ack.rs, param_alias.rs,
                        response_fit.rs, guide_emit.rs, cap_probe.rs
     symbol/          — symbols.rs, references.rs, edit_code.rs, symbol_at.rs,
-                       call_graph/, call_edges/, list_overview.rs, display.rs,
+                       call_edges/, list_overview.rs, display.rs,
                        callers_check.rs, references_page.rs, scan_budget.rs
     semantic/        — semantic_search.rs, index.rs
     markdown/        — read_markdown.rs, edit_markdown.rs, frontmatter.rs
-    memory/          — per-project markdown memory (read, list, add, edit, now, close, drop, write, delete, reviewed; `read` with `query` searches by meaning)
+    memory/          — per-project markdown memory (read, list, add, edit, drop, write, delete, reviewed; `read` with `query` searches by meaning; boxes are `codescout box`, and the box verbs `now` and `close` still answer but are not advertised)
     config/          — workspace activate/status/list  ← the `workspace` tool lives HERE
     edit_file/       — exact string replacement
     run_command/     — shell execution
@@ -98,12 +98,13 @@ a path source.
 
 ## Tool Registry / Count
 
-`CodeScoutServer::from_parts_with_env` (`src/server.rs`) builds the tool list. **15 core tools
+`CodeScoutServer::from_parts_with_env` (`src/server.rs`) builds the tool list. **14 core tools
 are always registered** (`ReadFile`, `Tree`, `Grep`, `CreateFile`, `EditFile`, `RunCommand`,
-`Symbols`, `References`, `SymbolAt`, `CallGraph`, `EditCode`, `Memory`, `SemanticSearch`
+`Symbols`, `References`, `SymbolAt`, `EditCode`, `Memory`, `SemanticSearch`
 registered as `search_by_description`, `Workspace`, `GetGuide`). `Onboarding` and `Index` left the
-registry on 2026-12-08 (`codescout onboard` and `codescout index` run them from the shell), and
-`ApproveWrite` left it the same day (the `@ack_*` handle is the one way to write outside the
+registry on 2026-12-08 (`codescout onboard` and `codescout index` run them from the shell), `CallGraph`
+left it on 2026-12-14 (`references` lists the call sites, `grep` confirms them), and
+`ApproveWrite` left it on 2026-12-08 too (the `@ack_*` handle is the one way to write outside the
 root); the structs still exist. **`doc` and `librarian` are in no project's MCP registry**: the door
 (`codescout call doc|librarian '<json>'`) runs them, and the server keeps the `doc` adapter from
 `crate::tools::librarian_adapter::adapters_for(lib_ctx)` in the `Agent` slot (`set_box_doc`) for the
