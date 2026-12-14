@@ -52,3 +52,9 @@ The 12 items are reused, and the records of runs 1 to 5 are now in the repositor
 - The agent-type difference between E and the miner is not one factor: E gets the answer shape in its prompt, and the miner gets it from the guide and the hook.
 - No price is available. Tokens are summed as the harness counts them and include cache reads.
 - This run does not measure the learning loop of the `miner` box.
+
+## Amendment 1 (2026-12-14, after Run6a, before Run6b)
+
+Run6a (36 dispatches, arms H0, H, E as registered) showed a condition that the pre-registration did not foresee. The `codescout/miner` box was created the same day, so a miner can now file in it. Three H0 runs (T1, H1, H4) each filed and committed one friction entry in that box, because H0 carries no `File nothing in any box` clause. One of the entries is about the item H1, so a later H0 run could read it. One E run filed a question in the scratch box of the session. The entries stay as they are; none is deleted.
+
+Change from here on: the H0 arm gets the clause `File nothing in any box: the controller files.` before the size line (arm label `H0C`), so H0C against H measures the reconnaissance line alone. `Run6b` and `Run6c` run H0C, H and E. The 12 H0 items of `Run6a` run again as `H0C` under the same run label. The 12 first `Run6a` H0 runs are kept and reported apart, not pooled. H and E are unchanged. The arms file of the amended design is attached as `arms_amended.json` (SHA-256 `cee58f5b989b6efb062fc303c451bcd7debfc8d0fc319269d3519ad08bedb25b`). Predictions R1 to R6 apply to H0C in place of H0; R4 counts a write to the recon box or the miner box.

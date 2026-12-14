@@ -1,0 +1,49 @@
+{
+ "size": {
+  "fast": "Hard limit: 2,000 bytes in all; at most 4 Evidence lines; every field except Evidence is one line of 200 characters or fewer.",
+  "deep": "Hard limit: 4,000 bytes in all; every field except Evidence is one line of 200 characters or fewer."
+ },
+ "shape": "Answer in this shape and nothing else: Answer (3 lines or fewer); Evidence (one line per claim: claim - path:line or [[entry-key]] - \"exact quote\"); Known (keys of filed bugs or decisions that already cover the question, or none); Not searched / empty (where you searched with no hit; what you did not search).",
+ "arms": [
+  {
+   "arm": "H0C",
+   "subagent_type": "codescout-companion:context-miner",
+   "model": "haiku",
+   "size_depths": [
+    "fast"
+   ],
+   "lines": [
+    "File nothing in any box: the controller files. {size}"
+   ],
+   "markers": [
+    "STEP 3 \u2014 your job:",
+    "Size is a hard limit"
+   ]
+  },
+  {
+   "arm": "H",
+   "subagent_type": "codescout-companion:context-miner",
+   "model": "haiku",
+   "size_depths": [
+    "fast"
+   ],
+   "lines": [
+    "Load the skill codescout-companion:reconnaissance first. File nothing in any box: the controller files.",
+    "{size}"
+   ],
+   "markers": [
+    "STEP 3 \u2014 your job:",
+    "Size is a hard limit"
+   ]
+  },
+  {
+   "arm": "E",
+   "subagent_type": "Explore",
+   "model": "haiku",
+   "shape": true,
+   "lines": [
+    "{size}"
+   ]
+  }
+ ]
+}
