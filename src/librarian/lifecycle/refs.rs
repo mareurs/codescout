@@ -86,7 +86,7 @@ pub struct Evaluated {
 /// The declared value an enum field's `value` means when it is not one: the same value in another
 /// case, or the one declared value that starts `value` or that `value` starts (`medium` for `med`).
 /// `None` when `value` is declared, or when no declared value, or more than one, fits.
-fn enum_meant<'a>(declared: &'a [String], value: &str) -> Option<&'a str> {
+pub(crate) fn enum_meant<'a>(declared: &'a [String], value: &str) -> Option<&'a str> {
     if declared.iter().any(|d| d == value) {
         return None;
     }

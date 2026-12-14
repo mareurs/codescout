@@ -31,6 +31,7 @@ use crate::librarian::lifecycle::box_folder::box_keys;
 use crate::librarian::lifecycle::collection::{
     collection_readme, load_collection_dir, LoadedCollection,
 };
+use crate::librarian::lifecycle::refs::enum_meant;
 use crate::librarian::lifecycle::resident::{self, EXPIRED_LOG};
 use crate::librarian::lifecycle::schema::{
     FieldType, StatusClass, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
@@ -304,11 +305,14 @@ fn target_of(root: &Path, kind: &str, to: Option<&str>) -> Result<String, String
 }
 
 /// Whether a declared field of type `ty` takes `value`: a free scalar or list does, an enum when it
-/// lists the value, any other type is left to the caller to name.
+/// lists the value or `add` reads the value as one it lists (`med` as `medium`); any other type is
+/// left to the caller to name.
 fn accepts(ty: &FieldType, value: &str) -> bool {
     match ty {
         FieldType::Scalar | FieldType::List => true,
-        FieldType::Enum(values) => values.iter().any(|v| v == value),
+        FieldType::Enum(values) => {
+            values.iter().any(|v| v == value) || enum_meant(values, value).is_some()
+        }
         _ => false,
     }
 }
@@ -1956,6 +1960,7 @@ mod tests {
     }
 
     // mutation: send the default `med` to an enum that does not hold it.
+    // mutation: send the default `med` to an enum that has no value it means.
     #[tokio::test]
     async fn the_default_severity_is_not_sent_when_the_declared_enum_lacks_it() {
         let t = T::new();
@@ -1963,7 +1968,7 @@ mod tests {
             &t,
             "quality/frictions",
             "friction",
-            "fields:\n  severity:\n    type: enum\n    values: [low, medium, high]\n",
+            "fields:\n  severity:\n    type: enum\n    values: [minor, major]\n",
         );
         t.commit_all();
         let key = add_kind(&t, "friction", "A retry").await;
@@ -1971,8 +1976,50 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         let target_key = out.stdout.lines().next().unwrap().to_string();
         let target = filed(&t, "docs/boxes/quality/frictions", &target_key);
-        assert!(!target.contains("severity:"), "{target}");
+        assert!(!target.contains("severity"), "{target}");
         assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: refuse the default for an enum that holds only a longer spelling of it (`medium`),
+    // which `add` reads `med` as.
+    #[tokio::test]
+    async fn the_default_severity_is_sent_when_add_reads_it_as_a_declared_value() {
+        let t = T::new();
+        collection_at(
+            &t,
+            "quality/frictions",
+            "friction",
+            "fields:\n  severity:\n    type: enum\n    values: [low, medium, high]\n    required: true\n",
+        );
+        t.commit_all();
+        let key = add_kind(&t, "friction", "A retry").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, "docs/boxes/quality/frictions", &target_key);
+        assert!(target.contains("\nseverity: medium\n"), "{target}");
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: mark the entry promoted when `add` refuses the call for a required field.
+    #[tokio::test]
+    async fn a_required_enum_with_no_fitting_value_refuses_the_promote_and_the_entry_stays_open() {
+        let t = T::new();
+        collection_at(
+            &t,
+            "quality/frictions",
+            "friction",
+            "fields:\n  severity:\n    type: enum\n    values: [minor, major]\n    required: true\n",
+        );
+        t.commit_all();
+        let key = add_kind(&t, "friction", "A retry").await;
+        let before = std::fs::read(t.entry_path("s-1", &key)).unwrap();
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("severity"), "{out:?}");
+        assert_eq!(std::fs::read(t.entry_path("s-1", &key)).unwrap(), before);
+        assert_eq!(status_of(&t, "s-1", &key), "open");
     }
 
     // mutation: read a bare `--to` as typed, with no role.
