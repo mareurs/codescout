@@ -1,12 +1,12 @@
 ---
 anchors:
-- src/util/path_security.rs#check_source_file_access sha256:acff663d44b8e6a31767840c4fad3b6fc72b59ca0678f4860988822a89a706ea
+- src/util/path_security.rs#check_source_file_access sha256:e9fd3c8fd0c7018db2d70d93e430b32c0f39c0a6b3b0fb2980a0d51b3b10600f
 - src/util/path_security.rs#segment_reads_project_source sha256:6209f74a973cc2e0635895cbad0d21ed2979e1c61a335e5f962104538e15fd18
-- src/tools/core/types.rs#Tool/call_content sha256:de8b40db791e64a819881020c4680b9df82e8f37510891493b8e70bb653462c4
+- src/tools/core/types.rs#Tool/call_content sha256:19970f9a658dc18adf284894de694f539bd85c16d4c5a5a53e372678ad45e23d
 - src/engines/path_delivery.rs#deliver_path sha256:f3d677d070f24b5b379db5cebc4a70b4e9df3c183bdea9bdfbac156c5aee14da
 - src/engines/path_delivery.rs#path_facts sha256:72f3f95a0054ebc3c4f4665f3fe48d20ebd3bf3a6db0b1c00d61f6994f785918
 - src/engines/emitters.rs#emit_anchored_entries sha256:db3ee12379b95ed033ce915673aa4eaa92e5834759e6ee92980c78195ed0f2af
-- docs/boxes/context-engineering/composition/files/2026-12-13-iron-law-full-read-the-iron-laws-heading-and-law-1-no-full/iron-law-full-read.md sha256:a8dee1ef34ea3d3e783e996f4bae57506edfcf11a3b565a51e4aa03c5eab4158
+- docs/boxes/context-engineering/composition/files/2026-12-13-iron-law-full-read-the-iron-laws-heading-and-law-1-no-full/iron-law-full-read.md sha256:aaa4b8fb500ecdd6a0d6f86038d2070255b365e633c5b05637d65eebec6c1abd
 ---
 
 # A shell read of project source delivers what a `read_file` of it delivers, and Iron Law 1 drops "(never cat/sed/awk)"
