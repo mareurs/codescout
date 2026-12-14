@@ -57,7 +57,7 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-13 | 2026-10-04 | proposed | small (one call site) + 1 policy decision | Route LSP requests to the declared sub-project that owns the file — a root-level `.idea/` made Kotlin `references()` silently definition-only |
 | CAP-14 | 2026-11-19 | step 1 merged 2026-11-20, step 2 open | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
 | CAP-15 | 2026-11-20 | proposed | small (decision) or small–medium (default to main) | The worktree write block refuses 166 writes in 14 days: default to the main checkout, cut the worktrees, or keep it |
-| CAP-16 | 2026-12-13 | proposed | — | Text another writer wrote reaches the agent inside a fence whose name is new in each answer |
+| CAP-16 | 2026-12-13 | deferred 2026-12-14 (no measured harm, token cost on read_file) | — | Text another writer wrote reaches the agent inside a fence whose name is new in each answer |
 | CAP-17 | 2026-12-13 | deferred 2026-12-14 (conflicts measured at about 1% of writes) | — | Optimistic concurrency for codescout writes: reads return a version, writes may name it, a stale write is refused |
 | CAP-18 | 2026-12-13 | shipped, 2026-12-14 | — | A write answer says what it checked, so the agent knows a re-read adds nothing |
 | CAP-19 | 2026-12-13 | partly shipped (step 1, 2026-12-14) | — | A costly codescout tool states its cost next to its benefit, from measured numbers |
@@ -1539,7 +1539,7 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Valid:** dated 2026-12-13
 
-**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-text-another-writer-wrote-reaches-the-agent-inside-a-fence]] on the operator's call of 2026-12-13: an idea about codescout tools belongs here, and `knowledge/horizon` keeps the box and ledger system.
+**Status:** deferred, 2026-12-14: the fence costs tokens on the busiest tool and no harm is measured (see Surveyed). Reopen if an agent is seen to adopt a directive from tool-answer text, if foreign-authored libraries or cloned repos become a default source, or if the peer tool gains traffic. Proposed 2026-12-13. Moved from the horizon idea [[2026-12-13-text-another-writer-wrote-reaches-the-agent-inside-a-fence]] on the operator's call of 2026-12-13: an idea about codescout tools belongs here, and `knowledge/horizon` keeps the box and ledger system.
 
 **Ask.** A tool answer that holds text another session or person wrote carries it inside a fence whose name is new in each answer and is given in the answer's notice. The writer of the text cannot know that name, so the text cannot close the fence or forge a trusted block. claude-artifacts does this with `<untrusted-document-...>` and an authorship notice; the harness does it for pasted text with a random id.
 
