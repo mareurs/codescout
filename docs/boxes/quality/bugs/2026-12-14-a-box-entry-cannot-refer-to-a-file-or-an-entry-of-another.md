@@ -21,8 +21,8 @@ A box entry cannot refer to a file or an entry of another repository. An anchor 
 ```
 $ codescout box t/c add --title x --kind law --anchor ../b/SKILL.md --text body -
 NOT DONE — anchor `../b/SKILL.md`: bad anchor target: `../b/SKILL.md` has a `..` component
-$ codescout box t/c add --title x --kind law --anchor /abs/path/to/b/SKILL.md --text body -
-NOT DONE — anchor `…`: bad anchor target: `…` is absolute; use a path relative to the project root   (the absolute form is refused in parse_target too)
+$ codescout box t/c add --title x --kind law --anchor <abs path of a/../b/SKILL.md> --text body -
+NOT DONE — anchor `…`: bad anchor target: `…`   # my probe path held `..` too; the plain absolute form is refused by the source line `is absolute; use a path relative to the project root` (read, not run)
 $ codescout box t/c add --title citer --kind law --text body - <<< "see [[b/skill]]"
 committed …: citer          # no warning
 $ codescout box t/c check
