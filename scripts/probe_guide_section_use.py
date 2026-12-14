@@ -516,8 +516,8 @@ UNMEASURABLE_TOPICS: dict[str, str] = {
 }
 
 
-# A `<!-- @seg NAME -->` line is an authoring marker that `stripped!` removes before the guide is
-# served, so it is not a byte an agent reads. A local copy of `is_seg_marker` in
+# A `<!-- @seg NAME -->` line is an authoring marker that the build (`build.rs`) removes before the
+# guide is served, so it is not a byte an agent reads. A local copy of `is_seg_marker` in
 # `scripts/marker-only-diff.py` (the file name has a dash, so it is not importable): the rule of
 # `classify` in `src/markdown/prompt_markers.rs`, with `NAME` not validated. Keep the three alike.
 _SEG_PREFIX = "<!-- @seg "

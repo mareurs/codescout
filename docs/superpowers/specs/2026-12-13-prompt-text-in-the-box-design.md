@@ -235,12 +235,16 @@ lines only. A scanner that excludes the prompt files also excludes the text file
 (`DEFAULT_AUDIT_EXCLUDES` lists the prompt payloads because their example paths are placeholders) gains
 `docs/boxes/context-engineering/composition/files/**`.
 
-`tests/doc_tool_refs.rs` (dead tool calls in the guides) is meant to read the text files too. Step 1 found
-that it cannot yet: the line `workspace(activate, foreign)` in `quickref-activate-home` fails its parameter
-scan, and fixing the line changes shipped prompt bytes, which a byte-neutral step must not do. So the scan
-does not walk the text folder yet, and 25 texts are outside it (9 from the bootstrap guides that it read
-before, 16 from `source.md` that it never read). The residual
-`2026-12-13-doc-tool-refs-does-not-scan-the-prompt-text-files-in-the-box` holds the fix.
+`tests/doc_tool_refs.rs` (dead tool calls in the guides) reads the text files too. Step 1 found that it
+could not at first: the line `workspace(activate, foreign)` in `quickref-activate-home` failed its
+parameter scan, and fixing the line changes shipped prompt bytes, which a byte-neutral step must not do.
+A later change wrote the line as `workspace(activate, <foreign>)` (a value placeholder, which the scan
+allows) and the scan now walks the text folder. The residual
+`2026-12-13-doc-tool-refs-does-not-scan-the-prompt-text-files-in-the-box` is closed.
+
+The Python probe `scripts/probe_guide_section_use.py` measures the sections of each guide. It reads a
+guide through `read_guide`, which puts the text file in place of each `<!-- @box -->` line, as the build
+does. A reader of the raw guide sees no headings once a guide has moved.
 
 ### Fragments of steps 2..n, and `**Provides:**`
 
