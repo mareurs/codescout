@@ -3,7 +3,7 @@ kind: entry
 status: in-force
 title: 'Claude Code → stdio MCP: Session/conversation lifecycle vs. MCP subprocess respawn (guide-ledger Phase B, 2026-08-18)'
 anchors:
-- src/server.rs sha256:f74792f9f0c316e7ff15de1e8e2c6855bfabc96abb0546eb2fe63a683e83cae8
+- src/server.rs sha256:330f04a50ad43ea3eee09392f097c09d690044669f6323db792ab72b97fbe6f5
 - src/tools/rendezvous.rs sha256:2aa88a353e39a2af59be275bc715d3892ec695c53db806ba82d8e6e79599ca64
 - src/tools/guide_rearm.rs sha256:483c913669088bc5efff8a290cab9e1cc12918d2d1db8a9aeb3079ea16a1bc95
 - src/session_key.rs sha256:6045a4554fe88d0501ef5b4f520bfb25b90a993ee871dec4d06c4c57af0d4c43
@@ -93,3 +93,7 @@ Fixed on `experiments` (server-side commits `5bdb7f45`..`feb845aa`; companion ho
   than breaking other harnesses.
 
 **Part of:** [[claude-code-stdio-mcp-server-environment]]
+
+### Reaffirmed
+
+2026-12-14: Re-checked 2026-12-14: session_change_rearms_everything, a_tool_call_polls_the_rendezvous_and_re_arms and poll_guide_rearm exist in src/server.rs; the anchor changed by later commits (a84c98bb4, 0463a3d19) that this entry does not describe.

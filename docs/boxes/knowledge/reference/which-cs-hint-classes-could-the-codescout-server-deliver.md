@@ -39,5 +39,8 @@ Counts: CC from the mining note (21 files, before the 2026-11-09 fixes); Codex f
 | all others | 9,690 | 9,075 | 601 | 14 | 6.3% |
 Writes in a burst did not fail more often than the rest. The failure counts include every kind of recoverable error, not only concurrency ones, and the proxy "within 1 s" also catches quick sequential calls, so this does not prove that no parallel call ever conflicts. It does not support the hint's claim of inconsistent state.
 
+## Correction 2026-12-14: the structural_edit row no longer holds
+The row says `edit_file` with a definition is refused by `guard_structural_rewrite`, so the class is redundant. That function is gone from `src/`. Now `structural_keyword` in `src/tools/edit_file/mod.rs` says a structural edit "is applied like any other"; only an edit that introduces a parse error the file did not have is refused (`structural_syntax_refusal`). So a hint for structural `edit_file` calls is no longer duplicated by a refusal. The other five rows were not re-checked, and the conclusion below was written before this change.
+
 ## Conclusion
 Porting the six checks into the server gains little: two are redundant with existing server guards (structural_edit, parallel_write), one cannot be computed by a server (native Bash), two are low volume or unverified, and one is weak. The `parallel_write` hint is 90% of the Codex deliveries and its premise is not supported by the data. Not decided: retiring or rewording it (an owner of `buddy` decision; the keep-cs-hint-in-Claude-Code decision of the operator stands). Not measured: whether the order of parallel writes ever matters to a model, and the texts of the server's switch-back warnings.
