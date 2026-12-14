@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Friction Measurement: READ THIS FIRST — frequency is not friction, and the project has said so three times'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-14
 ---
 
@@ -27,3 +28,7 @@ note did not survive four days.** The decay was a stale *warning*, not a stale f
 freshness check flags. Live datapoint for `capability-proposals:CAP-7`.
 
 **Part of:** [[friction-measurement-instruments-measured-rates-and-what-not]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The principle (frequency is not the signal, recovery is) and the story of how it was re-derived at about 150k tokens are in the entry 2026-11-25-t-25-il-3-refusals-are-42-of-all-tool-errors-and-the-error of codescout/tool-usage-patterns, which quotes TU-7; the probe entry in quality/probes runs --calibrate against TU-7.

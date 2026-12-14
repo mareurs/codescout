@@ -2,10 +2,17 @@
 kind: entry
 status: in-force
 title: 'Friction Measurement: Instrument health — check before trusting a number'
+anchors:
+- docs/issues/archive/2026-08-20-telemetry-session-id-frozen-while-the-ledger-re-keys-per-call.md sha256:7d6444012b9bb11decedcd5927ecf8f8ae48393b172007b98613b9c6ef281990
+- src/server.rs sha256:330f04a50ad43ea3eee09392f097c09d690044669f6323db792ab72b97fbe6f5
+- src/usage/mod.rs sha256:414c645d948379db1db355ec3f91de1dbfbd4ceb6ca9fcdf1c838517e55e18e9
+- src/usage/db.rs sha256:5f332a7ab6b8707ad1366e3aa9c35d7f70f97c3dd00a4bf2a9e21d1bae31e9f8
+- docs/PROBES.md sha256:b77aa492b1035533d73f5976174c5521a2758169fd3f7a3d9447ccc1ee29aa47
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-14 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-14
 ---
@@ -23,3 +30,7 @@ status_since: 2026-12-14
 | CC `toolDenialKind` | **GOOD, unused** | Structural field on `type:"user"` entries; `is_error:true` on 153/153 denials; stable across CC 2.1.233-235. Prefer it to text-grepping denial messages, which overcounts ~4x |
 
 **Part of:** [[friction-measurement-instruments-measured-rates-and-what-not]]
+
+## Reaffirmed
+
+2026-12-14: Moved from the topic infra/friction-measurement; its anchors are set on the entry that cites these files. Checked 2026-12-14: ERR_FAMILIES holds 69 entries, usage.db has agent_id and started_at, extract_friction_target exists.

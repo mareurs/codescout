@@ -14,7 +14,7 @@ status_since: 2026-12-14
 
 Established 2026-08-19/20 by a five-agent reconnaissance into "how do we measure agent
 friction". Read this **before** measuring anything about tool-call friction — three of the
-instruments involved were found to be wrong, and two of them are still wrong.
+instruments involved were found to be wrong. The mechanisms are repaired since (checked 2026-12-14 in the Instrument health entry); the historical corpus is still affected.
 
 ## Parts
 

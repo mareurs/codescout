@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Friction Measurement: Measured friction rates — the 2026-08-20 replication of TU-7, with a base rate'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-14
 ---
 
@@ -29,3 +30,7 @@ construct; absolute rates move with the threshold, ordering does not).
   corrective action.
 
 **Part of:** [[friction-measurement-instruments-measured-rates-and-what-not]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A dated replication (2026-08-20) of TU-7; the same finding is in 2026-11-25-t-25-il-3-refusals-are-42-of-all-tool-errors-and-the-error of codescout/tool-usage-patterns (12% of this text matches it). New evidence opens a new dated document, as the text itself says.

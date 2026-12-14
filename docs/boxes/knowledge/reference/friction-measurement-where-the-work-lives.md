@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Friction Measurement: Where the work lives'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-14
 ---
 
@@ -36,3 +37,7 @@ status_since: 2026-12-14
   `status: fixed`, pinned by `retention_spares_a_row_referenced_by_a_pika_observation`.
 
 **Part of:** [[friction-measurement-instruments-measured-rates-and-what-not]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A list of pointers whose own text says all six bugs of 2026-08-20 are fixed and archived (re-checked 2026-10-19); the design item CAP-9 and the TU-7 prior art are cited from the entries that remain and from tool-usage-patterns.

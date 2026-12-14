@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Friction Measurement: Before/after comparison — not yet possible, and what it would take'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-14
 ---
 
@@ -33,3 +34,7 @@ Three confounds must be handled every time, and a fourth is unhandled:
    independent argument for that bug.
 
 **Part of:** [[friction-measurement-instruments-measured-rates-and-what-not]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. The probe entry how-often-do-agents-err-or-repeat-a-call-and-how-do-they in quality/probes now has a Compare mode (before and after a cutoff, mix-adjusted, with a power line); this section, from 2026-08-18, says the comparison is not yet possible. The probe entry was read for that, not compared line by line.
