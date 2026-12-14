@@ -1,14 +1,15 @@
 """CAP-17 sizing: how often does another session write a file between one session's
 last read of it and that session's own write?  Source: usage.db tool_calls."""
-import json, sqlite3, sys, collections
+import json, os, sqlite3, sys, collections
 
+DAYS = int(os.environ.get('DAYS', '0'))  # 0 = the whole db; DAYS=7 = the 7 days before the newest row
 db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
 READS = {"read_file", "symbols", "grep", "references"}
 WRITES = {"edit_file", "edit_code", "create_file"}
 rows = db.execute(
     "select id, called_at, tool_name, cc_session_id, input_json, outcome from tool_calls "
     "where tool_name in ('read_file','edit_file','edit_code','create_file','symbols','references') "
-    "and cc_session_id is not null and cc_session_id != '' order by called_at, id"
+    "and cc_session_id is not null and cc_session_id != '' " + (f"and called_at >= datetime((select max(called_at) from tool_calls), '-{DAYS} days') " if DAYS else "") + "order by called_at, id"
 ).fetchall()
 
 def path_of(inp):

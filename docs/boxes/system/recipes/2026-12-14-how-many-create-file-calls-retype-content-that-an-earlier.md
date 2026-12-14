@@ -14,7 +14,7 @@ status_since: 2026-12-14
 
 **Question:** how many `create_file` calls write content that the model could have taken from a file or a buffer, because an earlier call of the same session already showed it.
 
-**Run:** from the repository root, `python3 -I <the attached cap20-count.py> .codescout/usage.db [loose]`. The attached file is in `files/<entry key>/` of this box. About 1 minute on 3412 `create_file` calls. Without `loose` a call counts when 2 of 3 long distinctive lines of its content occur in the `output_json` of an earlier call of the session; with `loose`, 1 of 3 (an upper bound).
+**Run:** from the repository root, `python3 -I <the attached cap20-count.py> .codescout/usage.db [loose]` (set `DAYS=7` for the 7 days before the newest row; 0 or unset is the whole database). The attached file is in `files/<entry key>/` of this box. About 1 minute on 3412 `create_file` calls. Without `loose` a call counts when 2 of 3 long distinctive lines of its content occur in the `output_json` of an earlier call of the session; with `loose`, 1 of 3 (an upper bound).
 
 **Reads:** `tool_calls` of `.codescout/usage.db`, read-only (`mode=ro`): `input_json` of `create_file` (only calls with content of at least 500 characters) and the `output_json` of every earlier call of the same `cc_session_id`.
 

@@ -14,7 +14,7 @@ status_since: 2026-12-14
 
 **Question:** how often does a write of one session land on a file that another session wrote after the first session last looked at it. This sizes CAP-17 (a write names the version it read).
 
-**Run:** `python3 -I <the attached cap17-count.py> .codescout/usage.db`. About 1 minute on 27769 write calls.
+**Run:** `python3 -I <the attached cap17-count.py> .codescout/usage.db` (set `DAYS=7` for the 7 days before the newest row; 0 or unset is the whole database). About 1 minute on 27769 write calls.
 
 **Reads:** `tool_calls` of `.codescout/usage.db`, read-only: `read_file`, `symbols`, `references` (reads) and `edit_file`, `edit_code`, `create_file` (writes), by `path` in `input_json` and `cc_session_id`, ordered by `called_at`. A write counts when the same session read the path before it. The session's own last write also counts as knowing the file. A conflict is a write of another session on that path after that point and before this write.
 

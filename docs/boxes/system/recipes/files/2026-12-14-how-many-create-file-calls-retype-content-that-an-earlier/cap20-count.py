@@ -1,16 +1,17 @@
 """CAP-20 sizing: how many create_file calls retype content a prior call in the
 same session already showed (proxy: a long distinctive line of the content occurs
 in an earlier output_json of that session)."""
-import json, sqlite3, sys, collections
+import json, os, sqlite3, sys, collections
 
 # usage: cap20-count.py <usage.db> [loose]
 # strict (default): at least 2 of 3 probe lines must occur in an earlier output;
 # loose: 1 of 3 (an upper bound; it also counts a new file written after a similar one).
 LOOSE = len(sys.argv) > 2 and sys.argv[2] == "loose"
+DAYS = int(os.environ.get('DAYS', '0'))  # 0 = the whole db; DAYS=7 = the 7 days before the newest row
 db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
 rows = db.execute(
     "select id, cc_session_id, called_at, tool_name, input_json, output_json, client_name "
-    "from tool_calls where cc_session_id is not null and cc_session_id != '' order by cc_session_id, id"
+    "from tool_calls where cc_session_id is not null and cc_session_id != '' " + (f"and called_at >= datetime((select max(called_at) from tool_calls), '-{DAYS} days') " if DAYS else "") + "order by cc_session_id, id"
 ).fetchall()
 
 by_sess = collections.defaultdict(list)
