@@ -11,11 +11,14 @@ Usage: replay.py candidates RECON_DIR
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -154,3 +157,113 @@ def summarize(rows: list[dict]) -> dict:
     return {"n": len(scored), "dropped": len(rows) - len(scored), "hit_at_top": hits, "wins": wins,
             "self_wins": self_wins, "wins_excl_self": wins - self_wins,
             "hit_interval": wilson(hits, len(scored))}
+
+
+class Mcp:
+    """A stdio MCP client of `codescout start` for one workspace root (copied from the run.py of the
+    `measures/semantic-search` probe, which is an attachment and must not change)."""
+
+    def __init__(self, binary: str, cwd: str | Path):
+        self.p = subprocess.Popen([binary, "start"], cwd=cwd, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.n = 0
+        self.call_raw("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                      "clientInfo": {"name": "recon-friction-replay", "version": "1"}})
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def _send(self, message: dict) -> None:
+        self.p.stdin.write(json.dumps(message) + "\n")
+        self.p.stdin.flush()
+
+    def call_raw(self, method: str, params: dict) -> dict:
+        self.n += 1
+        ident = self.n
+        self._send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+        while True:
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError("codescout closed the stream")
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if message.get("id") == ident:
+                if "error" in message:
+                    raise RuntimeError(str(message["error"])[:300])
+                return message["result"]
+
+    def search(self, query: str, project_id: str | None, limit: int) -> list[str]:
+        """File paths of `search_by_description`, best first; a buffer envelope is read through `read_file`."""
+        args = {"query": query, "limit": limit, "include_docs": False}
+        if project_id:
+            args["project_id"] = project_id
+        reply = self.call_raw("tools/call", {"name": "search_by_description", "arguments": args})
+        body = json.loads(reply["content"][0]["text"])
+        if "results" in body:
+            return [x["file_path"] for x in body["results"]]
+        if body.get("output_id"):
+            buf = self.call_raw("tools/call", {"name": "read_file", "arguments": {
+                "path": body["output_id"], "json_path": "$.results[*].file_path"}})
+            text = buf["content"][0]["text"]  # "<N> lines\n\n[...]": the array follows a count line
+            return json.loads(text[text.index("["):])
+        raise RuntimeError("no results and no buffer in the answer: " + json.dumps(body)[:200])
+
+    def close(self) -> None:
+        self.p.terminate()
+
+
+def _git_top(path: Path) -> Path:
+    run = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return Path(run.stdout.strip() or path)
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("candidates")
+    c.add_argument("recon_dir", type=Path)
+    r = sub.add_parser("run")
+    r.add_argument("labels", type=Path)
+    r.add_argument("--root", type=Path, required=True, help="checkout to search, with its index")
+    r.add_argument("--repo", type=Path, default=None, help="repository the labels must lie outside of")
+    r.add_argument("--project-id", default=None)
+    r.add_argument("--top", type=int, default=5)
+    r.add_argument("--limit", type=int, default=10)
+    r.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    if a.cmd == "candidates":
+        for cand in candidates(a.recon_dir):
+            print(json.dumps({"key": cand.key, "session_id": cand.session_id, "title": cand.title,
+                              "cited_paths": cand.cited_paths, "body": cand.body}))
+        return 0
+    repo = a.repo or _git_top(Path(__file__).resolve().parent)
+    try:
+        labels = load_labels(a.labels, repo)
+    except ValueError as e:
+        print(f"NOT RUN: {e}", file=sys.stderr)
+        return 2
+    binary = os.environ.get("CODESCOUT_BIN", "codescout")
+    head = subprocess.run(["git", "-C", str(a.root), "rev-parse", "--short", "HEAD"],
+                          capture_output=True, text=True).stdout.strip() or "unknown"
+    build = subprocess.run([binary, "version"], capture_output=True, text=True).stdout.strip()[:200]
+    client = Mcp(binary, a.root)
+    try:
+        rows = score(labels, a.root, lambda q: client.search(q, a.project_id, a.limit), a.top)
+    finally:
+        client.close()
+    summary = summarize(rows)
+    if a.json:
+        print(json.dumps({"head": head, "build": build, "top": a.top, "summary": summary, "rows": rows}, indent=2))
+        return 0
+    lo, hi = summary["hit_interval"]
+    print(f"head {head}  top{a.top}  build {build}")
+    print(f"hit@{a.top} {summary['hit_at_top']}/{summary['n']} [{lo:.2f}-{hi:.2f}]  dropped {summary['dropped']}  "
+          f"wins {summary['wins']} (self {summary['self_wins']}, excl {summary['wins_excl_self']})")
+    for row in rows:
+        print(f"  {row['key']}: rank={row['rank']} lexical={row['lexical_found']} win={row['win']}"
+              + (" DROPPED" if row["dropped"] else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

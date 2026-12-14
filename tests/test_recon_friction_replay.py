@@ -175,3 +175,39 @@ def test_first_truth_file_sets_the_rank_and_rank_beyond_top_is_no_win(tmp_path):
     far = m.score([label("far", "zzzzzz", ["a.rs"])], root, lambda _q: hits, top=5)
     assert two[0]["rank"] == 2
     assert far[0]["rank"] == 7 and far[0]["win"] is False
+
+
+def run_cli(*args):
+    import subprocess
+    return subprocess.run([sys.executable, "-I", str(PATH), *map(str, args)], capture_output=True, text=True)
+
+
+def test_cli_candidates_prints_one_json_line_per_candidate(tmp_path):
+    import json
+    (tmp_path / "2026-11-24-a.md").write_text(entry("friction", UUID, "the plan was wrong about `src/a.rs:3`"))
+    (tmp_path / "2026-11-24-b.md").write_text(entry("friction", UUID, "no path"))
+    out = run_cli("candidates", tmp_path)
+    assert out.returncode == 0, out.stderr
+    lines = [json.loads(x) for x in out.stdout.splitlines()]
+    assert [(r["key"], r["session_id"], r["cited_paths"]) for r in lines] == [("2026-11-24-a", UUID, ["src/a.rs"])]
+
+
+def test_run_refuses_labels_inside_the_repo(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    f = repo / "labels.json"
+    write_labels(f, [{"key": "k", "query": "q", "truth": ["a.rs"]}])
+    out = run_cli("run", f, "--root", tmp_path, "--repo", repo)
+    assert out.returncode != 0 and "inside" in out.stderr
+
+
+def test_search_reads_paths_from_a_buffer_envelope():
+    import json
+    m = load()
+    client = m.Mcp.__new__(m.Mcp)
+    answers = iter([
+        {"content": [{"text": json.dumps({"output_id": "@tool_x", "summary": "10 results", "hint": "h"})}]},
+        {"content": [{"text": '12 lines\n\n[\n  "a.rs",\n  "b.rs"\n]'}]},
+    ])
+    client.call_raw = lambda method, params: next(answers)
+    assert client.search("q", None, 10) == ["a.rs", "b.rs"]
