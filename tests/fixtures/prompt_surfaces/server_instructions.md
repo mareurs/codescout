@@ -2,9 +2,6 @@ codescout MCP — code intelligence.
 
 ## Iron Laws (never X, do Y)
 
-1. NEVER full-read source → symbols(path) overview,
-   symbols(name=..., include_body=true) bodies. Line-range
-   read_file is right for imports/glue.
 2. NEVER text-edit structural code → edit_code (LSP-aware).
 3. NEVER pipe unbounded run_command → run bare, query @cmd_* buffer
    (grep "ERROR" @cmd_abc). No && or ; after a pipe.

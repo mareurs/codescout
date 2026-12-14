@@ -9,4 +9,4 @@ log:
 status_since: 2026-12-14
 ---
 
-The prompt says to read a buffer handle by the hint of the response and repeats Iron Law 1 for source files.
+The prompt says to read a buffer handle by the hint of the response and names the symbols calls for source files.

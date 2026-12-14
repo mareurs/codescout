@@ -1,8 +1,9 @@
 <!-- @seg iron-laws-detail-intro -->
 # Iron Laws — gates, exceptions, and edge cases
 
-Per-law expansion of the six Iron Laws in the `server_instructions`
-surface. The static slice is intentionally compact; this guide carries
+Per-law expansion of the Iron Laws. Law 1 is not in the `server_instructions`
+surface; its section records what the tools do. Laws 2 to 6 are in that
+surface, which is intentionally compact; this guide carries
 the gate error text, exceptions, and edge cases that don't fit in the
 slice itself.
 

@@ -1987,18 +1987,22 @@ mod tests {
         let map = realistic_map();
         for (path, main, named) in [
             (
-                "/home/marius/work/claude/codescout/.worktrees/onboarding-map",
+                "/home/marius/work/claude/codescout/.worktrees/onboarding-map".to_string(),
                 "/home/marius/work/claude/codescout",
                 true,
             ),
             (
-                "/home/someone/.cache/cc-tmp/claude-1000/-home-someone-work-claude-codescout/\
-                 f25ed590-cec2-4d5a-a86d-56f3158f5172/scratchpad/absent-wt",
+                // Long enough that the named map does not fit beside it, whatever the static
+                // slice weighs (6 session directories of 37 characters; 5 and 6 pass, 4 and 7 do not).
+                format!(
+                    "/home/someone/.cache/cc-tmp/claude-1000/-home-someone-work-claude-codescout/{}/scratchpad/absent-wt",
+                    "f25ed590-cec2-4d5a-a86d-56f3158f5172/".repeat(6)
+                ),
                 "/home/someone/work/claude/codescout",
                 false,
             ),
         ] {
-            let status = realistic_status(&map, path, Some(main));
+            let status = realistic_status(&map, &path, Some(main));
             let rendered = build_server_instructions(Some(&status), &[]);
             let (kept, other) = if named {
                 (&map.named, &map.short)
@@ -3598,7 +3602,7 @@ mod tests {
         // Not just the heading: the numbered body has to be there too, or a surviving
         // header would satisfy the assertion above while the laws themselves were gone.
         assert!(
-            rendered.contains("1. NEVER") && rendered.contains("6."),
+            rendered.contains("2. NEVER") && rendered.contains("6."),
             "the Iron Laws heading is present but its numbered body is not; the denylist \
              gate is scanning a stub"
         );
@@ -5330,7 +5334,7 @@ mod redesign_invariants {
                 .collect(),
             has_index: true,
             map: None,
-            system_prompt: Some("A long custom instruction block. ".repeat(20)),
+            system_prompt: Some("A long custom instruction block. ".repeat(40)),
             workspace: None,
             worktree: None,
         };
