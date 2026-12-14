@@ -881,7 +881,7 @@ fn an_oversized_snapshot_is_cut_and_dedups() {
 /// already cut keeps counting the whole capture and leaves exactly one marker.
 #[test]
 fn a_cut_keeps_whole_lines_and_counts_the_whole_capture() {
-    let (stored, t) = marked_prefix(&"x".repeat(5_000), 4_000, 1);
+    let (stored, t) = marked_prefix(&"x".repeat(5_000), 4_000, 1, false);
     assert_eq!(t.kept_lines, 0);
     assert_eq!(stored, format!("{}\n", truncation_marker(t)));
 
@@ -889,6 +889,7 @@ fn a_cut_keeps_whole_lines_and_counts_the_whole_capture() {
     let precut = Truncation {
         kept_lines: 150_000,
         total_lines: 1_000_000,
+        source_cut: false,
     };
     let text = format!(
         "{}{}\n",
@@ -905,6 +906,37 @@ fn a_cut_keeps_whole_lines_and_counts_the_whole_capture() {
         .filter(|l| l.starts_with(TRUNCATION_SENTINEL_PREFIX))
         .count();
     assert_eq!(markers, 1);
+}
+
+/// A capture whose source stream was cut (`source_cut`) counts only the lines read, a lower bound:
+/// its marker says "at least" and never "0 omitted", and a re-cut by the pool keeps saying so.
+#[test]
+fn a_source_cut_capture_names_its_count_a_lower_bound_through_a_recut() {
+    let precut = Truncation {
+        kept_lines: 150_000,
+        total_lines: 150_000,
+        source_cut: true,
+    };
+    let marker = truncation_marker(precut);
+    assert!(
+        marker.contains("150000 of at least 150000 lines kept"),
+        "{marker}"
+    );
+    assert!(!marker.contains("omitted"), "{marker}");
+
+    let buf = pool();
+    let text = format!("{}{marker}\n", numbered("p", 1_500_000));
+    let id = buf.store_truncated("p".into(), text, String::new(), 0, Some(precut));
+    buf.assert_accounting();
+    let e = buf.get(&id).unwrap();
+    let t = e.truncated.unwrap();
+    assert!(t.kept_lines < 150_000, "the pool cut it again: {t:?}");
+    assert!(t.source_cut, "{t:?}");
+    let last = e.stdout.lines().last().unwrap();
+    assert!(
+        last.contains(&format!("{} of at least 150000 lines kept", t.kept_lines)),
+        "{last}"
+    );
 }
 
 /// A disk hook that holds the FIRST pass of a read at the disk until released, and lets every
@@ -1158,6 +1190,7 @@ fn an_entry_stored_without_its_text_records_both_cuts() {
     let none = Truncation {
         kept_lines: 0,
         total_lines: LIMIT,
+        source_cut: false,
     };
     assert_eq!(kept, Some(none), "admit returns the record it kept");
     assert_eq!(buf.stored_truncation("@cmd_00000001"), Some(none));

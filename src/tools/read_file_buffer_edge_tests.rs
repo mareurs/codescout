@@ -430,6 +430,7 @@ async fn a_truncated_buffer_counts_its_notice_in_every_read() {
                     Some(crate::tools::output_buffer::Truncation {
                         kept_lines: kept,
                         total_lines: kept * 10,
+                        source_cut: false,
                     }),
                 );
                 for input in [

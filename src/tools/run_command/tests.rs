@@ -10382,6 +10382,7 @@ fn truncated_cmd_buffer(ctx: &ToolContext, unit: &str, target: usize) -> String 
         Some(crate::tools::output_buffer::Truncation {
             kept_lines: 30,
             total_lines: 300,
+            source_cut: false,
         }),
     )
 }
@@ -11031,6 +11032,7 @@ async fn a_shape_over_the_limit_by_buffer_notices_keeps_its_status() {
                 Some(crate::tools::output_buffer::Truncation {
                     kept_lines: 1,
                     total_lines: 1_000_000,
+                    source_cut: false,
                 }),
             )
         })
@@ -13728,6 +13730,15 @@ async fn a_background_capture_cut_by_an_early_filter_is_marked_cut() {
         "{} lines and no marker",
         entry.stdout.lines().count()
     );
+    // The stream went on past what was read, so the count read is a lower bound: the marker
+    // must not call it the total ("N of N lines kept, 0 omitted" says nothing is missing).
+    let marker = entry.stdout.lines().last().unwrap_or_default();
+    let kept = entry.stdout.lines().count() - 1;
+    assert!(
+        marker.contains(&format!("{kept} of at least {kept} lines kept")),
+        "{marker}"
+    );
+    assert!(!marker.contains("0 omitted"), "{marker}");
     if let Some(log) = rec.log_path {
         let _ = std::fs::remove_file(log);
     }

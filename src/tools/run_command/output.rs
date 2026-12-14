@@ -1339,6 +1339,7 @@ pub(super) fn store_capture(
         let t = crate::tools::output_buffer::Truncation {
             kept_lines: count_lines(&capped),
             total_lines: line_count,
+            source_cut,
         };
         // The marker travels WITH the data, so every reader trips over it
         // without having to know the field exists: `tail` shows it, `wc -l`
@@ -2526,6 +2527,7 @@ mod tests {
                 Some(crate::tools::output_buffer::Truncation {
                     kept_lines: 5,
                     total_lines: 9_999_999,
+                    source_cut: false,
                 }),
                 9_999_999,
                 Vec::new(),
@@ -2642,6 +2644,7 @@ mod tests {
                 Some(crate::tools::output_buffer::Truncation {
                     kept_lines: 1,
                     total_lines: 2,
+                    source_cut: false,
                 }),
                 2,
                 Vec::new(),
