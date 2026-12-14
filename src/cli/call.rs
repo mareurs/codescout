@@ -1791,7 +1791,10 @@ mod server_family_tests {
             none
         ));
         // Not JSON, or not an object: the input stages refuse it, so the cheap context is right.
-        assert!(!needs_member_list("{not json", none));
+        // The escape is the open-brace character. tests/tool_reachability.rs strips a cfg(test)
+        // block by counting braces, so a literal brace with no partner, here or in a comment,
+        // keeps this module's `Stub` in view as a production tool.
+        assert!(!needs_member_list("\u{7b}not json", none));
         assert!(!needs_member_list("[1]", none));
         let by_text = [TextArg {
             field: "project_id".into(),
@@ -1805,7 +1808,7 @@ mod server_family_tests {
     #[tokio::test]
     async fn a_bad_input_is_refused_for_a_server_tool() {
         for (raw, added) in [
-            ("{not json", 1),
+            ("\u{7b}not json", 1),
             (r#"{"query":"C:\temp"}"#, 1),
             (r#"{"query":"x","workspace":"/tmp"}"#, 0),
         ] {
