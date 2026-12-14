@@ -143,7 +143,12 @@ What it showed:
 **Triage before the reference group, 2026-12-14** (the operator: many topics are old and outdated; look first, and archive many of those already moved). Method: dates and cited paths are a weak signal (nearly every cited path still exists); the content is the signal, so each topic was read and the bugs it names were looked up on disk.
 
 - **Archived at the operator's word (`2b14fa415`):** `fable-tuning` (a self-declared closed record), `kotlin-lsp-rogue-investigation` (bug `fixed`), `language-patterns` (generic advice, 0 reads), `bug-triage-2026-10-27` and `bug-triage-2026-11-09` (snapshots; of 18 slugs in the second: 8 wontfix, 1 fixed, 5 without a file, 4 still open in their own files). Each is an entry in `knowledge/reference` closed `dropped` (text stays, off the lists, found with `--all`) and a stub in its topic.
-- **Still to read, one by one (13):** `tracker-lifecycle-parked-items`, `catalog-sql-hazards`, `reconnaissance`, `test-design-discipline`, `cargo-test-lib-skips-integration`, `headroom-trial-and-langfuse`, `bug-wave-lessons-20261126`, `wine-windows-test-suite`, `rust-analyzer-watcher-symlink-fanout`, `eval-design`, `friction-measurement`, `claude-code-mcp-env`, `codex-hook-content-trust-20261107`.
+- **Judged and done (2026-12-14), 13 topics read one by one:**
+  - Archived (entry closed `dropped`, stub left): `tracker-lifecycle-parked-items` (its unfiled defects went to `runtime/residuals`), `codex-hook-content-trust-20261107`, `headroom-trial-and-langfuse` (its "Shakeout - LIVE" section was false: checked `.env`, `systemctl`, `ss`), `reconnaissance` (two of its rules kept as one entry).
+  - Kept as `in-force` entries: `catalog-sql-hazards`, `cargo-test-lib-skips-integration`, `bug-wave-lessons-20261126`, `rust-analyzer-watcher-symlink-fanout`, `wine-windows-test-suite`.
+  - Split by section: `claude-code-mcp-env` (lifecycle and env override kept, with a dated correction; three sections archived; two open questions filed in `runtime/residuals`).
+  - **Still to read:** `test-design-discipline` (compare with `docs/conventions/testing-discipline.md`), `eval-design` (70 KB, 42 citers), `friction-measurement`.
+- **A zero-read count is a sign, not a verdict.** `cargo-test-lib-skips-integration` had 0 reads, yet its rule is real and written nowhere else; the text decided. Likewise a true fact can be unused: ask whether anyone needs it, not only whether it holds.
 - **The 47 entries already moved** get the same triage (title, date, whether the work it records is closed), then `close dropped`.
 
 What it showed:
@@ -152,7 +157,7 @@ What it showed:
 - **`language-patterns.md` had an uncommitted edit by a peer** (1.2 KB committed, 2.1 KB in the tree). The import read the working tree, so the peer's text is in the entry (0 lines missing), but the topic is now a stub. Tell the peer.
 - **A closed entry over the cap** (`bug-triage-2026-10-27`, 8,250 B with its reason) is accepted; `edit` allows it when the edit shrinks it.
 
-Left for Task 4: the 13 topics above, stays (6), delete (1: `zz-probe-shared`), and the delete of the stubs (48 now) when the operator says so.
+Left for Task 4: the 3 topics above, the 47 moved entries to triage, stays (6; `architecture` is being fixed by a peer, leave it until their commit), delete (1: `zz-probe-shared`), and the delete of the stubs (60 now) when the operator says so.
 
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
