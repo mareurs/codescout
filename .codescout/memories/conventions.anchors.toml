@@ -3,116 +3,56 @@
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "48ffbd886b99adcaeb71856f38e2bf90db3d0e9be5f3ec63fa524f2a6481955c"
+hash = "260a252069f2e0a6735d878060759fb39202a5a14198044b22bccca1c2ed54d1"
 
 [[anchors]]
 path = "docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md"
-hash = "fe367dac47cf46da9c3e3cb59fb14e2ef2d0ff10593d53ccab39559bf5129166"
+hash = "ca163bdf17f33b98af5ca53ddbd0f9423d93b922a05d268503f97788ec9a5a06"
+
+[[anchors]]
+path = "src/tools/core/types.rs"
+hash = "32c54882025f23dfcf46662674ef398cecd02a13346f16494c1e4db45a102f06"
+
+[[anchors]]
+path = "docs/PROGRESSIVE_DISCOVERABILITY.md"
+hash = "c83e432b0bf6005ac577f15a563fb82dfe9f9396d5683b47617dd69e2a5629b3"
+
+[[anchors]]
+path = "src/prompts/mod.rs"
+hash = "b45855e38bc901d0a8e5d2a0941148f766a1b547f5c6e0b87edfe9d3a299b658"
+
+[[anchors]]
+path = "src/prompts/README.md"
+hash = "507d7506555a180b0420b7316d3fe4a5fab373b659aa15905a272d23445f3527"
+
+[[anchors]]
+path = "src/prompts/source.md"
+hash = "20fafdf1eb2a2d8bb5dc9212d1f89d46d60aa042f9dbe215969e17f19556638c"
+
+[[anchors]]
+path = "src/prompts/builders.rs"
+hash = "134c42a0445dde2d172d5ae1adc2f7fecb25d206701971983766502febe34086"
+
+[[anchors]]
+path = ".codescout/system-prompt.md"
+hash = "5e0c91669d167958bdaa7dde42678cb88c40485d640aba2339a2392330fe496f"
+
+[[anchors]]
+path = "docs/RELEASE.md"
+hash = "8c6b17086a5a3c586dd5214df7b566e52218aaf3994eda2417f8d3c67de224cc"
+
+[[anchors]]
+path = "docs/conventions/gate-ordering.md"
+hash = "0dcb0ec32f259f76290da235a739feda2acad6770b55bf76aae2ff17c89d7701"
+
+[[anchors]]
+path = "docs/conventions/test-env-isolation.md"
+hash = "10c1ad0209f35eccf0c8c617393bea4f3a6b96d2c64714bb4cec7c34e25ec227"
 
 [[anchors]]
 path = "src/tools/output.rs"
 hash = "580156d6e5fd836bc495a9b01d60ee51ad02381cbe28bd298650d520f9ebfed3"
 
 [[anchors]]
-path = "docs/PROGRESSIVE_DISCOVERABILITY.md"
-hash = "b5e00409704bc290e866dd99bbca5932d6af9d7efbd7c8a6e518ed45249ec5d0"
-
-[[anchors]]
-path = "docs/trackers/archive/release-promotion-session-log.md"
-hash = "7ea5c6e5a7e057c2d3f0ec5009a5357d8cf3d7742d6c15e4b4fd19ad4a991e98"
-
-[[anchors]]
-path = "src/retrieval/config.rs"
-hash = "6d8b2e239b4ecf2d59387ee5e735365269dd8ee09fa8a1319a6e2b1dfa67ccaa"
-
-[[anchors]]
-path = "src/lsp/mod.rs"
-hash = "cae7a39a85f8c7abd08f099d5728b2ef77d0ac9a87f32f24e52d418843b9452a"
-
-[[anchors]]
-path = "src/lsp/client.rs"
-hash = "36add19a6678c5c0f184153be15122e9986f6da8ce99d451ed5a059ff465bba3"
-
-[[anchors]]
-path = "docs/conventions/test-env-isolation.md"
-hash = "2c29f251564f8a4e4c7cbb3d35126b1fb89f3583a31add01f5b897158dc8438e"
-
-[[anchors]]
-path = "src/agent/mod.rs"
-hash = "3abf1c177ae4823bd03df8e362ec2c2639eb4ecbce4a6506958d2ba7b47e09b5"
-
-[[anchors]]
-path = "docs/trackers/local-onnx-embedding-session-log.md"
-hash = "50ad1bfa32941b7589ac0ffe36d9e92b32950e0cd54c05c2d1a56062310dd1e0"
-
-[[anchors]]
-path = "docs/trackers/reconnaissance-patterns.md"
-hash = "845f934e0d5f1a23d0c35c487a14a0e7b9e9a191ae6c71db9fc51fc0ad1e6d98"
-
-[[anchors]]
-path = "src/prompts/mod.rs"
-hash = "1653023956237ad6c103b8666a619d3ed84c1ad662c3a8430fb5b923a5744cd1"
-
-[[anchors]]
-path = "src/prompts/README.md"
-hash = "695c20e7038f309bbced1b50fc35a99ef7c6fc75e5e55f64aa81b9b609c8589d"
-
-[[anchors]]
-path = "docs/RELEASE.md"
-hash = "914672dca3f16f7d1bd471ebe696fd3ca5590d470ce548793b220e013d2bbcc6"
-
-[[anchors]]
-path = "src/lib.rs"
-hash = "ed54b3f52ba4f817e1946d0ebdde211127aaa8c5780b86f2f704c280727c118f"
-
-[[anchors]]
-path = "src/tools/core/types.rs"
-hash = "b3d16deeffbefb8e58c71b7ea56c3267b892e155c330403b958789fa6ec1b354"
-
-[[anchors]]
-path = "src/lsp/mock.rs"
-hash = "c0741e065df00a3dcefc9b4ea268c39bc9c636e25e50220cf677b71f7eff60a3"
-
-[[anchors]]
-path = "src/prompts/source.md"
-hash = "9e99148c2f942fe9ec9409004716e3e4a93659f59b8a97f2a4b930d86123e6ed"
-
-[[anchors]]
-path = "src/prompts/builders.rs"
-hash = "dceb4fa483a1edba928040d4c6fa998b0b88ea6dc3e985c8275787c35bc3296a"
-
-[[anchors]]
-path = "Cargo.toml"
-hash = "a5493a42322ec5520fc4c015f83ff91f989bc90ec104cba46dc8111cb43c7558"
-
-[[anchors]]
-path = "src/tools/onboarding.rs"
-hash = "cc57965f1a46d9adde692f67d2494e517f63c3f5c4b3790c576aa23821a5e636"
-
-[[anchors]]
-path = "src/util/path_security.rs"
-hash = "dad72315f7d2a71531df565cd14bed9cd24f4623082022ee5395c0935accf340"
-
-[[anchors]]
-path = "docs/manual/src/experimental/index.md"
-hash = "8521822a3d3025fa125d304e500e85209d0ffa375803f76f8d2cc057a6b8407f"
-
-[[anchors]]
-path = "docs/trackers/archive/experiments-to-master.md"
-hash = "cb57b5fd62bc7af6f134589c1ff9b8aa9037a8b38d4551c17ab0646e6d473b8c"
-
-[[anchors]]
-path = "src/tools/mod.rs"
-hash = "2c72e8689ea7c7e2b33933f9bf37e416ee0dd7a8308fe2b65c368551638e11be"
-
-[[anchors]]
-path = ".codescout/system-prompt.md"
-hash = "5e947adbb1fc1f5e9676f7b835e9facdc372b938be3774c8b2539a5b889d4378"
-
-[[anchors]]
-path = "docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md"
-hash = "6125e9ed094921dbf54b0658c7e418004b26afe0de99f572ab03014f1d489fdc"
-
-[[anchors]]
-path = "docs/conventions/gate-ordering.md"
-hash = "0e37b9cf93c181731e8abee0461f97e7c7f5b34c680aa86b85a01e20a46e1974"
+path = "src/tools/write_report.rs"
+hash = "d6ef40f33faff32601d03b6da10b31c53e3dbaaad956c12bc18b8157515c590d"
