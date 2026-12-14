@@ -1241,9 +1241,11 @@ pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) 
 /// How long the promote step of the root view may take. The companion's SessionStart hook runs
 /// `codescout box --json` and kills it after 3000 ms, and the view itself needs part of that. An
 /// entry the step has no time left for stays open for the next root view.
+// cap-class: NOT_A_CAP — a time bound on the promote step; no listing or result is shortened, and an entry left open is counted and named with its cause in the root view
 const SCRATCH_PROMOTE_BUDGET: Duration = Duration::from_millis(1500);
 
 /// The cause of an entry left open because the step ran out of [`SCRATCH_PROMOTE_BUDGET`].
+// cap-class: NOT_A_CAP — the text of a cause line, not a bound on any result
 const BUDGET_SPENT: &str = "time budget spent";
 
 /// The cause of an entry left open because another writer held the project write lock.
