@@ -27,10 +27,12 @@ call and is not forbidden to make it.
 - Text (the agent-facing text states the present only, without a date):
   `File, directory, or glob. Without a name argument, returns an overview of that path. With a
   name, a search takes under 0.1 s on a file, under 1 s on a directory, 3 to 5 s with no path
-  (medians); leave the path out only when the file is unknown.`
+  (medians); give the narrowest path you know.`
   (Corrected on 2026-12-14 after the review: the first text said about 30 ms, 0.5 to 5 s and
   3 to 8 s. Those medians mixed builds before and after the fix `373adb062` of the directory
-  search. See "Measured, builds with the fix".)
+  search. See "Measured, builds with the fix". The last clause was changed the same day, after
+  the review minor 6: "leave the path out only when the file is unknown" read as a rule and did
+  not say to give a directory when the file is not known.)
 
 ## Measured, builds with the fix `373adb062` (the numbers of the text)
 

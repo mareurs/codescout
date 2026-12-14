@@ -175,7 +175,7 @@ impl Tool for Symbols {
             "properties": {
                 "name": { "type": "string", "description": "Symbol to find. Plain text is a substring match; a value containing '/' is an exact name-path ('MyStruct/my_method'). The MODE comes from this value, never from a second parameter — `exact` overrides it. Exact name matches lead the results." },
                 "exact": { "type": "boolean", "description": "Override what `name`'s shape implies: true = exact lookup on a bare name; false = substring search on a value that contains '/'. Omit to infer from the value." },
-                "path": { "type": "string", "description": "File, directory, or glob. Without a name argument, returns an overview of that path. With a name, a search takes under 0.1 s on a file, under 1 s on a directory, 3 to 5 s with no path (medians); leave the path out only when the file is unknown." },
+                "path": { "type": "string", "description": "File, directory, or glob. Without a name argument, returns an overview of that path. With a name, a search takes under 0.1 s on a file, under 1 s on a directory, 3 to 5 s with no path (medians); give the narrowest path you know." },
                 "kind": {
                     "type": "string",
                     "description": "Filter by kind (interface = Rust traits).",

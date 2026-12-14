@@ -2031,12 +2031,12 @@ fn the_path_parameter_of_symbols_states_what_a_name_search_costs() {
         "under 0.1 s on a file",
         "under 1 s on a directory",
         "3 to 5 s with no path",
-        "unknown",
+        "narrowest path you know",
     ] {
         assert!(
             text.contains(part),
             "the `path` description of `symbols` must say `{part}` (the cost of a name search on \
-             a file, on a directory and with no path, and when no path is right); it says: {text}"
+             a file, on a directory and with no path, and to give the narrowest path known); it says: {text}"
         );
     }
 }
