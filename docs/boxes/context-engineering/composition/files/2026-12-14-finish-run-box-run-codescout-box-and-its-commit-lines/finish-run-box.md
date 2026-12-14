@@ -1,0 +1,1 @@
+3. Run `codescout box` with `run_command`. It makes the index, and prints the commit lines for what it made; run those lines too. It makes the root ledger only when the `.gitignore` line of `gitignore_commit` is committed; without that line it says so, and you repeat the call once the line is committed.

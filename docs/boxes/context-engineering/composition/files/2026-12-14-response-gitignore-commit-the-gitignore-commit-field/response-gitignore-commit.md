@@ -1,0 +1,1 @@
+- `gitignore_commit`: a command that commits the `.gitignore` change onboarding made.

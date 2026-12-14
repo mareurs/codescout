@@ -1,0 +1,1 @@
+- `development-commands`: first line "How to build, test, lint and run this project." Then the exact commands, what each is for, and the one to run before a commit.

@@ -1,0 +1,1 @@
+- `embedding_choice`: tell the user in one sentence which embedding model was set up and the line to change.
