@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A capture whose source stream was cut calls its line count the total
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: bug
 log:
 - '2026-12-14 open created codescout:83f69e80-d732-4bda-b086-0ade997e270e'
+- '2026-12-14 open -> fixed codescout:83f69e80-d732-4bda-b086-0ade997e270e'
 severity: low
 status_since: 2026-12-14
 ---
@@ -19,3 +21,7 @@ status_since: 2026-12-14
 **Tests:** `a_background_capture_cut_by_an_early_filter_is_marked_cut` asserts the "of at least" wording and no "0 omitted" (RED on the old marker: `14139 of 14139 lines kept, 0 omitted`); `a_source_cut_capture_names_its_count_a_lower_bound_through_a_recut` covers the pool re-cut.
 
 **Fix commit:** `9cc79c8b0` on `fix/cut-marker-lower-bound`.
+
+## Closed
+
+Fixed by 9cc79c8b0, merged into experiments as 17d9faca5. Gate green: FMT/CLIPPY/LEAN/DEFAULT=0, Python 3368 passed. Ships with the next ./scripts/rb.sh.
