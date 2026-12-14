@@ -22,3 +22,10 @@ status_since: 2026-12-14
 **Eval status:** absent. No arm has run. The no-guidance control comes first; if the control does not fail on the new predicate, stop and keep the text.
 
 **Confidence:** medium-low.
+
+**Scout 2026-12-14, field data before any arm** (`.codescout/usage.db`, `run_command` since 2026-11-27, the day after `f4d04ddac`; Claude Code main sessions, which get the served law; the session that filed this entry said it has started nothing and handed it over).
+
+- **The failure exists under the current text.** 60 of 197 main sessions ran `sed -n N,Mp <source>` (1,939 calls; plus 126 `cat <source>`), next to 7,122 `read_file` calls on source. One session holds 914; the next nine hold 141 to 30. Subagents, which do not get the served law, add 806 in 150 sessions.
+- **Most of it is batching, which `read_file` cannot do.** Of the 1,025 `sed` range calls outside the top session: 163 (16%) are one range alone, which `read_file(path, start_line, end_line)` serves as well; 51 hold several ranges; the rest add other commands to the same call (`grep -n` then `sed`, `echo ....` separators, a `cd .worktrees/...`). One `read_file` call reads one range of one file.
+- **What this does to the plan.** A single-range stimulus measures only the 16% share. On the batched share the rewrite asks for more calls (IRON LAW 5, few turns) to replace a bounded, buffered shell read that agents know (IRON LAW 3, known patterns). Whether a `sed` range read costs anything that a `read_file` range does not is NOT verified (line numbers, read tracking, redaction): check before choosing between a text change, a tool change (several ranges in one `read_file`) or dropping `(never cat/sed/awk)`.
+- Counting script: a scratch file, not kept; regex `\bsed -n '?\d+,\d+p'? <path>.(rs|py|ts|tsx|js|go|kt|java)`.
