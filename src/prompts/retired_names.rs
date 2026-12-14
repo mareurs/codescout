@@ -28,6 +28,10 @@ pub(crate) const RETIRED_CALLS: &[(&str, &str)] = &[
     ),
     ("index(action", "codescout index"),
     ("onboarding(", "codescout onboard"),
+    (
+        "call_graph(",
+        "references, then grep(pattern, whole_word=true)",
+    ),
 ];
 
 /// One line naming the retired calls `instructions` refers to, or `None`.
