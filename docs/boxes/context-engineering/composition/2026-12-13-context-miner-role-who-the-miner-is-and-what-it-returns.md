@@ -11,7 +11,7 @@ anchors:
 - src/prompts/guides/context-miner.md#@miner-role sha256:0b35371f66ede6c584415349a321d37c06c679318785a606f49698c0bb64b8d9
 ---
 
-**Holds:** The role: gather what the project knows about one question, return a cited brief, take the depth from the brief (no depth named: `fast`).
+**Holds:** The role: gather what the project knows about one question, return a cited brief, take the depth from the prompt you were sent (no depth named: `fast`).
 
 **Part of:** [[2026-12-13-the-context-miner-agent-reads-its-guide-and-the-open-miner]]
 

@@ -3225,9 +3225,16 @@ mod tests {
             "**Rule:**",
             "**Applies when:**",
             "**Because:**",
+            "The prompt you were sent names the question",
+            "Count the calls after STEP 2.",
+            "--kind win",
+            "--kind lesson",
+            "there is no miner box, file nothing and copy the Filed line it gives",
         ] {
             assert!(body.contains(required), "guide lacks {required}");
         }
+        // The word "brief" means the output only; the input is "the prompt you were sent".
+        assert!(!body.contains("Your brief names"));
     }
 
     #[test]
