@@ -6,6 +6,7 @@ Design: docs/superpowers/specs/2026-12-14-haiku-forward-test-design.md
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -76,3 +77,23 @@ def funnel(stream: Path, truth: str) -> dict:
     else:
         out.update(searched=False, truth_in_results=False, truth_read_after=False, reported=False)
     return out
+
+
+def plan_leaks(plan: str, truth: str) -> list[str]:
+    """What of the truth file a plan gives away: its full path, or its basename as a whole word."""
+    leaks = []
+    if truth in plan:
+        leaks.append("path")
+    elif re.search(r"(?<![\w.-])" + re.escape(Path(truth).name) + r"(?![\w-])", plan):
+        leaks.append("basename")
+    return leaks
+
+
+def case_sha(repo: Path, friction_file: Path) -> str:
+    """Last commit of `experiments` strictly before the commit that first added the friction file."""
+    def git(*a: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
+
+    rel = str(Path(friction_file).resolve().relative_to(Path(repo).resolve()))
+    added = git("log", "--diff-filter=A", "--format=%ct", "--", rel).splitlines()[-1]
+    return git("rev-list", "-1", f"--before={int(added) - 1}", "experiments")

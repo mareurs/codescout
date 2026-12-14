@@ -87,3 +87,26 @@ def test_funnel_marks_an_error_result_event(tmp_path):
     ev = final("budget exceeded")
     ev["is_error"] = True
     assert load().funnel(stream(tmp_path, [ev]), TRUTH)["error"] is True
+
+
+def test_plan_leaks_names_what_leaks():
+    leaks = load().plan_leaks
+    assert leaks("edit src/a.rs", TRUTH) == ["path"]
+    assert leaks("see a.rs", TRUTH) == ["basename"]
+    assert leaks("see data.rs and mya.rs", TRUTH) == []
+    assert leaks("nothing here", TRUTH) == []
+
+
+def test_case_sha_is_the_last_commit_before_the_friction_was_added(tmp_path):
+    def git(*a, day):
+        env = {**os.environ, "GIT_AUTHOR_DATE": f"2026-01-0{day}T12:00:00", "GIT_COMMITTER_DATE": f"2026-01-0{day}T12:00:00",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        return subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True, text=True, env=env).stdout.strip()
+    git("init", "-q", "-b", "experiments", day=1)
+    shas = []
+    for day, name in ((1, "one"), (2, "two"), (3, "friction.md")):
+        (tmp_path / name).write_text(name)
+        git("add", "--", name, day=day)
+        git("commit", "-q", "-m", name, day=day)
+        shas.append(git("rev-parse", "HEAD", day=day))
+    assert load().case_sha(tmp_path, tmp_path / "friction.md") == shas[1]
