@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -103,6 +104,7 @@ def case_sha(repo: Path, friction_file: Path) -> str:
 MODEL = "claude-haiku-5-5"
 ARMS = ("S", "G")
 STEPS = ("searched", "truth_in_results", "truth_read_after", "reported")
+STRIP = ("CLAUDE.md", "AGENTS.md", ".claude", ".buddy", ".codescout/memories", ".codescout/system-prompt.md")
 SEARCH_TOOL = "mcp__codescout__search_by_description"
 DENY = "Read Grep Glob Bash Edit Write NotebookEdit Agent"
 PROMPT = ("Below is a plan for this repository. Before it is executed, list each step that does not match the code, "
@@ -129,7 +131,7 @@ def _spent(d: Path) -> float:
 
 def env_for(work: Path) -> dict:
     return {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"], "USER": os.environ.get("USER", "eval"),
-            "LANG": "C.UTF-8", "CLAUDE_CONFIG_DIR": os.environ.get("FORWARD_PROFILE", str(Path.home() / ".claude")),
+            "LANG": "C.UTF-8", "CLAUDE_CONFIG_DIR": os.environ.get("FORWARD_PROFILE", str(Path.home() / ".prompt-tdd/profiles/default/blast-radius-cs")),
             "XDG_STATE_HOME": str(work / "xdg/state"), "XDG_DATA_HOME": str(work / "xdg/data")}
 
 
@@ -154,6 +156,9 @@ def run_all(d: Path, reps: int, cap: float, launch=launch) -> dict:
                 work = rd / "work"
                 rd.mkdir(parents=True, exist_ok=True)
                 subprocess.run(["cp", "-a", "--reflink=auto", str(d / case["key"] / "tree"), str(work)], check=True)
+                for rel in STRIP:
+                    q = work / rel
+                    shutil.rmtree(q) if q.is_dir() else q.unlink(missing_ok=True)
                 deny = DENY + (f" {SEARCH_TOOL}" if arm == "G" else "")
                 cmd = ["timeout", "600", "claude", "-p", PROMPT + plan, "--model", MODEL, "--max-budget-usd", "1",
                        "--strict-mcp-config", "--mcp-config", ".mcp.json", "--permission-mode", "dontAsk",

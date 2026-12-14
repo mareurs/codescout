@@ -196,3 +196,22 @@ def test_check_plans_lists_the_cases_whose_plan_leaks(tmp_path):
     assert load().check_plans(d) == {"c1": ["path"]}
     (d / "c1" / "plan.md").write_text("1. open the file\n")
     assert load().check_plans(d) == {}
+
+
+def test_run_removes_the_repository_instructions_from_the_working_copy(tmp_path):
+    d = case_dir(tmp_path)
+    tree = d / "c1" / "tree"
+    (tree / ".claude").mkdir()
+    (tree / ".codescout" / "memories").mkdir(parents=True)
+    (tree / ".codescout" / "project.toml").write_text("[project]\nname='x'\n")
+    for f in ("CLAUDE.md", "AGENTS.md", ".codescout/system-prompt.md"):
+        (tree / f).write_text("rules")
+    seen = {}
+
+    def launch(cmd, cwd, env, out):
+        seen.update({p: (Path(cwd) / p).exists() for p in ("CLAUDE.md", "AGENTS.md", ".claude", ".codescout/memories",
+                                                             ".codescout/system-prompt.md", ".codescout/project.toml")})
+        Path(out).write_text(json.dumps(final("x")) + "\n")
+    load().run_all(d, reps=1, cap=30.0, launch=launch)
+    assert seen == {"CLAUDE.md": False, "AGENTS.md": False, ".claude": False, ".codescout/memories": False,
+                    ".codescout/system-prompt.md": False, ".codescout/project.toml": True}
