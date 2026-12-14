@@ -1506,8 +1506,9 @@ pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
 /// `--all` adds and which entry files do not parse (per box, with the count). A text of several
 /// words that no entry of any box holds is read by word ([`read_by_word`]), for every box alike. In `--json`,
 /// `unparsed` lists those paths for every box, as single-box `find` and `list` do, `unparsed_count`
-/// counts them and `unparsed_boxes` groups them by box. `--meaning` searches
-/// one box and is refused. No hit is exit 0.
+/// counts them and `unparsed_boxes` groups them by box. `--meaning` asks the
+/// semantic index, which only [`find_many_by_meaning`] reaches (the async path); here it is refused.
+/// No hit is exit 0.
 pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
     find_over(root, collection_targets(root), None, args, json)
 }
@@ -1612,7 +1613,8 @@ fn find_over(
     if asks_for_meaning(&args) {
         return Ok(not_done(
             json,
-            "find --meaning searches one box; give its key: codescout box <key> find --meaning <text>",
+            "`--meaning` asks the semantic index, which runs in `run` and not in `evaluate`: \
+             nothing is searched here",
         ));
     }
     let (mut opts, mut notes) = match find_args(&args) {
@@ -4130,7 +4132,8 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(
             out.stdout,
-            "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+            "NOT DONE — `--meaning` asks the semantic index, which runs in `run` and not in \
+             `evaluate`: nothing is searched here\n"
         );
         let out = find_all_of(&r, &["  "], false);
         assert_eq!(out.code, 2, "{out:?}");
@@ -5735,6 +5738,29 @@ mod tests {
         let last = out.stdout.lines().last().unwrap();
         assert!(last.contains("1 box not searched: ghost"), "{last}");
         assert!(last.contains("semantic index of 2 boxes"), "{last}");
+    }
+
+    #[tokio::test]
+    async fn find_many_meaning_of_the_collections_of_one_box_says_which_box() {
+        let r = two_boxes();
+        let door = ManyDoor::new(&r, &TWO_RANKED);
+        let targets = collection_targets(r.path());
+
+        let out = find_many_through(
+            &door,
+            targets,
+            Some("m"),
+            &strings(&["--meaning", "lock"]),
+            false,
+        )
+        .await
+        .unwrap();
+
+        let last = out.stdout.lines().last().unwrap();
+        assert!(
+            last.contains("semantic index of 2 collections of box m"),
+            "{last}"
+        );
     }
 
     /// The real `doc` tool behind the real `LibrarianDoor`, with an embedder and a derived vector

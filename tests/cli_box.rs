@@ -10421,12 +10421,12 @@ fn keyless_without_a_runtime_ledger_names_the_remedy() {
             "{words:?}: {shown}"
         );
     }
-    // `find --meaning` searches one box: it refuses with its own line, ledger or not.
+    // `find --meaning` with no key searches every box: with no box to search it says so and exits 0.
     let out = boxed(&fx, &["find", "--meaning", "q"]);
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — find --meaning searches one box;"),
+        shown.starts_with("0 entries ranked for \"q\" (semantic index of 0 boxes;"),
         "{shown}"
     );
     let out = boxed(&fx, &["add", "--help"]);
@@ -10835,17 +10835,21 @@ fn runtime_find_searches_only_runtime() {
 }
 
 #[test]
-fn keyless_find_meaning_refuses_with_the_remedy() {
+fn keyless_find_meaning_searches_every_box_and_says_when_no_index_answered() {
     let fx = fixture();
     opt_in(&fx);
     runtime_box(&fx, &[]);
     let out = boxed(&fx, &["find", "--meaning", "lock wait"]);
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
-    assert_eq!(
-        shown,
-        "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    // No embedder here, so the text of the boxes is searched and a note says that no index answered.
+    assert!(
+        shown.contains(
+            "note: the semantic query \"lock wait\" did not run, so no semantic index answered"
+        ),
+        "{shown}"
     );
+    assert!(shown.contains("hold \"lock\""), "{shown}");
 }
 
 // Key-less `find` searches every live box and never reads the root ledger: a repository with boxes
@@ -10870,11 +10874,16 @@ fn keyless_find_searches_the_boxes_of_a_repository_with_no_root_ledger() {
     );
     let out = boxed(&fx, &["find", "--meaning", "lock"]);
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
-    assert_eq!(
-        shown,
-        "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    // The key-less meaning search needs no root ledger either: with no index to answer, the text
+    // of the boxes is searched and a note says so.
+    assert!(
+        shown
+            .lines()
+            .any(|l| l == "a  2026-11-10-lock  open  lock wait"),
+        "{shown}"
     );
+    assert!(shown.contains("no semantic index answered"), "{shown}");
 }
 
 #[test]

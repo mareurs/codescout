@@ -89,7 +89,7 @@ pub fn root_form(args: BoxArgs) -> BoxArgs {
 /// but the line says so instead of acting on the root ledger. Otherwise a call that is not a help
 /// request (`asks_for_help`) is refused when the root ledger is not a live collection, except
 /// `find`: the key-less `find` searches every live box and never reads the ledger (its `--meaning`
-/// form refuses with its own line). The refusal of `check` adds one line per old folder of the box
+/// form ranks over every box, `meaning_run`). The refusal of `check` adds one line per old folder of the box
 /// system ([`legacy_folder_problems`]), so a repository that has not moved yet still hears of it. A
 /// call that was not moved is never refused here.
 pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<String> {
