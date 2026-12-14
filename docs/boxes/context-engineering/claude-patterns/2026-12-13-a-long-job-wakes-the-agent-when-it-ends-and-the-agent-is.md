@@ -23,4 +23,4 @@ surface: tool-description
 
 **Pattern:** push over poll. A poll costs a turn and its context each time; a wake costs one.
 
-**codescout:** has. `run_command` takes `run_in_background`, and the companion hook wakes the session (`CLAUDE.md`, "Long Tasks — Use the Wake Hook, Do Not Poll").
+**codescout:** has. `run_command` takes `run_in_background`, and the companion hook wakes the session (the `run_command` hint, `src/tools/run_command/inner.rs`: "end your turn: a wake message arrives when the job ends"; the `project-activation-bootstrap` guide: "Do not poll").

@@ -22,4 +22,4 @@ surface: tool-description
 
 **Pattern:** a capability token from a reviewed plan. The order of calls is enforced by the server, not asked for in a prompt.
 
-**codescout:** partial. The dangerous-command gate holds a command and hands back an `@ack_*` handle; a replay runs the held command, not a new one (`src/tools/run_command/observe.rs:199-211`, `get_dangerous`). That binds one action to one token. No codescout call locks a set of paths before a batch of writes.
+**codescout:** partial. The dangerous-command gate holds a command and hands back an `@ack_*` handle; a replay runs the held command, not a new one (`get_dangerous` in `src/tools/output_buffer.rs`; the replay is observed in `src/tools/run_command/observe.rs`). That binds one action to one token. No codescout call locks a set of paths before a batch of writes.

@@ -22,4 +22,4 @@ surface: tool-description
 
 **Pattern:** an explicit opt-in gate with an enumerated trigger list, so the model does not infer consent from a task that would benefit.
 
-**codescout:** missing. A grep of `src/prompts/**/*.md` and `src/tools/**/*.rs` for an opt-in gate keyed on the user's words found none. The nearest is an operator opt-in by configuration: `PeerTool` registers only when `peer_enabled_at_runtime` is set (`src/server.rs:461`). Operator, 2026-12-13: stays open until a codescout tool needs an opt-in gate.
+**codescout:** missing. A grep of `src/prompts/**/*.md` and `src/tools/**/*.rs` for an opt-in gate keyed on the user's words found none. The nearest is an operator opt-in by configuration: `PeerTool` registers only when `peer_enabled_at_runtime` is set (the call of `peer_enabled_at_runtime` in `src/server.rs`). Operator, 2026-12-13: stays open until a codescout tool needs an opt-in gate.
