@@ -7777,10 +7777,12 @@ mod tests {
             "replaced by the shell command `codescout onboard`",
             RetiredMatch::CallForm,
         ),
+        // observation-contract.mjs keeps the name in its observed-name list: that list validates
+        // events recorded before the removal, so only a call form or a matcher alternation counts.
         (
             "call_graph",
             "removed; `references` lists the call sites and `grep(pattern, whole_word=true)` confirms them",
-            RetiredMatch::Word,
+            RetiredMatch::CallForm,
         ),
     ];
 
@@ -7949,6 +7951,24 @@ mod tests {
             );
         }
 
+        let cg = retired_name_regex("call_graph", RetiredMatch::CallForm);
+        for fires in [
+            r#"call_graph(symbol="Name", direction="callers")"#,
+            "call `call_graph` for the blast radius",
+            r#""matcher": "mcp__.*__(symbols|call_graph)""#,
+        ] {
+            assert!(cg.is_match(fires), "`call_graph` call form missed: {fires}");
+        }
+        for quiet in [
+            "the call graph of a program",
+            r#"export const TOOLS=["grep","call_graph","memory"]"#,
+        ] {
+            assert!(
+                !cg.is_match(quiet),
+                "`call_graph` call form reds correct code: {quiet}"
+            );
+        }
+
         // An unambiguous name must keep matching bare, un-delimited words — that is
         // what caught `read_markdown/edit_markdown` in a slash-separated bullet.
         let plain = retired_name_regex("read_markdown", RetiredMatch::Word);
@@ -7969,6 +7989,7 @@ mod tests {
                 ("artifact", RetiredMatch::Delimited),
                 ("index", RetiredMatch::CallForm),
                 ("onboarding", RetiredMatch::CallForm),
+                ("call_graph", RetiredMatch::CallForm),
             ],
             "a retired name was given a narrower match; that weakens matching for it, \
          so it needs its own entry in this test's positive/negative cases first"
