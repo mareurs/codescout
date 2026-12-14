@@ -147,7 +147,10 @@ What it showed:
   - Archived (entry closed `dropped`, stub left): `tracker-lifecycle-parked-items` (its unfiled defects went to `runtime/residuals`), `codex-hook-content-trust-20261107`, `headroom-trial-and-langfuse` (its "Shakeout - LIVE" section was false: checked `.env`, `systemctl`, `ss`), `reconnaissance` (two of its rules kept as one entry).
   - Kept as `in-force` entries: `catalog-sql-hazards`, `cargo-test-lib-skips-integration`, `bug-wave-lessons-20261126`, `rust-analyzer-watcher-symlink-fanout`, `wine-windows-test-suite`.
   - Split by section: `claude-code-mcp-env` (lifecycle and env override kept, with a dated correction; three sections archived; two open questions filed in `runtime/residuals`).
-  - **Still to read:** `test-design-discipline` (compare with `docs/conventions/testing-discipline.md`), `eval-design` (70 KB, 42 citers), `friction-measurement`.
+  - **The last three, read and split by section (2026-12-14):**
+    - `test-design-discipline` (`75e945d46`): two sections kept ("EXECUTED is not TESTED", "indeterminate is a third verdict"; 0% text overlap with `docs/conventions/testing-discipline.md`), five archived. The import verb now puts the part marker first (`## (1 of N) Heading`), because keys are cut at 58 characters.
+    - `eval-design` (`29bb7541d`): 70 KB in 44 sections. Sections 37 to 44 (the seven classes of the rule-tell review catches, quoted by name by 34 entries of `quality/review-catches`) stay as 8 entries; rules 1 to 36 (August 2026, 0 or 1 historical quotes each) are packed in 9 archived entries. The verb `import` refused it (45 parts: 9.9 KB index over the 8 KB cap), so the entries were made by a script with the same fidelity check (0 lines missing).
+    - `friction-measurement` (`8711bc7da`): a live register (a design document cites it). Kept: Instrument health (anchors set), Signal availability, Detector validation, and the index (its "two instruments still wrong" was corrected). Archived: the TU-7 story (its text is in `T-25` of `codescout/tool-usage-patterns`), the before/after section (the probe now has Compare mode), and the pointer list (all six bugs fixed).
 - **A zero-read count is a sign, not a verdict.** `cargo-test-lib-skips-integration` had 0 reads, yet its rule is real and written nowhere else; the text decided. Likewise a true fact can be unused: ask whether anyone needs it, not only whether it holds.
 - **The 47 entries already moved** get the same triage (title, date, whether the work it records is closed), then `close dropped`.
 
@@ -157,7 +160,7 @@ What it showed:
 - **`language-patterns.md` had an uncommitted edit by a peer** (1.2 KB committed, 2.1 KB in the tree). The import read the working tree, so the peer's text is in the entry (0 lines missing), but the topic is now a stub. Tell the peer.
 - **A closed entry over the cap** (`bug-triage-2026-10-27`, 8,250 B with its reason) is accepted; `edit` allows it when the edit shrinks it.
 
-Left for Task 4: the 3 topics above, the 47 moved entries to triage, stays (6; `architecture` is being fixed by a peer, leave it until their commit), delete (1: `zz-probe-shared`), and the delete of the stubs (50 now, counted on disk) when the operator says so.
+Left for Task 4: the 47 moved entries to triage, stays (6; `architecture` is being fixed by a peer, leave it until their commit), delete (1: `zz-probe-shared`), and the delete of the stubs (53 now, counted on disk by size under 1 KB and a box command in the text) when the operator says so.
 
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
