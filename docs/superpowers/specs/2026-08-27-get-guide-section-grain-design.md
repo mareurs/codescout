@@ -13,7 +13,7 @@ anchors:
 - src/prompts/guide_index.rs#parse_declarations sha256:d116bbc6455ca049b53f6553441616e69e15bfe347e555dbfe12f4b2e8c97df2
 - src/prompts/guide_index.rs#GuideIndex sha256:bf06bda11d3b27dc39b3a823b246d8a6a4f3782f0d564e3713a08352005cc7c4
 - src/tools/core/types.rs#Tool/selector_key sha256:d073d8c6326aa8f8d326c42ef68d508d2073e176655136523d450c9c1cffbba7
-- src/tools/guide_ledger.rs#GuideLedger sha256:9c5b28176745c6333d1f2654bfc1b8691c35a662a261145f6c9caca0644a0cc9
+- src/tools/guide_ledger.rs#GuideLedger sha256:bdbdb4838c51c71f519a56b87b5c3f54d9e78613b22a510c4dd9e1b707472a3c
 ---
 
 # get_guide section grain
@@ -205,8 +205,7 @@ first contact. This is what converts the 51% `TRIGGER_ONLY` finding — today on
 the topic for the whole session.
 
 **Migration.** The ledger persists to `~/.local/state/codescout/guide_hints/` keyed by topic
-string. The file gains a format-version field; an unrecognised or absent version reads as
-**empty**, not as "everything already sent". A half-migrated session must fail toward
+string. As built (2026-12-14), the file has no format-version field: `read_entries` in `src/tools/guide_ledger.rs` reads the topic-keyed `Vec<String>` shape and stamps each topic with the file's mtime, and a file that does not parse reads as **empty**, not as "everything already sent". A half-migrated session must fail toward
 re-delivery, never toward silence.
 
 ### 5. `requires:` edges
@@ -270,7 +269,7 @@ All five fail the build.
 - Per-section dedup: two differently-shaped calls yield two different slices; the same
   shape twice yields one.
 - Unmatched shape yields the preamble only — asserted on bytes, not on presence.
-- Stale topic-keyed ledger file reads as empty, not as fully-emitted.
+- A ledger file that does not parse reads as empty, not as fully-emitted (a legacy topic-keyed array is read with the file's mtime as the stamp of each topic).
 - `selector_key` default `None` leaves a tool byte-identical to today. This is what lets
   Phase 1 ship touching only `LibrarianAdapter`.
 - Fenced `<!-- serves: … -->` inside a code block is **not** parsed as a declaration.

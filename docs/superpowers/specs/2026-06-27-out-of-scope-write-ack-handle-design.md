@@ -11,7 +11,7 @@ tags:
   - friction
 created: 2026-06-27
 anchors:
-- src/tools/core/write_ack.rs#resolve_write_or_capture sha256:8bc940a706c6d263e050f75e9abb407f0ad6599689c317be7e6d6b4ab193f43d
+- src/tools/core/write_ack.rs#resolve_write_or_capture sha256:4040e188e369a0666f79ab6c752a9c3798dbecf91319dd3185448bc833159f05
 - src/tools/core/write_ack.rs#maybe_replay_ack sha256:7af70d4837ebd8845ca2e39e7ad02657e149336e63e853380b3451452b0929b5
 - src/util/path_security.rs#classify_write_path sha256:9f90b871068ea4a8276d60f8d8bc45bd47b46e77b3f6a19999116242187f1339
 - src/util/path_security.rs#WritePathDecision sha256:741656b9255204a733b84a60a86b5e9f705b4dbb65aa600bec181d5768e69b91
@@ -29,6 +29,8 @@ resolve their target through `resolve_write_path` → `validate_write_path`
 no session write root covers it, `validate_write_path` bails:
 
 > `write denied: '<path>' is outside the project root. Call approve_write('<dir>') first to grant write access for this session.`
+
+(That was the text when this was written. Since 2026-12-08, `a4fb31280`, the `approve_write` tool is gone and the denial reads: `edit_file, create_file and edit_code answer such a write with an @ack_* handle; re-run the call with that handle as path.`)
 
 The content the agent generated is **discarded**. The agent must call
 `approve_write(dir)` and then **re-issue the whole write, regenerating the
@@ -66,7 +68,7 @@ write tools, and the buffer + path-security plumbing they share.
 
 - **Ack semantics = approve dir for session + write.** Acknowledging a handle
   replays the stored content **and** adds the target directory to
-  `session_write_roots` (the same effect as `approve_write`). Subsequent writes
+  `session_write_roots` (the effect `approve_write` had). Subsequent writes
   to that directory then succeed with no further handle. This is the maximal
   friction removal and mirrors `run_command` (ack = bypass + run).
 - **Handle surface = reuse the `path` param.** `create_file(path="@ack_1a2b")`,
@@ -75,7 +77,7 @@ write tools, and the buffer + path-security plumbing they share.
   `old_string`, `symbol`, …) are demanded.
 - **Response shape = `Ok({pending_ack, reason, hint})`**, not an error envelope.
 - **`approve_write` stays** — still useful when the agent knows up front it will
-  write outside the project; the ack path is purely additive.
+  write outside the project; the ack path is purely additive. (Superseded 2026-12-08, `a4fb31280`: `approve_write` left the tool list and its source was deleted; the `@ack_*` handle is the one way to write outside the root.)
 
 **Explicitly out of scope:**
 
@@ -257,7 +259,7 @@ envelope's `hint`, so no extra annotation is added to the success result.
   agent regenerates — the same fallback `run_command` already uses. LRU cap is 20
   shared pending acks; large write payloads are stored as-is (the buffer already
   holds large `@file_*`/`@tool_*` content).
-- **Net privilege is unchanged.** `approve_write` is already self-approving
+- **Net privilege is unchanged.** (`approve_write` is gone since 2026-12-08; the next two bullets reason about it as it was.) `approve_write` is already self-approving
   inside codescout (no user gate in-process), so folding approval into the ack
   grants nothing new — it removes a round trip and preserves content.
 - **Documented caveat:** if a *client* permission config gates `approve_write`

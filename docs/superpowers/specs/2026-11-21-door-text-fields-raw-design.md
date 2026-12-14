@@ -1,6 +1,6 @@
 ---
 anchors:
-- src/cli/call.rs#call_tool sha256:cbd71f501ee9e3ffb6a3ab81b4495a612b1125feb646cf989b1b3ae5f2da1952
+- src/cli/call.rs#call_tool sha256:e888a98406790815c8c74e8e0c62d7dfa750b466e79f4747e57681435ebf220f
 - src/cli/call.rs#fill_text_fields sha256:ea95ea42dab4e28f86553ee8d5e15168edc83df37372b448d061770452de7cf9
 - src/util/path_security.rs#door_shell_hazard sha256:069c2ef951505dedae161432201a6399654f8311e60c541ef860d44257f24498
 - src/cli/py/codescout.py#read_input sha256:fa8817a6aa284b88c5a63a81889c91f78d4050b95f3e03f11e9f6c826427c5de

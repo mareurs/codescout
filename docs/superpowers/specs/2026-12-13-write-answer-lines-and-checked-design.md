@@ -1,9 +1,9 @@
 ---
 anchors:
-- src/tools/edit_file/mod.rs#perform_edit sha256:d92740bd56c7348725a486b92fed025b8fc8b5b9cf1f3eb215358201a49cc288
+- src/tools/edit_file/mod.rs#perform_edit sha256:6830eb20121ac394e53891554d9d45ba83403127ac3f14e39044f96765a0d6a2
 - src/tools/core/types.rs#annotate_write_path sha256:87536e19f207567945e5683f932fd0061b814b28aba771ad27243174be320981
-- src/tools/symbol/edit_code.rs#EditCode/do_replace sha256:853f599fce9a4cb39b930ec657f14c070b09b9591451b62594581588a6e13eed
-- src/tools/markdown/edit_markdown.rs#edit sha256:4b05e364472c3be71d83ff0cbc6e447496dc06600d5e5ae0a05d80ea9280fd64
+- src/tools/symbol/edit_code.rs#EditCode/do_replace sha256:9ba0d4b4e41c418ce22f9ebb90d5c8b45e519db753b32f0e0f05f2814cf4dc3a
+- src/tools/markdown/edit_markdown.rs#edit sha256:1ec29653c0a78bf9eaf7b7df6b9bb6130ca9656743d91821e8d19d56151e79d3
 ---
 
 # A write answer names the lines it wrote and the checks that passed (CAP-18)

@@ -2,7 +2,7 @@
 anchors:
 - src/tools/grep.rs#Grep sha256:aa0c650976efb3833d59596080712c5c3c5a58e79f46438d089574b81493ce50
 - src/tools/run_command/mod.rs#RunCommand sha256:69d6ad14eff442ee6e583b7b4db97d34b1c123178b341586d850cf7ba0b7bdde
-- src/usage/db.rs#open_db sha256:9886c5245f2b8c22a79b8bed612d614b326d120accef14c3f885adf8e4fad0b6
+- src/usage/db.rs#open_db sha256:edb68a407e35650f4a723ce9d9e86cd32ef0abac9abfeb64cb1cc3e05fb39714
 - src/engines/mod.rs#POST_PHASE_BYPASSES sha256:34e8910b771557535d101312dce84db4df137df6c00b7210986b133f536e3172
 ---
 
@@ -77,7 +77,7 @@ calibrated first on recorded history by simulation.
 - The core `ToolContext` carries no `cc_session_id`, `agent_id` or `tool_use_id`; the usage recorder holds them
   (`src/usage/mod.rs`). `deliveries::DELIVERY_SINK` is the precedent for passing a per-call record from the tool to
   the recorder through a task-local.
-- `open_db` creates exactly `tool_calls` and `lsp_events`, pinned by
+- `open_db` created exactly `tool_calls` and `lsp_events` when this was written; as built it also creates `concept_searches`. Pinned by
   `analyze_usage_clear_step_names_exactly_the_tables_open_db_creates`. A new table updates that test and the
   analyze-usage skill's clear step.
 - The semantic core is `Retriever::search_code` / `search_code_overlay` (`src/retrieval/search.rs`). The worktree

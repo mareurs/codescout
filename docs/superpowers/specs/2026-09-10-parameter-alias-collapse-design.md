@@ -13,7 +13,7 @@ anchors:
 - src/tools/core/param_alias.rs#normalize_params sha256:4a2393e323267dc03a8e89ce0c2122baeb65be7c68e1462d39c6e2d9ea59a1c2
 - src/tools/core/param_alias.rs#correction_notice sha256:f977a70f800482ce8b6695aa7b9676397b5e1a9c71f9724bed9417bf57b90dc6
 - src/tools/core/types.rs#Tool/param_aliases sha256:dfddc4cd6ed5543759d07b1d7dc09b6f7994bc3d19297862ac359353db6bd868
-- src/tools/core/types.rs#Tool/call_content sha256:0211d5abaf316f108fc2c19fa02cdb5cb7370380c4322189019a754eda0452dd
+- src/tools/core/types.rs#Tool/call_content sha256:19970f9a658dc18adf284894de694f539bd85c16d4c5a5a53e372678ad45e23d
 - src/fs/mod.rs#PATH_PARAM_ALIAS_MAP sha256:233a8ad44114624d8cad99fd248fd2c32b162e9bae3d4a485a2d0535b23e4a23
 ---
 
@@ -201,7 +201,7 @@ Four constraints this ordering satisfies, each discovered in the existing code:
   annotation. Normalizing first fixes that as a side effect; a test must pin it, because it
   is a behaviour change nobody asked for and it should not be silent.
 - **`Onboarding` overrides `call_content`** (`src/tools/onboarding.rs:445`) and is the only
-  tool that does. An override bypasses the normalizer entirely. It declares no aliases today;
+  tool that does. (Superseded 2026-12-14: `Onboarding` left the tool list on 2026-12-08, `5068118c6`, and no tool overrides `call_content` now. Gates 3 and 4 below were replaced by one gate that drives `call_tool_inner`, `0711600d3`.) An override bypasses the normalizer entirely. It declares no aliases today;
   a gate must assert that any `call_content` override declares none, so a future override
   cannot silently opt out of the mechanism.
 - **`grep`'s `path` is optional.** Normalization is independent of requiredness — it renames

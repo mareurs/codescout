@@ -17,7 +17,7 @@ anchors:
 - src/tools/core/path_strip.rs#strip_paths_in_value sha256:6acf4788c4a7f8ad1654aeaba17da1e94ac675634a59ae3489c1d1adb3d87d4e
 - src/tools/core/path_strip.rs#PATH_KEYS sha256:d80c65e8fce00b3db82ec4f4860cc46859b464101b504b5ad55d316b32fd1cf8
 - src/tools/core/path_strip.rs#ROOT_KEYS sha256:91964df7a31a31913bc95b513df47bf0469c25f1649b4780ebc51790d3da6624
-- src/tools/core/types.rs#Tool/call_content sha256:2ec0266183fc44a6a208c0764984c8e30162fae9ddb2026e750894de23f03b69
+- src/tools/core/types.rs#Tool/call_content sha256:19970f9a658dc18adf284894de694f539bd85c16d4c5a5a53e372678ad45e23d
 - src/server.rs#route_tool_error sha256:0e900d9fb7ae96067ba2a595cb74b0eb094bf18a67c666fe48610437b8b6ddd9
 ---
 
@@ -143,7 +143,7 @@ says centralisation is earned rather than guessed:
    strip. Serves every tool, for both `OutputForm::Json` and `OutputForm::Text`, because
    both read the same `Value`.
 2. **`Onboarding::call_content`** (`src/tools/onboarding.rs:294`) — the only override, and
-   **benign**: every path it emits is a hardcoded relative string
+   **benign** (superseded 2026-12-14: the `Onboarding` tool left the tool list on 2026-12-08, `5068118c6`, and no tool overrides `call_content` now, so the default impl is the one definition): every path it emitted is a hardcoded relative string
    (`".codescout/tmp/onboarding-prompt.md"`, `format!(".codescout/tmp/{}", file_name)`).
    It opts out and loses nothing.
 3. **`route_tool_error`** (defined `src/server.rs:1136`, invoked from the result-assembly

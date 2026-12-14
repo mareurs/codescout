@@ -8,8 +8,8 @@ related:
 anchors:
 - src/tools/guide.rs#GetGuide sha256:fb603aa86a7c3e23acc79f6fba11291bf756096cd6f962a8488c4f62410e39f2
 - src/tools/core/types.rs#Tool/relevant_guide_topic sha256:5ce2055e048c12460437dcdd1e66c85fb113cccd229464d8328550629e0f4e1d
-- src/tools/core/types.rs#Tool/call_content sha256:0211d5abaf316f108fc2c19fa02cdb5cb7370380c4322189019a754eda0452dd
-- src/tools/core/types.rs#ToolContext sha256:948dc959ba3ee147cdc750c10c16b7d9c10a27e64cc0ee7e67af3bcf5dcf7b3c
+- src/tools/core/types.rs#Tool/call_content sha256:19970f9a658dc18adf284894de694f539bd85c16d4c5a5a53e372678ad45e23d
+- src/tools/core/types.rs#ToolContext sha256:026193785d01fc0b32afa2e32778b7caeb3484b119980064b4e7c0a41419df97
 ---
 
 # MCP Prompt Channel Redesign
@@ -277,7 +277,7 @@ guide_hints_emitted: Arc<parking_lot::Mutex<HashSet<String>>>,
 Initialized empty. Reset to empty on `workspace(action="activate", ...)`
 in `WorkspaceTool::call`.
 
-**Injection site**: `Tool::call_content` default impl at
+**Injection site** (since 2026-05-28 the same site also appends the guide body as a second block, the V2 hard injection; `_guide_hint` stays on the first block): `Tool::call_content` default impl at
 `src/tools/core/types.rs:422-456`. Modify after `tool.call(input, ctx)`
 returns `val`:
 

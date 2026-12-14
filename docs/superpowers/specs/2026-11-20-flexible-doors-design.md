@@ -11,11 +11,11 @@ tags:
 - tool-surface
 topic: flexible doors
 anchors:
-- src/cli/call.rs#call_tool sha256:cbd71f501ee9e3ffb6a3ab81b4495a612b1125feb646cf989b1b3ae5f2da1952
+- src/cli/call.rs#call_tool sha256:e888a98406790815c8c74e8e0c62d7dfa750b466e79f4747e57681435ebf220f
 - src/tools/core/param_alias.rs#normalize_params sha256:4a2393e323267dc03a8e89ce0c2122baeb65be7c68e1462d39c6e2d9ea59a1c2
-- src/tools/core/types.rs#Tool/call_content sha256:0211d5abaf316f108fc2c19fa02cdb5cb7370380c4322189019a754eda0452dd
+- src/tools/core/types.rs#Tool/call_content sha256:19970f9a658dc18adf284894de694f539bd85c16d4c5a5a53e372678ad45e23d
 - src/tools/core/types.rs#merge_param_corrections sha256:5c35ee1678f251a51682dfadd06d9efebb5619a6f436067f579e2ea3d6254220
-- src/librarian/tools/update.rs#apply_body_edits sha256:7973ebe80fcd70eed4b8a077504057cb7578af416b7f7e27b02be796779cffa1
+- src/librarian/tools/update.rs#apply_body_edits sha256:e8a622a87a070ae656b71d3612dfdfee75bb7dcafdaf750658eb1cb4b51fe882
 ---
 
 # Flexible doors: repair an input that has one sensible reading, at the two entry points, and report every repair (design)
@@ -34,7 +34,7 @@ This design is step one of that direction: deterministic repairs. No heuristic m
 
 What this design adds:
 
-1. The second entry point. `codescout call` (`call_tool`, `src/cli/call.rs`) does not pass through `Tool::call_content`. It calls `normalize_params` and throws away the corrections it returns, so a door repair is silent today.
+1. The second entry point. `codescout call` (`call_tool`, `src/cli/call.rs`) does not pass through `Tool::call_content`. It calls `normalize_params` and throws away the corrections it returns, so a door repair is silent today. (Since 2026-12-14, for a server tool `run_server_call` reports the advisory of `normalize_params` in the answer; `run_recorded_tail`, which runs the `doc` and `librarian` tools, still drops the corrections.)
 2. Scalar repairs for the librarian tools. They deserialize their arguments with serde (`serde_json::from_value` into an `Args` struct, about 35 sites in `src/librarian/tools/`), so the lenient helpers of `src/tools/core/params.rs` (`optional_u64_param`, `optional_bool_param`) never reach them.
 3. A catalogue of shape repairs inside `doc`, chosen by measurement.
 
