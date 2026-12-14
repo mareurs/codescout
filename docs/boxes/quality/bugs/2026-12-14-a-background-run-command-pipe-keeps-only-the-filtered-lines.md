@@ -35,6 +35,8 @@ status_since: 2026-12-14
 - **patch-id:** `a329ef81105d57f20143f7f1bd1b60a80a8c06fd`
 - **SHA:** `478297f1bcaf372d621a991a65a36c4c72767dc4` (`experiments`)
 - **patch-id:** `605bc25b08424bf4b6fe2ab5857a7e3822d91f34`
+- **SHA:** `712dede8f9b6ae8d1a6445a99c255509e12af265` (`experiments`)
+- **patch-id:** `686b53a8dd80ea4b9bd555adfd83e2d880d9aa5c`
 
 ## Closed
 
