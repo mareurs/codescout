@@ -11,7 +11,7 @@ source: docs/superpowers/specs/2026-12-13-write-answer-lines-and-checked-design.
 status_since: 2026-12-14
 ---
 
-**What is open.** CAP-18 shipped in code on 2026-12-14 (commits `ad8c94843` to `922259d92`): the answers of `create_file`, `edit_file` and `edit_code` carry `lines` and `checked`. Whether this cuts re-reads is not measured yet. The binary that carries it is not released (`./scripts/rb.sh` not run), so the 30 days start at the release date, not at the commit date.
+**What is open.** CAP-18 shipped in code on 2026-12-14 (commits `ad8c94843` to `922259d92`): the answers of `create_file`, `edit_file` and `edit_code` carry `lines` and `checked`. Whether this cuts re-reads is not measured yet. The guide topic `write-answers` (commits `a4de87048`, `a1c1f5ed0`) delivers the meaning of both fields once per session. The binary that carries both was released on 2026-12-14 (`./scripts/rb.sh`; delivery checked: the first `edit_file` call of the session shipped the topic, the next one did not). The 30 days start on 2026-12-14, so run the query on 2027-01-13 or later. Count only calls of builds that carry the change.
 
 **What would close it.** Run the same query as the spec, 30 days after the release: `.codescout/usage.db`, table `tool_calls`, client `claude-code`; a re-read is the next call of the same session, `read_file` or `symbols`, on the path just written by `create_file`, `edit_file` or `edit_code`. Compare with the baseline of 2026-12-13 (30 days):
 
