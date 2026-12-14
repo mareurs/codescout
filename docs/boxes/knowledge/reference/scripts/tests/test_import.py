@@ -244,7 +244,7 @@ def test_a_section_over_the_cap_is_cut_into_numbered_parts_and_no_paragraph_is_l
     code, _ = run(world, monkeypatch, capsys, '{"topic": "huge", "apply": true}')
     assert code == 0
     body = world.adds[0]["body"]
-    assert "## Huge: Remaining (1 of 2)\n" in body and "## Huge: Remaining (2 of 2)\n" in body
+    assert "## Huge: (1 of 2) Remaining\n" in body and "## Huge: (2 of 2) Remaining\n" in body
     assert all(p in body for p in paras)
     assert body.index(paras[0]) < body.index(paras[-1])
 
@@ -260,6 +260,19 @@ def test_a_code_fence_is_not_cut(world):
 def test_a_long_list_with_no_blank_line_is_cut_at_line_boundaries(world):
     items = [f"{i}. item {i} " + ("v " * 300) for i in range(30)]  # about 30 x 610 B, no blank line
     out = world.verb.split_oversize_sections("## Remaining\n\n" + "\n".join(items) + "\n")
-    assert "## Remaining (1 of 3)" in out or "## Remaining (1 of 2)" in out
+    assert "## (1 of 3) Remaining" in out or "## (1 of 2) Remaining" in out
     assert all(item in out for item in items)
     assert max(len(sec.encode()) for sec in out.split("\n\n## ")) <= world.verb.ENTRY_CAP
+
+
+def test_the_parts_of_a_section_with_a_long_heading_differ_before_the_key_cut(world):
+    """A key is the title cut at about 58 characters. With the part marker after the heading, two parts
+    of one long heading got the same key and the core refused the add; the marker comes first."""
+    heading = "One test per branch; both sides of every condition and of every other thing we test"
+    paras = ["p%d " % i + ("w " * 2000) for i in range(3)]
+    out = world.verb.split_oversize_sections(f"## {heading}\n\n" + "\n\n".join(paras) + "\n")
+    titles = [line[3:] for line in out.splitlines() if line.startswith("## ")]
+    assert len(titles) >= 2
+    prefix = "Test-Design Discipline: "
+    cut = [(prefix + t)[:58] for t in titles]
+    assert len(set(cut)) == len(cut), cut
