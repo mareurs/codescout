@@ -24,7 +24,7 @@ What a surface must achieve (result quality, audit, context, onboarding, generat
 
 ## What belongs in this file
 
-A line earns residency here only if a session that never opens another doc would act wrongly without it. Measurements, incident history, derivations and attributions belong in `docs/conventions/<topic>.md` or the tracker that holds them; leave a one-line pointer under the same heading, because scripts and other docs cite this file's sections by name.
+A line stays only if a session that opens no other doc would act wrongly without it. Measurements, incidents, derivations and attributions go to `docs/conventions/<topic>.md` or their tracker; leave a one-line pointer under the same heading, because other files cite these sections by name.
 
 ## Development Commands
 
@@ -32,7 +32,7 @@ A line earns residency here only if a session that never opens another doc would
 
 ## Testing Discipline — what a green suite is evidence for
 
-The laws for reading a green or red result → [`docs/conventions/testing-discipline.md`](docs/conventions/testing-discipline.md); their derivations → [`docs/conventions/what-green-is-evidence-for.md`](docs/conventions/what-green-is-evidence-for.md). Run mutation tests with `./scripts/mutation-probe.sh` (probe entry in `quality/probes`).
+The laws for reading a green or red result → [`docs/conventions/testing-discipline.md`](docs/conventions/testing-discipline.md); their derivations → [`docs/conventions/what-green-is-evidence-for.md`](docs/conventions/what-green-is-evidence-for.md). Run mutation tests with `./scripts/mutation-probe.sh` (probes: [`docs/PROBES.md`](docs/PROBES.md), entries in `quality/probes`).
 
 ## Language
 
@@ -62,11 +62,7 @@ Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](
 
 The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`) and the rule that a behaviour change updates them in the same change → [`src/prompts/README.md`](src/prompts/README.md). Agent-facing prompt text states the current situation only, with no history ("was removed", "formerly"); history belongs in bugs, memories and trackers.
 
-## Companion Plugin: codescout-companion
-
-`codescout-companion` (`../claude-plugins/codescout-companion/`) is always active here, and its hooks print `[cs-hint]` advisories. Hook inventory and cross-repo flow → [`docs/architecture/companion-plugin.md`](docs/architecture/companion-plugin.md).
-
 ## Docs
 
-- [`docs/PROBES.md`](docs/PROBES.md) — the probes are box entries (`codescout box quality/probes list`); its laws say how to read a number.
+- [`docs/architecture/companion-plugin.md`](docs/architecture/companion-plugin.md) — hook inventory and cross-repo flow of `codescout-companion`, whose hooks print `[cs-hint]` advisories.
 - [`docs/conventions/cross-machine-catalog-resume.md`](docs/conventions/cross-machine-catalog-resume.md) — run after pulling onto a machine that has not been building codescout.
