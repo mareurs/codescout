@@ -3206,9 +3206,18 @@ mod tests {
             "--kind win",
             "--kind lesson",
             "there is no miner box, file nothing and copy the Filed line it gives",
+            // The brief size is a hard limit the miner can count: an eval of 23 runs measured 9 of 11
+            // `fast` briefs over 2,000 bytes under the old "about 1,500 bytes".
+            "Size is a hard limit: `fast` 2,000 bytes, `deep` 4,000.",
+            "`fast`: Answer 3 lines or fewer, at most 4 Evidence lines",
+            "`deep`: at most 10 Evidence lines",
+            "200 characters or fewer",
+            "cut Evidence lines first",
         ] {
             assert!(body.contains(required), "guide lacks {required}");
         }
+        // The old soft size is gone: a second, softer limit would contradict the hard one.
+        assert!(!body.contains("about 1,500 bytes"));
         // The word "brief" means the output only; the input is "the prompt you were sent".
         assert!(!body.contains("Your brief names"));
     }

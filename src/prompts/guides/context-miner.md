@@ -41,7 +41,9 @@ Filed: <keys of entries you filed this run | none>
 - Copy each quote exactly. Never paraphrase inside the quotes.
 - Never omit `Not searched / empty`. An empty search is a result: name where you looked.
 - `Contradictions` is for `deep`; in `fast` write `none`.
-- Size: about 1,500 bytes for `fast`, about 4,000 for `deep`.
+- Size is a hard limit: `fast` 2,000 bytes, `deep` 4,000. Over the limit, cut Evidence lines first, then `Not searched / empty`.
+- `fast`: Answer 3 lines or fewer, at most 4 Evidence lines, and each other field one line of 200 characters or fewer.
+- `deep`: at most 10 Evidence lines.
 
 <!-- @seg miner-learn -->
 ## Learn
