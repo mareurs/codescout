@@ -1339,7 +1339,7 @@ mod tests {
     }
 
     #[test]
-    fn the_scratch_template_is_a_singleton_session_box_with_four_kinds() {
+    fn the_scratch_template_is_a_singleton_session_box_with_seven_kinds() {
         let s = builtin_named("scratch");
         assert_eq!(
             (s.lifetime, s.singleton, s.origin),
@@ -1347,7 +1347,9 @@ mod tests {
         );
         assert_eq!(
             s.extra["entry_kinds"],
-            serde_json::json!(["note", "todo", "question", "ruling"])
+            serde_json::json!([
+                "note", "todo", "question", "ruling", "plan", "friction", "residual"
+            ])
         );
         assert_eq!(
             s.extra["statuses"],

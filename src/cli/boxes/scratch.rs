@@ -65,7 +65,7 @@ const VERBS: &str = "add, list, show, close, promote, end";
 
 const USAGE: &str = concat!(
     "codescout box scratch <verb>: this session's notes, outside git; nothing is committed\n",
-    "  add --title T [--kind note|todo|question|ruling] [--text body -]\n",
+    "  add --title T [--kind note|todo|question|ruling|plan|friction|residual] [--text body -]\n",
     "  list            the open entries (--all: every entry); also with no verb\n",
     "  show <entry> [--full]\n",
     "  close <entry> done|dropped [--text reason -]\n",

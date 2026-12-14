@@ -310,6 +310,37 @@ fn a_scratch_add_leaves_the_checkout_clean_and_lands_under_the_resident_root() {
     );
 }
 
+// mutation: drop `plan`, `friction` or `residual` from the template's `entry_kinds`; the add is
+// then refused and the list shows fewer than three entries.
+#[test]
+fn scratch_add_takes_plan_friction_and_residual() {
+    let fx = fx();
+    for kind in ["plan", "friction", "residual"] {
+        let o = boxed(
+            &fx,
+            claude("s-1"),
+            &[
+                "scratch",
+                "add",
+                "--kind",
+                kind,
+                "--title",
+                &format!("t{kind}"),
+            ],
+        );
+        ok(&o);
+    }
+    let list = out(ok(&boxed(&fx, claude("s-1"), &["scratch", "list"])));
+    for kind in ["plan", "friction", "residual"] {
+        assert!(list.contains(&format!("t{kind}")), "{kind}: {list}");
+    }
+    assert_eq!(
+        list.matches("open").count(),
+        3,
+        "three open entries: {list}"
+    );
+}
+
 // mutation: key the box by the process id or a fresh id per call instead of the session id; the
 // second call then makes another box.
 #[test]

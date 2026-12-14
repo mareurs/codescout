@@ -8,6 +8,9 @@ entry_kinds:
 - todo
 - question
 - ruling
+- plan
+- friction
+- residual
 statuses:
   open: open
   done: terminal
@@ -25,3 +28,8 @@ Notes of one agent session, outside git. Nothing here is committed. While the se
 - `todo`: work you will do or hand over.
 - `question`: something to settle; close it with the answer.
 - `ruling`: a decision. Promote it before the session ends, or it is lost: `codescout box scratch promote <entry> --to <box>/<collection>`.
+- `plan`: the steps of this session; close `done` or `dropped`.
+- `friction`: a call cost you a turn or a codescout surface misled you; `promote` files it in `frictions`.
+- `residual`: work you leave undone; `promote` files it in `residuals`.
+
+A `friction` or `residual` that is open when the session is gone is promoted by the next `codescout box`.
