@@ -2,16 +2,18 @@
 kind: entry
 status: current
 title: A model reads a refusal, as the body of a call that a tool refused
-created: 2026-12-13
-entry_kind: surface
-log:
-- '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
-reader: a model after a refused call
-status_since: 2026-12-13
 anchors:
 - src/error.rs#Guidance sha256:a2231c0810256f7bb653b1430e7dce9eaf0454afc5e7736ace78e64854032233
 - src/error.rs#RecoverableError sha256:f911687d214daea3fc5c7cfa2480658372dc0aeebc6dc95d7840f1d5c4e26f0a
 - src/error.rs#RecoverableError/to_body sha256:740e8576279617395c9b345852675f1a578ef11ad4ff1625071cdcaa2c2cfbdf
+created: 2026-12-13
+entry_kind: surface
+log:
+- '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
+- '2026-12-14 edited:ships codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+reader: a model after a refused call
+ships: all
+status_since: 2026-12-13
 ---
 
 **When:** when a tool refuses a call for input the caller can correct: the call returns a `RecoverableError`, and the server sends it as `isError: false` with a JSON body, so that Claude Code does not abort the sibling parallel calls (`src/error.rs`). `codescout call` renders the same body (`to_body`, `src/error.rs`).

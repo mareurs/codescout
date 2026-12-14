@@ -2,14 +2,16 @@
 kind: entry
 status: current
 title: Every session in this repository reads .codescout/system-prompt.md, in the project status of its instructions
+anchors:
+- '.codescout/system-prompt.md sha256:5b2402e8ef3a6fb3833e225d73d8f6fe02edf9d505668560b87725c3ed539a57'
 created: 2026-12-13
 entry_kind: surface
 log:
 - '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
+- '2026-12-14 edited:ships codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 reader: every session of the project
+ships: this-repo
 status_since: 2026-12-13
-anchors:
-- .codescout/system-prompt.md sha256:5b2402e8ef3a6fb3833e225d73d8f6fe02edf9d505668560b87725c3ed539a57
 ---
 
 **When:** at activation and at server start: `project_status` reads `<root>/.codescout/system-prompt.md` (`src/agent/mod.rs`, `read_system_prompt_file`) and the status block carries it as the `UserAuthored` segment (`src/prompts/mod.rs`). It rides the `initialize.instructions` when it fits; when it does not, it arrives whole in the first tool response ([[2026-12-13-every-mcp-client-reads-the-project-status-in-the]]).

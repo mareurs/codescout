@@ -2,14 +2,16 @@
 kind: entry
 status: current
 title: Every MCP client reads the tool descriptions and schemas, on every tools/list request
+anchors:
+- src/server.rs#CodeScoutServer/advertised_mcp_tools sha256:dadd9bdd192d42cab8f91dd841aa41a9d6b144a6a7633effdd5c0582a21d9f6d
 created: 2026-12-13
 entry_kind: surface
 log:
 - '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
+- '2026-12-14 edited:ships codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 reader: every MCP client, on every request
+ships: all
 status_since: 2026-12-13
-anchors:
-- src/server.rs#CodeScoutServer/advertised_mcp_tools sha256:dadd9bdd192d42cab8f91dd841aa41a9d6b144a6a7633effdd5c0582a21d9f6d
 ---
 
 **When:** on every `tools/list` request of every session: `list_tools` (`src/server.rs`) returns what `advertised_mcp_tools` builds (`src/server.rs`). A client that loads every tool keeps the list in the cached prefix and re-reads it at cache-read rates on each request, the one surface with a cost on every request (`src/prompts/README.md` § The tool-surface budget). A client with deferred tool loading, such as Claude Code, may send the tool names only until a tool is fetched; the server marks `search_by_description` with `anthropic/alwaysLoad`.

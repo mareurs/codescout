@@ -11,7 +11,9 @@ log:
 - '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
 - '2026-12-13 current confirmed codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
 - '2026-12-13 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-14 edited:ships codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 reader: an agent that onboards a project
+ships: all
 status_since: 2026-12-13
 ---
 

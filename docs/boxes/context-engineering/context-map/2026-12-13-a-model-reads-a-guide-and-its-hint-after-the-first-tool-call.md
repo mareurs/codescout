@@ -15,7 +15,9 @@ log:
 - '2026-12-13 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 - '2026-12-13 current confirmed codescout:a5e0a5d8-272a-495c-b0fb-f7cdc17533f8'
 - '2026-12-14 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-14 edited:ships codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 reader: a model after a tool call
+ships: all
 status_since: 2026-12-14
 ---
 
