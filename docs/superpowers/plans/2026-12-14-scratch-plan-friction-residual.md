@@ -128,3 +128,11 @@
 - **Spec change:** D3 said "`sweep_one` promotes". Reconnaissance shows `show` and `gather_root` are sync while `write::add` is async, and `run` already holds async steps before the view (`skeleton::ensure`, `pending::sweep`). The step lives in `run`; `sweep_one` runs after it and finds fewer open entries. Amend D3 in Task 4 Step 3's spec edit.
 - **Risk settled:** `promote` needs a `Place` (root, `Recorder`); `run` has `cwd`, the session and `project_root`, so the step builds one as `scratch::run` does.
 - **Still unverified, checked by the tests above:** that a bare name (`frictions`, `residuals`) resolves in `write::add` to the one collection of that name (Task 2 tests 1-2 fail if not); that a `commit: batched` target records the pending path from the sweep (Task 3 test 1 checks the pending record).
+
+## Execution notes
+
+Three changes to the text above, made while the tasks ran:
+
+- Task 2: `target_of` skips a role when a live box has the name (as `roles::apply` does), and the `--to` flags go through `consume_field_flag`, so only declared fields are forwarded.
+- Task 3: test 5 became `a_linked_worktree_promotes_nothing` (the step runs only in the main checkout). The step is bounded (one try of the write lock, `SCRATCH_PROMOTE_BUDGET`) and converges (a duplicate that carries the entry's `**Promoted from:**` line marks the source promoted). `promote_dead_in` takes `now`, not `today`.
+- Tasks 3 and 5: a box waits one hour after its last write before the step promotes it (`SCRATCH_FRESH_GUARD_SECS`); D3 said "at once".

@@ -22,7 +22,7 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 
 1. A session can file a `plan`, a `friction` and a `residual` in its scratch box, besides the four kinds of today.
 2. A `friction` is promoted to the role `frictions` and a `residual` to the role `residuals`. In this repository the roles are `quality/frictions` and `runtime/residuals`. Another repository sets its own roles in `.codescout/box/roles.toml` and has the same pattern.
-3. When a session is gone and its box still holds an open `friction` or `residual`, the sweep promotes it, so the agent need not.
+3. When a session is gone and its box still holds an open `friction` or `residual`, the next `codescout box` in the main checkout promotes it, an hour after the session's last write, so the agent need not.
 4. The start text teaches the kinds, the expiry, and what to do when work runs out: list the box; do, close or promote what is open; when every entry is closed or promoted, propose to the operator to end the session.
 
 ## Non-goals
@@ -50,9 +50,19 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 
 **D2 — Roles name the targets.** `scratch promote --to` accepts a role: it resolves a name with no `/` through `roles::load`, as `apply` does for `new`. A kind has a default role: `friction` → `frictions`, `residual` → `residuals`; `promote <entry>` with no `--to` uses it. In this repository, `.codescout/box/roles.toml` is added with `frictions = "quality/frictions"` and `residuals = "runtime/residuals"`.
 
-**D3 — The root view promotes.** A new async step of `box::run`, beside `skeleton::ensure` and `pending::sweep`, runs before the root view reads the scratch boxes. For each session that is not live and is not the caller, each open `friction` and `residual` is promoted through D2. `sweep_one` stays sync and unchanged: it then finds fewer open entries, and removes the box or writes `expired.log` as before. An entry that cannot be promoted (no role, refusal) stays open and follows today's rule. The promoted entry carries `**Promoted from:**` with the session id, so a reader sees it was moved by the sweep. *My call:* it runs at once when the session is not live, without waiting for 14 days, because the point is that nothing is lost.
+**D3 — The root view promotes.** A new async step of `box::run`, beside `skeleton::ensure` and `pending::sweep`, runs before the root view reads the scratch boxes. For each session that is not live and is not the caller, each open `friction` and `residual` is promoted through D2. `sweep_one` stays sync and unchanged: it then finds fewer open entries, and removes the box or writes `expired.log` as before. An entry that cannot be promoted (no role, refusal) stays open and follows today's rule. The step as built:
 
-**D4 — The start text.** `SCRATCH_SESSION_TEXT` is rewritten as instructions tied to steps: file a `plan` when you plan, a `friction` when a call cost you a turn, a `residual` when you leave work undone. It states that the box expires 14 days after the session stops, that a dead session's `friction` and `residual` are promoted by the next `codescout box`, and the "out of work" duty of Goal 4. The builder keeps it as short as seven kinds allow and measures it with fresh sessions, as the hook's comments describe.
+- It runs only in the main checkout. A linked worktree promotes nothing, so a discarded branch cannot swallow an entry.
+- A box last written less than `SCRATCH_FRESH_GUARD_SECS` (an hour) ago waits, so a thread that still runs is not emptied.
+- It is bounded: it tries the project write lock once without waiting, and `SCRATCH_PROMOTE_BUDGET` (1500 ms) covers the whole step. What is left stays open for a later root view.
+- It converges: when the target already holds a duplicate whose text carries this entry's `**Promoted from:**` line, the source is marked promoted and no second entry is filed.
+- Refusal lines are capped at 3 per root view and name a short cause.
+- The moved entry carries `**Promoted from:** scratch box of session <id>, entry <key> (moved by the root view of session <caller>)`, so a reader sees it was moved by the root view. An agent's own `promote` keeps the plain line.
+- What commits a promoted entry: the end-of-turn flush of the caller's session, or at once when the caller has no session id.
+
+*My call:* the wait is one hour, not 14 days, because the point is that nothing is lost.
+
+**D4 — The start text.** `SCRATCH_SESSION_TEXT` is rewritten as instructions tied to steps: file a `plan` when you plan, a `friction` when a call cost you a turn, a `residual` when you leave work undone. It states that the box expires 14 days after the session stops, that a dead session's `friction` and `residual` are promoted by the next `codescout box` in the main checkout, an hour after the session's last write, and the "out of work" duty of Goal 4. The builder keeps it as short as seven kinds allow and measures it with fresh sessions, as the hook's comments describe.
 
 **D5 — The scratch readme.** It lists the seven kinds and the default role of `friction` and `residual`.
 
@@ -60,7 +70,7 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 
 - Written in English (repository rule). Agent-facing text states the current situation only, with no history.
 - The hook text lives in another repository (`codescout-companion`, marketplace `sdd-misc-plugins`). Its change ships on its own release path, after the binary change.
-- `promote` commits nothing. `quality/frictions` has `commit: batched`; the commit of a promoted entry follows that collection's own rule. The builder checks what commits an entry that the sweep promoted.
+- `promote` commits nothing. `quality/frictions` has `commit: batched`; the commit of a promoted entry follows that collection's own rule. What commits an entry that the sweep promoted: see D3.
 - `./scripts/gate.sh` before completion; targeted tests in a worktree. Prompt-surface rule: update the prompt surfaces in the same change (`src/prompts/README.md`).
 
 ## What this costs against the IRON LAW
@@ -76,12 +86,13 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 
 ## Left to the builder
 
-- Which checkout the sweep writes into when `codescout box` runs in a linked worktree (the worktree writes its own files, per the box card).
 - How a project outside this repository sends frictions upstream (skill `export-feedback` exists).
 - The exact wording of D4.
 
 ## Not verified
 
-- That `entry_kinds` is the only place the binary validates kinds for a scratch box (three mentions found by grep).
-- What commits a promoted entry that a sweep wrote (see Constraints).
 - The release path of the companion plugin source repository.
+
+## Known limit
+
+The kinds of a scratch box are validated against the readme copy the box was created with. A box that exists keeps its four kinds until its session ends; the refusal names the kinds it allows.
