@@ -75,3 +75,14 @@ def test_report_screens_the_answer_and_the_known_line(tmp_path):
     rows = {r["arm"]: r for r in map(json.loads, out.stdout.splitlines())}
     assert rows["M"]["screen_answer"] and rows["M"]["screen_known"]
     assert not rows["B"]["screen_answer"] and not rows["B"]["screen_known"]
+    assert rows["M"]["depth"] == "fast"
+
+
+def test_probe_contact_flags_the_records_of_an_earlier_probe():
+    sys.path.insert(0, str(DIR))
+    import harness
+
+    hit = '{"path":"docs/boxes/quality/probes/files/2026-12-14-how-does-the-context-miner-do-on-hard-questions/runs.json"}'
+    miss = '{"path":"docs/boxes/quality/probes/2026-11-26-how-often-do-agents-err.md"}'
+    assert harness.PROBE_CONTACT.search(hit)
+    assert not harness.PROBE_CONTACT.search(miss)

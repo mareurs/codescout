@@ -1620,7 +1620,7 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Valid:** dated 2026-12-13
 
-**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-a-costly-codescout-tool-states-its-cost-next-to-its-benefit]] on the operator's call of 2026-12-13. That entry keeps the full measurement tables, per tool and per mode.
+**Status:** proposed, 2026-12-13. Step 1 (the `path` text of `symbols`) is built on 2026-12-14 (`7e9ada94a`; spec `docs/superpowers/specs/2026-12-14-symbols-states-what-its-path-costs-design.md`; falsifier [[2026-12-14-cap-19-step-1-falsifier-re-run-the-symbols-cost-recipe-30]]). It ships with the next release. The other tools stay open. Moved from the horizon idea [[2026-12-13-a-costly-codescout-tool-states-its-cost-next-to-its-benefit]] on the operator's call of 2026-12-13. That entry keeps the full measurement tables, per tool and per mode.
 
 **Ask.** A codescout tool whose call is slow or large states that cost in its description, next to what the call buys, as a measured number. The agent then weighs the call; it is not told never to make it. Claude Code's `Agent`, `PushNotification` and `CronCreate` state a cost beside the benefit and leave the call to judgment.
 
@@ -1634,9 +1634,9 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Open questions.**
 
-1. Which tools and modes get a stated cost, and on which axis.
-2. How the number stays current: a fixed number re-measured by the recipe, or a number the server reads from usage.db.
-3. Answered 2026-12-13: a `symbols` name search without a body is not slower than one with a body. On a file path the two are equal (p90 362 and 366 ms); the slow searches are those under a directory or with no path, and no-body calls go there more often. The two causes are [[2026-12-13-a-symbols-name-search-under-a-directory-path-asks]] (no name prefilter under a directory) and [[2026-12-13-the-8-s-workspace-symbol-budget-fix-of-95e240ad522e54b8]] (the 8 s budget, paid again after 300 s). So a stated cost for `symbols` names where it searches, not whether it returns a body.
+1. Which tools and modes get a stated cost, and on which axis. Answered 2026-12-14 for step 1: `symbols` only, on the axis of time, in the `path` parameter.
+2. How the number stays current: a fixed number re-measured by the recipe, or a number the server reads from usage.db. Answered 2026-12-14 for step 1: a fixed number, as ranges of medians, re-measured by the recipe 30 days after the release.
+3. Answered 2026-12-13: a `symbols` name search without a body is not slower than one with a body. On a file path the two are equal (p90 362 and 366 ms); the slow searches are those under a directory or with no path, and no-body calls go there more often. The two causes are [[2026-12-13-a-symbols-name-search-under-a-directory-path-asks]] (no name prefilter under a directory) and [[2026-12-13-the-8-s-workspace-symbol-budget-fix-of-95e240ad522e54b8]] (the 8 s budget, paid again after 300 s). So a stated cost for `symbols` names where it searches, not whether it returns a body. Re-measured 2026-12-14 (same recipe, 198613 rows): a directory name search has p50 490 ms with a body and 4991 ms without, no path has 8397 ms with a body and 3065 ms without, and a file has 25 and 36 ms. On a directory the body does matter, so the text of step 1 gives the range and not one number.
 
 **Costs.** IRON LAW 4, token economy: a line in every `tools/list` for each costly tool. A stated number goes stale when the tool gets faster.
 
