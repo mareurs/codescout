@@ -2,6 +2,8 @@
 kind: entry
 status: live
 title: Does the context miner differ from Explore on Haiku on 12 items that no earlier probe used? (run 7, three repetitions)
+tags:
+- probe
 created: 2026-12-14
 entry_kind: probe
 log:
