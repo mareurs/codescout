@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: live
+status: superseded
 title: 'Recon-friction replay, stage 1: hit@5 9/30, 2/19 without self-naming; the lexical baseline voided the win rule'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: measurement
 log:
 - '2026-12-14 live created codescout:b9aa3094-efaa-4b75-96cd-b870133c0f3f'
+- '2026-12-14 live -> superseded codescout:b9aa3094-efaa-4b75-96cd-b870133c0f3f'
 source: scripts/evals/recon-friction-replay/replay.py
 status_since: 2026-12-14
 topics:
@@ -35,3 +37,7 @@ The 2 hits without self-naming sit at rank 3 and 2. 17 of the 21 misses are not 
 **Not done:** the struggle count of the spec (grep and read calls before the correction). All 33 labelled sessions have a transcript on disk, but the plan defines no rule for the window of the count.
 
 **Labeler check:** the four labeler transcripts hold no `search_by_description` or grep call; one used `symbols` with a path only.
+
+## Closed
+
+Superseded by [[2026-12-14-recon-friction-replay-stage-1-hit-5-9-30-by-chunk-rank-and]]. This version read the self-naming split (7/11 against 2/19) as a finding, but the registered self_named flag matched generic one-word stems (11 of 12 labels); it also gave a wrong median (5,911 for 5,748.5) and ranks that counted chunks.
