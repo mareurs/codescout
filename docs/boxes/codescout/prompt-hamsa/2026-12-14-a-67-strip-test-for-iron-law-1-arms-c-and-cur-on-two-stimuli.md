@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: failed
 title: 'A-67: strip test for Iron Law 1: arms C and CUR on two stimuli at runs:20'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: audit
 log:
 - '2026-12-14 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-14 open -> failed codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-14
 ---
 
@@ -27,3 +29,7 @@ status_since: 2026-12-14
 **Eval status:** drafted. No arm has run.
 
 **Confidence:** low-medium on the prediction; high on the instrument.
+
+## Closed
+
+Phase 0 stopped by the pre-registered rule: C had B 2 of 20 on S2 and 1 of 20 on S3, both below the live mark of 4, so STRIP-SAFE at this layer and CUR did not run. The prediction that S3 would be live and CUR would lower B is contradicted. The rule bounds the cost of a strip and does not measure what the text buys.
