@@ -192,7 +192,6 @@ pub(crate) fn build_system_prompt_draft(
         draft.push_str(&format!("- This is a {} project\n", languages.join("/")));
     }
     draft.push_str("- Use specific terms over generic ones (e.g., avoid 'data', 'utils')\n");
-    draft.push_str("- For call relationships and impact analysis: `call_graph(symbol, path)` — traces callers/callees\n");
     if projects_slice.len() > 1 {
         draft.push_str(
             "- **Workspace mode:** always scope `search_by_description` with `project_id=\"<id>\"` — \
@@ -269,10 +268,7 @@ pub(crate) fn build_system_prompt_draft(
             draft.push_str(
                 "3b. `symbol_at(path, line)` — hover + type sig when you have an exact location\n",
             );
-            draft.push_str("3c. `references(symbol, path)` — all call sites before any edit\n");
-            draft.push_str(
-                "4. `call_graph(symbol=\"Name\", path=\"...\", direction=\"callers\")` — blast radius before any structural change; `direction=\"callees\"` for flow tracing\n\n",
-            );
+            draft.push_str("3c. `references(symbol, path)` — all call sites before any edit\n\n");
         }
 
         draft.push_str("**Cross-project navigation:**\n");
@@ -306,13 +302,10 @@ pub(crate) fn build_system_prompt_draft(
         draft.push_str("4b. `symbol_at(path, line)` — hover + type sig when you have an exact location from prior tool output; skip re-searching\n");
         draft.push_str("4c. `references(symbol, path)` — all call sites before any edit\n");
         draft.push_str(
-            "5. `call_graph(symbol=\"Name\", path=\"...\", direction=\"callers\")` — transitive blast radius; `direction=\"callees\"` for flow tracing\n",
+            "5. `memory(action=\"read\", query=\"...\")` — search memories by meaning\n\n",
         );
         draft.push_str(
-            "6. `memory(action=\"read\", query=\"...\")` — search memories by meaning\n\n",
-        );
-        draft.push_str(
-            "7. `read_file(\"path/to/file.md\")` returns the heading map; `heading=\"## Section\"` returns one section.\n\n",
+            "6. `read_file(\"path/to/file.md\")` returns the heading map; `heading=\"## Section\"` returns one section.\n\n",
         );
     }
 

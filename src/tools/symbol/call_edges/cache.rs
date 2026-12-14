@@ -134,8 +134,7 @@ pub struct ResolutionKey<'a> {
     pub direction: &'a Direction,
 }
 
-/// How a lookup or a store treats the project-level epoch of a resolution
-/// (`crate::tools::symbol::scan_budget::language_epoch`). A resolution is validated against the
+/// How a lookup or a store treats the project-level epoch of a resolution. A resolution is validated against the
 /// files it names (`signatures_json`) and, with an epoch, against the whole tree of the seed's
 /// language, which also catches a caller added in a file the resolution does not name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

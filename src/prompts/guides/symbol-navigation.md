@@ -2,7 +2,7 @@
 # Symbol Navigation
 
 Per-language tips for codescout's symbol tools — `symbols`, `symbol_at`,
-`references`, `call_graph`.
+`references`.
 
 <!-- @seg generic-hierarchical-nav -->
 ## Generic patterns (any language)
@@ -22,10 +22,8 @@ Per-language tips for codescout's symbol tools — `symbols`, `symbol_at`,
   language's symbols carry varies (see table below).
   Run `symbols(path)` once on a representative file to see which kinds your LSP emits.
 <!-- @seg generic-impact-analysis -->
-- **Impact analysis before any structural change:**
-  `call_graph(symbol, path, direction="callers")` traces blast radius;
-  `direction="callees"` traces outbound flow (`max_depth` defaults to 3,
-  capped at 10).
+- **Impact analysis before any structural change:** `references(symbol, path)` lists the call
+  sites; confirm a zero with `grep(pattern, whole_word=true)`.
 
 <!-- @seg language-quick-reference-table -->
 ## Per-language quick reference

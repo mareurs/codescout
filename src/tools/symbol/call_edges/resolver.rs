@@ -619,8 +619,8 @@ fn resolve_callees_via_ts(
     let kinds = call_kinds_for(language_id);
     if kinds.is_empty() {
         return Err(RecoverableError::with_hint(
-            "call_graph direction=callees requires LSP callHierarchy support (not available for this language/file)",
-            "Activate a language server for this file, or use direction=callers which has a tree-sitter fallback.",
+            "callees need LSP callHierarchy support (not available for this language/file)",
+            "Activate a language server for this file.",
         )
         .into());
     }

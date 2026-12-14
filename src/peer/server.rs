@@ -24,7 +24,6 @@ const PEER_EXPOSED_TOOLS: &[&str] = &[
     "symbols",
     "symbol_at",
     "references",
-    "call_graph",
     "tree",
     "grep",
     "search_by_description",

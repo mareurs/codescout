@@ -7159,10 +7159,7 @@ async fn grep_identifier_pattern_adds_suggestion() {
         suggestion.contains("references(symbol='WriteMemory')"),
         "got: {suggestion}"
     );
-    assert!(
-        suggestion.contains("call_graph(symbol='WriteMemory'"),
-        "got: {suggestion}"
-    );
+    assert!(!suggestion.contains("call_graph"), "got: {suggestion}");
 }
 
 #[tokio::test]

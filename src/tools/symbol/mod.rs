@@ -1,7 +1,6 @@
 //! Symbol-level tools backed by the LSP client.
 
 pub mod call_edges;
-mod call_graph;
 mod callers_check;
 
 mod display;
@@ -38,7 +37,6 @@ mod references_page_tests;
 #[cfg(test)]
 mod overview_uses_tests;
 
-pub use call_graph::CallGraph;
 pub use edit_code::EditCode;
 pub use references::References;
 pub use symbol_at::SymbolAt;

@@ -65,7 +65,6 @@ const SERVED_BY: &[(&str, &[&str])] = &[
         ],
     ),
     ("symbol_at", &["tools/symbol/symbol_at.rs"]),
-    ("call_graph", &["tools/symbol/call_graph"]),
     ("edit_code", &["tools/symbol/edit_code.rs"]),
     ("memory", &["tools/memory"]),
     (

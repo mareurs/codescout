@@ -28,7 +28,7 @@ use crate::tools::{
     memory::Memory,
     read_file::ReadFile,
     semantic::SemanticSearch,
-    symbol::{CallGraph, EditCode, References, SymbolAt, Symbols},
+    symbol::{EditCode, References, SymbolAt, Symbols},
     tree::Tree,
     RunCommand, Tool, ToolContext,
 };
@@ -444,7 +444,6 @@ impl CodeScoutServer {
             Arc::new(Symbols),
             Arc::new(References),
             Arc::new(SymbolAt),
-            Arc::new(CallGraph),
             Arc::new(EditCode),
             // Memory tools
             Arc::new(Memory),
@@ -4526,7 +4525,6 @@ mod tests {
             "run_command",
             "symbols",
             "references",
-            "call_graph",
             "edit_code",
             "symbol_at",
             "memory",
@@ -4565,13 +4563,14 @@ mod tests {
             .filter(|t| !is_librarian_tool(t.name()))
             .count();
         // `peer` is opt-in (see peer_enabled_at_runtime) and not registered by
-        // `make_server()`'s default env, so the L3 target is 15 core tools
+        // `make_server()`'s default env, so the L3 target is 14 core tools
         // regardless of platform. Was 21 until `read_markdown` was folded into
         // `read_file` (heading-addressed by default on markdown paths), then 20
         // until `edit_markdown` was folded into `edit_file` (Task 8) the same way,
         // then 19 until `library` was folded into `workspace` (`libraries`,
-        // `register_library`), then 15 when `index` and `onboarding` became shell commands.
-        let expected = 15;
+        // `register_library`), then 15 when `index` and `onboarding` became shell commands,
+        // then 14 when `call_graph` was removed (A-57).
+        let expected = 14;
         assert_eq!(
             core_count,
             expected,
@@ -5189,7 +5188,6 @@ mod tests {
         "create_file",
         "edit_file",
         "edit_code",
-        "call_graph",
         "references",
         "symbol_at",
     ];
@@ -5578,7 +5576,7 @@ mod tests {
         // Non-vacuity: an empty or truncated registry would satisfy the assertion below
         // by finding nothing. Pin that the sweep saw the tools this defect actually hit.
         assert!(
-            server.tools.len() >= 15,
+            server.tools.len() >= 14,
             "expected the full tool registry, saw {} — this sweep passes trivially over \
              an empty or truncated registry",
             server.tools.len()
@@ -5648,7 +5646,7 @@ mod tests {
             }
         }
         assert!(
-            server.tools.len() >= 15,
+            server.tools.len() >= 14,
             "truncated registry: {} tools",
             server.tools.len()
         );
@@ -5728,7 +5726,6 @@ mod tests {
     /// it at the point of writing is the whole remedy available here.
     const EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL: &[(&str, usize)] = &[
         ("edit_file", 4),
-        ("call_graph", 3),
         ("references", 3),
         ("symbol_at", 4),
         ("edit_code", 9),
@@ -5903,7 +5900,7 @@ mod tests {
             }
         }
         assert!(
-            server.tools.len() >= 15,
+            server.tools.len() >= 14,
             "truncated registry: {} tools",
             server.tools.len()
         );
@@ -6008,9 +6005,6 @@ mod tests {
         ("edit_file", "relative_path", "path"),
         ("edit_file", "file", "path"),
         ("edit_file", "content", "body"),
-        ("call_graph", "file_path", "path"),
-        ("call_graph", "relative_path", "path"),
-        ("call_graph", "file", "path"),
         ("references", "file_path", "path"),
         ("references", "relative_path", "path"),
         ("references", "file", "path"),
@@ -6664,7 +6658,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 24_359;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 21_000;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -6684,12 +6678,12 @@ mod tests {
         // discriminates, because the failure being guarded is a registry that lost
         // members, not a surface that emptied.
         //
-        // The floor is today's population, 15 in every lane, so a deliberate removal
+        // The floor is today's population, 14 in every lane, so a deliberate removal
         // reds it and the removing commit lowers it and names the tool (the message
         // below says so); an accidental loss is caught the same way.
         assert!(
-            rows.len() >= 15,
-            "advertised surface holds only {} tools; expected at least 15. The budget \
+            rows.len() >= 14,
+            "advertised surface holds only {} tools; expected at least 14. The budget \
              assertion below CANNOT catch this — it is a ceiling, and a registry that \
              lost tools passes it more easily than a full one. If tools were removed \
              deliberately, lower this floor in the same commit and name them.",
@@ -7783,6 +7777,11 @@ mod tests {
             "replaced by the shell command `codescout onboard`",
             RetiredMatch::CallForm,
         ),
+        (
+            "call_graph",
+            "removed; `references` lists the call sites and `grep(pattern, whole_word=true)` confirms them",
+            RetiredMatch::Word,
+        ),
     ];
 
     /// How [`retired_name_regex`] matches one [`RETIRED_TOOL_NAMES`] entry.
@@ -8339,7 +8338,6 @@ mod tests {
         names.sort();
 
         let expected = vec![
-            "call_graph",
             "create_file",
             "edit_code",
             "edit_file",
@@ -9615,10 +9613,10 @@ mod tests {
              regression that annotated the destructive tools would not red here"
         );
 
-        // Anti-vacuity floor, not an equality: 15 is the count of the registered tools, and a
+        // Anti-vacuity floor, not an equality: 14 is the count of the registered tools, and a
         // new tool only adds to it, so this never needs revising upward.
         assert!(
-            checked >= 15,
+            checked >= 14,
             "the gate scanned only {checked} tools — it is reading a truncated registry \
              and would otherwise pass vacuously"
         );
@@ -9894,13 +9892,12 @@ mod tests {
         assert!(regular.find_tool("grep").is_some());
     }
 
-    /// The seven tools of the code-intel arm of the Stage 4b eval.
-    const CODE_INTEL: [&str; 7] = [
+    /// The six tools of the code-intel arm of the Stage 4b eval.
+    const CODE_INTEL: [&str; 6] = [
         "read_file",
         "symbols",
         "references",
         "symbol_at",
-        "call_graph",
         "edit_code",
         "search_by_description",
     ];
@@ -17776,7 +17773,6 @@ mod guide_hint_tests {
         assert_eq!(
             routed_here,
             vec![
-                "call_graph",
                 "grep",
                 "read_file",
                 "references",

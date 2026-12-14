@@ -1326,7 +1326,7 @@ impl EditCode {
                  was renamed — but `{old_name_str}` appears as a whole word in {n} other source \
                  file(s): {shown}{extra}. Either the symbol is genuinely unused and those are \
                  comments, or the language server under-reported and the tree no longer builds. \
-                 Check with grep / call_graph(direction='callers') before treating this rename \
+                 Check with grep(pattern, whole_word=true) before treating this rename \
                  as done.",
                 n = uncovered_sources.len(),
                 extra = if more > 0 {

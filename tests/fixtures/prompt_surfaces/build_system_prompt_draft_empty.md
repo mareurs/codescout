@@ -8,7 +8,6 @@
 
 ## Search Tips
 - Use specific terms over generic ones (e.g., avoid 'data', 'utils')
-- For call relationships and impact analysis: `call_graph(symbol, path)` — traces callers/callees
 
 ## Navigation Strategy
 1. `memory(action="read", topic="architecture")` — orient yourself
@@ -18,10 +17,9 @@
    - regex-like patterns belong in `grep`, not `symbols`
 4b. `symbol_at(path, line)` — hover + type sig when you have an exact location from prior tool output; skip re-searching
 4c. `references(symbol, path)` — all call sites before any edit
-5. `call_graph(symbol="Name", path="...", direction="callers")` — transitive blast radius; `direction="callees"` for flow tracing
-6. `memory(action="read", query="...")` — search memories by meaning
+5. `memory(action="read", query="...")` — search memories by meaning
 
-7. `read_file("path/to/file.md")` returns the heading map; `heading="## Section"` returns one section.
+6. `read_file("path/to/file.md")` returns the heading map; `heading="## Section"` returns one section.
 
 ## Retrieval Stack
 `search_by_description` queries the index built by `codescout index`. If a call returns `retrieval stack offline`, follow the hint in the error: it names the fix for the active backend.
