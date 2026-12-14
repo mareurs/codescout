@@ -30,12 +30,15 @@ src/
     file_summary/    — file overview / heading maps
     create_file.rs, read_file.rs, grep.rs, grep_hidden_note.rs, tree.rs, output.rs, output_buffer.rs,
     guide.rs, guide_ledger.rs, library.rs, onboarding.rs,
-    probe.rs, peer.rs, rendezvous.rs, progress.rs,
+    probe.rs, peer.rs, rendezvous.rs,
     section_coverage.rs, command_summary.rs, edit_repair.rs, file_group.rs,
-    format.rs, session_key.rs, guide_rearm.rs, hint_probe.rs, param_probe.rs,
+    format.rs, guide_rearm.rs, hint_probe.rs, param_probe.rs,
     invocation_context.rs, libtest_compact.rs, file_page.rs, job_record.rs, self_path.rs,
-    native_provenance_fence.rs, provenance_fence_context.rs, trusted_formatter.rs
+    native_provenance_fence.rs, provenance_fence_context.rs, trusted_formatter.rs,
+    write_report.rs, agent_records.rs, librarian_adapter.rs
 ```
+
+`progress.rs` and `session_key.rs` sit at the top of `src/`, not in `src/tools/`.
 
 **Two files were DELETED and must not be re-added to the flat-file list above** (a prior
 version of this memory listed both, describing files that no longer exist). Fenced rather
@@ -77,8 +80,9 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
     and the door root), reindex_progress.rs, util.rs
   lsp/               — LSP client, mux, per-language servers, circuit breaker
   retrieval/         — vector backends, embedding config, reranker, transport
-  prompts/           — source.md (TWO slices), builders.rs, source.rs (slice extractor),
-                       guide_index.rs, guides/, workspace_onboarding_prompt.md, README.md
+  prompts/           — source.md (two `@surface` blocks, each a run of `@seg` segments), builders.rs,
+                       source.rs (surface extractor), retired_names.rs, guide_index.rs, guides/,
+                       workspace_onboarding_prompt.md, README.md
   embed/             — embedding integration (delegates to codescout-embed crate)
   operator_rules/    — operator profiles + compiled-in rule ledger
   usage/             — usage.db recorder (MCP calls only — Bash work is invisible to it)
@@ -94,18 +98,20 @@ a path source.
 
 ## Tool Registry / Count
 
-`CodeScoutServer::from_parts_with_env` (`src/server.rs`) builds the tool list. **18 core tools
+`CodeScoutServer::from_parts_with_env` (`src/server.rs`) builds the tool list. **15 core tools
 are always registered** (`ReadFile`, `Tree`, `Grep`, `CreateFile`, `EditFile`, `RunCommand`,
-`Onboarding`, `ApproveWrite`, `Symbols`, `References`, `SymbolAt`, `CallGraph`, `EditCode`,
-`Memory`, `SemanticSearch` registered as `search_by_description`, `Index`, `Workspace`,
-`GetGuide`), while **`doc` and `librarian` are in no project's MCP registry**: the door
+`Symbols`, `References`, `SymbolAt`, `CallGraph`, `EditCode`, `Memory`, `SemanticSearch`
+registered as `search_by_description`, `Workspace`, `GetGuide`). `Onboarding` and `Index` left the
+registry on 2026-12-08 (`codescout onboard` and `codescout index` run them from the shell), and
+`ApproveWrite` left it the same day (the `@ack_*` handle is the one way to write outside the
+root); the structs still exist. **`doc` and `librarian` are in no project's MCP registry**: the door
 (`codescout call doc|librarian '<json>'`) runs them, and the server keeps the `doc` adapter from
 `crate::tools::librarian_adapter::adapters_for(lib_ctx)` in the `Agent` slot (`set_box_doc`) for the
 `memory` box route. Two more are
 runtime-conditional and NOT part of the baseline count: `peer` (Unix-only, opt-in via
 `CODESCOUT_PEER_ENABLED` or `[peer] enabled = true` in `project.toml`) and the debug-only
-`__probe_description_cap__` (`CODESCOUT_PROBE=1`). Re-verified 2026-12-04 against
-`src/server.rs:424-485` (`Library` is no longer in the core `vec!`, and E8-4 removed
+`__probe_description_cap__` (`CODESCOUT_PROBE=1`). Re-verified 2026-12-14 against
+`from_parts_with_env` in `src/server.rs` (`Library` is no longer in the core `vec!`, and E8-4 removed
 `ToolContext.catalog` and the startup open of `catalog.db`).
 
 A 2026-09-02 "tool-surface collapse" retired several call forms that must never reappear in a
@@ -113,7 +119,7 @@ prompt surface: `find_symbol`, `list_symbols`, `replace_symbol`, `insert_code`, 
 `search_pattern`, `read_markdown`, `edit_markdown`, `artifact_augment`, `artifact_event`,
 `artifact_refresh`, and the tool name `artifact` **when written as a call form with an opening
 paren** — the bare noun is still correct prose, which is why the canonical list carries that one
-entry with its paren attached. Canonical list: `DEPRECATED_TOOL_NAMES`, `src/prompts/mod.rs`.
+entry with its paren attached. Canonical list: `RETIRED_CALLS`, `src/prompts/retired_names.rs`.
 
 Do not "improve" the sentence above by writing the paren form literally. `reader_docs_contain_no_retired_call_forms`
 scans `.codescout/` and cannot tell a mention from an invocation claim, so naming the retired
@@ -123,7 +129,7 @@ form exactly is what trips it — writing it without the paren is the documented
 
 - **`CodeScoutServer`** (`server.rs`) — MCP `ServerHandler` impl; owns the tool registry;
   all `CallToolRequest`s flow through `call_tool_inner()` into `dispatch_tool_call()` (`src/server.rs`)
-- **`Tool` trait** (`tools/core/types.rs`) **+ `ToolContext`** (`tools/core/types.rs:293`) —
+- **`Tool` trait** (`tools/core/types.rs`) **+ `ToolContext`** (`tools/core/types.rs`) —
   every tool implements `call()`; `call_content()` is the MCP entry point (handles output
   buffer routing, and — since the 2026-08-09 field-aware-path-strip work — the
   `PATH_KEYS`/`ROOT_KEYS` allowlist walk over the typed `Value`, strictly before
@@ -159,11 +165,13 @@ form exactly is what trips it — writing it without the paren is the documented
 ## Prompt Surfaces
 
 Four surfaces exist; three editable via `src/prompts/source.md` + `builders.rs`, and a fourth
-generated-and-committed file:
+generated-and-committed file. `source.md` holds two `@surface` blocks (`server_instructions`,
+`onboarding_prompt`); each block is a run of `@seg` segments, and the guides are stripped of `@seg`
+lines once at run time:
 - **`server_instructions`** slice — injected at every MCP session start; no cache, no version bump needed
-- **`onboarding_prompt`** slice — returned by `onboarding` for one project: the agent writes two memories (`development-commands`, `gotchas`), asks the user, commits the `.gitignore` change; no version, no stored copy
+- **`onboarding_prompt`** slice — returned by the `Onboarding` tool for one project (run from the shell as `codescout onboard`; it is not in the MCP registry): the agent writes two memories (`development-commands`, `gotchas`), asks the user, commits the `.gitignore` change; no version, no stored copy
 - **`build_system_prompt_draft()`** in `builders.rs` — draft of the workspace flow's system prompt
-- **`.codescout/system-prompt.md`** — tracked in git, generated once by `onboarding` (workspace
+- **`.codescout/system-prompt.md`** — tracked in git, generated once by `Onboarding` (workspace
   flow: `src/prompts/workspace_onboarding_prompt.md`), injected into every codescout session in
   this repo at project activation. Sweep it whenever the other three are swept.
 
