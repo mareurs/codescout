@@ -109,3 +109,7 @@ Evidence bullets, ok / BAD or BAD_LINE / NO_QUOTE / UNRESOLVED: H0C 213, 139 / 1
 - Calls: E is cheaper in calls in every repetition, and tokens per run are close (0.250 M against 0.261 M).
 - `Known`: no difference at the registered threshold. The run-6 lead of H0C does not repeat.
 - Not shown: any price, any rate in absolute terms, any effect of the learning loop of the `miner` box, and why the one H0C agent filed in the miner box against its prompt.
+
+## Follow-up (2026-12-14, after the result)
+
+The main agent now has a route to report a bad brief: it files a `friction` in the `miner` box (readme version 2, template `Asked / Got / Truth / Worth keeping`; claude-plugins `a29f1344`, this repository `3c018f8c3`). The line that tells the caller to file sits in the description of the `context-miner` agent, not in the session-start block. The session-start payload had no room for it: the payload test of claude-plugins measured 2,032 bytes at `8db258f0` (16 bytes under the 2,048-byte preview cap) and 2,215 bytes at `f2c86892`, which is over the cap. Run 7 did not test this route.
