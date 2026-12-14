@@ -1,7 +1,7 @@
 ---
 kind: entry
 status: live
-title: 'Superpowers 7.1.0: deleting a rationale section cost 8/10 to 5/10; a calm bootstrap only tied the emphatic one (self-reported, small n)'
+title: 'Superpowers: deleting a rationale section cost 8/10 to 5/10; a calm bootstrap only tied the emphatic one (self-reported, small n)'
 created: 2026-12-14
 entry_kind: finding
 evidence: primary
@@ -9,6 +9,7 @@ harnesses:
 - superpowers
 log:
 - '2026-12-14 live created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-14 edited:title codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 retrieved: 2026-12-14
 source: https://github.com/obra/superpowers/commit/b9e75dddec7a384f42ce08532ec17bb1ef5d9459
 status_since: 2026-12-14
