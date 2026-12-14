@@ -1,0 +1,18 @@
+---
+kind: entry
+status: current
+title: 'phase-2-orphan-answer-yes: on y, delete the memories'
+created: 2026-12-14
+entry_kind: fragment
+log:
+- '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+status_since: 2026-12-14
+anchors:
+- src/prompts/workspace_onboarding_prompt.md#@phase-2-orphan-answer-yes sha256:88e9d4bd5438363bdfd6b35e73efb37aa106e3740ace85c752f06b94083d8166
+---
+
+**Holds:** On `y` delete every memory of each orphan with `memory(action: "delete")`, then remove the empty directory.
+
+**Part of:** [[2026-12-13-the-onboarding-agent-reads-onboarding-prompt-in-the-response]]
+
+**Provides:** [[2026-12-14-the-prompt-has-the-agent-offer-once-to-delete-the-data-of]]
