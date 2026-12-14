@@ -2,10 +2,18 @@
 kind: entry
 status: in-force
 title: 'Claude Code → stdio MCP: Session/conversation lifecycle vs. MCP subprocess respawn (guide-ledger Phase B, 2026-08-18)'
+anchors:
+- src/server.rs sha256:f74792f9f0c316e7ff15de1e8e2c6855bfabc96abb0546eb2fe63a683e83cae8
+- src/tools/rendezvous.rs sha256:2aa88a353e39a2af59be275bc715d3892ec695c53db806ba82d8e6e79599ca64
+- src/tools/guide_rearm.rs sha256:483c913669088bc5efff8a290cab9e1cc12918d2d1db8a9aeb3079ea16a1bc95
+- src/session_key.rs sha256:6045a4554fe88d0501ef5b4f520bfb25b90a993ee871dec4d06c4c57af0d4c43
+- docs/issues/archive/2026-08-18-clear-leaves-mcp-session-id-stale.md sha256:fb0a896cd643f9634458898ae5f5a91de61049b60a8e2dadf04b0611935aaf6e
+- docs/superpowers/specs/2026-08-18-guide-ledger-session-identity-design.md sha256:52ec5cd681596af8050d4fbe49448cc55531ccce45af8974da5d5d38a4b327dd
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-14 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-14
 ---

@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Claude Code → stdio MCP: The PROFILE decides whether reasoning text is observable (measured 2026-08-27)'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-14
 ---
 
@@ -49,3 +50,7 @@ See `llm-proxy:docs/issues/2026-08-27-harness-driven-claude-p-logs-empty-thinkin
 `llm-proxy:docs/trackers/observability-instruments.md` for the instruments.
 
 **Part of:** [[claude-code-stdio-mcp-server-environment]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. Superseded: llm-proxy now has FORCE_THINKING_DISPLAY and strips the redact-thinking-2026-02-12 beta header, so the cause the entry called unidentified is known and a proxy default does rescue the case. Checked in ~/agents/llm-proxy/src on 2026-12-14.

@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Claude Code → stdio MCP: MCP client capabilities (cross-checked, not all live-verified)'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-14
 ---
 
@@ -22,3 +23,7 @@ status_since: 2026-12-14
 - **Sampling** (server→client LLM): NOT supported client-side.
 
 **Part of:** [[claude-code-stdio-mcp-server-environment]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. Captured at Claude Code 2.1.177; the client is 2.1.346 now, so nothing here is re-measured. The elicitation/roots/sampling facts are not used by any code or doc that is still read.

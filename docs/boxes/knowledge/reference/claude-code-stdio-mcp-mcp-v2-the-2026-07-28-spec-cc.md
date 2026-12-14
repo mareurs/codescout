@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Claude Code → stdio MCP: MCP v2 / the 2026-07-28 spec — CC implements it, codescout does not (2026-08-15)'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 status_since: 2026-12-14
 ---
 
@@ -83,3 +84,7 @@ and emission is now strictly opt-in on a client-supplied token, which is the
 correct MCP behaviour regardless of how the client reacts.
 
 **Part of:** [[claude-code-stdio-mcp-server-environment]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A changelog read at Claude Code 2.1.233 (now 2.1.346). The codescout facts in it were re-checked on 2026-12-14 and held (capabilities without an extensions block, rmcp 1.3.0 locked). Its two open questions moved to runtime/residuals, entry 2026-12-14-mcp-v2-does-the-rust-sdk-ship-tasks-and-extensions-and-does.
