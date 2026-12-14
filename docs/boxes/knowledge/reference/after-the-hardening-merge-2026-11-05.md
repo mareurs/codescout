@@ -1,14 +1,15 @@
 ---
 kind: entry
-status: in-force
+status: dropped
 title: 'Hint channel slices 1-2: After the hardening merge (2026-11-05)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 - '2026-12-13 edited:title codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-revisit_by: 2027-03-14
-status_since: 2026-12-13
+- '2026-12-14 in-force -> dropped codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+status_since: 2026-12-14
 ---
 
 - Second live relocation, with the `mcp_server.name` gate in main: the real server's hook input passes the gate (one real `edit_code replace`, TypeScript signature change with a caller in another file; n = 1, one model). Recorded in the companion README and the design (`bf0a28cc6`, claude-plugins `1e985eb`).
@@ -18,3 +19,7 @@ status_since: 2026-12-13
 - Post-release facts verified 2026-11-05: `codescout-companion` 1.21.0 is installed in all four profiles (`installed_plugins.json`, cache `…/sdd-misc-plugins/codescout-companion/1.21.0`), the cached hook equals the one in `main`, and the companion README no longer says `not released` (claude-plugins `a4ce3da`; design `093c235b8`). A cold start reads the cached copy or the folder: unmeasured, but both now hold the same file.
 
 **Part of:** [[harness-delivered-hints-slices-1-and-2-state-and-resume]]
+
+## Closed
+
+Archived 2026-12-14 at the operator's word. A state note of 2026-11-05 after the hardening merge, including a release made by another session and load-sensitive tests; the release has happened (companion 1.26.17 today).
