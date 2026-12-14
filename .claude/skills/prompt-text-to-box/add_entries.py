@@ -11,7 +11,8 @@ TABLE.json:
 
 `features` files each feature entry. `fragments` files one fragment per segment, anchored at
 `<source>#@<name>`, with `**Holds:**`, `**Part of:** [[surface]]` and `**Provides:** [[feature key]]`.
-`feature` is the index into `features`. The key of a feature is read from the box: the one live
+`feature` is the index into `features`, or a list of indexes when the segment gives several features
+(the links are written side by side on the `**Provides:**` line). The key of a feature is read from the box: the one live
 `feature` entry with that title (none or two: refused), so file the features first.
 
 A run that stopped halfway can run again. A feature whose title a live entry holds is skipped. A
@@ -60,10 +61,20 @@ def load_table(path):
         if frag["name"] in names:
             raise TableError(f"fragment {frag['name']} is listed twice")
         names.add(frag["name"])
-        index = frag["feature"]
-        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(titles):
-            raise TableError(f"fragment {frag['name']}: `feature` is not an index of `features`")
+        for index in feature_indexes(frag):
+            if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(titles):
+                raise TableError(f"fragment {frag['name']}: `feature` is not an index of `features`")
     return table
+
+
+def feature_indexes(frag):
+    """The feature indexes of a fragment: its `feature`, one index or a non-empty list of them."""
+    value = frag["feature"]
+    if isinstance(value, list):
+        if not value or len(set(map(repr, value))) != len(value):
+            raise TableError(f"fragment {frag['name']}: `feature` is an empty list or repeats an index")
+        return value
+    return [value]
 
 
 def segments_of(source, root=Path(".")):
@@ -108,9 +119,10 @@ def fragment_key(name, entries):
 
 
 def fragment_body(frag, table, entries):
-    key = feature_key(table["features"][frag["feature"]]["title"], entries)
+    keys = [feature_key(table["features"][i]["title"], entries) for i in feature_indexes(frag)]
+    provides = " ".join(f"[[{k}]]" for k in keys)
     return (f"**Holds:** {frag['holds']}\n\n**Part of:** [[{table['surface']}]]\n\n"
-            f"**Provides:** [[{key}]]\n")
+            f"**Provides:** {provides}\n")
 
 
 def box_entries():

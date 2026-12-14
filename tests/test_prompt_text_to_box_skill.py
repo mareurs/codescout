@@ -57,6 +57,16 @@ class LoadTable(unittest.TestCase):
         with self.assertRaisesRegex(add.TableError, "not an index"):
             self.load(bad)
 
+    def test_a_list_of_feature_indexes_loads_and_a_bad_one_is_refused(self):
+        two = table(features=[{"title": "a", "body": "A."}, {"title": "b", "body": "B."}])
+        for good in ([0, 1], [1]):
+            two["fragments"] = [{"name": "n", "summary": "s", "holds": "h", "feature": good}]
+            self.assertEqual(len(self.load(two)["fragments"]), 1)
+        for bad in ([], [0, 0], [0, 2], [True], ["0"]):
+            two["fragments"] = [{"name": "n", "summary": "s", "holds": "h", "feature": bad}]
+            with self.subTest(bad=bad), self.assertRaises(add.TableError):
+                self.load(two)
+
     def test_a_fragment_listed_twice_is_refused(self):
         frag = {"name": "n", "summary": "s", "holds": "h", "feature": 0}
         with self.assertRaisesRegex(add.TableError, "listed twice"):
@@ -111,6 +121,12 @@ class FeatureAndFragmentKeys(unittest.TestCase):
         self.assertEqual(add.fragment_key("seg-a", entries), "frag-1")
         self.assertIsNone(add.fragment_key("seg", entries))
         self.assertIsNone(add.fragment_key("seg-a", [entry("fragment", "x", "seg-a: s", status="dropped")]))
+
+    def test_a_fragment_that_gives_two_features_links_both_side_by_side(self):
+        t = table(features=[{"title": "a", "body": "A."}, {"title": "b", "body": "B."}])
+        frag = {"name": "n", "summary": "s", "holds": "h", "feature": [1, 0]}
+        entries = [entry("feature", "ka", "a"), entry("feature", "kb", "b")]
+        self.assertIn("**Provides:** [[kb]] [[ka]]\n", add.fragment_body(frag, t, entries))
 
     def test_the_body_names_the_surface_and_the_feature_key(self):
         t = table()

@@ -32,8 +32,9 @@ Never push. One file per step, in its own worktree, merged into `experiments` by
 3. **Table.** Write `TABLE.json` outside the repository (format: the header of `add_entries.py`).
    - One `feature` per distinct thing a model can do or know because of the text. Title "the prompt …",
      body "The prompt says …". Never join two claims in one feature.
-   - One `fragment` per segment: `name`, a `summary` of a few words, `holds` (one sentence), and the index
-     of the feature it provides. Several fragments may share a feature. A segment that gives no feature
+   - One `fragment` per segment: `name`, a `summary` of a few words, `holds` (one sentence), and the
+     index of the feature it provides. Several fragments may share a feature. A segment that states
+     several claims gives a list of indexes, `"feature": [2, 3]`, one feature per claim. A segment that gives no feature
      alone (a heading, an intro) takes the feature of the section it opens or sits in: the nearest
      heading above it. With no heading above it, give it a feature of its own.
    - A feature body must cover every claim of every fragment that points to it. If a fragment holds a
@@ -49,11 +50,13 @@ Never push. One file per step, in its own worktree, merged into `experiments` by
    new-entries` box commits each add. A repeated run is safe: a live feature with the title, and a live
    fragment titled `<name>: …`, are skipped.
 5. **Move the text.** `python3 scripts/prompt-text-to-box.py --dry-run SEGMENT…`, then without
-   `--dry-run`. It prints `attached: … (committed)` per segment (the files are not committed yet: staged or untracked), then a
-   `git add` line and a `git commit` line, then one `reaffirm` line per fragment. Run in this order, one
-   command per call: the `git add`, the `git commit`, each `reaffirm`. Each `reaffirm` edits its entry
-   file and prints its own `git add … && git commit …` line: run that too, or commit the entry files
-   together (list them; never `git add` a directory). The worktree must be clean afterwards.
+   `--dry-run`. While it runs it prints, per segment, `attached: … (committed)` and a `git add … && git
+   commit …` pair. Ignore both: nothing is committed yet, and the closing summary covers the files. At
+   the end it prints `next, as two calls:` (a `git add` and a `git commit`) and one `reaffirm` line per
+   fragment. Run, one command per call: the `git add`, the `git commit`, then each `reaffirm`. The commit
+   message must end with the attribution line of the repository. Each `reaffirm` edits its entry file and
+   prints its own `git add … && git commit …` line: run it, or commit the entry files together (list
+   them; never `git add` a directory). The worktree must be clean afterwards.
 6. **Dump after.** The step 2 command with `<dir>/after`, then `diff -r <dir>/before <dir>/after`. The
    diff must be empty. If it is not, stop: the step changed what a model reads.
 7. **Prove nothing is lost.** `python3 .claude/skills/prompt-text-to-box/verify_migration.py <base> HEAD`.
