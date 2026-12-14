@@ -1,9 +1,10 @@
 //! `Agent::new_without_walk` opens a project without the manifest walk of `Agent::new`.
 //!
-//! The walk (`discover_projects`, then a language scan of every member) cost about 4.6 s of the
-//! 5.4 s a `codescout call search_by_description` took on this repository; the tool's own work
-//! was 0.6 s. A caller that needs no member list skips it. What it skips is the manifest walk
-//! only: the members a user declared in `workspace.toml` are a file read, so they stay.
+//! On this repository that walk (`discover_projects`, then a language scan of every member) is
+//! about 0.3 s of a 5 s `codescout call search_by_description`; the tool's own work is 0.6 s and
+//! the rest is `workspace_member_id`'s walk of the ancestor workspaces (`declared_member_id`
+//! skips it). A caller that needs no member list skips this walk. What it skips is the manifest
+//! walk only: the members a user declared in `workspace.toml` are a file read, so they stay.
 
 use super::*;
 use tempfile::tempdir;

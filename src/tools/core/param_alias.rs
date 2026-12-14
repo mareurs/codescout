@@ -192,6 +192,45 @@ pub fn undeclared_notice(tool: &str, keys: &[String]) -> Option<String> {
     )
 }
 
+/// What a tool call carries when its input was repaired or held an argument the tool does not
+/// have: `(notice, corrections)`, both `None` when there is nothing to say. `notice` is the one
+/// hint string (the compact-text path prefixes it). `corrections` is an OBJECT keyed by what was
+/// corrected, plus its own `hint`, matching the shape `find.rs` and `update.rs` use for
+/// `corrections`, not a bare string (a third shape for one concept). Built once, after
+/// normalization and before the tool runs. The MCP dispatcher (`call_content`) and the door's
+/// server family (`cli::call`) both build it here, so the two cannot drift.
+pub fn advisory(
+    tool: &str,
+    corrections: &[Correction],
+    ignored: &[String],
+) -> (Option<String>, Option<Value>) {
+    let notices: Vec<String> = [
+        correction_notice(tool, corrections),
+        undeclared_notice(tool, ignored),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let notice = (!notices.is_empty()).then(|| notices.join(" "));
+    let body = (!corrections.is_empty() || !ignored.is_empty()).then(|| {
+        let mut c = serde_json::json!({
+            "params": corrections.iter().map(|c| serde_json::json!({
+                "received": c.received,
+                "canonical": c.canonical,
+                "conflicted": c.conflicted,
+                "superseded_by": c.superseded_by,
+            })).collect::<Vec<_>>(),
+            "hint": notice.clone().unwrap_or_default(),
+        });
+        // Only when there is something to name: an alias-only call keeps its shape.
+        if !ignored.is_empty() {
+            c["ignored"] = serde_json::json!(ignored);
+        }
+        c
+    });
+    (notice, body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -17,8 +17,10 @@ pub(crate) async fn server_tool_ctx(root: &Path) -> anyhow::Result<crate::tools:
 /// [`server_tool_ctx`] without the manifest walks, for a tool that reads no member list of its
 /// own call (the door's `search_by_description` without a `project_id`). The members are the
 /// root and the `[[project]]` entries of `workspace.toml`, and the member id comes from the
-/// entries the ancestors declare; only a member nobody declares still pays the walk of its
-/// ancestors, so its key is the one `server_tool_ctx` gives.
+/// entries the ancestors declare. A member nobody declares is keyed by its directory name, not
+/// by the manifest walk's id (they differ only when two member directories share a name): the
+/// walk of every ancestor workspace is seconds, and a linked worktree, which no ancestor
+/// declares, would pay it on every call.
 pub(crate) async fn lookup_tool_ctx(root: &Path) -> anyhow::Result<crate::tools::ToolContext> {
     tool_ctx_for(
         crate::agent::Agent::new_without_walk(Some(root.to_path_buf())).await?,
@@ -38,10 +40,7 @@ async fn tool_ctx_for(
     let member_id = if walk {
         crate::agent::workspace_member_id(root).await
     } else {
-        match crate::agent::declared_member_id(root).await {
-            Some(id) => Some(id),
-            None => crate::agent::workspace_member_id(root).await,
-        }
+        crate::agent::declared_member_id(root).await
     };
     if let Some(id) = member_id {
         agent
@@ -136,11 +135,13 @@ mod tests {
     }
 
     // A member the manifest walk names differently from its directory: two `app` directories,
-    // so the walk calls the second `b-app`. Nothing declares it, so the lookup context must fall
-    // back to the walk and key it as the full context does.
-    // mutation: make the lookup context return the directory name when no entry declares it.
+    // so the walk calls the second `b-app`. Nothing declares it. The lookup context does not walk
+    // the ancestors (a linked worktree, which no ancestor declares, would pay the walk of every
+    // ancestor, seconds), so it keys the member by its directory name; `server_tool_ctx` keys it
+    // by the walk's id.
+    // mutation: make `tool_ctx_for` ask `workspace_member_id` when no entry declares the member.
     #[tokio::test]
-    async fn a_lookup_context_falls_back_to_the_walk_for_an_undeclared_member() {
+    async fn a_lookup_context_keys_an_undeclared_member_by_its_directory_name() {
         let host = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(host.path()).unwrap();
         for dir in ["a/app", "b/app"] {
@@ -166,7 +167,7 @@ mod tests {
         };
         let full = key(server_tool_ctx(&member).await.unwrap()).await;
         assert_eq!(full, "b-app", "the control: the walk's own id");
-        assert_eq!(key(lookup_tool_ctx(&member).await.unwrap()).await, full);
+        assert_eq!(key(lookup_tool_ctx(&member).await.unwrap()).await, "app");
     }
 
     // mutation: skip `workspace_member_id` in the lookup context.

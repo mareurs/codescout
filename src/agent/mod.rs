@@ -1073,8 +1073,10 @@ impl Agent {
 
     /// [`Agent::new`] without the manifest walk: the member list is the root project plus the
     /// `[[project]]` entries `workspace.toml` declares. For a caller that reads no member list,
-    /// such as a one-shot `codescout call` of a search: on this repository the walk is about
-    /// 4.6 s of a 5.4 s call. A caller that resolves a member by id must use [`Agent::new`].
+    /// such as a one-shot `codescout call` of a search. Measured on this repository, this walk
+    /// is about 0.3 s of a 5 s call; the rest was `workspace_member_id`'s walk of the ancestor
+    /// workspaces (see [`declared_member_id`]). A caller that resolves a member by id must use
+    /// [`Agent::new`].
     pub async fn new_without_walk(project: Option<PathBuf>) -> Result<Self> {
         Self::open(project, false).await
     }

@@ -424,7 +424,7 @@ fn prepare_input(
             return Err(record.refuse(
                 &unparsed,
                 format!("the input is not valid JSON: {e}"),
-                parse_error_hint(raw_input, &e),
+                parse_error_hint(tool, raw_input, &e),
             ));
         }
     };
@@ -447,7 +447,7 @@ fn prepare_input(
         .collect();
     if !encoded {
         if let Some(hit) = find_control_escape(&input) {
-            let (error, hint) = guard_refusal(&hit);
+            let (error, hint) = guard_refusal(tool, &hit);
             return Err(record.refuse(
                 &annotated(&input, &requested, encoded, None),
                 error,
@@ -474,11 +474,88 @@ fn prepare_input(
     Ok((input, filled))
 }
 
-/// Run a server `tool` for the door on `ctx`, the server's context: the input stages of
-/// [`prepare_input`], the tool's own aliases, the tool's `call` itself, one usage row for `project`,
-/// and the answer as the tool returned it. The server's dispatcher buffers a large result under an
-/// `@tool_*` handle, and a handle does not outlive this process, so the door prints the whole
-/// value. It takes no write lock and adds no guide: only read tools are in [`SERVER_CALLABLE`].
+/// A server call whose input stages have run: the record (started now, so its latency covers the
+/// context build that follows), the tool's argument object and the fields `--text` filled.
+struct PreparedServerCall<'a> {
+    record: CallRecord<'a>,
+    input: Value,
+    filled: Vec<String>,
+    encoded: bool,
+}
+
+/// The input stages of [`prepare_input`] for a server `tool`. A refusal here is the door's answer;
+/// it comes before any context is built, so a malformed input costs no `Agent` and no walk.
+fn prepare_server_call<'a>(
+    tool: &'a dyn crate::tools::Tool,
+    project: Option<std::sync::Arc<crate::librarian::current_project::CurrentProject>>,
+    raw_input: &str,
+    texts: &[TextArg],
+    encoded: bool,
+    stdin: &mut dyn std::io::Read,
+) -> Result<PreparedServerCall<'a>, Outcome> {
+    let name = tool.name();
+    let record = CallRecord::for_project(project, name);
+    let (input, filled) = prepare_input(
+        &record,
+        name,
+        raw_input,
+        texts,
+        encoded,
+        stdin,
+        tool.param_aliases(),
+    )?;
+    Ok(PreparedServerCall {
+        record,
+        input,
+        filled,
+        encoded,
+    })
+}
+
+/// Run a prepared server call on `ctx`: the tool's own aliases, the notice for an argument the tool
+/// does not have (the dispatcher's `advisory`, in the answer or in the refusal), the tool's `call`
+/// itself, one usage row, and the answer as the tool returned it.
+async fn run_server_call(
+    tool: &dyn crate::tools::Tool,
+    ctx: &crate::tools::ToolContext,
+    call: PreparedServerCall<'_>,
+) -> Outcome {
+    let PreparedServerCall {
+        record,
+        mut input,
+        filled,
+        encoded,
+    } = call;
+    let corrections = normalize_params(&mut input, tool.param_aliases());
+    let ignored = crate::tools::param_alias::undeclared_params(
+        &input,
+        &tool.input_schema(),
+        tool.accepted_undeclared_params(),
+    );
+    let (_notice, advisory) =
+        crate::tools::param_alias::advisory(tool.name(), &corrections, &ignored);
+    let result = match (tool.call(input.clone(), ctx).await, advisory) {
+        (Ok(mut answer), Some(advisory)) => {
+            if let Some(object) = answer.as_object_mut() {
+                crate::tools::merge_param_corrections(object, &advisory);
+            }
+            Ok(answer)
+        }
+        (Err(e), Some(advisory)) => Err(crate::tools::attach_param_corrections_to_error(
+            e,
+            Some(&advisory),
+        )),
+        (result, None) => result,
+    };
+    record.write(&annotated(&input, &filled, encoded, None), &result);
+    outcome_of_result(result)
+}
+
+/// Run a server `tool` for the door on `ctx`, the server's context: the input stages, the tool's
+/// own aliases, the tool's `call` itself, one usage row for `project`, and the answer as the tool
+/// returned it. The server's dispatcher buffers a large result under an `@tool_*` handle, and a
+/// handle does not outlive this process, so the door prints the whole value. It takes no write lock
+/// and adds no guide: only read tools are in [`SERVER_CALLABLE`].
 pub(crate) async fn call_server_tool(
     tool: &dyn crate::tools::Tool,
     ctx: &crate::tools::ToolContext,
@@ -488,28 +565,15 @@ pub(crate) async fn call_server_tool(
     encoded: bool,
     stdin: &mut dyn std::io::Read,
 ) -> Outcome {
-    let name = tool.name();
-    let record = CallRecord::for_project(project, name);
-    let (mut input, filled) = match prepare_input(
-        &record,
-        name,
-        raw_input,
-        texts,
-        encoded,
-        stdin,
-        tool.param_aliases(),
-    ) {
-        Ok(prepared) => prepared,
-        Err(answer) => return answer,
-    };
-    normalize_params(&mut input, tool.param_aliases());
-    let result = tool.call(input.clone(), ctx).await;
-    record.write(&annotated(&input, &filled, encoded, None), &result);
-    outcome_of_result(result)
+    match prepare_server_call(tool, project, raw_input, texts, encoded, stdin) {
+        Ok(call) => run_server_call(tool, ctx, call).await,
+        Err(answer) => answer,
+    }
 }
 
 /// [`call_server_tool`] on the project the door runs against: `--project`, else the repository
-/// root at or above the process's cwd, as [`open_ctx`] resolves it.
+/// root at or above the process's cwd, as [`open_ctx`] resolves it. The input is refused before the
+/// context is built.
 async fn server_outcome(
     args: &CallArgs,
     tool: std::sync::Arc<dyn crate::tools::Tool>,
@@ -526,25 +590,27 @@ async fn server_outcome(
             None,
         );
     };
-    let needs_members = needs_member_list(raw, texts);
-    let ctx = match if needs_members {
-        crate::cli::tool_ctx::server_tool_ctx(&project.abs_path).await
-    } else {
-        crate::cli::tool_ctx::lookup_tool_ctx(&project.abs_path).await
-    } {
-        Ok(ctx) => ctx,
-        Err(e) => return failure_of(e),
-    };
-    call_server_tool(
+    let root = project.abs_path.clone();
+    let call = match prepare_server_call(
         &*tool,
-        &ctx,
         Some(std::sync::Arc::new(project)),
         raw,
         texts,
         args.encoded,
         &mut std::io::stdin(),
-    )
-    .await
+    ) {
+        Ok(call) => call,
+        Err(answer) => return answer,
+    };
+    let ctx = match if needs_member_list(raw, texts) {
+        crate::cli::tool_ctx::server_tool_ctx(&root).await
+    } else {
+        crate::cli::tool_ctx::lookup_tool_ctx(&root).await
+    } {
+        Ok(ctx) => ctx,
+        Err(e) => return failure_of(e),
+    };
+    run_server_call(&*tool, &ctx, call).await
 }
 
 /// Does this input need the workspace's member list? Only an explicit `project_id` does: the
@@ -1674,7 +1740,7 @@ mod server_family_tests {
             "a stub"
         }
         fn input_schema(&self) -> Value {
-            json!({"type": "object"})
+            json!({"type": "object", "properties": {"query": {"type": "string"}}})
         }
         async fn call(
             &self,
@@ -1764,6 +1830,88 @@ mod server_family_tests {
             "{v}"
         );
         assert_eq!(tool_names(&dir), ["call:search_by_description"]);
+    }
+
+    // mutation: leave the undeclared-argument notice out of the success path of `call_server_tool`.
+    #[tokio::test]
+    async fn an_argument_the_tool_does_not_have_is_named_in_the_answer() {
+        let (dir, lctx) = project_with_usage_db();
+        let ctx = crate::cli::tool_ctx::server_tool_ctx(dir.path())
+            .await
+            .unwrap();
+        let stub = Stub {
+            name: "search_by_description",
+            answer: json!({"results": []}),
+        };
+        async fn run(
+            stub: &Stub,
+            ctx: &crate::tools::ToolContext,
+            project: Option<std::sync::Arc<crate::librarian::current_project::CurrentProject>>,
+            raw: &str,
+        ) -> Outcome {
+            let mut stdin = std::io::empty();
+            call_server_tool(stub, ctx, project, raw, &[], false, &mut stdin).await
+        }
+        let project = lctx.current_project.clone();
+        let typo = run(&stub, &ctx, project.clone(), r#"{"query":"q","limt":3}"#).await;
+        assert_eq!(typo.code, 0, "{}", typo.stdout);
+        let v: Value = serde_json::from_str(&typo.stdout).expect("one JSON value");
+        assert_eq!(v["results"], json!([]), "the answer is kept: {v}");
+        assert_eq!(
+            v["corrections"]["param_aliases"]["ignored"],
+            json!(["limt"]),
+            "{v}"
+        );
+        // The control: a call with declared arguments only keeps the answer's own shape.
+        let clean = run(&stub, &ctx, project, r#"{"query":"q"}"#).await;
+        let v: Value = serde_json::from_str(&clean.stdout).expect("one JSON value");
+        assert_eq!(v, json!({"results": []}));
+    }
+
+    // mutation: leave the undeclared-argument notice out of the error path of `call_server_tool`.
+    #[tokio::test]
+    async fn a_refusal_names_an_argument_the_tool_does_not_have() {
+        let (dir, _ctx) = project_with_usage_db();
+        let args = args_for(
+            "search_by_description",
+            r#"{"query":"","limt":3}"#,
+            dir.path(),
+        );
+        let out = outcome_of(&args).await;
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert!(out.stdout.contains("limt"), "{}", out.stdout);
+    }
+
+    // mutation: build the context before `prepare_input`, as `server_outcome` did.
+    #[tokio::test]
+    async fn a_bad_input_is_refused_before_a_context_is_built() {
+        let lock = |d: &tempfile::TempDir| d.path().join(".codescout/write.lock");
+        let (a, _ca) = project_with_usage_db();
+        let bad = outcome_of(&args_for(
+            "search_by_description",
+            "\u{7b}not json",
+            a.path(),
+        ))
+        .await;
+        assert_eq!(bad.code, 1, "{}", bad.stdout);
+        assert_eq!(rows(&a), 1, "the refusal is a recorded call");
+        assert!(
+            !lock(&a).exists(),
+            "no context was built for a refused input"
+        );
+        // The control: a call that reaches the tool builds a context, and that creates the lock.
+        let (b, _cb) = project_with_usage_db();
+        let ok = outcome_of(&args_for(
+            "search_by_description",
+            r#"{"query":""}"#,
+            b.path(),
+        ))
+        .await;
+        assert_eq!(ok.code, 1, "{}", ok.stdout);
+        assert!(
+            lock(&b).exists(),
+            "the control: a built context leaves write.lock"
+        );
     }
 
     // mutation: resolve the project of the row from the process's cwd, not from `--project`.
