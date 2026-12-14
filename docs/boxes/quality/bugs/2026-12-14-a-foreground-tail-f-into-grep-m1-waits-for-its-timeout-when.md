@@ -1,0 +1,19 @@
+---
+kind: entry
+status: open
+title: A foreground tail -f into grep -m1 waits for its timeout when the log stops growing
+created: 2026-12-14
+entry_kind: bug
+log:
+- '2026-12-14 open created codescout:83f69e80-d732-4bda-b086-0ade997e270e'
+severity: med
+status_since: 2026-12-14
+---
+
+**Symptom (expected, not reproduced on the current server):** a foreground `run_command("tail -f server.log | grep -m1 ready")` whose log already holds `ready` and then stops growing should end at once, as the plain pipeline does (0.007 s, exit 0). With the IL-3 capture spliced in, it is expected to run until `timeout_secs`. Found by reading the code during the review of the background fix (`712dede8f`); the same shape in the background hung before that fix (spliced: exit 124 after 6 s, measured).
+
+**Cause (from the code):** a foreground splice uses `AfterFilter::Drain(CAPTURE_STORE_LIMIT_BYTES)` (`splice_tee` in `src/tools/command_summary.rs`, called from `inject_tee_in` in `src/tools/run_command/inner.rs`): after the filter exits, `head -c 4194304 >/dev/null` keeps reading the pipe. `tee` and the drain keep a reader on `tail -f`'s stdout, and GNU `tail -f` ends only when every reader closes, so a quiet log holds the call until the timeout. The background run already uses `AfterFilter::StopTee` (kill `tee` after the filter, mark the capture cut).
+
+**Constraint for the fix:** the drain exists on purpose: `a_head_pipe_still_captures_the_whole_stream` keeps the whole stream of a finite producer after `head`. A fix must keep that and still end a quiet endless producer, e.g. StopTee in the foreground too, or a drain bounded by time as well as bytes. Either way the cut capture must keep the `source_cut` marker (`9cc79c8b0`).
+
+**First step:** reproduce in a test (`#[cfg(target_os = "linux")]`, like `a_background_tail_follow_wait_ends_when_its_filter_does` in `src/tools/run_command/tests.rs`), foreground with a short `timeout_secs`, expect exit 0 well under it.
