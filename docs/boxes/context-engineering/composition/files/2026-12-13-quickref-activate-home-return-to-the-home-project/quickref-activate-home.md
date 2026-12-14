@@ -1,2 +1,2 @@
-- After workspace(activate, foreign) → activate home before turn end
+- After workspace(activate, <foreign>) → activate home before turn end
 

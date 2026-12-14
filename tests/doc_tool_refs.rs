@@ -444,9 +444,13 @@ fn present_tense_surfaces() -> Vec<PathBuf> {
     }
     walk_md(&root.join("docs/manual"), &mut out);
     walk_md(&root.join("src/prompts/guides"), &mut out);
-    // Not walked: composition/files, the 25 prompt texts in the box (9 left the scan from the
-    // bootstrap guides, 16 from source.md never were in it) until `foreign` is reworded, see
-    // [[2026-12-13-doc-tool-refs-does-not-scan-the-prompt-text-files-in-the-box]].
+    // The prompt texts that moved into the box are read where they were read before the move:
+    // `build.rs` puts them in the guides and in `source.md`, so a dead call or a bad parameter in
+    // one reaches a model.
+    walk_md(
+        &root.join("docs/boxes/context-engineering/composition/files"),
+        &mut out,
+    );
     walk_md(&root.join("docs/architecture"), &mut out);
 
     for f in [
@@ -1289,6 +1293,13 @@ fn the_scan_is_not_reading_an_empty_corpus() {
         "present-tense surface list collapsed to {} files — the two siblings would pass \
              vacuously",
         surfaces.len()
+    );
+    assert!(
+        surfaces.iter().any(|p| p
+            .to_string_lossy()
+            .contains("context-engineering/composition/files/")),
+        "the scan does not read the prompt texts in the box: a dead call in one of them would \
+             pass unseen"
     );
 
     let schemas = tool_params();

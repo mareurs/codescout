@@ -21,7 +21,7 @@ codescout MCP — code intelligence.
 - Who calls X → references(symbol, path) — NOT grep
 - Structural code edit → edit_code
 - Text/import edit → edit_file
-- After workspace(activate, foreign) → activate home before turn end
+- After workspace(activate, <foreign>) → activate home before turn end
 
 ## Deeper guidance
 
