@@ -469,6 +469,74 @@ fn prepare_input(
     Ok((input, filled))
 }
 
+/// Run a server `tool` for the door on `ctx`, the server's context: the input stages of
+/// [`prepare_input`], the tool's own aliases, the tool's `call` itself, one usage row for `project`,
+/// and the answer as the tool returned it. The server's dispatcher buffers a large result under an
+/// `@tool_*` handle, and a handle does not outlive this process, so the door prints the whole
+/// value. It takes no write lock and adds no guide: only read tools are in [`SERVER_CALLABLE`].
+pub(crate) async fn call_server_tool(
+    tool: &dyn crate::tools::Tool,
+    ctx: &crate::tools::ToolContext,
+    project: Option<std::sync::Arc<crate::librarian::current_project::CurrentProject>>,
+    raw_input: &str,
+    texts: &[TextArg],
+    encoded: bool,
+    stdin: &mut dyn std::io::Read,
+) -> Outcome {
+    let name = tool.name();
+    let record = CallRecord::for_project(project, name);
+    let (mut input, filled) = match prepare_input(
+        &record,
+        name,
+        raw_input,
+        texts,
+        encoded,
+        stdin,
+        tool.param_aliases(),
+    ) {
+        Ok(prepared) => prepared,
+        Err(answer) => return answer,
+    };
+    normalize_params(&mut input, tool.param_aliases());
+    let result = tool.call(input.clone(), ctx).await;
+    record.write(&annotated(&input, &filled, encoded, None), &result);
+    outcome_of_result(result)
+}
+
+/// [`call_server_tool`] on the project the door runs against: `--project`, else the repository
+/// root at or above the process's cwd, as [`open_ctx`] resolves it.
+async fn server_outcome(
+    args: &CallArgs,
+    tool: std::sync::Arc<dyn crate::tools::Tool>,
+    raw: &str,
+    texts: &[TextArg],
+) -> Outcome {
+    let Some(project) = crate::librarian::current_project::current_project_for(
+        args.project.clone(),
+        std::env::current_dir().ok(),
+        &crate::librarian::workspace::WorkspaceConfig::default(),
+    ) else {
+        return failure(
+            "no project: run `codescout call` inside a project or name one with `--project <dir>`",
+            None,
+        );
+    };
+    let ctx = match crate::cli::tool_ctx::server_tool_ctx(&project.abs_path).await {
+        Ok(ctx) => ctx,
+        Err(e) => return failure_of(e),
+    };
+    call_server_tool(
+        &*tool,
+        &ctx,
+        Some(std::sync::Arc::new(project)),
+        raw,
+        texts,
+        args.encoded,
+        &mut std::io::stdin(),
+    )
+    .await
+}
+
 /// A librarian tool by name, or `None` when `tool` is not registered.
 fn registered_tool(tool: &str) -> Option<std::sync::Arc<dyn crate::librarian::tools::Tool>> {
     all_tools().into_iter().find(|t| t.name() == tool)
@@ -879,6 +947,9 @@ async fn outcome_inner(args: &CallArgs, action: &mut Option<String>) -> Outcome 
         Err(e) => return failure(format!("{e:#}"), None),
     };
     *action = action_of(&raw);
+    if let Some(tool) = server_tool(&args.tool) {
+        return server_outcome(args, tool, &raw, &texts).await;
+    }
     let opts = CommonOpts {
         project: args.project.clone(),
         json: true,
@@ -1566,5 +1637,143 @@ mod server_family_tests {
         let help = help_outcome("search_by_description", None);
         assert_eq!(help.code, 0, "{}", help.stdout);
         assert!(help.stdout.contains("query"), "{}", help.stdout);
+    }
+
+    /// A server tool that answers with a fixed value.
+    struct Stub {
+        name: &'static str,
+        answer: Value,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::tools::Tool for Stub {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn description(&self) -> &str {
+            "a stub"
+        }
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        async fn call(
+            &self,
+            _input: Value,
+            _ctx: &crate::tools::ToolContext,
+        ) -> anyhow::Result<Value> {
+            Ok(self.answer.clone())
+        }
+    }
+
+    fn tool_names(dir: &tempfile::TempDir) -> Vec<String> {
+        let conn = rusqlite::Connection::open(dir.path().join(".codescout/usage.db")).unwrap();
+        let mut stmt = conn.prepare("SELECT tool_name FROM tool_calls").unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    }
+
+    // mutation: route the answer through the output buffer, as the server's dispatcher does.
+    #[tokio::test]
+    async fn a_large_answer_is_printed_whole() {
+        let (dir, lctx) = project_with_usage_db();
+        let ctx = crate::cli::tool_ctx::server_tool_ctx(dir.path())
+            .await
+            .unwrap();
+        let answer = json!({"blob": "x".repeat(50_000)});
+        let stub = Stub {
+            name: "search_by_description",
+            answer: answer.clone(),
+        };
+        let out = call_server_tool(
+            &stub,
+            &ctx,
+            lctx.current_project.clone(),
+            r#"{"query":"q"}"#,
+            &[],
+            false,
+            &mut std::io::empty(),
+        )
+        .await;
+        assert_eq!(
+            out.code,
+            0,
+            "{}",
+            out.stdout.chars().take(300).collect::<String>()
+        );
+        let printed: Value = serde_json::from_str(&out.stdout).expect("one JSON value");
+        assert_eq!(printed, answer);
+        assert!(printed.get("output_id").is_none());
+    }
+
+    // mutation: leave `record.write` out of `call_server_tool`.
+    #[tokio::test]
+    async fn a_server_call_writes_one_row_named_after_the_tool() {
+        let (dir, lctx) = project_with_usage_db();
+        let ctx = crate::cli::tool_ctx::server_tool_ctx(dir.path())
+            .await
+            .unwrap();
+        let stub = Stub {
+            name: "search_by_description",
+            answer: json!({"results": []}),
+        };
+        let out = call_server_tool(
+            &stub,
+            &ctx,
+            lctx.current_project.clone(),
+            r#"{"query":"q"}"#,
+            &[],
+            false,
+            &mut std::io::empty(),
+        )
+        .await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(tool_names(&dir), ["call:search_by_description"]);
+    }
+
+    // mutation: answer "not a registered tool" for a server tool, as `call_tool` does for it.
+    #[tokio::test]
+    async fn a_server_tools_own_refusal_is_printed_and_recorded() {
+        let (dir, _ctx) = project_with_usage_db();
+        let args = args_for("search_by_description", r#"{"query":""}"#, dir.path());
+        let out = outcome_of(&args).await;
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        let v: Value = serde_json::from_str(&out.stdout).expect("one JSON value");
+        assert_eq!(v["ok"], false, "{v}");
+        assert!(
+            v["error"].as_str().is_some_and(|e| e.contains("non-empty")),
+            "{v}"
+        );
+        assert_eq!(tool_names(&dir), ["call:search_by_description"]);
+    }
+
+    // mutation: resolve the project of the row from the process's cwd, not from `--project`.
+    #[tokio::test]
+    async fn project_flag_picks_the_project_of_the_row() {
+        let (a, _ctx_a) = project_with_usage_db();
+        let (b, _ctx_b) = project_with_usage_db();
+        let out = outcome_of(&args_for(
+            "search_by_description",
+            r#"{"query":""}"#,
+            a.path(),
+        ))
+        .await;
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert_eq!((rows(&a), rows(&b)), (1, 0));
+    }
+
+    // The stages are the ones `doc` has: a refusal of the parse or of the control-character guard
+    // is a recorded failed call; the `workspace` refusal writes no row, as for `doc`.
+    #[tokio::test]
+    async fn a_bad_input_is_refused_for_a_server_tool() {
+        for (raw, added) in [
+            ("{not json", 1),
+            (r#"{"query":"C:\temp"}"#, 1),
+            (r#"{"query":"x","workspace":"/tmp"}"#, 0),
+        ] {
+            let (dir, _ctx) = project_with_usage_db();
+            let out = outcome_of(&args_for("search_by_description", raw, dir.path())).await;
+            assert_eq!(out.code, 1, "{raw}: {}", out.stdout);
+            assert_eq!(rows(&dir), added, "{raw}");
+        }
     }
 }
