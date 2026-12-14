@@ -1,0 +1,251 @@
+[
+ {
+  "key": "2026-11-24-box-files-the-derived-index-scan-is-a-ninth-listing",
+  "query": "every place that lists tracked markdown files with git ls-files to produce entry keys for the box key index",
+  "truth": [
+   "src/librarian/derived/scan.rs"
+  ]
+ },
+ {
+  "key": "2026-11-24-box-files-the-first-spec-said-edit-commits-its-files-and-a",
+  "query": "the box edit verb commits the attached files, and a key-space.toml glob keeps the files/ folder out of the key space",
+  "truth": [
+   "src/cli/boxes/write/rewrite.rs",
+   "src/librarian/identity/key_space.rs"
+  ]
+ },
+ {
+  "key": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing",
+  "query": "the git ls-files call sites in src that list markdown files and assign keys at commit time",
+  "truth": [
+   "src/cli/key_gate.rs"
+  ]
+ },
+ {
+  "key": "2026-11-24-identity-e5-e8-decision-d8-omits-the-params-file-home-that",
+  "query": "the E7 scope splits into move, overlay and guard only, with no item for moving params out of the catalog",
+  "truth": [
+   "docs/superpowers/plans/2026-11-23-artifact-identity-plan-e6-derived-writes.md"
+  ]
+ },
+ {
+  "key": "2026-11-25-box-list-ranks-design-list-sorts-by-created-the-hot-view-by",
+  "query": "box list orders live entries newest status_since first, the same order as the hot view",
+  "truth": [
+   "src/librarian/lifecycle/table.rs"
+  ]
+ },
+ {
+  "key": "2026-11-25-box-list-ranks-design-no-core-verb-moves-an-entry-between",
+  "query": "a box verb that moves an entry's status from open to zombie, taken or landed",
+  "truth": [
+   "src/cli/py/codescout.py"
+  ]
+ },
+ {
+  "key": "2026-11-25-e7b-2-the-params-refusal-list-misses-doc-update-with-patch",
+  "query": "the tools that write params to the old catalog row: append_entry with params, update_entry, and doc augment",
+  "truth": [
+   "src/librarian/tools/update.rs"
+  ]
+ },
+ {
+  "key": "2026-11-26-bug-archived-chunks-the-proposed-status-filter-goes-stale-on",
+  "query": "mark a semantic search chunk as archived from the document's frontmatter status or an archive/ path segment",
+  "truth": [
+   "src/retrieval/sync.rs",
+   "src/retrieval/payload.rs"
+  ]
+ },
+ {
+  "key": "2026-11-26-e7c-2-scope-the-e7c-1-plan-calls-graft-and-gather-file",
+  "query": "the doc gather action writes catalog rows and must be turned into a file operation alongside move, rekey_prefix and graft",
+  "truth": [
+   "src/librarian/tools/refresh.rs"
+  ]
+ },
+ {
+  "key": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box",
+  "query": "box worktree write refusals belong to the overlay and stay until a later slice, independent of the derived-writes gate, while derived write arms no longer write old catalog rows",
+  "truth": [
+   "src/tools/memory/intent.rs",
+   "src/cli/boxes/write.rs",
+   "src/librarian/tools/old_row.rs"
+  ]
+ },
+ {
+  "key": "2026-11-26-guide-resend-my-plan-stored-the-last-root-the-guide-text-is",
+  "query": "the bootstrap guide sent on project activation contains root-specific text, so a restart must persist the last project root to skip re-sending it",
+  "truth": [
+   "src/prompts/guides/project-activation-bootstrap.md"
+  ]
+ },
+ {
+  "key": "2026-11-28-box-readme-once-the-design-assumed-post-compact-re-serves",
+  "query": "the post_compact handler clears every guide ledger, so the box readme card is re-served after a compaction",
+  "truth": [
+   "src/cli/boxes/core.rs",
+   "src/tools/config/mod.rs"
+  ]
+ },
+ {
+  "key": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from",
+  "query": "librarian admin actions stay reachable through codescout call when the librarian tool is hidden from the MCP tools/list",
+  "truth": [
+   "src/cli/call.rs",
+   "tests/cli_call.rs"
+  ]
+ },
+ {
+  "key": "2026-11-29-box-lifetimes-spec-d1-built-the-scratch-box-on-a-temp",
+  "query": "a scratch box is a Lifecycle::Temp collection under docs/trackers/temp/scratch that the box loader reads with no change",
+  "truth": [
+   "src/cli/boxes/templates.rs",
+   "src/librarian/lifecycle/layout.rs"
+  ]
+ },
+ {
+  "key": "2026-11-29-box-lifetimes-spec-the-scratch-box-s-session-source-was",
+  "query": "box verbs find the owning session from HARNESS_SESSION_VARS, so a Codex thread without CLAUDE_CODE_SESSION_ID gets no scratch box",
+  "truth": [
+   "src/cli/boxes/core.rs"
+  ]
+ },
+ {
+  "key": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read",
+  "query": "the door_input helper that builds box new input lives in the box templates module",
+  "truth": [
+   "src/cli/boxes/new.rs"
+  ]
+ },
+ {
+  "key": "2026-11-30-e8-1a-the-writer-guard-cuts-each-file-at-its-first-cfg-test",
+  "query": "in the live librarian writer files everything from the first #[cfg(test)] line onward is test code with no live catalog access",
+  "truth": [
+   "src/librarian/tools/append_entry_derived.rs",
+   "src/librarian/tools/event_create.rs"
+  ]
+ },
+ {
+  "key": "2026-12-04-artifact-identity-e8-4-removing-the-startup-catalog-open",
+  "query": "removing the startup Catalog::open_with_workspace of the librarian context only affects the compile sites of ToolContext.catalog",
+  "truth": [
+   "tests/cli_box.rs"
+  ]
+ },
+ {
+  "key": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s",
+  "query": "librarian doctor checks of catalog rows (path forms, worktree rows, frontmatter ids, augmentations) read the old catalog",
+  "truth": [
+   "src/librarian/tools/doctor.rs"
+  ]
+ },
+ {
+  "key": "2026-12-04-e8-5-schema-sql-alone-is-not-the-old-catalog-s-shape",
+  "query": "the catalog schema.sql file holds the full old catalog shape, including audit triggers and a sqlite-vec table",
+  "truth": [
+   "src/librarian/catalog/schema.sql"
+  ]
+ },
+ {
+  "key": "2026-12-04-e8-5-the-doctor-submodule-tests-never-held-a-catalog-only",
+  "query": "doctor submodule tests (derived_tests, umbrella_tests, scope tests, link_scan tests) that construct and use a Catalog",
+  "truth": [
+   "src/librarian/tools/doctor.rs"
+  ]
+ },
+ {
+  "key": "2026-12-06-artifact-identity-e8-6-the-roadmap-row-drifted-from-the-tree",
+  "query": "worktree_registration code in the librarian that is still live and must be deleted in the cutover slice",
+  "truth": [
+   "tests/fixtures/old-catalog-schema.sql"
+  ]
+ },
+ {
+  "key": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already",
+  "query": "a code-intel profile that filters which MCP tools the server registers and advertises does not exist yet",
+  "truth": [
+   "src/server.rs"
+  ]
+ },
+ {
+  "key": "2026-12-08-four-tools-leave-plan-expects-a-never-indexed-main-refusal",
+  "query": "codescout index in a linked worktree refuses when the main project was never indexed",
+  "truth": [
+   "src/retrieval/sync.rs",
+   "src/tools/semantic/index.rs"
+  ]
+ },
+ {
+  "key": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a",
+  "query": "per-tool MCP call counts still need to be measured before deciding which tools to remove from the tool surface",
+  "truth": [
+   "scripts/probe_tool_surface.py",
+   "docs/superpowers/plans/2026-12-08-four-mcp-tools-leave-the-surface.md"
+  ]
+ },
+ {
+  "key": "2026-12-09-box-v2-types-a-new-built-in-template-name-changes-what",
+  "query": "adding a new built-in box template name does not change what existing boxes whose readme names that template serve",
+  "truth": [
+   "src/cli/boxes/readme.rs"
+  ]
+ },
+ {
+  "key": "2026-12-13-claude-patterns-snapshot-a-box-verb-wrote-its-state-file",
+  "query": "a box verb can write its own state files into the CODESCOUT_BOX_STATE folder",
+  "truth": [
+   "tests/test_box_verbs_write_only_through_the_door.py"
+  ]
+ },
+ {
+  "key": "2026-12-13-context-engineering-the-missing-verdict-for-version-on-write",
+  "query": "codescout has no mechanism that records what a session read of a file before it writes to that file.",
+  "truth": [
+   "src/tools/section_coverage.rs"
+  ]
+ },
+ {
+  "key": "2026-12-13-memory-architecture-the-2026-12-13-adr-amendment-proposed-as",
+  "query": "a described index of the project's memories, rendered once by the binary with a byte budget, does not exist yet, and a memory topic carries no created or updated date.",
+  "truth": [
+   "src/map/mod.rs",
+   "src/memory/metadata.rs"
+  ]
+ },
+ {
+  "key": "2026-12-13-prompt-engineering-graph-a-helper-module-beside-the-verbs",
+  "query": "shared Python helper code for a box's verbs can live in one module file directly in the box's scripts folder beside the verb files and be imported by them.",
+  "truth": [
+   "src/cli/boxes/templates.rs",
+   "src/cli/boxes/script_index.rs"
+  ]
+ },
+ {
+  "key": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot",
+  "query": "the iron-laws-detail prompt text is served to agents as a guide topic, and all three variants of the project activation bootstrap guide contain the ALWAYS VERIFY rule.",
+  "truth": [
+   "src/prompts/mod.rs",
+   "src/tools/guide.rs"
+  ]
+ },
+ {
+  "key": "2026-12-14-repo-memories-p2-task-5-puts-a-rule-of-this-repo-into",
+  "query": "refuse a write of a shared memory topic over 8 KB and tell the agent to use the knowledge/reference box instead.",
+  "truth": [
+   "src/memory/guarded.rs",
+   "src/prompts/source.md"
+  ]
+ },
+ {
+  "key": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map",
+  "query": "the memory rows of the generated project map are tied to this repository's memory topics, so moving those topics into boxes requires changing the map code and prompts in the same commit.",
+  "truth": [
+   "src/map/gather.rs",
+   "src/map/mod.rs",
+   "src/prompts/source.md",
+   "src/config/project.rs",
+   "src/prompts/mod.rs"
+  ]
+ }
+]

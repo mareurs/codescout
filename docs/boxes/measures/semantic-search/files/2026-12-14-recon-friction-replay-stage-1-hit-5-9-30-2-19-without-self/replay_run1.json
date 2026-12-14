@@ -1,0 +1,316 @@
+{
+  "head": "24fbaff82",
+  "build": "{\"version\":\"0.15.0\",\"git_sha\":\"172492316\",\"git_sha_full\":\"1724923160afe25511f1e1e383b12fbe9cc137d3\",\"git_dirty\":false}",
+  "top": 5,
+  "summary": {
+    "n": 30,
+    "dropped": 3,
+    "hit_at_top": 9,
+    "wins": 0,
+    "self_wins": 0,
+    "wins_excl_self": 0,
+    "hit_interval": [
+      0.16664562643958933,
+      0.4787612101166018
+    ]
+  },
+  "rows": [
+    {
+      "key": "2026-11-24-box-files-the-derived-index-scan-is-a-ninth-listing",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-24-box-files-the-first-spec-said-edit-commits-its-files-and-a",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing",
+      "rank": 3,
+      "hit": true,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-24-identity-e5-e8-decision-d8-omits-the-params-file-home-that",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-25-box-list-ranks-design-list-sorts-by-created-the-hot-view-by",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-25-box-list-ranks-design-no-core-verb-moves-an-entry-between",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-25-e7b-2-the-params-refusal-list-misses-doc-update-with-patch",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-26-bug-archived-chunks-the-proposed-status-filter-goes-stale-on",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-26-e7c-2-scope-the-e7c-1-plan-calls-graft-and-gather-file",
+      "rank": null,
+      "hit": false,
+      "lexical_found": false,
+      "win": false,
+      "self_win": false,
+      "dropped": true
+    },
+    {
+      "key": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box",
+      "rank": 4,
+      "hit": true,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-26-guide-resend-my-plan-stored-the-last-root-the-guide-text-is",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-28-box-readme-once-the-design-assumed-post-compact-re-serves",
+      "rank": 8,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from",
+      "rank": 1,
+      "hit": true,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-29-box-lifetimes-spec-d1-built-the-scratch-box-on-a-temp",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-29-box-lifetimes-spec-the-scratch-box-s-session-source-was",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read",
+      "rank": 1,
+      "hit": true,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-11-30-e8-1a-the-writer-guard-cuts-each-file-at-its-first-cfg-test",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-04-artifact-identity-e8-4-removing-the-startup-catalog-open",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s",
+      "rank": 3,
+      "hit": true,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-04-e8-5-schema-sql-alone-is-not-the-old-catalog-s-shape",
+      "rank": null,
+      "hit": false,
+      "lexical_found": false,
+      "win": false,
+      "self_win": false,
+      "dropped": true
+    },
+    {
+      "key": "2026-12-04-e8-5-the-doctor-submodule-tests-never-held-a-catalog-only",
+      "rank": 7,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-06-artifact-identity-e8-6-the-roadmap-row-drifted-from-the-tree",
+      "rank": null,
+      "hit": false,
+      "lexical_found": false,
+      "win": false,
+      "self_win": false,
+      "dropped": true
+    },
+    {
+      "key": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already",
+      "rank": 1,
+      "hit": true,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-08-four-tools-leave-plan-expects-a-never-indexed-main-refusal",
+      "rank": 6,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a",
+      "rank": 2,
+      "hit": true,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-09-box-v2-types-a-new-built-in-template-name-changes-what",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-13-claude-patterns-snapshot-a-box-verb-wrote-its-state-file",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-13-context-engineering-the-missing-verdict-for-version-on-write",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-13-memory-architecture-the-2026-12-13-adr-amendment-proposed-as",
+      "rank": 10,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-13-prompt-engineering-graph-a-helper-module-beside-the-verbs",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot",
+      "rank": 1,
+      "hit": true,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-14-repo-memories-p2-task-5-puts-a-rule-of-this-repo-into",
+      "rank": null,
+      "hit": false,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    },
+    {
+      "key": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map",
+      "rank": 1,
+      "hit": true,
+      "lexical_found": true,
+      "win": false,
+      "self_win": false,
+      "dropped": false
+    }
+  ]
+}
