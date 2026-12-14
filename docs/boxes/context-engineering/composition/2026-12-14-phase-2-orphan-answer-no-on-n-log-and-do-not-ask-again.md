@@ -1,0 +1,18 @@
+---
+kind: entry
+status: current
+title: 'phase-2-orphan-answer-no: on N, log and do not ask again'
+created: 2026-12-14
+entry_kind: fragment
+log:
+- '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+status_since: 2026-12-14
+anchors:
+- src/prompts/workspace_onboarding_prompt.md#@phase-2-orphan-answer-no sha256:0e06101e2dec5766137d19aa87477ce45d85504aa66a4f8f4b84e63eeca17b6d
+---
+
+**Holds:** On `N` or no answer log `cleanup: skipped` and do not re-ask.
+
+**Part of:** [[2026-12-13-the-onboarding-agent-reads-onboarding-prompt-in-the-response]]
+
+**Provides:** [[2026-12-14-the-prompt-has-the-agent-offer-once-to-delete-the-data-of]]
