@@ -213,7 +213,7 @@ def report(scen_path, runs_path, human_path=None):
         a, k, s = screen(it, r["brief"])
         key = "%s/%s" % (r["item"], r["arm"])
         ans = human.get(key, a and s)
-        g.update({"tier": it["tier"], "type": it.get("type"), "valid": r.get("valid", True), "model": r.get("model"),
+        g.update({"tier": it["tier"], "depth": it["depth"], "type": it.get("type"), "valid": r.get("valid", True), "model": r.get("model"),
                   "calls": r.get("calls"), "tokens": r.get("tokens"), "screen_answer": a, "screen_known": k,
                   "screen_scope": s, "answer_ok": ans, "known_ok": human.get(key + "#known", k),
                   "recon_skill_loaded": r.get("recon_skill_loaded"), "recon_writes": r.get("recon_writes"),

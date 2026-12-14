@@ -75,3 +75,4 @@ def test_report_screens_the_answer_and_the_known_line(tmp_path):
     rows = {r["arm"]: r for r in map(json.loads, out.stdout.splitlines())}
     assert rows["M"]["screen_answer"] and rows["M"]["screen_known"]
     assert not rows["B"]["screen_answer"] and not rows["B"]["screen_known"]
+    assert rows["M"]["depth"] == "fast"
