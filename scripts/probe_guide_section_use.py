@@ -152,6 +152,13 @@ MECHANISM_TOOLS = (
 _MECHANISM_TOOLS_EXPECTED_LIVE = ("doc", "librarian")
 
 GUIDE_DIR = Path(__file__).resolve().parent.parent / "src" / "prompts" / "guides"
+# The text of a segment that is moved into the box lives at `<this>/<entry key>/<segment>.md`; the
+# guide on disk holds only a `<!-- @box -->` line in its place (`src/markdown/prompt_assembly.rs`).
+BOX_TEXT_DIR = (
+    Path(__file__).resolve().parent.parent
+    / "docs/boxes/context-engineering/composition/files"
+)
+BOX_LINE = "<!-- @box -->"
 FROZEN_FRAME = (
     Path(__file__).resolve().parent.parent
     / "docs/evals/data/2026-08-27-guide-injection/corpus-frame.json"
@@ -534,8 +541,34 @@ def is_seg_marker(line: str) -> bool:
     return "<!--" not in rest[: -len(_SEG_SUFFIX)]
 
 
+def read_guide(path: Path) -> str:
+    """The guide as the model reads it: each `<!-- @box -->` line replaced by its text file.
+
+    A segment moved into the box leaves only a `@seg` line and a `@box` line in the guide file,
+    so a reader of the raw file sees no headings. The text file is found by the segment name,
+    as `find_box_text` in `src/markdown/prompt_assembly.rs` finds it, and must be exactly one.
+    A guide with no `@box` line is returned unchanged.
+    """
+    out: list[str] = []
+    segment: str | None = None
+    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        trimmed = line.strip(_RUST_WHITESPACE)
+        if is_seg_marker(line):
+            segment = trimmed[len(_SEG_PREFIX): -len(_SEG_SUFFIX)].strip()
+        elif trimmed == BOX_LINE and segment is not None:
+            found = sorted(BOX_TEXT_DIR.glob(f"*/{segment}.md"))
+            if len(found) != 1:
+                raise FileNotFoundError(
+                    f"{path.name}: segment `{segment}` has {len(found)} text files under {BOX_TEXT_DIR}"
+                )
+            out.append(found[0].read_text(encoding="utf-8"))
+            continue
+        out.append(line)
+    return "".join(out)
+
+
 def current_section_bytes(topic: str) -> dict[str, int]:
-    """Section byte sizes of the guide AS IT IS ON DISK NOW, `@seg` marker lines left out.
+    """Section byte sizes of the guide AS THE MODEL READS IT NOW, `@seg` marker lines left out.
 
     Deliberately recomputed rather than read from the 2026-08-27 `guide_sections.json`:
     that snapshot has `tracker-conventions` at 34,333 B and the live topic measured
@@ -565,7 +598,7 @@ def current_section_bytes(topic: str) -> dict[str, int]:
     current = "(preamble)"
     buf: list[str] = []
     in_fence = False
-    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+    for line in read_guide(path).splitlines(keepends=True):
         if is_seg_marker(line):
             continue  # not a served byte, and not a section boundary (a marker sits above its `## `)
         stripped = line.lstrip()

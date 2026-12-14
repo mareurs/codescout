@@ -108,7 +108,7 @@ class SectionBytesIgnoreSegMarkers(unittest.TestCase):
 
     def test_the_live_guides_measure_as_their_stripped_text_does(self):
         for path in sorted(self._saved.glob("*.md")):
-            raw = path.read_text(encoding="utf-8")
+            raw = probe.read_guide(path)
             kept = "".join(
                 l for l in raw.splitlines(keepends=True) if not probe.is_seg_marker(l)
             )
@@ -279,6 +279,51 @@ class ReportScoresOnlyRuledSections(unittest.TestCase):
         self.assertIn("delivered 1,100 B", out)
         self.assertIn("NOT SCORED", out)
         self.assertIn("Unruled (9,000 B)", out)
+
+
+class AGuideIsReadAsTheModelReadsIt(unittest.TestCase):
+    """A segment moved into the box leaves a `@box` line in the guide file; the probe must read the text."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.box = self.root / "box"
+        (self.box / "2026-12-14-a-moved-segment").mkdir(parents=True)
+        self._saved = (probe.GUIDE_DIR, probe.BOX_TEXT_DIR)
+        probe.GUIDE_DIR, probe.BOX_TEXT_DIR = self.root, self.box
+        self.addCleanup(lambda: setattr(probe, "GUIDE_DIR", self._saved[0]))
+        self.addCleanup(lambda: setattr(probe, "BOX_TEXT_DIR", self._saved[1]))
+
+    def _guide(self, text):
+        (self.root / "g.md").write_text(text, encoding="utf-8")
+        return self.root / "g.md"
+
+    def test_a_box_line_is_replaced_by_the_text_file_of_its_segment(self):
+        (self.box / "2026-12-14-a-moved-segment" / "moved.md").write_text("## Moved\n\nbody\n", encoding="utf-8")
+        path = self._guide("<!-- @seg kept -->\n## Kept\n\nx\n<!-- @seg moved -->\n<!-- @box -->\n")
+
+        self.assertEqual(
+            probe.read_guide(path),
+            "<!-- @seg kept -->\n## Kept\n\nx\n<!-- @seg moved -->\n## Moved\n\nbody\n",
+        )
+
+    def test_the_section_sizes_count_the_bytes_of_the_moved_text(self):
+        (self.box / "2026-12-14-a-moved-segment" / "moved.md").write_text("## Moved\n\nbody\n", encoding="utf-8")
+        (self.root / "t.md").write_text("<!-- @seg moved -->\n<!-- @box -->\n", encoding="utf-8")
+
+        self.assertEqual(probe.current_section_bytes("t"), {"(preamble)": 0, "Moved": len("\nbody\n")})
+
+    def test_a_box_segment_with_no_text_file_is_refused_not_read_as_empty(self):
+        path = self._guide("<!-- @seg absent -->\n<!-- @box -->\n")
+
+        with self.assertRaises(FileNotFoundError):
+            probe.read_guide(path)
+
+    def test_a_guide_with_no_box_line_is_returned_unchanged(self):
+        text = "<!-- @seg a -->\n## A\n\nbody\n"
+
+        self.assertEqual(probe.read_guide(self._guide(text)), text)
 
 
 if __name__ == "__main__":
