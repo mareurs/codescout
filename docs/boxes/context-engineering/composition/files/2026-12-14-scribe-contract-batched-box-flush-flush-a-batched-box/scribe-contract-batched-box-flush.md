@@ -1,0 +1,1 @@
+- A box whose readme says `commit: batched` prints `pending: committed at the end of the turn`: run `codescout box flush` before you reply.

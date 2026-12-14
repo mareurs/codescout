@@ -1,0 +1,1 @@
+- While a scribe runs, you write to no box and commit no box path. A second finding waits for the end notice.

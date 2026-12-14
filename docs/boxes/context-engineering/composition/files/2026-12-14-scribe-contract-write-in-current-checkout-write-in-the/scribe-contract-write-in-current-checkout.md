@@ -1,0 +1,1 @@
+- Write in the current checkout. Only when the box refuses a linked worktree, put `--project <main>` right after `box`; `<main>` is the first line of `git worktree list`. Commit the paths with `git -C <main>`.

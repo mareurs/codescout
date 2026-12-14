@@ -1,0 +1,1 @@
+- A verb that prints a git line commits nothing: run that line.

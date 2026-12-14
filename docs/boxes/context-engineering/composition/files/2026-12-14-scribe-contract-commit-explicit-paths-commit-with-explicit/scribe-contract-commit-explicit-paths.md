@@ -1,0 +1,1 @@
+- Commit with explicit paths: `git add -- <path>`, then `git commit -m "<message>" -- <path>`. Never a bare `git add -A`. A printed git line names its paths: run it as printed.
