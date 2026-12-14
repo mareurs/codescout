@@ -1,0 +1,18 @@
+---
+kind: entry
+status: current
+title: 'phase-6-locate-memories-section: find the codescout Memories section'
+created: 2026-12-14
+entry_kind: fragment
+log:
+- '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+status_since: 2026-12-14
+anchors:
+- src/prompts/workspace_onboarding_prompt.md#@phase-6-locate-memories-section sha256:2c8f9b29d0de3d599f56d734936a8f72a7a72925e0e26714c8a9b4f04b738d5f
+---
+
+**Holds:** Read `CLAUDE.md`; diff the table block if the `## codescout Memories` section exists, else propose a new section.
+
+**Part of:** [[2026-12-13-the-onboarding-agent-reads-onboarding-prompt-in-the-response]]
+
+**Provides:** [[2026-12-14-the-prompt-has-the-agent-propose-one-update-of-the-claude-md]]
