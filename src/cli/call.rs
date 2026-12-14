@@ -58,6 +58,28 @@ use crate::tools::param_alias::normalize_params;
 /// runs on the context [`open_ctx`] builds.
 pub const CALLABLE_TOOLS: &[&str] = &["doc", "librarian"];
 
+/// The server's own tools that the door runs, on the server's context (`cli::tool_ctx::server_tool_ctx`)
+/// and with the tool's `call` itself. A name joins after someone has checked that the tool runs on
+/// that context and needs no service of the server's dispatcher. Only read tools join: the write
+/// gate lives in the dispatcher, which the door does not use.
+pub const SERVER_CALLABLE: &[&str] = &["search_by_description"];
+
+/// The server tool the door runs under `tool`, or `None`. The server keeps its tool list inline, so
+/// each name of [`SERVER_CALLABLE`] has its arm here.
+fn server_tool(tool: &str) -> Option<std::sync::Arc<dyn crate::tools::Tool>> {
+    match tool {
+        "search_by_description" => {
+            Some(std::sync::Arc::new(crate::tools::semantic::SemanticSearch))
+        }
+        _ => None,
+    }
+}
+
+/// Whether the door runs `tool`, of either family.
+fn is_callable(tool: &str) -> bool {
+    CALLABLE_TOOLS.contains(&tool) || SERVER_CALLABLE.contains(&tool)
+}
+
 /// Arguments of `codescout call`.
 #[derive(Debug, Args)]
 pub struct CallArgs {
@@ -130,13 +152,18 @@ fn failure_of(e: anyhow::Error) -> Outcome {
 
 /// The refusal for a tool the door does not run, or `None` when it runs it.
 fn refuse_uncallable(tool: &str) -> Option<Outcome> {
-    if CALLABLE_TOOLS.contains(&tool) {
+    if is_callable(tool) {
         return None;
     }
     Some(failure(
         format!(
             "`{tool}` is not callable through `codescout call`; callable tools: {}",
-            CALLABLE_TOOLS.join(", ")
+            CALLABLE_TOOLS
+                .iter()
+                .chain(SERVER_CALLABLE)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         None,
     ))
@@ -728,6 +755,12 @@ fn schema_outcome(tool: &str) -> Outcome {
     if let Some(refusal) = refuse_uncallable(tool) {
         return refusal;
     }
+    if let Some(t) = server_tool(tool) {
+        return Outcome {
+            code: 0,
+            stdout: t.input_schema().to_string(),
+        };
+    }
     match all_tools().into_iter().find(|t| t.name() == tool) {
         Some(t) => Outcome {
             code: 0,
@@ -740,6 +773,10 @@ fn schema_outcome(tool: &str) -> Outcome {
 fn help_outcome(tool: &str, action: Option<&str>) -> Outcome {
     if let Some(refusal) = refuse_uncallable(tool) {
         return refusal;
+    }
+    if let Some(t) = server_tool(tool) {
+        let (code, stdout) = super::call_help::render(tool, &t.input_schema(), action);
+        return Outcome { code, stdout };
     }
     match all_tools().into_iter().find(|t| t.name() == tool) {
         Some(t) => {
@@ -900,7 +937,7 @@ fn with_see(out: Outcome, tool: &str, action: Option<&str>) -> Outcome {
     if body.contains_key("see") {
         return out;
     }
-    let see = if !CALLABLE_TOOLS.contains(&tool) {
+    let see = if !is_callable(tool) {
         "codescout call --help".to_string()
     } else {
         match action.filter(|a| tool_actions(tool).iter().any(|k| k == a)) {
@@ -1382,7 +1419,7 @@ mod uncallable_tool_tests {
 
     /// A scratch project with a `usage.db` (so a row WOULD be written) and a context over it.
     /// The directory lives as long as the guard.
-    fn project_with_usage_db() -> (tempfile::TempDir, ToolContext) {
+    pub(super) fn project_with_usage_db() -> (tempfile::TempDir, ToolContext) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".git")).unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -1400,7 +1437,7 @@ mod uncallable_tool_tests {
         (dir, ctx)
     }
 
-    fn rows(dir: &tempfile::TempDir) -> i64 {
+    pub(super) fn rows(dir: &tempfile::TempDir) -> i64 {
         rusqlite::Connection::open(dir.path().join(".codescout/usage.db"))
             .unwrap()
             .query_row("SELECT COUNT(*) FROM tool_calls", [], |r| r.get(0))
@@ -1463,5 +1500,71 @@ mod uncallable_tool_tests {
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(v["see"], "codescout call doc help update", "{v}");
         assert!(v["error"].as_str().is_some_and(|e| !e.is_empty()), "{v}");
+    }
+}
+
+/// The second family of tools: the server's own tools that the door runs on the server's context.
+#[cfg(test)]
+mod server_family_tests {
+    use super::uncallable_tool_tests::{project_with_usage_db, rows};
+    use super::*;
+
+    fn args_for(tool: &str, input: &str, project: &Path) -> CallArgs {
+        CallArgs {
+            tool: tool.into(),
+            input: Some(input.into()),
+            topic: None,
+            schema: false,
+            project: Some(project.to_path_buf()),
+            text: vec![],
+            encoded: false,
+        }
+    }
+
+    // mutation: add a name to `SERVER_CALLABLE` and leave `server_tool` without its arm.
+    #[test]
+    fn every_server_callable_name_resolves() {
+        for name in SERVER_CALLABLE {
+            let tool = server_tool(name)
+                .unwrap_or_else(|| panic!("`{name}` is in SERVER_CALLABLE, server_tool lacks it"));
+            assert_eq!(tool.name(), *name);
+        }
+    }
+
+    // mutation: build the refusal from `CALLABLE_TOOLS` alone.
+    #[test]
+    fn the_refusal_lists_both_families() {
+        let refusal = refuse_uncallable("edit_code").expect("a write tool is refused");
+        for name in ["doc", "librarian", "search_by_description"] {
+            assert!(refusal.stdout.contains(name), "{name}: {}", refusal.stdout);
+        }
+    }
+
+    // mutation: let `is_callable` accept every tool the server registers.
+    #[tokio::test]
+    async fn a_write_tool_is_refused_before_a_context_or_a_row_exists() {
+        for tool in ["edit_code", "run_command", "no_such_tool"] {
+            let (dir, _ctx) = project_with_usage_db();
+            let out = outcome_of(&args_for(tool, r#"{"query":"x"}"#, dir.path())).await;
+            assert_eq!(out.code, 1, "{tool}: {}", out.stdout);
+            assert!(
+                out.stdout.contains("not callable"),
+                "{tool}: {}",
+                out.stdout
+            );
+            assert_eq!(rows(&dir), 0, "{tool}: no usage row");
+        }
+    }
+
+    // mutation: answer `--schema` and `help` from `all_tools()` alone.
+    #[test]
+    fn the_schema_and_help_of_a_server_tool_are_answered() {
+        let schema = schema_outcome("search_by_description");
+        assert_eq!(schema.code, 0, "{}", schema.stdout);
+        let v: Value = serde_json::from_str(&schema.stdout).expect("the schema is JSON");
+        assert!(v["properties"].get("query").is_some(), "{v}");
+        let help = help_outcome("search_by_description", None);
+        assert_eq!(help.code, 0, "{}", help.stdout);
+        assert!(help.stdout.contains("query"), "{}", help.stdout);
     }
 }

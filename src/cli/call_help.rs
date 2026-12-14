@@ -9,12 +9,28 @@
 use crate::librarian::tools::schema_labels::label_actions;
 use serde_json::Value;
 
+/// One parameter of a schema as a help line: name, type, allowed values and description.
+fn param_line(name: &str, prop: &Value) -> String {
+    let kind = prop["type"].as_str().unwrap_or("any");
+    let allowed = prop["enum"]
+        .as_array()
+        .map(|v| {
+            let v: Vec<&str> = v.iter().filter_map(Value::as_str).collect();
+            format!(" one of: {}", v.join(", "))
+        })
+        .unwrap_or_default();
+    let description = prop["description"].as_str().unwrap_or("");
+    format!("  {name} ({kind}){allowed}: {description}\n")
+}
+
 /// The help text and exit code for `tool`, whose input schema is `schema`.
 ///
 /// - `action` is `None`: the action list, one line per action with the parameters its labels name.
 /// - `action` is one of the schema's actions: that action's parameters, with type, allowed values
 ///   and description. Required parameters are not marked: the schema holds no such list.
 /// - any other `action`: exit code 2 and the list of actions.
+/// - a schema with no actions (a server tool): `action` is `None`: every parameter, one line each;
+///   any `action`: exit code 2 and the command that lists the parameters.
 ///
 /// Parameters come in the order of the schema's `properties` object.
 pub(crate) fn render(tool: &str, schema: &Value, action: Option<&str>) -> (i32, String) {
@@ -22,6 +38,23 @@ pub(crate) fn render(tool: &str, schema: &Value, action: Option<&str>) -> (i32, 
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    if names.is_empty() {
+        return match action {
+            None => {
+                let mut text = format!("{tool}: parameters (required ones are not marked)\n");
+                for (name, prop) in schema["properties"].as_object().into_iter().flatten() {
+                    text.push_str(&param_line(name, prop));
+                }
+                (0, text)
+            }
+            Some(_) => (
+                2,
+                format!(
+                    "`{tool}` has no actions: codescout call {tool} help lists its parameters\n"
+                ),
+            ),
+        };
+    }
     let params_of = |action: &str| -> Vec<(&String, &Value)> {
         schema["properties"]
             .as_object()
@@ -54,16 +87,7 @@ pub(crate) fn render(tool: &str, schema: &Value, action: Option<&str>) -> (i32, 
                  required list)\n"
             );
             for (name, prop) in params_of(a) {
-                let kind = prop["type"].as_str().unwrap_or("any");
-                let allowed = prop["enum"]
-                    .as_array()
-                    .map(|v| {
-                        let v: Vec<&str> = v.iter().filter_map(Value::as_str).collect();
-                        format!(" one of: {}", v.join(", "))
-                    })
-                    .unwrap_or_default();
-                let description = prop["description"].as_str().unwrap_or("");
-                text.push_str(&format!("  {name} ({kind}){allowed}: {description}\n"));
+                text.push_str(&param_line(name, prop));
             }
             (0, text)
         }
@@ -139,5 +163,31 @@ mod tests {
         assert_eq!(code, 2, "{text}");
         assert!(text.contains("unknown action 'frob'"), "{text}");
         assert!(text.contains("expected one of: find, get"), "{text}");
+    }
+
+    /// A tool whose schema has no `action` (a server tool such as `search_by_description`).
+    fn actionless() -> serde_json::Value {
+        serde_json::json!({"type": "object", "properties": {
+            "query": {"type": "string", "description": "what to find"},
+            "limit": {"type": "integer", "description": "how many"},
+        }})
+    }
+
+    // mutation: drop the branch for a schema with no actions (the text then says "0 actions").
+    #[test]
+    fn a_tool_without_actions_lists_its_parameters() {
+        let (code, text) = render("t", &actionless(), None);
+        assert_eq!(code, 0, "{text}");
+        assert!(text.starts_with("t: parameters"), "{text}");
+        assert!(text.contains("  query (string): what to find"), "{text}");
+        assert!(text.contains("  limit (integer): how many"), "{text}");
+    }
+
+    #[test]
+    fn a_tool_without_actions_refuses_an_action_and_names_its_help() {
+        let (code, text) = render("t", &actionless(), Some("x"));
+        assert_eq!(code, 2, "{text}");
+        assert!(text.contains("`t` has no actions"), "{text}");
+        assert!(text.contains("codescout call t help"), "{text}");
     }
 }
