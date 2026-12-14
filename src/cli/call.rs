@@ -521,7 +521,12 @@ async fn server_outcome(
             None,
         );
     };
-    let ctx = match crate::cli::tool_ctx::server_tool_ctx(&project.abs_path).await {
+    let needs_members = needs_member_list(raw, texts);
+    let ctx = match if needs_members {
+        crate::cli::tool_ctx::server_tool_ctx(&project.abs_path).await
+    } else {
+        crate::cli::tool_ctx::lookup_tool_ctx(&project.abs_path).await
+    } {
         Ok(ctx) => ctx,
         Err(e) => return failure_of(e),
     };
@@ -535,6 +540,16 @@ async fn server_outcome(
         &mut std::io::stdin(),
     )
     .await
+}
+
+/// Does this input need the workspace's member list? Only an explicit `project_id` does: the
+/// search resolves it against the members (to re-root a member's paths), and the one-shot walk
+/// that builds the list is most of the door's wall time. Anything else gets the cheap context.
+fn needs_member_list(raw: &str, texts: &[TextArg]) -> bool {
+    texts.iter().any(|t| t.field == "project_id")
+        || serde_json::from_str::<Value>(raw)
+            .ok()
+            .is_some_and(|v| v.get("project_id").is_some_and(|id| !id.is_null()))
 }
 
 /// A librarian tool by name, or `None` when `tool` is not registered.
@@ -1759,6 +1774,25 @@ mod server_family_tests {
         .await;
         assert_eq!(out.code, 1, "{}", out.stdout);
         assert_eq!((rows(&a), rows(&b)), (1, 0));
+    }
+
+    // mutation: make `needs_member_list` always true, or always false.
+    #[test]
+    fn only_an_input_naming_a_project_id_needs_the_member_list() {
+        let none: &[TextArg] = &[];
+        assert!(!needs_member_list(r#"{"query":"x"}"#, none));
+        assert!(needs_member_list(
+            r#"{"query":"x","project_id":"member"}"#,
+            none
+        ));
+        // Not JSON, or not an object: the input stages refuse it, so the cheap context is right.
+        assert!(!needs_member_list("{not json", none));
+        assert!(!needs_member_list("[1]", none));
+        let by_text = [TextArg {
+            field: "project_id".into(),
+            source: "-".into(),
+        }];
+        assert!(needs_member_list(r#"{"query":"x"}"#, &by_text));
     }
 
     // The stages are the ones `doc` has: a refusal of the parse or of the control-character guard

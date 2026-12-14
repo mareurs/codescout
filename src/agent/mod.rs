@@ -6,6 +6,8 @@ pub(crate) mod build_check;
 mod declared_member_tests;
 #[cfg(test)]
 mod existing_root_tests;
+#[cfg(test)]
+mod light_open_tests;
 mod principal_roots;
 pub(crate) mod project_sync;
 mod write_guard;
@@ -845,6 +847,19 @@ async fn resolve_projects(root: &std::path::Path) -> Result<Vec<DiscoveredProjec
     .await
     .map_err(|e| anyhow::anyhow!("discover_projects task failed: {e}"))
 }
+/// The member list of the workspace at `root` without the manifest walk: only the `[[project]]`
+/// entries `workspace.toml` declares (a file read and directory checks, no tree walk). The
+/// root project is not in it; `Agent::open` synthesizes it when no member is the root.
+fn declared_projects_only(root: &std::path::Path) -> Vec<DiscoveredProject> {
+    let (_depth, exclude) = load_discover_settings(root);
+    crate::workspace::merge_declared_projects(
+        root,
+        Vec::new(),
+        &load_declared_projects(root),
+        &exclude,
+    )
+}
+
 /// The id the workspace above `member_root` gives the member at that directory, or `None` when no
 /// workspace above it lists the directory as a member.
 ///
@@ -858,13 +873,32 @@ async fn resolve_projects(root: &std::path::Path) -> Result<Vec<DiscoveredProjec
 /// and keeps the key the caller already has.
 /// docs/issues/archive/2026-10-31-the-cli-index-keys-a-declared-member-by-its-directory-name-not-its-declared-id.md
 pub async fn workspace_member_id(member_root: &std::path::Path) -> Option<String> {
+    member_id_in(member_root, true).await
+}
+
+/// [`workspace_member_id`] from the `[[project]]` entries the ancestors declare, with no manifest
+/// walk of any ancestor (the walk of `$HOME` or of a projects directory is seconds). `None` when
+/// no ancestor declares the directory: a member only the walk finds is not seen here, so a caller
+/// that wants the walk's answer asks [`workspace_member_id`] next. A declared entry that names a
+/// root the walk also finds under another id loses to the walk there; this read returns the
+/// declared id.
+pub async fn declared_member_id(member_root: &std::path::Path) -> Option<String> {
+    member_id_in(member_root, false).await
+}
+
+async fn member_id_in(member_root: &std::path::Path, walk: bool) -> Option<String> {
     let member = std::fs::canonicalize(member_root).ok()?;
     for ancestor in member.ancestors().skip(1) {
         if !crate::config::workspace::workspace_config_path(ancestor).is_file() {
             continue;
         }
-        let Ok(projects) = resolve_projects(ancestor).await else {
-            continue;
+        let projects = if walk {
+            let Ok(projects) = resolve_projects(ancestor).await else {
+                continue;
+            };
+            projects
+        } else {
+            declared_projects_only(ancestor)
         };
         let found = projects.into_iter().find(|p| {
             std::fs::canonicalize(ancestor.join(&p.relative_root))
@@ -1034,6 +1068,18 @@ fn project_security_config_with(
 // ---------------------------------------------------------------------------
 impl Agent {
     pub async fn new(project: Option<PathBuf>) -> Result<Self> {
+        Self::open(project, true).await
+    }
+
+    /// [`Agent::new`] without the manifest walk: the member list is the root project plus the
+    /// `[[project]]` entries `workspace.toml` declares. For a caller that reads no member list,
+    /// such as a one-shot `codescout call` of a search: on this repository the walk is about
+    /// 4.6 s of a 5.4 s call. A caller that resolves a member by id must use [`Agent::new`].
+    pub async fn new_without_walk(project: Option<PathBuf>) -> Result<Self> {
+        Self::open(project, false).await
+    }
+
+    async fn open(project: Option<PathBuf>, walk: bool) -> Result<Self> {
         // Tests and library users that bypass main() reach here without the
         // crypto provider installed — install it idempotently before any TLS
         // (Qdrant gRPC, dense embedder HTTP) is touched.
@@ -1074,7 +1120,11 @@ impl Agent {
 
             // Discover sub-projects; root project is always included. Depth, exclude
             // and declared `[[project]]` members come from workspace.toml if it exists.
-            let discovered = resolve_projects(&root).await?;
+            let discovered = if walk {
+                resolve_projects(&root).await?
+            } else {
+                declared_projects_only(&root)
+            };
             let mut projects: Vec<Project> = Vec::new();
 
             // Find if the root project was discovered (relative_root == ".")
