@@ -1,0 +1,25 @@
+---
+kind: entry
+status: open
+title: A server killed while a background pipe runs leaves its codescout-unfiltered-* and codescout-producer-status-* files in the temp dir
+created: 2026-12-14
+entry_kind: bug
+log:
+- '2026-12-14 open created codescout:83f69e80-d732-4bda-b086-0ade997e270e'
+severity: low
+status_since: 2026-12-14
+---
+
+**Summary:** since `443dbd893` a background `cmd | filter` splices the capture. Its capture file (`codescout-unfiltered-*`) and producer-status file (`codescout-producer-status-*`) are `TmpfileGuard`s held by the supervisor task, and only their drop removes them. A server that is killed (SIGKILL, OOM, a crash) before the job ends runs no drop, and no sweep removes them: `sweep_loose_logs` (`src/tools/job_record.rs:514`) takes only names that start with `codescout-bg-` and end with `.log`.
+
+**Symptom:** none observed yet; derived from the code. A capture file is bounded by `ulimit -f` at the store limit (4 MiB), so each leak is at most that size plus one small status file.
+
+**Reproduction:** start `run_command("sh -c 'while :; do echo x; sleep 1; done' | grep -m1 never", run_in_background=true)`, kill the codescout server with SIGKILL, then list `codescout-unfiltered-*` in the temp dir.
+
+**Root cause:** the foreground path has the same files, but its timeout bounds the window. A background job has no timeout, so the window is the whole job.
+
+**Fix:** let the stale sweep also take `codescout-unfiltered-*` and `codescout-producer-status-*` files that no process holds open and that are older than the loose-log age, or record their paths in the `JobRecord` so the record rules remove them with the log.
+
+**Tests added:** none yet.
+
+**Resume:** decide between the two fixes; the record route reuses `sweep_stale`'s owner rules.
