@@ -1,0 +1,18 @@
+---
+kind: entry
+status: current
+title: 'phase-4-read-back-each-topic: read back each project and topic'
+created: 2026-12-14
+entry_kind: fragment
+log:
+- '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+status_since: 2026-12-14
+anchors:
+- src/prompts/workspace_onboarding_prompt.md#@phase-4-read-back-each-topic sha256:56206771a3a4c94818d371e8af04d3328284b65ad8857a1163ff7b0aa0be0727
+---
+
+**Holds:** The `## Phase 4` heading; run `memory(action: "read")` for each of the 6 × N pairs.
+
+**Part of:** [[2026-12-13-the-onboarding-agent-reads-onboarding-prompt-in-the-response]]
+
+**Provides:** [[2026-12-14-the-prompt-has-the-agent-verify-the-memories-of-every]]
