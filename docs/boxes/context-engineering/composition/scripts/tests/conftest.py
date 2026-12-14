@@ -7,6 +7,8 @@ A test calls `fake.add(...)`, `fake.list_entries(...)` and `fake.load("<verb>")`
 """
 import importlib.util
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 
@@ -23,17 +25,30 @@ class CodescoutError(Exception):
 class FakeDoc:
     def __init__(self, owner):
         self.owner = owner
+        self.delay = 0.0
+        self.inflight = 0
+        self.max_inflight = 0
+        self._lock = threading.Lock()
 
     def get(self, **kw):
-        self.owner.gets.append(kw)
-        key = kw["id"]
-        if key in self.owner.broken:
-            raise CodescoutError(self.owner.broken[key])
-        if " " in key:
-            raise CodescoutError(f'`id` is "{key}", which is not a document key. doc(action="find") lists the keys')
-        if key not in self.owner.nodes:
-            raise CodescoutError(f"`id`: no committed or working-tree document of this checkout has the key `{key}`")
-        return self.owner.nodes[key]
+        with self._lock:
+            self.owner.gets.append(kw)
+            self.inflight += 1
+            self.max_inflight = max(self.max_inflight, self.inflight)
+        try:
+            if self.delay:
+                time.sleep(self.delay)
+            key = kw["id"]
+            if key in self.owner.broken:
+                raise CodescoutError(self.owner.broken[key])
+            if " " in key:
+                raise CodescoutError(f'`id` is "{key}", which is not a document key. doc(action="find") lists the keys')
+            if key not in self.owner.nodes:
+                raise CodescoutError(f"`id`: no committed or working-tree document of this checkout has the key `{key}`")
+            return self.owner.nodes[key]
+        finally:
+            with self._lock:
+                self.inflight -= 1
 
 
 class FakeBox:

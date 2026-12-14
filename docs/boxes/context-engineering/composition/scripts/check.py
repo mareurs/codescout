@@ -53,6 +53,7 @@ def main(argv=None):
         graph = pg.Graph()
         live = [e["key"] for e in pg.live_entries(codescout.box.key())]
         drifted = pg.drifted(codescout.box.key())
+        graph.prefetch(live)
         findings, requires = [], {}
         for key in live:
             node = graph.node(key)

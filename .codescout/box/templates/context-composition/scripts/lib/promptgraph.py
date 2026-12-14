@@ -6,6 +6,7 @@ Nothing here writes: a verb that needs a write has no place in this collection.
 import argparse
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import codescout
@@ -13,6 +14,7 @@ import codescout
 REFUSAL = "NOT DONE — "
 DEFAULT_RELS = ("part_of", "provides", "requires", "conflicts_with")
 ENTRY_BUDGET = 200
+PREFETCH_WORKERS = 8
 CITES = "cites"
 # What `doc.get` says when the id names no document: a key that no file holds, or a word that is no key at all.
 NO_DOCUMENT_TEXTS = ("no committed or working-tree document", "which is not a document key")
@@ -74,14 +76,23 @@ class Graph:
         if key in self._broken:
             raise Unreadable(self._broken[key])
         self.reads += 1
+        return self._take(key, *self._try(key))
+
+    def _try(self, key):
+        """One `doc.get`: `(answer, None)`, or `(None, error)` for a `CodescoutError`. Safe to run in a thread."""
         try:
-            answer = self._get(key)
+            return self._get(key), None
         except codescout.CodescoutError as e:
-            if any(text in str(e) for text in NO_DOCUMENT_TEXTS):
+            return None, e
+
+    def _take(self, key, answer, error):
+        """Record the outcome of one read of `key`, and return its node or raise the refusal."""
+        if error is not None:
+            if any(text in str(error) for text in NO_DOCUMENT_TEXTS):
                 self._missing.add(key)
-                raise NoSuchKey(f"no document has the key `{key}`") from e
-            self._broken[key] = f"codescout failed on `{key}`: {e}"
-            raise Unreadable(self._broken[key]) from e
+                raise NoSuchKey(f"no document has the key `{key}`") from error
+            self._broken[key] = f"codescout failed on `{key}`: {error}"
+            raise Unreadable(self._broken[key]) from error
         links = answer.get("links") or {}
         extra = answer.get("extra") or {}
         node = Node(
@@ -96,6 +107,25 @@ class Graph:
         )
         self._nodes[key] = node
         return node
+
+    def prefetch(self, keys):
+        """Read the keys not known yet, `PREFETCH_WORKERS` at a time, so that a later `node(key)` costs no read.
+
+        Each read is one `codescout` subprocess (about 0.15 s), so a verb that will read every live entry calls this
+        first. An answer is recorded as `node` records it, errors included, and a refusal waits in the cache for the
+        `node` call that asks for that key. `reads` counts each key once.
+        """
+        todo = list(dict.fromkeys(k for k in keys if not self.known(k)))
+        if len(todo) < 2:
+            return
+        with ThreadPoolExecutor(max_workers=PREFETCH_WORKERS) as pool:
+            outcomes = list(pool.map(self._try, todo))
+        for key, (answer, error) in zip(todo, outcomes):
+            self.reads += 1
+            try:
+                self._take(key, answer, error)
+            except Refused:
+                pass
 
     def known(self, key):
         """Whether `key` was looked up already, whatever the answer was: a second look costs no read."""
