@@ -30,6 +30,64 @@ def stem(path):
         return path.rsplit("/", 1)[-1][:-3]
     return path
 
+import shlex
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2\b", re.S)
+READERS = ("cat", "head", "tail", "less", "wc", "nl")
+
+def repo_path(tok, cwd):
+    """a path of the repository, or None (scratch, home, variables, flags)"""
+    if not tok or tok.startswith("-") or "$" in tok or "`" in tok or "*" in tok or tok in ("/dev/null", "-"):
+        return None
+    if tok.startswith(ROOT):
+        tok = tok[len(ROOT):]
+    elif tok.startswith("/") or tok.startswith("~"):
+        return None
+    if cwd:
+        tok = cwd.strip("/") + "/" + tok if not tok.startswith("./") else cwd.strip("/") + tok[1:]
+    tok = tok[2:] if tok.startswith("./") else tok
+    return tok if "." in tok.rsplit("/", 1)[-1] else None
+
+def shell_events(cmd, cwd):
+    body = HEREDOC.sub(" ", cmd)
+    for stmt in re.split(r"&&|\|\||;|\n|\|", body):
+        stmt = stmt.strip()
+        if not stmt:
+            continue
+        m = re.search(r"(?<![<>&0-9])(>>?)\s*(\S+)\s*$", stmt) or re.search(r"(?<![<>&0-9])(>>?)\s*(\S+)", stmt)
+        redirect = repo_path(m.group(2), cwd) if m else None
+        try:
+            toks = shlex.split(stmt.split(">")[0] if m else stmt, comments=True)
+        except ValueError:
+            toks = stmt.split()
+        if not toks:
+            continue
+        head = toks[0]
+        if redirect and head in ("cat", "echo", "printf", "python3", "python", "sed", "tee"):
+            yield ("sh redirect", "w", stem(redirect)); continue
+        if head == "sed" and any(t.startswith("-") and "i" in t[1:] and not t.startswith("--") for t in toks[1:]) or (head == "sed" and "--in-place" in toks):
+            for t in toks[1:]:
+                p = repo_path(t, cwd)
+                if p and t != toks[1]: yield ("sh sed -i", "w", stem(p))
+            continue
+        if head == "tee":
+            for t in toks[1:]:
+                p = repo_path(t, cwd)
+                if p: yield ("sh tee", "w", stem(p))
+            continue
+        if head in ("cp", "mv") and len(toks) >= 3:
+            p = repo_path(toks[-1], cwd)
+            if p: yield ("sh " + head, "w", stem(p))
+            continue
+        if head == "git" and len(toks) > 3 and toks[1] in ("checkout", "restore") and "--" in toks:
+            for t in toks[toks.index("--") + 1:]:
+                p = repo_path(t, cwd)
+                if p: yield ("sh git " + toks[1], "w", stem(p))
+            continue
+        if head in READERS or (head == "sed" and "-n" in toks):
+            for t in toks[1:]:
+                p = repo_path(t, cwd)
+                if p: yield ("sh read", "r", stem(p))
+
 def events(tool, inp):
     """yield (kind, 'r'|'w', target)"""
     try:
@@ -42,6 +100,7 @@ def events(tool, inp):
             yield (tool, "r" if tool in FILE_READS else "w", stem(p))
         return
     cmd = d.get("command") or ""
+    yield from shell_events(cmd, d.get("cwd") or "")
     for m in BOX.finditer(cmd):
         verb = m.group(2)
         yield ("box " + verb, "r" if verb in ("show", "read") else "w", m.group(3))
