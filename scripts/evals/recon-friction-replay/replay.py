@@ -12,6 +12,7 @@ Usage: replay.py candidates RECON_DIR
 from __future__ import annotations
 
 import argparse
+import glob
 import hashlib
 import json
 import math
@@ -169,6 +170,56 @@ def summarize(rows: list[dict]) -> dict:
             "hit_interval": wilson(hits, len(scored))}
 
 
+def classify_call(name: str, inp: dict) -> str:
+    """Class of one tool call: semantic, grep, read, symbols or other (a shell call is read from its command)."""
+    n = name.split("__")[-1].lower()
+    if n in ("search_by_description", "semantic_search"):
+        return "semantic"
+    if n in ("grep", "glob", "find"):
+        return "grep"
+    if n in ("read", "read_file"):
+        return "read"
+    if n in ("symbols", "references", "symbol_at", "tree"):
+        return "symbols"
+    if n in ("bash", "run_command"):
+        command = inp.get("command", "") if isinstance(inp, dict) else ""
+        if re.search(r"\b(rg|grep)\b", command):
+            return "grep"
+        if re.search(r"\b(cat|head|tail)\b|sed -n", command):
+            return "read"
+    return "other"
+
+
+def struggle(transcript: Path, cited_paths: list[str]) -> dict:
+    """Navigation calls of a session between its first call that names a cited path and the call that files
+    the friction (`--kind friction`); both ends are read from the transcript, never from the model's words."""
+    counts: dict[str, int] = {}
+    start = filed = False
+    window = 0
+    for line in Path(transcript).read_text(encoding="utf-8", errors="ignore").splitlines():
+        try:
+            content = (json.loads(line).get("message") or {}).get("content")
+        except ValueError:
+            continue
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if not (isinstance(item, dict) and item.get("type") == "tool_use"):
+                continue
+            inp = item.get("input", {})
+            blob = json.dumps(inp)
+            if "--kind friction" in blob or re.search(r'"kind":\s*"friction"', blob):
+                filed = True
+                return {"start_found": start, "filed": filed, "counts": counts, "window_calls": window}
+            if not start and any(p in blob for p in cited_paths):
+                start = True
+            if start:
+                cls = classify_call(item["name"], inp)
+                counts[cls] = counts.get(cls, 0) + 1
+                window += 1
+    return {"start_found": start, "filed": filed, "counts": counts, "window_calls": window}
+
+
 class Mcp:
     """A stdio MCP client of `codescout start` for one workspace root (copied from the run.py of the
     `measures/semantic-search` probe, which is an attachment and must not change)."""
@@ -236,6 +287,10 @@ def main(argv: list[str]) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("candidates")
     c.add_argument("recon_dir", type=Path)
+    st = sub.add_parser("struggle")
+    st.add_argument("recon_dir", type=Path)
+    st.add_argument("--transcripts", default="~/.claude*/projects/*/{sid}.jsonl", help="glob with {sid}")
+    st.add_argument("--labels", type=Path, default=None, help="keep only the keys of this label file")
     r = sub.add_parser("run")
     r.add_argument("labels", type=Path)
     r.add_argument("--root", type=Path, required=True, help="checkout to search, with its index")
@@ -249,6 +304,22 @@ def main(argv: list[str]) -> int:
         for cand in candidates(a.recon_dir):
             print(json.dumps({"key": cand.key, "session_id": cand.session_id, "title": cand.title,
                               "cited_paths": cand.cited_paths, "body": cand.body}))
+        return 0
+    if a.cmd == "struggle":
+        keep = {x["key"] for x in json.loads(a.labels.read_text(encoding="utf-8"))} if a.labels else None
+        rows, totals, missing = [], {}, 0
+        for cand in candidates(a.recon_dir):
+            if (keep is not None and cand.key not in keep) or not cand.session_id:
+                continue
+            found = glob.glob(os.path.expanduser(a.transcripts.replace("{sid}", cand.session_id)))
+            if not found:
+                missing += 1
+                continue
+            got = struggle(Path(found[0]), cand.cited_paths)
+            rows.append({"key": cand.key, "session_id": cand.session_id, **got})
+            for cls, n in got["counts"].items():
+                totals[cls] = totals.get(cls, 0) + n
+        print(json.dumps({"sessions": len(rows), "no_transcript": missing, "totals": totals, "rows": rows}, indent=1))
         return 0
     repo = a.repo or _git_top(Path(__file__).resolve().parent)
     try:
