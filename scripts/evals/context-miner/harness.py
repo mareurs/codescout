@@ -20,7 +20,8 @@ SCENARIOS (JSON): {"run": str, "items": [item]}. An item:
   known_none: bool       true when no filed entry covers the question: Known must say none,
   scope: bool            true when the question is about another repository: the brief must say it is outside this project.
 ARMS (JSON): {"size": {"fast": str, "deep": str}, "shape": str,
-  "arms": [{"arm", "subagent_type", "model", "lines": [str, "{size}" allowed], "shape": bool, "markers": [str]}]}.
+  "arms": [{"arm", "subagent_type", "model", "lines": [str, "{size}" allowed], "shape": bool, "size_depths": [depth], "markers": [str]}]}.
+  `size_depths` (default both) names the depths at which {size} is sent.
   `markers` are strings that a valid run holds somewhere in its transcript (the guide the hook delivers); a run without
   them did not get the guide and is reported INVALID.
 
@@ -98,7 +99,11 @@ def build_prompts(scen_path, arms_path, run):
         for arm in cfg["arms"]:
             parts = ["Depth: %s." % it["depth"], "Question: %s" % it["question"],
                      "What the answer is for: %s" % it["use"]]
-            extra = [ln.replace("{size}", cfg["size"][it["depth"]]) for ln in arm.get("lines", [])]
+            # `size_depths` names the depths at which {size} is sent (default both): an arm may send the size line
+            # for fast only, as the agent description tells a caller to do.
+            size = cfg["size"][it["depth"]] if it["depth"] in arm.get("size_depths", ["fast", "deep"]) else ""
+            extra = [ln.replace("{size}", size) for ln in arm.get("lines", [])]
+            extra = [ln for ln in extra if ln.strip()]
             body = "\n\n".join(parts)
             if arm.get("shape"):
                 body += "\n\n" + cfg["shape"]

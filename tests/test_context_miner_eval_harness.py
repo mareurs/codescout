@@ -27,6 +27,8 @@ SCEN = {"run": "T", "items": [
      "truth": "t", "answer_all": ["beta", "gamma"], "known_none": True}]}
 ARMS = {"size": {"fast": "FAST LIMIT", "deep": "DEEP LIMIT"}, "shape": "SHAPE TEXT",
         "arms": [{"arm": "M", "subagent_type": "x:miner", "model": "haiku", "lines": ["RECON LINE", "{size}"]},
+                 {"arm": "F", "subagent_type": "x:miner", "model": "haiku", "size_depths": ["fast"],
+                  "lines": ["RECON LINE", "{size}"]},
                  {"arm": "B", "subagent_type": "Explore", "model": "haiku", "shape": True, "lines": ["{size}"]}]}
 
 
@@ -52,7 +54,10 @@ def test_prompts_carry_the_arm_lines_and_the_depth_size_line(tmp_path):
     out = run(DIR / "harness.py", "prompts", tmp_path / "s.json", tmp_path / "a.json", "T")
     assert out.returncode == 0, out.stderr
     got = {d["description"]: d for d in json.loads(out.stdout)}
-    assert sorted(got) == ["T B E1", "T B H1", "T M E1", "T M H1"]
+    assert sorted(got) == ["T B E1", "T B H1", "T F E1", "T F H1", "T M E1", "T M H1"]
+    assert "RECON LINE DEEP LIMIT" not in got["T F H1"]["prompt"] and "DEEP LIMIT" not in got["T F H1"]["prompt"]
+    assert got["T F H1"]["prompt"].endswith("RECON LINE")
+    assert "RECON LINE FAST LIMIT" in got["T F E1"]["prompt"]
     assert "RECON LINE FAST LIMIT" in got["T M E1"]["prompt"]
     assert "RECON LINE DEEP LIMIT" in got["T M H1"]["prompt"]
     assert "SHAPE TEXT" not in got["T M E1"]["prompt"]
