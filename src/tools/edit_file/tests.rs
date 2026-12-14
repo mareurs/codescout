@@ -8356,3 +8356,16 @@ async fn edit_file_on_an_already_broken_file_does_not_list_syntax() {
 
     assert_eq!(out["checked"], json!([]), "{out}");
 }
+
+#[test]
+fn the_three_content_writers_ask_for_the_write_answers_guide() {
+    use crate::tools::symbol::EditCode;
+    let none = json!({});
+    assert_eq!(EditFile.relevant_guide_topic(&none), Some("write-answers"));
+    assert_eq!(
+        CreateFile.relevant_guide_topic(&none),
+        Some("write-answers")
+    );
+    assert_eq!(EditCode.relevant_guide_topic(&none), Some("write-answers"));
+    assert!(crate::prompts::topic_body("write-answers").is_some());
+}

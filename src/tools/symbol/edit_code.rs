@@ -191,6 +191,12 @@ impl Tool for EditCode {
         })
     }
 
+    /// `lines` and `checked` on this tool's answer are explained once per session by the
+    /// `write-answers` guide (CAP-18).
+    fn relevant_guide_topic(&self, _result: &Value) -> Option<&str> {
+        Some("write-answers")
+    }
+
     fn param_aliases(&self) -> crate::tools::param_alias::AliasMap {
         &[
             ("file_path", "path"),

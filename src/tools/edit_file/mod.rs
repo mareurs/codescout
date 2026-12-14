@@ -541,6 +541,12 @@ impl Tool for EditFile {
         })
     }
 
+    /// `lines` and `checked` on this tool's answer are explained once per session by the
+    /// `write-answers` guide (CAP-18).
+    fn relevant_guide_topic(&self, _result: &Value) -> Option<&str> {
+        Some("write-answers")
+    }
+
     fn param_aliases(&self) -> crate::tools::param_alias::AliasMap {
         // The shared 3-pair path family plus `("content", "body")`, so this is a
         // hand-written array rather than `crate::fs::PATH_PARAM_ALIAS_MAP` —
