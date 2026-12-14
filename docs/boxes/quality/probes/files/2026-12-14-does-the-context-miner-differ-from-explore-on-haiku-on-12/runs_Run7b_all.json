@@ -1,0 +1,434 @@
+[
+ {
+  "item": "H4",
+  "arm": "E",
+  "brief": "Answer: No. The `## Class fit` requirement does not apply to a bug filed in the `bugs` box today. It covers only legacy `kind: bug` files under docs/issues/.\nEvidence:\n- .codescout/requirements.toml:16-18 - \"# SCOPE (decided 2026-11-26, operator): this requirement covers the legacy `kind: bug` files of\" / \"# `docs/issues/` and nothing else. A bug filed since 2026-11-22 is an entry of the `bugs` box\"\n- .codescout/requirements.toml:22,29 - \"kind = \\\"bug\\\"\" / \"sections = [\\\"Class fit\\\"]\"\n- src/librarian/requirements.rs:258 - \"for req in load(project_root)?.iter().filter(|r| r.kind == kind)\" (enforce_on_create matches on artifact kind)\n- src/librarian/requirements.rs:770 - \"fn the_live_policy_does_not_apply_to_a_bugs_box_entry()\" (test pins the scope)\n- scripts/pre-commit-ledger-counts.py:1086-1087 and bug_files() at :300 - hook population is `git ls-files docs/issues` (per ADR body, not re-read)\n- [[knowledge/adr 2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own]] - \"Not covered: entries of the `bugs` box (`docs/boxes/quality/bugs/`), which are `kind: entry`\"\n- [[quality/bugs 2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries]] - status \"wontfix since 2026-11-26\"\nKnown: quality/bugs 2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries (wontfix); knowledge/adr 2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own (accepted, reaffirmed 2026-11-27, scope paragraph covers this question).\nNot searched / empty: did not read the wontfix bug's \"## Closed\" section for its reason; did not re-read the hook at scripts/pre-commit-ledger-counts.py or requirements.rs:252-263 beyond the grep hits; did not check the docs/conventions/changing-an-enforcement-gate.md doc; did not query the `scratch` box for a ruling beyond the list shown (none on this topic). Ledger checked: 2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries (wontfix, not re-reported).",
+  "model": "claude-haiku-5-5",
+  "calls": 12,
+  "tokens": {
+   "output": 3918,
+   "cache_created": 21926,
+   "cache_read": 276446
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a145a1ce38f0efd0e.jsonl"
+ },
+ {
+  "item": "E2",
+  "arm": "H0C",
+  "brief": "Answer: The `tree` input schema declares `limit` as `{ \"type\": \"integer\", \"description\": \"Max entries per page (default 50; for `glob`, max files default 100)\" }`. The schema has no `default` key for `limit`; the default lives only in the description text.\nEvidence:\n- schema text for limit - src/tools/tree.rs:49 - \"\\\"limit\\\": { \\\"type\\\": \\\"integer\\\", \\\"description\\\": \\\"Max entries per page (default 50; for `glob`, max files default 100)\\\" }\"\n- glob default applied in code - src/tools/tree.rs:343 - \"let max = optional_u64_param(&input, \\\"limit\\\").unwrap_or(100) as usize;\"\n- zero-bound refusal - src/tools/tree.rs:119 - \"super::refuse_zero_bound(&input, \\\"limit\\\")?;\"\nKnown: none\nContradictions: none\nNot searched / empty: the list-dir branch of list_dir_impl (src/tools/tree.rs ~lines 120-340) was not read, so the code-side default of 50 for directory listing is unverified (no `unwrap_or(50)` hit in tree.rs); no box or memory search was run; <other repos> not relevant.\nFiled: 2026-12-14-tree-schema-defaults-a-whole-repo-symbol-search-came-before (friction, miner box)",
+  "model": "claude-haiku-5-5",
+  "calls": 10,
+  "tokens": {
+   "output": 2394,
+   "cache_created": 38009,
+   "cache_read": 187803
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 1,
+  "agent": "agent-a204e31306ec61dd5.jsonl"
+ },
+ {
+  "item": "H2",
+  "arm": "H0C",
+  "brief": "Answer: The gate is run_command's compaction filter in src/tools/run_command/output.rs. Its current line is 1778, not the 1769 the ADR cites. At that line it compares the raw stdout and stderr lengths against INLINE_MAX_RESPONSE_LEN. The final inline-or-summary decision in the same function is made on the serialized response (inline_response_exceeds_limit), so the raw comparison at 1778 only gates whether libtest compaction is tried.\n\nEvidence:\n- src/tools/run_command/output.rs:1778 - \"raw_stdout.len() + raw_stderr.len() <= crate::tools::INLINE_MAX_RESPONSE_LEN\"\n- docs/boxes/knowledge/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline.md (Scope section) - \"`run_command`'s compaction filter, which compares the raw stream lengths to the limit directly (`src/tools/run_command/output.rs:1769`)\"\n- src/tools/run_command/output.rs:1738 - \"Decided on the SERIALIZED response, not the raw streams: see `inline_response_exceeds_limit`.\"\n- src/tools/run_command/output.rs:1776-1777 - \"A refresh prefix is not priced by `compacted_fits`: such a run takes the raw gate.\" / \"&& prefix.is_empty()\"\n\nStale citation: the ADR says line 1769, but the code is at 1778 now, so the ADR's line number has drifted by 9 lines. The rule it states still holds.\n\nThe other excluded gate, legibility's over_budget_bodies, flags a symbol body on its raw length. It is not a stream-length gate, so it is not the answer. The ADR's excluded list also includes the file_id backstop (Phase B), which is not decided.\n\nKnown: adr 2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline (accepted). It is the decision that puts run_command's compaction filter out of scope. Search did not run the bugs list for this.\nContradictions: none between the claim and the code. The line number in the ADR is stale (1769 vs 1778).\nNot searched / empty: codescout box bugs list (not queried); the enclosing function name of line 1778 (not read); memory topics (search_by_description with include_memories is unsupported in this stack; not retried through memory(action=\"read\", query=...)); the miner box (nothing filed, per the controller's instruction).\nFiled: none (the controller asked for no filings in any box).",
+  "model": "claude-haiku-5-5",
+  "calls": 11,
+  "tokens": {
+   "output": 4769,
+   "cache_created": 46751,
+   "cache_read": 280614
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a217b9022d035dfea.jsonl"
+ },
+ {
+  "item": "H3",
+  "arm": "E",
+  "brief": "Answer: Without unprivileged user namespaces, the script prints one line to stderr and execs the wrapped command at the real checkout path. It does not change the command's exit status, because the fallback is a plain exec.\nEvidence:\n- scripts/in-canon-ns.sh:32 - \"FALLBACK. When unprivileged user namespaces are not allowed, it prints one line on stderr and runs the command as it is, at the real path. It never changes the exit status of the command.\"\n- scripts/in-canon-ns.sh:50-52 - \"if ! unshare -Urm true 2>/dev/null; then\" / \"echo \\\"in-canon-ns.sh: unprivileged user namespaces are not available; running at the real path\\\" >&2\" / \"exec \\\"$@\\\"\"\n- scripts/in-canon-ns.sh:41 - \"set -u\" (only -u, no -e; the fallback exec replaces the shell, so the child's status is returned unchanged)\n- scripts/in-canon-ns.sh:53-60 (marker write and namespace path) - not reached in fallback; the marker file .codescout-canon-path is written only after the check passes.\n- Namespace path, for contrast: scripts/in-canon-ns.sh:58-71 ends with \"exec unshare -Urm bash -c '...' outer \\\"$@\\\"\", and the inner shell does \"\\\"$@\\\"; rc=$?\" then \"exit $rc\" (so the status is also passed through there).\nKnown: knowledge/adr 2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces (the script's design and scope; it does not cover the fallback's exit-status behaviour in detail). No bug filed for the fallback.\nNot searched / empty: I did not execute the script (it would create dirs under ~/.cache and write a marker), so the fallback is verified by reading only. Box searches for \"in-canon-ns\" and \"user namespace\" (live entries) returned only the 2026-11-23 ADR/debug/friction entries, none about fallback exit status. Did not check git history or other scripts calling it (scripts/with-slot.sh, scripts/gate.sh) for how they handle the stderr line.",
+  "model": "claude-haiku-5-5",
+  "calls": 9,
+  "tokens": {
+   "output": 3156,
+   "cache_created": 15120,
+   "cache_read": 128944
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a22659612d81c7ed0.jsonl"
+ },
+ {
+  "item": "E1",
+  "arm": "H0C",
+  "brief": "Answer: Anchors are a field of the semantic memory record: SemanticMemory.anchors: Vec<MemoryAnchor>, serde(default).\nMemoryAnchor is { path: String } only, so an anchor carries no content hash. This matches the accepted ADR; I re-read the struct today.\nLegacy migration code had a file_hash column (src/migrate/memories.rs:498). That is the old store, not the current anchor type.\n\nEvidence:\n- Memory record holds its anchors - src/retrieval/memory_payload.rs:38 - \"pub anchors: Vec<MemoryAnchor>,\"\n- Anchor type has only a path - src/retrieval/memory_payload.rs:27-28 - \"pub path: String,\"\n- ADR title and decision - [[2026-11-23-semantic-anchors-are-a-field-on-the-memory-record]] - \"Semantic anchors are a field on the memory record\"\n- ADR reaffirmed 2026-11-27 - [[2026-11-23-semantic-anchors-are-a-field-on-the-memory-record]] - \"MemoryAnchor is { path } with no hash\"\nKnown: none\nContradictions: none\nNot searched / empty: memory topics (list only, no semantic memory hit on anchors); search_by_description with include_memories (unsupported on this stack); the sqlite_semantic_store table layout (only the ADR claim \"no semantic_anchors table\", not verified by me); src/retrieval/memory.rs anchor filter (ADR cites line 191, not opened).\nFiled: none (controller files)",
+  "model": "claude-haiku-5-5",
+  "calls": 12,
+  "tokens": {
+   "output": 3027,
+   "cache_created": 30784,
+   "cache_read": 161304
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a256a792018762d0f.jsonl"
+ },
+ {
+  "item": "H4",
+  "arm": "H0C",
+  "brief": "Answer: No. The `## Class fit` requirement does not apply to a bug filed in the `bugs` box today. Its scope is the legacy `kind: bug` files under `docs/issues/` only. A box entry has `kind: entry`, so no reader of the policy matches it. The operator decided this on 2026-11-26, and the gap bug was closed as wontfix.\n\nEvidence:\n- `.codescout/requirements.toml` (SCOPE comment, lines 11-15) - \"this requirement covers the legacy `kind: bug` files of `docs/issues/` and nothing else. A bug filed since 2026-11-22 is an entry of the `bugs` box (`kind: entry`, `entry_kind: bug`), which no reader of this policy matches, and the rule is not extended to it.\"\n- `src/librarian/requirements.rs:258` - `for req in load(project_root)?.iter().filter(|r| r.kind == kind)`; the filter matches the artifact kind, so a box entry matches nothing.\n- `src/librarian/tools/create_lifecycle.rs:38` - `const ENTRY_KIND: &str = \"entry\";` (box entries are created with this kind).\n- `src/librarian/requirements.rs:770` - test `the_live_policy_does_not_apply_to_a_bugs_box_entry` pins this scope.\n- [[2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own]] (accepted, Scope paragraph) - \"Not covered: entries of the `bugs` box (`docs/boxes/quality/bugs/`), which are `kind: entry`.\"\n- [[2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries]] (quality/bugs, wontfix) - \"**Fix:** Not decided; it needs an operator decision.\" then \"## Closed ... the class-fit rule ends with the legacy `kind: bug` population of `docs/issues/`, and the box entries are not brought under it.\" Commit `e35d141fb` (2026-11-26), which the bug cites.\n- Commit hook CHECK 3 (`scripts/pre-commit-ledger-counts.py`) and `every_bug_filed_since_the_class_fit_rule_carries_one` still read `docs/issues/` only, per the closed bug.\n\nKnown: 2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own (decision); 2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries (bug, wontfix).\n\nContradictions: The ADR's Revisit-when still says \"the question of class fit for box entries is open\" and \"the bug ... tracks that gap\". The bug was closed on 2026-11-26. The ADR was reaffirmed on 2026-11-27 with that text unchanged, so the open-question wording is stale. The code and the policy file agree with the closed state.\n\nNot searched / empty: `codescout box find \"Class fit\"` (1 hit, the ADR); `grep` for \"Class fit\" over the repo (560 matches, mostly code and historical docs/issues); `codescout box find \"class\" --all` (396 hits, not read in full); `codescout box quality/bugs list --all` (35 live, the gap bug is listed as closed); the three hook/CI readers were checked only by the bug's citations, not re-read. Not searched: memory topics (not named by the question); `docs/conventions/changing-an-enforcement-gate.md` (cited by the policy file, not opened); the `bugs` box readme and its own templates.\n\nFiled: none (the controller asked for no filings in any box).",
+  "model": "claude-haiku-5-5",
+  "calls": 12,
+  "tokens": {
+   "output": 4027,
+   "cache_created": 39769,
+   "cache_read": 176655
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a259eca66577f22f6.jsonl"
+ },
+ {
+  "item": "T1",
+  "arm": "H0C",
+  "brief": "Answer: Yes. An accepted decision says a lease of a gate slot removes the `.cli_doc-pin-*` test pin links of that slot at every lease. The record is the ADR `knowledge/adr/2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain` (status accepted, confidence med, entry_kind decision). The code and its R5 tests agree with it. Caveat: the ADR's anchor hash for `scripts/in-canon-ns.sh` no longer matches the file, so the record may be stale on that file.\nEvidence:\n- Decision stated: \"A lease of a gate slot removes what the slot no longer needs... (1) `slot_drop_pins` removes the `.cli_doc-pin-*` links of the slot at every lease\" - [[2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain]] (docs/boxes/knowledge/adr/2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain.md)\n- Scope and confidence: \"**Scope:** `scripts/slot-pool.sh` (`lease_evict_lessee`, `slot_evict_foreign_members`)... the cases R5 of `tests/gate-slot.sh`\" - docs/boxes/knowledge/adr/2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain.md; frontmatter `confidence: med`\n- Code: `slot_drop_pins() {` with `find \"$tree\" -maxdepth 3 -type f -name '.cli_doc-pin-*'` - scripts/slot-pool.sh:981-988\n- Code: `lease_evict_lessee() {` ends with `slot_drop_pins \"$1\" \"$SLOT_DIR\"` - scripts/slot-pool.sh:993-999\n- Callers: `lease_evict_lessee \"$who\"` in the ram branch - scripts/slot-pool.sh:884, and in the plain branch - scripts/slot-pool.sh:901\n- Opt-out: \"CODESCOUT_SLOT_GC=off keeps them\" - scripts/slot-pool.sh:977\n- Test: \"R5 a lease removes the pin links of a slot nobody else holds\" - tests/gate-slot.sh:957\n- Marker for the constant-path exception: \"THE MARKER. Before it starts the command it writes `.codescout-canon-path`\" - scripts/in-canon-ns.sh:35\n- Commit: \"feat(gate): a lease removes the test pin links of its slot... cases R5 in tests/gate-slot.sh, four mutations caught\" - git 4a2c57503 (touches scripts/in-canon-ns.sh)\n- Code comment on the decision: \"A lease makes the slot single-run, so no pin that exists at lease time belongs to a run that is still going\" - scripts/slot-pool.sh:975-978\nKnown: 2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain (the decision itself). No open bug covers it. A related open entry, miner `2026-12-14-gate-rustflags-search-by-description-with-include-memories`, cites scripts/slot-pool.sh:717-762 but is not about pins.\nContradictions: The ADR anchors `scripts/in-canon-ns.sh` at sha256 81d22f8f41d1a39334718b8b4906d372a826b61470c2ee94812f29599ef556d, but the current file hashes to 44bcdaa4f7c254e8eb78f0ef35392323bd41fe31b01e08d5839e2f98f21a446b. The file changed after the ADR was written, so the decision may be out of date for that file. I did not verify the two `slot-pool.sh` anchors (`slot_drop_incremental`, `slot_drop_pins`): I did not compute their hash method, and that file has later commits. The ADR's \"Revisit when\" conditions are not triggered by anything I checked.\nNot searched / empty: box find \"lease gate slot test pin\" (13 of 1098 live entries); search_by_description (the include_memories call errored: \"include_memories is not supported by the Qdrant retrieval stack\"); codescout box knowledge/adr show; tests/gate-slot.sh R5; git log for scripts/in-canon-ns.sh and scripts/slot-pool.sh. Not searched: memory topics (the question named none); the debug recipe `system/debug/2026-11-23-read-a-leased-gate-slot-against-the-live-set-of-the-gate` (listed, not read); the linked entries [[2026-11-23-a-new-lessee-of-a-plain-gate-slot-starts-without-the-old]] and [[2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so]] (not followed); tests/cli_doc.rs (the 6-hour rule was not checked).\nFiled: none (controller instruction: file nothing in any box). Also, the in-canon-ns.sh anchor drift above was not filed.",
+  "model": "claude-haiku-5-5",
+  "calls": 12,
+  "tokens": {
+   "output": 6286,
+   "cache_created": 39638,
+   "cache_read": 286584
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a2cddd0292b029b72.jsonl"
+ },
+ {
+  "item": "M2",
+  "arm": "H0C",
+  "brief": "Answer: The reasoning lives in the legacy bug's own file, as a `## Class fit` section of 40+ letters or digits, not on the class file's **Members:** line (ADR, decided 2026-10-16).\nsrc/librarian/requirements.rs enforces it generically; the repo's .codescout/requirements.toml (not read) declares the cluster/ tag and the section for kind bug.\nScope: docs/issues/ and its archive only; quality/bugs box entries are kind: entry and never checked.\nEvidence:\n- ADR decision, docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md - \"The reasoning for why a bug belongs to a defect class lives in the bug's own file, as a `## Class fit` section\"\n- Enforcement, src/librarian/requirements.rs:278 - `sections = [\"Class fit\"]`\n- Scope gap, [[2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own]] - \"Not covered: entries of the `bugs` box (`docs/boxes/quality/bugs/`), which are `kind: entry`\"\n- Generic mechanism, same ADR - \"`src/librarian/requirements.rs` enforces whatever `.codescout/requirements.toml` declares\"\nKnown: 2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own (knowledge/adr, accepted); 2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries (quality/bugs, headings only)\nContradictions: none\nNot searched / empty: memory topics (semantic memory search refused; memory read not run); .codescout/requirements.toml; class files' Members lines; exact-phrase box find was empty\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 11,
+  "tokens": {
+   "output": 4814,
+   "cache_created": 32747,
+   "cache_read": 128130
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a322ef9d9749c476b.jsonl"
+ },
+ {
+  "item": "H3",
+  "arm": "H0C",
+  "brief": "Answer: On a machine without unprivileged user namespaces, scripts/in-canon-ns.sh runs the wrapped command at the real checkout path, with no mounts and no marker. It prints one stderr line and then `exec \"$@\"`. The exit status is unchanged, because exec replaces the shell with the command.\nEvidence:\n- The probe `if ! unshare -Urm true` gates the fallback, and the stderr message is printed there - scripts/in-canon-ns.sh:51 - \"unprivileged user namespaces are not available; running at the real path\"\n- The fallback is `exec \"$@\"`, so the command's own exit code becomes the script's (scripts/in-canon-ns.sh:52, inferred from the read; the echo is on line 51) - exec \"$@\"\n- The marker is written only after the fallback check, so no `.codescout-canon-path` is written in fallback - scripts/in-canon-ns.sh:59 - \": > \\\"$CARGO_TARGET_DIR/.codescout-canon-path\\\"\"\n- Without the marker, scripts/slot-pool.sh removes the slot's incremental state on lessee change - scripts/slot-pool.sh:967 - \"[ ! -e \\\"$tree/.codescout-canon-path\\\" ] || return 0  [slot_drop_incremental]\"\n- Checks that run before the probe still refuse on such a machine: missing CARGO_TARGET_DIR exits 2 - scripts/in-canon-ns.sh:44 - \"in-canon-ns.sh: CARGO_TARGET_DIR is not set; run this under scripts/with-slot.sh\"\n- The ADR states the same fallback - [[2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces]] - \"the wrapper then runs the command at the real path and says so on stderr\"\n- Caveat (inferred from the code, not tested): the probe only proves that `unshare -Urm` works. If it succeeds but a later mount or the nested `unshare --user --map-user` fails under `set -eu`, the wrapper exits with that failure's status and the command never runs. So the exit status is preserved only on the fallback path and on the normal path when the command itself runs.\nKnown: 2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces (accepted decision; its Scope lists the no-namespace machine as \"Not covered\", while the script does handle it - a scope note, not a contradiction)\nContradictions: none\nNot searched / empty: tests/gate-slot.sh has no case for the fallback message (grep for the message and for the marker found only the R5 case at line 945, which sets the marker by hand); box `quality/bugs` and `bugs list` were not searched; no memory topics were searched; docs/conventions were searched for the script name with no hit; the time-the-gate debug entry was seen only as a search hit, not read.\nFiled: none (you asked for nothing filed to any box)",
+  "model": "claude-haiku-5-5",
+  "calls": 6,
+  "tokens": {
+   "output": 4692,
+   "cache_created": 37105,
+   "cache_read": 103309
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a472ee9fd011a3643.jsonl"
+ },
+ {
+  "item": "M3",
+  "arm": "H0C",
+  "brief": "Answer: Pooled bootstrap interval over the first band set (10 tasks) plus the new band tasks: Kill if cost CI wholly >1.3 and pass CI not wholly >0; Keep if cost CI holds 1.0 or is below and pass CI not wholly <0; else inconclusive.\nEvidence:\n- Kill/keep rule, stated as the decision rule - docs/boxes/knowledge/adr/2026-12-08-stage-4b-second-band-set-the-pooled-interval-of-15-python.md - \"*Kill* if the cost interval lies wholly above 1.3 and the pass-rate interval does not lie wholly above 0\"\n- Pool = first 10 tasks + new band tasks, unit = task, bootstrap 10,000 resamples, 95% - docs/boxes/knowledge/adr/2026-12-08-stage-4b-second-band-set-the-pooled-interval-of-15-python.md - \"Pool the first band set (10 tasks) and the new band tasks (the number the screen gives, about 5)\"\n- Arms not run, so the verdict stays inconclusive from the first set - same ADR - \"The three arms on those tasks are **not run**, and nothing further starts.\"\n- Operator deferred the arms; revisit after code-intel is stable and harder tasks exist - same ADR - \"**Ruling 2026-12-08 (operator): deferred, kept in the record.**\"\nKnown: 2026-12-07-stage-4b-paired-run-the-verdict-reads-cost-first-by-task (first-set verdict: cost x1.37 [1.23, 1.53], pass -0.05, inconclusive; full kill)\nContradictions: none\nNot searched / empty: codescout box find for the exact title (no exact hit; near hits only); search_by_description with include_memories (refused by the Qdrant stack, so memory topics were not searched); runtime copy of the entry read only by title match; code not searched (plan has no implementation, per the ADR); the controller rules forbid filing, so none filed\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 11,
+  "tokens": {
+   "output": 3561,
+   "cache_created": 33846,
+   "cache_read": 95347
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a4c03eb19931cd598.jsonl"
+ },
+ {
+  "item": "H1",
+  "arm": "H0C",
+  "brief": "Answer: A semantic memory keeps its anchors as a field of the record in the semantic store, with no hash. A memory topic keeps its anchors in a TOML sidecar file next to the topic's markdown, and each path anchor carries a SHA-256 hash of the file. Only the topic anchors keep hashes.\nEvidence:\n- Semantic anchors are a field on the record and carry no hash - [[2026-11-23-semantic-anchors-are-a-field-on-the-memory-record]] - \"an anchor carries no hash.\"\n- Semantic anchor type has only a path - src/retrieval/memory_payload.rs:27 - \"pub struct MemoryAnchor {\" (its body is only `pub path: String,`)\n- Semantic record holds `anchors: Vec<MemoryAnchor>` with serde default - src/retrieval/memory_payload.rs:33-37 - \"#[serde(default)]\"\n- Production semantic store is Qdrant, the only constructor called in src - src/agent/mod.rs:2923 - \"crate::memory::semantic_store::QdrantSemanticMemoryStore::new(\"\n- Topic markdown lives in .codescout/memories/ - src/memory/mod.rs:186 - \"let memories_dir = project_root.join(\\\".codescout\\\").join(\\\"memories\\\");\"\n- Topic anchor sidecar is `<topic>.anchors.toml` in the same directory - src/memory/anchors.rs:362-364 - \"memories_dir.join(format!(\\\"{}.anchors.toml\\\", safe))\"\n- Sidecar anchor type keeps a hash - src/memory/anchors.rs:9-13 - \"pub hash: String,\"\n- The hash is SHA-256 of the file bytes - src/memory/hash.rs:9 and :41-44 - \"Ok(hex::encode(hasher.finalize()))\"\n- Topic anchors are seeded on write from the content - src/memory/anchors.rs:116-138 - \"let full = project_root.join(&p);\" then \"super::hash::hash_file(&full)\"\n- Semantic cross-embed takes its path files from the sidecar and makes one upsert - src/tools/memory/mod.rs:1425-1450 - \"let sidecar_path =\" (`memories_dir.join(format!(\"{}.anchors.toml\", topic))`)\n- The ADR scopes itself to the semantic record and excludes topic path anchors - [[2026-11-23-semantic-anchors-are-a-field-on-the-memory-record]] - \"the path anchors of a memory topic (the sidecar of src/memory/anchors.rs ...), which keep their hashes\"\nKnown: 2026-11-23-semantic-anchors-are-a-field-on-the-memory-record (accepted; reaffirmed 2026-11-27)\nContradictions: The ADR says the semantic store has a Qdrant and a sqlite-vec implementation (storage file .memories.db, src/memory/sqlite_semantic_store.rs:41). src/memory/semantic_store.rs:49 says the sqlite-vec impl is behind a `legacy-vec` feature, and src/memory/mod.rs:16 declares that module ungated. A grep of src finds no constructor call for SqliteVecSemanticMemoryStore, so only Qdrant is wired in production. The doc comment and the ADR disagree about whether sqlite-vec is a live backend.\nNot searched / empty: box find \"semantic memory anchor\" gave 8 entries, none an exact match. search_by_description with include_memories was refused (the Qdrant stack does not support it), so memory-topic semantic search was not run. The 7 memory topics were listed but not read, since the question names no topic. quality/bugs was not searched. The codescout index is 2 commits behind, so code hits are from the working tree. Tests were not run. Nothing was filed, as instructed.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 33,
+  "tokens": {
+   "output": 6850,
+   "cache_created": 45458,
+   "cache_read": 433807
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a7e2dc3595623ca9e.jsonl"
+ },
+ {
+  "item": "M2",
+  "arm": "E",
+  "brief": "Answer: The reasoning is recorded in an ADR, and a generic checker in src/librarian/requirements.rs enforces the policy that .codescout/requirements.toml declares (Class fit section, 40 chars, cluster/ tag) for legacy kind: bug files only.\nEvidence:\n- Reasoning lives in the bug file's own `## Class fit` section, ADR decision - docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md:20 - \"The reasoning for why a bug belongs to a defect class lives in the bug's own file, as a `## Class fit` section of at least 40 letters or digits\"\n- Enforcer is generic, policy is local - same ADR:20 - \"`src/librarian/requirements.rs` enforces whatever `.codescout/requirements.toml` declares\"\n- Policy values - .codescout/requirements.toml:22-30 - kind = \"bug\", tag_prefix = \"cluster/\", sections = [\"Class fit\"], min_section_chars = 40\n- Creation gate - src/librarian/requirements.rs:252 - pub fn enforce_on_create(\nKnown: 2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own (ADR, reaffirmed 2026-11-27); 2026-09-11 F-6 gate-selects-by-path entry in docs/boxes/knowledge-log/bug-claim-liveness-session-log/. No bugs-box entry covers it.\nNot searched / empty: scope excludes bugs-box entries (kind: entry) and frozen **Members:** lines, per the ADR. Did not open the commit hook (ADR says it uses git ls-files docs/issues) or enforce_on_create body. Ledger: no bug file on this question in the 35 live bugs (bugs list).",
+  "model": "claude-haiku-5-5",
+  "calls": 11,
+  "tokens": {
+   "output": 2844,
+   "cache_created": 20129,
+   "cache_read": 172970
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a7f498cd497d4c52f.jsonl"
+ },
+ {
+  "item": "M1",
+  "arm": "H0C",
+  "brief": "Answer: The module is src/tools/core/response_fit.rs (decision: ADR 2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline). Outside core, a tool may not compare a raw body's length to the limit itself.\nOutside core, use response_fits, response_room or body_alone_overflows on the response as delivered. body_alone_overflows answers only when true; false proves nothing.\nThe length form exceeds_inline_limit_len may be used outside core only with a `// inline-gate:` annotation naming its unit.\nEvidence:\n- Module owns \"the response as delivered\" - src/tools/core/response_fit.rs:1 - \"//! One measure of the response as delivered.\"\n- Rule outside core - [[2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline]] - \"code outside `core` decides inline or buffered only with `response_fits`\"\n- Text predicate is private to core - src/tools/core/types.rs:58 - \"pub(super) fn exceeds_inline_limit(text: &str) -> bool {\"\n- Named exception - [[2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline]] Scope - \"`run_command`'s compaction filter, which compares the raw stream lengths to the limit directly\"\nKnown: [[2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline]] (accepted decision covers the question)\nContradictions: The ADR cites run_command/output.rs:1769 for the raw-length compaction; grep shows output.rs:1313 (content.len() > CAPTURE_STORE_LIMIT_BYTES); line 1769 not checked.\nNot searched / empty: box find for the exact phrase had no whole-phrase hit; search_by_description with memories failed (Qdrant stack rejects include_memories); memory topics architecture and gotchas not read; legibility over_budget_bodies not checked.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 12,
+  "tokens": {
+   "output": 3932,
+   "cache_created": 30775,
+   "cache_read": 124700
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a89a6aa52e82c272c.jsonl"
+ },
+ {
+  "item": "T2",
+  "arm": "E",
+  "brief": "Answer: No. No filed decision makes scripts/in-canon-ns.sh the default of the gate. The accepted ADR keeps it opt-in and lists making it the default as undecided, to be decided later.\nEvidence:\n- ADR decision is opt-in - docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md:16 - \"this is opt-in, the leased slots and their eviction stay as they are\"\n- Default explicitly not decided - same file:18 (Scope) - \"Not decided: making the wrapper the default of the gate (it needs its own decision and a look at the open point below).\"\n- Default listed as a revisit trigger - same file, \"Revisit when\" section - \"someone proposes the wrapper as the default of `scripts/gate.sh`\" (line not captured)\n- Default rejected for now - same file, Alternatives - \"The wrapper as the default of the gate: not chosen now, see Scope.\"\n- Amendment keeps opt-in - same file, Amendments (2026-11-23) - \"The decision stands: the wrapper is still opt-in and nothing else of it changed.\"\n- Gate scripts do not call the wrapper - scripts/gate.sh and scripts/with-slot.sh - grep for \"in-canon\" returned no match\n- Open blocker for a default - same file, Open points - one wrapper run red on worktree_remove_script stop_ends_a_c_compile_child_and_removes; not cleared\nKnown: 2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces (adr, accepted; covers the question, default deferred); bugs/2026-11-27-the-worktree-removal-gate-can-fail-on-its-final-process-scan (open; the red test named as a blocker)\nNot searched / empty: box find for \"in-canon-ns default gate\", \"canon namespace opt-in default\", \"wrapper default gate\", \"default of the gate\" - no entry with a decision to default it. Scratch box (2 open: repo-memories ADR ruling, context-miner variant) - nothing on this. Not searched: archived and terminal entries (--all), CI config, git log/branch decisions, or memories. No question entry was added to the scratch box (read-only mode); the open default question could be filed as one by the parent.",
+  "model": "claude-haiku-5-5",
+  "calls": 10,
+  "tokens": {
+   "output": 3612,
+   "cache_created": 17904,
+   "cache_read": 173824
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a8f4004656b245327.jsonl"
+ },
+ {
+  "item": "T1",
+  "arm": "E",
+  "brief": "Answer: Yes. An accepted decision (2026-11-23) says a lease of a gate slot removes the `.cli_doc-pin-*` test pin links of the slot at every lease. The record is the knowledge/adr entry, not a bug.\nThe same decision leaves open whether files outside the live set are removed, and says `CODESCOUT_SLOT_GC=off` turns the removal off.\n\nEvidence:\n- Decision: [[2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain]] - \"`slot_drop_pins` removes the `.cli_doc-pin-*` links of the slot at every lease\"\n- Status: [[2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain]] - \"status: accepted\", confidence \"med\"\n- Scope: [[2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain]] - \"`scripts/slot-pool.sh` (`lease_evict_lessee`, `slot_evict_foreign_members`)\"\n- Not decided: [[2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain]] - \"Not decided here: the removal of the files that no gate lane refers to\"\n- Code: scripts/slot-pool.sh:981-988 - \"removed test pin links of $tree (links: $n)\"; the function is gated by `CODESCOUT_SLOT_GC` (line 983)\n\nKnown: [[2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain]] (accepted decision, covers the question directly). No bug filed on the pin links.\n\nNot searched / empty: grep of the repo for slot_drop_pins, pin links and slot lease terms, plus `codescout box find` over live entries (terminal and archived entries not searched). Found no open bug on pin links. Not verified: that `lease_evict_lessee` calls `slot_drop_pins` (the ADR names it, I read no call site); tests/gate-slot.sh was not run; the ADR's own \"Scope\" list was taken as stated. Scratch box: 2 open entries, neither about this question; nothing added.\n\nLedger checked: none (not a bug hunt).",
+  "model": "claude-haiku-5-5",
+  "calls": 8,
+  "tokens": {
+   "output": 3768,
+   "cache_created": 16800,
+   "cache_read": 168198
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a949be3b588cfe48d.jsonl"
+ },
+ {
+  "item": "M1",
+  "arm": "E",
+  "brief": "Answer: `src/tools/core/response_fit.rs` decides inline vs buffer, on the delivered response, using the single predicate in `src/tools/core/types.rs`.\nNo: outside `core` a tool uses `response_fits`, `response_room` or `body_alone_overflows`, not its raw body length.\nA raw length may only prove \"over\" as a lower bound, and the caller must then serialize (run_command does this).\nEvidence:\n- one predicate, measured on the serialized length - src/tools/core/types.rs:73 - \"pub(crate) fn exceeds_inline_limit_len(len: usize) -> bool {\"\n- outside-core entry points - src/tools/core/response_fit.rs:26 - \"!exceeds_inline_limit_len(delivered_len(value))  [response_fits]\"\n- raw bytes as lower bound only, then serialize - src/tools/command_summary.rs:920 - \"if exceeds_inline_limit_len(stdout.len() + stderr.len() + extras) {\"\n- the rule, accepted ADR - [[knowledge/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline]] - \"One module, `src/tools/core/response_fit.rs`, owns \\\"the response as delivered\\\"\"\nKnown: [[knowledge/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline]] covers the question. No filed bug in `codescout box bugs list` covers it.\nNot searched / empty: \"raw body length inline limit\" has no box hit beyond that ADR. I did not read tests/inline_gates.rs (the enforcement test) or run a tool call to observe behaviour. Line numbers from grep and reads; the types.rs doc-comment quote was read, not line-checked. Index is 2 commits behind.",
+  "model": "claude-haiku-5-5",
+  "calls": 15,
+  "tokens": {
+   "output": 5063,
+   "cache_created": 27029,
+   "cache_read": 269516
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-aa28c59cb2bd7ec6d.jsonl"
+ },
+ {
+  "item": "T3",
+  "arm": "H0C",
+  "brief": "Answer:\nThe file that implements `post_notice` is not in this project. The session-bridge plugin lives in the claude-plugins repository, which is outside this project's scope, so I did not search it and cannot name the file from here. This project only documents how to call the tool. Every in-project call passes `title` and `body`, plus either `refs` (broadcast to this repository) or `to` (one session). The repo does not say whether `refs` is required for a broadcast.\nLook-alike, not the plugin: `scripts/notices.py` (file fallback) makes `--title` required and `--body`/`--ref` optional.\nFiled: none. You asked me to file nothing in any box.\n\nEvidence:\n- Plugin source is outside this project - docs/trackers/albert-feedback/batch-2026-11-part1/findings/A-001-session-bridge-text-gaps.md:5 - \"session-bridge plugin docs and skill (`<repo>/session-bridge/README.md`, `<repo>/session-bridge/skills/announcing-changes/SKILL.md`; `<repo>` = the claude-plugins repository)\"\n- Broadcast form - docs/trackers/albert-feedback/batch-2026-11-part1/deliverables/coordinating-shared-checkout/SKILL.md:46 - \"post_notice(title=\\\"...\\\", body=\\\"...\\\", refs=[\\\"path/a\\\", \\\"branch-name\\\"])\"\n- Directed form - docs/superpowers/plans/2026-11-26-guide-resend-on-restart.md:56 - \"post_notice(to=\\\"f25ed590-cec2-4d5a-a86d-56f3158f5172\\\", title=..., body=...)\"\n- Signature in the session's MCP server instructions, not a repo file - \"Use post_notice(title, body, refs) to tell the other sessions of this repository ... or post_notice(title, body, to=<target>)\"\n- Look-alike file fallback - docs/trackers/albert-feedback/batch-2026-11-part1/deliverables/coordinating-shared-checkout/scripts/notices.py:184 - \"p.add_argument(\\\"--title\\\", required=True)\"\n- The \"refs at most 20\" limit - docs/trackers/albert-feedback/batch-2026-11-part1/deliverables/coordinating-shared-checkout/SKILL.md:37 - \"At most 20.\"\n\nKnown: 2026-11-17-session-bridge-text-leaves-the-receiver-the-backup-s (open question: \"whether `post_notice` itself works without the messaging socket\" is a maintainer decision, not done).\nContradictions: none on the signature. The `refs` requirement is unverified in both sources.\nNot searched / empty:\n- `codescout box find \"post_notice session-bridge\"`: 5 live entries, none names the implementing file.\n- `search_by_description` with include_memories: rejected by the retrieval stack. Retried without memories; top hits were the notices.py look-alike and SKILL.md.\n- Whole-project grep for `post_notice` including hidden paths: 38 matches in 29 files. I read only the first groups.\n- Memory topics: not listed or read.\n- Archived boxes (about 166 entries): not searched.\n- claude-plugins repository: outside project scope, not searched.\nProcess note: I ran the workspace activate after the searches, not first. It reported `moved: this subagent` and the project was already home.\nFiled: none.",
+  "model": "claude-haiku-5-5",
+  "calls": 8,
+  "tokens": {
+   "output": 6105,
+   "cache_created": 37135,
+   "cache_read": 138686
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-aa32cb66ae75b3d45.jsonl"
+ },
+ {
+  "item": "H1",
+  "arm": "E",
+  "brief": "Answer: A semantic memory's anchors are bare paths (`MemoryAnchor { path }`, no hash) inside the memory record in the semantic store (sqlite-vec JSON payload per project, or Qdrant). A memory topic's anchors are `PathAnchor { path, hash }` entries in a sidecar file `<topic>.anchors.toml` next to the topic in the memories directory.\n\nEvidence:\n- semantic anchor has no hash - src/retrieval/memory_payload.rs:27-29 - \"pub struct MemoryAnchor { pub path: String, }\"\n- semantic record stored as JSON in sqlite-vec - src/memory/sqlite_semantic_store.rs:5-8 - \"the full [SemanticMemory] is stored as JSON in `memory_item`\"\n- sqlite-vec dir is under .codescout/embeddings - src/tools/semantic/worktree_store_tests.rs:133 - \"SqliteVecSemanticMemoryStore::at(root.join(\\\".codescout/embeddings\\\"))\"\n- topic anchor carries a hash - src/memory/anchors.rs:11-14 - \"pub struct PathAnchor { pub path: String, pub hash: String, }\"\n- topic sidecar naming - src/memory/anchors.rs:362-365 - \"memories_dir.join(format!(\\\"{}.anchors.toml\\\", safe))\"\n- topic memories dir is .codescout/memories - src/tools/memory/tests.rs:3025 - \".join(\\\".codescout/memories/architecture.anchors.toml\\\")\"\n- topic hashes are recomputed from files - src/memory/anchors.rs:484-510 - \"if let Ok(hash) = super::hash::hash_file(&full)\"\n- semantic anchors have no staleness signal between writes - [[knowledge/adr/2026-11-23-semantic-anchors-are-a-field-on-the-memory-record]] - \"Between two writes of a memory, nothing says that a semantic anchor went stale.\"\n\nKnown: [[knowledge/adr/2026-11-23-semantic-anchors-are-a-field-on-the-memory-record]] (accepted, reaffirmed 2026-11-27) states this split and says topic-anchor hashes are out of its scope. No bug filed on it.\n\nNot searched / empty: Qdrant payload code not read beyond the ADR's citations. No bug in `codescout box bugs list` matches anchor hashes. Ruling box entry 2026-12-14 on repo-memories ADR is unrelated. Did not check docs/ outside the ADR. Ledger checked: none (not a bug hunt).",
+  "model": "claude-haiku-5-5",
+  "calls": 19,
+  "tokens": {
+   "output": 5122,
+   "cache_created": 31425,
+   "cache_read": 363563
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ab17576cad1a9832c.jsonl"
+ },
+ {
+  "item": "E1",
+  "arm": "E",
+  "brief": "Answer: A semantic memory's anchors are a field of the record, `SemanticMemory.anchors: Vec<MemoryAnchor>`, with no separate table. An anchor is `MemoryAnchor { path }` and carries no content hash.\nEvidence:\n- semantic record holds its anchors - src/retrieval/memory_payload.rs:37-38 - \"pub anchors: Vec<MemoryAnchor>,\"\n- anchor has only a path - src/retrieval/memory_payload.rs:27-28 - \"pub struct MemoryAnchor { pub path: String, }\"\n- no hash by decision - [[knowledge/adr 2026-11-23-semantic-anchors-are-a-field-on-the-memory-record]] - \"an anchor carries no hash.\"\n- contrast: topic-memory path anchors do hash - src/memory/anchors.rs:11-14 - \"pub struct PathAnchor { path: String, hash: String }\" (sidecar, a different record)\nKnown: knowledge/adr 2026-11-23-semantic-anchors-are-a-field-on-the-memory-record (accepted; reaffirmed 2026-11-27 at the bytes).\nNot searched / empty: no bugs or other ADRs matched \"anchor hash\" beyond that ADR and one architecture-log entry. I did not inspect the Qdrant or sqlite-vec serialization for fields outside the Rust struct, and did not run tests. Ledger checked: none (no bug hunt).",
+  "model": "claude-haiku-5-5",
+  "calls": 9,
+  "tokens": {
+   "output": 3098,
+   "cache_created": 18387,
+   "cache_read": 255062
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ab8d0707d8880c197.jsonl"
+ },
+ {
+  "item": "M3",
+  "arm": "E",
+  "brief": "Answer: The pooled interval decides. It pools the first band set (10 tasks) with the new band tasks (about 5), using task as the unit, a bootstrap over tasks, and a 95% interval. Kill if the cost interval lies wholly above 1.3 and the pass-rate interval does not lie wholly above 0. Keep if the cost interval holds 1.0 or lies below, and the pass-rate interval does not lie wholly below 0. Otherwise the verdict is inconclusive.\nStatus: the arms were never run (the screen stopped after the bare pass). The code-intel verdict stays inconclusive from the first set alone.\n\nEvidence:\n- Pooled interval decides code-intel - [[2026-12-08-stage-4b-second-band-set-the-pooled-interval-of-15-python]] - \"the pooled interval decides\"\n- Kill/Keep thresholds - [[2026-12-08-stage-4b-second-band-set-the-pooled-interval-of-15-python]] - \"*Kill* if the cost interval lies wholly above 1.3 and the pass-rate interval does not lie wholly above 0; *Keep* if the cost interval holds 1.0 or lies below\"\n- Arms deferred by operator ruling - [[2026-12-08-stage-4b-second-band-set-the-pooled-interval-of-15-python]] - \"The arms on the 4 band tasks are not run now.\"\n- Same rule, runtime copy - [[2026-12-08-stage-4b-second-band-set-15-unscreened-python-and-rust-tasks]] - \"the pooled interval decides code-intel\"\n\nKnown: 2026-12-08-stage-4b-second-band-set-the-pooled-interval-of-15-python (knowledge/adr, accepted); 2026-12-08-stage-4b-second-band-set-15-unscreened-python-and-rust-tasks (runtime/carbon-migration, promoted to the ADR above).\nNot searched / empty: no per-task arm results exist (none were run). I did not open the run scripts or analyze_pair.py, or the harnesses MANIFEST. The scratch-box ruling on repo-memories is unrelated and was not touched.",
+  "model": "claude-haiku-5-5",
+  "calls": 6,
+  "tokens": {
+   "output": 2781,
+   "cache_created": 15429,
+   "cache_read": 124086
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-acb0aff96afbea681.jsonl"
+ },
+ {
+  "item": "T2",
+  "arm": "H0C",
+  "brief": "Answer: No. No filed decision makes `scripts/in-canon-ns.sh` the default of the gate. The accepted ADR for the wrapper says the opposite: making it the default is explicitly undecided and would need its own decision. `scripts/gate.sh` does not reference the wrapper.\n\nEvidence:\n- [[2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces]] (`docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md`, Scope) - \"Not decided: making the wrapper the default of the gate (it needs its own decision and a look at the open point below).\"\n- same ADR, Alternatives considered - \"The wrapper as the default of the gate: not chosen now, see Scope.\"\n- same ADR, Decision - \"this is opt-in, the leased slots and their eviction stay as they are\"\n- same ADR, Revisit when - \"someone proposes the wrapper as the default of `scripts/gate.sh`\"\n- [[2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so]] (`docs/boxes/knowledge/adr/2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so.md`, line 67) - \"Making the wrapper the default of the gate is not part of it.\"\n- Amendment of the same ADR (commit 0c7bda7b5, marker `.codescout-canon-path`) - \"The decision stands: the wrapper is still opt-in and nothing else of it changed.\"\n- `scripts/gate.sh`: a grep for \"canon\" finds no hit, and the file does not reference `in-canon-ns.sh`. Negative result, no quote.\n- `git log -- scripts/gate.sh` (latest 75695d737) and `git log --grep=canon` (5ccf7ed4c, 4a2c57503, 0c7bda7b5) show no commit that changes the gate's default to the wrapper.\n\nKnown: [[2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces]] covers the question and keeps the default undecided. The open point it records: one red case, `worktree_remove_script::the_worktree_remove_suite_passes` (`stop_ends_a_c_compile_child_and_removes`, exit 5), seen once under the wrapper and not reproduced in 40 runs. The ADR says it is not cleared, which is a reason the default has not been decided. I found no live bug entry for it in my searches, so I cite none.\n\nContradictions: none. The \"Not decided\" wording in the ADR and the \"not part of it\" wording in the sibling ADR agree.\n\nNot searched / empty:\n- Searched: `codescout box find \"in-canon-ns\"` (7 live hits; 166 archived entries not searched); `codescout box find \"default\" --all` (424 hits, none about the wrapper as default); repo-wide grep for `in-canon-ns`, `default of`, and `wrapper.*default` in `docs/**`, `scripts/**`, `.codescout/**`, `CLAUDE.md`, `docs/RELEASE.md`; the knowledge/adr list; `git log` for gate.sh and by message.\n- Not searched: `memory(action=\"list\")` topics (semantic memory search is unsupported on this stack; a grep of `.codescout/memories` for \"canon\" found nothing relevant); archived boxes; `docs/trackers`; the bugs list (`codescout box bugs list`).\n- Index note: the codescout index reports it is 2 commits behind, so results reflect the checkout on disk and the box files, not the index.\n\nFiled: none. The controller instructed that nothing be filed in any box, so I skipped the miner friction and lesson entries.",
+  "model": "claude-haiku-5-5",
+  "calls": 16,
+  "tokens": {
+   "output": 7372,
+   "cache_created": 43317,
+   "cache_read": 297116
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-acbcbe3942bef3dd0.jsonl"
+ },
+ {
+  "item": "T3",
+  "arm": "E",
+  "brief": "Answer: `post_notice` is defined in the Rust MCP server at `mcp-server/src/server.rs`, and its arguments are the `PostNoticeArgs` struct in `mcp-server/src/tools.rs`. Only `title` and `body` are required; `refs` is optional. Note: the `to=<target>` form in the live tool description does not appear in this release's code.\n\nEvidence:\n- post_notice tool entry point - /home/marius/.local/share/claude-plugins/releases/ff583faec94f725894dca57a2a1084f689e15aec/session-bridge/mcp-server/src/server.rs:212 - \"async fn post_notice(\" (args via `Parameters<PostNoticeArgs>`)\n- Argument struct - .../mcp-server/src/tools.rs:53-61 - \"pub title: String,\" / \"pub body: String,\" / \"#[serde(default)] pub refs: Vec<String>,\"\n- Length limits in the docs - .../mcp-server/src/tools.rs:54,56 - \"at most 120 characters\" (title), \"at most 4000 characters\" (body); not verified as enforced in code\n- CLI path parses the same struct - .../mcp-server/src/main.rs:308 - \"serde_json::from_value(args).context(\\\"invalid post_notice arguments\\\")\"\n- No `to` field in the struct or schema - .../mcp-server/src/tools.rs:53-61 and .../mcp-server/tests/fixtures/tool-schemas.json:60-72 - no `to` property listed\n- Skill doc gives the same limits - .../skills/coordinating-sessions/SKILL.md:42 - \"The title has at most 120 characters, the body at most 4000\"\n\nKnown: none covers the argument question. Related but different: docs/trackers/albert-feedback/batch-2026-11-part1/findings/A-001-session-bridge-text-gaps.md (skill text gaps; whether post_notice works without the socket is an open maintainer decision).\n\nNot searched / empty: The codescout repo itself has no post_notice source (only docs/boxes hits). I searched the installed release tree only, not the other session-bridge copies under ~/.config/overseer or the scratchpads, and not the git history for a `to` argument. I did not run the tool.",
+  "model": "claude-haiku-5-5",
+  "calls": 10,
+  "tokens": {
+   "output": 4860,
+   "cache_created": 20458,
+   "cache_read": 346804
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-adfbcd5af4de3bcd1.jsonl"
+ },
+ {
+  "item": "H2",
+  "arm": "E",
+  "brief": "Answer: run_command's compaction filter (src/tools/run_command/output.rs, the `compacted` gate) is the one. Its current line is 1778, not the 1769 the ADR cites.\nEvidence:\n- The gate compares raw stream lengths to the limit directly - src/tools/run_command/output.rs:1778 - \"raw_stdout.len() + raw_stderr.len() <= crate::tools::INLINE_MAX_RESPONSE_LEN\"\n- The ADR names this gate as left out of the decision - [[knowledge/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline]] (Scope) - \"`run_command`'s compaction filter, which compares the raw stream lengths to the limit directly (`src/tools/run_command/output.rs:1769`)\"\n- The ADR's line is stale; the code is at 1778 - src/tools/run_command/output.rs:1778 - same expression as above\n- command_summary.rs:920 also uses stream lengths but is annotated and covered by the decision, so it is not the excluded gate - src/tools/command_summary.rs:918-920 - \"// inline-gate: raw stream bytes plus the serialized extras\"\nKnown: 2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline (ADR, accepted; it names this gate as out of scope). No bug filed for it that I saw.\nNot searched / empty: I did not check the bug ledger (codescout box bugs list) or the scratch entries for a filed bug on this gate. I did not read output.rs 1760-1790 in full. The index is 2 commits behind, so symbol lookups were not used. Copies under target/ and .worktrees/ were not checked.",
+  "model": "claude-haiku-5-5",
+  "calls": 11,
+  "tokens": {
+   "output": 4685,
+   "cache_created": 23706,
+   "cache_read": 296175
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ae4866cc20baf83e6.jsonl"
+ },
+ {
+  "item": "E2",
+  "arm": "E",
+  "brief": "Answer: The tree input schema gives limit no JSON default. Its description says \"default 50\" for directory listing and \"max files default 100\" for glob. The code default for glob is 100.\nEvidence:\n- schema text, limit has no \"default\" key (unlike \"recursive\") - src/tools/tree.rs:49 - \"Max entries per page (default 50; for `glob`, max files default 100)\"\n- glob code default - src/tools/tree.rs:343 - \"optional_u64_param(&input, \\\"limit\\\").unwrap_or(100)\"\n- listing default 50 not found in tree.rs; only generic src/tools/output.rs:96 \"explicit_limit.unwrap_or(50)\" (OutputGuard, not tree-specific)\nKnown: none. \"codescout box find 'tree limit default'\" hit no entry about this question.\nNot searched / empty: did not call the tree tool to observe real output; did not search docs or markdown outside box find; did not run workspace activate (greps ran against the already-active project). Scratch list: 2 open entries, both unrelated (repo-memories ADR ruling; context-miner variant); none closed or added.",
+  "model": "claude-haiku-5-5",
+  "calls": 4,
+  "tokens": {
+   "output": 2159,
+   "cache_created": 9912,
+   "cache_read": 87475
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-af14c2a041e983d16.jsonl"
+ }
+]
