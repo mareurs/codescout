@@ -1,0 +1,1 @@
+- The top-level `kind` and `status` parameters are `eq` leaves ANDed with `filter`.
