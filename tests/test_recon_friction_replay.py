@@ -95,3 +95,21 @@ def test_register_prints_the_sha256_of_the_file_bytes(tmp_path):
     f = tmp_path / "labels.json"
     f.write_bytes(b"[]")
     assert m.register(f, repo) == hashlib.sha256(b"[]").hexdigest()
+
+
+def test_tokens_take_backticked_words_and_long_words():
+    m = load()
+    assert m.lexical_tokens("the `Foo` rewrite of parser, and `Foo` again") == ["foo", "rewrite", "parser"]
+
+
+def test_lexical_hits_lists_files_with_any_token(tmp_path):
+    import subprocess
+    m = load()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "a.txt").write_text("An Alpha beta\n")
+    (tmp_path / "b.txt").write_text("gamma\n")
+    (tmp_path / "c.txt").write_text("nothing\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    assert m.lexical_hits(tmp_path, ["alpha"]) == {"a.txt"}
+    assert m.lexical_hits(tmp_path, ["alpha", "gamma"]) == {"a.txt", "b.txt"}
+    assert m.lexical_hits(tmp_path, []) == set()

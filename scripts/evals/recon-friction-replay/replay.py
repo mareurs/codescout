@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,3 +87,23 @@ def register(path: Path, repo_root: Path) -> str:
     """SHA-256 of the label file bytes; the file must lie outside the repository."""
     _outside(path, repo_root)
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def lexical_tokens(query: str) -> list[str]:
+    """Backticked spans first, then words of 6 or more letters; lower-cased, deduplicated, in order."""
+    spans = [s.strip().lower() for s in re.findall(r"`([^`]+)`", query)]
+    plain = re.sub(r"`[^`]*`", " ", query)
+    words = [w.lower() for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]{5,}", plain)]
+    return list(dict.fromkeys(t for t in spans + words if t))
+
+
+def lexical_hits(root: Path, tokens: list[str]) -> set[str]:
+    """Tracked files of `root` (relative paths) that contain any token, ignoring case."""
+    hits: set[str] = set()
+    for token in tokens:
+        run = subprocess.run(["git", "-C", str(root), "grep", "-l", "-i", "-F", "-e", token],
+                             capture_output=True, text=True)
+        if run.returncode not in (0, 1):
+            raise RuntimeError(f"git grep failed in {root}: {run.stderr.strip()[:200]}")
+        hits.update(line for line in run.stdout.splitlines() if line)
+    return hits
