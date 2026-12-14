@@ -2,13 +2,14 @@
 kind: entry
 status: current
 title: 'phase-2-hard-gate: the gate after Phase 2'
+anchors:
+- docs/boxes/context-engineering/composition/files/2026-12-14-phase-2-hard-gate-the-gate-after-phase-2/phase-2-hard-gate.md sha256:0ecd4bfa92f3fd3cef3726eaa24d0f5f9100cad2f578cec6e03d507a242ee387
 created: 2026-12-14
 entry_kind: fragment
 log:
 - '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-14 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 status_since: 2026-12-14
-anchors:
-- src/prompts/workspace_onboarding_prompt.md#@phase-2-hard-gate sha256:0ecd4bfa92f3fd3cef3726eaa24d0f5f9100cad2f578cec6e03d507a242ee387
 ---
 
 **Holds:** A HARD-GATE: Phase 2 is done when the user answered or no orphans were found.

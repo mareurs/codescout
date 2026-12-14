@@ -2,13 +2,14 @@
 kind: entry
 status: current
 title: 'phase-5-hard-gate: the gate after Phase 5'
+anchors:
+- docs/boxes/context-engineering/composition/files/2026-12-14-phase-5-hard-gate-the-gate-after-phase-5/phase-5-hard-gate.md sha256:bea22498adda32d51cd3a8a7d5b9cc2a37337e3b5a6814bd11cd1a296ae7d318
 created: 2026-12-14
 entry_kind: fragment
 log:
 - '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-14 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 status_since: 2026-12-14
-anchors:
-- src/prompts/workspace_onboarding_prompt.md#@phase-5-hard-gate sha256:bea22498adda32d51cd3a8a7d5b9cc2a37337e3b5a6814bd11cd1a296ae7d318
 ---
 
 **Holds:** A HARD-GATE: five memories and the system prompt written and verified; retry once, then abort to the user.

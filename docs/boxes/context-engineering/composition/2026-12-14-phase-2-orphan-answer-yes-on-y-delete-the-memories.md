@@ -2,13 +2,14 @@
 kind: entry
 status: current
 title: 'phase-2-orphan-answer-yes: on y, delete the memories'
+anchors:
+- docs/boxes/context-engineering/composition/files/2026-12-14-phase-2-orphan-answer-yes-on-y-delete-the-memories/phase-2-orphan-answer-yes.md sha256:88e9d4bd5438363bdfd6b35e73efb37aa106e3740ace85c752f06b94083d8166
 created: 2026-12-14
 entry_kind: fragment
 log:
 - '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-14 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 status_since: 2026-12-14
-anchors:
-- src/prompts/workspace_onboarding_prompt.md#@phase-2-orphan-answer-yes sha256:88e9d4bd5438363bdfd6b35e73efb37aa106e3740ace85c752f06b94083d8166
 ---
 
 **Holds:** On `y` delete every memory of each orphan with `memory(action: "delete")`, then remove the empty directory.
