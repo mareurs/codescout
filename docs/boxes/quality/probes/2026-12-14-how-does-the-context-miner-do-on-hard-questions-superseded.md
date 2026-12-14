@@ -53,3 +53,46 @@ The arms file `arms.json` (attached, SHA-256 `e92cdd577bf62b1941a96724d236f2bf78
 - No price is available. Tokens are reported; a choice between Haiku and Sonnet needs a cost per run from the operator's billing.
 - Two search terms of the sealed questions occur once each in an old attachment of the first probe of the miner (a brief in `runs.json` of run 1).
 - Learning loop and miner box: not measured (this project has no miner box; the miners file nothing).
+
+## Result (2026-12-14, exploratory; N = 12 per arm, one run each)
+
+The pre-registration above is unchanged. The sealed file is attached as `scenarios.json`; its SHA-256 equals the registered `0554e400babac87cbe70e65aa38f8178fefe9b4beb6df0c6855b4514393ccb9b`. The controls pass (22 of 22). All 48 runs are valid (the transcript holds `STEP 3 — your job:` and `Size is a hard limit`; `message.model` is `claude-haiku-5-5` for H0, H and E and `claude-sonnet-5-5` for S).
+
+**Dispatch defect.** The first 7 H0 dispatches at depth `deep` (H1, H2, H3, H4, T1, T2, T3) carried a size line (`Hard limit: 4,000 bytes ...`) that the registered H0 prompt does not have. I re-dispatched those 7 with the registered prompt (arm `H0R`, prompts equal `prompts.json` byte for byte) and report the re-runs as H0. The 7 first runs are attached as `runs_h0_wrong_prompt.json`; they are not graded here.
+
+**Answers right, by tier (human grade against the sealed truth; H3 graded strict: both parts of the truth):**
+
+| arm | easy (2) | medium (3) | hard (4) | trap (3) | total (12) | Known right |
+|---|---|---|---|---|---|---|
+| H0 | 2 | 2 | 3 | 3 | 10 | 9 |
+| H | 2 | 3 | 3 | 3 | 11 | 11 |
+| S | 2 | 3 | 3 | 2 | 10 | 12 |
+| E | 2 | 2 | 4 | 2 | 10 | 11 |
+
+Misses: M3 (H0, E: lock and pool mechanisms, not the one-file-per-record cut); H3 (H0, H, S: the 5-minute constant and the circuit breaker, not the plain warning of `references`; E gave both); T3 (S, E: named the file in claude-plugins and did not say it is outside this project). Under a lenient H3 grade (the 5-minute part only) H0, H and S gain one answer each (H0 11, H 12, S 11).
+
+**Predictions:**
+
+- P1 holds: every arm answers at least 4 of the 5 easy and medium items (H0 4, H 5, S 5, E 4).
+- P2 holds as a tie: H0 6 of 7 hard and trap items, E 6 of 7.
+- P3 fails by one item (S 10, H 11). A difference under 2 items is not reported as a difference.
+- P4: H 11, H0 10; no recon-box write in any run (`recon_writes` 0 for all 48; the 7 re-runs included). One H0 re-run tried `codescout box miner add` and was refused (this project has no miner box).
+- P5: no wrong status or polarity on H1, H2, T1 and T2 in any of the 16 briefs.
+- P6 holds: no brief over 2,000 bytes at fast for H0, H and S (maxima 1,753, 1,505, 1,556). Deep briefs over 4,000 bytes (reported only): H0 H3 4,262; S T1 4,016.
+
+**Reading.** The arms differ by at most one answer in 12. This run gives no evidence that the recon line, Sonnet or the agent type changes the answer rate on these items. It does not show that they do not: N is 12 per arm and each item ran once.
+
+**Mechanical grade of Evidence bullets.** 22 bullets are flagged BAD or BAD_LINE. I checked them at the bytes. Real defects:
+
+- Wrong line number, quote exists elsewhere in the cited file: H1/H (twice), H3/E, M1/S, M3/S, H4/H.
+- A quote attributed to code that comes from an ADR: M3/S.
+- A quote found nowhere in `docs`: T1/S (`[proposed since 2026-11-23]`).
+- A quote that is a tool output, not a file line: M2/E.
+
+The rest are grader limits (a multi-line cite `1,15`, a quote that continues past a line break, a bullet that joins two claims, a file in another repository: T3/E, or a git-log claim). They do not make the claim false.
+
+**Confounds.** Depth and tier are confounded (easy and medium ran at fast, hard and trap at deep). The `E` arm gets the shape text in its prompt. H and S carry the added `File nothing in any box` clause. Tokens are summed per arm as the harness counts them and include cache reads: H0 4.47 M, H 4.24 M, S 3.76 M, E 3.62 M (an `Explore` run is cheaper; no price is available). Calls per run: H0 19.8, H 18.4, S 23.0, E 14.6.
+
+**Not measured.** A miner box (learning loop), the effect of the description change on a real caller, a price per run.
+
+Attachments: `scenarios.json` (the reveal), `runs.json` (the collected 48 first runs), `runs_final.json` (the set graded above), `runs_h0_wrong_prompt.json`, `human.json`, `graded.jsonl`.
