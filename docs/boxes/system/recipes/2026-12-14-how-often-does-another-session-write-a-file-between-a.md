@@ -1,0 +1,23 @@
+---
+kind: entry
+status: open
+title: How often does another session write a file between a session's read of it and its own write?
+created: 2026-12-14
+entry_kind: recipe
+last_run: 2026-12-14
+log:
+- '2026-12-14 open created codescout:86d4386c-de67-42ca-938c-e821f3e04ba0'
+question: How often does another session write a path between one session's last read or own write of it and that session's next write, per kind of write?
+reads: usage-db
+status_since: 2026-12-14
+---
+
+**Question:** how often does a write of one session land on a file that another session wrote after the first session last looked at it. This sizes CAP-17 (a write names the version it read).
+
+**Run:** `python3 -I <the attached cap17-count.py> .codescout/usage.db`. About 1 minute on 27769 write calls.
+
+**Reads:** `tool_calls` of `.codescout/usage.db`, read-only: `read_file`, `symbols`, `references` (reads) and `edit_file`, `edit_code`, `create_file` (writes), by `path` in `input_json` and `cc_session_id`, ordered by `called_at`. A write counts when the same session read the path before it. The session's own last write also counts as knowing the file. A conflict is a write of another session on that path after that point and before this write.
+
+**Blind spot:** a conflict means a peer wrote the same file in the window, not that the two changes clash: the peer may have changed another part of it. `edit_file` fails by itself when its `old_string` changed, so only a changed text that still matches, and `edit_code replace` of a symbol that the peer rewrote, lose a change silently; the script cannot tell them apart. A read through `grep` or `run_command` (`cat`) is not a read here. Paths are as the caller wrote them (relative or absolute), so the same file under two spellings is two paths. usage.db keeps 30 days.
+
+**Last result (2026-12-14, 2026-11-14 to 2026-12-14):** 27769 writes with a path; 19607 of them follow a read of the same path in the same session. In 181 of those (0.92%) another session wrote the path in between, on 71 paths and 47 sessions. By kind of the late write: `edit_file` 158 of 13909 (1.14%), `edit_code insert` 16 of 2428 (0.66%), `edit_code replace` 5 of 2272 (0.22%), `remove` 1 of 765, `rename` 1 of 181. Used for CAP-17.
