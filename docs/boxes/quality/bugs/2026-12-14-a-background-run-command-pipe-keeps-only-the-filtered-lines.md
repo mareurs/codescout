@@ -1,11 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'A background run_command pipe keeps only the filtered lines: the producer''s stream is lost with no signal in the default Permissive mode'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: bug
 log:
 - '2026-12-14 open created codescout:83f69e80-d732-4bda-b086-0ade997e270e'
+- '2026-12-14 open -> landed codescout:83f69e80-d732-4bda-b086-0ade997e270e'
+- '2026-12-14 landed -> fixed codescout:83f69e80-d732-4bda-b086-0ade997e270e'
 severity: med
 status_since: 2026-12-14
 ---
@@ -22,6 +25,17 @@ status_since: 2026-12-14
 
 **Fix:** splice the same capture into a background command: `spawn_background_command` asks `inject_tee_in` (one splice function, `tee_splice_point`, for both paths), the job keeps the capture path beside `log_path`, and the job's end names the unfiltered stream. The log stays the filter's output.
 
-**Tests added:** none yet.
+**Tests added:** in `src/tools/run_command/tests.rs`: `a_background_pipe_keeps_the_producers_stream_as_unfiltered_output` (RED: `producer_exit_code` was `None`), `a_background_wait_pipe_ends_when_its_filter_does` (RED: the record was still `Running` after 5 s, because the foreground's 4 MiB drain after the filter held a `... | grep -m1 ready` wait open; the background splice now drains nothing), `a_background_command_without_a_pipe_names_no_unfiltered_output` and `a_background_pipe_is_refused_only_when_the_capture_cannot_serve_it`. Three `guide_hint_tests` in `src/server.rs` that used a background pipe as a refusal now send `... | cat`.
 
-**Resume:** implement in a linked worktree with a failing test first.
+**Resume:** fixed on `experiments` (merge `d36ca2fa9`), gate green on the branch. Not released. Open follow-up: when the server dies before a background job ends, its capture and producer-status files stay in the temp dir; the reaper sweeps only `log_path`.
+
+## Fix provenance
+
+- **SHA:** `443dbd893cba10968a487c07e2dffc5359e8ab3d` (`experiments`)
+- **patch-id:** `a329ef81105d57f20143f7f1bd1b60a80a8c06fd`
+- **SHA:** `478297f1bcaf372d621a991a65a36c4c72767dc4` (`experiments`)
+- **patch-id:** `605bc25b08424bf4b6fe2ab5857a7e3822d91f34`
+
+## Closed
+
+Fixed by 443dbd893 and 478297f1b, merged to experiments as d36ca2fa9: a background pipe gets the foreground capture with no drain after the filter, and its record and jobs entry name unfiltered_output and producer_exit_code once it ends.
