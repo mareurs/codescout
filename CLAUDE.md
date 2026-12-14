@@ -38,7 +38,7 @@ Write trackers, issues, bugs, memories, prompts and every other text of this rep
 
 ## Git Workflow
 
-**Open a linked worktree (`.worktrees/<name>`, on its own branch from `experiments`) before you start any work that is more than a one-file doc edit.** The `experiments` checkout is busy: several sessions commit to it at once. A worktree is the only remedy that changes what is shared ([`docs/RELEASE.md`](docs/RELEASE.md) § Commit Discipline). Merge back as that file says. Commit your own finished work at once; do not ask. The one index is shared, so staged or uncommitted work is swept into a peer's commit. Push only when asked. Branch policy, release and ship, citing a fix (SHA + patch-id), and the commit and push rules for this shared checkout → [`docs/RELEASE.md`](docs/RELEASE.md); the step-by-step commit sequence → [`docs/conventions/shared-checkout-commit-sequence.md`](docs/conventions/shared-checkout-commit-sequence.md). Commit style → memory `conventions`; cross-repo `<repo>:<sha>` citations → memory `gotchas`.
+Work in a linked worktree (`.worktrees/<name>`) unless it is one doc edit: `experiments` is busy, and its one index sweeps staged or uncommitted work into a peer's commit. Commit your own finished work at once; do not ask. Push only when asked. Branch policy, release, citing a fix, commit and push rules → [`docs/RELEASE.md`](docs/RELEASE.md); the commit sequence → [`docs/conventions/shared-checkout-commit-sequence.md`](docs/conventions/shared-checkout-commit-sequence.md). Commit style → memory `conventions`; cross-repo citations → memory `gotchas`.
 
 ## Reaching a Peer Session — address by scope, not by the list you were handed
 
