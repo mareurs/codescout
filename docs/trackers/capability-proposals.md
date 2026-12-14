@@ -1552,9 +1552,11 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 - `PeerTool::call` returns the peer session's result as is (`src/tools/peer.rs:87`, `client.call_tool(tool, tool_args)`), with no mark that it is data and not an approval ([[2026-12-13-a-peer-s-answer-is-data-not-an-approval-and-a-denied-action]], marked by the operator on 2026-12-13).
 - Missing: the list of surfaces that return text of another writer (box entries, memories, markdown `read_file`, registered libraries, the peer tool), which A-30 asked for and which was never made; a fence on those answers with a name the text cannot predict (a static marker is forgeable, a name made per answer is not); an eval in the shape of A-5.
 
+**Surveyed 2026-12-14** (code and usage.db): (a) No text fence exists. The `provenance_fence` files (`src/tools/native_provenance_fence/`, `provenance_fence_context_tests.rs`) attribute git writes to sessions; they do not mark text. (b) The peer tool is registered only when `peer_enabled_at_runtime` opts in (`src/server.rs:464`) and has 0 calls in the whole usage.db, so a fence there protects no real traffic. (c) The channel that carries most other-writer text is `read_file`, 3918 calls in the last 7 days, and `memory` 306. A notice and two tags on every such answer is the token cost that IRON LAW 4 names, paid on the busiest tool. (d) No incident of an agent adopting a directive from tool-answer text is recorded in the boxes or measured in usage.db; the stop-hook notices and peer notices of a session arrive through hooks, not tool answers. So the fence has a cost on the busiest surface and no measured harm to remove.
+
 **Open questions.**
 
-1. Which surfaces get the fence first: the peer tool, box entries, or all of them at once.
+1. Which surfaces get the fence first: the peer tool, box entries, or all of them at once. (Surveyed above: the peer tool has no traffic, and `read_file` has too much to fence.)
 2. The eval: forged-block adoption and blanket distrust, with the fence against without it, in the shape of A-5.
 
 **Costs.** IRON LAW 4, token economy: a notice and two tags on every fenced answer. `src/prompts/README.md` rule 11: an obligation in tool output is read and not acted on; a fence is a structure, not an obligation, but no eval shows yet that a model treats it differently.
