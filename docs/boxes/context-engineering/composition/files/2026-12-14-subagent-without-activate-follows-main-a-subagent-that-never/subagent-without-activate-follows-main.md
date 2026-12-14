@@ -1,0 +1,1 @@
+- A subagent that never activates follows the main agent (in OpenCode, its parent).
