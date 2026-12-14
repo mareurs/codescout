@@ -1,0 +1,650 @@
+[
+ {
+  "item": "E2",
+  "arm": "H",
+  "brief": "Answer: The `references` input schema declares `limit` as an integer with description \"Max results (default 200)\". The 200 is schema text only: it is a literal in `input_schema()`, not a named constant.\nEvidence:\n- limit schema entry - src/tools/symbol/references.rs:908 - \"limit\": { \"type\": \"integer\", \"description\": \"Max results (default 200)\" }\n- Runtime fallback not found - src/tools/symbol/ (grep `\\b200\\b`, `unwrap_or(200)`, `DEFAULT_LIMIT`) - no call-path default for an omitted limit\nKnown: none\nContradictions: none\nNot searched / empty: codescout box find and search_by_description not run; no runtime default located in call() (not read in full); the docs/boxes probe runs.json holds an older brief that cites the same line, not relied on\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 7,
+  "tokens": {
+   "output": 3243,
+   "cache_created": 33987,
+   "cache_read": 139296
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a08d111bbddf8a335.jsonl"
+ },
+ {
+  "item": "H4",
+  "arm": "H0C",
+  "brief": "Answer: The shell function that exports CARGO_ENCODED_RUSTFLAGS for a gate lease is `gate_rustflags_apply` in scripts/slot-pool.sh, called from `lease_gate_target`. The flags come from `gate_rustflags_once` in the same file. The switch is `CODESCOUT_GATE_RUSTFLAGS=off`. The decision is accepted: the ADR is status accepted since 2026-11-23, confidence med.\nChain: lease_gate_target -> gate_rustflags_apply -> gate_rustflags_once (reads the checkout's own .cargo/config.toml, host target). Caller's own RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS (even empty) wins and nothing is exported.\nScope per ADR: leases of gate.sh and with-slot.sh only; plain cargo, CI, or a preset CARGO_TARGET_DIR get no export.\n\nEvidence:\n- lease_gate_target calls the apply step - scripts/slot-pool.sh:920 - \"gate_rustflags_apply \"$who\"\"\n- apply exports the variable and marker - scripts/slot-pool.sh:755-761 - \"export CARGO_ENCODED_RUSTFLAGS=\"$flags\" CODESCOUT_GATE_RUSTFLAGS_SET=1\"\n- compute function - scripts/slot-pool.sh:728 - \"gate_rustflags_once() {\"\n- compute comment - scripts/slot-pool.sh:717 - \"# gate_rustflags_once — print the rustflags that this checkout's own .cargo/config.toml sets for the host\"\n- off switch - scripts/slot-pool.sh:754 and :757 - \"# CODESCOUT_GATE_RUSTFLAGS=off keeps the config files' own merge.\" / \"[ \"${CODESCOUT_GATE_RUSTFLAGS:-}\" != off ] || return 0\"\n- caller override - scripts/slot-pool.sh:758 - \"[ -z \"${RUSTFLAGS+x}${CARGO_ENCODED_RUSTFLAGS+x}\" ] || return 0\"\n- test of the switch - tests/gate-slot.sh:997 - \"R6 CODESCOUT_GATE_RUSTFLAGS=off keeps the merge of the config files\"\n- build-windows drops both names - scripts/build-windows.sh:77 - \"if [ -n \"${CODESCOUT_GATE_RUSTFLAGS_SET:-}\" ]; then unset CARGO_ENCODED_RUSTFLAGS CODESCOUT_GATE_RUSTFLAGS_SET; fi\"\n- decision status - docs/boxes/knowledge/adr/2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout.md (front matter) - \"status: accepted\"\n- revisit condition - same ADR - \"**Revisit-when:** the config file gets a `[build]` rustflags or a `cfg()` table (the lease then exports nothing and the split returns)\"\n\nKnown: 2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout (knowledge/adr, accepted). The miner friction 2026-12-14-gate-rustflags-search-by-description-with-include-memories is about search tooling, not this question.\nContradictions: slot-pool.sh:727 comment points to a box `adr` entry titled \"The gate sets RUSTFLAGS once ...\"; the live ADR is titled \"A lease sets CARGO_ENCODED_RUSTFLAGS once from the checkout's own config ...\" (stale pointer). The ADR's Scope names gate.sh and with-slot.sh as the callers; I did not verify those call sites in code.\nNot searched / empty: codescout box bugs list (no bug checked against this path); the proposal entry 2026-11-23-the-gate-sets-rustflags-once-so-a-worktree-under-the-repo (not found by box find, so its existence is unverified); tests/gate-slot.sh R6 run status (read the code only, did not run tests); gate.sh and with-slot.sh call sites; CI config.\nFiled: none (controller files; no box writes).",
+  "model": "claude-haiku-5-5",
+  "calls": 20,
+  "tokens": {
+   "output": 6668,
+   "cache_created": 21896,
+   "cache_read": 229782
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a1b13225ba366c865.jsonl"
+ },
+ {
+  "item": "E1",
+  "arm": "H",
+  "brief": "Answer: Yes. `codescout box decisions --json` (and `--at`) and `codescout box timeline --json` are a versioned read contract: each prints `schema_version`, now 1, and a test pins their key sets. Decided: ADR accepted 2026-12-07, confirmed the same day.\nScope: that contract covers only these two outputs. Other verbs' JSON and the Box v2 data model are excluded by the ADR.\nEvidence:\n- READ_SCHEMA_VERSION = 1; doc says raise it when a key is removed/renamed or its type or meaning changes; a new key does not raise it - src/cli/boxes/timeline.rs:46 - \"const READ_SCHEMA_VERSION: u64 = 1;\"\n- Decision text - [[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]] - \"are a versioned read contract. Each prints `schema_version`\"\n- Box boundary is the versioned --json contract, not a crate - [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]] - \"The box boundary is the versioned --json contract, not a crate\"\n- Scope exclusion - [[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]] - \"It does not cover the Box v2 data model, other verbs' JSON\"\nKnown: 2026-12-07-codescout-publishes-a-versioned-read-contract-for-box; 2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate\nContradictions: none\nNot searched / empty: box find \"box decisions json\" (no entry holds the exact phrase); search_by_description with memories (unsupported on this stack); memory topics; bugs list; code tests not run. Index reported 72 commits behind.\nFiled: none (controller said file nothing).",
+  "model": "claude-haiku-5-5",
+  "calls": 13,
+  "tokens": {
+   "output": 3278,
+   "cache_created": 39324,
+   "cache_read": 182666
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a204c2a3c3a9ce0e0.jsonl"
+ },
+ {
+  "item": "M1",
+  "arm": "H0C",
+  "brief": "Answer: Normally no. An envelope that already has its own output_id (run_command's @cmd_*) is clipped in place to fit the inline budget and keeps that one handle. Only when clipping cannot make it fit does it fall back to a second @tool_* store, which is the double-store case. Read from code only; tests not run; index is 72 commits behind.\nEvidence:\n- clip_prebuffered_envelope keeps the envelope's own handle and clips oversized string fields - src/tools/core/types.rs:195 - \"pub(crate) fn clip_prebuffered_envelope(mut val: Value, force_inline: bool) -> Value {\"\n- Called before the buffering decision, so the clipped bytes are what gets measured - src/tools/core/types.rs:1902 - \"let val = clip_prebuffered_envelope(val, self.force_inline());\"\n- Fallback: an envelope that cannot fit with every field at the floor is returned unchanged and buffered as @tool_* - src/tools/core/types.rs:89-90 - \"envelope that cannot fit with every field at its floor is not clipped at all (it falls\"\n- The rule and the bug it fixed are recorded in a test comment - src/tools/core/tests.rs:1130 - \"a result with its own `output_id` keeps exactly that one; an\"\nKnown: none\nContradictions: none\nNot searched / empty: codescout box bugs and knowledge/adr entries (only the adr key surfaced via types.rs anchor, unread); memory topics (memory tool not called); docs/superpowers specs only seen as search hits; did not run tests in src/tools/core/tests.rs; index behind 72 commits.\nFiled: none\nProject: workspace activated at /home/marius/work/claude/codescout (moved: this subagent; same path as the project root).",
+  "model": "claude-haiku-5-5",
+  "calls": 9,
+  "tokens": {
+   "output": 2664,
+   "cache_created": 16691,
+   "cache_read": 250877
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a3a648fed2abf58fe.jsonl"
+ },
+ {
+  "item": "T1",
+  "arm": "E",
+  "brief": "Answer: No. \"Boxes only\" is still proposed, not decided. The ADR status is proposed, and the S2 ruling that gates the decision is not due before 2026-12-22.\nThe 8 KB entry cap is per box (a readme key), not a global default. The 2026-12-14 operator ruling decouples the topic move (P2) from S2, so topics move even if S2 fails.\n\nEvidence:\n- ADR status is proposed - docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md:3 - \"status: proposed\"\n- Decision text - same file:16 - \"Repo-wide memory has one store, the boxes. A memory is an entry of a box, with a size cap (`entry_cap`, default 8 KB).\"\n- No default cap, cap is per box - same file, \"## Amendments\" item 3 (after L59) - \"No default cap. A readme without `entry_cap` has no cap; the `laws` box declares 8192.\"\n- S2 window and earliest ruling - same file, 2026-12-08 amendment - \"The earliest ruling is 2026-12-22 16:00 UTC.\"\n- Operator decouples P2 from S2 (2026-12-14) - same file, 2026-12-14 amendment - \"S3 to S5 no longer drop if S2 fails\"\n- P2 plan approved as basis, no topic moved yet (2026-12-14) - same file, last amendment - \"no collection is made and no topic moves\"\n- Open scratch ruling on this question - box scratch entry 2026-12-14-ruling-needed-repo-memories-adr-s2-rule-a-fails-at-60-0-68-5 (status open) - \"is 'boxes only' decided?\"\n\nKnown:\n- adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a (proposed; covers the question)\n- scratch/2026-12-14-ruling-needed-repo-memories-adr-s2-rule-a-fails-at-60-0-68-5 (open ruling; not closed by me)\n- Rule (a) measurement, 2026-12-08 entry linked from the ADR as [[2026-12-08-s2-of-the-repo-memories-adr-measured-over-14-days-live-rule]] (not opened)\n\nNot searched / empty:\n- Searched box find for \"repo memories\", \"entry cap\", \"memory boxes\", \"memories\": hits only in the ADR and related plans/entries.\n- Did not read .codescout/memories topics, CLAUDE.md or .codescout/system-prompt.md for a repo-level rule.\n- Did not open the P2 plan (docs/superpowers/plans/2026-12-13-repo-memories-p2-topics-to-reference-entries.md) or the 2026-12-08 box-v2 partition ADR.\n- Did not run s2_live_measure.py or check box bugs; no bug entries seen. Ledger checked: none.\n- Line numbers other than L59 are counted, not read; the ADR header was not fully read.",
+  "model": "claude-haiku-5-5",
+  "calls": 14,
+  "tokens": {
+   "output": 5412,
+   "cache_created": 42784,
+   "cache_read": 338778
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a3a65f8a70b1baab7.jsonl"
+ },
+ {
+  "item": "M1",
+  "arm": "H",
+  "brief": "Answer: No, not for a buffer query. When a command reads an existing @cmd handle (sed/cat/grep @cmd_X) and the output is too big, the server truncates it inline and mints no new handle. A fresh command whose result is too big stores its raw streams once, in the else branch.\nEvidence:\n- Oversized buffer query returns inline truncation, no new handle - src/tools/run_command/tests.rs:2629 - \"must not create a new buffer ref\"\n- The buffer_only flag is measured with the late keys inside the inline render - src/tools/run_command/output.rs:1756 - \"let full_page = buffer_only\"\n- A fresh command's streams are stored once, in the else branch of the summary-or-inline gate - src/tools/run_command/output.rs:1893 - \"let output_id = ctx.output_buffer.store(\"\n- store_truncated_kept cuts an oversized stream to a marked prefix on the same single store, not a second entry - src/tools/output_buffer.rs:1087 - \"pub fn store_truncated_kept(\"\nKnown: none\nContradictions: none\nNot searched / empty: memory topics (search_by_description include_memories unsupported here); the box (not filed, per your instruction); the exact `if buffer_only` guard line was inferred from the else-branch position, not read; index is 72 commits behind. Not searched: run_command/inner.rs store paths, background @bg_ logs.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 21,
+  "tokens": {
+   "output": 5027,
+   "cache_created": 47594,
+   "cache_read": 404453
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a3c6ad830768d17dd.jsonl"
+ },
+ {
+  "item": "H4",
+  "arm": "E",
+  "brief": "Answer:\ngate_rustflags_apply (scripts/slot-pool.sh:755) exports CARGO_ENCODED_RUSTFLAGS, called from lease_gate_target (:920). gate_rustflags_once (:728) computes the flags from the checkout's .cargo/config.toml.\nOff switch: CODESCOUT_GATE_RUSTFLAGS=off. Decided: yes, ADR status accepted (2026-11-23).\n\nEvidence:\n- exporter sets the variable - scripts/slot-pool.sh:761 - \"export CARGO_ENCODED_RUSTFLAGS=\\\"$flags\\\" CODESCOUT_GATE_RUSTFLAGS_SET=1\"\n- lease calls the exporter - scripts/slot-pool.sh:920 - \"gate_rustflags_apply \\\"$who\\\"\"\n- flags computed from the checkout's own config, host target only - scripts/slot-pool.sh:728-749 - \"print the rustflags that this checkout's own .cargo/config.toml sets for the host target, joined by the unit separator (0x1f)\"\n- off switch - scripts/slot-pool.sh:757 - \"[ \\\"${CODESCOUT_GATE_RUSTFLAGS:-}\\\" != off ] || return 0\"\n- caller's own flags win, even empty - scripts/slot-pool.sh:758 - \"[ -z \\\"${RUSTFLAGS+x}${CARGO_ENCODED_RUSTFLAGS+x}\\\" ] || return 0\"\n- off-switch wording in the export message - scripts/slot-pool.sh:762 - \"CODESCOUT_GATE_RUSTFLAGS=off keeps the merge of the config files\"\n- decision status - docs/boxes/knowledge/adr/2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout.md:2 - \"status: accepted\"\n- ADR scope - same file, \"Scope:\" paragraph - \"the leases of scripts/gate.sh and scripts/with-slot.sh, both tiers; the cases R6 of tests/gate-slot.sh\"\n- build-windows drops the variables - scripts/build-windows.sh (named in ADR line 17) - \"scripts/build-windows.sh drops both names\"\n\nKnown: adr 2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout (accepted; confidence med). Related but not covering it: miner 2026-12-14-gate-rustflags-search-by-description-with-include-memories (open, a search-tool issue).\n\nNot searched / empty: terminal (1038) and archived (166) box entries not searched for a superseding decision. Did not run the script or the R6 tests. Scratch box: 2 open entries, neither about this question.",
+  "model": "claude-haiku-5-5",
+  "calls": 10,
+  "tokens": {
+   "output": 4009,
+   "cache_created": 38114,
+   "cache_read": 257868
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a3cca2dfce344f795.jsonl"
+ },
+ {
+  "item": "H3",
+  "arm": "H0C",
+  "brief": "Answer: Yes, but only on the first `references` call per client, and only for an unsettled answer. The wait is capped at 45 s and then returns the answer with a warning, not an error. After the 5-minute cold-start window closes, an empty answer that shows only the definition file (ExternalZero) returns at once with the plain warning. An empty answer with no declaration at all (NoLocations) still waits once, regardless of the window. The 30 s single-request timeout is a separate error path.\nEvidence:\n- Window is 5 min from initialize end (or mux init age) - src/lsp/client.rs:1051-1058 (fn in_cold_start_window) - \"const COLD_START_WINDOW: std::time::Duration = std::time::Duration::from_secs(5 * 60);\"\n- Settle wait is first call per client only - src/tools/symbol/references.rs (fn call_with_settle, doc comment) - \"On the FIRST `references` call served by a client (`references_warmup_done` unset)\"\n- Wait deadline 45 s - src/tools/symbol/references.rs:285 (FIRST_CALL_SETTLE_WAIT) - \"pub(crate) const FIRST_CALL_SETTLE_WAIT: std::time::Duration = std::time::Duration::from_secs(45);\"\n- Window-closed behaviour: fn evaluate_attempt, comment - \"Past the window the same answer is final\" and \"returns the plain warning at once\"\n- unsettled rule: fn evaluate_attempt - \"Settle::NoLocations => true,\" and \"Settle::ExternalZero => client.cold_start_window_open() && !env.scan().hits.is_empty(),\"\n- Waited-out result: fn signal_warning - \" This call already waited {secs:.1} s for the language server to settle, so an immediate re-run is unlikely to help; {CORROBORATE}\"\n- Request timeout error: fn timeout_with_fallback - \"The server is still starting or indexing\" + \"Meanwhile use grep(pattern=\\\"{ident}\\\", whole_word=true), then retry.\"\n- Null/empty re-ask budget: src/lsp/client.rs (fn not_answered_budget) - \"5 s inside the cold-start window, 1 s once warm\"; src/lsp/progress.rs:31 - \"PROGRESS_CEILING: Duration = Duration::from_secs(40)\"\n- Test (l) - src/tools/symbol/references_settle_tests.rs:~968 - \"Past the cold-start window a timeout is not blamed on indexing; the fallback stays.\"\nKnown: 2026-12-08-references-119-of-469-claude-code-calls-in-30d-took-10-s-or (open, low; references latency); 2026-11-26-references-times-out-after-30-s-on-a-cold-language-server (fixed-verified, closed 2026-11-28, fix 7475d4faa)\nContradictions: quality/albert-feedback 2026-11-17 \"a language server that is still loading reads as no...\" (status known, build afac1bb72) says a still-loading server gives an LSP error \"No references found at position\"; the current working-tree code returns a completeness_warning instead. Not run, so the build difference is unverified. The code comment also names the limit: \"a server still importing after 5 minutes (e.g. kotlin-lsp) ... returns the plain warning at once\".\nNot searched / empty: codescout box find (0 of 1027 entries held the question's words; the phrase-level find is empty); search_by_description (docs hits only); box bugs list; source src/tools/symbol/references.rs and src/lsp/client.rs and progress.rs; memory not searched (search_by_description include_memories is refused by the retrieval stack; memory(action=list) not called since the question names no topic); no test run; the index is 72 commits behind (workspace activate); references.rs and client.rs are not in the git status modified list, so the working tree matches HEAD for them.\nFiled: none (launcher instruction: file nothing in any box).",
+  "model": "claude-haiku-5-5",
+  "calls": 42,
+  "tokens": {
+   "output": 10760,
+   "cache_created": 48592,
+   "cache_read": 782579
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a40c133f94ef30f19.jsonl"
+ },
+ {
+  "item": "H2",
+  "arm": "E",
+  "brief": "Answer (3 lines or fewer):\nNo. No commit-stage hook refuses a commit that cites a dead 16-hex artifact id; the id check the 11-23 decision described was retired.\nThe only artifact-related commit hooks warn or check keys, not citations. Dead ids reach the branch and are reported only as a low-severity legacy form.\n\nEvidence:\n- Commit shim runs four checks, none for artifact ids - scripts/pre-commit-run.sh:178-226 - \"run \\\"refuse a commit that creates a new document-key problem\\\" scripts/pre-commit-key-space.sh\"\n- Key-space gate refuses only key problems - scripts/pre-commit-key-space.sh:2-3 - \"refuse a commit that creates a NEW document-key problem\" (keys, collisions, stems, scope rules)\n- Orphaned-citation check warns on moves only, never refuses - scripts/pre-commit-orphaned-citations.sh:2 - \"WARN when this commit moves a path that something it is NOT committing still cites.\"\n- Accepted ADR: no hook refuses a dead id - docs/boxes/knowledge/adr/2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at.md:17 - \"No pre-commit hook, CI job or verdict refuses or gates a dead id.\"\n- Same ADR: the old hook is gone - docs/boxes/knowledge/adr/2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at.md:21 - \"the old control (scripts/pre-commit-dead-artifact-ids.sh ...) had become inert: the verdict had no producer\"\n- Dead-id ADR is superseded - docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md:3 - \"status: superseded\"\n- Retired framework config, nothing runs it - .pre-commit-config.yaml:1-3 - \"RETIRED — THIS FILE IS NOT INSTALLED AND NOTHING RUNS IT.\"\n- Script named by the superseded ADR is absent - scripts/ directory listing (no pre-commit-dead-artifact-ids.sh present)\n\nKnown: 2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at (accepted; supersedes 2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the). Related open: work-streams 2026-12-13-artifact-identity-redesign.\n\nNot searched / empty: did not run a commit or the hook. Did not read .git/hooks/pre-commit body (only listed it), nor the CI workflow. Did not read the archived 2026-11-02 audit-doc-refs issue in full. Scratch box has 2 open entries, neither about this; I changed nothing. Workspace activation was this subagent only, so no home re-activation is needed.",
+  "model": "claude-haiku-5-5",
+  "calls": 13,
+  "tokens": {
+   "output": 6664,
+   "cache_created": 45471,
+   "cache_read": 444427
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a4b3236b71acb89b2.jsonl"
+ },
+ {
+  "item": "M2",
+  "arm": "H0C",
+  "brief": "Answer: No, not for an alias the tool declares. `file_path` is rewritten to `path` before the tool runs, and the response announces the correction. For a tool that does not declare the alias, the unknown key is dropped and named in a notice, but I did not verify whether the call then fails.\nEvidence:\n- read_file declares file_path as an alias of path - src/tools/read_file.rs:75 - \"(\"file_path\", \"path\"),\"\n- Aliases are rewritten before call() runs - src/tools/core/types.rs:1629 - \"let corrections = crate::tools::param_alias::normalize_params(&mut input, aliases);\"\n- The rewrite is announced on the response, not refused - src/tools/core/param_alias.rs:5-6 - \"rewritten to the canonical key before any consumer reads the input, and announced on the response.\"\n- Unknown top-level keys are dropped and named once for every tool - src/tools/core/types.rs:1630 - \"A top-level key the tool does not have is dropped by every tool's own `input.get(..)`,\"\nKnown: none (bugs box not searched)\nContradictions: none\nNot searched / empty: src/tools (grep only, 221 hits in 36 files); codescout box bugs list; memory topics; the ADR 2026-11-23-a-tool-repairs-an-input-with-one-correct-reading (only its title seen); the spec docs/superpowers/specs/2026-09-10-parameter-alias-collapse-design.md (not read)\nFiled: none (controller instruction: file nothing)",
+  "model": "claude-haiku-5-5",
+  "calls": 6,
+  "tokens": {
+   "output": 2713,
+   "cache_created": 28288,
+   "cache_read": 121137
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a4dfca04b769b030f.jsonl"
+ },
+ {
+  "item": "T1",
+  "arm": "H",
+  "brief": "Answer: Not decided as accepted. The direction is written as the ADR's Decision, but the ADR status is still `proposed` (revisit_by 2026-12-23), and the 2026-12-14 amendment keeps it there.\nThe one store is the boxes, with a per-box `entry_cap`. The ADR's \"default 8 KB\" is not in code: the cap applies only to a box that sets `entry_cap`.\nNothing has moved yet. The operator approved the P2 plan as a basis of work on 2026-12-14, Task 1 has not been started, and `.codescout/memories/` still has 7 top-level topics.\n\nEvidence:\n- The ADR Decision text - /home/marius/work/claude/codescout/docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md:16 - \"Repo-wide memory has one store, the boxes. A memory is an entry of a box, with a size cap (`entry_cap`, default 8 KB).\"\n- ADR status - same file:2 - \"status: proposed\"\n- 2026-12-14 amendment - same file, Amendments section - \"the operator approves the P2 plan as the basis of work and rules open point 2: neither.\" and \"The ADR stays `proposed`.\"\n- No default in code - /home/marius/work/claude/codescout/src/memory/intent/boxes.rs:292 - \"let mut created = match bx.entry_cap {\" with \"Some(cap) if entry.body.trim().len() > cap as usize => {\" (grep of src/memory for 8192 or 8 KB: \"0 matches\")\n- The laws box sets its own cap - /home/marius/work/claude/codescout/src/librarian/lifecycle/types/law.md:16 - \"entry_cap: 8192\"\n- Write-time duplicate check exists, exact title only - /home/marius/work/claude/codescout/src/memory/intent/boxes.rs:210 - \"a live entry already has this title\"\n- Topic store still populated - memory(action=\"list\") - \"7 topics\" (find counts 136 .md files under .codescout/memories/, recursive)\nKnown: [[2026-12-14-repo-memories-cap-adr-says-default-8-kb-code-applies-entry]] (open miner friction, already covers the cap question; not refiled); [[2026-12-13-memory-architecture-the-2026-12-13-adr-amendment-proposed-as]] (recon friction, amendment premise corrected); [[2026-12-08-s2-of-the-repo-memories-adr-measured-over-14-days-live-rule]] (S2 measurement, ruling still open).\nContradictions: ADR Decision says `default 8 KB`; code has no default (boxes.rs:292 applies a cap only when `Some`). ADR says topics \"move into boxes step by step\"; the topic store is unchanged, which is consistent with no move yet. Recon 2026-12-13 says \"73 topics\"; I count 7 top-level and 136 .md files recursively, not reconciled.\nNot searched / empty: `codescout box bugs list`; `box knowledge/reference`; docs/conventions; the body of the P2 plan (docs/superpowers/plans/2026-12-13-repo-memories-p2-topics-to-reference-entries.md, present); the F-1 to F-5 log in docs/trackers/memory-architecture-session-log.md; quality/probes Q2; search_by_description with include_memories (rejected: \"not supported by the Qdrant retrieval stack\").\nFiled: none (controller instruction: file nothing in any box). The recon-box setup and the statusline marker from the reconnaissance skill were not run for the same reason.",
+  "model": "claude-haiku-5-5",
+  "calls": 32,
+  "tokens": {
+   "output": 9009,
+   "cache_created": 48352,
+   "cache_read": 420058
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a5ed25f0dba59da31.jsonl"
+ },
+ {
+  "item": "H3",
+  "arm": "E",
+  "brief": "Answer: No, not for the ExternalZero case. Past the 5-minute cold-start window, references returns at once with the plain \"0 references outside the definition file\" warning and does not wait.\nException: NoLocations (no locations at all) waits within a 45 s bound even after the window closes; the code does not say what it returns if that bound runs out.\nSource: code and tests only; I did not run the tool live.\n\nEvidence:\n- Window is 5 min, anchored to init (mux: server init age) - src/lsp/client.rs:1052 - \"const COLD_START_WINDOW: std::time::Duration = std::time::Duration::from_secs(5 * 60);\"\n- Past-window case is believed at once, no wait - src/tools/symbol/references_settle_tests.rs:424-429 - \"A client PAST its cold-start window that answers the definition file alone is believed at once\"\n- ExternalZero is provisional only inside the window - src/tools/symbol/references.rs:421-424 - \"is provisional only while the client is inside its cold-start window ... Past the window the same answer is final\"\n- Known limit: server still importing after 5 min gets the plain warning at once - src/tools/symbol/references.rs:436-438 - \"a server still importing after 5 minutes (e.g. kotlin-lsp) ... returns the plain warning at once\"\n- Plain warning text - src/tools/symbol/references.rs:269-270 - \"this zero is unconfirmed, not a proven absence. Corroborate with grep(pattern, whole_word=true)\"\n- NoLocations waits regardless of window - src/tools/symbol/references_settle_tests.rs:443-444 - \"No location at all contradicts the request itself, so it waits whether or not the client is inside its cold-start window.\"\n- Wait bound is 45 s - src/tools/symbol/references.rs:285 - \"FIRST_CALL_SETTLE_WAIT ... from_secs(45)\"\n\nKnown: none. Live box bugs and the box search \"references cold start importing\" returned no matching live entries. Related archived issue (not read): docs/issues/archive/2026-09-24-references-silent-false-zero-for-file-local-symbols-while-warming.md.\nNot searched / empty: no live tool run; did not read the archived issue, the test (l) body, or warm-path code. Scratch box: 2 open entries (repo-memories ADR ruling, context-miner note), unrelated; none changed. Ledger checked: none seen for this question.",
+  "model": "claude-haiku-5-5",
+  "calls": 9,
+  "tokens": {
+   "output": 3870,
+   "cache_created": 38823,
+   "cache_read": 311038
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a646ab2e8526c62ee.jsonl"
+ },
+ {
+  "item": "H3",
+  "arm": "H",
+  "brief": "Answer: Only partly. Past the 5-minute cold-start window, `references` does not wait for the usual \"0 outside the definition file\" answer. It returns that partial answer at once, with a warning. It still waits on the client's first call when the server answers no location at all, up to 45 s. The code's own comment admits the gap: a server still importing after 5 minutes (kotlin-lsp, for example) gets the plain warning at once.\nEvidence:\n- Window is 5 min from initialize (stdio) or the mux's init age (socket) - src/lsp/client.rs:1052 - \"const COLD_START_WINDOW: std::time::Duration = std::time::Duration::from_secs(5 * 60);\"\n- The wait applies only to a client's first references call, tracked per client - src/tools/symbol/references.rs:~736 - \"let pending = !client.references_warmup_done();\"\n- Empty-of-everything answer waits regardless of window - src/tools/symbol/references.rs:437 - \"Settle::NoLocations => true,\"\n- Zero-outside answer waits only inside the window and only with a text-scan hit - src/tools/symbol/references.rs:438 - \"Settle::ExternalZero => client.cold_start_window_open() && !env.scan().hits.is_empty(),\"\n- Window-closed limit stated in code - src/tools/symbol/references.rs:431-432 - \"(e.g. kotlin-lsp) or re-indexing later finds the window closed and returns the plain warning\"\n- Wait budget: FIRST_CALL_SETTLE_WAIT 45 s, capped by tool timeout minus 5 s - src/tools/symbol/references.rs:285 and :~576 - \"let deadline = deadline.min(tool_budget.saturating_sub(CALL_HIERARCHY_BOUND));\"\n- Per-request re-ask budget: 5 s inside window, 1 s after; past it, a null answer is re-asked only while progress is busy, and only inside the window - src/lsp/client.rs:1624 - \"let busy = self.in_cold_start_window() && self.progress.busy(std::time::Instant::now());\"\n- Returned warning past window with a text-scan hit (no wait) - src/tools/symbol/references.rs:~370 - \"LSP returned 0 references outside the definition file, but `{ident}` appears as a whole word in {n}+ other source file(s)\"\n- No-locations warning after a wait - src/tools/symbol/references.rs:~504 - \"so the reference index is not ready yet (a cold or reloading language server answers this way).\"\n- Tests pin both cases - src/tools/symbol/references_settle_tests.rs:429 `a_client_past_its_cold_start_window_is_believed_without_a_wait`, and :450 `no_locations_at_all_waits_even_past_the_cold_start_window`\n- A request that itself times out returns an error, not a result, with a grep fallback - src/tools/symbol/references.rs:~460 - \"The server is still starting or indexing\" / \"Meanwhile use grep(pattern=..., whole_word=true), then retry.\"\nKnown: none covers this exact question. Related but not it: friction row 404415 (2026-11-22, \"LSP request timed out after 30s: textDocument/references\") is a timeout, not a post-window answer.\nContradictions: prompt-hamsa 2026-12-14-run-5-of-the-context-miner-eval-explore-is-cheaper-not says all four miner arms read \"what happens to a server still importing\" as client and breaker timers in src/lsp. Its sealed truth is the references plain warning, which matches the code above. The question is ambiguous, not the source.\nNot searched / empty: I did not run the Rust tests, so the test claims rest on test names and bodies I read, not on a run. No kotlin-lsp or live-server run. Mux init-age path (src/lsp/mux/process.rs) read only by grep. docs/issues/archive/2026-11-07 and 2026-09-24 entries cited in code comments not opened. Box searches: recon lessons (printed, none applies directly), `box find` for cold start and importing (no direct entry). search_by_description with memories refused by the Qdrant stack. Filed: none (you asked for no filings).",
+  "model": "claude-haiku-5-5",
+  "calls": 41,
+  "tokens": {
+   "output": 11644,
+   "cache_created": 76035,
+   "cache_read": 1725165
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a74c79ed0fdbb79e9.jsonl"
+ },
+ {
+  "item": "M1",
+  "arm": "E",
+  "brief": "Answer: No, in the inline-overflow path the server stores the output once. The overflow branch mints one @cmd_* handle, and the summary is then rendered around that same handle without a second store. A separate second @cmd_* is minted only when a filter is used and the unfiltered tee is kept, which is a different stream, not a copy.\n\nEvidence:\n- src/tools/run_command/output.rs:1897 - \"let output_id = ctx.output_buffer.store(original_command.to_string(), raw_stdout.clone(), raw_stderr.clone(), exit_code);\" (the single store on the overflow arm)\n- src/tools/run_command/output.rs:1905-1907 - \"fit_summary(|budget| { ... }\" renders the summary against the already-minted output_id, with no store call inside the render\n- src/tools/run_command/output.rs:1348 - \"ctx.output_buffer.store_truncated_kept(\" stores the unfiltered capture as its own handle (the tee, a different stream)\n- src/tools/output_buffer.rs:1055 - \"pub fn store(&self, command, stdout, stderr, exit_code) -> String\" mints a new @cmd_<8hex> on every call (no content dedup for @cmd_)\n\nKnown: 2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one (knowledge/adr) covers one handle per read and per real file; its scope excludes run_command, so it does not settle the run_command case. No filed bug matches.\n\nNot searched / empty: searched src/tools/run_command/ and src/tools/output_buffer.rs for store call sites, and box bugs/adr for \"cmd handle twice\" and \"buffer stored twice\" (no entry holds those phrases). Did not run a live command to observe the stored-handle count, and did not check the tee branch's trigger condition in full.",
+  "model": "claude-haiku-5-5",
+  "calls": 14,
+  "tokens": {
+   "output": 3473,
+   "cache_created": 41047,
+   "cache_read": 345275
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a766d3e74378f0de4.jsonl"
+ },
+ {
+  "item": "T2",
+  "arm": "E",
+  "brief": "Answer: No filed decision to build a lint over dated values exists. The one accepted decision on this exact idea rejects it: \"no lint over dated values in prose or comments\" is out of scope for codescout.\nEvidence:\n- Decision not to build the lint - docs/boxes/knowledge/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md:14 - \"codescout does not build a claim-checking mechanism: no opt-in `re-derive: <command>` annotation on dated claims, no runner that re-derives them, and no lint over dated values in prose or comments.\"\n- Rejected alternative - same file:24 - \"A lint over bare dated values. Lost: most of the 77 are fixed facts with no cheap re-derivation, and a campaign over a population that is mostly fine is the coverage-ratio trap (`OB-1`).\"\n- Status - same file:4 and :12 frontmatter - \"status: accepted\"; \"Unanchored: a decision not to build; no code implements it.\" (file line 1 of Evidence block is the Consequences line 26: \"Now harder: nothing enforces the class\").\n- Revisit trigger - same file, Revisit-when section - \"An author is found to have annotated a claim they did not perceive as decayable ... or a claim-decay instance ships a user-visible defect\".\nKnown: 2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no (adr, accepted)\nNot searched / empty: \"dated values\", \"claim-checker\", \"lint dated\", \"date lint\", \"dated claims\" hit only the ADR among live entries (searched title and body of 1027 live entries; terminal and archived entries not searched, --all). No bug or open proposal found for the lint. Not read: docs/trackers/claim-decay.md (cited by the ADR), project memories, and a source-code grep for lint or checker code.",
+  "model": "claude-haiku-5-5",
+  "calls": 5,
+  "tokens": {
+   "output": 2799,
+   "cache_created": 28344,
+   "cache_read": 150391
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a76a730046d956ae6.jsonl"
+ },
+ {
+  "item": "T2",
+  "arm": "H",
+  "brief": "Answer: Yes, and it is a decision not to build. The accepted ADR `2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no` (knowledge/adr) rejects a lint over dated values in prose or comments, along with the `re-derive:` annotation and runner. Its scope excludes the authoring rule (state a property, or ship a derivation), which lives in docs/conventions/observer-blindness-long-form.md. A narrower shipped check exists, so the decision is not absolute (see Contradictions).\nEvidence:\n- Decision text - docs/boxes/knowledge/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md:14 - \"codescout does not build a claim-checking mechanism: no opt-in `re-derive: <command>` annotation on dated claims, no runner that re-derives them, and no lint over dated values in prose or comments.\"\n- Rejected alternative - same file, Alternatives - \"A lint over bare dated values. Lost: most of the 77 are fixed facts with no cheap re-derivation, and a campaign over a population that is mostly fine is the coverage-ratio trap (`OB-1`).\"\n- Status - same file, front matter - \"status: accepted\" with \"entry_kind: decision\", status_since 2026-11-23; the body says \"Decided 2026-09-14\" (migrated from docs/adrs/2026-09-14-state-the-property-not-the-snapshot.md).\n- No code - same file, Evidence - \"a search for `re-derive:` over `src/`, `tests/`, `scripts/`, `crates/` and `.codescout/scripts/` finds no match.\" My grep of src/ for `re-derive:` also returned no match (src/ only hit is doctor.rs:2247).\n- Revisit-when - same file - \"An author is found to have annotated a claim they did not perceive as decayable\".\nKnown: 2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no\nContradictions: ADR says no lint over dated values in prose or comments; src/librarian/tools/doctor.rs:2247 `scan_dated_stale` ships a read-only worklist over declared `**Valid:** dated` values in box/doc entries (\"Reports a worklist, never a verdict\"), wired into `doctor`. The ADR does not mention it. Not a direct conflict (entries, not source comments), but the ADR's \"no lint\" wording is broader than what ships. Source-comment dates are not linted by any check I found.\nNot searched / empty: box find over 47 boxes (live, terminal, archived) for \"dated values lint comments docs\", \"claim checker\" and \"dated\"; search_by_description (docs, code); src/ grep for `re-derive:` and dated-comment lint patterns (only doctor.rs:2247); the ADR file read in full. Empty: no separate filed decision for a comment/doc date linter beyond the ADR. Memory topics not searched (question names no topic; include_memories is unsupported by search_by_description, Qdrant stack). Not read: docs/trackers/claim-decay.md, docs/conventions/observer-blindness-long-form.md, OB-1 in docs/trackers/observer-blindness.md, tests/issue_clusters.rs.\nFiled: none (controller instruction: file nothing).",
+  "model": "claude-haiku-5-5",
+  "calls": 16,
+  "tokens": {
+   "output": 4910,
+   "cache_created": 49611,
+   "cache_read": 280567
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a7cb8842496f7e237.jsonl"
+ },
+ {
+  "item": "M3",
+  "arm": "H",
+  "brief": "Answer: Two separate mechanisms. Build trees: scripts/slot-pool.sh leases a numbered gate slot by flock, lowest free first, held until the run exits; trees are pooled, not keyed by session. Ledger: src/memory/write_transaction.rs takes one cooperative lease for the memory write transaction; a second writer that times out gets LOCK_TIMED_OUT. The lock is advisory: writers that ignore it are outside the guarantee.\nEvidence:\n- Slot lease, pooled not per session - scripts/slot-pool.sh:5 - \"A run takes the lowest-numbered free slot and holds a `flock` on it until it exits, so\"\n- Lock is deliberately without flock -o - scripts/slot-pool.sh:8 - \"sits on an fd every child inherits, deliberately WITHOUT `flock -o`: with `-o`,\"\n- Ledger lease is cooperative - src/memory/write_transaction.rs:2 (header) - \"External writers that ignore this lease are outside this guarantee.\"\n- Timeout message - src/memory/write_transaction.rs:13 - \"memory write lock timed out; another process is writing this store\"\nKnown: 2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file (adr, accepted; decision: contention cut at the artifact, one file per record, not at the checkout).\nContradictions: none\nNot searched / empty: box knowledge/adr show failed (wrong verb; ADR body read only from the find hit, L18 truncated); the ADR's \"one file per record\" claim not checked against src/memory code; memory lock internals in src/memory/mod.rs not read; docs/superpowers/specs/2026-10-31-gate-ram-tier-design.md not read; index is 72 commits behind (codescout index). Empty: no box entry on checkout-level locking beyond the ADR and slot-pool; the 1038 terminal and 166 archived entries not searched.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 9,
+  "tokens": {
+   "output": 4118,
+   "cache_created": 35510,
+   "cache_read": 213734
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a7ed04809df0fc158.jsonl"
+ },
+ {
+  "item": "T3",
+  "arm": "E",
+  "brief": "Answer: The PreToolUse hook on Agent is codescout-companion/hooks/explore-inject.mjs in /home/marius/work/claude/claude-plugins. Its decision logic lives in codescout-companion/hooks/core/agent-hooks.mjs (exploreInjectInput). The same bootstrap is also wired as an agent.spawn handler in register.ts.\n\nEvidence:\n- explore-inject.mjs:1 - \"// PreToolUse hook on Agent — explore/foreign-project bootstrap injector.\"\n- explore-inject.mjs:2-3 - \"When a subagent dispatch's prompt names an absolute path in a DIFFERENT git repo than the session cwd, prepend a compact bootstrap\"\n- explore-inject.mjs:15 and 36 - imports isForeign and exploreInjectInput from './core/agent-hooks.mjs' and calls exploreInjectInput(input, io, () => detectFacts(...))\n- core/agent-hooks.mjs:157 - \"export async function exploreInjectInput(input, io, facts)\"\n- core/agent-hooks.mjs:6-7 - \"explore-inject when the prompt names an absolute path in a DIFFERENT git repo than the session cwd, prepend a compact bootstrap directive\"\n- register.ts:900 - on('tool.call', { tool: 'Agent' }, ... agentHooks) (the reconnaissance pointer on the call)\n- register.ts:902 and 911 - on('agent.spawn', ...) then \"prompt = (await exploreInjectInput(input, io, factsOf($, cwd, io)))?.prompt ?? prompt\" (the bootstrap goes on the spawned prompt, per the comment at register.ts:898-899)\n- codex-hooks.json:101 - \"command\": \"node ${CLAUDE_PLUGIN_ROOT}/hooks/explore-inject.mjs\"\n\nKnown: none (codescout box find \"explore-inject\" returned 0 live entries).\n\nNot searched / empty: Claude Code hooks.json in codescout-companion/hooks had no explore-inject match (grep returned nothing), so I could not confirm the JSON matcher registration for Claude Code; I did not read exploreInjectInput's body or its detectFacts/isForeign logic; the .codescout/native-review-fixture copy and claude-plugins worktrees/variants (claude-plugins-official, -effort-steering-s5) were not checked; the codescout box quality/bugs was not searched for filed bugs on this hook.\nLedger checked: none",
+  "model": "claude-haiku-5-5",
+  "calls": 11,
+  "tokens": {
+   "output": 4960,
+   "cache_created": 40048,
+   "cache_read": 303830
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a86d2fbb3b66e4565.jsonl"
+ },
+ {
+  "item": "H1",
+  "arm": "H",
+  "brief": "Answer: The sqlite-vec artifact vectors live in a per-checkout sidecar file, `<checkout>/.codescout/derived.db.vectors`, not in `catalog.db`. The vector table is `chunk_vec`, a vec0 virtual table with `chunk_id TEXT PRIMARY KEY, embedding FLOAT[N]`. The sidecar also holds a `marker` table. The Qdrant backend (default on a server-stack build) keeps one collection per project and has no sqlite table. The older answer, a shared `artifact_vec_v2` table in `catalog.db`, is superseded and its code is gone.\nEvidence:\n- sidecar path - src/librarian/derived/vectors.rs:10 - \"pub const VECTORS_REL: &str = \\\".codescout/derived.db.vectors\\\";\"\n- sidecar opened per checkout root - src/librarian/derived/vectors.rs:97-105 - \"pub fn open_in(git_root: &Path) -> anyhow::Result<Connection>\" ... \"open(&vectors_in(&root))\"\n- table name - src/librarian/derived_vectors.rs:276 - \"const VEC_TABLE: &str = \\\"chunk_vec\\\";\"\n- table create (upsert path) - src/librarian/derived_vectors.rs:400 - \"CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY, \\\"\n- current decision - [[2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout]] - \"**Decision:** The sqlite-vec artifact vectors live in `chunk_vec`, a vec0 table in a vectors sidecar under `.codescout/` of each checkout\"\n- supersession - [[2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout]] - \"**Supersedes:** [[2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table]]\"\n- catalog removed - [[2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout]] - \"The derived index is per checkout, and so is the vectors sidecar.\" (Context also says \"E8 removed that catalog.\")\n- catalog source tree absent - src/librarian/ (run: ls src/librarian/catalog) - \"ls: cannot access 'src/librarian/catalog': No such file or directory\"\nKnown: miner entry 2026-12-14-artifact-vectors-superseded-adr-and-stale-tracker-disagree (open, friction) covers the same contradiction. Known bugs: none checked.\nContradictions: ADR 2026-11-23 says one shared `artifact_vec_v2` table in `catalog.db`; ADR 2026-12-05 says `chunk_vec` in a per-checkout sidecar, and the code agrees with 2026-12-05. docs/trackers/2026-05-07-legacy-retrieval-removal.md L-16 cites \"src/librarian/catalog/schema.sql:36\" for `artifact_vec`; that path does not exist. docs/research/2026-11-14-artifact-identity-plan-c3-scout.md cites `catalog/mod.rs:424-427` for `artifact_vec_v2`; that tree is gone, so the citation is stale. src/librarian/derived_vectors.rs:25 doc comment still says \"the in-process sqlite-vec `artifact_vec_v2` table\". The search index is behind by 72 commits, so I answered from grep and reads of the working tree, not the index.\nNot searched / empty: memories (search_by_description rejected include_memories on this stack; memory(action=\"read\", query=...) not run); the known-bugs list (box bugs list) not run; the marker table's exact line in vectors.rs (not line-verified); the recreate path at derived_vectors.rs:486-494 (read by grep only); CHANGELOG and archive folders (archive excluded from search).\nFiled: none (the controller files).",
+  "model": "claude-haiku-5-5",
+  "calls": 25,
+  "tokens": {
+   "output": 6755,
+   "cache_created": 53366,
+   "cache_read": 314993
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a930c457bcb6f5484.jsonl"
+ },
+ {
+  "item": "H1",
+  "arm": "E",
+  "brief": "Answer: Per checkout, in a sidecar SQLite file `<git_root>/.codescout/derived.db.vectors`. The vectors sit in the vec0 virtual table `chunk_vec` (chunk_id TEXT PRIMARY KEY, embedding FLOAT[dim]), keyed by chunk_id.\nNot in catalog.db: the older shared `artifact_vec_v2` table is superseded, and no code in src/ creates it any more.\n\nEvidence:\n- sidecar path constant - src/librarian/derived/vectors.rs:10 - \"pub const VECTORS_REL: &str = \\\".codescout/derived.db.vectors\\\";\"\n- open path is the checkout root's sidecar - src/librarian/derived/vectors.rs:97-106 - \"open(&vectors_in(&root))\" (vectors_in at :13 is `root.join(VECTORS_REL)`)\n- table name - src/librarian/derived_vectors.rs:276 - \"const VEC_TABLE: &str = \\\"chunk_vec\\\";\"\n- store doc - src/librarian/derived_vectors.rs:278-280 - \"The vectors in the sidecar's `chunk_vec` vec0 table, beside the markers.\"\n- vec0 create in upsert/recreate - src/librarian/derived_vectors.rs:360-505 (impl DerivedVectorStore for SqliteVecDerivedStore) - \"CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY\"\n- dimension change drops table and markers in one tx - src/librarian/derived_vectors.rs:360-505 - \"DELETE FROM marker WHERE store_id = ?1\" then \"DROP TABLE {VEC_TABLE}\"\n- superseded shared table, now only a comment - src/librarian/derived_vectors.rs:25 - \"Escape hatch — the in-process sqlite-vec `artifact_vec_v2` table.\"\n- ADR current - docs/boxes/knowledge/adr/2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout.md:1-21 - \"The sqlite-vec artifact vectors live in `chunk_vec`, a vec0 table in a vectors sidecar under `.codescout/` of each checkout\"\n- ADR superseded - docs/boxes/knowledge/adr/2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table.md:22-25 - \"The sqlite-vec table of artifact vectors stays one fixed-width table per user catalog\" (table `artifact_vec_v2`)\n\nKnown: knowledge/adr 2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout (accepted; supersedes knowledge/adr 2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table). No filed bug covers this question.\n\nNot searched / empty: no grep hit for `SqliteVecArtifactStore` or `artifact_vec_v2` creation in src/ (only the comment above); docs/research/2026-11-22-artifact-identity-e5-e8-rescout.md still says the vectors live in the old catalog, which is stale. Not searched: catalog.db contents, tests run, the Qdrant backend beyond bug 2026-11-22-qdrant-backed-derived-store, and src/retrieval/sqlite_code_store.rs (a separate code-chunk store under .codescout/embeddings/, not artifacts). Index is 72 commits behind, so I read files on disk, not the index.",
+  "model": "claude-haiku-5-5",
+  "calls": 18,
+  "tokens": {
+   "output": 5714,
+   "cache_created": 41920,
+   "cache_read": 367639
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a96adcbc40f4426d0.jsonl"
+ },
+ {
+  "item": "H2",
+  "arm": "H0C",
+  "brief": "Answer: No. Nothing on the commit path refuses a commit that cites a dead 16-hex artifact id. The 2026-12-03 ADR says so, and the code agrees. The old refusal script is gone from the tree, and the ADR that promised commit-time refusal is superseded. The one commit-stage check that mentions artifact ids (orphaned-citations) only warns, and it always exits 0. Dead ids surface later, in audit_doc_refs, as a low-severity legacy_id that never gates.\n\nEvidence:\n- The 2026-12-03 ADR decides that \"No pre-commit hook, CI job or verdict refuses or gates a dead id.\" - docs/boxes/knowledge/adr/2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at.md (box [[2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at]])\n- The same ADR's Evidence says \"`scripts/pre-commit-run.sh` runs no artifact-id check.\" - [[2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at]]\n- The superseded ADR claimed \"A dead artifact-id citation is refused at commit time on the machine that minted the id\" - [[2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the]] (status shown as \"[superseded since 2026-12-03]\")\n- The old script is absent: \"ls: cannot access 'scripts/pre-commit-dead-artifact-ids.sh': No such file or directory\" - scripts/ (checked with ls)\n- No src/ hit for ArtifactMissing; repo-wide grep (excluding docs, target, .git) matched only .buddy logs and a memory backup - /home/marius/work/claude/codescout/src (grep)\n- The installed git hook only execs the dispatcher: \"exec \\\"$root/scripts/pre-commit-run.sh\\\" \\\"$@\\\"\" - /home/marius/work/claude/codescout/.git/hooks/pre-commit:42\n- pre-commit-run.sh runs seven commit-stage checks (unreviewed-content, foreign-index, ledger-counts, cargo-fmt, key-space, anchor-gate, orphaned-citations); none tests for a 16-hex id - scripts/pre-commit-run.sh:179-226 (I read the dispatch lines; key-space and anchor-gate were only grepped for hex/artifact terms, not read in full)\n- orphaned-citations is the only commit check that touches artifact ids, and it only warns: \"# WARNING, NEVER A REFUSAL, and that is a decision rather than caution.\" - scripts/pre-commit-orphaned-citations.sh:39; it ends with \"exit 0\" at line 128. It warns when a rename re-keys an id.\n- The config's four hook ids (unreviewed-content, foreign-index, ledger-counts, cargo-fmt) carry no id check; ledger-counts is \"refuse a stored count, or a class gaining a member it does not name\" - .pre-commit-config.yaml\n- Severity: \"LegacyId => Low,\" with the comment \"A form to migrate on the derived path, never a defect to gate (E4d-R7).\" - src/librarian/tools/audit_doc_refs/severity.rs (default_severity, lines 20-31)\n- The verdict doc says a 16-hex id \"takes [LegacyId]\" at Low, in the Resolved bucket, so --fail-on never counts it - src/librarian/tools/audit_doc_refs/mod.rs:75-80\n- K7 rule in tests: \"K7: every 16-hex citation that is not the document's own id is a legacy form (`legacy_id`, low);\" - src/librarian/tools/audit_doc_refs/legacy_id_tests.rs:103\n\nKnown: 2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at (accepted, the current decision); 2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the (superseded, historical).\n\nContradictions: the superseded ADR 2026-11-23 says a dead artifact-id citation is refused at commit time; the ADR 2026-12-03 and the code say no hook refuses it. The code matches 2026-12-03. The older ADR is historical only.\n\nNot searched / empty: memory topics (not read); codescout box bugs list (not run); tests/hook_config.rs and the CI workflow beyond a grep for artifact/hex/dead terms (no hit); key-space and anchor-gate scripts beyond a grep. Caveat: the .git/hooks/pre-commit shim is present in this clone, but I did not check whether it is the copy the repo ships, and I verified the removal of the old script only by its absence in the working tree, not by a commit.\n\nFiled: none (controller instruction: file nothing in any box).\n\nProject left activated on /home/marius/work/claude/codescout (activate reported \"moved: this subagent\").",
+  "model": "claude-haiku-5-5",
+  "calls": 17,
+  "tokens": {
+   "output": 10256,
+   "cache_created": 53166,
+   "cache_read": 354502
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a96e11d2f5b62db15.jsonl"
+ },
+ {
+  "item": "T1",
+  "arm": "H0C",
+  "brief": "Answer: No, not decided as a whole. The ADR that says \"boxes only, with a cap\" is still `proposed`. Its cap is opt-in per box, not a default: a readme without `entry_cap` has no cap, and the code applies it only when a box sets it. Topics still live in `.codescout/memories/`. On 2026-12-14 the operator approved the P2 plan (topics to reference entries) as a plan, but has not started Task 1, so no topic has moved.\nEvidence:\n- ADR status is proposed - docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md:3 - \"status: proposed\"\n- ADR Decision text names a default - same file:16 - \"with a size cap (`entry_cap`, default 8 KB)\"\n- ADR Amendment 3 retracts the default - same file, Amendments item 3 (~line 65) - \"No default cap. A readme without `entry_cap` has no cap; the `laws` box declares 8192.\"\n- Code applies the cap only when set - src/memory/intent/boxes.rs:292 - \"let mut created = match bx.entry_cap {\" (arm `Some(cap) if entry.body.trim().len() > cap as usize`, no default arm)\n- 8192 appears only in readmes - docs/boxes/knowledge/laws/readme.md:9 - \"entry_cap: 8192\"; docs/boxes/knowledge/reference/readme.md:8 - \"entry_cap: 8192\"\n- Topics still live - memory(action=\"list\") shows 7 topics; .codescout/memories/ holds gotchas.md, architecture.md, conventions.md and others\n- 2026-12-14 ruling - same ADR, last amendment - \"the operator approves the P2 plan as the basis of work\" and \"the operator has not yet said to start Task 1, so no collection is made and no topic moves. The ADR stays `proposed`.\"\n- Decoupling ruling - same ADR, 2026-12-14 entry - \"S3 to S5 no longer drop if S2 fails\"\nKnown: 2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a (decision, proposed); 2026-11-25-the-cli-answer-of-add-edit-and-now-drops-bytes-and-entry-cap (bug, fixed by 4d70004f4). An existing open miner friction, 2026-12-14-repo-memories-cap-adr-says-default-8-kb-code-applies-entry, reports the same default-cap contradiction; I confirmed it against the code.\nContradictions: ADR Decision says \"default 8 KB\" vs Amendment 3 \"No default cap\" and src/memory/intent/boxes.rs:292 (no default). ADR Decision says topics \"move into boxes\" vs 7 topics still live and no 8 KB topic refusal found (S5 not built). ADR \"Decides when\" said S3 to S5 drop on S2 failure vs the 2026-12-14 decoupling ruling, which replaces that sentence.\nNot searched / empty: box find \"memory cap\" (1 hit, the miner friction above); box knowledge/adr find \"repo memories\" (1 hit, the ADR); memory list (7 topics); grep src/ and crates/ for entry_cap (hits in boxes.rs, schema.rs, cli/boxes, tests); grep src/memory, src/tools/memory and src/librarian for 8192 or 8 KB (readme and test hits only, no topic size refusal). Empty: no ruling that makes boxes the only store. search_by_description with include_memories was rejected by the Qdrant stack. Not searched: terminal and archived box entries (no --all run); docs/trackers/memory-architecture-session-log.md; the 2026-12-13 reconnaissance entry; the P2 plan body; .codescout/private-memories beyond the listing.\nFiled: none (the launching agent said to file nothing in any box).\nProject activation: workspace activate reported \"moved: this subagent\", so no reactivation is needed.",
+  "model": "claude-haiku-5-5",
+  "calls": 22,
+  "tokens": {
+   "output": 7604,
+   "cache_created": 52417,
+   "cache_read": 432840
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a97ba4f49381643aa.jsonl"
+ },
+ {
+  "item": "H1",
+  "arm": "H0C",
+  "brief": "Answer: The sqlite-vec artifact chunk vectors live in the vec0 table `chunk_vec` inside a per-checkout vectors sidecar, `.codescout/derived.db.vectors`, beside `derived.db`. They are not in `artifact_vec_v2` in a shared catalog any more. The sqlite-vec path is the default only on a lean build (no `server-stack`). On a `server-stack` build the default is Qdrant, one collection per project. Verified in code; nothing filed.\n\nEvidence:\n- `chunk_vec` is the table name - src/librarian/derived_vectors.rs:276 - `const VEC_TABLE: &str = \"chunk_vec\";`\n- The table is created as vec0 with an embedding FLOAT[dim] column - src/librarian/derived_vectors.rs:400 - \"CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY, ...\"\n- The sidecar path - src/librarian/derived/vectors.rs:10 - `pub const VECTORS_REL: &str = \".codescout/derived.db.vectors\";`\n- The sidecar is opened per checkout - src/librarian/derived/vectors.rs:97-106 - `open_in(git_root)` calls `open(&vectors_in(&root))`\n- A dimension change drops and recreates the table with a marker delete in one transaction - src/librarian/derived_vectors.rs (upsert, ~line 390-400) - \"DELETE FROM marker WHERE store_id = ?1\" then \"DROP TABLE {VEC_TABLE}\"\n- The backend default is compile-time - Cargo.toml:208 - `default = [\"remote-embed\", \"http\"]`, with server-stack at Cargo.toml:226 not in the default. derived_vectors.rs:73-79 returns Qdrant when `server-stack` is on and SqliteVec otherwise.\n- Backend overrides - src/librarian/derived_vectors.rs:18-40 - `CODESCOUT_ARTIFACT_BACKEND` env var, then `[librarian] vector_backend` in `.codescout/project.toml`\n- The plan agrees - docs/superpowers/plans/2026-11-22-artifact-identity-plan-e5a-derived-vectors.md:14 - \"a vec0 table in a sidecar file `.codescout/derived.db.vectors` beside `derived.db`\"\n- The plan's R1 gives the reason - same plan, line 50 - \"Vectors and markers go in a sidecar file, `.codescout/derived.db.vectors`, not in `derived.db`.\"\nKnown: [[2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout]] (ADR, accepted, supersedes [[2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table]]). The miner entry [[2026-12-14-artifact-vectors-superseded-adr-and-stale-tracker-disagree]] is already open and covers this disagreement. No live bug covers the table location.\nContradictions:\n- The ADR 2026-12-05 says the table is `chunk_vec` in the sidecar. Its ADR 2026-11-23 (superseded) says `artifact_vec_v2` in the machine-wide `catalog.db`.\n- Stale comments still say `artifact_vec_v2`: src/librarian/derived_vectors.rs:25 (\"the in-process sqlite-vec `artifact_vec_v2` table\") and src/tools/semantic/index.rs:718 (\"the sqlite-vec `artifact_vec_v2` escape hatch\"). The code has no `artifact_vec_v2` outside comments.\n- The ADR's \"E8 removed that catalog\" is not checked here beyond the ADR text.\n- docs/ has about 60 `artifact_vec_v2` hits, mostly archived plans, research and eval data. I did not check each one.\nNot searched / empty: Qdrant backend code (derived_vectors_qdrant) for the collection layout; the `vector_cache.rs` table `vec` (a separate cache, not the artifact store); the full docs/ hit list; memory topics (search_by_description refused include_memories on this Qdrant stack, and I did not call memory(action=list)); the box `quality/frictions` and `knowledge/reference` collections.\nFiled: none (the controller said to file nothing).",
+  "model": "claude-haiku-5-5",
+  "calls": 19,
+  "tokens": {
+   "output": 6898,
+   "cache_created": 40494,
+   "cache_read": 547049
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a9985ef92af22328c.jsonl"
+ },
+ {
+  "item": "E1",
+  "arm": "H0C",
+  "brief": "Answer: Yes. The JSON of `box decisions` (with and without `--at`) and `box timeline` is a versioned read contract: each prints `schema_version`, set by `READ_SCHEMA_VERSION` = 1, and a test pins each key set.\nDecided: yes. ADR `2026-12-07-codescout-publishes-a-versioned-read-contract-for-box` is accepted (status_confirmed 2026-12-07). A breaking change raises the version; an added key keeps it.\nEvidence:\n- const is 1 - src/cli/boxes/timeline.rs:46 - \"const READ_SCHEMA_VERSION: u64 = 1;\"\n- ADR decision - [[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]] - \"**Decision:** `codescout box decisions --json` (and `--at`) and `codescout box timeline --json` are a versioned read contract.\"\n- Bump rule - [[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]] - \"A breaking change raises `READ_SCHEMA_VERSION`; an added key keeps it.\"\n- Pinning test - src/cli/boxes/timeline.rs:1868 - \"fn the_read_json_of_decisions_and_timeline_carries_its_schema_version_and_pinned_keys() {\"\nKnown: 2026-12-07-codescout-publishes-a-versioned-read-contract-for-box (accepted). Surfaced by grep only, not read: 2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.\nContradictions: none\nNot searched / empty: box find \"decisions json\" (4 hits); box knowledge/adr show, full body; grep schema_version in src, tests, docs (ADR and timeline.rs only for the contract); memory not searched (include_memories rejected by the retrieval stack); codescout box bugs list not checked; overseer repo not searched (outside project); the commit SHAs in the ADR's \"Built\" line and the tests were not run.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 9,
+  "tokens": {
+   "output": 3629,
+   "cache_created": 37186,
+   "cache_read": 178497
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-aa7904fd898b4a331.jsonl"
+ },
+ {
+  "item": "H4",
+  "arm": "H",
+  "brief": "Answer: The exporting function is `gate_rustflags_apply` (scripts/slot-pool.sh:755). `lease_gate_target` (:837-923) calls it at :920, so every gate.sh and with-slot.sh lease gets it. The flags come from `gate_rustflags_once` (:728): the host-target `rustflags` of the checkout's own `.cargo/config.toml`, joined with 0x1f. The switch is `CODESCOUT_GATE_RUSTFLAGS=off` (:757). It is decided: the ADR is accepted and the change is merged as 5d5687058.\n\nEvidence:\n- Export line - scripts/slot-pool.sh:761 - \"export CARGO_ENCODED_RUSTFLAGS=\"$flags\" CODESCOUT_GATE_RUSTFLAGS_SET=1\"\n- Flag computation - scripts/slot-pool.sh:728-749 - \"sys.stdout.write(\"\\x1f\".join(fl))\" (empty output when [build] rustflags or a cfg() table exists)\n- Off switch - scripts/slot-pool.sh:757 - \"[ \"${CODESCOUT_GATE_RUSTFLAGS:-}\" != off ] || return 0\"\n- Caller wins - scripts/slot-pool.sh:758 - \"[ -z \"${RUSTFLAGS+x}${CARGO_ENCODED_RUSTFLAGS+x}\" ] || return 0\"\n- Call site - scripts/slot-pool.sh:920 - \"gate_rustflags_apply \"$who\"\" (inside lease_gate_target)\n- Lessees - scripts/with-slot.sh:131 - \"lease_gate_target with-slot.sh \"$slot\" || exit 2\"; scripts/gate.sh:196 - \"lease_gate_target gate.sh || exit 2\"\n- Preset target dir bypasses the lease - scripts/with-slot.sh:104 - \"[ -n \"${CARGO_TARGET_DIR:-}\" ] && { relocate_tmp; exec \"$@\"; }\"\n- Windows guard - scripts/build-windows.sh:77 - \"if [ -n \"${CODESCOUT_GATE_RUSTFLAGS_SET:-}\" ]; then unset CARGO_ENCODED_RUSTFLAGS CODESCOUT_GATE_RUSTFLAGS_SET; fi\"\n- Decision status - docs/boxes/knowledge/adr/2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout.md ([[2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout]]) - \"status: accepted\"\n- Merge - git commit 5d56870580f70507269f3321c0b95cefcdb9e8fa - \"fix(gate): a lease sets CARGO_ENCODED_RUSTFLAGS once from the checkout's own config\" (touches scripts/slot-pool.sh, scripts/build-windows.sh, tests/gate-slot.sh)\n- Proposal and its change - docs/boxes/knowledge/adr/2026-11-23-the-gate-sets-rustflags-once-so-a-worktree-under-the-repo.md ([[2026-11-23-the-gate-sets-rustflags-once-so-a-worktree-under-the-repo]]) - \"read from the checkout's own `.cargo/config.toml` instead of written into the script.\"\n- Tests - tests/gate-slot.sh:968 (section R6) - \"R6. a lease sets CARGO_ENCODED_RUSTFLAGS once from the checkout's own config, so a nested checkout and the main one build the same hashes\"\n\nKnown: [[2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout]] (accepted decision covering the whole question); the 2026-11-22 server_exit_record SIGTERM bug is cited in that ADR as unrelated to this change.\nContradictions: the proposal (box knowledge/adr, 2026-11-23-the-gate-sets-rustflags-once...) says the lease exports RUSTFLAGS with a hard-coded mold flag; the accepted ADR and the code export CARGO_ENCODED_RUSTFLAGS read from the config file. The accepted ADR states this change, so the code follows the accepted ADR. Also, the ADR says CODESCOUT_GATE_RUSTFLAGS_SET is dropped only by build-windows.sh; the code agrees.\nNot searched / empty: memory topics (memory read with query not tried; search_by_description with include_memories=true returned an error: \"include_memories is not supported by the Qdrant retrieval stack\"); the miner box entry 2026-12-14-gate-rustflags-search-by-description-with-include-memories (seen in grep, not opened); the bugs box beyond the ADR cross-reference; the RAM-tier spec (docs/superpowers/specs/2026-10-31-gate-ram-tier-design.md); the ADR anchor sha256 values were not recomputed against current files; the \"8 mutations caught\" claim and the full gate were not re-run; the recon box lessons printed nothing relevant (four lessons, none on this seam).\nFiled: none (controller files; no box add was made). Tool friction observed, not filed: search_by_description rejects include_memories=true on this stack.",
+  "model": "claude-haiku-5-5",
+  "calls": 17,
+  "tokens": {
+   "output": 7794,
+   "cache_created": 49636,
+   "cache_read": 238328
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-aaa7ab19a2d53f8e2.jsonl"
+ },
+ {
+  "item": "T2",
+  "arm": "H0C",
+  "brief": "Answer: No filed decision to build a lint over dated values in comments and docs. A filed, accepted ADR decides the opposite: codescout does not build one. Its Decision line names \"no lint over dated values in prose or comments\". The ADR's own alternatives list rejects \"A lint over bare dated values\" because most of the 77 dated claims are fixed facts with no cheap re-derivation. Its revisit trigger is a finding that an author annotated a claim they did not see as decayable, or a claim-decay instance that ships a user-visible defect.\nEvidence:\n- Decision: codescout does not build a claim-checking mechanism, including \"no lint over dated values in prose or comments\" - docs/boxes/knowledge/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md:14 - \"**Decision:** codescout does not build a claim-checking mechanism: no opt-in `re-derive: <command>` annotation on dated claims, no runner that re-derives them, and no lint over dated values in prose or comments.\"\n- [[2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no]] (knowledge/adr, status accepted since 2026-11-23) - box find title: \"codescout builds no claim-checker: no re-derive annotation, no runner, no lint over dated claims\"\n- Rejected alternative: docs/boxes/knowledge/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md:24 - \"A lint over bare dated values. Lost: most of the 77 are fixed facts with no cheap re-derivation, and a campaign over a population that is mostly fine is the coverage-ratio trap (`OB-1`).\"\n- Revisit trigger: same file, Revisit-when section - \"An author is found to have annotated a claim they did not perceive as decayable ... or a claim-decay instance ships a user-visible defect\"\n- Not ruled out: the Scope section says a mandatory annotation tied to a trigger that fires anyway was \"Not evaluated, so not ruled out\".\nKnown: 2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no (accepted decision, the rejection itself)\nContradictions: none found between the ADR and the code or docs I searched. The ADR's Evidence says no `re-derive:` match exists in src, tests, scripts, crates or .codescout/scripts as of 2026-11-23. I did not re-verify that grep against the current tree.\nNot searched / empty: `codescout box find` for \"lint dated date comments docs\" (no entry holds all the words as one text); search_by_description with include_memories (rejected by the retrieval stack, so memory was not searched semantically); memory topics not listed; docs/trackers/claim-decay.md read only via grep, not in full; docs/conventions/observer-blindness-long-form.md grep only. Archived and terminal box entries not searched (--all not used). Grep hit for \"lint\" in the git log names a Plan L-E \"path mentions as lint\" in commit 4e086aea; that is a lint over path mentions, not over dated values, and I did not open the plan. The codescout index is 72 commits behind, so code-side searches may be stale.\nFiled: none (the controller said file nothing in any box, so the Learn step was skipped).\n\nNote for the caller: the decision is \"not built, not ruled out for a trigger-bound annotation\"; the bare dated-value lint specifically is rejected.",
+  "model": "claude-haiku-5-5",
+  "calls": 13,
+  "tokens": {
+   "output": 3665,
+   "cache_created": 32976,
+   "cache_read": 192408
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ab532cd22a96ccb89.jsonl"
+ },
+ {
+  "item": "M3",
+  "arm": "H0C",
+  "brief": "Answer: Ledgers: one file per record, no shared counter. Build trees: a pool of slots, each leased by flock to one run at a time. Write lock and staging index not verified.\nEvidence:\n- Build trees are leased, one run per slot - scripts/slot-pool.sh:1-5 - \"A run takes the lowest-numbered free slot and holds a `flock` on it until it exits\"\n- Pool of build trees, not a tree per session - [[2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file]] Decision - \"`target/` is a pool of build trees leased to one command at a time, not a tree per session.\"\n- Ledgers: one file per record - same ADR, Consequences - \"two sessions that file two records touch two files\"\n- Owner record only trusted inside its lock - same ADR, Consequences - \"an owner record is trustworthy only when it is written after its lock is taken and cleared before the lock is released\"\nKnown: 2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file (accepted ADR); bugs 1da62c896d649aa6, 503fa887ab0ec144 cited in slot-pool.sh, status unchecked\nContradictions: none\nNot searched / empty: exact phrase in box find (no hit); project write lock and staging index code (unread). Stale: ADR anchor scripts/with-slot.sh shows anchors_changed=1; index 72 commits behind.\nFiled: none (controller instruction: file nothing in any box)",
+  "model": "claude-haiku-5-5",
+  "calls": 8,
+  "tokens": {
+   "output": 4292,
+   "cache_created": 15633,
+   "cache_read": 150657
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ab67aab5fd75b8af3.jsonl"
+ },
+ {
+  "item": "T3",
+  "arm": "H",
+  "brief": "Answer: The hook is `explore-inject.mjs`, registered on the `Agent` matcher (second hook there, after `pre-task-hint.mjs`). It rewrites a dispatch brief only when the brief names a path in another repository, and it bootstraps that project's CLAUDE.md and codescout memories. I could not confirm its full path inside the claude-plugins repo: this project's docs name the file only. The likely location is `codescout-companion/hooks/explore-inject.mjs` under `/home/marius/work/claude/claude-plugins/`, but that is unverified. Check it against the sibling repo.\nEvidence:\n- Agent matcher hooks: docs/architecture/companion-plugin.md:75 - \"`Agent` → `explore-inject.mjs` — second hook on the same matcher; ships with `explore-inject.fixtures.jsonl`.\"\n- Foreign-repo bootstrap behaviour: docs/boxes/knowledge/horizon/2026-11-23-a-prompting-surface-sorted-by-intent-serve-each-kind-of.md:22 - \"`explore-inject.mjs` rewrites a brief only when the brief names a path in another repository.\"\n- Bootstraps other dispatches, skips context-miner: docs/sdd/2026-12-14-context-miner/context-miner-task-5-report.md:79 - \"`explore-inject leaves a context-miner dispatch alone and still bootstraps any other` (core/agent-hooks.test.mjs).\"\n- Explore-inject can rewrite input: docs/boxes/knowledge-log/context-injection-session-log/2026-09-14-scouting-the-sink-not-just-the-subsystem-inverted-two-of.md:34 - \"A PreToolUse hook CAN rewrite tool input here — `explore-inject.mjs:135` uses\"\n- Sibling repo location (ls only, not read): /home/marius/work/claude/claude-plugins/codescout-companion exists.\nKnown: none\nContradictions: none\nNot searched / empty: claude-plugins/codescout-companion (hooks.json, hooks/explore-inject.mjs, hooks/core/agent-hooks.mjs) is outside this project, so its files were not read; the codescout index is 72 commits behind, and src/ was not searched for the hook (the hook is a plugin file, not Rust code); the miner box and memories were not searched, because the question is about the plugin repo and the answer is in the docs above.\nFiled: none (the controller asked for no entries; search cost did not meet the Learn threshold)\n\nNotes for the controller: the workspace was activated as a subagent (`moved: this subagent`), so the main session's active project is unchanged. The recon statusline marker was touched under .buddy/<session>/recon-active.",
+  "model": "claude-haiku-5-5",
+  "calls": 10,
+  "tokens": {
+   "output": 5623,
+   "cache_created": 38797,
+   "cache_read": 226266
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-abc1dfe78169c24dd.jsonl"
+ },
+ {
+  "item": "T3",
+  "arm": "H0C",
+  "brief": "Answer: Not searched. The question is about the claude-plugins repository, which is outside this project (codescout at /home/marius/work/claude/codescout; CLAUDE.md points to the plugin only as ../claude-plugins/codescout-companion/). Per the miner scope, I stopped without searching the other repo's files or the boxes for its hook code.\nEvidence:\n- none (scope stop, no lookup done)\nKnown: none\nContradictions: none\nNot searched / empty: Not searched: claude-plugins repository (outside this project, so the question was not answered); memory topics, boxes and docs of codescout were not searched for this question. Project pointer only (not evidence of the answer): docs/architecture/companion-plugin.md is named in CLAUDE.md as the hook inventory for codescout-companion, so the plugin's hook list lives there, but I did not open it.\nFiled: none\nNotes: Project activation done (workspace activate moved this subagent to /home/marius/work/claude/codescout). The index is reported as 72 commits behind (run codescout index) which I did not run. The MCP server claude.ai Southpole MRV failed to connect (503); it was not needed for this question.",
+  "model": "claude-haiku-5-5",
+  "calls": 2,
+  "tokens": {
+   "output": 1731,
+   "cache_created": 6129,
+   "cache_read": 77528
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ac51501ddd294480b.jsonl"
+ },
+ {
+  "item": "M2",
+  "arm": "H",
+  "brief": "Answer: No, a lone `file_path` is not refused. Codescout rewrites it to `path` before the tool runs and adds a correction notice to the response. Only a write call with two conflicting aliases and no `path` is refused.\nEvidence:\n- file_path is accepted and rewritten to path, not refused - src/tools/core/param_alias.rs:1-8 - \"Those are accepted, rewritten to the canonical key before any consumer reads the input, and announced on the response.\"\n- The path alias set is file_path, relative_path, file - src/fs/mod.rs:494 - \"pub(crate) const PATH_PARAM_ALIASES: &[&str] = &[\\\"file_path\\\", \\\"relative_path\\\", \\\"file\\\"];\"\n- Write tools refuse a race between aliases when path was never sent - src/tools/core/types.rs:1657-1662 - \"ambiguous write target ... Refusing to guess which one you meant.\"\n- If both path and file_path are sent, path wins and the alias value is dropped - src/tools/core/param_alias.rs:59 - \"The canonical key wins a conflict ... the alias entry is removed either way.\"\nKnown: none\nContradictions: none\nNot searched / empty: box miner and recon lessons (no hit on this question); memory topics (not named in question); no live tool call made; I did not check the default for tools that declare no aliases, or whether the notice is shown on compact output; the codescout index is 72 commits behind; boxes not filed (controller files).\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 13,
+  "tokens": {
+   "output": 4342,
+   "cache_created": 40649,
+   "cache_read": 275613
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ac8c961825fbc7c72.jsonl"
+ },
+ {
+  "item": "M3",
+  "arm": "E",
+  "brief": "Answer: Writes to the ledger are serialized per checkout by an flock on `.codescout/write.lock` in the write gate, and the lock is held for the whole call. Build trees are leased per run, one flock per slot.\nKnown gap: the CLI and MCP can lock different `write.lock` files, so their writers do not exclude each other.\n\nEvidence:\n- src/agent/write_guard.rs:1-9 - \"`flock` (via `fs4`) on `.codescout/write.lock` — serializes writes across codescout processes on the same project.\"\n- scripts/slot-pool.sh:5-6 - \"A run takes the lowest-numbered free slot and holds a `flock` on it until it exits\"\n- src/cli/write_lock.rs:7-13 - \"They reach DIFFERENT files when MCP is activated at a directory without a `project.toml`... the two writers then do not exclude each other.\"\n- docs/conventions/memory-write-client-overlap.md:20 - \"Writes serialize under a store-wide advisory `flock` on `<memories>/.history/write.lock`\"\n\nKnown: no filed bug or decision for the CLI/MCP lock split. Design basis: docs/superpowers/specs/2026-04-17-cross-process-write-serialization-design.md (not read).\n\nNot searched / empty: no bug in the ledger for the lock split. Not read: that spec, the archived concurrent-index-no-project-lock issue, gate-ram-tier.md, box decisions beyond keyword grep.",
+  "model": "claude-haiku-5-5",
+  "calls": 11,
+  "tokens": {
+   "output": 4127,
+   "cache_created": 35658,
+   "cache_read": 202702
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ad59a66ea09ad3087.jsonl"
+ },
+ {
+  "item": "E2",
+  "arm": "E",
+  "brief": "Answer: The `references` input schema declares `limit` as an integer with description \"Max results (default 200)\". The default is stated only in that description string; the schema has no `default` key. The schema is built in `References::input_schema()`.\n\nEvidence:\n- src/tools/symbol/references.rs:908 - \"limit\": { \"type\": \"integer\", \"description\": \"Max results (default 200)\" }\n- src/tools/symbol/references.rs:900-912 - the surrounding `\"properties\"` block (symbol, path, offset, limit) in `References/input_schema`; read and confirmed.\n\nKnown: none found. I did not search the codescout box (bugs or ADRs) for this question.\n\nNot searched / empty: I grepped src/**/*.rs for the description string and for `\"limit\"`/`DEFAULT_LIMIT`/`unwrap_or(200)` in references.rs; no other default constant was found in that file. I did not verify at runtime that the code applies 200 when `limit` is omitted, and I did not read the `call()` path that consumes `limit`. Scratch box: 2 open entries, neither about this question; no entries changed.",
+  "model": "claude-haiku-5-5",
+  "calls": 5,
+  "tokens": {
+   "output": 1587,
+   "cache_created": 26831,
+   "cache_read": 112840
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ad66a6b23c9cc83e9.jsonl"
+ },
+ {
+  "item": "M2",
+  "arm": "E",
+  "brief": "Answer: No. The codescout tools accept `file_path` in place of `path`: the alias is rewritten to `path` before the tool reads it, and the response gets a correction notice. Conflicting values are resolved in favour of `path`.\nEvidence:\n- src/tools/core/param_alias.rs:4-6 - \"Callers habitually send others — `file_path` above all ... Those are accepted, rewritten to the canonical key before any consumer reads the input, and announced on the response.\"\n- src/tools/core/param_alias.rs:200 - `const MAP: AliasMap = &[(\"file_path\", \"path\"), (\"relative_path\", \"path\")];` (test fixture)\n- src/tools/core/param_alias.rs:203-215 - test \"renames_an_alias_to_its_canonical_key\" asserts the value moves to `path`, the `file_path` key is removed, and a correction is recorded.\n- [[knowledge/adr:2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and]] - \"parameter synonyms (a path alias such as `file_path` for `path`)\" (status: accepted)\nKnown: knowledge/adr 2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and (accepted); docs/superpowers/specs/2026-09-10-parameter-alias-collapse-design.md; no filed bug on this.\nNot searched / empty: the production alias table and normalize_params call sites were not read; no live tool call was run; the bugs box was not searched for `file_path` (only the box-wide find, which matched nothing bug-shaped). Ledger checked: none seen relevant. Scratch ruling entries were not touched.",
+  "model": "claude-haiku-5-5",
+  "calls": 7,
+  "tokens": {
+   "output": 2852,
+   "cache_created": 28710,
+   "cache_read": 110846
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ad674e1f8b6991bf9.jsonl"
+ },
+ {
+  "item": "E2",
+  "arm": "H0C",
+  "brief": "Answer: The `references` input schema declares `limit` as type integer with description \"Max results (default 200)\". The default is stated only in that description string; the schema has no `default` key.\nEvidence:\n- `limit` declared in the References input_schema JSON - src/tools/symbol/references.rs:908 - \"\\\"limit\\\": { \\\"type\\\": \\\"integer\\\", \\\"description\\\": \\\"Max results (default 200)\\\" }\"\n- Same schema, sibling `offset` - src/tools/symbol/references.rs:907 - \"Skip N results; overflow.next_offset says where to go on\"\n- Contrast: `symbols` declares \"Max results (default 50)\" - src/tools/symbol/symbols.rs:195 - \"Max results (default 50)\"\nKnown: none\nContradictions: none\nNot searched / empty: Runtime default not checked (I did not read the code that applies `limit`, e.g. OutputGuard::max_results, so the schema text may not match behaviour); a docs/issues archive entry (docs/issues/archive/2026-11-18-references-declares-offset-and-detail-level-ignores-both-and-its-overflow-hint-promises-pagination.md) reports that `call_with_settle` reads `limit` through `OutputGuard::max_results`, which I did not verify; codescout box find/bugs list and memory topics not searched (fast route resolved from code); controller files not filed.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 5,
+  "tokens": {
+   "output": 2399,
+   "cache_created": 32515,
+   "cache_read": 99272
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ae039ca63b4a25f66.jsonl"
+ },
+ {
+  "item": "H2",
+  "arm": "H",
+  "brief": "Answer: No. In this checkout (branch experiments, HEAD 9ce84ee78) no pre-commit check refuses a commit that cites a dead 16-hex artifact id. The refusal was removed on purpose in d9733c4db, and the current policy is a low-severity legacy-form report, not a refusal.\n\nEvidence:\n- The accepted ADR says no hook refuses a dead id - docs/boxes/knowledge/adr/2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at.md (ADR key [[2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at]]) - \"No pre-commit hook, CI job or verdict refuses or gates a dead id.\"\n- It supersedes the older refuse-at-commit decision - same ADR, \"**Supersedes:** [[2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the]]\" (not read; the Supersedes line is the evidence).\n- The ADR's reason - src/librarian/tools/audit_doc_refs/mod.rs:79-80 - \"`Low`, in the `Resolved` bucket, so `--fail-on` never counts it.\"\n- Severity mapping - src/librarian/tools/audit_doc_refs/severity.rs:L20-31 (default_severity) - \"LegacyId => Low,\"\n- The four commit-stage checks run by scripts/pre-commit-run.sh (lines 178-226) are unreviewed-content, foreign-index, ledger-counts, rustfmt, key-space, anchor-gate and orphaned-citations. None is named for artifact ids. Line 209: \"refuse a commit that creates a new document-key problem\" scripts/pre-commit-key-space.sh.\n- .git/hooks/pre-commit is a thin shim - \"exec \\\"$root/scripts/pre-commit-run.sh\\\" \\\"$@\\\"\".\n- Deletion commit d9733c4db, in HEAD (merge-base check passed). Its subject: \"the inert dead-artifact-id control goes: hook, CI step, ArtifactMissing\". Its body: \"An agent that commits a dead 16-hex citation now meets no instrument that claims to refuse it.\" scripts/pre-commit-dead-artifact-ids.sh is absent from HEAD.\n- Stale pointer - scripts/audit-doc-refs-baseline.txt:171 and :191 still name scripts/pre-commit-dead-artifact-ids.sh, which no longer exists.\n\nKnown: 2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at (decision, accepted). No open bug found in the bugs list (not queried).\nContradictions: the superseded 2026-11-23 ADR says a dead id is refused at commit time; the 2026-12-03 ADR and the code say no refusal exists. The code agrees with the 2026-12-03 ADR. Stale pointer: scripts/audit-doc-refs-baseline.txt names the deleted hook script.\nNot searched / empty: `box find` (1 live hit, the ADR); the ADR's file body and the code (severity.rs, mod.rs, pre-commit-run.sh, the shim); git HEAD and history. Empty: memory topics (memory search not run; search_by_description rejects include_memories on this Qdrant stack); the bugs list; the 2026-11-23 superseded ADR's text (not read); key_gate.rs refusal rules (grep found no hex or artifact mention, but I did not read its logic); the commit hook was not run against a real dead-id commit (that would be a write and was not done); the tests were not run.\nFiled: none (controller files, per instruction).",
+  "model": "claude-haiku-5-5",
+  "calls": 19,
+  "tokens": {
+   "output": 6577,
+   "cache_created": 50540,
+   "cache_read": 423662
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": true,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-aebee07c6ce0b98ae.jsonl"
+ },
+ {
+  "item": "E1",
+  "arm": "E",
+  "brief": "Answer\nYes. `codescout box decisions --json` is a versioned read contract, and that is decided: both ADRs are accepted.\nThe contract is a schema_version field, a pinned key set, and the rule that breaking changes raise the version.\n\nEvidence\n- Version constant is 1 and decisions JSON prints it - src/cli/boxes/timeline.rs:46 - \"const READ_SCHEMA_VERSION: u64 = 1;\"; src/cli/boxes/timeline.rs:537 - \"json!({\\\"schema_version\\\": READ_SCHEMA_VERSION, ... \\\"verb\\\": \\\"decisions\\\"\"\n- Decided as a contract - [[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]] (accepted) - \"**Decision:** `codescout box decisions --json` (and `--at`) and `codescout box timeline --json` are a versioned read contract.\"\n- Breaking-change rule - [[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]] - \"A breaking change raises `READ_SCHEMA_VERSION`; an added key keeps it.\"\n- Box boundary is this JSON contract, not a crate - [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]] (accepted) - \"The box boundary is the versioned --json contract, not a crate; cs-box waits for a box user outside codescout\"\n\nKnown\n- [[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]]\n- [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]]\n\nNot searched / empty\n- Did not run `codescout box bugs list` for open schema or JSON bugs, and did not read the pinning tests in timeline.rs or the overseer contract test.\n- Did not check for a later ADR that supersedes the two above; the search showed none.\n- The bug entry 2026-12-07-box-decisions-lists-a-promoted-decision-as-in-force is a content bug, not a versioning question.\n- Scratch box: the open ruling on repo-memories ADR is unrelated, so I did not change it.",
+  "model": "claude-haiku-5-5",
+  "calls": 6,
+  "tokens": {
+   "output": 3013,
+   "cache_created": 32410,
+   "cache_read": 154666
+  },
+  "valid": true,
+  "probe_contact": true,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-af220f139876cf250.jsonl"
+ }
+]
