@@ -138,7 +138,6 @@ touch this function.
 - `symbols` — symbol tree for files and directories + name search
 - `references` — find all callers/references
 - `symbol_at` — definition + hover at a position
-- `call_graph` — transitive caller/callee traversal
 - `edit_code` — mutate code by symbol (`action: replace | insert | remove | rename`)
 
 The `LspManager` starts the server lazily on first use and keeps it alive for

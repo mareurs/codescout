@@ -100,7 +100,6 @@
   - [API Naming Reference](tools/api-redesign.md)
   - [Symbol Navigation](tools/symbol-navigation.md)
     - [Progressive Directory Overview](tools/list-symbols-progressive.md)
-    - [Call Graph](tools/call-graph.md)
   - [File Operations](tools/file-operations.md)
     - [grep: Literal Fallback](tools/search-pattern-literal-fallback.md)
   - [Editing](tools/editing.md)

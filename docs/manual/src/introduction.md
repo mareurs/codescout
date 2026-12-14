@@ -59,7 +59,6 @@ Four pillars:
 - `symbols` — the outline of a file or directory: classes, functions, structs, in tree form (also performs name-based search)
 - `references` — all callers/usages of a given symbol
 - `symbol_at` — inspect a symbol at a position via LSP: definition location and/or hover (type signature + docs)
-- `call_graph` — transitive caller/callee traversal for impact analysis
 - `edit_code` — mutate code by symbol name with `action: replace | insert | remove | rename` (consolidates the older `replace_symbol`, `insert_code`, `remove_symbol`, `rename_symbol` into one tool)
 
 Supported languages: Rust, Python, TypeScript/JavaScript, Go, Java, Kotlin,

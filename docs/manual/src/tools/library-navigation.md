@@ -6,6 +6,10 @@ the project.
 
 All library access is **read-only**. Editing tools operate only on project code.
 
+> **Not in `tools/list`.** The `scope` parameter and the `libraries` and `register_library` actions of
+> `workspace` are not advertised to agents. They still work for a caller that passes them, and
+> auto-discovery registers libraries without any call.
+
 > **See also:** [Library Navigation](../concepts/library-navigation.md) — how
 > auto-discovery works, the scope parameter, and when to navigate library source.
 
@@ -20,15 +24,13 @@ walks the parent directories looking for a package manifest (`Cargo.toml`,
 `package.json`, `pyproject.toml`, `go.mod`) and registers the library.
 
 After auto-discovery, symbol navigation tools can follow references into library
-code without any manual setup. Use the `scope` parameter to explicitly target
-libraries in searches (see below).
+code without any manual setup. Pass `scope` to target libraries in a search (see below).
 
 ---
 
 ## `scope` parameter
 
-Once libraries are registered, pass the optional `scope` string to any symbol
-or search tool:
+Once libraries are registered, an optional `scope` string is read by the symbol and search tools:
 
 | Value | What it searches |
 |---|---|
@@ -38,7 +40,7 @@ or search tool:
 | `"all"` | Project source + all libraries |
 
 Tools that accept `scope`:
-`symbols`, `symbols`, `references`, `search_by_description`
+`symbols`, `references`, `search_by_description`
 
 All results include a `"source"` field (`"project"` or `"lib:<name>"`) to
 distinguish origin.
@@ -116,14 +118,8 @@ library is registered or searched with `search_by_description`:
 auto_index = true
 ```
 
-After indexing, `search_by_description` with `scope: "lib:<name>"` searches within that library:
-
-```json
-{
-  "tool": "search_by_description",
-  "arguments": { "query": "channel with backpressure", "scope": "lib:tokio" }
-}
-```
+After indexing, `search_by_description` with a `lib:<name>` scope (for example `lib:tokio`) searches
+within that library.
 
 A library that is not registered is refused with a message that names `workspace(action: libraries)`.
 A registered library that is not indexed is refused too: with `auto_index = true` the search starts the
