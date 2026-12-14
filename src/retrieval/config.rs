@@ -185,8 +185,9 @@ pub struct RetrievalConfig {
     /// against **26/75 at 990 ms** without it — about **569 ms per query** for a
     /// result that got no better (it helped 4 of 25 test cases and hurt 5). A
     /// component that costs half a second and does not measurably improve retrieval
-    /// has no business being on by default, and memory `conventions`
-    /// § Environment-Agnostic Tuning says the honest shape for it is inert with the
+    /// has no business being on by default, and the entry
+    /// `environment-agnostic-tuning-never-ship-a-measured-constant` (box
+    /// `knowledge/reference`) says the honest shape for it is inert with the
     /// active value opt-in.
     ///
     /// Kept configurable rather than deleted because the cost is entirely
@@ -289,8 +290,9 @@ impl RetrievalConfig {
             profile: std::env::var("CODESCOUT_RETRIEVAL_PROFILE").unwrap_or_else(|_| "cpu".into()),
             // Dense-vs-sparse fusion weight — corpus- and model-dependent by
             // construction, so 3.0 is a value that worked on OUR corpus and dense
-            // model, not a calibration anyone else inherits (memory `conventions`
-            // § Environment-Agnostic Tuning). Our own sweep peaked at 5.0 (35/75)
+            // model, not a calibration anyone else inherits (entry
+            // `environment-agnostic-tuning-never-ship-a-measured-constant`, box
+            // `knowledge/reference`). Our own sweep peaked at 5.0 (35/75)
             // while 3.0 stayed the default; both are observations, and users
             // re-derive theirs with scripts/sweep-bm25-boost.sh. Inert while
             // CODESCOUT_DISABLE_SPARSE is set.
@@ -452,8 +454,9 @@ fn effective_embedding_settings_from(
 /// Qdrant collection) — Task 6 threads the `Option` through without yet
 /// selecting a backend from it, so those sites fall back to the same 768 that
 /// used to live inside `from_env` itself. A wrong value here means broken, not
-/// degraded (memory `conventions` § Environment-Agnostic Tuning classifies this
-/// as a compatibility constant, out of scope for that rule).
+/// degraded (the entry `environment-agnostic-tuning-never-ship-a-measured-constant`,
+/// box `knowledge/reference`, classifies this as a compatibility constant, out of
+/// scope for that rule).
 pub(crate) const DEFAULT_MODEL_DIM: usize = 768;
 
 /// Parse `CODESCOUT_MODEL_DIM`. Absent or unparsable is `None` — "the model is
