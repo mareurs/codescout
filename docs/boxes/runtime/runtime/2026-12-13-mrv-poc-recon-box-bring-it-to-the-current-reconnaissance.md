@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'MRV-poc recon box: bring it to the current reconnaissance template so `recon lessons` works (113 frictions, 0 lessons)'
+closed: 2026-12-14
 created: 2026-12-13
 entry_kind: residual
 log:
 - '2026-12-13 open created codescout:e675389b-a59d-4cfa-ad5c-0a1c2e5c43c1'
-status_since: 2026-12-13
+- '2026-12-14 open -> done codescout:e675389b-a59d-4cfa-ad5c-0a1c2e5c43c1'
+status_since: 2026-12-14
 topics:
 - recon
 ---
@@ -38,3 +40,7 @@ topics:
 **Progress 2026-12-14 (steps 1 and 2 done, steps 3 and 4 open):** The template is in MRV-poc at commit `f66cd0cd` on the local branch `chore/recon-box-lessons`, in the worktree `southpole/MRV-poc-recon-lessons` (made from the local `dev` at `8a9cbf51`; not pushed, no merge request). It copies `readme.md`, `scripts/check.py`, `scripts/lessons.py` and the two tests from the codescout recon box, which equal the skill template. No entry changed. There is no supported update command: `box migrate` moves old trackers, and `box new` makes a new collection, so this was a manual copy. Result in the worktree: `recon check` has no findings (one note about `/tmp/` paths in one old entry) and `recon lessons` prints `nothing to apply: no open lessons in codescout/recon`. Open: read the 97 old entries and file the lessons (step 3), then promote the repository-independent rules (step 4). The branch must reach `dev` by the way MRV-poc merges its work.
 
 **Progress 2026-12-14, step 3 done:** Nine `lesson` entries are filed in the worktree box (commits `b72b664d` to `8ae9d6c4`, same branch `chore/recon-box-lessons`). Topics: refs, absence, residual count, test gate, test deletion and mutation assert, fixtures from the producer, zero-count versus table, carried state, deployed probe. `recon check` has no findings, and `recon lessons` prints the nine. The 97 old entries are unchanged. Several rules already stand in the skill (`seam-classes.md`: a search that finds nothing, a green result certifies the executed path, a check that cannot fail). Open: step 4, which writes to claude-plugins (`seam-classes.md`) and so needs the operator's go. Candidates not yet in the skill: name the ref and compare it with `dev`; count the residual; a mutation script asserts its target.
+
+## Closed
+
+Done 2026-12-14. In the MRV-poc worktree `southpole/MRV-poc-recon-lessons` (branch `chore/recon-box-lessons`, from the local `dev` at `8a9cbf51`): the template (`f66cd0cd`), nine lessons (`b72b664d` to `8ae9d6c4`), and the close of three of them as promoted (`c7f904c8`). `recon check` has no findings; `recon lessons` prints six open lessons. The three repository-independent rules went to `seam-classes.md` in claude-plugins at `3e9eb506`. Open outside this task: the branch is not pushed and not merged into `dev`; MRV-poc merges it by its own process. The 97 old entries are unchanged.
