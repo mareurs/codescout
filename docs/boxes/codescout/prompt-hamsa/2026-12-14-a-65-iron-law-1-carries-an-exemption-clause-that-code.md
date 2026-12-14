@@ -29,3 +29,11 @@ status_since: 2026-12-14
 - **Most of it is batching, which `read_file` cannot do.** Of the 1,025 `sed` range calls outside the top session: 163 (16%) are one range alone, which `read_file(path, start_line, end_line)` serves as well; 51 hold several ranges; the rest add other commands to the same call (`grep -n` then `sed`, `echo ....` separators, a `cd .worktrees/...`). One `read_file` call reads one range of one file.
 - **What this does to the plan.** A single-range stimulus measures only the 16% share. On the batched share the rewrite asks for more calls (IRON LAW 5, few turns) to replace a bounded, buffered shell read that agents know (IRON LAW 3, known patterns). Whether a `sed` range read costs anything that a `read_file` range does not is NOT verified (line numbers, read tracking, redaction): check before choosing between a text change, a tool change (several ranges in one `read_file`) or dropping `(never cat/sed/awk)`.
 - Counting script: a scratch file, not kept; regex `\bsed -n '?\d+,\d+p'? <path>.(rs|py|ts|tsx|js|go|kt|java)`.
+
+**What a `sed` range read loses against a `read_file` range read (checked in code and by one call each, 2026-12-14).**
+
+- **Text:** the same. `read_file("src/tools/output_buffer.rs", 259, 264)` and `run_command("sed -n 259,264p src/tools/output_buffer.rs")` return the same six lines, neither with line numbers.
+- **Read tracking:** none to lose. No tool keeps a record of reads that an edit requires.
+- **Redaction:** in `run_command` only (`src/tools/run_command/output.rs`, `inner.rs`); `read_file` does not redact. The shell read is not the weaker one here.
+- **Anchored context: the one loss.** The `anchored-entries` engine (`emit_anchored_entries`, `src/engines/emitters.rs:224`) delivers the box entries and the specs that rest on a file only for a call whose input has `path` (`named_path`, `src/tools/core/types.rs:1743`). A `sed` read names the file inside `command`, so it never gets the "documents that rest on <file> ... amend it in the same commit" block. An `edit_code` or `edit_file` of the same file has `path` and gets the block at edit time, once per agent, so the loss is at read time.
+- Not measured: the token cost of the JSON-escaped `stdout` against `read_file`'s plain text.
