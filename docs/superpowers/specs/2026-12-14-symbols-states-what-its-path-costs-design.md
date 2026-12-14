@@ -1,6 +1,6 @@
 ---
 anchors:
-- src/tools/symbol/symbols.rs#Symbols/input_schema sha256:0df28d8537b89229e375526ade0a019de5589967f592ab250504c1d021893c4f
+- src/tools/symbol/symbols.rs#Symbols/input_schema sha256:08b9cf44178343b7ba96b757dc2441c075909760c1ba4b99f51e6b7aaa8ff7a9
 ---
 
 # A `symbols` name search states what its path costs
