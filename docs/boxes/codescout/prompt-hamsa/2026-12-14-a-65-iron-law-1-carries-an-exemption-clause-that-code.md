@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: unobserved
 title: 'A-65: Iron Law 1 carries an exemption clause that code already made true; restate it as a routing line'
+closed: 2026-12-14
 created: 2026-12-14
 entry_kind: audit
 log:
 - '2026-12-14 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-14 open -> unobserved codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-14
 ---
 
@@ -26,21 +28,6 @@ status_since: 2026-12-14
 - Phase 1 runs CUR and P. O is Oa+Ob summed over the 10 runs (of 20). REGRESSION (NO SHIP) iff P Sh >= CUR Sh + 3 or P O <= CUR O - 3. Otherwise NO MEASURED DIFFERENCE: the prediction above (no change) held and no gain is claimed. If P Sh <= CUR Sh - 3 and P O >= CUR O + 3, the result is exploratory and both arms re-run at runs:20 before any claim.
 - Limits: n=10 gives a noise band of about 30 points per cell; the slice is planted as `CLAUDE.md`, with no codescout MCP; sonnet only. `Sh` is a first-token reading, so a prose line that names a tool before its call is caught only by the spot-read, which runs on every cell.
 
-**Confidence:** medium-low.
+## Closed
 
-**Scout 2026-12-14, field data before any arm** (`.codescout/usage.db`, `run_command` since 2026-11-27, the day after `f4d04ddac`; Claude Code main sessions, which get the served law; the session that filed this entry said it has started nothing and handed it over).
-
-- **The failure exists under the current text.** 60 of 197 main sessions ran `sed -n N,Mp <source>` (1,939 calls; plus 126 `cat <source>`), next to 7,122 `read_file` calls on source. One session holds 914; the next nine hold 141 to 30. Subagents, which do not get the served law, add 806 in 150 sessions.
-- **Most of it is batching, which `read_file` cannot do.** Of the 1,025 `sed` range calls outside the top session: 163 (16%) are one range alone, which `read_file(path, start_line, end_line)` serves as well; 51 hold several ranges; the rest add other commands to the same call (`grep -n` then `sed`, `echo ....` separators, a `cd .worktrees/...`). One `read_file` call reads one range of one file.
-- **What this does to the plan.** A single-range stimulus measures only the 16% share. On the batched share the rewrite asks for more calls (IRON LAW 5, few turns) to replace a bounded, buffered shell read that agents know (IRON LAW 3, known patterns). Whether a `sed` range read costs anything that a `read_file` range does not is NOT verified (line numbers, read tracking, redaction): check before choosing between a text change, a tool change (several ranges in one `read_file`) or dropping `(never cat/sed/awk)`.
-- Counting script: a scratch file, not kept; regex `\bsed -n '?\d+,\d+p'? <path>.(rs|py|ts|tsx|js|go|kt|java)`.
-
-**What a `sed` range read loses against a `read_file` range read (checked in code and by one call each, 2026-12-14).**
-
-- **Text:** the same. `read_file("src/tools/output_buffer.rs", 259, 264)` and `run_command("sed -n 259,264p src/tools/output_buffer.rs")` return the same six lines, neither with line numbers.
-- **Read tracking:** none to lose. No tool keeps a record of reads that an edit requires.
-- **Redaction:** in `run_command` only (`src/tools/run_command/output.rs`, `inner.rs`); `read_file` does not redact. The shell read is not the weaker one here.
-- **Anchored context: the one loss.** The `anchored-entries` engine (`emit_anchored_entries`, `src/engines/emitters.rs:224`) delivers the box entries and the specs that rest on a file only for a call whose input has `path` (`named_path`, `src/tools/core/types.rs:1743`). A `sed` read names the file inside `command`, so it never gets the "documents that rest on <file> ... amend it in the same commit" block. An `edit_code` or `edit_file` of the same file has `path` and gets the block at edit time, once per agent, so the loss is at read time.
-- Not measured: the token cost of the JSON-escaped `stdout` against `read_file`'s plain text.
-
-**Next move, 2026-12-14:** the design `docs/superpowers/specs/2026-12-14-shell-source-reads-deliver-anchored-context-design.md` (draft) replaces this entry's text-only move: `run_command` delivers the anchored context of the source it reads, and law 1 drops `(never cat/sed/awk)`. No arm runs for this entry; after the design ships, the field count above is the measurement.
+Phase 0 stopped by the pre-registered rule: C (law 1 removed) had Sh 0 of 10, so there is no shell failure to fix, and 9 of 10 plans were OTHER-SHAPE (a grep of the import lines), so the checker is dead for part (a). CUR and P did not run; the prediction has no arm to compare against.
