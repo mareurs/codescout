@@ -2016,6 +2016,24 @@ fn the_library_scope_is_not_in_the_schema_of_symbols_or_references() {
     }
 }
 
+/// CAP-19 step 1: the `path` parameter says what a name search costs on each kind of path, and
+/// what the slow form is for, so an agent weighs it where it picks the path. The sentence is the
+/// only place that says it; a byte trim of the tool surface must not drop it unseen.
+#[test]
+fn the_path_parameter_of_symbols_states_what_a_name_search_costs() {
+    let schema = Symbols.input_schema();
+    let text = schema["properties"]["path"]["description"]
+        .as_str()
+        .expect("`path` has a string description");
+    for part in [" ms", " s ", "no path", "unknown"] {
+        assert!(
+            text.contains(part),
+            "the `path` description of `symbols` must name `{part}` (cost on a file in ms, on a \
+             directory and with no path in s, and when no path is right); it says: {text}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn tag_external_path_returns_project_for_internal() {
     let dir = tempdir().unwrap();
