@@ -15,8 +15,8 @@ tags:
 topic: capped results and truncation markers
 anchors:
 - src/tools/core/types.rs#truncate_compact sha256:c2f4f26dbbb088af6d8bca93b6f51db847d33d5c25638c6cba0dfc8d2332dad7
-- src/tools/output_buffer.rs#Truncation sha256:9a17f9ebea51926d593aa4cbfe38df36f95b14c3b867e1f4c6a773fc753b01fe
-- src/tools/output_buffer.rs#truncation_marker sha256:03d0493cf00d59fd8aa8dba218770c1d3765bcd4a6f51258f8e0b8e2ab7b7a59
+- src/tools/output_buffer.rs#Truncation sha256:a2b8ba89b57ea03557677eb3c56bbbf9a497d75894a13986952c97ea4c864d65
+- src/tools/output_buffer.rs#truncation_marker sha256:45602017a8e2669f1259ece2419549b04bde4513d5f16aae72ca15a8dd5dd1b2
 - src/tools/format.rs#describe_payload_shape sha256:016971e6867283ec3e061bbb9fdd280d2c5d02309b6e4d97e68fb84dff1f032a
 ---
 
@@ -66,8 +66,8 @@ written rather than taken from the field:
 
 - `truncate_compact` (`src/tools/core/types.rs:511-525`) appends `"\n… (truncated)"`
   unconditionally when it cuts.
-- `output_buffer.rs` carries `Truncation { kept_lines, total_lines }` **on the buffer
-  entry** rather than on the response, plus a distinctive
+- `output_buffer.rs` carries `Truncation { kept_lines, total_lines, source_cut }` **on the buffer
+  entry** (`source_cut` is set when the stream went on past what was read, as for a background pipe whose filter exits early: the marker then calls `total_lines` a lower bound, "N of at least N lines kept") rather than on the response, plus a distinctive
   `--- codescout: BUFFER TRUNCATED` sentinel and one shared `truncation_marker()` used by
   both emission sites "so the two can never disagree." Its doc comment records why:
   `unfiltered_truncated` lives on the response, is minted once, and is gone by the next

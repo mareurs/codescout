@@ -6,7 +6,7 @@ anchors:
 - src/librarian/lifecycle/anchored.rs#anchored_at sha256:7554a67098b4e9125dab7260618fd58cecca2f112668dd73bb39b2d86f443abd
 - src/tools/guide_ledger.rs#GuideLedger/load sha256:c90c30d11afb9714c872fc20fda408e95f917ed5a20d6d9b969f0c35dea29dff
 - src/usage/door.rs#record_call sha256:1d27ed40e41038392952f23e106bca485716083a1279121069fd712e8070d3d4
-- src/tools/core/types.rs#Tool/call_content sha256:a7d5dd793668827e7271a6e069f870b64270f46bf3f8cdfbd32c2402685867ce
+- src/tools/core/types.rs#Tool/call_content sha256:19970f9a658dc18adf284894de694f539bd85c16d4c5a5a53e372678ad45e23d
 ---
 
 # Native tools deliver the box: one delivery chokepoint, a CLI verb and the mod's post-call path
@@ -23,7 +23,7 @@ This design is a sibling of `docs/superpowers/plans/2026-12-08-four-mcp-tools-le
 
 ## How it works today
 
-- **Delivery.** `call_content` in `src/tools/core/types.rs` (from line 1872) reads the `path` of each MCP call. After a successful call it looks up the live box entries anchored at that file (`anchored_at`, `src/librarian/lifecycle/anchored.rs:64`). It also judges the drift of a spec or plan (`doc_drift`) and whether a written spec or plan lacks anchors (`lacks_anchors`). Both document lookups run only for a path that `anchor::document::in_scope` accepts, a spec or plan, after one string test. As built, `call_content` runs these three lookups through `path_delivery::path_facts` and the engines through `path_delivery::deliver_path_for` (D1); the line numbers in this section are those before that change.
+- **Delivery.** `call_content` in `src/tools/core/types.rs` (from line 1872) reads the `path` of each MCP call (a tool may name other files through `Tool::named_files`: `run_command` names up to three project source files that its shell readers read, `docs/superpowers/specs/2026-12-14-shell-source-reads-deliver-anchored-context-design.md`). After a successful call it looks up the live box entries anchored at that file (`anchored_at`, `src/librarian/lifecycle/anchored.rs:64`). It also judges the drift of a spec or plan (`doc_drift`) and whether a written spec or plan lacks anchors (`lacks_anchors`). Both document lookups run only for a path that `anchor::document::in_scope` accepts, a spec or plan, after one string test. As built, `call_content` runs these three lookups through `path_delivery::path_facts` and the engines through `path_delivery::deliver_path_for` (D1); the line numbers in this section are those before that change.
 - **Engines.** Three emitters in `src/engines/emitters.rs` turn those lookups into trailing blocks and stamp the guide ledger:
   - `emit_anchored_entries` (lines 224-266): box entries under `anchored:<box>/<collection>/<key>`, then specs and plans that rest on the file under `anchored:<doc path>`;
   - `emit_stale_anchors` (lines 393-412): the drift of the spec or plan the call names, under `stale-anchors:<doc>|<state>`;
