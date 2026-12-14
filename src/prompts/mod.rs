@@ -3852,7 +3852,19 @@ mod tests {
             files.sort();
             for path in files {
                 let rel = path.strip_prefix(root).unwrap().display().to_string();
-                surfaces.push((rel.clone(), read(&rel)));
+                // A guide is read as the model reads it: as `build.rs` assembled it. A segment
+                // whose text moved into the box is then still seen here.
+                let text = if dir == "src/prompts/guides" {
+                    let name = path.file_name().expect("a guide has a file name");
+                    let assembled = std::path::Path::new(env!("OUT_DIR"))
+                        .join("prompts/guides")
+                        .join(name);
+                    std::fs::read_to_string(&assembled)
+                        .unwrap_or_else(|e| panic!("cannot read {}: {e}", assembled.display()))
+                } else {
+                    read(&rel)
+                };
+                surfaces.push((rel, text));
             }
         }
         surfaces
@@ -4217,6 +4229,9 @@ mod tests {
             "docs/conventions",
             "docs/boxes/knowledge/adr",
             "src/prompts/guides",
+            // The prompt texts that moved into the box: `build.rs` puts them in the guides and
+            // in `source.md`, so a retired call form there reaches a model.
+            "docs/boxes/context-engineering/composition/files",
             // The memory store — see the read-frequency note above.
             // One root covers all three tiers: `.codescout/memories/`,
             // `.codescout/projects/*/memories/` (per-sub-project), and, on a developer's
