@@ -555,7 +555,10 @@ async fn run_server_call(
 /// own aliases, the tool's `call` itself, one usage row for `project`, and the answer as the tool
 /// returned it. The server's dispatcher buffers a large result under an `@tool_*` handle, and a
 /// handle does not outlive this process, so the door prints the whole value. It takes no write lock
-/// and adds no guide: only read tools are in [`SERVER_CALLABLE`].
+/// and adds no guide: only read tools are in [`SERVER_CALLABLE`]. The door itself runs the two
+/// halves apart ([`server_outcome`] builds the context between them); this is their composition,
+/// for a test that already holds a context.
+#[cfg(test)]
 pub(crate) async fn call_server_tool(
     tool: &dyn crate::tools::Tool,
     ctx: &crate::tools::ToolContext,
