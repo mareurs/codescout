@@ -59,12 +59,20 @@ def candidates(recon_dir: Path) -> list[Candidate]:
     return out
 
 
+def _whole_word(word: str, text: str) -> bool:
+    return re.search(r"(?<![A-Za-z0-9_])" + re.escape(word) + r"(?![A-Za-z0-9_])", text) is not None
+
+
 def self_named(query: str, truth: list[str]) -> bool:
-    """True when the basename or the stem of a truth file occurs in the query."""
+    """True when the query holds, as a whole word, the basename of a truth file or its stem when the stem is
+    compound (`ast_chunker`, `key-space`). A one-word stem (`index`, `write`) is a common word, not a name."""
     q = query.lower()
     for t in truth:
-        name = Path(t).name.lower()
-        if name in q or Path(t).stem.lower() in q:
+        path = Path(t)
+        if _whole_word(path.name.lower(), q):
+            return True
+        stem = path.stem.lower()
+        if ("_" in stem or "-" in stem) and _whole_word(stem, q):
             return True
     return False
 
@@ -132,19 +140,21 @@ def score(labels: list[dict], root: Path, search: Callable[[str], list[str]], to
     `top` whose truth file is not among the lexical hits; a self-win is a win of a self-named label."""
     rows = []
     for lab in labels:
-        base = {"key": lab["key"], "rank": None, "hit": False, "lexical_found": False,
-                "win": False, "self_win": False, "dropped": False}
+        base = {"key": lab["key"], "rank": None, "file_rank": None, "paths": [], "hit": False,
+                "lexical_found": False, "win": False, "self_win": False, "dropped": False}
         if not any((Path(root) / t).exists() for t in lab["truth"]):
             rows.append({**base, "dropped": True})
             continue
         paths = search(lab["query"])
         rank = next((i for i, p in enumerate(paths, 1) if p in lab["truth"]), None)
+        distinct = list(dict.fromkeys(paths))  # `rank` counts chunks; `file_rank` counts files
+        file_rank = next((i for i, p in enumerate(distinct, 1) if p in lab["truth"]), None)
         lexical = lexical_hits(root, lexical_tokens(lab["query"]))
         found = any(t in lexical for t in lab["truth"])
         hit = rank is not None and rank <= top
         win = hit and not found
-        rows.append({**base, "rank": rank, "hit": hit, "lexical_found": found, "win": win,
-                     "self_win": win and lab["self_named"]})
+        rows.append({**base, "rank": rank, "file_rank": file_rank, "paths": paths, "hit": hit,
+                     "lexical_found": found, "win": win, "self_win": win and lab["self_named"]})
     return rows
 
 
@@ -210,6 +220,10 @@ class Mcp:
 
     def close(self) -> None:
         self.p.terminate()
+        try:
+            self.p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
 
 
 def _git_top(path: Path) -> Path:
@@ -238,6 +252,7 @@ def main(argv: list[str]) -> int:
         return 0
     repo = a.repo or _git_top(Path(__file__).resolve().parent)
     try:
+        _outside(a.labels, a.root)  # the labels must not lie in the searched checkout either
         labels = load_labels(a.labels, repo)
     except ValueError as e:
         print(f"NOT RUN: {e}", file=sys.stderr)

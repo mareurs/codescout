@@ -1,11 +1,12 @@
 """The recon-friction replay (scripts/evals/recon-friction-replay): candidates from the recon box, labels, the lexical
 baseline and the score of a replay of search_by_description."""
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PATH = ROOT / "scripts" / "evals" / "recon-friction-replay" / "replay.py"
+PATH = Path(os.environ.get("RECON_REPLAY_PATH") or ROOT / "scripts" / "evals" / "recon-friction-replay" / "replay.py")
 
 
 def load():
@@ -211,3 +212,112 @@ def test_search_reads_paths_from_a_buffer_envelope():
     ])
     client.call_raw = lambda method, params: next(answers)
     assert client.search("q", None, 10) == ["a.rs", "b.rs"]
+
+
+# --- the fix pass after the whole-branch review -----------------------------------------------------------
+
+
+def test_self_named_ignores_a_generic_stem_and_a_stem_inside_a_longer_word():
+    m = load()
+    assert m.self_named("never indexed by the doctor", ["src/tools/semantic/index.rs"]) is False
+    assert m.self_named("the write verb", ["src/cli/boxes/write/write.rs"]) is False
+    assert m.self_named("update the readme", ["src/librarian/tools/update.rs", "src/cli/boxes/readme.rs"]) is False
+
+
+def test_self_named_accepts_a_basename_and_a_compound_stem_as_whole_words():
+    m = load()
+    assert m.self_named("see rewrite.rs for it", ["src/cli/boxes/write/rewrite.rs"]) is True
+    assert m.self_named("the ast_chunker splits", ["src/embed/ast_chunker.rs"]) is True
+    assert m.self_named("the ast_chunkers splits", ["src/embed/ast_chunker.rs"]) is False
+
+
+def test_run_refuses_labels_inside_the_searched_root(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    root = tmp_path / "checkout"
+    root.mkdir()
+    f = root / "labels.json"
+    write_labels(f, [{"key": "k", "query": "q", "truth": ["a.rs"]}])
+    out = run_cli("run", f, "--root", root, "--repo", repo)
+    assert out.returncode != 0 and "inside" in out.stderr
+
+
+def test_rows_keep_the_result_paths_and_a_file_rank_that_skips_repeats(tmp_path):
+    m = load()
+    root = repo_with(tmp_path, {"a.rs": "x", "b.rs": "x"})
+    hits = ["z.rs", "z.rs", "z.rs", "b.rs"]
+    row = m.score([label("k", "zzzzzz", ["b.rs"])], root, lambda _q: hits)[0]
+    assert row["rank"] == 4 and row["file_rank"] == 2 and row["paths"] == hits
+
+
+def test_hit_boundary_is_inclusive_of_top(tmp_path):
+    m = load()
+    root = repo_with(tmp_path, {"a.rs": "x"})
+    five = ["p", "q", "r", "s", "a.rs"]
+    six = ["p", "q", "r", "s", "t", "a.rs"]
+    assert m.score([label("k", "zzzzzz", ["a.rs"])], root, lambda _q: five, top=5)[0]["hit"] is True
+    assert m.score([label("k", "zzzzzz", ["a.rs"])], root, lambda _q: six, top=5)[0]["hit"] is False
+
+
+def test_a_self_named_hit_that_lexical_finds_is_not_a_self_win(tmp_path):
+    m = load()
+    root = repo_with(tmp_path, {"a.rs": "contains zzzzzz"})
+    row = m.score([label("k", "zzzzzz", ["a.rs"], named=True)], root, lambda _q: ["a.rs"])[0]
+    assert row["hit"] is True and row["win"] is False and row["self_win"] is False
+
+
+def test_a_label_with_one_truth_file_left_is_scored_not_dropped(tmp_path):
+    m = load()
+    root = repo_with(tmp_path, {"here.rs": "x"})
+    row = m.score([label("k", "zzzzzz", ["gone.rs", "here.rs"])], root, lambda _q: ["here.rs"])[0]
+    assert row["dropped"] is False and row["rank"] == 1
+
+
+def test_lexical_found_when_any_truth_file_is_among_the_lexical_hits(tmp_path):
+    m = load()
+    root = repo_with(tmp_path, {"a.rs": "contains zzzzzz", "b.rs": "nothing"})
+    row = m.score([label("k", "zzzzzz", ["a.rs", "b.rs"])], root, lambda _q: ["b.rs"])[0]
+    assert row["lexical_found"] is True
+
+
+def test_labels_path_equal_to_the_repo_root_is_refused(tmp_path):
+    import pytest
+    with pytest.raises(ValueError, match="inside"):
+        load().register(tmp_path, tmp_path)
+
+
+def test_buffer_read_passes_the_buffer_handle_and_the_json_path():
+    import json
+    m = load()
+    client = m.Mcp.__new__(m.Mcp)
+    seen = []
+    answers = iter([
+        {"content": [{"text": json.dumps({"output_id": "@tool_x", "summary": "s", "hint": "h"})}]},
+        {"content": [{"text": '1 lines\n\n["a.rs"]'}]},
+    ])
+
+    def fake(method, params):
+        seen.append(params)
+        return next(answers)
+
+    client.call_raw = fake
+    client.search("q", None, 10)
+    assert seen[1]["name"] == "read_file"
+    assert seen[1]["arguments"] == {"path": "@tool_x", "json_path": "$.results[*].file_path"}
+
+
+def test_close_terminates_and_waits_for_the_child():
+    m = load()
+    calls = []
+
+    class Child:
+        def terminate(self):
+            calls.append("terminate")
+
+        def wait(self, timeout=None):
+            calls.append("wait")
+
+    client = m.Mcp.__new__(m.Mcp)
+    client.p = Child()
+    client.close()
+    assert calls == ["terminate", "wait"]
