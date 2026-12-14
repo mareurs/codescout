@@ -9,7 +9,8 @@ cut at `## ` headings apply as for any entry. The entry is `in-force`, with `rev
 input (default: 90 days from today).
 
 A `## ` section that is too big for the cap on its own is cut at blank lines into parts titled
-`<heading> (1 of N)`, `(2 of N)`.
+`(1 of N) <heading>`, `(2 of N) <heading>`: a key is the title cut at about 58 characters, so the
+marker comes first or two parts of one long heading would get the same key.
 
 What it keeps: the H1 as the title (else the topic's last name) and the body whole. What it adds:
 one line at the top, `Moved from the topic ... on <today>`, with the date of `updated` in the
@@ -88,7 +89,7 @@ def split_block(block):
 
 
 def split_oversize_sections(body):
-    """The body with each `## ` section over SECTION_MAX bytes cut into parts `## H (1 of N)`.
+    """The body with each `## ` section over SECTION_MAX bytes cut into parts `## (1 of N) H`.
 
     A cut falls on a blank line outside a code fence, so no byte is lost and no paragraph is
     split; the parts are the section's own text in order. A block with no blank line inside that
@@ -137,7 +138,7 @@ def split_oversize_sections(body):
             continue
         changed = True
         for i, part in enumerate(parts, 1):
-            out.append(f"## {heading} ({i} of {len(parts)})\n\n{part}")
+            out.append(f"## ({i} of {len(parts)}) {heading}\n\n{part}")
     return "\n\n".join(out) + "\n" if changed else body
 
 
