@@ -80,13 +80,13 @@ fn load_refusal(e: &CollectionLoadError, placement: &Placement, root: &Path) -> 
             format!("{e}, reading the readme with full=true and no entry_filter")
         }
         CollectionLoadError::Unreadable(problem)
-            if load_collection_lenient(root, &placement.address.collection.to_string()).is_ok() =>
+            if load_collection_lenient(root, &placement.address.hint_target()).is_ok() =>
         {
             format!(
                 "{problem}; `codescout box {} list` reads the rest of the collection and names \
                  the file, or fix the file so that it can be read, a regular file inside the \
                  repository",
-                placement.address.collection
+                placement.address.hint_target()
             )
         }
         other => other.to_string(),

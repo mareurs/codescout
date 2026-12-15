@@ -895,8 +895,12 @@ pub async fn add(
     let target = match aimed {
         super::names::Aim::Collection(target) => target,
         super::names::Aim::Box { key: b, .. } => {
-            let b = Key::parse(&b).map_err(|e| anyhow::anyhow!("{e}"))?;
-            match route_add(root, &b, entry.kind.as_deref()) {
+            let scope = b
+                .split('/')
+                .map(Key::parse)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            match route_add(root, &scope, entry.kind.as_deref()) {
                 Ok(address) => {
                     parse_notes.push(match &entry.kind {
                         Some(kind) => format!(
@@ -1114,18 +1118,19 @@ fn created_repo_path(root: &Path, reported: &str) -> String {
         .unwrap_or_else(|_| reported.to_string())
 }
 
-/// The collection of the box `box_key` that `add` files an entry of `kind` in: the one collection
-/// that declares `kind`; with no kind, the box's only collection. Any other case is a refusal that
-/// names `codescout box <address> add` for each collection it could be. A collection that cannot be
-/// loaded declares no kind here.
+/// The collection inside `scope` (a box key, or a box key and the keys of a group below it) that
+/// `add` files an entry of `kind` in: the one collection that declares `kind`; with no kind, the
+/// scope's only collection. Any other case is a refusal that names `codescout box <address> add`
+/// for each collection it could be. A collection that cannot be loaded declares no kind here.
 pub(super) fn route_add(
     root: &Path,
-    box_key: &Key,
+    scope: &[Key],
     kind: Option<&str>,
 ) -> Result<Address, Refusal> {
+    let scope_name = scope.iter().map(Key::as_str).collect::<Vec<_>>().join("/");
     let collections: Vec<Address> = collection_addresses(root)
         .into_iter()
-        .filter(|a| a.box_key == *box_key)
+        .filter(|a| a.is_within(scope))
         .collect();
     let commands = |list: &[&Address]| -> String {
         list.iter()
@@ -1138,11 +1143,11 @@ pub(super) fn route_add(
         return match all.as_slice() {
             [one] => Ok((*one).clone()),
             [] => Err(Refusal::new(format!(
-                "box `{box_key}` holds no collection, so there is nowhere to file the entry"
+                "box `{scope_name}` holds no collection, so there is nowhere to file the entry"
             ))),
             many => Err(Refusal {
                 reason: format!(
-                    "box `{box_key}` holds {} collections and the entry names no kind",
+                    "box `{scope_name}` holds {} collections and the entry names no kind",
                     many.len()
                 ),
                 hint: Some(format!(
@@ -1162,15 +1167,15 @@ pub(super) fn route_add(
     match declares.as_slice() {
         [one] => Ok((*one).clone()),
         [] => Err(Refusal {
-            reason: format!("no collection of box `{box_key}` declares the kind `{kind}`"),
+            reason: format!("no collection of box `{scope_name}` declares the kind `{kind}`"),
             hint: Some(format!(
-                "`codescout box {box_key} help` lists the kinds of each; or name the collection: {}",
+                "`codescout box {scope_name} help` lists the kinds of each; or name the collection: {}",
                 commands(&all)
             )),
         }),
         many => Err(Refusal {
             reason: format!(
-                "{} collections of box `{box_key}` declare the kind `{kind}`",
+                "{} collections of box `{scope_name}` declare the kind `{kind}`",
                 many.len()
             ),
             hint: Some(format!("name the collection: {}", commands(many))),

@@ -915,7 +915,7 @@ mod tests {
         for (key, verb) in [
             ("../l", "file"),
             ("l/../l", "file"),
-            ("l/l/l", "file"),
+            ("l/l/", "file"),
             ("l", "../file"),
             ("l", "a:b"),
             ("a:b", "file"),

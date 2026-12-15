@@ -15,7 +15,7 @@ use super::core;
 use super::new::ROOT_LEDGER;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::Address;
-use crate::librarian::lifecycle::box_folder::{box_keys, collection_addresses};
+use crate::librarian::lifecycle::box_folder::{box_keys, collection_addresses, has_readme};
 use crate::librarian::lifecycle::collection::readme_schema;
 use crate::librarian::lifecycle::layout::{BOXES_DIR, SCRIPTS_FOLDER};
 use crate::librarian::lifecycle::schema::StatusClass;
@@ -80,18 +80,16 @@ pub fn plain_name(s: &str) -> Result<&str, String> {
 }
 
 /// `s` when it is a target that came from the command line: a plain name ([`plain_name`]), or an
-/// address `<box>/<collection>`, two plain names with one `/` between them. The error is the
+/// address `<box>/<path>`, two or more plain names with a `/` between each. The error is the
 /// reason, ready for a `NOT SHOWN` or `NOT DONE` line.
 pub fn target_name(s: &str) -> Result<&str, String> {
-    let Some((box_key, collection)) = s.split_once('/') else {
-        return plain_name(s);
-    };
-    match plain_name(box_key).and(plain_name(collection)) {
-        Ok(_) => Ok(s),
-        Err(_) => Err(format!(
-            "{s:?} is neither a plain name nor an address <box>/<collection> of two plain names; \
-             give a name such as `bugs` or an address such as `quality/bugs`"
-        )),
+    if s.split('/').all(|part| plain_name(part).is_ok()) {
+        Ok(s)
+    } else {
+        Err(format!(
+            "{s:?} is neither a plain name nor an address of plain names joined by `/`; give a \
+             name such as `bugs` or an address such as `quality/bugs`"
+        ))
     }
 }
 
@@ -385,20 +383,33 @@ pub(super) enum Aim {
     },
 }
 
-/// Read `target` as a box key first: a box key wins over a bare collection name of another box.
-/// A plain name is a box key when `docs/boxes/<name>/` holds a box readme or a collection. Any
-/// other target (an address, a name no box has) is left to [`resolve`] as typed.
+/// Read `target` as a box key or a group first: a box key wins over a bare collection name of
+/// another box. A plain name is a box key when `docs/boxes/<name>/` holds a box readme or a
+/// collection. An address `<box>/<path>` that holds no readme is a group when collections lie
+/// below it; a group of one collection is aimed at that collection, as a box of one is. Any other
+/// target (a collection's address, a name no box has) is left to [`resolve`] as typed.
 ///
 /// [`resolve`]: crate::librarian::lifecycle::collection::resolve
 pub(super) fn aim(root: &Path, target: &str) -> Aim {
-    if plain_name(target).is_err() {
+    if target_name(target).is_err() {
+        return Aim::Collection(target.to_string());
+    }
+    let Ok(scope) = target
+        .split('/')
+        .map(Key::parse)
+        .collect::<Result<Vec<Key>, _>>()
+    else {
+        return Aim::Collection(target.to_string());
+    };
+    let is_group = scope.len() > 1;
+    if is_group && has_readme(&root.join(BOXES_DIR).join(target)) {
         return Aim::Collection(target.to_string());
     }
     let collections: Vec<Address> = collection_addresses(root)
         .into_iter()
-        .filter(|a| a.box_key.as_str() == target)
+        .filter(|a| a.is_within(&scope))
         .collect();
-    if collections.is_empty() && !box_keys(root).iter().any(|k| k.as_str() == target) {
+    if collections.is_empty() && (is_group || !box_keys(root).contains(&scope[0])) {
         return Aim::Collection(target.to_string());
     }
     match collections.as_slice() {
@@ -417,17 +428,21 @@ pub(super) fn aim(root: &Path, target: &str) -> Aim {
     }
 }
 
-/// Every collection of `root` with the shortest target that names it: its bare name when no other
-/// box holds that name, else its address. Sorted by address.
+/// Every collection of `root` with the shortest target that names it: its last key when no other
+/// collection ends with that key, else its address. Sorted by address.
 pub fn collection_targets(root: &Path) -> Vec<(String, Address)> {
     let all = collection_addresses(root);
     all.iter()
         .map(|a| {
-            let shared = all.iter().filter(|b| b.collection == a.collection).count() > 1;
+            let shared = all
+                .iter()
+                .filter(|b| b.collection.leaf() == a.collection.leaf())
+                .count()
+                > 1;
             let target = if shared {
                 a.to_string()
             } else {
-                a.collection.to_string()
+                a.collection.leaf().to_string()
             };
             (target, a.clone())
         })
@@ -624,12 +639,12 @@ mod tests {
 
     // mutation: let `target_name` split on every `/`, or take a part that `plain_name` refuses.
     #[test]
-    fn target_name_takes_one_slash_between_plain_names() {
+    fn target_name_takes_plain_names_joined_by_slashes() {
         for good in ["quality/bugs", "bugs", "a-b/c-d"] {
             assert_eq!(target_name(good), Ok(good));
         }
         for bad in [
-            "a/b/c", "../x", "a/", "/a", "/", "a/..", "a/.x", "a\\b/c", "a/b:c", "", "..",
+            "../x", "a/", "/a", "/", "a/..", "a/.x", "a\\b/c", "a/b:c", "", "..",
         ] {
             let why = target_name(bad).expect_err(bad);
             assert!(why.starts_with(&format!("{bad:?}")), "{bad:?}: {why}");
@@ -1028,5 +1043,144 @@ mod tests {
         for key in ["old", "two"] {
             assert_eq!(seen(key), (both.clone(), true, Vec::new()), "{key}");
         }
+    }
+
+    /// A temp checkout holding the readmes `rels` (repo-relative), each a ledger with one kind.
+    fn with_collections(rels: &[&str]) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        for rel in rels {
+            let path = d.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, crate::librarian::lifecycle::testkit::LEDGER).unwrap();
+        }
+        d
+    }
+
+    fn box_of(key: &str, collections: &[&str]) -> Aim {
+        Aim::Box {
+            key: key.to_string(),
+            collections: collections.iter().map(|c| addr(c)).collect(),
+        }
+    }
+
+    // mutation: read a target as `<box>/<collection>` of two segments only, or skip the suffix.
+    #[test]
+    fn a_target_may_hold_any_number_of_plain_names() {
+        for good in ["harness/evals/cm", "a/b/c/d"] {
+            assert_eq!(target_name(good), Ok(good));
+        }
+        for bad in [
+            "a//b", "a/b/", "/a/b", "a/b/..", "a/b/.x", "a/b\\c/d", "a/b/c:d",
+        ] {
+            let why = target_name(bad).expect_err(bad);
+            assert!(why.starts_with(&format!("{bad:?}")), "{bad:?}: {why}");
+        }
+    }
+
+    // mutation: aim a group that has several collections at the first of them.
+    #[test]
+    fn a_group_is_aimed_as_a_box() {
+        let d = with_collections(&[
+            "docs/boxes/harness/evals/cm/readme.md",
+            "docs/boxes/harness/evals/cl/readme.md",
+            "docs/boxes/other/cm2/readme.md",
+        ]);
+        assert_eq!(
+            aim(d.path(), "harness/evals"),
+            box_of("harness/evals", &["harness/evals/cl", "harness/evals/cm"])
+        );
+        // The box itself holds every collection below it, nested ones included.
+        assert_eq!(
+            aim(d.path(), "harness"),
+            box_of("harness", &["harness/evals/cl", "harness/evals/cm"])
+        );
+        // A collection is aimed as typed.
+        assert_eq!(
+            aim(d.path(), "harness/evals/cm"),
+            Aim::Collection("harness/evals/cm".to_string())
+        );
+    }
+
+    // mutation: keep the group as a box when it holds one collection.
+    #[test]
+    fn a_group_of_one_collection_aims_at_it() {
+        let d = with_collections(&["docs/boxes/harness/evals/cm/readme.md"]);
+        assert_eq!(
+            aim(d.path(), "harness/evals"),
+            Aim::Collection("harness/evals/cm".to_string())
+        );
+    }
+
+    // mutation: let a nested leaf decide before the box key.
+    #[test]
+    fn a_box_key_wins_over_a_nested_leaf() {
+        let d = with_collections(&[
+            "docs/boxes/harness/evals/cm/readme.md",
+            "docs/boxes/cm/x/readme.md",
+            "docs/boxes/cm/y/readme.md",
+        ]);
+        assert_eq!(aim(d.path(), "cm"), box_of("cm", &["cm/x", "cm/y"]));
+    }
+
+    // mutation: filter on the box key alone, or let the scope include the collection itself.
+    #[test]
+    fn add_on_a_group_routes_by_kind() {
+        let kind = |k: &str| {
+            format!(
+                "---\ntitle: T\nlifetime: ledger\nentry_kinds: [{k}]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n---\n"
+            )
+        };
+        let d = tempfile::tempdir().unwrap();
+        for (rel, k) in [
+            ("docs/boxes/harness/evals/cm/readme.md", "case"),
+            ("docs/boxes/harness/evals/cl/readme.md", "run"),
+            ("docs/boxes/harness/other/readme.md", "case"),
+        ] {
+            let path = d.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, kind(k)).unwrap();
+        }
+        let scope = [Key::parse("harness").unwrap(), Key::parse("evals").unwrap()];
+        let route = super::super::write::route_add;
+        assert_eq!(
+            route(d.path(), &scope, Some("run")).unwrap(),
+            addr("harness/evals/cl")
+        );
+        // `case` is declared by `cm` and by `harness/other`; only `cm` is in the group.
+        assert_eq!(
+            route(d.path(), &scope, Some("case")).unwrap(),
+            addr("harness/evals/cm")
+        );
+        let refused = route(d.path(), &scope, None).unwrap_err();
+        assert!(
+            refused
+                .reason
+                .contains("`harness/evals` holds 2 collections"),
+            "{}",
+            refused.reason
+        );
+        let hint = refused.hint.unwrap();
+        assert!(
+            hint.contains("codescout box harness/evals/cl add")
+                && hint.contains("codescout box harness/evals/cm add")
+                && !hint.contains("harness/other"),
+            "{hint}"
+        );
+    }
+
+    // mutation: the shortest target of a nested collection is `<last two segments>`, which a
+    // box of that name would take.
+    #[test]
+    fn a_nested_collection_is_targeted_by_its_leaf_or_its_full_address() {
+        let d = with_collections(&[
+            "docs/boxes/harness/evals/cm/readme.md",
+            "docs/boxes/harness/other/cm/readme.md",
+            "docs/boxes/harness/evals/cl/readme.md",
+        ]);
+        let targets: Vec<String> = collection_targets(d.path())
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        assert_eq!(targets, ["cl", "harness/evals/cm", "harness/other/cm"]);
     }
 }

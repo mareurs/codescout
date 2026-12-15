@@ -85,6 +85,17 @@ impl Address {
         Key::parse(&joined).expect("plain names joined by '-' are a plain key")
     }
 
+    /// The target a hint or a remedy prints after `codescout box` for this collection: its key
+    /// when the path is one key (a bare name, as the box verbs read it), the full address when
+    /// the path is longer, because `evals/cm` would read as the address of a box named `evals`.
+    pub fn hint_target(&self) -> String {
+        if self.collection.segments().len() > 1 {
+            self.to_string()
+        } else {
+            self.collection.to_string()
+        }
+    }
+
     /// The box key, then the path.
     pub fn segments(&self) -> Vec<&Key> {
         std::iter::once(&self.box_key)
@@ -275,5 +286,17 @@ mod tests {
             key_of(&format!("{}/readme.md", nested.dir())).unwrap(),
             nested.readme_key()
         );
+    }
+
+    // mutation: print the path of a nested collection without its box, which `codescout box`
+    // reads as an address of a box named like the first key.
+    #[test]
+    fn a_hint_names_a_nested_collection_by_its_full_address() {
+        let a = |s: &str| match parse_target(s).unwrap() {
+            Target::Address(a) => a,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(a("quality/bugs").hint_target(), "bugs");
+        assert_eq!(a("harness/evals/cm").hint_target(), "harness/evals/cm");
     }
 }

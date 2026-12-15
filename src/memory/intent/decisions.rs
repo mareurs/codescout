@@ -177,7 +177,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 format!("`{key}` ({path}) does not read as an entry"),
                 format!(
                     "run `codescout box {} check` to see what is wrong with it",
-                    placement.address.collection
+                    placement.address.hint_target()
                 ),
             )
         })?;
@@ -217,7 +217,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 .map(|(word, class)| (word.clone(), class.word().to_string()))
                 .collect(),
         };
-        if let Some(why) = undeclared(&placement.address.collection.to_string(), &declared) {
+        if let Some(why) = undeclared(&placement.address.hint_target(), &declared) {
             return Err(refuse(
                 format!("`{key}` cannot be superseded: {why}"),
                 "a box that holds decisions declares `superseded: terminal`",
@@ -230,7 +230,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
         resolved.push(Old {
             key: key.to_string(),
             rel_path: path,
-            box_key: placement.address.collection.to_string(),
+            box_key: placement.address.hint_target(),
             id,
         });
     }

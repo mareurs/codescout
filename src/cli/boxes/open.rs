@@ -500,10 +500,12 @@ pub fn open_box(
     Ok(Outcome { code: 0, stdout })
 }
 
-/// Open the box `key` of no collection or of several: its title and summary, one line per
-/// collection (ended ones too, with their day), how to open one, the verbs of the whole box and its
-/// scripts that never run (`box_verbs`, `shadowed_box_scripts`), and the body of its readme. A box
-/// readme that is missing or does not parse is said in one line, and the rest is shown.
+/// Open the box `key` of no collection or of several, or the group `key` (`<box>/<path>`, a
+/// folder of collections with no readme): its title and summary (a group has none), one line per
+/// collection (ended ones too, with their day; named by the path below `key`), how to open one,
+/// the verbs of the whole box and its scripts that never run (`box_verbs`, `shadowed_box_scripts`),
+/// and the body of its readme. A box readme that is missing or does not parse is said in one line,
+/// and the rest is shown.
 fn open_whole_box(
     root: &Path,
     key: &str,
@@ -513,7 +515,23 @@ fn open_whole_box(
     session: &Session,
     full: bool,
 ) -> Result<Outcome> {
-    let readme = box_readme(root, key);
+    // A group of collections is a folder with no readme and no `scripts/`: it has no box readme
+    // to report missing, and its collections are named by their path below it.
+    let is_group = key.contains('/');
+    let readme = if is_group {
+        Err(String::new())
+    } else {
+        box_readme(root, key)
+    };
+    let below = key.split('/').count();
+    let relative = |a: &Address| {
+        a.segments()
+            .iter()
+            .skip(below)
+            .map(|k| k.as_str())
+            .collect::<Vec<_>>()
+            .join("/")
+    };
     let lines = collection_lines(
         root,
         collections.iter().map(|a| (a.to_string(), a.clone())),
@@ -531,7 +549,7 @@ fn open_whole_box(
             "shadowed_box_scripts": box_shadowed,
             "title": readme.as_ref().ok().map(|r| r.title.clone()),
             "summary": readme.as_ref().ok().and_then(|r| r.summary.clone()),
-            "readme_problem": readme.as_ref().err(),
+            "readme_problem": readme.as_ref().err().filter(|_| !is_group),
             "collections": lines.iter().map(|c| json!({
                 "address": c.address.to_string(),
                 "key": c.address.readme_key().to_string(),
@@ -554,6 +572,7 @@ fn open_whole_box(
                 }
                 t
             }
+            Err(_) if is_group => format!("{key} (group)\n"),
             Err(why) => format!("{key} (box)\nbox readme: {why}\n"),
         };
         if lines.is_empty() {
@@ -564,8 +583,7 @@ fn open_whole_box(
         } else {
             let _ = writeln!(text, "collections:");
             for c in &lines {
-                let (mut line, _) =
-                    collection_text(c, "  ", &c.address.collection.to_string(), false);
+                let (mut line, _) = collection_text(c, "  ", &relative(&c.address), false);
                 if !c.title.is_empty() {
                     line = format!("{}: {}\n", line.trim_end(), c.title);
                 }
@@ -2145,6 +2163,44 @@ mod tests {
         let second = open_in(&d, "b", false, &s, false);
         assert!(!second.contains("The box readme."), "{second}");
         assert!(second.contains("codescout box b --full."), "{second}");
+    }
+
+    // mutation: report a group's missing readme, name its collections by the path below the box, or
+    // list the box verbs of a group.
+    #[test]
+    fn a_group_opens_as_a_box_of_its_collections_and_says_no_readme_is_missing() {
+        let d = checkout(&[
+            (
+                "docs/boxes/h/readme.md",
+                b"---\nkind: box\ntitle: H\n---\nThe box readme.\n",
+            ),
+            ("docs/boxes/h/evals/cm/readme.md", MEMORY_README.as_bytes()),
+            ("docs/boxes/h/evals/cl/readme.md", MEMORY_README.as_bytes()),
+            ("docs/boxes/h/other/readme.md", MEMORY_README.as_bytes()),
+        ]);
+        let h = tempfile::tempdir().unwrap();
+        let s = in_session(&h);
+        let group = open_in(&d, "h/evals", false, &s, false);
+        assert!(
+            group.starts_with("h/evals (group)\ncollections:\n"),
+            "{group}"
+        );
+        assert!(!group.contains("readme:"), "{group}");
+        assert!(
+            group.contains("\n  cl (stream)") && group.contains("\n  cm (stream)"),
+            "{group}"
+        );
+        assert!(!group.contains("other"), "{group}");
+        assert!(
+            group.contains("open one: codescout box h/evals/<collection>"),
+            "{group}"
+        );
+        // The box lists every collection below it, named by the path below the box.
+        let whole = open_in(&d, "h", false, &s, false);
+        assert!(
+            whole.contains("\n  evals/cm (stream)") && whole.contains("\n  other (stream)"),
+            "{whole}"
+        );
     }
 
     #[test]

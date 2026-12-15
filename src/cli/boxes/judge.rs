@@ -23,7 +23,7 @@ pub struct Judged {
     /// Every reason the decision is suspect, as `decisions` words it; empty when it is not.
     pub reasons: Vec<String>,
     /// `(target, the collection that holds it)` for each `**Supersedes:**` target that is still
-    /// in force; the holder is the collection's path below its box, as `codescout box` reads it.
+    /// in force; the holder is the collection as `codescout box` reads it (`Address::hint_target`).
     pub live_targets: Vec<(Key, String)>,
 }
 
@@ -93,8 +93,7 @@ fn judge_in(
                         .placement
                         .as_ref()?
                         .address
-                        .collection
-                        .to_string();
+                        .hint_target();
                     Some((target, holder))
                 })
                 .collect(),

@@ -1042,3 +1042,83 @@ fn only_a_collection_that_is_not_there_is_missing() {
     }
     .is_missing());
 }
+
+fn nested_checkout() -> tempfile::TempDir {
+    checkout(&[
+        ("docs/boxes/harness/evals/cm/readme.md", LEDGER),
+        ("docs/boxes/harness/evals/cl/readme.md", LEDGER),
+        ("docs/boxes/other/cm2/readme.md", LEDGER),
+    ])
+}
+
+// mutation: compare the typed target with the whole address only, or with the leaf only.
+#[test]
+fn resolve_reads_a_nested_address_a_suffix_and_a_leaf() {
+    let t = nested_checkout();
+    for target in ["harness/evals/cm", "evals/cm", "cm"] {
+        assert_eq!(
+            resolve(t.path(), target).unwrap(),
+            address("harness/evals/cm"),
+            "{target}"
+        );
+    }
+    // The readme key still opens it.
+    assert_eq!(
+        resolve(t.path(), "harness-evals-cm").unwrap(),
+        address("harness/evals/cm")
+    );
+    // A suffix compares whole segments, and a group is no collection.
+    for target in ["vals/cm", "harness/evals", "evals/cl/cm", "harness/cm"] {
+        assert!(
+            matches!(
+                resolve(t.path(), target),
+                Err(CollectionLoadError::NotFound(_))
+            ),
+            "{target}"
+        );
+    }
+}
+
+// mutation: stop at the first match of a suffix, or list only one candidate.
+#[test]
+fn a_leaf_in_two_groups_is_ambiguous() {
+    let t = nested_checkout();
+    fs::create_dir_all(t.path().join("docs/boxes/harness/other/cm")).unwrap();
+    fs::write(
+        t.path().join("docs/boxes/harness/other/cm/readme.md"),
+        LEDGER,
+    )
+    .unwrap();
+    match resolve(t.path(), "cm") {
+        Err(CollectionLoadError::Ambiguous { addresses, .. }) => {
+            assert_eq!(
+                addresses,
+                [address("harness/evals/cm"), address("harness/other/cm")]
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // A longer suffix tells them apart.
+    assert_eq!(
+        resolve(t.path(), "other/cm").unwrap(),
+        address("harness/other/cm")
+    );
+}
+
+// mutation: let a suffix match beat an address that holds a readme, or skip the default box.
+#[test]
+fn an_address_that_holds_a_readme_resolves_to_itself_before_a_suffix_does() {
+    let t = checkout(&[
+        ("docs/boxes/evals/cm/readme.md", LEDGER),
+        ("docs/boxes/harness/evals/cm/readme.md", LEDGER),
+        ("docs/boxes/runtime/x/y/readme.md", LEDGER),
+        ("docs/boxes/other/x/y/readme.md", LEDGER),
+    ]);
+    assert_eq!(resolve(t.path(), "evals/cm").unwrap(), address("evals/cm"));
+    // Two suffix matches: the one in the default box wins.
+    assert_eq!(resolve(t.path(), "x/y").unwrap(), address("runtime/x/y"));
+    assert_eq!(
+        resolve(t.path(), "other/x/y").unwrap(),
+        address("other/x/y")
+    );
+}

@@ -21,7 +21,7 @@ use super::layout::{place, Role};
 use super::schema::{parse_schema, CollectionSchema, SchemaError, SCHEMA_KEYS};
 use super::tree::{CollectionNode, DocInput, LifecycleTree, TreeProblem};
 use super::write::entry_template;
-use crate::librarian::identity::key::{components, folder_of, is_folder_index};
+use crate::librarian::identity::key::{components, folder_of, is_folder_index, Key};
 use crate::librarian::read_door::{self, ReadError};
 use crate::markdown::frontmatter::{self, Frontmatter};
 
@@ -128,45 +128,51 @@ impl CollectionLoadError {
 /// other box takes.
 pub const DEFAULT_BOX: &str = "runtime";
 
-/// The address `target` names: an address `<box>/<collection>` whose folder holds a readme, or
-/// the one collection a bare name names. A bare name no collection has is read once more as the
-/// readme key `<box>-<collection>` that `codescout box` prints and a citation uses, so the key
-/// opens the collection it names; a collection name always wins over a key. A bare name or key
-/// that two collections answer to is `Ambiguous` and lists both addresses, unless exactly one of
-/// them is in [`DEFAULT_BOX`]: the default wins. An address always resolves to itself, whatever
-/// its bare name would do.
+/// The address `target` names. An address `<box>/<path>` whose folder holds a readme names that
+/// collection. Any other address is read as the end of an address: every collection whose box and
+/// path end with the typed keys is a candidate (`evals/cm` names `harness/evals/cm`). A bare name
+/// names the collections whose last key it is; when none has it, it is read once more as the
+/// readme key `<box>-<path>` that `codescout box` prints and a citation uses, so the key opens
+/// the collection it names; a collection name always wins over a key. More than one candidate is
+/// `Ambiguous` and lists every address, unless exactly one of them is in [`DEFAULT_BOX`]: the
+/// default wins.
 pub fn resolve(root: &Path, target: &str) -> Result<Address, CollectionLoadError> {
-    match parse_target(target).map_err(|_| CollectionLoadError::BadKey(target.to_string()))? {
-        Target::Address(address) => {
-            if has_readme(&root.join(address.dir())) {
-                Ok(address)
-            } else {
-                Err(CollectionLoadError::NotFound(target.to_string()))
-            }
-        }
-        Target::Bare(name) => {
-            let all = collection_addresses(root);
-            let mut found: Vec<Address> = all
-                .iter()
-                .filter(|a| *a.collection.leaf() == name)
-                .cloned()
-                .collect();
-            if found.is_empty() {
-                found = all.into_iter().filter(|a| a.readme_key() == name).collect();
-            }
-            match found.len() {
-                0 => Err(CollectionLoadError::NotFound(target.to_string())),
-                1 => Ok(found.remove(0)),
-                _ => {
-                    let mut default = found.iter().filter(|a| a.box_key.as_str() == DEFAULT_BOX);
-                    match (default.next(), default.next()) {
-                        (Some(only), None) => Ok(only.clone()),
-                        _ => Err(CollectionLoadError::Ambiguous {
-                            key: target.to_string(),
-                            addresses: found,
-                        }),
-                    }
+    let mut found: Vec<Address> =
+        match parse_target(target).map_err(|_| CollectionLoadError::BadKey(target.to_string()))? {
+            Target::Address(address) => {
+                if has_readme(&root.join(address.dir())) {
+                    return Ok(address);
                 }
+                let typed: Vec<Key> = address.segments().into_iter().cloned().collect();
+                collection_addresses(root)
+                    .into_iter()
+                    .filter(|a| a.ends_with(&typed))
+                    .collect()
+            }
+            Target::Bare(name) => {
+                let all = collection_addresses(root);
+                let mut found: Vec<Address> = all
+                    .iter()
+                    .filter(|a| *a.collection.leaf() == name)
+                    .cloned()
+                    .collect();
+                if found.is_empty() {
+                    found = all.into_iter().filter(|a| a.readme_key() == name).collect();
+                }
+                found
+            }
+        };
+    match found.len() {
+        0 => Err(CollectionLoadError::NotFound(target.to_string())),
+        1 => Ok(found.remove(0)),
+        _ => {
+            let mut default = found.iter().filter(|a| a.box_key.as_str() == DEFAULT_BOX);
+            match (default.next(), default.next()) {
+                (Some(only), None) => Ok(only.clone()),
+                _ => Err(CollectionLoadError::Ambiguous {
+                    key: target.to_string(),
+                    addresses: found,
+                }),
             }
         }
     }
