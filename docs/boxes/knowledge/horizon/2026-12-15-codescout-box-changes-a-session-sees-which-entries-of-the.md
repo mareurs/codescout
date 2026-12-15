@@ -1,0 +1,58 @@
+---
+kind: entry
+status: open
+title: 'codescout box changes: a session sees which entries of the boxes changed since it last looked, entries only'
+created: 2026-12-15
+entry_kind: idea
+log:
+- '2026-12-15 open created codescout:51591e0b-6238-49fd-9e2d-25dbbe0271a7'
+source: operator, 2026-12-15, brainstorm in session 562585078641
+status_since: 2026-12-15
+when: next
+---
+
+**Valid:** dated 2026-12-15
+
+## Idea
+
+Each session keeps a baseline of what it last saw in every box. `codescout box changes` compares the baseline with the boxes now and prints the entries that are new, closed, changed in status or edited, one line each (key, kind, status, title). It prints no entry body. The session then opens what it cares about. The aim: a session learns what parallel sessions filed, closed or edited without rereading the root view.
+
+## What exists today
+
+Checked 2026-12-15 at `experiments` `487a7a417`:
+
+- An entry is a file in git with `created`, `status_since` and a `log` of status changes (frontmatter of any horizon entry). The box side of a diff needs no new store.
+- `codescout box timeline [--since YYYY-MM-DD]` lists decision history by date, over every box. It is global, not per session.
+- `codescout box frictions recent` is per session, but covers failed calls only.
+- The root view prints `N hot` per collection: counts, not changes. It is capped at 4,000 bytes. A collection view prints the hot entries only (`hot_cap`; `horizon` shows 12 of 36).
+- Per-session files outside git exist: `.codescout/box/state/batched/<session>.jsonl` (`src/cli/boxes/batch.rs`), `.codescout/constitution-seen/<session>.json`, and the scratch box of a session (`src/cli/boxes/scratch.rs`).
+- A grep of the live entries for the idea found no entry that holds it.
+
+## What is missing
+
+A per-session baseline of the entries seen, and a verb that diffs it.
+
+## Decided (operator, 2026-12-15)
+
+- Pull only: the session sees changes when it calls `codescout box changes`. No push at each prompt.
+- Only `changes` moves the baseline, and only for the boxes it printed. Reading a box view does not, because the view shows hot entries only and a closed or non-hot change would be lost for good.
+- The first `codescout box` call of a session writes the baseline silently when none exists.
+- After a context compaction the session can ask `changes --since <date>`, which reuses what `timeline` already does.
+- An edited body is a change. The baseline holds a content hash per entry, so an edit shows as `~ edited`.
+- Baseline shape: `.codescout/box/state/seen/<session>.json`, a map from collection to a map from entry key to `<status>:<hash of the entry file>`. The diff compares the two maps: a key only now is new, a key only in the baseline is gone, a changed status is closed or reopened, and a changed hash with the same status is edited.
+
+## Open
+
+- A session's own writes would show in its next `changes`. Should a write by this session move its own baseline?
+- Entries of other sessions that are written but not yet committed (a `commit: batched` box, or a dirty working tree): read the working tree or git HEAD?
+- A linked worktree has its own `.codescout`: does a session there share the baseline of the main checkout?
+- Does the session-start hook print one line ("N entries changed in M boxes")?
+
+## Costs
+
+- IRON LAW 1, simplicity: one new verb and one new state file.
+- IRON LAW 4, token economy: the answer is entries only, at one line each, and prints nothing when nothing changed. The baseline grows with the number of entries (one key and one hash each), which is a cost to measure.
+
+## What would show it wrong
+
+No measurement yet of how often two sessions change the boxes between one session's reads. If a session seldom runs a second box call, the verb goes unused.
