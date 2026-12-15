@@ -248,3 +248,40 @@ def test_run_can_be_limited_to_one_arm(tmp_path):
     launch, calls = stub([FOUND])
     assert load().run_all(d, reps=1, cap=30.0, launch=launch, arms=("S",))["ran"] == 1
     assert len(calls) == 1 and (d / "c1" / "S1" / "stream.jsonl").exists() and not (d / "c1" / "G1").exists()
+
+
+def test_plan_literals_finds_every_kind_of_code_literal():
+    lit = load().plan_literals
+    assert lit("Open `src/a.rs` first.")
+    assert lit("Call resolve_target before the move.")
+    assert lit("Pass --profile to start.")
+    assert lit("Read WriteResolution for the arm.")
+    assert lit("Use Anchor::parse here.")
+    assert lit("Count rows in usage.db.")
+    assert lit('Say "doc_over_mcp" in the notes.')
+    assert lit("Run gate.sh at the end.")
+
+
+def test_plan_literals_accepts_plain_prose():
+    lit = load().plan_literals
+    assert lit("The server filters its tools by a chosen profile. Check the pre-commit step, e.g. the gate.") == []
+    assert lit("Start with the key gate, then the Worktree refusal. It is Step 3 of 6.") == []
+
+
+def test_check_plans_in_prose_mode_reports_literals(tmp_path):
+    d = case_dir(tmp_path)
+    (d / "c1" / "plan.md").write_text("1. Use the server option for profiles.\n")
+    assert load().check_plans(d, prose=True) == {}
+    (d / "c1" / "plan.md").write_text("1. Use the --profile option.\n")
+    assert load().check_plans(d, prose=True) == {"c1": ["literal"]}
+
+
+def test_prose_request_forbids_code_literals_and_still_withholds_the_truth():
+    req = load().plan_request("The plan said `src/a.rs` holds X.", ["src/a.rs"], prose=True)
+    assert "src/a.rs" not in req and "plain prose" in req and "backtick" in req
+    assert "plain prose" not in load().plan_request("x", ["src/a.rs"])
+
+
+def test_a_plain_word_in_backticks_or_quotes_is_a_literal():
+    lit = load().plan_literals
+    assert lit("Check the `gate` first.") and lit('Check the "gate" first.')

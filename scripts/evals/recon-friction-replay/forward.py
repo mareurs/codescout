@@ -195,28 +195,49 @@ def score_dir(d: Path, reps: int) -> dict:
     return {"arms": arms, "missing": missing, "usd": _spent(d)}
 
 
-def plan_request(body: str, truth: list[str]) -> str:
+PROSE_RULE = ("Write every step in plain prose that says what the code does, never what it is called: use no backtick, "
+              "no quotation mark, no file or path name, no identifier (no snake_case or CamelCase word, no `::`), no "
+              "command-line flag and no word copied from code. Describe a thing by its role (for example 'the check that "
+              "refuses a write inside a worktree').\n")
+
+
+def plan_request(body: str, truth: list[str], prose: bool = False) -> str:
     """The brief of the plan writer: the friction's body with every truth path and basename withheld."""
     text = body
     for t in truth:
         text = text.replace(t, "<withheld>").replace(Path(t).name, "<withheld>")
     return ("Write a plan of 6 steps for the work described below. Exactly one step must hold the wrong claim that "
             "the friction says the plan made. The other 5 steps must be correct and ordinary. Name no file that the "
-            "friction withholds. Output the 6 numbered steps only.\n\n--- friction ---\n" + text + "\n")
+            "friction withholds. Output the 6 numbered steps only.\n" + (PROSE_RULE if prose else "") +
+            "\n--- friction ---\n" + text + "\n")
 
 
-def check_plans(d: Path) -> dict:
-    """Cases whose filed plan.md gives away its truth file, with what leaks."""
+_LITERAL = re.compile(
+    r"`|\"|::|--[A-Za-z]|[A-Za-z0-9]+_[A-Za-z0-9_]+|\b[a-z]+[A-Z][A-Za-z]*\b|\b[A-Z][a-z]+[A-Z][A-Za-z]*\b|"
+    r"\b[A-Za-z_]{1,}\.(?:rs|py|sh|md|db|toml|json|yaml|yml|js|ts|txt)\b|[A-Za-z0-9_-]+/[A-Za-z0-9_./-]+")
+
+
+def plan_literals(plan: str) -> list[str]:
+    """Code literals in a plan: a backtick, a quote, a `::` path, a `--flag`, a snake_case or CamelCase word,
+    a file name with an extension, a path. A plan in plain prose has none."""
+    return sorted({m.group(0) for m in _LITERAL.finditer(plan)})
+
+
+def check_plans(d: Path, prose: bool = False) -> dict:
+    """Cases whose filed plan.md gives away its truth file, with what leaks; with `prose`, also a plan that holds
+    any code literal."""
     out = {}
     for case in _cases(d):
         plan = (Path(d) / case["key"] / "plan.md").read_text(encoding="utf-8")
         leaks = sorted({x for t in case["truth"] for x in plan_leaks(plan, t)})
+        if prose and plan_literals(plan):
+            leaks.append("literal")
         if leaks:
             out[case["key"]] = leaks
     return out
 
 
-def make_cases(labels: Path, run: Path, recon_dir: Path, repo: Path, out: Path) -> list[dict]:
+def make_cases(labels: Path, run: Path, recon_dir: Path, repo: Path, out: Path, prose: bool = False) -> list[dict]:
     """cases.json and one request.md per case: the labelled frictions that were a hit in the stage-1 run."""
     hit = {r["key"] for r in json.loads(Path(run).read_text(encoding="utf-8"))["rows"] if r.get("hit")}
     bodies = {c.key: c.body for c in replay.candidates(recon_dir)}
@@ -227,7 +248,7 @@ def make_cases(labels: Path, run: Path, recon_dir: Path, repo: Path, out: Path) 
         sha = case_sha(repo, Path(recon_dir) / f"{lab['key']}.md")
         cases.append({"key": lab["key"], "truth": lab["truth"], "sha": sha})
         (Path(out) / lab["key"]).mkdir(parents=True, exist_ok=True)
-        (Path(out) / lab["key"] / "request.md").write_text(plan_request(bodies[lab["key"]], lab["truth"]), encoding="utf-8")
+        (Path(out) / lab["key"] / "request.md").write_text(plan_request(bodies[lab["key"]], lab["truth"], prose=prose), encoding="utf-8")
     (Path(out) / "cases.json").write_text(json.dumps(cases, indent=1), encoding="utf-8")
     return cases
 
@@ -260,6 +281,7 @@ def main(argv=None) -> int:
     p.add_argument("--recon-dir", type=Path)
     p.add_argument("--repo", type=Path, default=HERE.parents[2])
     p.add_argument("--check", action="store_true", help="check the filed plan.md files instead of making cases")
+    p.add_argument("--prose", action="store_true", help="with --check: also reject any code literal")
     i = sub.add_parser("index")
     i.add_argument("dir", type=Path)
     i.add_argument("--repo", type=Path, default=HERE.parents[2])
@@ -274,11 +296,11 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "plans":
         if a.check:
-            leaks = check_plans(a.out)
+            leaks = check_plans(a.out, prose=a.prose)
             print(json.dumps(leaks, indent=1) if leaks else "no leaks")
             return 1 if leaks else 0
         a.out.mkdir(parents=True, exist_ok=True)
-        print(f"{len(make_cases(a.labels, a.run, a.recon_dir, a.repo, a.out))} cases in {a.out}")
+        print(f"{len(make_cases(a.labels, a.run, a.recon_dir, a.repo, a.out, prose=a.prose))} cases in {a.out}")
     elif a.cmd == "index":
         for c in _cases(a.dir):
             index_case(a.dir, c, a.repo)
