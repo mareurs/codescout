@@ -429,7 +429,62 @@ def test_a_collection_verb_may_name_a_sibling_collection(module, stub, monkeypat
     assert [a[4] for a in argvs] == ["eval/stats", "eval/stats"]
 
 
-@pytest.mark.parametrize("bad", ["other/x", "", "..", "a b"])
+def test_a_box_verb_writes_to_a_nested_collection_it_names(module, stub, monkeypatch):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "harness")
+    stub.reply(_written("e-1"))
+    assert module.box.add(collection="evals/context-miner", title="t") == "e-1"
+    module.box.close("e-1", "done", collection="evals/cm")
+    argvs = [c["argv"] for c in stub.calls()]
+    assert [a[4:6] for a in argvs] == [
+        ["harness/evals/context-miner", "add"],
+        ["harness/evals/cm", "close"],
+    ]
+
+
+def test_a_collection_verb_names_a_nested_sibling_in_its_own_box(module, stub, monkeypatch):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "harness/evals/cm")
+    stub.reply(_written("e-1"))
+    module.box.add(collection="evals/cl", title="t")
+    module.box.add(collection="other", title="t")
+    assert [c["argv"][4] for c in stub.calls()] == ["harness/evals/cl", "harness/other"]
+
+
+def test_the_refusal_lists_the_nested_collections_of_the_box(module, stub, monkeypatch, tmp_path):
+    project = tmp_path / "project"
+    box = project / "docs/boxes/harness"
+    for rel in (
+        "stats", "evals/cm", "evals/cl", "evals/cm/inner",
+        # Below a collection's support folders and below a hidden folder: no collection.
+        "evals/cm/files/k", "evals/cm/scripts/s", "evals/.hidden/h", "files/f", "scripts/s",
+    ):
+        (box / rel).mkdir(parents=True)
+        (box / rel / "readme.md").write_text("x")
+    (box / "evals/loose").mkdir()
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "harness")
+    monkeypatch.setenv("CODESCOUT_BOX_DIR", "docs/boxes/harness")
+    with pytest.raises(ValueError) as caught:
+        module.box.add(title="t")
+    assert str(caught.value) == (
+        "a box verb names its collection: codescout.box.add(collection=...); collections of harness: "
+        "harness/evals/cl, harness/evals/cm, harness/evals/cm/inner, harness/stats"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "", "..", "a b", "a/", "/a", "a//b", "a/../b", "Stats", "a_b", "-a", "a-", "a--b",
+        "files", "scripts", "a/files", "files/a", "a/scripts/b", ".hidden", "a/.b", 7,
+    ],
+)
+def test_a_nested_collection_that_is_not_plain_names_is_refused(module, stub, monkeypatch, bad):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "harness")
+    with pytest.raises(ValueError):
+        module.box.add(collection=bad, title="t")
+    assert not (stub.directory / "record.jsonl").exists()
+
+
+@pytest.mark.parametrize("bad", ["", "..", "a b"])
 def test_a_collection_that_is_not_a_plain_name_is_refused(module, stub, monkeypatch, bad):
     monkeypatch.setenv("CODESCOUT_BOX_KEY", "eval/cases")
     with pytest.raises(ValueError):

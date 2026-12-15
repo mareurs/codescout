@@ -44,7 +44,8 @@ DEFAULT_DB = ".codescout/usage.db"
 DEFAULT_DAYS = 30
 BOXES = "docs/boxes"
 # A folder of a collection that holds no collection: attached files of an entry, and verbs.
-SUPPORT_FOLDERS = {"files", "scripts"}# The address of the root ledger, which `codescout box runtime/runtime measure` runs under.
+SUPPORT_FOLDERS = {"files", "scripts"}
+# The address of the root ledger, which `codescout box runtime/runtime measure` runs under.
 LEDGER_KEY = "runtime/runtime"
 TOPIC = "runtime-experiment"
 # The terminal statuses of the `runtime` ledger when its readme cannot be read; the readme's
@@ -217,7 +218,10 @@ def grown_boxes(root):
     found = []
     for path in sorted(base.glob("*/**/readme.md")):
         folders = path.parent.relative_to(base).parts
-        if len(folders) < 2 or any(f in SUPPORT_FOLDERS or f.startswith(".") for f in folders[1:]):
+        # `docs/boxes/scripts/` is the root verbs folder, not a box: nothing below it is a collection.
+        if folders[0] == "scripts" or len(folders) < 2 or any(
+            f in SUPPORT_FOLDERS or f.startswith(".") for f in folders[1:]
+        ):
             continue
         if path.parent.resolve() == ledger:
             continue

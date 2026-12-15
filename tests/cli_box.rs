@@ -1967,7 +1967,7 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
     for args in [
         ["l", "../real"],
         ["../l", "real"],
-        ["l/l/l", "real"],
+        ["l/l/", "real"],
         ["l", "a:b"],
     ] {
         let out = boxed(&fx, &args);
@@ -3633,7 +3633,7 @@ fn a_collection_the_door_would_refuse_is_refused_before_anything_is_written() {
         ),
         (
             &["new", "worklog", "a/b-c", "--title", "N"][..],
-            "docs/boxes/a-b/c/readme.md",
+            "which a-b/c already holds",
             "docs/boxes/a",
         ),
         (

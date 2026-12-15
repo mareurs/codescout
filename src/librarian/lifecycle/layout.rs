@@ -103,6 +103,9 @@ pub enum PlacementError {
     /// file's stem. `rel_path` is the FILE's repo-relative path in every case, so a problem names
     /// the file to fix; `error` carries the offending name.
     BadKey { rel_path: String, error: KeyError },
+    /// A collection folder below a box is named `files` or `scripts`: names that start a support
+    /// folder, so no verb can reach a collection of that name. `segment` is the folder name.
+    ReservedSegment { rel_path: String, segment: String },
 }
 
 /// The segments of `rel_path` below `docs/boxes/`; `None` when it is not below it.
@@ -124,10 +127,21 @@ pub(crate) fn folder_key(name: &str, rel_path: &str) -> Result<Key, PlacementErr
     })
 }
 
+/// The refusal clause of a collection folder named `segment` (`files` or `scripts`), shared by
+/// the tree problem, the check finding and the door.
+pub fn reserved_text(segment: &str) -> String {
+    format!(
+        "a folder is named {segment:?}, a folder name reserved for a box's support files; use \
+         another name"
+    )
+}
+
 /// Place a repo-relative path. `None` when it is not below `docs/boxes/` (other docs), for
 /// a box readme `docs/boxes/<box>/readme.md`, which belongs to no collection, and for an entry
 /// file of a collection (see [`entry_files_of`]). `\` is read as `/`. A path with a trailing
-/// separator below `docs/boxes/` names a directory, so it is `PlacementError::NotMarkdown`.
+/// separator below `docs/boxes/` names a directory, so it is `PlacementError::NotMarkdown`. A
+/// collection folder named `files` (the first folder below a box; deeper, `files` starts the
+/// support folder of the collection above it) is `PlacementError::ReservedSegment`.
 pub fn place(rel_path: &str) -> Option<Result<Placement, PlacementError>> {
     let below = below_boxes(rel_path)?;
     let file = below.last()?;
@@ -145,7 +159,18 @@ pub fn place(rel_path: &str) -> Option<Result<Placement, PlacementError>> {
         return Some(Err(PlacementError::OutsideCollection(rel_path.to_string())));
     }
     // The collection of a markdown file is its parent folder: the first folder is the box, the
-    // rest the path.
+    // rest the path. `scripts` at any depth and `files` below the first level already start a
+    // support folder (`support_split`); a `files` at the first level is a collection folder named
+    // like a support folder, which no verb can address, so it is refused here.
+    if let Some(segment) = below[1..below.len() - 1]
+        .iter()
+        .find(|s| RESERVED_SEGMENTS.contains(&s.as_str()))
+    {
+        return Some(Err(PlacementError::ReservedSegment {
+            rel_path: rel_path.to_string(),
+            segment: segment.clone(),
+        }));
+    }
     let mut keys = Vec::with_capacity(below.len() - 1);
     for name in &below[..below.len() - 1] {
         match folder_key(name, rel_path) {
@@ -429,6 +454,42 @@ mod tests {
         ));
     }
 
+    // A collection folder named `files` or `scripts` is no collection: `files` at the first level
+    // below a box is not a support folder (`support_split`), so `place` names it a placement
+    // error, whatever sits below it, and no door creates what no verb can reach.
+    // mutation: drop the reserved-segment check of `place`.
+    #[test]
+    fn a_collection_folder_named_files_is_a_placement_error() {
+        for path in [
+            "docs/boxes/b/files/readme.md",
+            "docs/boxes/b/files/2026-01-01-x.md",
+            "docs/boxes/b/files/c/readme.md",
+        ] {
+            let got = place(path);
+            assert_eq!(
+                got,
+                Some(Err(PlacementError::ReservedSegment {
+                    rel_path: path.to_string(),
+                    segment: "files".to_string(),
+                })),
+                "{path}"
+            );
+        }
+        // Below the first level, `files` starts a support folder of the collection above it.
+        assert!(place("docs/boxes/b/g/files/d/readme.md").is_none());
+        // A box named `files` is a box key, not a collection folder; a collection's own support
+        // folders keep their place.
+        assert_eq!(
+            p("docs/boxes/files/c/readme.md").address.to_string(),
+            "files/c"
+        );
+        assert!(entry_files_of("docs/boxes/b/c/files/k/readme.md").is_some());
+        assert!(place("docs/boxes/b/c/files/k/readme.md").is_none());
+        assert!(in_scripts_folder("docs/boxes/b/scripts/v.py"));
+        assert!(place("docs/boxes/scripts/tests/readme.md").is_none());
+        assert!(place("docs/boxes/b/scripts/c/readme.md").is_none());
+    }
+
     #[test]
     fn support_folders_decide_at_their_first_segment() {
         let f = entry_files_of("docs/boxes/h/evals/cm/files/k/readme.md").unwrap();
@@ -478,14 +539,10 @@ mod tests {
         ] {
             assert!(place(path).is_none(), "{path}");
         }
-        // A collection named `files` is a collection: its readme places.
-        let readme = place("docs/boxes/quality/files/readme.md");
+        // A first-level folder named `files` is no collection: its readme is a placement error.
         assert!(matches!(
-            readme,
-            Some(Ok(Placement {
-                role: Role::CollectionReadme,
-                ..
-            }))
+            place("docs/boxes/quality/files/readme.md"),
+            Some(Err(PlacementError::ReservedSegment { .. }))
         ));
     }
 

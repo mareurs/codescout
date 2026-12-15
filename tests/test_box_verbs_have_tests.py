@@ -9,16 +9,19 @@ This test enforces only that a test file exists. Keeping the verb alive stays wi
 changes the box: when a readme changes its fields or statuses, run the collection's verb tests,
 and delete a verb that has no use left together with its test.
 
-Verbs live in a `scripts/` folder of `docs/boxes/`: `<box>/<collection>/scripts/<verb>.py` for a
-collection, `<box>/scripts/<verb>.py` for a box, `scripts/<verb>.py` for a root verb. The test of
+Verbs live in a `scripts/` folder of `docs/boxes/`: `<box>/<path...>/scripts/<verb>.py` for a
+collection (at any depth), `<box>/scripts/<verb>.py` for a box, `scripts/<verb>.py` for a root verb. The test of
 a verb is `tests/test_<verb>.py` in the same `scripts/` folder. A hyphen in a verb becomes `_` in
 the test file name (`measure-usage.py` is `tests/test_measure_usage.py`). `check.py` is a verb
 like the others. A verb is a `.py` file directly in a `scripts/` folder, as the binary reads it;
 a file in a folder below it is code the verbs read, not a verb.
 """
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from box_scripts_folders import scripts_folders  # noqa: E402,F401  (the one walk, at any depth)
 
 # Verbs of this repository the scanner must find, relative to `docs/boxes/`: a scan of the wrong
 # folders misses them.
@@ -29,13 +32,6 @@ KNOWN_VERBS = [
     "runtime/residuals/scripts/measure-usage.py",
     "scripts/repoint.py",
 ]
-
-
-def scripts_folders(boxes):
-    """The `scripts/` folders below `boxes` that hold verbs: the root's, a box's and a collection's."""
-    boxes = Path(boxes)
-    found = [boxes / "scripts", *boxes.glob("*/scripts"), *boxes.glob("*/*/scripts")]
-    return sorted(f for f in found if f.is_dir())
 
 
 def verbs(boxes):

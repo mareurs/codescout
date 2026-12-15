@@ -1749,6 +1749,7 @@ mod tests {
         assert_eq!(out.code, 0, "find on the box: {}", out.stdout);
         assert!(out.stdout.contains("giraffe-census-note"), "{}", out.stdout);
         let out = drive(&root, "harness", "find", &["zebra"]).await;
+        assert_eq!(out.code, 0, "find zebra on the box: {}", out.stdout);
         assert!(out.stdout.contains("zebra-crossing-note"), "{}", out.stdout);
 
         // A flat collection of the box moves into the group; `find` on the box still reads it.

@@ -12,7 +12,7 @@ use chrono::NaiveDate;
 use super::address::Address;
 use super::box_folder::{box_readme_of, parse_box_readme};
 use super::entry::{parse_date, parse_entry, EntryError, EntryMeta, KEY_ARCHIVED};
-use super::layout::{place, Placement, PlacementError, Role, BOXES_DIR};
+use super::layout::{place, reserved_text, Placement, PlacementError, Role, BOXES_DIR};
 use super::relations::{relations_outside_events, Relation};
 use super::schema::{parse_schema, CollectionSchema, SchemaError};
 use crate::librarian::identity::key::{key_of, Key};
@@ -107,6 +107,9 @@ impl std::fmt::Display for TreeProblem {
             ),
             TreeProblem::Placement(PlacementError::BadKey { rel_path, error }) => {
                 format!("{rel_path}: its name is not a valid key ({error})")
+            }
+            TreeProblem::Placement(PlacementError::ReservedSegment { rel_path, segment }) => {
+                format!("{rel_path}: {}", reserved_text(segment).replace("; ", ", "))
             }
             TreeProblem::BoxReadme { rel_path, error } => format!("{rel_path}: {error}"),
             TreeProblem::EmptyBox { box_key } => {

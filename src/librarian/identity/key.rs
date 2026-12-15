@@ -159,8 +159,9 @@ pub fn key_of(rel_path: &str) -> Result<Key, KeyError> {
 }
 
 /// The box folder name and the folder names of the path when `parts` is
-/// `docs/boxes/<box>/<path...>/<readme>` with a non-empty path that holds no support folder
-/// (`scripts`, `files`, `.hidden`); `None` for any other shape.
+/// `docs/boxes/<box>/<path...>/<readme>` with a non-empty path that holds no support folder:
+/// `scripts` anywhere in it, `files` or `.hidden` from its second folder on (the first folder
+/// below a box is a collection folder, as `place` reads it); `None` for any other shape.
 ///
 /// The root and the support names are literals of `lifecycle::layout` (`BOXES_DIR`,
 /// `RESERVED_SEGMENTS`, `HIDDEN_DIR`); identity sits below lifecycle, so it cannot import them,
@@ -174,7 +175,11 @@ fn collection_readme_parts(parts: &[String]) -> Option<(&str, Vec<&str>)> {
             if docs == "docs"
                 && boxes == "boxes"
                 && !path.is_empty()
-                && !path.iter().any(|s| SUPPORT.contains(&s.as_str())) =>
+                && !path.iter().enumerate().any(|(i, s)| {
+                    // `support_split`: `scripts` at any index, `files` and `.hidden` at index 1+.
+                    let s = s.as_str();
+                    s == SUPPORT[0] || (i >= 1 && SUPPORT[1..].contains(&s))
+                }) =>
         {
             Some((box_dir, path.iter().map(String::as_str).collect()))
         }
@@ -267,6 +272,19 @@ mod tests {
         assert_eq!(k("docs/boxes/h/evals/cm/files/k/readme.md"), "k");
         assert_eq!(k("docs/boxes/h/evals/cm/.hidden/k/readme.md"), "k");
         assert_eq!(k("docs/boxes/h/scripts/readme.md"), "scripts");
+    }
+
+    // `key_of` and `place` agree on where a support folder starts: `scripts` at any index, `files`
+    // and `.hidden` from the second folder below the box on. A first-level `files` is a folder
+    // name like any other here (the tree refuses it as a placement error), so the key joins it.
+    // mutation: count a first-level `files` as a support folder in `collection_readme_parts`.
+    #[test]
+    fn a_first_level_files_folder_joins_the_readme_key_as_placement_reads_it() {
+        let k = |p: &str| key_of(p).unwrap().as_str().to_string();
+        assert_eq!(k("docs/boxes/b/files/readme.md"), "b-files");
+        assert_eq!(k("docs/boxes/b/files/c/readme.md"), "b-files-c");
+        assert_eq!(k("docs/boxes/b/c/files/k/readme.md"), "k");
+        assert_eq!(k("docs/boxes/b/scripts/c/readme.md"), "c");
     }
 
     // The support-folder literals of `collection_readme_parts` are the constants of the layout.

@@ -102,6 +102,27 @@ def test_the_light_lane_collects_a_test_inside_a_box(project):
     assert sorted(ran) == sorted([*folders, "test_alpha.py", "test_future_suite.py"])
 
 
+def test_the_light_lane_collects_a_test_inside_a_nested_collection(project):
+    # A box holds groups of collections: the verb tests of `h/evals/cm` are collected, and a
+    # `scripts/tests` below `files/` is not.
+    wanted = "docs/boxes/h/evals/cm/scripts/tests"
+    skipped = "docs/boxes/h/evals/cm/files/k/scripts/tests"
+    for folder in (wanted, skipped):
+        (project / folder).mkdir(parents=True)
+        (project / folder / "test_check.py").write_text(
+            "from pathlib import Path\n"
+            "def test_ok():\n"
+            "    with Path('ran.txt').open('a') as stream:\n"
+            f"        stream.write({folder!r} + '\\n')\n"
+        )
+    result = run_runner(project, "--lane", "light")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"{wanted}/test_check.py" in result.stdout
+    assert f"{skipped}/test_check.py" not in result.stdout
+    ran = (project / "ran.txt").read_text().splitlines()
+    assert sorted(ran) == sorted([wanted, "test_alpha.py", "test_future_suite.py"])
+
+
 def test_a_suite_can_import_a_sibling_suite_by_name(project):
     (project / "tests" / "test_sibling.py").write_text(
         "import test_alpha\n"

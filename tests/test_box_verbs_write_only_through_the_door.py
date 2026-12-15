@@ -17,15 +17,12 @@ Not seen: a call built from strings (`getattr(os, name)`), or an alias (`o = os`
 """
 import ast
 from pathlib import Path
+import sys
 
-BOXES = Path(__file__).resolve().parents[1] / "docs" / "boxes"
-
-
-def scripts_folders(boxes):
-    """The `scripts/` folders below `boxes` that hold verbs: the root's, a box's and a collection's."""
-    boxes = Path(boxes)
-    found = [boxes / "scripts", *boxes.glob("*/scripts"), *boxes.glob("*/*/scripts")]
-    return sorted(f for f in found if f.is_dir())
+ROOT = Path(__file__).resolve().parents[1]
+BOXES = ROOT / "docs" / "boxes"
+sys.path.insert(0, str(ROOT / "scripts"))
+from box_scripts_folders import scripts_folders  # noqa: E402,F401  (the one walk, at any depth)
 
 ATTRIBUTE_CALLS = {"write_text", "write_bytes", "mkdir", "touch", "unlink", "rename", "rmdir"}
 OS_NAMES = {

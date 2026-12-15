@@ -405,6 +405,28 @@ def test_a_grown_from_line_names_a_nested_collection_by_its_folders(world):
     assert "grown boxes: 2 (harness/evals/cm, work/log)" in file_it(world)
 
 
+# mutation: drop `len(folders) < 2`, so a box readme names its box as a collection.
+def test_a_box_readme_with_a_grown_from_line_names_no_collection(world):
+    grown = "---\nkind: box\n---\n\n**Grown from:** [[runtime]]\n"
+    box = world.root / BOXES / "work"
+    box.mkdir(parents=True)
+    (box / "readme.md").write_text(grown, encoding="utf-8")
+    assert world.verb.grown_boxes(world.root) == []
+    assert "grown boxes: 0" in file_it(world)
+
+
+# mutation: drop `folders[0] == "scripts"`: `docs/boxes/scripts/` is the root verbs folder, no box.
+def test_the_root_verbs_folder_is_no_box_for_a_grown_from_line(world):
+    grown = "---\nkind: collection\n---\n\n**Grown from:** [[runtime]]\n"
+    fixture = world.root / BOXES / "scripts" / "tests" / "fixtures"
+    fixture.mkdir(parents=True)
+    (fixture / "readme.md").write_text(grown, encoding="utf-8")
+    flat = world.root / BOXES / "work" / "log"
+    flat.mkdir(parents=True)
+    (flat / "readme.md").write_text(grown, encoding="utf-8")
+    assert world.verb.grown_boxes(world.root) == ["work/log"]
+
+
 @pytest.mark.parametrize("argv", [["--days", "x"], ["--bogus"], ["--days"]])
 def test_an_argument_error_is_one_refusal_line_and_exit_2(world, capsys, argv):
     code = world.verb.run(argv, now=NOW)

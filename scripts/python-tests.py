@@ -7,6 +7,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from box_scripts_folders import scripts_folders  # noqa: E402
+
 HEAVY_TESTS = frozenset({
     "tests/test_phase1b_step4.py",
     "tests/test_phase1b_step5.py",
@@ -21,15 +24,14 @@ def main():
                         help="repository root (defaults to this script's repository)")
     args = parser.parse_args()
     root = args.root.resolve()
-    # A verb's test lives beside its verb: `docs/boxes/<box>/<collection>/scripts/tests/test_<verb>.py`,
-    # `docs/boxes/<box>/scripts/tests/test_<verb>.py` for a verb of a box, or
-    # `docs/boxes/scripts/tests/test_<verb>.py` for a root verb. A template bundle carries the test
+    # A verb's test lives beside its verb: `docs/boxes/<box>/<path...>/scripts/tests/test_<verb>.py`
+    # (a collection, at any depth), `docs/boxes/<box>/scripts/tests/test_<verb>.py` for a verb of a
+    # box, or `docs/boxes/scripts/tests/test_<verb>.py` for a root verb. A template bundle carries the test
     # of its verb too: `.codescout/box/templates/<name>/scripts/tests/test_<verb>.py`.
     boxes = root / "docs" / "boxes"
     candidates = [*(root / "tests").glob("test_*.py"),
-                  *(boxes / "scripts" / "tests").glob("test_*.py"),
-                  *boxes.glob("*/scripts/tests/test_*.py"),
-                  *boxes.glob("*/*/scripts/tests/test_*.py"),
+                  *(test for folder in scripts_folders(boxes)
+                    for test in (folder / "tests").glob("test_*.py")),
                   *(root / ".codescout" / "box" / "templates").glob("*/scripts/tests/test_*.py")]
     inventory = sorted(path.relative_to(root).as_posix() for path in candidates if path.is_file())
     missing = sorted(HEAVY_TESTS - set(inventory))

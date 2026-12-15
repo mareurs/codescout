@@ -55,6 +55,10 @@ _CONTEXT_RADIUS = 20
 _KEYS_SHOWN = 10
 # An RFC 6901 array index: ASCII digits, no leading zero except `0` itself.
 _ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*", re.ASCII)
+# A collection of a box: plain names (the key grammar) joined by `/`; `files` and `scripts` are
+# the support folders of a box and never a collection's name.
+_COLLECTION_PATH = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*", re.ASCII)
+_SUPPORT_FOLDERS = frozenset({"files", "scripts"})
 
 
 class CodescoutError(Exception):
@@ -604,15 +608,15 @@ class _Box:
     """
 
     def key(self):
-        """The address the verb runs under: `<box>/<collection>` (such as `quality/bugs`), or `<box>` for a box verb."""
+        """The address the verb runs under: `<box>/<path...>` (such as `quality/bugs`, or `harness/evals/context-miner` for a collection inside a group), or `<box>` for a box verb."""
         return _environment("CODESCOUT_BOX_KEY")
 
     def box(self):
-        """The box the collection is in: the part of `key()` before the `/`, such as `quality`."""
+        """The box the collection is in: the part of `key()` before the first `/`, such as `quality`."""
         return self.key().partition("/")[0]
 
     def collection(self):
-        """The collection's own name: the part of `key()` after the `/`, such as `bugs`.
+        """The collection's path below its box: the part of `key()` after the first `/`, such as `bugs`, or `evals/context-miner` when the collection sits in a group.
 
         `None` when the key has no `/`: a box verb runs for the whole box and names its collection
         on each write (`add(collection=...)`).
@@ -631,7 +635,8 @@ class _Box:
     def add(self, *, collection=None, **fields):
         """File a new entry in this box; return its key.
 
-        `collection` names the collection of the box to file it in (a plain name). A collection verb
+        `collection` names the collection of the box to file it in: its path below the box, plain
+        names joined by `/` (`stats`, or `evals/context-miner` inside a group). A collection verb
         may leave it out to write in its own collection; a box verb must name it.
 
         `fields` is the entry object of `codescout box <address> add`: `entry_kind` (or `kind`),
@@ -676,17 +681,22 @@ class _Box:
         return self._write("close", entry, fields, collection)
 
     def _collections(self):
-        """The collections of this box, `<box>/<collection>`, sorted: the subfolders of the box folder
-        that hold a `readme.md`. Empty when the folder cannot be read."""
+        """The collections of this box, `<box>/<path...>`, sorted: every folder below the box folder, at
+        any depth, that holds a `readme.md`. A `files`, a `scripts` and a hidden folder are not entered.
+        Empty when the folder cannot be read."""
         try:
             box_dir = os.path.join(_environment("CODESCOUT_PROJECT"), _environment("CODESCOUT_BOX_DIR"))
-            names = sorted(
-                name for name in os.listdir(box_dir)
-                if os.path.isfile(os.path.join(box_dir, name, "readme.md"))
-            )
+            found = []
+            for here, folders, files in os.walk(box_dir):
+                folders[:] = sorted(
+                    name for name in folders
+                    if name not in _SUPPORT_FOLDERS and not name.startswith(".")
+                )
+                if here != box_dir and "readme.md" in files:
+                    found.append(os.path.relpath(here, box_dir).replace(os.sep, "/"))
         except (OSError, CodescoutError):
             return []
-        return [f"{self.key()}/{name}" for name in names]
+        return [f"{self.key()}/{path}" for path in sorted(found)]
 
     def _target(self, collection, verb_name):
         """The address a write goes to: `<box>/<collection>`, or the key of the running verb."""
@@ -699,9 +709,13 @@ class _Box:
                     message += f"; collections of {key}: {', '.join(listed)}"
                 raise ValueError(message)
             return key
-        if not isinstance(collection, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", collection) or ".." in collection:
+        if not isinstance(collection, str) or not _COLLECTION_PATH.fullmatch(collection) or any(
+            segment in _SUPPORT_FOLDERS for segment in collection.split("/")
+        ):
             raise ValueError(
-                f"collection must be a plain collection name of this box, without a `/`: {collection!r}"
+                "collection must be the path of a collection of this box: names of lowercase letters "
+                "and digits with single '-' between runs, joined by '/', none of them `files` or "
+                f"`scripts`: {collection!r}"
             )
         return f"{key.partition('/')[0]}/{collection}"
 

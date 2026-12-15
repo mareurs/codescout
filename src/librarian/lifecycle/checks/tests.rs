@@ -1625,6 +1625,40 @@ fn an_archived_entry_with_an_undeclared_status_gives_only_status_undeclared() {
     );
 }
 
+// A collection folder named `files` is a placement error of the tree, reported once per file with
+// the clause that names the folder name and the remedy.
+// mutation: place a first-level `files` folder as a collection again.
+#[test]
+fn a_collection_folder_named_files_is_a_reserved_name_finding() {
+    let f = run(vec![
+        doc("docs/boxes/b/files/readme.md", LEDGER),
+        doc(
+            "docs/boxes/b/files/c/2026-10-01-x.md",
+            &entry("open", "", ""),
+        ),
+    ]);
+    let mut reserved: Vec<(&str, String)> = f
+        .iter()
+        .filter_map(|x| match x {
+            Finding::CollectionInvalid {
+                subject,
+                problem: p @ CollectionProblem::ReservedSegment(_),
+            } => Some((subject.as_str(), p.to_string())),
+            _ => None,
+        })
+        .collect();
+    reserved.sort();
+    let clause = "a folder is named \"files\", a folder name reserved for a box's support files; use another name";
+    assert_eq!(
+        reserved,
+        [
+            ("docs/boxes/b/files/c/2026-10-01-x.md", clause.to_string()),
+            ("docs/boxes/b/files/readme.md", clause.to_string()),
+        ],
+        "{f:?}"
+    );
+}
+
 #[test]
 fn a_box_or_collection_folder_that_is_no_plain_name_is_a_bad_name_finding() {
     let f = run(vec![

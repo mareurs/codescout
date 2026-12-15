@@ -27,7 +27,7 @@ use crate::librarian::lifecycle::collection::{
     collection_readme, load_collection, refuse_old_layout,
 };
 use crate::librarian::lifecycle::layout::{
-    place, Placement, PlacementError, Role, BOXES_DIR, SCRIPTS_FOLDER,
+    place, reserved_text, Placement, PlacementError, Role, BOXES_DIR, SCRIPTS_FOLDER,
 };
 use crate::librarian::lifecycle::refs::{evaluate, Evaluated, RefProblem, Targets};
 use crate::librarian::lifecycle::scan::list_checkout_paths;
@@ -545,6 +545,9 @@ fn place_readme(rel_path: &str) -> Result<(Placement, String)> {
                 "a folder of {rel} has no valid name: {}; give {READMES_AT}",
                 bad_name(error)
             )));
+        }
+        Some(Err(PlacementError::ReservedSegment { segment, .. })) => {
+            return Err(refuse(format!("{rel}: {}", reserved_text(&segment))));
         }
         Some(Err(_)) => {
             return Err(refuse(format!(

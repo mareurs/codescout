@@ -29,7 +29,7 @@ use chrono::{Days, NaiveDate};
 use serde::Serialize;
 
 use super::entry::{class_of, revisit_due, validate_entry, EntryProblem};
-use super::layout::{PlacementError, BOXES_DIR};
+use super::layout::{reserved_text, PlacementError, BOXES_DIR};
 use super::relations::{is_backward, Relation};
 use super::schema::{Lifetime, SchemaError, StatusClass};
 use super::table::key_as_str;
@@ -90,6 +90,10 @@ pub enum CollectionProblem {
     /// `KeyError`, which has no serializer.
     #[error("name is not a valid key: {0}")]
     BadName(String),
+    /// A collection folder is named `files` or `scripts`: the clause names the folder name and
+    /// the remedy.
+    #[error("{0}")]
+    ReservedSegment(String),
 }
 
 /// The eight check names, in the variant order of [`Finding`]; `Finding::check_name` returns one.
@@ -436,6 +440,12 @@ pub fn check(tree: &LifecycleTree, today: NaiveDate, policy: &CheckPolicy) -> Ve
             TreeProblem::Placement(PlacementError::BadKey { rel_path, error }) => out.push(
                 collection_invalid(rel_path, CollectionProblem::BadName(error.to_string())),
             ),
+            // A collection folder named like a support folder: the file's own path is the subject.
+            TreeProblem::Placement(PlacementError::ReservedSegment { rel_path, segment }) => out
+                .push(collection_invalid(
+                    rel_path,
+                    CollectionProblem::ReservedSegment(reserved_text(segment)),
+                )),
             TreeProblem::BoxReadme { rel_path, error } => out.push(collection_invalid(
                 rel_path,
                 CollectionProblem::BoxReadme(error.clone()),

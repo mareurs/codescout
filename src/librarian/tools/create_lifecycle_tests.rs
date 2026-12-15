@@ -924,6 +924,28 @@ async fn a_collection_inside_a_collection_is_refused() {
     }
 }
 
+// A collection folder named `files` or `scripts` is placed by no verb: the door refuses it, with the
+// reserved-name clause, and writes nothing.
+// mutation: drop the reserved-segment arm of `place`.
+#[tokio::test]
+async fn a_collection_folder_named_files_is_refused() {
+    let tmp = checkout(&[]);
+    let ctx = mk_ctx(tmp.path());
+    for rel in [
+        "docs/boxes/b/files/readme.md",
+        "docs/boxes/b/files/c/readme.md",
+    ] {
+        let text = refusal(&ctx, collection_at(rel, ledger_schema())).await;
+        assert!(text.contains(rel), "{text}");
+        assert!(
+            text.contains("\"files\", a folder name reserved for a box's support files"),
+            "{text}"
+        );
+        assert_one_remedy(&text);
+        assert!(!tmp.path().join("docs/boxes/b").exists(), "{rel} wrote");
+    }
+}
+
 #[tokio::test]
 async fn a_readme_in_a_fresh_group_folder_is_accepted() {
     let tmp = checkout(&[]);

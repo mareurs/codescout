@@ -8,7 +8,9 @@
 use std::path::Path;
 
 use super::address::{Address, CollectionPath};
-use super::layout::{below_boxes, folder_key, PlacementError, BOXES_DIR, RESERVED_SEGMENTS};
+use super::layout::{
+    below_boxes, folder_key, PlacementError, BOXES_DIR, RESERVED_SEGMENTS, SCRIPTS_FOLDER,
+};
 use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::markdown::frontmatter;
 
@@ -140,11 +142,16 @@ pub fn box_keys(root: &Path) -> Vec<Key> {
 /// The collections under `root`: the folders `docs/boxes/<box>/<path...>/` that hold a readme,
 /// at any depth, sorted by address. A box folder or a group folder needs no readme of its own to
 /// be walked; the walk skips the support folders (`scripts`, `files`, hidden) and enters a
-/// collection, so a collection inside a collection is listed too.
+/// collection, so a collection inside a collection is listed too. The folder `docs/boxes/scripts/`
+/// is the root verbs folder, not a box, and is not walked.
 pub fn collection_addresses(root: &Path) -> Vec<Address> {
     let boxes = root.join(BOXES_DIR);
     let mut out = Vec::new();
     for box_key in key_folders(&boxes) {
+        // `docs/boxes/scripts/` is the folder of the root verbs, not a box.
+        if box_key.as_str() == SCRIPTS_FOLDER {
+            continue;
+        }
         let box_dir = boxes.join(box_key.as_str());
         walk_collections(&box_dir, &box_key, &mut Vec::new(), &mut out);
     }
@@ -258,6 +265,10 @@ mod tests {
             "docs/boxes/harness/evals/cm/readme.md",
             "docs/boxes/harness/evals/cl/readme.md",
             "docs/boxes/quality/inbox/files/k/readme.md",
+            // `docs/boxes/scripts/` is the root verbs folder, not a box: a readme below it
+            // (a test fixture of a verb) is no collection.
+            "docs/boxes/scripts/tests/fixtures/README.md",
+            "docs/boxes/scripts/c/readme.md",
         ] {
             let path = t.path().join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
