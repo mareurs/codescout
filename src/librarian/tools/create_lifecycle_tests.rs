@@ -905,6 +905,47 @@ async fn a_nested_path_is_refused() {
 }
 
 #[tokio::test]
+async fn a_collection_inside_a_collection_is_refused() {
+    let parent = "docs/boxes/work/frictions/readme.md";
+    let tmp = checkout(&[(parent, &ledger())]);
+    let ctx = mk_ctx(tmp.path());
+    for rel in [
+        "docs/boxes/work/frictions/sub/readme.md",
+        "docs/boxes/work/frictions/sub/deeper/readme.md",
+    ] {
+        let text = refusal(&ctx, collection_at(rel, ledger_schema())).await;
+        assert!(text.contains("work/frictions"), "{text}");
+        assert!(
+            text.contains("a collection or a group, never both"),
+            "{text}"
+        );
+        assert_one_remedy(&text);
+        assert!(!tmp.path().join(rel).exists(), "{rel} was written");
+    }
+}
+
+#[tokio::test]
+async fn a_readme_in_a_fresh_group_folder_is_accepted() {
+    let tmp = checkout(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let rel = "docs/boxes/work/evals/cm/readme.md";
+
+    let v = call(&ctx, collection_at(rel, ledger_schema()))
+        .await
+        .unwrap();
+
+    assert_eq!(v["collection"], json!("work/evals/cm"), "{v}");
+    assert_eq!(v["key"], json!("work-evals-cm"), "{v}");
+    assert!(tmp.path().join(rel).is_file());
+    // A second collection beside it, in the same group, is accepted too.
+    let beside = "docs/boxes/work/evals/cl/readme.md";
+    call(&ctx, collection_at(beside, ledger_schema()))
+        .await
+        .unwrap();
+    assert!(tmp.path().join(beside).is_file());
+}
+
+#[tokio::test]
 async fn a_folder_that_already_holds_files_is_refused() {
     let notes = format!("{NEW_DIR}/notes.md");
     let tmp = checkout(&[(&notes, "# Notes\n")]);

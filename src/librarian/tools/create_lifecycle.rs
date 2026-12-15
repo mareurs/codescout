@@ -19,6 +19,7 @@ use super::create::{is_iso_date, validate_rel_path, write_new, Args, Content, Ne
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::identity::key::{key_of, Key, KeyError};
 use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
+use crate::librarian::lifecycle::address::{Address, CollectionPath};
 use crate::librarian::lifecycle::box_folder::{
     box_readme_of, has_readme, parse_box_readme, BOX_KIND,
 };
@@ -500,6 +501,30 @@ fn schema_refusal(problems: &[SchemaError]) -> anyhow::Error {
     ))
 }
 
+/// Refuse a collection whose folder lies below a folder that holds a readme: a folder is a
+/// collection or a group, never both. Every folder between the box and the new collection is
+/// asked.
+fn check_no_collection_above(root: &Path, placement: &Placement) -> Result<()> {
+    let address = &placement.address;
+    let path = address.collection.segments();
+    for n in 1..path.len() {
+        let parent = Address {
+            box_key: address.box_key.clone(),
+            collection: CollectionPath::new(path[..n].to_vec())
+                .expect("a prefix of a non-empty path holds a key"),
+        };
+        if has_readme(&root.join(parent.dir())) {
+            return Err(refuse(format!(
+                "{} is the collection {parent}: a folder is a collection or a group, never both; \
+                 give {} a folder beside it",
+                parent.dir(),
+                placement.collection_dir
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Place `rel_path` as the readme of a collection, or refuse it. Returns the placement and the
 /// canonical path, `<collection_dir>/readme.md`.
 fn place_readme(rel_path: &str) -> Result<(Placement, String)> {
@@ -526,8 +551,8 @@ fn place_readme(rel_path: &str) -> Result<(Placement, String)> {
     };
     if placement.role != Role::CollectionReadme || !rel.ends_with("/readme.md") {
         return Err(refuse(format!(
-            "rel_path {rel} is not `readme.md` directly in a collection folder (a nested folder \
-             or any other file is an entry's place); give {READMES_AT}"
+            "rel_path {rel} is not `readme.md` directly in a collection folder (any other file \
+             is an entry's place); give {READMES_AT}"
         )));
     }
     // The canonical spelling (`collection_dir` drops `.` and empty components), so the file, its
@@ -628,6 +653,7 @@ fn checked_collection(root: &Path, a: &Args) -> Result<CheckedCollection> {
     refuse_old_layout(root).map_err(|e| refuse(e.to_string()))?;
     let input = collection_args(a)?;
     let (placement, rel_path) = place_readme(input.rel_path)?;
+    check_no_collection_above(root, &placement)?;
     check_folder_is_free(root, &placement.collection_dir)?;
     let text = collection_readme(input.title, &a.extra, a.body.as_deref().unwrap_or(""))
         .map_err(|problems| schema_refusal(&problems))?;

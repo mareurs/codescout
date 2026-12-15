@@ -231,9 +231,12 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
             entries.all(|entry| {
                 entry.is_ok_and(|entry| {
                     let name = entry.file_name();
+                    // A collection directly in the box is the moved folder; a group folder
+                    // counts as content of the box.
                     name == "readme.md"
                         || name == "__pycache__"
-                        || name == from.collection.segments()[0].as_str()
+                        || (from.collection.segments().len() == 1
+                            && name == from.collection.leaf().as_str())
                 })
             })
         });
@@ -780,6 +783,53 @@ mod tests {
         assert!(r.join("docs/boxes/runtime/probes/readme.md").is_file());
         assert!(r.join("docs/boxes/codescout/log/e1.md").is_file());
         assert!(read(r, "docs/boxes/quality/bugs/b1.md").contains("[[codescout-log:R-1]]"));
+    }
+
+    // mutation: the group folder of the moved collection counts as the moved collection, so a box
+    // that still holds a sibling collection in the group loses its readme.
+    #[tokio::test]
+    async fn a_box_that_keeps_a_sibling_in_the_group_keeps_its_readme() {
+        let dir = fixture(false);
+        let r = dir.path();
+        std::fs::remove_dir_all(r.join("docs/boxes/runtime/recon")).unwrap();
+        for name in ["cm", "cl"] {
+            put(
+                r,
+                &format!("docs/boxes/runtime/evals/{name}/readme.md"),
+                "---\nkind: collection\ntitle: C\n---\n",
+            );
+        }
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-qm", "a group of two"]);
+        let out = run(r, &["runtime/evals/cm", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/codescout/evals/cm/readme.md").is_file());
+        assert!(r.join("docs/boxes/runtime/evals/cl/readme.md").is_file());
+        assert!(
+            r.join("docs/boxes/runtime/readme.md").is_file(),
+            "the box still holds a collection: its readme stays"
+        );
+        assert!(!out.stdout.contains("removed"), "{}", out.stdout);
+    }
+
+    // A group folder counts as content of the box, so moving the only collection of a group keeps
+    // the box readme.
+    #[tokio::test]
+    async fn moving_the_only_collection_of_a_group_keeps_the_box_readme() {
+        let dir = fixture(false);
+        let r = dir.path();
+        std::fs::remove_dir_all(r.join("docs/boxes/runtime/recon")).unwrap();
+        put(
+            r,
+            "docs/boxes/runtime/evals/cm/readme.md",
+            "---\nkind: collection\ntitle: C\n---\n",
+        );
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-qm", "a group of one"]);
+        let out = run(r, &["runtime/evals/cm", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/codescout/evals/cm/readme.md").is_file());
+        assert!(r.join("docs/boxes/runtime/readme.md").is_file());
     }
 
     #[tokio::test]
