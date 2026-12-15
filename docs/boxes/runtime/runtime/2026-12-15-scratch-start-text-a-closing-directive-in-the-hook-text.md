@@ -23,4 +23,6 @@ Reading. The demo shows the commands; the imperative makes the final-answer step
 
 Caveats. Task B only: it has exactly one clearly failed step. Task A (nothing left undone) was not run for this arm, so the false-positive rate of the directive is unmeasured: a model told to file a residual for each undone step may file one when nothing is undone, or file noise. `-p` only, one model, experimenter-written task. Not yet applied to the plugin: claude-plugins main holds the advice form.
 
-Next (needs the operator): (a) apply the imperative wording to scratch-pointer.mjs and its tests in claude-plugins; (b) run task A with this arm, n=10, to measure spurious residuals before shipping.
+False-positive check (same day, 1.86 USD): the same arm on task A (add the function and tests, nothing left undone), n=10: residual filed in 0 of 10 runs; the plan closed in 10 of 10; no other `scratch add` kind; 0 `scratch list` calls; seed injected 10 of 10; all rc=0. The directive does not make the model file noise when nothing is undone.
+
+Next (needs the operator): apply the imperative wording to scratch-pointer.mjs and its tests in claude-plugins (the tests pin the advice form), then a release of the plugin when the operator decides.
