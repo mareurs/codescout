@@ -43,7 +43,8 @@ REFUSAL = "NOT DONE — "
 DEFAULT_DB = ".codescout/usage.db"
 DEFAULT_DAYS = 30
 BOXES = "docs/boxes"
-# The address of the root ledger, which `codescout box runtime/runtime measure` runs under.
+# A folder of a collection that holds no collection: attached files of an entry, and verbs.
+SUPPORT_FOLDERS = {"files", "scripts"}# The address of the root ledger, which `codescout box runtime/runtime measure` runs under.
 LEDGER_KEY = "runtime/runtime"
 TOPIC = "runtime-experiment"
 # The terminal statuses of the `runtime` ledger when its readme cannot be read; the readme's
@@ -206,13 +207,18 @@ def grown_boxes(root):
     """The addresses of the collections under `docs/boxes/` whose readme holds a `Grown from` line for
     the root ledger, sorted.
 
-    Only collection readmes (`docs/boxes/<box>/<collection>/readme.md`) are read: a quoted line in an
-    entry or a session log is no grown box.
+    Only collection readmes (`docs/boxes/<box>/<folder…>/readme.md`, any depth) are read: a quoted line
+    in an entry or a session log is no grown box, and a `readme.md` below a `files`, `scripts` or hidden
+    folder is a file of an entry or a verb. A collection is named by the folders between `docs/boxes/`
+    and its readme, joined by `/`.
     """
     base = pathlib.Path(root) / BOXES
     ledger = (pathlib.Path(root) / ledger_dir()).resolve()
     found = []
-    for path in sorted(base.glob("*/*/readme.md")):
+    for path in sorted(base.glob("*/**/readme.md")):
+        folders = path.parent.relative_to(base).parts
+        if len(folders) < 2 or any(f in SUPPORT_FOLDERS or f.startswith(".") for f in folders[1:]):
+            continue
         if path.parent.resolve() == ledger:
             continue
         try:
@@ -220,7 +226,7 @@ def grown_boxes(root):
         except (OSError, UnicodeDecodeError):
             continue
         if GROWN_FROM.search(text):
-            found.append(f"{path.parent.parent.name}/{path.parent.name}")
+            found.append("/".join(folders))
     return found
 
 

@@ -282,7 +282,7 @@ enum Commands {
     /// `--help`) go before the verb.
     ///
     /// `codescout box <key> <verb> [args]`, where `<key>` is a collection's address
-    /// `<box>/<collection>` or its bare name when one box holds it: the binary answers the fifteen core verbs itself, in
+    /// `<box>/<collection>` (`<collection>` may be `<group>/…/<name>`; a group is read as a box of its collections) or its bare name when one box holds it: the binary answers the fifteen core verbs itself, in
     /// every box, with no Python: `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`,
     /// `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`, except that
     /// `check` then runs the `check.py` of the collection's `scripts/` folder (or the root's) when it has one. A script named after one of the

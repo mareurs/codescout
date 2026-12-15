@@ -195,6 +195,11 @@ Within B, the layout:
 - **ii. A collection may also stand alone at the top.** Rejected: `docs/boxes/x/y/z.md` would read
   as an entry of collection `y` in box `x`, or as an entry in a sub-folder of the lone collection
   `x`; `place` would have to read readmes to decide.
+- **Amendments.** 2026-12-15, decision i: a box holds groups of collections at any depth
+  (`docs/boxes/harness/evals/context-miner/`, addressed `harness/evals/context-miner`). Decision i
+  becomes: the collection of a file is its parent folder; a group folder holds no readme. `place`
+  stays a pure function of the path. Cause and decisions:
+  `docs/boxes/quality/bugs/2026-12-15-a-box-cannot-hold-a-folder-of-collections-an-address-has-one.md`.
 
 Within B, the name of a collection:
 

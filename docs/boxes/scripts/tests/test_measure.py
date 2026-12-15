@@ -391,6 +391,20 @@ def test_a_grown_from_line_names_the_root_ledger_by_its_readme_key_or_its_box(wo
     assert "grown boxes: 2 (work/logs, work/notes)" in file_it(world)
 
 
+def test_a_grown_from_line_names_a_nested_collection_by_its_folders(world):
+    grown = "---\nkind: collection\n---\n\n**Grown from:** [[runtime]]\n"
+    nested = world.root / BOXES / "harness" / "evals" / "cm"
+    (nested / "files" / "e").mkdir(parents=True)
+    (nested / "readme.md").write_text(grown, encoding="utf-8")
+    # An attached file named readme.md is a file of an entry, not a collection, and a group holds no readme.
+    (nested / "files" / "e" / "readme.md").write_text(grown, encoding="utf-8")
+    flat = world.root / BOXES / "work" / "log"
+    flat.mkdir(parents=True)
+    (flat / "readme.md").write_text(grown, encoding="utf-8")
+    assert world.verb.grown_boxes(world.root) == ["harness/evals/cm", "work/log"]
+    assert "grown boxes: 2 (harness/evals/cm, work/log)" in file_it(world)
+
+
 @pytest.mark.parametrize("argv", [["--days", "x"], ["--bogus"], ["--days"]])
 def test_an_argument_error_is_one_refusal_line_and_exit_2(world, capsys, argv):
     code = world.verb.run(argv, now=NOW)

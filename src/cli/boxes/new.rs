@@ -75,7 +75,7 @@ pub(super) use typed_help;
 pub const NEW_USAGE: &str = concat!(
     "codescout box new                                                    the templates\n",
     "codescout box new <template> [<name>] --title \"<title>\"              make a collection from a template: <name> is the collection in the template's default box (no <name> makes the template's default address); with no default box, <name> is box and collection both\n",
-    "codescout box new <template> <box>/<collection> --title \"<title>\"    the same at an explicit address (<box>/<group>/<collection>, at any depth), and its box when it is missing\n",
+    "codescout box new <template> <box>/<collection> --title \"<title>\"    the same at an explicit address, and its box when it is missing; <collection> may be <group>/…/<name>, and a group folder holds no readme\n",
     "  [--owner \"<who>\"]        the owner line of the readme\n",
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",

@@ -1,6 +1,7 @@
 //! `codescout box [<target> [<verb> [args…]]]` — open a box.
 //!
-//! A target is a box key, a collection's address `<box>/<collection>`, or a collection's bare name
+//! A target is a box key, a collection's address `<box>/<collection>` (`<collection>` may be
+//! `<group>/…/<name>`), a group folder (read as a box of its collections), or a collection's bare name
 //! when one box holds it; a box key wins over a bare collection name. A box of one collection is
 //! that collection; a box of several opens its own view, and a core verb on it runs over its
 //! collections or in the one its entry, kind or verb names (`on_box`).
@@ -1648,6 +1649,149 @@ mod tests {
             help,
             root_form: false,
         }
+    }
+
+    /// One call of `codescout box` as `run` dispatches it (a make, a write, else the read), with no
+    /// binary, no stdin and no process exit: the end-to-end path of a unit test.
+    async fn drive(root: &Path, key: &str, verb: &str, rest: &[&str]) -> Outcome {
+        let mut args = args_of(Some(key), Some(verb), rest, false);
+        args.project = Some(root.to_path_buf());
+        let session = Session::none();
+        let (args, _) = moved(args, root);
+        let done = if is_make(&args) {
+            make_run(&args, root, &session).await
+        } else if is_write(&args) {
+            write_run(&args, root, &session).await
+        } else if mv::is_mv(&args) {
+            mv::mv_run(&args, root).await
+        } else {
+            evaluate_run(
+                &args,
+                root,
+                today(),
+                Err("no binary in a unit test"),
+                &session,
+            )
+        };
+        done.outcome
+    }
+
+    /// Two collections in the group `harness/evals` work through the real verbs: `new`, `add`, the
+    /// group as a target (`list`), a bare leaf (`show`) and the first segment as a box (`find`), and a
+    /// move of a flat collection into a group leaves `find` on the box working.
+    #[tokio::test]
+    async fn a_nested_collection_works_end_to_end() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        for leaf in ["cm", "recon"] {
+            let out = drive(
+                &root,
+                "new",
+                "worklog",
+                &[&format!("harness/evals/{leaf}"), "--title", leaf],
+            )
+            .await;
+            assert_eq!(out.code, 0, "new {leaf}: {}", out.stdout);
+            assert!(
+                root.join(format!("docs/boxes/harness/evals/{leaf}/readme.md"))
+                    .is_file(),
+                "{}",
+                out.stdout
+            );
+        }
+        assert!(
+            !root.join("docs/boxes/harness/evals/readme.md").exists(),
+            "a group folder holds no readme"
+        );
+        let out = drive(
+            &root,
+            "cm",
+            "add",
+            &["--kind", "friction", "--title", "Zebra crossing note"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "add to cm: {}", out.stdout);
+        let out = drive(
+            &root,
+            "harness/evals/recon",
+            "add",
+            &["--kind", "friction", "--title", "Giraffe census note"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "add to recon: {}", out.stdout);
+
+        let out = drive(&root, "harness/evals", "list", &[]).await;
+        assert_eq!(out.code, 0, "list of the group: {}", out.stdout);
+        for want in ["zebra-crossing-note", "giraffe-census-note"] {
+            assert!(out.stdout.contains(want), "{want} not in:\n{}", out.stdout);
+        }
+        for address in ["harness/evals/cm", "harness/evals/recon"] {
+            assert!(
+                out.stdout.contains(address),
+                "{address} not in:\n{}",
+                out.stdout
+            );
+        }
+
+        let entry = out
+            .stdout
+            .split(|c: char| c.is_whitespace())
+            .find(|w| w.ends_with("zebra-crossing-note"))
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string();
+        let out = drive(&root, "cm", "show", &[&entry]).await;
+        assert_eq!(out.code, 0, "show by the bare leaf: {}", out.stdout);
+        assert!(out.stdout.contains("Zebra crossing note"), "{}", out.stdout);
+
+        let out = drive(&root, "harness", "find", &["giraffe"]).await;
+        assert_eq!(out.code, 0, "find on the box: {}", out.stdout);
+        assert!(out.stdout.contains("giraffe-census-note"), "{}", out.stdout);
+        let out = drive(&root, "harness", "find", &["zebra"]).await;
+        assert!(out.stdout.contains("zebra-crossing-note"), "{}", out.stdout);
+
+        // A flat collection of the box moves into the group; `find` on the box still reads it.
+        let out = drive(&root, "new", "worklog", &["harness/old", "--title", "Old"]).await;
+        assert_eq!(out.code, 0, "new harness/old: {}", out.stdout);
+        let out = drive(
+            &root,
+            "old",
+            "add",
+            &["--kind", "friction", "--title", "Okapi sighting note"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "add to old: {}", out.stdout);
+        let git = crate::librarian::derived::testkit::git;
+        git(&root, &["add", "-A"]);
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-qm",
+                "the collections",
+            ],
+        );
+        let out = drive(
+            &root,
+            "mv",
+            "harness/old",
+            &["harness/evals/old", "--apply"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "mv into the group: {}", out.stdout);
+        assert!(root
+            .join("docs/boxes/harness/evals/old/readme.md")
+            .is_file());
+        assert!(!root.join("docs/boxes/harness/old").exists());
+        let out = drive(&root, "harness", "find", &["okapi"]).await;
+        assert_eq!(out.code, 0, "find after the move: {}", out.stdout);
+        assert!(out.stdout.contains("okapi-sighting-note"), "{}", out.stdout);
+        assert!(out.stdout.contains("harness/evals/old"), "{}", out.stdout);
     }
 
     /// A checkout (a `.git` folder is enough) with one collection of the old layout.
