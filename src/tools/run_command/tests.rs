@@ -13705,6 +13705,36 @@ async fn a_background_tail_follow_wait_ends_when_its_filter_does() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_foreground_tail_follow_wait_ends_when_its_filter_does() {
+    let (dir, ctx) = project_ctx().await;
+    std::fs::write(dir.path().join("server.log"), "boot\nready\n").unwrap();
+
+    for producer in [
+        "tail -f",
+        "tail -F",
+        "tail --follow=descriptor",
+        "cd . && tail -fn2",
+    ] {
+        let result = RunCommand
+            .call(
+                json!({
+                    "command": format!("{producer} server.log | grep -m1 ready"),
+                    "timeout_secs": 5,
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(result["exit_code"], 0, "{producer}: {result}");
+        assert_eq!(result["stdout"], "ready\n", "{producer}: {result}");
+        assert_eq!(result["unfiltered_output_lines"], 2, "{producer}: {result}");
+        assert_eq!(result["unfiltered_truncated"], true, "{producer}: {result}");
+    }
+}
+
 /// A background capture that the filter's early exit cut short is a PREFIX of the stream, and the
 /// handle says so with the truncation marker, as a foreground capture cut at its bound does: a
 /// search of it that finds nothing must not read as "the stream does not hold it".

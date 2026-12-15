@@ -1034,6 +1034,8 @@ pub(crate) struct LateKeys {
     pub redacted: usize,
     /// Why a wanted tee capture was not made: `unfiltered_output_skipped`.
     pub tee_skipped: Option<String>,
+    /// Whether the filter stopped tee before it finished copying the source.
+    pub tee_stopped: bool,
     /// The keys `run_command` puts on every response shape (`super::envelope_keys`):
     /// `buffer_truncated`, `jobs`, `timeout_hint`.
     pub envelope: serde_json::Map<String, Value>,
@@ -1251,8 +1253,8 @@ pub(super) fn read_capture(tmp: &TmpfileGuard) -> Option<CaptureRead> {
 /// shell exit status (outside 0 to 255) is not trusted either.
 ///
 /// A producer stopped by the filter closing the pipe has status 141 (`128 + SIGPIPE`): that is not a
-/// failure of the command. In the foreground it happens only when the stream outran the bounded drain
-/// (4 MiB); in the background, whenever the filter ended before the stream did.
+/// failure of the command. The pipe can close once the bounded drain is full (4 MiB), or
+/// when the filter exits in a pipeline that stops `tee` at that point.
 pub(super) fn read_producer_status(file: &TmpfileGuard) -> Option<i32> {
     use std::io::Read;
     let mut text = String::new();
@@ -1622,7 +1624,7 @@ pub(crate) async fn handle_successful_output_with(
             tee_redacted = read.redacted;
             store_capture(
                 read.text,
-                read.cut,
+                read.cut || late_keys.tee_stopped,
                 original_command,
                 exit_code,
                 &ctx.output_buffer,
