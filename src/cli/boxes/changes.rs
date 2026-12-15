@@ -5,7 +5,7 @@
 //! saw of it ([`Seen`]: the status and a hash of the file). [`diff`] compares the snapshot a
 //! session saw last with the one of the working tree now and says what was added, edited, moved
 //! to another status or removed; it does no I/O. [`read_boxes`] reads the snapshot of the working
-//! tree. [`load`] and [`store`] keep what a session saw in `.codescout/box/state/seen`.
+//! tree. [`load`] and [`store`] keep what a session saw in `.codescout/box/seen`.
 
 // Task 4 wires these in.
 #![allow(dead_code)]
@@ -237,8 +237,11 @@ fn entry_hash(root: &Path, rel_path: &str, title: &str) -> Option<String> {
 }
 
 /// The folder of the baselines of `changes`, one `<session>.json` per session. It sits beside
-/// [`BATCH_DIR`](super::batch::BATCH_DIR) in the state folder, which git ignores.
-pub(super) const SEEN_DIR: &str = ".codescout/box/state/seen";
+/// `state/`, `templates/` and `roles.toml` in the box folder, not inside `state/`: there every
+/// plain folder is the state of a box key, so a folder of another kind would show as a missing
+/// box in the root view, and a box keyed like it would share the folder. Git ignores it through
+/// the `.gitignore` of `*` that [`store`] makes inside.
+pub(super) const SEEN_DIR: &str = ".codescout/box/seen";
 
 /// A baseline file that has not been written for this long belongs to a session that is over;
 /// [`store`] removes it.
@@ -253,7 +256,7 @@ pub(super) struct Stored {
     pub collections: Snapshot,
 }
 
-/// The baseline file of `session` under `root`: `<root>/.codescout/box/state/seen/<session>.json`.
+/// The baseline file of `session` under `root`: `<root>/.codescout/box/seen/<session>.json`.
 /// Refuses a session that is no usable file name (empty, `.`, `..`, or holding a path separator).
 pub(super) fn seen_path(root: &Path, session: &str) -> Result<PathBuf> {
     valid_session_name(session)?;
@@ -833,14 +836,46 @@ mod tests {
     }
 
     #[test]
-    fn seen_dir_sits_in_the_state_folder() {
+    fn seen_dir_sits_beside_the_state_folder_in_the_box_folder() {
         assert_eq!(
             SEEN_DIR,
-            format!("{}/seen", crate::cli::boxes::names::STATE_DIR)
+            format!("{}/seen", crate::cli::boxes::names::BOX_DIR)
         );
         assert_eq!(
             seen_path(Path::new("/r"), "s1").unwrap(),
-            Path::new("/r/.codescout/box/state/seen/s1.json")
+            Path::new("/r/.codescout/box/seen/s1.json")
+        );
+    }
+
+    #[test]
+    fn the_baseline_folder_is_not_a_box_key_namespace_folder() {
+        use crate::cli::boxes::names::STATE_DIR;
+        let r = Repo::new();
+        r.ledger("k");
+        r.entry_with("k", "one", "First", "open", "2026-11-10", false);
+        store(r.path(), "s1", &stored("2026-12-15T09:30:00Z")).unwrap();
+        assert!(r.path().join(SEEN_DIR).is_dir());
+        assert!(
+            !seen_path(r.path(), "s1")
+                .unwrap()
+                .starts_with(r.path().join(STATE_DIR)),
+            "a folder of `state/` is read as the state of a box key"
+        );
+        // The root view lists each plain folder of `state/` that no live box holds as missing.
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let out = crate::cli::boxes::open::open_root_in(
+            r.path(),
+            Err("no binary in a unit test"),
+            today,
+            true,
+            None,
+        )
+        .unwrap();
+        let view: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            view["missing_boxes"],
+            serde_json::json!([]),
+            "the baseline folder is no missing box: {view}"
         );
     }
 
