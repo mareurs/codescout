@@ -31,3 +31,6 @@ status_since: 2026-12-15
 - Otherwise HOLDS: laws 4 and 5 stay out and the 132 bytes stay saved.
 - The `heading` shares and the edit routes are reported with no verdict.
 - Limits: the sessions are those of the people who build codescout; shares swing between 6-day windows (force: 26% to 51%); a model change in the window confounds the result; the probe does not see the size of a read.
+
+**Note 2026-12-15 (marker, A-70 and A-71).** The operator ran `rb.sh` by hand at 07:26 local (05:26 UTC): `~/.cargo/bin/codescout` is `a42b425bf` and serves the prompt without laws 4 and 5. A local build, not a public release; a session opened before 07:26 keeps the old prompt. Start the probe at `--since 2026-12-16`; rule unchanged (14 days, 100 markdown reads): first verdict 2026-12-30 or later.
+A-70 and A-71 (real MCP, sonnet, native tools disallowed) found no measurable cost: on the whole-file stimulus (s4, `guide.md`, 50 KB) both arms read 12.7 to 13.8 KB on average, none 20 KB or more (B = 0 of 10 each, not informative); on the edit stimulus (s3) 20 of 20 edits used `old_string`, 0 of 20 used the heading, with law 5 present or absent. The cost of removing law 4 on a larger file or one with no headings is still not measured.
