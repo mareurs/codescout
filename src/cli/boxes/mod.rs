@@ -4171,6 +4171,22 @@ mod tests {
             assert!(!r.path().join(".codescout/escape.json").exists());
         }
 
+        #[test]
+        fn ensure_baseline_does_nothing_for_a_scratch_call() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c13", hints.path());
+            let scratch = args_of(Some("scratch"), Some("add"), &["--title", "t"], false);
+            chg::ensure_baseline(&scratch, r.path(), &s);
+            assert!(
+                !r.path().join(chg::SEEN_DIR).exists(),
+                "a scratch call leaves no file and no folder"
+            );
+            // The next call that is no scratch call takes the baseline.
+            first_call(&r, &s);
+            assert!(chg::load(r.path(), "sess-c13").is_some());
+        }
+
         // The call in `run` is process-level; this pins that it is there and where.
         #[test]
         fn run_takes_the_baseline_after_the_skeleton_and_before_any_verb_runs() {

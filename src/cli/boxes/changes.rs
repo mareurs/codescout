@@ -382,8 +382,13 @@ fn stamp() -> String {
 /// runs this before its verb, so the entries that call changes show in the next `changes`. It
 /// writes only when the state file does not exist: an unparsable file is left for `changes` to
 /// report. It is silent and never fails the call: a session with no usable id, or a write that
-/// fails, leaves no baseline, and `changes` then takes one.
-pub(super) fn ensure_baseline(_args: &BoxArgs, root: &Path, session: &Session) {
+/// fails, leaves no baseline, and `changes` then takes one. A `scratch` call takes none: its notes
+/// live outside the checkout and it leaves the checkout clean, so the baseline is taken at the
+/// first call that is not a scratch call.
+pub(super) fn ensure_baseline(args: &BoxArgs, root: &Path, session: &Session) {
+    if super::scratch::is_scratch(args) {
+        return;
+    }
     let Some(id) = usable_id(session) else {
         return;
     };
