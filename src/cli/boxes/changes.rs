@@ -590,6 +590,7 @@ fn change_line(change: &Change) -> String {
 /// The most bytes of collection lines an answer of `changes` holds, beside its first line and the
 /// one last line that counts what was left out. It is the size of the root view
 /// (`ROOT_VIEW_CAP`): what does not fit waits for the next call.
+// cap-class: RESULT_CAP changes.answer_bytes — probed
 pub(super) const CHANGES_CAP: usize = 4_000;
 
 /// How one changed collection is shown.

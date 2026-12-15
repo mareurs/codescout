@@ -1020,6 +1020,19 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             cited_test: "the_root_view_says_how_many_hot_entries_it_shows_of_how_many",
         },
     },
+    // -- src/cli/boxes/changes.rs --
+    ProbeRow {
+        // BOUND: the cited test seeds one collection of about 3,000 bytes and a second that fits
+        // the 4,000 of `CHANGES_CAP` only on the next page. The answer then ends in
+        // `1 more collection changed (30 entries): run changes again`, written by `Picked::trailer`.
+        // Mutation run: `trailer` made to return `None`; the cited test went red; reverted.
+        id: "changes.answer_bytes",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("more collection"),
+            mutation: Mutation::Killed,
+            cited_test: "a_collection_that_fits_the_next_page_is_cut_and_not_reduced_to_its_counts",
+        },
+    },
     // -- src/tools/write_report.rs --
     ProbeRow {
         // BOUND: the cited test changes 15 separate lines against `MAX_RANGES` 10. The answer's
