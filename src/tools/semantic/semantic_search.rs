@@ -650,10 +650,10 @@ impl Tool for SemanticSearch {
     }
 
     /// Read, never advertised: `include_archived` (a bool spelling of `archived="include"`, in
-    /// `resolve_archive_mode`) and `mode` (`"full"` means `include_docs`, in `execute`).
-    /// Without this list `call_content` would call both "not applied".
+    /// `resolve_archive_mode`), `mode` (`"full"` means `include_docs`, in `execute`), and the
+    /// historical `include_memories` flag, which `prepare` handles with its own guidance.
     fn accepted_undeclared_params(&self) -> &'static [&'static str] {
-        &["include_archived", "mode"]
+        &["include_archived", "mode", "include_memories"]
     }
 
     /// `openWorld` stays at its `true` default: `RequiresEmbeddings`, and the embedder
@@ -678,6 +678,7 @@ impl Tool for SemanticSearch {
                  Use `search_by_description` when you are unsure where to look.\n\
                  Examples: \"retry logic for timed-out commands\", \"tracker for flaky worktree tests\".\n\
                  For known symbol names, prefer `symbols` (faster, exact).\n\
+                 Search semantic memories with `memory(action=\"read\", query=...)`.\n\
                  \n\
                  ## Prerequisites\n\
                  \n\
@@ -853,13 +854,10 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
     let archived = resolve_archive_mode(input)?;
     let path = resolve_path(input)?;
 
-    // Phase 7 (narrow): stack is the only retrieval backend for code search.
-    // The legacy sqlite-vec + tantivy path is gone. Memory storage and recall
-    // still live on the legacy index — see
-    // docs/trackers/2026-05-07-legacy-retrieval-removal.md (L-01..L-11).
+    // Give older callers the supported memory query before opening the retrieval client.
     if parse_bool_param(&input["include_memories"]) {
         return Err(crate::error::RecoverableError::with_hint(
-            "include_memories is not supported by the Qdrant retrieval stack",
+            "include_memories is unavailable for search_by_description",
             "Use `memory(action=\"read\", query=...)` for semantic memory search.",
         )
         .into());

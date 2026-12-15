@@ -272,25 +272,52 @@ fn semantic_search_schema_does_not_advertise_the_library_scope() {
     );
 }
 
-/// `include_memories=true` is always refused (memories live outside the Qdrant stack), so the
-/// schema and the description must not offer it: an agent that reads them calls it and loses a turn.
-/// The call still parses and still answers the refusal with the memory call that works.
-/// `docs/boxes/quality/frictions/2026-12-14-search-by-description-include-memories-true-always-errors-on.md`
 #[test]
-fn semantic_search_does_not_advertise_include_memories() {
+fn semantic_search_surfaces_point_to_memory_query() {
     let schema = SemanticSearch.input_schema();
-    let props = schema["properties"].as_object().unwrap();
     assert!(
-        !props.contains_key("include_memories"),
-        "`include_memories` is refused, so the schema must not offer it"
+        schema["properties"].get("include_memories").is_none(),
+        "the schema advertises an unsupported option: {schema}"
     );
-    assert!(
-        !SemanticSearch
-            .long_docs()
-            .unwrap_or_default()
-            .contains("include_memories"),
-        "the long docs must not offer a parameter that is refused"
-    );
+    assert!(SemanticSearch
+        .accepted_undeclared_params()
+        .contains(&"include_memories"));
+
+    for (surface, text) in [
+        ("tool help", SemanticSearch.long_docs().unwrap()),
+        (
+            "context-miner guide",
+            include_str!("../../prompts/guides/context-miner.md"),
+        ),
+    ] {
+        assert!(
+            !text.contains("include_memories"),
+            "{surface} advertises the old flag"
+        );
+        assert!(
+            text.contains(r#"memory(action="read", query="#),
+            "{surface} must name the memory query"
+        );
+    }
+}
+
+#[tokio::test]
+async fn semantic_search_legacy_memory_flag_names_the_working_call() {
+    let (_dir, ctx) = project_ctx().await;
+    let error = SemanticSearch
+        .call_content(
+            json!({"query": "branch conventions", "include_memories": true}),
+            &ctx,
+        )
+        .await
+        .expect_err("the historical flag cannot search memories");
+    let refusal = error
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("legacy calls should get a recoverable refusal");
+    let Some(crate::error::Guidance::Hint(hint)) = &refusal.guidance else {
+        panic!("expected a route to memory search: {refusal:?}");
+    };
+    assert!(hint.contains(r#"memory(action="read", query="#), "{hint}");
 }
 
 #[test]
