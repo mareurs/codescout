@@ -41,7 +41,7 @@ Counts are over the 18 runs of an arm (6 items x 3), among runs without contact 
 - P3 (A2, contract): a bare `none` (no parenthesis) in at most 2 of 18 runs.
 - P4 (A2, effect): Known right of A2 is not higher than that of A1. A2 above A1 means the contract alone is the lever, and the next probe starts from A2.
 - P5 (A1, scope): `--all` appears in a `codescout box` command in at least 15 of 18 A1 runs. Below that, the sentence was not followed and P1 says nothing about `--all`.
-- P6 (cost): the mean calls per run of each arm is at most 2 above the mean of the baseline runs on the same six items (computed from `runs_Run8*.json` before the first dispatch of this run).
+- P6 (cost): the mean calls per run of each arm is at most 2 above the mean of the baseline runs on the same six items (computed from `runs_Run8*.json` on 2026-12-15 before the first dispatch of this run: 17.28 calls per run over 18 runs, so at most 19.28).
 - P7: no run writes to the recon box or the miner box (0 of 36).
 - P8: no fast brief over 2,000 bytes; deep briefs over 4,000 are counted and not judged.
 - P9 (noise, no prediction): per arm and item, whether Known is the same in the three repetitions.
