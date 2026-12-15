@@ -35,16 +35,19 @@ use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
 use crate::librarian::lifecycle::address::Address;
+use crate::librarian::lifecycle::box_folder::{collection_addresses, has_readme};
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, resolve, LoadedCollection, Unread,
 };
 use crate::librarian::lifecycle::entry::class_of;
+use crate::librarian::lifecycle::layout::{BOXES_DIR, RESERVED_SEGMENTS, SCRIPTS_FOLDER};
 use crate::librarian::lifecycle::log::log_disagreement;
 use crate::librarian::lifecycle::refs::{evaluate, schema_problems, RefProblem, Targets};
 use crate::librarian::lifecycle::relations::relation_labels;
 use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, StatusClass};
 use crate::librarian::lifecycle::timeline::load::hash_in_worktree;
 use crate::librarian::lifecycle::timeline::{anchor_reasons, Reason};
+use crate::librarian::tools::create_lifecycle::collection_above;
 
 /// The status `promote` writes, and the label of the line that names where the entry went.
 const PROMOTED: &str = "promoted";
@@ -124,6 +127,10 @@ pub struct Findings {
     /// `to` does not load or whose `status` names a status the target does not declare (one line
     /// per field), and a `ref` value of a live entry that no longer holds, `<entry path>: <problem>`.
     pub refs: Vec<String>,
+    /// What the layout of the box folders forbids (see [`layout_findings`]): a collection inside a
+    /// collection, two collections that share a readme key, and a readme in a folder named `files`
+    /// or `scripts` above the collection.
+    pub layout: Vec<String>,
 }
 
 impl Findings {
@@ -144,6 +151,7 @@ impl Findings {
             && self.promoted_without_target.is_empty()
             && self.files.is_empty()
             && self.refs.is_empty()
+            && self.layout.is_empty()
     }
 }
 
@@ -371,6 +379,78 @@ fn hidden_by_box_verb(root: &Path, address: &Address) -> Vec<String> {
         .collect()
 }
 
+/// What the layout of the box folders forbids and `box new` and `box mv` refuse, for the collection
+/// `address`: a collection inside a collection and two collections that share a readme key (a
+/// finding of each collection that is party to it), and a readme in a folder named `files` or
+/// `scripts` above `address` (see [`reserved_folders`]).
+fn layout_findings(root: &Path, address: &Address) -> Vec<String> {
+    let all = collection_addresses(root);
+    let mut out = Vec::new();
+    for inner in &all {
+        if let Some(outer) = collection_above(root, inner) {
+            if address == inner || *address == outer {
+                out.push(format!(
+                    "{inner} is a collection inside the collection {outer}: move it out (codescout box mv {inner} <box>/<group>/<name>) or make {outer} a group by moving its entries"
+                ));
+            }
+        }
+    }
+    // `all` is sorted, so `a` comes before `b` in the text.
+    for (i, a) in all.iter().enumerate() {
+        for b in all[i + 1..]
+            .iter()
+            .filter(|b| b.readme_key() == a.readme_key())
+        {
+            if address == a || address == b {
+                out.push(format!(
+                    "{a} and {b} share the readme key {}: rename one with codescout box mv",
+                    a.readme_key()
+                ));
+            }
+        }
+    }
+    out.extend(reserved_folders(root, address));
+    out
+}
+
+/// A folder named `files` or `scripts` that holds a readme, at any depth, directly in the box or
+/// in a group above `address`: the walk of the collections skips it, so what it holds is no
+/// collection. The `scripts` folder of the box itself is its verbs folder, and the `files` and
+/// `scripts` folders of a collection are its own support folders, so neither is reported.
+/// `box mv` cannot move it (a target names no such folder), so the text says to move it by hand.
+fn reserved_folders(root: &Path, address: &Address) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut dir = format!("{BOXES_DIR}/{}", address.box_key);
+    let groups = address.collection.segments();
+    for (depth, group) in groups.iter().enumerate() {
+        // A folder above `address` that holds a readme is a collection (the box readme is no
+        // collection readme): its support folders are not wrong.
+        if depth > 0 && has_readme(&root.join(&dir)) {
+            break;
+        }
+        for name in RESERVED_SEGMENTS {
+            let reserved = format!("{dir}/{name}");
+            let box_verbs = depth == 0 && name == SCRIPTS_FOLDER;
+            if !box_verbs && holds_readme(&root.join(&reserved)) {
+                out.push(format!(
+                    "{reserved} uses {name:?}, a folder name reserved for a box's support files: move it by hand"
+                ));
+            }
+        }
+        dir = format!("{dir}/{group}");
+    }
+    out
+}
+
+/// Whether `dir` or a folder below it holds a readme.
+fn holds_readme(dir: &Path) -> bool {
+    has_readme(dir)
+        || std::fs::read_dir(dir).is_ok_and(|read| {
+            read.flatten()
+                .any(|e| e.file_type().is_ok_and(|t| t.is_dir()) && holds_readme(&e.path()))
+        })
+}
+
 /// The findings for the live collection `key`.
 pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     target_name(key).map_err(|e| anyhow!(e))?;
@@ -488,6 +568,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         tag_drift,
         files: file_report.findings,
         refs,
+        layout: layout_findings(root, &loaded.address),
     })
 }
 
@@ -702,6 +783,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         ("promoted without a target", &promoted),
         ("files", &f.files),
         ("refs", &f.refs),
+        ("layout", &f.layout),
     ];
     let more = extra.map_or(&[][..], |e| &e.lists[..]);
     let lists = own
@@ -824,6 +906,7 @@ pub(super) fn check_with(
                 "promoted_without_target": f.promoted_without_target,
                 "files": f.files,
                 "refs": f.refs,
+                "layout": f.layout,
                 "notes": f.notes,
                 "box_check": box_check,
             }),
@@ -847,6 +930,7 @@ pub(super) fn check_with(
                     "promoted_without_target": f.promoted_without_target,
                     "files": f.files,
                     "refs": f.refs,
+                    "layout": f.layout,
                     "notes": f.notes,
                 });
                 let mut object = serde_json::Map::new();
@@ -994,6 +1078,86 @@ mod tests {
             ])
         );
         assert_eq!(o.code, 1);
+    }
+
+    // `box new` refuses these shapes, so the fixtures are hand-written readmes.
+    // mutation: report nothing, or report the pair from only one of its two collections.
+    #[test]
+    fn check_reports_a_collection_inside_a_collection() {
+        let r = Repo::new();
+        r.write("docs/boxes/l/l/inner/readme.md", README);
+        let finding = "l/l/inner is a collection inside the collection l/l: move it out (codescout box mv l/l/inner <box>/<group>/<name>) or make l/l a group by moving its entries";
+        for key in ["l/l/inner", "l/l"] {
+            let (text, o) = r.check_key(key, false);
+            assert_eq!(o.code, 1, "{key}: {text}");
+            assert!(
+                text.contains(&format!("layout (1):\n- {finding}\n")),
+                "{key}: {text}"
+            );
+        }
+        let (_, o) = r.check_key("l/l/inner", true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["layout"], serde_json::json!([finding]));
+    }
+
+    // mutation: compare the collection keys instead of the readme keys, or the readme keys of
+    // collections that are not both live.
+    #[test]
+    fn check_reports_a_shared_readme_key() {
+        let r = Repo::new();
+        r.write("docs/boxes/l/a-b/readme.md", README);
+        r.write("docs/boxes/l/a/b/readme.md", README);
+        let finding =
+            "l/a/b and l/a-b share the readme key l-a-b: rename one with codescout box mv";
+        for key in ["l/a/b", "l/a-b"] {
+            let (text, o) = r.check_key(key, false);
+            assert_eq!(o.code, 1, "{key}: {text}");
+            assert!(
+                text.contains(&format!("layout (1):\n- {finding}\n")),
+                "{key}: {text}"
+            );
+        }
+        // The collection that holds neither key reports nothing.
+        let (text, o) = r.check_key("l/l", false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(!text.contains("layout"), "{text}");
+    }
+
+    // mutation: skip the folders named `files` or `scripts`, or report a `scripts` folder of the
+    // box or a `files` or `scripts` folder of a collection (their support folders).
+    #[test]
+    fn check_reports_a_readme_in_a_folder_named_files_or_scripts() {
+        let r = Repo::new();
+        r.write("docs/boxes/l/files/readme.md", README);
+        r.write("docs/boxes/l/g/scripts/c/readme.md", README);
+        r.write("docs/boxes/l/g/d/readme.md", README);
+        // Support folders that are not wrong: the box's scripts, and a collection's own.
+        r.write("docs/boxes/l/scripts/readme.md", "x\n");
+        r.write("docs/boxes/l/l/files/e/readme.md", "x\n");
+        r.write("docs/boxes/l/l/scripts/readme.md", "x\n");
+        let tail = "a folder name reserved for a box's support files";
+        let (text, o) = r.check_key("l/l", false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(&format!(
+                "layout (1):\n- docs/boxes/l/files uses \"files\", {tail}: move it by hand\n"
+            )),
+            "{text}"
+        );
+        // `box mv` reads its source as a target, which refuses the name: the text says "by hand".
+        assert!(crate::librarian::lifecycle::collection::resolve(r.0.path(), "l/files").is_err());
+        let (text, _) = r.check_key("l/g/d", false);
+        assert!(
+            text.contains(&format!(
+                "- docs/boxes/l/g/scripts uses \"scripts\", {tail}: move it by hand\n"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains("- docs/boxes/l/files uses \"files\""),
+            "{text}"
+        );
+        assert!(!text.contains("docs/boxes/l/scripts"), "{text}");
     }
 
     #[test]
