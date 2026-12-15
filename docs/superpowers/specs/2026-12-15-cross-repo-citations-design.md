@@ -38,37 +38,39 @@ Alternative to resolving at check time: store the resolution in the index at bui
 
 ## Design
 
-**`open_existing(git_root)`** (new, `derived/reader.rs`, beside `open_fresh`). It opens `<git_root>/.codescout/derived.db` read-only, takes no lock, never creates the file and never refreshes. It refuses a newer schema as `open_fresh` does. It returns the connection with `repo_name` and `commit_sha` of the `checkout` row. A missing file, a repository that has not opted in and a file it cannot read are three `NotServed` answers, each with a reason.
+**The citations.** `box check` reads the text of each live entry of the checked collection (not archived, status class not terminal, as `ref_findings`) and takes the citations with `grammar::extract(text)`, as `outside_evidence` reads the same files. A citation is foreign when its `repo` is set and is not the name of this repository (`repo_name::read`). It needs no derived index of this repository, and it gives the line. A collection with no foreign citation reads no other repository.
 
-**Finding the repository.** For a name `R`, in order:
-1. the members of the current umbrella whose repository name is `R`;
-2. a checkout that `identity/checkouts.rs` `scan` finds by name.
-A linked worktree of the same repository resolves to its main checkout. A candidate counts only when `checkout.repo_name` in its index equals `R`. The first candidate that is served answers.
+**Reading a foreign index: `foreign::open(git_root)`** (new file `src/librarian/derived/foreign.rs`). It opens `<git_root>/.codescout/derived.db` through the URI `file:<path>?immutable=1` with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NO_MUTEX`. It does not call `schema::open` (that creates the file, switches it to WAL and may empty an index of an older schema) and does not use `mode=ro`. Probe of 2026-12-15, SQLite 3.55: `mode=ro` on a WAL index created `d.db-shm` and `d.db-wal` beside it and failed in a read-only directory; `immutable=1` created nothing, changed no file and worked in a read-only directory. `immutable=1` reads the main file only, so rows still in the WAL are not seen: the view can be older than the index, and its `checkout.commit_sha` says which commit it holds. A file that is absent, is not a regular file, has another `user_version` than `SCHEMA_VERSION`, or fails to read (a checkpoint in progress) is `NotServed` with a reason that names no path.
 
-**`foreign::lookup(roots, repo, key, token)`** (new, `derived/foreign.rs`) returns `Found`, `NoRepo` (no candidate), `NotServed(reason)`, `NoKey { at: commit }`, `AmbiguousKey`, `NoToken { at: commit }`. It reads the `document` rows for `key`, and the document's entry tokens for `token`.
+**Finding the repository.** A repository is named by the `name` of its `.codescout/repo.toml` (`repo_name::read`). A repository with no committed `repo.toml` is named `repo` by the index (`repo_name_of`), so it cannot be cited. For a name `R`, in order:
+1. the members of the umbrella of this checkout (`current_project::resolve` gives the umbrella name; `WorkspaceConfig.umbrellas` gives its members) whose name is `R`;
+2. any other checkout named `R` under the scan folders (`scan_roots_for`: the folder that holds this repository, each `[[roots]]` path, the folder that holds each umbrella member), through a new `checkouts::find_named`. `checkouts::scan` is not used: it compares root commits with this repository and finds clones of it.
+A linked worktree maps to its main checkout (`current_project::linked_checkout`). The first candidate whose index is served answers; with none served, the answer is `NotServed` for the first candidate.
 
-**Freshness.** An index older than the repository's `HEAD` can miss a key made since. `NoKey` and `NoToken` are a finding only when `commit_sha` equals the `HEAD` of that checkout (a ref read, no write). Otherwise they are a note that names both commits. Uncommitted files of the other repository are not seen; the finding text says "at commit <sha>".
+**`foreign::lookup(index, key, token)`** returns `Found`, `NoKey`, `AmbiguousKey` (the `problem` table holds a `key_collision` for the key, or two `document` rows carry it), `NoToken`. It reads `document."key"` and, for a token, `entry(rel_path, token)`. A box, a collection and an entry are each a `document` with a key.
 
-**In `box check`** (`cli/boxes/check.rs`), the citations come from the `cross_repo` edges of this repository's index whose citing document is in the checked collection (`query::cross_repo_cites`). Rows:
-- finding: `NoRepo`, `NoKey`, `NoToken` at the same commit, `AmbiguousKey`. Text names the citation and the document that holds it. `NoRepo` says where it looked (umbrella, then beside this checkout).
-- note, one line per repository, not per citation: `NotServed`, and `NoKey` or `NoToken` in an older index. Text: "N citations of <repo> not checked: <reason>".
-A note does not change the exit status; a finding does, as the other `Findings` fields.
+**Freshness.** An index older than the repository can miss a key made since. `NoKey` and `NoToken` are a finding only when `checkout.commit_sha` equals the `HEAD` of that checkout (a read of the ref, no write). Otherwise they are a note that names both commits. A key of a file the other repository has written and not committed is not seen; the finding says "at commit <sha>".
+
+**In `box check`** (`cli/boxes/check.rs`): a new `Findings.cross_repo: Vec<String>` (a finding, in `is_empty`, in the text and in both JSON objects, as `layout`). Notes go to `Findings.notes` and do not change the exit code.
+- finding: the repository named in no umbrella member and no scan folder (`NoRepo`); a key or token that the index at `HEAD` does not hold; a key that two documents hold. One line: `<entry path>:<line>: [[repo/key]] <what>`.
+- note, one line per repository: `NotServed`, and a missing key or token in an index older than `HEAD`. Text: `N citations of <repo> not checked: <reason>`.
+
+**The workspace file.** The CLI reads the same file the server reads: `LIBRARIAN_WORKSPACE`, else `workspace::default_config_path()`, through `workspace::load`. It never calls `librarian::load_workspace_config` (that may create the default file). A file that cannot be read gives an empty configuration and a note.
 
 ## Constraints
 
 - Agent-facing text states the current behaviour only, with no history.
-- One `open_existing` call per repository per check, not per citation.
+- One `foreign::open` call per repository per check, not per citation.
 - `box check` makes no network call and takes no lock outside this repository.
 
 ## Left to the builder (verify before use)
 
-- How the CLI reads the umbrella: `doctor/scope.rs` `umbrella_member_roots` and `tools/scope.rs` `members_of` take a `ToolContext` or a `WorkspaceConfig`; `check.rs` has neither. Find the shortest loader of `workspace.toml` that the CLI already calls, and reuse it. Do not add a second loader.
-- The `document` and entry-token tables a lookup reads (`derived/schema.rs`; `UndefinedToken` in `identity/index.rs` shows that tokens are indexed).
-- Test fixtures: two git repositories with opted-in, built indexes (`derived/testkit.rs`), one a member of an umbrella, one found by `scan`.
-- Update the bug 2026-12-14: its claim that a `[[repo/key]]` citation "writes no edge" is wrong (the index writes a `cross_repo` edge); the gap is that `box check` reads none.
+- Test fixtures: `derived/testkit.rs` `opted_in` makes a committed, opted-in checkout; `reader::open_fresh` builds its index. Two such checkouts and a `workspace.toml` give an umbrella.
+- Update the bug 2026-12-14: its claim that a `[[repo/key]]` citation "writes no edge" is wrong (the index writes a `cross_repo` edge); the gap is that `box check` reads none, and the repository by name was not found.
+- Prompt surfaces that describe `box check` change in the same commit as the behaviour (`src/prompts/README.md`).
 
 ## Costs against the iron law
 
-- Simplicity (A): a second opener beside `open_fresh`. Worth it: the first read-only open, and the named scenario is that a check must not change another repository.
+- Simplicity (A): a second opener (`foreign::open`) beside `open_fresh`. Worth it: the first read-only open, and the named scenario is that a check must not change another repository.
 - Token economy (D): a note is one line per repository.
 - Lenient (F): a repository that is not served is a note, not a refusal.
