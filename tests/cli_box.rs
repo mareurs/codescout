@@ -11217,12 +11217,20 @@ fn root_check_reports_findings_and_candidates() {
     .unwrap();
     let list = fx.root.join("docs/boxes/list/list");
     std::fs::create_dir_all(&list).unwrap();
-    std::fs::write(list.join("readme.md"), "---\ntitle: L\n---\n").unwrap();
+    std::fs::write(
+        list.join("readme.md"),
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n",
+    )
+    .unwrap();
     // `help` is in `RESERVED_KEYS`, not a core verb: the binary answers `codescout box help`
     // before it looks for a box, so a box made by a raw `doc create` under that key is unreachable.
     let help = fx.root.join("docs/boxes/help/help");
     std::fs::create_dir_all(&help).unwrap();
-    std::fs::write(help.join("readme.md"), "---\ntitle: H\n---\n").unwrap();
+    std::fs::write(
+        help.join("readme.md"),
+        "---\ntitle: H\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n",
+    )
+    .unwrap();
 
     let out = boxed(&fx, &["check", "--json"]);
     let stdout = text(&out.stdout);
@@ -15084,6 +15092,35 @@ fn item_text(fx: &Fixture, key: &str) -> String {
 fn has_status(fx: &Fixture, key: &str, status: &str) -> bool {
     let line = format!("status: {status}");
     item_text(fx, key).lines().any(|l| l == line)
+}
+
+// A typed readme that also carries `statuses` cannot be loaded; the root `check` must say so instead
+// of reporting no findings.
+// mutation: the root check skips a collection readme that fails to load.
+#[test]
+fn check_reports_a_typed_collection_readme_that_cannot_be_loaded() {
+    let fx = fixture();
+    opt_in(&fx);
+    runtime_box(&fx, &[]);
+    collection_at(
+        &fx,
+        "work/items",
+        "---\ntitle: Bugs\nlifetime: ledger\ntype: bug\nstatuses: {open: open, promoted: terminal}\n---\nBody.\n",
+    );
+    commit_all(&fx);
+    // The collection's own check refuses and names the problem (exit 2).
+    let own = boxed(&fx, &["work/items", "check"]);
+    let shown = text(&own.stdout);
+    assert_eq!(own.status.code(), Some(2), "{shown}");
+    assert!(shown.contains("`statuses` belongs to the type"), "{shown}");
+    // The root check, which walks every collection, must name it too (exit 1: a finding).
+    let root = boxed(&fx, &["check"]);
+    let shown = text(&root.stdout);
+    assert!(
+        shown.contains("work/items") && shown.contains("`statuses` belongs to the type"),
+        "{shown}"
+    );
+    assert_eq!(root.status.code(), Some(1), "{shown}");
 }
 
 // A typed readme takes its statuses from the type and refuses a `statuses` key, so the refusal of
