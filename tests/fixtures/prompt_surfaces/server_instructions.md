@@ -5,8 +5,6 @@ codescout MCP — code intelligence.
 2. NEVER text-edit structural code → edit_code (LSP-aware).
 3. NEVER pipe unbounded run_command → run bare, query @cmd_* buffer
    (grep "ERROR" @cmd_abc). No && or ; after a pipe.
-4. `read_file` on markdown → heading-addressed (force=true raw).
-5. `edit_file` on markdown → heading+action (managed → doc).
 6. Subagents see only your brief. Name prior results,
    paths, symbols — at every spawn. Re-discovery is your
    dispatch defect, not theirs.

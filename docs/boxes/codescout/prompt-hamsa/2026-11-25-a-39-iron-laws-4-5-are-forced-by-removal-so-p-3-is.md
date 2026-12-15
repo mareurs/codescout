@@ -198,3 +198,5 @@ queried above and left open; `A-38` for the already-observed convention and the 
 `ff60dbc4` (fold `read_markdown` into `read_file`, 2026-09-02 21:15) for the ship;
 `src/server.rs`:1083-1089 for the recording-order finding that kills Observable 3;
 `docs/plans/2026-09-09-tool-collapse-post-merge-queue.md` § *OWED* item 1, which owed this row.
+
+**Note 2026-12-15:** audit A-69 removed laws 4 and 5 from the served slice as a reversible field trial (no no-text control; the proposal layer cannot test them). A-69 holds the baseline and the restore rule. This entry's own prediction is not closed by A-69.

@@ -1985,22 +1985,28 @@ mod tests {
     #[test]
     fn beside_a_worktree_banner_the_map_stays_persistent_named_only_where_it_fits() {
         let map = realistic_map();
+        // The long path is found, not fixed: the first path length at which the named map no
+        // longer fits beside the banner. A fixed length would pass only for one static slice
+        // size, and every edit of the static slice would move it.
+        let long_path = (1..=40)
+            .map(|n| {
+                format!(
+                    "/home/someone/.cache/cc-tmp/claude-1000/-home-someone-work-claude-codescout/{}/scratchpad/absent-wt",
+                    "f25ed590-cec2-4d5a-a86d-56f3158f5172/".repeat(n)
+                )
+            })
+            .find(|p| {
+                let status = realistic_status(&map, p, Some("/home/someone/work/claude/codescout"));
+                !build_server_instructions(Some(&status), &[]).contains(&map.named)
+            })
+            .expect("some path is long enough to drop the names");
         for (path, main, named) in [
             (
                 "/home/marius/work/claude/codescout/.worktrees/onboarding-map".to_string(),
                 "/home/marius/work/claude/codescout",
                 true,
             ),
-            (
-                // Long enough that the named map does not fit beside it, whatever the static
-                // slice weighs (6 session directories of 37 characters; 5 and 6 pass, 4 and 7 do not).
-                format!(
-                    "/home/someone/.cache/cc-tmp/claude-1000/-home-someone-work-claude-codescout/{}/scratchpad/absent-wt",
-                    "f25ed590-cec2-4d5a-a86d-56f3158f5172/".repeat(6)
-                ),
-                "/home/someone/work/claude/codescout",
-                false,
-            ),
+            (long_path, "/home/someone/work/claude/codescout", false),
         ] {
             let status = realistic_status(&map, &path, Some(main));
             let rendered = build_server_instructions(Some(&status), &[]);

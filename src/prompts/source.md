@@ -7,10 +7,6 @@
 <!-- @box -->
 <!-- @seg iron-law-run-command -->
 <!-- @box -->
-<!-- @seg iron-law-markdown-read -->
-<!-- @box -->
-<!-- @seg iron-law-markdown-edit -->
-<!-- @box -->
 <!-- @seg iron-law-subagent-brief -->
 <!-- @box -->
 <!-- @seg quickref-know-name -->
