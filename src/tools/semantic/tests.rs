@@ -272,11 +272,25 @@ fn semantic_search_schema_does_not_advertise_the_library_scope() {
     );
 }
 
+/// `include_memories=true` is always refused (memories live outside the Qdrant stack), so the
+/// schema and the description must not offer it: an agent that reads them calls it and loses a turn.
+/// The call still parses and still answers the refusal with the memory call that works.
+/// `docs/boxes/quality/frictions/2026-12-14-search-by-description-include-memories-true-always-errors-on.md`
 #[test]
-fn semantic_search_schema_has_include_memories() {
+fn semantic_search_does_not_advertise_include_memories() {
     let schema = SemanticSearch.input_schema();
-    assert!(schema["properties"]["include_memories"].is_object());
-    assert_eq!(schema["properties"]["include_memories"]["type"], "boolean");
+    let props = schema["properties"].as_object().unwrap();
+    assert!(
+        !props.contains_key("include_memories"),
+        "`include_memories` is refused, so the schema must not offer it"
+    );
+    assert!(
+        !SemanticSearch
+            .long_docs()
+            .unwrap_or_default()
+            .contains("include_memories"),
+        "the long docs must not offer a parameter that is refused"
+    );
 }
 
 #[test]
