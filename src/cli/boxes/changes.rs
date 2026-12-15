@@ -696,9 +696,10 @@ fn counts_block(collection: &CollectionChange) -> String {
 }
 
 /// Choose what an answer shows, within `budget` bytes of collection lines, in address order: a
-/// collection whole while it fits, else by its counts when that line fits, else it is left out and
-/// so is every collection after it that does not fit by its counts. The first collection always
-/// shows, so every call makes progress.
+/// collection whole while it fits. A collection that does not fit shows by its counts only when it
+/// could never print whole (its whole text exceeds the full `budget`) and that line fits, or when
+/// nothing has shown yet, so every call makes progress. Any other collection that does not fit is
+/// left out, with every collection after it, to be shown whole by a later call.
 fn pick(changed: &[CollectionChange], budget: usize) -> Picked<'_> {
     let mut picked = Picked {
         shown: Vec::new(),
@@ -715,7 +716,7 @@ fn pick(changed: &[CollectionChange], budget: usize) -> Picked<'_> {
                 continue;
             }
             let counts = counts_block(collection).len();
-            if counts <= left || picked.shown.is_empty() {
+            if (whole > budget && counts <= left) || picked.shown.is_empty() {
                 left = left.saturating_sub(counts);
                 picked.shown.push(Shown::Counts(collection));
                 continue;

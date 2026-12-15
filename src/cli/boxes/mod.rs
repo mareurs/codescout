@@ -4038,6 +4038,165 @@ mod tests {
             assert!(v.get("more").is_none(), "{v}");
         }
 
+        /// The pre-baseline state of the cut tests: the entries `m00` to `m29` of `m/m`, `n00` to `n09` of
+        /// `n/n`, and the empty collection `a/a`.
+        fn paged_repo() -> Repo {
+            let r = repo();
+            for (key, count) in [("a", 0), ("m", 30), ("n", 10)] {
+                r.ledger(key);
+                for i in 0..count {
+                    r.entry_with(
+                        key,
+                        &format!("{key}{i:02}"),
+                        &format!("Entry {key}{i:02}"),
+                        "open",
+                        "2026-11-10",
+                        false,
+                    );
+                }
+            }
+            r
+        }
+
+        /// 85 new entries in `a/a`: the collection that takes most of a page (about 3,000 bytes).
+        fn fill_a(r: &Repo) {
+            for i in 0..85 {
+                r.entry_with(
+                    "a",
+                    &format!("x{i:03}"),
+                    &format!("Title number {i:03}"),
+                    "open",
+                    "2026-11-12",
+                    false,
+                );
+            }
+        }
+
+        // mutation: count a collection that does not fit the rest of the page, though it fits a page.
+        #[test]
+        fn a_collection_that_fits_the_next_page_is_cut_and_not_reduced_to_its_counts() {
+            let r = paged_repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-page1", hints.path());
+            first_call(&r, &s);
+            fill_a(&r);
+            // 30 changes of `m/m`: about 1,100 bytes, more than the rest of the page, less than a page.
+            for i in 0..30 {
+                r.entry_with(
+                    "m",
+                    &format!("y{i:03}"),
+                    &format!("Added entry {i:03}"),
+                    "open",
+                    "2026-11-12",
+                    false,
+                );
+            }
+            let out = ask(&r, &s, &[], false);
+            assert_eq!(listed(&out.stdout), ["a/a"], "{out:?}");
+            assert!(
+                out.stdout.contains("  + x084  f  open"),
+                "a/a is whole: {out:?}"
+            );
+            assert!(
+                !out.stdout.contains("m/m"),
+                "m/m is not even counted: {out:?}"
+            );
+            assert!(
+                out.stdout
+                    .ends_with("1 more collection changed (30 entries): run changes again\n"),
+                "{out:?}"
+            );
+            let stored = chg::load(r.path(), "sess-page1").unwrap();
+            assert_eq!(
+                stored.collections["m/m"].len(),
+                30,
+                "m/m keeps its old rows: {:?}",
+                stored.collections["m/m"].keys().collect::<Vec<_>>()
+            );
+            assert_eq!(stored.collections["a/a"].len(), 85);
+            let next = ask(&r, &s, &[], false);
+            assert_eq!(listed(&next.stdout), ["m/m"], "{next:?}");
+            assert_eq!(
+                next.stdout.matches("  + y").count(),
+                30,
+                "the entries of m/m show whole: {next:?}"
+            );
+            assert!(!next.stdout.contains("more collection"), "{next:?}");
+        }
+
+        // mutation: make the restore of a cut collection (`kept.insert` of its old rows) a no-op, or
+        // return a wrong entry count from `entries_of`.
+        #[test]
+        fn a_cut_collection_that_was_known_shows_its_edits_and_moves_next_and_is_counted_by_entries(
+        ) {
+            let r = paged_repo();
+            let hints = tempfile::tempdir().unwrap();
+            let text = session("sess-page2", hints.path());
+            let json_session = session("sess-page2j", hints.path());
+            first_call(&r, &text);
+            first_call(&r, &json_session);
+            fill_a(&r);
+            // `m/m`: 20 edits and 10 moves; `n/n`: 10 edits. Both are known collections, and neither
+            // fits the rest of the page.
+            for i in 0..20 {
+                r.entry_with(
+                    "m",
+                    &format!("m{i:02}"),
+                    &format!("Reworded m{i:02}"),
+                    "open",
+                    "2026-11-10",
+                    false,
+                );
+            }
+            for i in 20..30 {
+                r.entry_with(
+                    "m",
+                    &format!("m{i:02}"),
+                    &format!("Entry m{i:02}"),
+                    "fixed",
+                    "2026-11-12",
+                    false,
+                );
+            }
+            for i in 0..10 {
+                r.entry_with(
+                    "n",
+                    &format!("n{i:02}"),
+                    &format!("Reworded n{i:02}"),
+                    "open",
+                    "2026-11-10",
+                    false,
+                );
+            }
+            let out = ask(&r, &text, &[], false);
+            assert_eq!(listed(&out.stdout), ["a/a"], "{out:?}");
+            assert!(
+                out.stdout
+                    .ends_with("2 more collections changed (40 entries): run changes again\n"),
+                "the trailer counts the changed entries of ordinary collections: {out:?}"
+            );
+            let v = parse(&ask(&r, &json_session, &[], true));
+            assert_eq!(v["more"], json!({"collections": 2, "entries": 40}), "{v}");
+            // The next call shows the edits and the moves, and nothing was lost.
+            let next = ask(&r, &text, &[], false);
+            assert_eq!(listed(&next.stdout), ["m/m", "n/n"], "{next:?}");
+            assert_eq!(next.stdout.matches("  ~ ").count(), 30, "{next:?}");
+            assert_eq!(next.stdout.matches("  > ").count(), 10, "{next:?}");
+            assert!(
+                next.stdout
+                    .contains("  ~ m00  f  open  Reworded m00  edited\n"),
+                "{next:?}"
+            );
+            assert!(
+                next.stdout
+                    .contains("  > m20  f  fixed  Entry m20  was open\n"),
+                "{next:?}"
+            );
+            assert!(!next.stdout.contains("more collection"), "{next:?}");
+            let last = ask(&r, &text, &[], false);
+            assert!(last.stdout.starts_with("no changes since "), "{last:?}");
+        }
+
         #[test]
         fn a_call_without_a_session_id_refuses_in_one_line() {
             let r = repo();
