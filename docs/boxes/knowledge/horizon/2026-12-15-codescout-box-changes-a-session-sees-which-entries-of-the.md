@@ -35,11 +35,15 @@ A per-session baseline of the entries seen, and a verb that diffs it.
 ## Decided (operator, 2026-12-15)
 
 - Pull only: the session sees changes when it calls `codescout box changes`. No push at each prompt.
-- Only `changes` moves the baseline, and only for the boxes it printed. Reading a box view does not, because the view shows hot entries only and a closed or non-hot change would be lost for good.
+- Only `changes` moves the baseline. Reading a box view does not, because the view shows hot entries only and a closed or non-hot change would be lost for good.
 - The first `codescout box` call of a session writes the baseline silently when none exists.
 - After a context compaction the session can ask `changes --since <date>`, which reuses what `timeline` already does.
 - An edited body is a change. The baseline holds a content hash per entry, so an edit shows as `~ edited`.
-- Baseline shape: `.codescout/box/state/seen/<session>.json`, a map from collection to a map from entry key to `<status>:<hash of the entry file>`. The diff compares the two maps: a key only now is new, a key only in the baseline is gone, a changed status is closed or reopened, and a changed hash with the same status is edited.
+- Baseline shape: `.codescout/box/seen/<session>.json`, a map from collection to a map from entry key to `<status>:<hash of the entry file>`. The diff compares the two maps: a key only now is new, a key only in the baseline is gone, a changed status is closed or reopened, and a changed hash with the same status is edited.
+- The baseline folder is outside the box-key namespace (`.codescout/box/seen/`, not `state/seen/`) because `missing_boxes` lists any folder under `state/` that no box holds.
+- A scratch call takes no baseline: the baseline is taken by the first non-scratch box call of a session.
+- A collection that does not load keeps its old baseline and is named in the scope line.
+- An unreadable entry is neither gone nor changed: it keeps its old row, and the scope line counts it.
 
 ## Approaches
 
@@ -55,12 +59,17 @@ Chosen by the operator on 2026-12-15: A.
 - `changes` reads the working tree, not `HEAD`.
 - A linked worktree has its own baseline.
 - The session-start hook prints nothing in the first version.
+## Settled
+
+- A session's own writes show in its next `changes`: yes.
+- `changes` reads the working tree, not `HEAD`: yes.
+- A linked worktree has its own baseline.
+- The session-start hook prints nothing in the first version: yes.
+
 ## Open
 
-- A session's own writes would show in its next `changes`. Should a write by this session move its own baseline?
-- Entries of other sessions that are written but not yet committed (a `commit: batched` box, or a dirty working tree): read the working tree or git HEAD?
-- A linked worktree has its own `.codescout`: does a session there share the baseline of the main checkout?
-- Does the session-start hook print one line ("N entries changed in M boxes")?
+- A subagent shares its parent's session id, so a subagent's `changes` moves the parent's baseline.
+- Measured 2026-12-15 on this checkout (48 collections, 2364 entries, one state file of 271,204 bytes, a release build of the worktree, load average 24 to 32 on 64 cores): the first box call of a session takes a median of 1753 ms (range 1707 to 2424) and the second call of the same session 1348 ms (1317 to 1371), so the baseline costs about 405 ms once per session; a call with no session id takes 1328 ms (1299 to 1656). The first call fits the 3000 ms budget of the hooks of the companion plugin. A debug build takes 8706 ms against 6008 ms (about 2.7 s), which is no measure of the shipped binary.
 
 ## Costs
 
