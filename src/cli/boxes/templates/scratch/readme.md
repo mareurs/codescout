@@ -22,7 +22,7 @@ key_style: dated
 
 # Scratch: session {title}
 
-Notes of one agent session, outside git. Nothing here is committed. While the session runs, the box stays. Otherwise the `codescout box` of another session removes it 14 days after its newest file changed and names each open entry in `expired.log`; a box with no open entry goes 1 hour after its newest change. A Codex session never counts as running, so its box expires this way while the thread runs too.
+Notes of one agent session, outside git. Nothing here is committed. While the session runs, the box stays. Otherwise the `codescout box` of another session removes it 14 days after its newest file changed and names each open entry in `expired.log`; a box with no open entry, or only open `plan` entries, goes 1 hour after its newest change, a plan-only box with no line. A Codex session never counts as running, so its box expires this way while the thread runs too, but its plan-only box goes 14 days after its newest change.
 
 - `note`: a fact or a measurement you need later in this session.
 - `todo`: work you will do or hand over.

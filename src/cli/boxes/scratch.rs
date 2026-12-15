@@ -1230,12 +1230,14 @@ pub(super) enum ScratchAction {
 ///
 /// Per box folder (skipping `own`, [`EXPIRED_LOG`] and any name [`resident::check_session_id`]
 /// refuses): a live session's box is left alone; a box with a file changed less than
-/// [`SCRATCH_FRESH_GUARD_SECS`] ago is only listed; a box whose entries are all terminal, or open
-/// `plan` entries beside terminal ones, is removed (a plan is not counted or listed); a box with
-/// other open entries is listed until its newest file is [`SCRATCH_TTL_DAYS`] old, then each
-/// open entry, plans included, gets one line in [`EXPIRED_LOG`] and, only when every line is written, the box is
-/// removed. A box that cannot be read is never removed. A missing or unreadable `boxes_dir` reports
-/// nothing.
+/// [`SCRATCH_FRESH_GUARD_SECS`] ago is only listed; a box with no open entry is removed; a box
+/// whose open entries are all `plan` is removed with no line (a plan is neither counted nor
+/// listed), except that of a session the registry cannot vouch for (a Codex thread), which stays
+/// until it is [`SCRATCH_TTL_DAYS`] old; a box with other open entries is listed until its newest
+/// file is that old, then each
+/// open entry, plans included, gets one line in [`EXPIRED_LOG`] and, only when every line is
+/// written, the box is removed. A box that cannot be read is never removed. A missing or
+/// unreadable `boxes_dir` reports nothing.
 pub(super) fn report_and_expire(
     boxes_dir: &Path,
     own: Option<&str>,
@@ -1596,7 +1598,8 @@ fn sweep_one(
     liveness: &dyn Fn(&str) -> Liveness,
     now: SystemTime,
 ) -> Option<(usize, ScratchAction)> {
-    if matches!(liveness(id), Liveness::Live { .. }) {
+    let alive = liveness(id);
+    if matches!(alive, Liveness::Live { .. }) {
         return None;
     }
     let dir = boxes_dir.join(id);
@@ -1637,12 +1640,16 @@ fn sweep_one(
         return (count > 0).then_some((count, ScratchAction::Listed { expires }));
     }
     if count == 0 {
-        let action = if open.is_empty() {
-            ScratchAction::RemovedTerminal
-        } else {
-            ScratchAction::RemovedPlansOnly
-        };
-        return Some((0, remove_box(&dir, action)));
+        if open.is_empty() {
+            return Some((0, remove_box(&dir, ScratchAction::RemovedTerminal)));
+        }
+        // Plans only. A session the registry cannot vouch for (a Codex thread) may still run and
+        // use its plan: its box stays, unlisted, until it is `SCRATCH_TTL_DAYS` old.
+        let old = age.unwrap_or_default().as_secs() >= SCRATCH_TTL_DAYS * 86_400;
+        if alive != Liveness::Dead && !old {
+            return None;
+        }
+        return Some((0, remove_box(&dir, ScratchAction::RemovedPlansOnly)));
     }
     if age.unwrap_or_default().as_secs() < SCRATCH_TTL_DAYS * 86_400 {
         return Some((count, ScratchAction::Listed { expires }));
@@ -3343,6 +3350,56 @@ mod expiry_tests {
         ];
         want.sort_unstable();
         assert_eq!(got, want);
+    }
+
+    // mutation: remove a plan-only box of a session whose liveness is unknown (a Codex thread) an
+    // hour after its last write, or list it.
+    #[tokio::test]
+    async fn an_unknown_sessions_plan_only_box_stays_and_has_no_line() {
+        let e = E::new();
+        e.add_kind("s-1", "plan", "P").await;
+        e.age("s-1", 2 * 3_600);
+        let lines = e.sweep(None, &|_: &str| Liveness::Unknown);
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(e.dir("s-1").is_dir());
+    }
+
+    // mutation: keep an unknown session's plan-only box past 14 days, or write expired.log for it.
+    #[tokio::test]
+    async fn an_unknown_sessions_plan_only_box_15_days_old_is_removed_silently() {
+        let e = E::new();
+        e.add_kind("s-1", "plan", "P").await;
+        e.age("s-1", 15 * DAY);
+        let lines = e.sweep(None, &|_: &str| Liveness::Unknown);
+        assert_eq!(
+            lines,
+            [ScratchLine {
+                session: "s-1".into(),
+                open: 0,
+                action: ScratchAction::RemovedPlansOnly,
+            }]
+        );
+        assert!(!e.dir("s-1").exists());
+        assert!(!e.boxes().join(EXPIRED_LOG).exists());
+    }
+
+    // mutation: route a dead session's old plan-only box to the expiry log.
+    #[tokio::test]
+    async fn a_dead_sessions_plan_only_box_15_days_old_is_removed_silently() {
+        let e = E::new();
+        e.add_kind("s-1", "plan", "P").await;
+        e.age("s-1", 15 * DAY);
+        let lines = e.sweep(None, &dead);
+        assert_eq!(
+            lines,
+            [ScratchLine {
+                session: "s-1".into(),
+                open: 0,
+                action: ScratchAction::RemovedPlansOnly,
+            }]
+        );
+        assert!(!e.dir("s-1").exists());
+        assert!(!e.boxes().join(EXPIRED_LOG).exists());
     }
 
     // mutation: run the plan-only removal before the one-hour guard.

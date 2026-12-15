@@ -582,7 +582,7 @@ fn a_dead_sessions_plan_only_box_is_removed_with_no_line() {
             "Plan of this session",
         ],
     ));
-    age_files(&fx.boxes().join("s-0"), Duration::from_secs(2 * 3600));
+    age_files(&fx.boxes().join("s-0"), DAY * 15);
     let json: serde_json::Value =
         serde_json::from_str(&out(ok(&boxed(&fx, claude("s-1"), &["--json"])))).unwrap();
     let arr = json["scratch"]
@@ -604,7 +604,7 @@ fn a_dead_sessions_plan_only_box_is_removed_with_no_line() {
             "Plan of this session",
         ],
     ));
-    age_files(&fx.boxes().join("s-2"), Duration::from_secs(2 * 3600));
+    age_files(&fx.boxes().join("s-2"), DAY * 15);
     let root = out(ok(&boxed(&fx, claude("s-1"), &[])));
     assert!(
         !root.lines().any(|l| l.starts_with("scratch:")),
