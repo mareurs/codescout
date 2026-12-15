@@ -15149,6 +15149,27 @@ fn promote_out_of_a_typed_collection_does_not_advise_a_statuses_line() {
     assert_eq!(item_text(&fx, &key), before, "the refusal wrote: {stdout}");
 }
 
+// `-` is stdin everywhere in the box CLI, so an agent that wants the text of `now` from stdin writes
+// it as the lone word `-` or as `--text -`; neither is the text `-`, and neither is a refusal.
+// mutation: `rewrite_flags` reads the lone word `-` of `now` as the text `-`.
+#[test]
+fn now_reads_a_lone_dash_as_its_text_on_stdin() {
+    let fx = typed_ledger(TYPED_BUGS);
+    let key = file_item(&fx, "bug", "Now target", "body\n", &["--severity", "low"]);
+    for (form, said) in [
+        (vec!["now", &key, "-"], "First step.\n"),
+        (vec!["now", &key, "--text", "-"], "Second step.\n"),
+    ] {
+        let args = [&["work/items"][..], &form[..]].concat();
+        let out = boxed_stdin(&fx, &args, said);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{form:?}: {stdout}");
+        let entry = item_text(&fx, &key);
+        assert!(entry.contains(said.trim_end()), "{form:?}: {entry}");
+        assert!(!entry.contains("\n-\n"), "{form:?}: {entry}");
+    }
+}
+
 // A repeated `--old/--new` pair is applied, in order, as the `edits[]` of `edit_file` are: one call
 // that names two edits must not land only the last.
 // mutation: `rewrite_flags` keeps the last of a repeated `--old` and `--new` (`take_last`).
