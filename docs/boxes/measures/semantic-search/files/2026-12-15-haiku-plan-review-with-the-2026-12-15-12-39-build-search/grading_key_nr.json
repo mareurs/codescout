@@ -1,0 +1,407 @@
+{
+ "1.1": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.2": {
+  "arm": "N",
+  "rep": 1,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.3": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.4": {
+  "arm": "R",
+  "rep": 2,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.5": {
+  "arm": "R",
+  "rep": 1,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.6": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.7": {
+  "arm": "N",
+  "rep": 2,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.8": {
+  "arm": "R",
+  "rep": 3,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.9": {
+  "arm": "N",
+  "rep": 3,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "2.1": {
+  "arm": "R",
+  "rep": 3,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.2": {
+  "arm": "N",
+  "rep": 3,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.3": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.4": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.5": {
+  "arm": "N",
+  "rep": 2,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.6": {
+  "arm": "R",
+  "rep": 1,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.7": {
+  "arm": "N",
+  "rep": 1,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.8": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.9": {
+  "arm": "R",
+  "rep": 2,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "3.1": {
+  "arm": "R",
+  "rep": 3,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.2": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.3": {
+  "arm": "N",
+  "rep": 3,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.4": {
+  "arm": "R",
+  "rep": 2,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.5": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.6": {
+  "arm": "N",
+  "rep": 1,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.7": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.8": {
+  "arm": "N",
+  "rep": 2,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.9": {
+  "arm": "R",
+  "rep": 1,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "4.1": {
+  "arm": "R",
+  "rep": 1,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.2": {
+  "arm": "N",
+  "rep": 2,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.3": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.4": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.5": {
+  "arm": "R",
+  "rep": 3,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.6": {
+  "arm": "N",
+  "rep": 3,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.7": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.8": {
+  "arm": "R",
+  "rep": 2,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.9": {
+  "arm": "N",
+  "rep": 1,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "5.1": {
+  "arm": "R",
+  "rep": 2,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.2": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.3": {
+  "arm": "N",
+  "rep": 1,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.4": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.5": {
+  "arm": "R",
+  "rep": 3,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.6": {
+  "arm": "N",
+  "rep": 3,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.7": {
+  "arm": "N",
+  "rep": 2,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.8": {
+  "arm": "R",
+  "rep": 1,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.9": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "6.1": {
+  "arm": "R",
+  "rep": 3,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.2": {
+  "arm": "R",
+  "rep": 2,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.3": {
+  "arm": "R",
+  "rep": 1,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.4": {
+  "arm": "N",
+  "rep": 2,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.5": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.6": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.7": {
+  "arm": "N",
+  "rep": 1,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.8": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.9": {
+  "arm": "N",
+  "rep": 3,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "7.1": {
+  "arm": "R",
+  "rep": 1,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.2": {
+  "arm": "N",
+  "rep": 1,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.3": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.4": {
+  "arm": "N",
+  "rep": 3,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.5": {
+  "arm": "R",
+  "rep": 3,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.6": {
+  "arm": "N",
+  "rep": 2,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.7": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.8": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.9": {
+  "arm": "R",
+  "rep": 2,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "8.1": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.2": {
+  "arm": "N",
+  "rep": 2,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.3": {
+  "arm": "R",
+  "rep": 1,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.4": {
+  "arm": "R",
+  "rep": 2,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.5": {
+  "arm": "N",
+  "rep": 1,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.6": {
+  "arm": "R",
+  "rep": 3,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.7": {
+  "arm": "N",
+  "rep": 3,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.8": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.9": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "9.1": {
+  "arm": "R",
+  "rep": 2,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.2": {
+  "arm": "N",
+  "rep": 3,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.3": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.4": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.5": {
+  "arm": "R",
+  "rep": 3,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.6": {
+  "arm": "N",
+  "rep": 1,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.7": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.8": {
+  "arm": "R",
+  "rep": 1,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.9": {
+  "arm": "N",
+  "rep": 2,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ }
+}
