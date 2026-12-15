@@ -1,0 +1,272 @@
+{
+ "1.a": {
+  "arm": "G",
+  "rep": 2,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.b": {
+  "arm": "G",
+  "rep": 3,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.c": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.d": {
+  "arm": "G",
+  "rep": 1,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.e": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "1.f": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-11-24-box-files-the-plan-missed-the-key-gate-listing"
+ },
+ "2.a": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.b": {
+  "arm": "G",
+  "rep": 1,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.c": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.d": {
+  "arm": "G",
+  "rep": 3,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.e": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "2.f": {
+  "arm": "G",
+  "rep": 2,
+  "case": "2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box"
+ },
+ "3.a": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.b": {
+  "arm": "G",
+  "rep": 1,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.c": {
+  "arm": "G",
+  "rep": 3,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.d": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.e": {
+  "arm": "G",
+  "rep": 2,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "3.f": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-11-28-mcp-surface-cut-the-door-refuses-librarian-so-hiding-it-from"
+ },
+ "4.a": {
+  "arm": "G",
+  "rep": 1,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.b": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.c": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.d": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.e": {
+  "arm": "G",
+  "rep": 2,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "4.f": {
+  "arm": "G",
+  "rep": 3,
+  "case": "2026-11-29-plans-a-helper-value-or-file-a-plan-step-names-must-be-read"
+ },
+ "5.a": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.b": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.c": {
+  "arm": "G",
+  "rep": 3,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.d": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.e": {
+  "arm": "G",
+  "rep": 2,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "5.f": {
+  "arm": "G",
+  "rep": 1,
+  "case": "2026-12-04-e8-5-catalog-deleted-the-cutover-manual-said-doctor-s"
+ },
+ "6.a": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.b": {
+  "arm": "G",
+  "rep": 1,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.c": {
+  "arm": "G",
+  "rep": 3,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.d": {
+  "arm": "G",
+  "rep": 2,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.e": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "6.f": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-06-carbon-migration-the-code-intel-profile-filter-already"
+ },
+ "7.a": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.b": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.c": {
+  "arm": "G",
+  "rep": 3,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.d": {
+  "arm": "G",
+  "rep": 2,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.e": {
+  "arm": "G",
+  "rep": 1,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "7.f": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-08-native-delivery-spec-i-proposed-to-measure-tool-use-that-a"
+ },
+ "8.a": {
+  "arm": "G",
+  "rep": 3,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.b": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.c": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.d": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.e": {
+  "arm": "G",
+  "rep": 1,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "8.f": {
+  "arm": "G",
+  "rep": 2,
+  "case": "2026-12-13-prompt-engineering-graph-the-seed-s-done-condition-cannot"
+ },
+ "9.a": {
+  "arm": "G",
+  "rep": 1,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.b": {
+  "arm": "S",
+  "rep": 1,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.c": {
+  "arm": "S",
+  "rep": 3,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.d": {
+  "arm": "G",
+  "rep": 3,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.e": {
+  "arm": "S",
+  "rep": 2,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ },
+ "9.f": {
+  "arm": "G",
+  "rep": 2,
+  "case": "2026-12-14-repo-memories-p2-the-stays-group-is-not-a-move-that-the-map"
+ }
+}

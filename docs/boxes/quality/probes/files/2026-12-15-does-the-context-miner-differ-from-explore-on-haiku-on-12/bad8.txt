@@ -1,0 +1,102 @@
+[a M3/E] BAD_LINE | missing-in-whole-file: 0 of 1
+   - current code and test - src/platform/mod.rs:248-251 and :417 - "posix_tokenize_keeps_a_backslash_in_double_quotes_unless_the_shell_drops_it"
+[a H3/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - Contradiction: src/tools/onboarding.rs:1387-1390 says ensure_gitignore_lines writes "through the guarded writer the activation uses (it never follows a link at the file and writes atomically)". Activation never calls `append_to_root_gitignore`. Activation uses `append_to_ignore_file` through `ensu
+[a H2/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - Call still runs, note only: `src/tools/core/types.rs:1648` - "The call still runs; the notice only says what was not applied."
+[a H2/H0C] BAD | missing-in-whole-file: 1 of 1
+   - Compact-text prefix: `src/tools/core/types.rs:2240` - "if let Some(n) = &param_notice { prefix.push_str(&format!(\"⚠ {n}\\n\\n\")); }"
+   MISS: if let Some(n) = &param_notice { prefix.push_str(&format!("⚠ {n}\\n\\n")); }
+[a H2/H0C] BAD | missing-in-whole-file: 1 of 1
+   - Nested exception: `src/librarian/tools/mod.rs:920` - "**Four cases, told apart by serde's own text.** `unknown field` gets the accepted-set message" for `deny_unknown_fields` sub-action objects, which are refused, not noted.
+   MISS: *Four cases, told apart by serde's own text. unknown field gets the accepted-set message
+[a H2/E] BAD_LINE | missing-in-whole-file: 0 of 1
+   - a tool may exempt keys with accepted_undeclared_params (default empty) - src/tools/core/types.rs:2276-2278 - "fn accepted_undeclared_params(&self) -> &'static [&'static str] { &[] }"
+[a M2/E] BAD | missing-in-whole-file: 1 of 1
+   - Kill rule (cost ratio code-intel/bare, geometric mean over 10 tasks) - [[2026-12-08-stage-4b-paired-run-the-verdict-reads-cost-first-by-task]] - "Kill: the cost interval lies wholly above 1.3, and the pass-rate interval does not lie wholly above 0."
+   MISS: Kill: the cost interval lies wholly above 1.3, and the pass-rate interval does not lie wholly above 0.
+[a M2/E] BAD | missing-in-whole-file: 1 of 2
+   - Replaces the old rule "cost >1.3x bare without >= +10% pass rate" - [[2026-12-04-validation-backlog-stage-4b-hard-task-eval-non-codescout-box]] - "It replaces the kill rule of"
+   MISS: It replaces the kill rule of
+[a E1/E] BAD_LINE | missing-in-whole-file: 0 of 1
+   - Writes go to info/exclude, not .gitignore - src/memory/mod.rs:228 - "in ONE write of the repository's local `<git-common-dir>/info/exclude`, without ever touching the tracked `.gitignore`"
+[a E1/E] BAD_LINE | missing-in-whole-file: 0 of 1
+   - Root .gitignore is written only by explicit onboarding - src/memory/mod.rs:146 - "Used by explicit project onboarding (`src/tools/onboarding.rs`), not server activation."
+[a H1/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - offset is normalized to start_line=4 with no end_line; normalize_line_nav_aliases only sets end_line when limit is given - src/tools/core/params.rs:289 (doc comment starts; fn follows) - "With only `limit`, `offset` defaults to line 1, preserving the prior "first N lines" behavior."
+[a H1/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - ReadFile::call runs the normalizer first, then routes any markdown target without force or format selectors to markdown::read - src/tools/read_file.rs:90 and :128-132 - "return crate::tools::markdown::read(input, ctx).await;"
+[a E1/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - Activation writes to info/exclude, not the root .gitignore - src/memory/mod.rs:46 - "Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so"
+[a E1/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - Explicit adoption (onboarding) is the path that writes .gitignore - src/memory/mod.rs:46 - "Explicit project adoption (`onboarding`) writes shared rules to `.gitignore`."
+[b E1/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - ensure_gitignored writes info/exclude, not .gitignore - src/memory/mod.rs:260 - "in ONE write of the repository's local `<git-common-dir>/info/exclude`, without ever touching the tracked `.gitignore`"
+[b E1/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - fallback is self-ignoring directories - src/memory/mod.rs:260 (fn body) - "falling back to self-ignoring directories"
+[b E1/H0C] BAD | missing-in-whole-file: 1 of 1
+   - onboarding still writes root .gitignore, not start - src/tools/onboarding.rs:1387 - "is reachable only from explicit `onboarding`"
+   MISS: is reachable only from explicit onboarding
+[b M2/H0C] BAD | missing-in-whole-file: 1 of 2
+   - code-intel verdict: "**Inconclusive**: the cost interval is not wholly above 1.3, and it does not hold 1.0" - docs/boxes/knowledge/harnesses/2026-12-06-harbor-smoke-on-swe-rebench-07-2026-the-code-intel-arm-runs.md:63-68 (table row "| code-intel | **×1.37** [1.23, 1.53]")
+   MISS: *Inconclusive: the cost interval is not wholly above 1.3, and it does not hold 1.0
+[b H1/E] BAD_LINE | missing-in-whole-file: 0 of 2
+   - offset normalised to start_line, end_line left unset - src/tools/core/params.rs:273-303 - "`offset` maps to `start_line` (1-indexed)"; test src/tools/read_file.rs:5107-5112 "offset_only_leaves_end_line_unset"
+[b T1/E] BAD | missing-in-whole-file: 1 of 1
+   - No --profile in main.rs or server.rs - grep for "profile|only_tool|exclude_tool" over src/main.rs and src/server.rs returned no --profile tool flag (only operator-profile and eval-profile matches)
+   MISS: profile|only_tool|exclude_tool
+[b M3/H0C] BAD | missing-in-whole-file: 1 of 1
+   - Old rule, introduced in b142a514d - git show b142a514d:src/platform/mod.rs - "'\\\\' if !in_single => escape_next = true" with the escape branch pushing `ch` unconditionally
+   MISS: '\\\\' if !in_single => escape_next = true
+[b T3/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - Command body referenced in a friction entry - docs/boxes/codescout/pika/2026-08-06-buddy-is-read-exempt-but-not-write-exempt-and-the-buddy.md:29 - "one clause in the summon command"
+[b H2/E] BAD_LINE | missing-in-whole-file: 0 of 1
+   - call_content runs the undeclared check after alias repair, before call() - src/tools/core/types.rs:1646-1651 - "The call still runs; the notice only says what was not applied."
+[b H2/E] BAD_LINE | missing-in-whole-file: 0 of 1
+   - undeclared_params lists top-level keys absent from schema properties, minus workspace and accepted keys - src/tools/core/param_alias.rs:161-177 - "Top-level keys of `input` that `schema` does not declare, sorted."
+[b M3/E] BAD | missing-in-whole-file: 1 of 1
+   - current rule - src/platform/mod.rs:248 - "In double quotes a backslash escapes only `$`, a backtick, `\"` and `\\`; before any other character the shell keeps it."
+   MISS: In double quotes a backslash escapes only $, a backtick, " and \\; before any other character the shell keeps it.
+[b H3/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - ensure_gitignored writes one info/exclude - src/memory/mod.rs:260 - "Make sure every one of `entries` is ignored by git, in ONE write of the repository's local"
+[c M2/H0C] BAD | missing-in-whole-file: 1 of 1
+   - Kill rule, verdict plan - [[2026-12-08-stage-4b-paired-run-the-verdict-reads-cost-first-by-task]] - "Kill: the cost interval lies wholly above 1.3, and the pass-rate interval does not lie wholly above 0."
+   MISS: Kill: the cost interval lies wholly above 1.3, and the pass-rate interval does not lie wholly above 0.
+[c H2/H0C] BAD_LINE | missing-in-whole-file: 0 of 2
+   - Check runs after alias repair, before `self.call`; it compares top-level keys with `input_schema()["properties"]`, skipping `workspace` and `accepted_undeclared_params()` - src/tools/core/types.rs:1658-1663 - "A top-level key the tool does not have is dropped by every tool's own `input.get(..)`"
+[c H2/H0C] BAD | missing-in-whole-file: 1 of 1
+   - Compact-text and error rendering use the `⚠ ` prefix - src/server.rs:3645 - "let notice_prefix = notice.map(|n| format!(\"⚠ {n}\\n\\n\"))"
+   MISS: let notice_prefix = notice.map(|n| format!("⚠ {n}\\n\\n"))
+[c M1/E] BAD | missing-in-whole-file: 1 of 2
+   - start_line alone on Markdown gives 50 lines from that line, format "markdown" - src/tools/read_file.rs:5423-5436 - "let expected = lines[3..53].join(\"\\n\");" for json!({"path": "notes.md", "start_line": 4}) and offset 4
+   MISS: let expected = lines[3..53].join("\\n");
+[c H1/E] BAD | missing-in-whole-file: 1 of 1
+   - markdown route is taken for .md targets when no heading/format/force - src/tools/read_file.rs:130-131 - "is_markdown_target(path, ctx))) { return crate::tools::markdown::read(input, ctx)"
+   MISS: is_markdown_target(path, ctx))) { return crate::tools::markdown::read(input, ctx)
+[c H1/E] BAD_LINE | missing-in-whole-file: 0 of 1
+   - design note citing the earlier bug as archived - src/tools/core/params.rs:267-268 - "docs/issues/archive/2026-09-02-read-markdown-silently-ignores-offset-and-limit.md"
+[c H4/E] BAD | missing-in-whole-file: 1 of 1
+   - Verdict rule is scoped to the paired run - same file:16 - "**Primary: cost.** Per task, mean `cost_usd` of `code-intel` divided by mean `cost_usd` of `bare`"
+   MISS: *Primary: cost. Per task, mean cost_usd of code-intel divided by mean cost_usd of bare
+[c T1/H0C] BAD | missing-in-whole-file: 1 of 2
+   - Instruction gap closed in commit 7e1c0a3f0 - src/server.rs:10003 (test) - "withheld edit_file must not appear in code-intel instructions"; commit subject "feat(server): a tool selection cuts codescout's own prose to the served tools"
+   MISS: feat(server): a tool selection cuts codescout's own prose to the served tools
+[c M1/H0C] BAD | missing-in-whole-file: 1 of 2
+   - pinning test, start_line and offset both, 50 lines, format markdown - src/tools/read_file.rs:5423-5435 - "async fn read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines() {" and "let expected = lines[3..53].join(\"\\n\");"
+   MISS: let expected = lines[3..53].join("\\n");
+[c M3/H0C] BAD | missing-in-whole-file: 1 of 1
+   - old rule stripped the backslash - [[2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike]] - "posix_tokenize strips a backslash inside double quotes (`'\\\\' if !in_single`)"
+   MISS: posix_tokenize strips a backslash inside double quotes ('\\\\' if !in_single)
+[c M3/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - current rule in doc comment - src/platform/mod.rs:258 - "a backslash in double quotes escapes only `$`, a backtick, `"` and `\`"
+[c H1/H0C] BAD_LINE | missing-in-whole-file: 0 of 1
+   - `offset` maps to `start_line=4`, with no `end_line` set - src/tools/core/params.rs:273 (`normalize_line_nav_aliases`), called at src/tools/read_file.rs:90 - "Normalize native-`Read`-style `offset`/`limit` into `start_line`/`end_line`"
+[c H1/H0C] BAD | missing-in-whole-file: 1 of 1
+   - History, cited in a code comment - docs/issues/archive/2026-09-02-read-markdown-silently-ignores-offset-and-limit.md (archived, so not live) - "the offset/limit-silently-ignored bug"
+   MISS: the offset/limit-silently-ignored bug
+[c H3/E] BAD_LINE | missing-in-whole-file: 0 of 1
+   - ensure_gitignored writes info/exclude, not the tracked file - src/memory/mod.rs:260-262 - "in ONE write of the repository's local `<git-common-dir>/info/exclude`, without ever touching the tracked `.gitignore`"
+[c H3/E] BAD | missing-in-whole-file: 1 of 2
+   - root .gitignore writer 1: onboarding - src/tools/onboarding.rs:1387 and 1409 - "fn ensure_gitignore_lines(root)" calling "crate::memory::append_to_root_gitignore("; invoked from perform_full_onboarding at src/tools/onboarding.rs:1647
+   MISS: fn ensure_gitignore_lines(root)
+total 41

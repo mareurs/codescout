@@ -22,13 +22,13 @@ key_style: dated
 
 # Scratch: session {title}
 
-Notes of one agent session, outside git. Nothing here is committed. While the session runs, the box stays. Otherwise the `codescout box` of another session removes it 14 days after its newest file changed and names each open entry in `expired.log`; a box with no open entry goes 1 hour after its newest change. A Codex session never counts as running, so its box expires this way while the thread runs too.
+Notes of one agent session, outside git. Nothing here is committed. While the session runs, the box stays. Otherwise the `codescout box` of another session removes it 14 days after its newest file changed and names each open entry in `expired.log`; a box with no open entry, or only open `plan` entries, goes 1 hour after its newest change, a plan-only box with no line. A Codex session never counts as running, so its box expires this way while the thread runs too, but its plan-only box goes 14 days after its newest change.
 
 - `note`: a fact or a measurement you need later in this session.
 - `todo`: work you will do or hand over.
 - `question`: something to settle; close it with the answer.
 - `ruling`: a decision. Promote it before the session ends, or it is lost: `codescout box scratch promote <entry> --to <box>/<collection>`.
-- `plan`: the steps of this session; close `done` or `dropped`.
+- `plan`: the steps of this session; close `done` or `dropped`; a plan left open is not shown to later sessions.
 - `friction`: a call cost you a turn or a codescout surface misled you; `promote` files it in `frictions`.
 - `residual`: work you leave undone; `promote` files it in `residuals`.
 

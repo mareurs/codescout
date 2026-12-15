@@ -27,7 +27,7 @@ pub(super) const MAX_IN_FLIGHT: usize = 8;
 pub(super) enum Uses {
     /// The server answered: this many places use the symbol (its own declaration excluded).
     Count(usize),
-    /// No number: the budget was spent, the server answered nothing, or the request failed.
+    /// No number: the request failed, ran out of budget, or returned no settled count.
     Unknown,
     /// A row a use count does not describe (a module, an `impl` block): no field is shown.
     NotApplicable,
@@ -39,9 +39,12 @@ pub(super) struct UsesPass {
     pub rows: Vec<Uses>,
     /// The budget ran out before every eligible row had a number.
     pub spent: bool,
-    /// The language server is inside its cold-start window: a number that is missing may arrive
-    /// on a later call.
+    /// The pass started inside the language server's cold-start window.
     pub warming: bool,
+    /// How many counted rows have every place in the definition file. While the server starts, such a
+    /// count is provisional: a server that has not loaded the other files of the project answers a
+    /// file's own declaration and its own calls only (the `references` tool's `ExternalZero`).
+    pub file_local: usize,
 }
 
 /// Count the uses of each top-level symbol of `path` until `budget` is spent.
@@ -63,6 +66,9 @@ pub(super) fn count_uses<'a>(
     use futures::{FutureExt, StreamExt};
 
     async move {
+        // With only a declaration the server can still be building its reference index.
+        // Use the startup state at the beginning of the pass for every row and its hint.
+        let warming = client.cold_start_window_open();
         let deadline = tokio::time::Instant::now() + budget;
         // Built up front: a future does nothing until the stream polls it, so the limit below
         // still decides how many requests are open. A `map` closure inside the stream made the
@@ -82,17 +88,23 @@ pub(super) fn count_uses<'a>(
         let answers: Vec<Answer> = done.into_iter().map(|(_, a)| a).collect();
 
         let spent = answers.iter().any(|a| matches!(a, Answer::OutOfBudget));
+        let file_local = answers
+            .iter()
+            .filter(|a| matches!(a, Answer::Row(Uses::Count(n), true) if *n > 0))
+            .count();
         let rows = answers
             .into_iter()
             .map(|a| match a {
-                Answer::Row(row) => row,
+                Answer::Row(Uses::Count(0), _) if warming => Uses::Unknown,
+                Answer::Row(row, _) => row,
                 Answer::OutOfBudget => Uses::Unknown,
             })
             .collect();
         UsesPass {
             rows,
             spent,
-            warming: client.cold_start_window_open(),
+            warming,
+            file_local,
         }
     }
     .boxed()
@@ -114,7 +126,7 @@ async fn ask_row(
     deadline: tokio::time::Instant,
 ) -> Answer {
     if !has_use_count(sym) {
-        return Answer::Row(Uses::NotApplicable);
+        return Answer::Row(Uses::NotApplicable, false);
     }
     if tokio::time::Instant::now() >= deadline {
         return Answer::OutOfBudget;
@@ -126,19 +138,21 @@ async fn ask_row(
         // The budget ended while the request was open: stop waiting, leave the request running.
         Err(_) => Answer::OutOfBudget,
         // The task panicked, or the request failed: no number.
-        Ok(Err(_)) | Ok(Ok(Err(_))) => Answer::Row(Uses::Unknown),
+        Ok(Err(_)) | Ok(Ok(Err(_))) => Answer::Row(Uses::Unknown, false),
         // An empty answer: with `includeDeclaration` a server that has resolved the symbol returns
         // at least the declaration, so `[]` means "not answered".
-        Ok(Ok(Ok(locations))) if locations.is_empty() => Answer::Row(Uses::Unknown),
-        Ok(Ok(Ok(locations))) => {
-            Answer::Row(Uses::Count(uses_among(&locations, path, sym.start_line)))
-        }
+        Ok(Ok(Ok(locations))) if locations.is_empty() => Answer::Row(Uses::Unknown, false),
+        Ok(Ok(Ok(locations))) => Answer::Row(
+            Uses::Count(uses_among(&locations, path, sym.start_line)),
+            all_in_file(&locations, path),
+        ),
     }
 }
 
 /// One row's result before the pass folds it into a [`Uses`].
 enum Answer {
-    Row(Uses),
+    /// The row's number, and whether every place the server named is in the definition file.
+    Row(Uses, bool),
     /// The deadline passed before the row was asked, or while its request was open.
     OutOfBudget,
 }
@@ -164,17 +178,26 @@ pub(super) fn attach_uses(symbols: &mut [serde_json::Value], pass: &UsesPass) ->
         }
     }
     if counted == eligible {
-        return None;
+        // Every row has a number, but a number from this file alone is provisional while the
+        // server starts: say so, so the agent asks again instead of counting with grep.
+        return (pass.warming && pass.file_local > 0).then(|| {
+            format!(
+                "uses: {} of the counts name places in this file alone. The language server is \
+                 still starting and may not have loaded the other files. Call again later or use \
+                 references for one symbol.",
+                pass.file_local
+            )
+        });
     }
     let reason = if pass.spent {
         format!("the {} s budget is spent", USES_BUDGET.as_secs())
     } else {
-        "the language server gave no answer for the others".to_string()
+        "the language server did not confirm the other counts".to_string()
     };
     // A number missing right after the server started is not a verdict: say so, so the agent asks
     // again instead of counting with grep.
     let retry = if pass.warming {
-        "; the language server is still starting, so call again in a few seconds"
+        ". The language server is still starting. Call again later or use references for one symbol."
     } else {
         ""
     };
@@ -188,6 +211,14 @@ fn has_use_count(sym: &SymbolInfo) -> bool {
     let is_impl_block =
         sym.name == "impl" || sym.name.starts_with("impl ") || sym.name.starts_with("impl<");
     sym.kind != SymbolKind::Module && !is_impl_block
+}
+
+/// Whether every location of an answer is in `def_file`: the server named no place elsewhere.
+fn all_in_file(locations: &[lsp_types::Location], def_file: &Path) -> bool {
+    let def_file = crate::util::fs::strip_verbatim(def_file);
+    locations
+        .iter()
+        .all(|l| crate::fs::uri_to_path(l.uri.as_str()).is_some_and(|p| p == *def_file))
 }
 
 /// The locations of an answer that are not the symbol's own declaration. A server that ignores

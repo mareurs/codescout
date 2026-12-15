@@ -766,27 +766,31 @@ gate_rustflags_apply() {
 # budget. In MiB: committed = the size of every slot of the pool + for each HELD slot (the new lease
 # included) max(0, COLD - its size), the growth a cold build still owes. It fits when committed <=
 # CODESCOUT_GATE_DISK_BUDGET_MB (default 131072); COLD is CODESCOUT_GATE_DISK_COLD_MB (default 32768).
+# It must also fit the disk: committed <= the size of every slot + the free space of the pool's filesystem
+# (df) - CODESCOUT_GATE_DISK_MIN_FREE_MB (default 20480; 0 turns this rule off, and a df that fails leaves it off).
+# 15 Dec 2026: the pool reached 67 GB on a disk that was 91% full, and the budget looked at the pool only.
 # 25 Nov 2026: four held slots grew 26 to 99 GiB in 34 minutes, and no rule looked at the other leases.
 # When it does not fit, FREE slots other than the new one are emptied, largest first, each under its own
 # lock and whatever its age or number, until it fits. A held slot is never touched. BUDGET=0 turns the rule
 # off. Returns 0 admitted, 1 over budget (says so on stderr), 2 a setting that is not a whole number.
 disk_budget_admit() {
     local who="$1" pool="$2" budget="${CODESCOUT_GATE_DISK_BUDGET_MB:-131072}" cold="${CODESCOUT_GATE_DISK_COLD_MB:-32768}"
+    local min_free="${CODESCOUT_GATE_DISK_MIN_FREE_MB:-20480}" sizes=0 disk_free limit
     local pair name val lock n fd dir size committed=0 held=0 free=""
-    for pair in "CODESCOUT_GATE_DISK_BUDGET_MB:$budget" "CODESCOUT_GATE_DISK_COLD_MB:$cold"; do
+    for pair in "CODESCOUT_GATE_DISK_BUDGET_MB:$budget" "CODESCOUT_GATE_DISK_COLD_MB:$cold" "CODESCOUT_GATE_DISK_MIN_FREE_MB:$min_free"; do
         name="${pair%%:*}"; val="${pair#*:}"
         case "$val" in ''|*[!0-9]*|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*)
             echo "$who: $name must be a whole number of MiB with at most 12 digits, got '$val'; nothing was run" >&2
             return 2 ;;
         esac
     done
-    budget=$((10#$budget)); cold=$((10#$cold))
+    budget=$((10#$budget)); cold=$((10#$cold)); min_free=$((10#$min_free))
     [ "$budget" -gt 0 ] || return 0
     for lock in "$pool/slot-"[0-9]*.lock; do
         [ -e "$lock" ] || continue
         n="${lock##*/slot-}"; n="${n%.lock}"; dir="$pool/slot-$n"
         size=0; [ ! -d "$dir" ] || size=$(du -sm "$dir" 2>/dev/null | cut -f1)
-        size="${size:-0}"; committed=$((committed + size))
+        size="${size:-0}"; committed=$((committed + size)); sizes=$((sizes + size))
         if [ "$n" = "$SLOT" ]; then :
         else
             exec {fd}>"$lock" || continue
@@ -796,6 +800,16 @@ disk_budget_admit() {
         held=$((held + 1))
         [ "$size" -ge "$cold" ] || committed=$((committed + cold - size))
     done
+    # The disk's own free space bounds the pool too: what the pool owes must leave <min_free> free. Emptying a free
+    # slot gives its space back, so the limit is the same before and after, and only `committed` falls. A df that
+    # cannot be read leaves the rule off, as a budget of 0 does.
+    if [ "$min_free" -gt 0 ]; then
+        disk_free="$(df -Pm -- "$pool" 2>/dev/null | awk 'NR == 2 { print $4; exit }')"
+        if [[ "$disk_free" =~ ^[0-9]{1,15}$ ]]; then
+            limit=$((sizes + disk_free - min_free))
+            [ "$limit" -ge "$budget" ] || budget=$limit
+        fi
+    fi
     if [ "$committed" -gt "$budget" ]; then
         while IFS=: read -r size n; do
             [ -n "$n" ] || continue
@@ -810,7 +824,7 @@ disk_budget_admit() {
         done < <(printf '%s' "$free" | sort -t: -k1,1nr)
     fi
     [ "$committed" -gt "$budget" ] || return 0
-    echo "$who: the disk pool needs ${committed}M (slot sizes, and the growth $held held slot(s) still owe at ${cold}M per cold build), over the ${budget}M budget (CODESCOUT_GATE_DISK_BUDGET_MB, CODESCOUT_GATE_DISK_COLD_MB); no free slot is left to empty; nothing was run" >&2
+    echo "$who: the disk pool needs ${committed}M (slot sizes, and the growth $held held slot(s) still owe at ${cold}M per cold build), over the ${budget}M limit (the budget CODESCOUT_GATE_DISK_BUDGET_MB, or the disk's free space less CODESCOUT_GATE_DISK_MIN_FREE_MB; CODESCOUT_GATE_DISK_COLD_MB); no free slot is left to empty; nothing was run" >&2
     gate_pool_event disk_refused who="$who" committed_mb="$committed" budget_mb="$budget" held="$held"
     return 1
 }
@@ -834,8 +848,27 @@ disk_budget_admit() {
 # lease returns 2, running nothing. A named disk slot N is never budgeted. Whether the RAM tier is configured is read off the RETURN CODES of
 # ram_tier_load_config and ram_tier_admit, never off the RAM_* globals: after a refusal they
 # keep stale values.
+# slot_reset_on_settings_change <who> <tree> — the lease's last step before the build. Cargo hashes the debug
+# level and the incremental switch into every unit, so a tree built under other settings keeps its old outputs
+# next to the new ones (measured 2026-12-15 on a small crate: 71 MB where a cold build held 55 MB; pool log: a disk
+# slot went from 34 GB to 50 GB when it moved to the settings of lease_gate_target). The record is
+# `<tree>/.codescout-build-env`, one line with the two values this lease exports. When it differs, or is missing
+# from a tree that holds anything but dot files (a slot built before the record), the tree is emptied: every entry
+# except the `.codescout-*` stamps, which belong to the pool. A fresh or empty tree is only stamped, and says nothing.
+# The caller does not call it for a NAMED slot, which is the operator's to inspect or repair.
+slot_reset_on_settings_change() {
+    local who="$1" tree="$2" want have="" file="$2/.codescout-build-env"
+    want="debug=${CARGO_PROFILE_DEV_DEBUG-<unset>} incremental=${CARGO_INCREMENTAL-<unset>}"
+    [ -r "$file" ] && IFS= read -r have < "$file"
+    if [ "$have" != "$want" ] && [ -n "$(find "$tree" -mindepth 1 -maxdepth 1 ! -name '.codescout-*' -print -quit 2>/dev/null)" ]; then
+        echo "$who: $tree was built with other build settings (${have:-no record}, now $want); emptying it, so this run builds cold and the old outputs do not stay beside the new" >&2
+        find "$tree" -mindepth 1 -maxdepth 1 ! -name '.codescout-*' -exec rm -rf -- {} + 2>/dev/null
+    fi
+    mkdir -p "$tree" 2>/dev/null && printf '%s\n' "$want" > "$file"
+}
+
 lease_gate_target() {
-    local who="$1" slot="${2:-}" n disk_pool rc
+    local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0
     GATE_POOL="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}"
     disk_pool="$GATE_POOL"
     GATE_TIER=disk
@@ -909,15 +942,24 @@ lease_gate_target() {
             fi
         fi
     fi
-    # Build settings of a KEPT RAM lease (spec 5): they halve a slot and drop `incremental`, the main
-    # source of slot growth. They come AFTER the pool block, so a RAM lease given up above never carries
-    # them into the disk run, and lease_ram_target stays free of exports. A variable the caller already
-    # set, even to an empty value, is left alone; each is decided on its own.
-    if [ "$GATE_TIER" = ram ] && [ "$RAM_CARGO_ENV" -eq 1 ]; then
+    # Build settings that halve a slot and drop `incremental`, the main source of slot growth (pool log, 2026-12-14
+    # to 15: a disk slot held 29 to 31 GB without them, a RAM slot 11 to 13 GB with them, for the same code). They
+    # come AFTER the pool block, so a RAM lease given up above never carries them into the disk run, and the tier a
+    # lease ENDS in picks its knob: CODESCOUT_GATE_RAM_CARGO_ENV for RAM, CODESCOUT_GATE_DISK_CARGO_ENV for disk
+    # (0 turns it off; anything else leaves it on). lease_ram_target stays free of exports. A variable the caller
+    # already set, even to an empty value, is left alone; each is decided on its own.
+    if [ "$GATE_TIER" = ram ]; then
+        [ "$RAM_CARGO_ENV" -ne 1 ] || cargo_env=1
+    elif [ "${CODESCOUT_GATE_DISK_CARGO_ENV:-1}" != 0 ]; then
+        cargo_env=1
+    fi
+    if [ "$cargo_env" -eq 1 ]; then
         [ -n "${CARGO_PROFILE_DEV_DEBUG+x}" ] || export CARGO_PROFILE_DEV_DEBUG=line-tables-only
         [ -n "${CARGO_INCREMENTAL+x}" ] || export CARGO_INCREMENTAL=0
     fi
     gate_rustflags_apply "$who"
+    # A NAMED slot is the operator's, to repair or inspect: it is never emptied for a change of settings.
+    [ -n "$slot" ] || slot_reset_on_settings_change "$who" "$SLOT_DIR"
     export CARGO_TARGET_DIR="$SLOT_DIR"
     gate_pool_watch "$who"
 }

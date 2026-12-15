@@ -650,10 +650,10 @@ impl Tool for SemanticSearch {
     }
 
     /// Read, never advertised: `include_archived` (a bool spelling of `archived="include"`, in
-    /// `resolve_archive_mode`) and `mode` (`"full"` means `include_docs`, in `execute`).
-    /// Without this list `call_content` would call both "not applied".
+    /// `resolve_archive_mode`), `mode` (`"full"` means `include_docs`, in `execute`), and the
+    /// historical `include_memories` flag, which `prepare` handles with its own guidance.
     fn accepted_undeclared_params(&self) -> &'static [&'static str] {
-        &["include_archived", "mode"]
+        &["include_archived", "mode", "include_memories"]
     }
 
     /// `openWorld` stays at its `true` default: `RequiresEmbeddings`, and the embedder
@@ -678,6 +678,7 @@ impl Tool for SemanticSearch {
                  Use `search_by_description` when you are unsure where to look.\n\
                  Examples: \"retry logic for timed-out commands\", \"tracker for flaky worktree tests\".\n\
                  For known symbol names, prefer `symbols` (faster, exact).\n\
+                 Search semantic memories with `memory(action=\"read\", query=...)`.\n\
                  \n\
                  ## Prerequisites\n\
                  \n\
@@ -689,7 +690,6 @@ impl Tool for SemanticSearch {
                  - `query`: natural language or a code snippet.\n\
                  - `limit`: number of results (default 10). Raise to 20-30 for broad concepts.\n\
                  - `scope`: `\"project\"` (default), `\"libraries\"`, `\"all\"`, or `\"lib:<name>\"`.\n\
-                 - `include_memories=true`: also search semantic memories.\n\
                  - `archived`: `exclude` (default), `only`, or `include` for Markdown under `archive/`.\n\
                    `only` searches archived Markdown. With `include_docs=true`, `include` searches live and archived documents.\n\
                    `include_archived=true` is an alias for `include` when `archived` is omitted.\n\
@@ -703,7 +703,7 @@ impl Tool for SemanticSearch {
                  ## Output\n\
                  \n\
                  Each result has `file_path`, `start_line`, `end_line`, and `content`. `source` is\n\
-                 present only when it is not `\"project\"` (e.g. a memory hit). `score` is present only\n\
+                 present only when it is not `\"project\"`. `score` is present only\n\
                  when it measures relevance (a cross-encoder, `CODESCOUT_RERANK=1`, or a dense-only\n\
                  stack); otherwise `score_note` says why there is none. Use `symbols` or\n\
                  `read_file(start_line=N, end_line=M)` for more context\n\
@@ -747,7 +747,6 @@ impl Tool for SemanticSearch {
                 "path": { "type": "string", "description": "Search only this file or directory, relative to the selected index root (e.g. src/)." },
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
                 "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
-                "include_memories": { "type": "boolean", "default": false, "description": "Also search semantic memories." },
                 "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Filter Markdown under archive/. 'only' searches archived Markdown. 'include' includes archives when docs are enabled." },
                 "project_id": { "type": "string", "description": "Filter to a workspace project ID." },
                 "include_docs": { "type": "boolean", "default": true, "description": "Include indexed Markdown, including docs and trackers." }
@@ -855,13 +854,10 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
     let archived = resolve_archive_mode(input)?;
     let path = resolve_path(input)?;
 
-    // Phase 7 (narrow): stack is the only retrieval backend for code search.
-    // The legacy sqlite-vec + tantivy path is gone. Memory storage and recall
-    // still live on the legacy index — see
-    // docs/trackers/2026-05-07-legacy-retrieval-removal.md (L-01..L-11).
+    // Give older callers the supported memory query before opening the retrieval client.
     if parse_bool_param(&input["include_memories"]) {
         return Err(crate::error::RecoverableError::with_hint(
-            "include_memories is not supported by the Qdrant retrieval stack",
+            "include_memories is unavailable for search_by_description",
             "Use `memory(action=\"read\", query=...)` for semantic memory search.",
         )
         .into());

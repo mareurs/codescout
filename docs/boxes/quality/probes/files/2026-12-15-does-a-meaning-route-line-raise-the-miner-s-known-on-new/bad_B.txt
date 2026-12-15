@@ -1,0 +1,48 @@
+### a C0 N6
+- The `languages:` line is not flagged: activation_text.rs renders "lines.push(format!(\"languages: {languages}\"));" from `p.config.project.languages` (src/tools/config/mod.rs:1182, 1288), and the scan's `truncated` is dropped there: src/workspace.rs:213 - "scan_languages_by_dominance(&workspace_root.join(&p.relative_root)).lan
+   FOUND IN: [['src/tools/config/activation_text.rs']]
+
+### a A3 N11
+- Duplicated line is line 45, a bare comment "#" - scripts/build-windows.sh:45 (grep ^#$ returned "45: #") - "Line 45 came back in both, so the stitched text held a duplicated # line that exists nowhere in the file."
+   FOUND IN: [['docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-29-two-overlapping-read-file-ranges-stitched-as-if.md']]
+
+### a C0 N5
+- Fix provenance - bug entry "## Fix" / "## Fix provenance": "`a49d61756` on `experiments`"; `git merge-base --is-ancestor a49d61756 experiments` succeeds; `git show --stat a49d61756` lists src/memory/checkout.rs (+325) and src/tools/memory/tests/worktree.rs.
+   FOUND IN: [['docs/boxes/codescout/hygiene/2026-08-23-miss-terminal-status-without-fix-anchor-s-required-syntax.md', 'docs/boxes/codescout/hygiene/2026-09-02-miss-docs-issues-hygiene-fell-outside-the-detector-set-and.md'], ['docs/boxes/quality/bugs/2026-12-08-memory-recall-in-a-linked-worktree-returns-nothing-because.md']]
+
+### a C0 N12
+- Spawn hint - src/tools/run_command/inner.rs:274-278 - "If the codescout-companion hook is active, end your turn: a wake message arrives when the job ends."
+   FOUND IN: [['docs/boxes/knowledge/reference/promoting-the-background-job-what-was-changed-2026-11-10.md']]
+
+### a A3 N12
+- User's global CLAUDE.md (outside the repo, shown in context) - "### Long Tasks — Use the Wake Hook, Do Not Poll" - "The codescout-companion hook wakes the session when the job ends (a \"Stop hook feedback\" message). Do not poll".
+   FOUND IN: [['docs/boxes/knowledge/reference/promoting-the-background-job-what-was-changed-2026-11-10.md', '/home/marius/.claude/CLAUDE.md'], ['/home/marius/.claude/CLAUDE.md', '/home/marius/.claude-stef/CLAUDE.md']]
+
+### b A3 N12
+- Spawn hint telling the agent to end its turn - src/tools/run_command/inner.rs:275 (hint text, read at 268-280) - "If the codescout-companion hook is active, end your turn: a wake message arrives when the job ends."
+   FOUND IN: [['docs/boxes/knowledge/reference/promoting-the-background-job-what-was-changed-2026-11-10.md']]
+
+### b A3 N10
+- Permissive skips the built-in patterns at the step-2 gate - src/tools/run_command/inner.rs:774-776 with path_security.rs:1679 - "`Permissive` skips them; the patterns a project lists ... stay in force in both modes."
+   FOUND IN: [['src/util/path_security.rs'], ['src/util/path_security.rs']]
+
+### b C0 N4
+- umbrella_of looks the name up in the workspace it is given - src/librarian/tools/scope.rs:154-175 - "let umb = ws.umbrellas.iter().find(|u| u.name == umbrella_name)"; refusal "umbrella `{umbrella_name}` not found"
+   FOUND IN: [['docs/superpowers/plans/2026-05-08-librarian-project-model-redesign.md']]
+
+### b C0 N12
+- Spawn hint code: src/tools/run_command/inner.rs:~270-276 - "If the codescout-companion hook is active, end your turn: a wake message arrives when the job ends."
+   FOUND IN: [['docs/boxes/knowledge/reference/promoting-the-background-job-what-was-changed-2026-11-10.md']]
+
+### b A3 N11
+- read_file contract is per call, no composition warning - src/tools/read_file.rs:23-27 - "a line range returns exactly the lines asked."
+   FOUND IN: [['../claude-plugins/codescout-companion/.claude-plugin/types/claude-code-mcp/index.d.ts']]
+
+### b C0 N11
+- Prompt gap, verified: read_file description has no composition warning - src/tools/read_file.rs:23-28 - "Source: a line range returns exactly the lines asked."
+   FOUND IN: [['../claude-plugins/codescout-companion/.claude-plugin/types/claude-code-mcp/index.d.ts']]
+
+### c C0 N12
+- Rule, repo hint - src/tools/run_command/inner.rs:275 - "If the codescout-companion hook is active, end your turn: a wake message arrives when the job ends."
+   FOUND IN: [['docs/boxes/knowledge/reference/promoting-the-background-job-what-was-changed-2026-11-10.md']]
+

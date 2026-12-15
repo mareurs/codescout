@@ -6652,7 +6652,7 @@ mod tests {
     /// `CLIENT_INSTRUCTIONS_CHAR_LIMIT`.
     ///
     /// Do not raise it to pass a red: find the bytes, for example a parameter text that explains
-    /// a pattern the model already knows (CLAUDE.md IRON LAW 7). A raise needs a harness reason,
+    /// a pattern the model already knows (CLAUDE.md IRON LAW G). A raise needs a harness reason,
     /// recorded in the raising commit (`src/prompts/README.md` § *Caps follow the harness*).
     /// `tool_surface_report_lengths` prints the per-tool table and the headroom. Text that a
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`

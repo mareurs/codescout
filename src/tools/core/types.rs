@@ -441,6 +441,15 @@ fn annotate_write_root(val: &mut Value, root: &std::path::Path) {
         *val = serde_json::json!({ "status": status });
     }
     if let Some(obj) = val.as_object_mut() {
+        // A tool that resolved an external destination already named where the write landed.
+        if obj
+            .get("abs_path")
+            .and_then(Value::as_str)
+            .map(std::path::Path::new)
+            .is_some_and(|path| path.is_absolute() && !path.starts_with(root))
+        {
+            return;
+        }
         obj.insert(
             "wrote_to".to_string(),
             Value::String(root.display().to_string()),
@@ -484,7 +493,11 @@ fn is_held_write(val: &Value) -> bool {
 /// tool set itself, and adds none beside a `project_root`: an activation targets a
 /// directory it already names.
 fn annotate_write_path(val: &mut Value, path: &str) {
-    if is_held_write(val) || val.get("project_root").is_some() {
+    if is_held_write(val)
+        || val.get("project_root").is_some()
+        || val.get("abs_path").is_some()
+        || val.get("rel_path").is_some()
+    {
         return;
     }
     // Same promotion as `annotate_write_root`: a bare string has nowhere to hold
@@ -499,8 +512,7 @@ fn annotate_write_path(val: &mut Value, path: &str) {
         "rel_path"
     };
     if let Some(obj) = val.as_object_mut() {
-        obj.entry(key)
-            .or_insert_with(|| Value::String(path.to_string()));
+        obj.insert(key.to_string(), Value::String(path.to_string()));
     }
 }
 
@@ -1720,7 +1732,22 @@ pub trait Tool: Send + Sync {
                 input
                     .get("path")
                     .and_then(Value::as_str)
-                    .map(str::to_string)
+                    // An approved write is called with `path=@ack_*`, a handle that names no file:
+                    // name the file of the kept input, or none when the handle is gone.
+                    .and_then(|p| {
+                        if crate::tools::output_buffer::looks_like_ack_handle(p) {
+                            ctx.output_buffer
+                                .get_pending_write(p.trim())
+                                .and_then(|kept| {
+                                    kept.input
+                                        .get("path")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_string)
+                                })
+                        } else {
+                            Some(p.to_string())
+                        }
+                    })
             } else {
                 None
             };

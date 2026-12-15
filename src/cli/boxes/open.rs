@@ -1457,7 +1457,7 @@ fn root_json(f: &RootFacts) -> String {
 }
 
 /// One scratch box of the JSON view: `action` is `listed` (with `expires`), `removed_terminal`,
-/// `expired` (with `dropped`), or `kept_cannot_log`, `kept_unreadable`, `kept_cannot_remove` (with
+/// `removed_plans_only`, `expired` (with `dropped`), or `kept_cannot_log`, `kept_unreadable`, `kept_cannot_remove` (with
 /// `why`).
 fn scratch_json(line: &ScratchLine) -> Value {
     let mut v = json!({"session": line.session, "open": line.open});
@@ -1466,6 +1466,7 @@ fn scratch_json(line: &ScratchLine) -> Value {
             ("listed", Some(("expires", json!(expires.to_string()))))
         }
         ScratchAction::RemovedTerminal => ("removed_terminal", None),
+        ScratchAction::RemovedPlansOnly => ("removed_plans_only", None),
         ScratchAction::Expired { dropped } => ("expired", Some(("dropped", json!(dropped)))),
         ScratchAction::KeptCannotLog { why } => ("kept_cannot_log", Some(("why", json!(why)))),
         ScratchAction::KeptUnreadable { why } => ("kept_unreadable", Some(("why", json!(why)))),
@@ -1692,6 +1693,20 @@ fn root_text(f: &RootFacts, root: &Path) -> String {
 mod tests {
     use super::*;
     use crate::librarian::lifecycle::layout::BOXES_DIR;
+
+    // mutation: map the plan-only removal to `removed_terminal`, or give it an `extra` field.
+    #[test]
+    fn the_json_of_a_plan_only_removal_is_removed_plans_only() {
+        let line = ScratchLine {
+            session: "s-1".into(),
+            open: 0,
+            action: ScratchAction::RemovedPlansOnly,
+        };
+        assert_eq!(
+            scratch_json(&line),
+            json!({"session": "s-1", "open": 0, "action": "removed_plans_only"})
+        );
+    }
 
     // mutation: compare a box folder with the collection names, or skip the second level, so
     // `state/live/stray` (a box that is live, a collection that is not) is not reported.

@@ -1,0 +1,434 @@
+[
+ {
+  "item": "N3",
+  "arm": "A3",
+  "brief": "Answer: Yes. A background pipe keeps the producer's raw stream in its own buffer, separate from the filtered log. Once the job has ended, the run_command reply lists that buffer as `jobs[].unfiltered_output`, a handle you can search or read. The field is set only after the job ends, and the bug that lost the stream is marked fixed.\nEvidence:\n- Producer stream is a separate capture, not the filtered log - src/tools/run_command/inner.rs:150-151 - \"holds the filter's output, and the capture file the producer's own stream, stored as an\"\n- Reply names the producer buffer once the job ended - src/tools/run_command/mod.rs:174 - \"// The producer's stream of a background pipe, once the job has ended.\"\n- The handle is put in each job entry - src/tools/run_command/mod.rs:175-177 - job[\"unfiltered_output\"] = json!(handle);\n- The loss bug is recorded as fixed - [[2026-12-14-a-background-run-command-pipe-keeps-only-the-filtered-lines]] - \"A background run_command pipe keeps only the filtered lines: the producer's stream is lost with no\"\nKnown: 2026-12-14-a-background-run-command-pipe-keeps-only-the-filtered-lines (fixed; Fix provenance SHAs 443dbd8, 478297f, 712dede)\nContradictions: none\nNot searched / empty: src/tools/run_command/tests.rs (not read); docs/issues and memory topics (no hit on the question); composition 2026-12-13-the-prompt-forbids-an-unbounded-pipe-after-run-command (not read); the handle shape was read from code, not run live\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 11,
+  "tokens": {
+   "output": 3903,
+   "cache_created": 36205,
+   "cache_read": 179854
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a03ec4bb97d496cee.jsonl"
+ },
+ {
+  "item": "N1",
+  "arm": "A3",
+  "brief": "Answer: The directory search was slow because `search_files_restricted` sent `textDocument/documentSymbol` for every source file under the directory before testing the name. The no-path search had already skipped files whose text lacks the name. Fixed in 373adb062, which is in HEAD. Live after the release: path=\"src\" took 114-167 ms, against 5629 ms before.\nThe no-path search is not fully fixed: its 8 s budget residual is open and re-measurement is due 2026-12-27.\nEvidence:\n- per-file documentSymbol on the directory branch - src/tools/symbol/symbols.rs:600 - \"Restricted search: per-file textDocument/documentSymbol\"\n- name prefilter now applied to directory files - src/tools/symbol/symbols.rs:680 - \"A file whose text lacks the searched name cannot hold a match (`name_prefilter_needle`),\"\n- bug closed as fixed - [[2026-12-13-a-symbols-name-search-under-a-directory-path-asks]] - \"Cause removed in 373adb062 (the directory branch rules a file out by its text before it asks the server)\"\n- no-path residual still open - [[2026-12-13-the-8-s-workspace-symbol-budget-fix-of-95e240ad522e54b8]] - \"Re-measure on 2026-12-27 (and release dd021dfc4 before that)\"\nKnown: 2026-12-13-a-symbols-name-search-under-a-directory-path-asks (fixed); 2026-12-13-the-8-s-workspace-symbol-budget-fix-of-95e240ad522e54b8 (open residual)\nContradictions: none\nNot searched / empty: memory topics (not searched, no topic named); docs/trackers and usage.db (not queried); the code was read, not re-run live; the `symbols` schema text \"under 1 s on a directory\" was not checked against the fix.\nFiled: none (controller files nothing)",
+  "model": "claude-haiku-5-5",
+  "calls": 12,
+  "tokens": {
+   "output": 4000,
+   "cache_created": 38453,
+   "cache_read": 190027
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a1dd8a540d1d0f4ff.jsonl"
+ },
+ {
+  "item": "N9",
+  "arm": "A3",
+  "brief": "Answer: Subagents natively Read source files 3.47 per 100 calls (299 of 8,626, 2026-11-02 scan); parent sessions 0.14 per 100 (23 of 16,988). The 10-24 report had 0.45 and 0.05. Cause not established.\nEvidence:\n- subagent 3.47 vs parent 0.14 per 100 - [[2026-11-02-subagents-natively-read-source-files-3-47-times-per-100]] - \"The parent sessions made 16,988 calls with 23 such reads, 0.14 per 100.\"\n- 10-24 baseline: parents 0.05, subagents 0.45 per 100 - docs/usage-reports/2026-10-24-usage-analysis.md:15-30 - \"Native `Read` of source files, per 100 calls | parents 0.05, subagents 0.45\"\n- 11-02 report: subagent count 299 (3.47 per 100) - docs/usage-reports/2026-11-02-usage-analysis.md:91-96 - \"Native `Read` of source: 299 (3.47 per 100); the 10-24 report had 0.45.\"\n- main checkout (guard off): successful source reads were a subagent's - docs/boxes/quality/probes/2026-11-26-what-did-agents-do-with-native-read-grep-glob-write-edit-and.md:23 - \"2,098 of the 2,159 native source reads that succeeded there were a subagent's\"\nKnown: [[2026-11-02-subagents-natively-read-source-files-3-47-times-per-100]] (U-52, open, no hookify rule; cause unknown).\nContradictions: 10-24 report says subagents 0.45 per 100 and 11-02 says 3.47; U-52 calls the change \"direction only\" (different window and project set). The 11-02 second pass counted 445 reads, \"absolute number is not settled\".\nNot searched / empty: box find --all (miner box, pika, quality/probes, quality/frictions), search_by_description, usage-reports, probe file (read only, not re-run). Not searched: raw transcripts; no post-11-26 rate found. Blocked calls: the 11-26 probe says 73% of native Read/Grep/Glob outside the main checkout were blocked; whether the 3.47 count includes refused calls is not stated.\nFiled: none (controller files; nothing filed in any box).",
+  "model": "claude-haiku-5-5",
+  "calls": 7,
+  "tokens": {
+   "output": 5066,
+   "cache_created": 36095,
+   "cache_read": 143921
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a1e64bd26fc4d1e6f.jsonl"
+ },
+ {
+  "item": "N12",
+  "arm": "A3",
+  "brief": "Answer: Yes. A recorded pattern says a long background job wakes the agent when it ends, and the agent is told not to poll. The wake is delivered by the codescout-companion plugin's hook `wake-on-job-end.mjs`, a PostToolUse hook on run_command. That hook lives in the sibling `claude-plugins` repo, not in this one. The record is still open, and sessions still poll in practice, so the effect of the promotion is unmeasured.\n\nEvidence:\n- Pattern \"push over poll\", open since 2026-12-13 - [[2026-12-13-a-long-job-wakes-the-agent-when-it-ends-and-the-agent-is]] (docs/boxes/context-engineering/claude-patterns/2026-12-13-a-long-job-wakes-the-agent-when-it-ends-and-the-agent-is.md) - \"push over poll. A poll costs a turn and its context each time; a wake costs one.\"\n- Hook named - docs/superpowers/specs/2026-10-30-cross-harness-background-wake-design.md:29-30 - \"`codescout-companion/hooks/wake-on-job-end.mjs` ... `hooks/hooks.json` registers this entry as a Claude `PostToolUse` hook with `asyncRewake`.\" (the hook file is in the sibling claude-plugins repo; I did not read it)\n- Spawn hint telling the agent to end its turn - src/tools/run_command/inner.rs:275 (hint text, read at 268-280) - \"If the codescout-companion hook is active, end your turn: a wake message arrives when the job ends.\"\n- Wake text - [[promoting-the-background-job-wake-hook-and-how-to-measure-it]] (docs/boxes/knowledge/reference/promoting-the-background-job-wake-hook-and-how-to-measure-it.md) - \"codescout background job @bg_N ended: ...\" (\"Stop hook feedback\").\n- Composition fragment - [[2026-12-13-bootstrap-long-task-wake-long-tasks-run-in-the-background]] (docs/boxes/context-engineering/composition/...) - \"a long task runs with run_in_background=true; end the turn, do not poll, and know that subagents get no wake.\"\n- Limit: docs/issues/2026-11-11-background-job-past-30-minutes-loses-its-end-wake-unless-the-handle-is-read-after-the-heartbeat.md:87 - \"If the job runs past 30 minutes, a 'still running' wake ends that watcher ... or no end wake arrives.\" Also in inner.rs:272-274.\n- Open bug: [[2026-12-01-sessions-poll-background-jobs-although-a-wake-hook-exists]] (docs/boxes/quality/bugs/...) - \"Sessions often read the job, sleep, or schedule a wake instead of ending the turn... Whether that changed behavior has not been measured.\"\n\nKnown: [[2026-12-01-sessions-poll-background-jobs-although-a-wake-hook-exists]] (bug, investigating); [[promoting-the-background-job-wake-hook-and-how-to-measure-it]] (reference, in force, revisit 2027-03-14); [[2026-11-11-background-job-past-30-minutes-loses-its-end-wake-unless-the-handle-is-read-after-the-heartbeat]] (issue file).\n\nContradictions: docs/issues/2026-11-11-...:87 and the claude-patterns entry cite the \"Do not poll\" line at src/prompts/guides/project-activation-bootstrap.md:19-20. That path no longer exists: grep of src/prompts for \"Do not poll\" returns 0 matches. The text now sits in the composition box fragment docs/boxes/context-engineering/composition/files/2026-12-14-bg-job-start-and-end-turn-a-background-job-returns-at-once/bg-job-start-and-end-turn.md. Treat the old citation as stale.\n\nNot searched / empty: the claude-plugins repo (outside this project, so the hook file body was not read); the Codex side; box `archive` (excluded by the default); the memory topics (memory read by meaning returned only unrelated system memories: /tmp ENOSPC, worktree races, cross-model review). The run_command hint is reached via `src/tools/run_command/inner.rs`; the sessions in the 2026-12-01 bug were not re-measured.\n\nFiled: none (the controller said to file nothing; this run also filed no miner entry).",
+  "model": "claude-haiku-5-5",
+  "calls": 16,
+  "tokens": {
+   "output": 4715,
+   "cache_created": 39706,
+   "cache_read": 268510
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a215a1559b775ebaf.jsonl"
+ },
+ {
+  "item": "N5",
+  "arm": "A3",
+  "brief": "Answer: A linked worktree had no project.toml, so its semantic key was the directory name and no stored point carried it. Query search found nothing there (count 0), while topic listing still showed main's topics. This is fixed in a49d61756 on experiments, which is in the current branch. The one rule is src/memory/checkout.rs. I did not reproduce count 0: this session runs in the main checkout, where the query read returned count 5.\n\nEvidence:\n- Root cause, the old key came from the directory name - [[2026-12-08-memory-recall-in-a-linked-worktree-returns-nothing-because]] (box quality/bugs, ## Root cause) - \"`semantic_project_key_at` takes `config.project.name`. A worktree has no `project.toml` (gitignored), so the name is the directory name, and no point carries it.\"\n- The rule, stated in the fix - [[2026-12-08-memory-recall-in-a-linked-worktree-returns-nothing-because]] (## Fix) - \"`src/memory/checkout.rs` is the one rule: a linked worktree reads its own points and the main checkout's, its own hides main's of the same bucket and title, it writes its own under `<main>@<worktree>`, and `remember` files a fact in main.\"\n- Module doc - src/memory/checkout.rs:3-4 - \"A regular checkout has one key, the project's name. A linked git worktree reads its own\"\n- Entry points - src/memory/checkout.rs:60 `checkout_keys`, :94 `CheckoutMemory`; callers src/agent/mod.rs:1440 and :2900, src/tools/memory/mod.rs:429. Code check: `semantic_project_key_at` no longer appears under src/, so the old key path is gone.\n- Fix commit - a49d61756 \"fix(memory): a linked worktree reads the main checkout's semantic memories\" - on experiments (git branch --contains confirms).\n- Tests - src/tools/memory/tests/worktree.rs and memory::checkout::tests (src/memory/checkout.rs:241-325).\n- Limits - the bug's ## Fix: \"a topic that a branch changed through git alone is searched with main's text until it is written there or merged.\"\n- Verification scope - the bug's ## Closed: verified live on the Qdrant backend only; \"Not checked live: the sqlite-vec backend and the preferences section.\"\n\nKnown: 2026-12-08-memory-recall-in-a-linked-worktree-returns-nothing-because (fixed); a49d61756 is its fix.\nContradictions: none between bug, code and commit. The bug says topic listing works and the query read does not. I did not check how listing reads topics, so that part is from the bug text only.\nNot searched / empty: box quality/bugs, knowledge/adr, memory topics list (7 topics; gotchas points to box laws, empty for this question), src/memory/checkout.rs and its callers, git branch --contains. Not searched: docs/issues/archive/2026-09-24-residual-worktree-memory-resolution-choice.md (cited by the bug as earlier context, unread); the fix's test bodies were not read.\nFiled: none (the controller said to file nothing in any box).",
+  "model": "claude-haiku-5-5",
+  "calls": 12,
+  "tokens": {
+   "output": 4714,
+   "cache_created": 35510,
+   "cache_read": 203280
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a23362281d260eaad.jsonl"
+ },
+ {
+  "item": "N8",
+  "arm": "C0",
+  "brief": "Answer: 181 overlap refusals (err_family il1_read_overlaps_symbol) in the Pika window 2026-10-25..2026-11-08; 316 lifetime, 106 in the last 7 days.\nThe raw predicate \"source file read\" is not a good measure: 98% false positive, 1845 of 1875 source reads were ranged and allowed. Count err_family, never source reads.\nEvidence:\n- 181 refusals in window - docs/boxes/codescout/pika/2026-11-08-il1-ranged-read-file-that-overlaps-a-symbol-body-181.md:Recurrence - \"181 in the window (106 in the last 7 days per `pika_observations` id 9), 316 lifetime.\"\n- Window and predicate - same file, Pika audit - \"Pika audit, window 2026-10-25..2026-11-08, `err_family='il1_read_overlaps_symbol'`.\"\n- Raw predicate is a false positive - same file, Measurement note - \"the raw IL1 predicate \\\"source file read\\\" is a 98% false positive. 1845 of 1875 source reads in the window are ranged and allowed.\"\n- Count rule - same file, Measurement note - \"Any Pika scan must count `err_family`, never source reads.\"\nKnown: 2026-11-08-il1-ranged-read-file-that-overlaps-a-symbol-body-181 (open, pika); linked 2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96 (cited by the entry, not opened).\nContradictions: none\nNot searched / empty: repo code and pika_observations not checked; quality/bugs and memories not searched; the 181/1875 figures are the entry's own numbers, unverified against the repo.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 4,
+  "tokens": {
+   "output": 2602,
+   "cache_created": 26755,
+   "cache_read": 61379
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a2fd505f46007fc77.jsonl"
+ },
+ {
+  "item": "N9",
+  "arm": "C0",
+  "brief": "Answer: Subagents natively Read source files 3.47 times per 100 tool calls (299 of 8,626). The main agent does it 0.14 per 100 (23 of 16,988). Measured 2026-11-02 over 204 transcripts since 2026-10-25; the 2026-10-24 report had 0.45 for subagents, so only the direction is firm.\nEvidence:\n- Subagent native Read of source: 299 of 8,626 calls, 3.47 per 100 - docs/usage-reports/2026-11-02-usage-analysis.md:95 - \"Native `Read` of source: 299 (3.47 per 100)\"\n- Parent native Read of source: 23 of 16,988 calls, 0.14 per 100 - docs/usage-reports/2026-11-02-usage-analysis.md:93 - \"Native `Read` of source: 23 calls (0.14 per 100).\"\n- Earlier figure, different window: docs/boxes/codescout/pika/2026-11-02-subagents-natively-read-source-files-3-47-times-per-100.md:14 - \"The 2026-10-24 usage report measured 0.45 per 100 for subagents.\"\n- Cause open, counts are floors: docs/boxes/codescout/pika/2026-11-02-subagents-natively-read-source-files-3-47-times-per-100.md:18 - \"Not established: why.\"\nKnown: U-52 (pika, status open) = 2026-11-02-subagents-natively-read-source-files-3-47-times-per-100\nContradictions: none on the rate. The 2026-11-26 probe (docs/boxes/quality/probes/2026-11-26-what-did-agents-do-with-native-read-grep-glob-write-edit-and.md:23) counts successful reads, not a per-100 rate: 2,098 of 2,159 in the main checkout were subagents'.\nNot searched / empty: docs/trackers and memory topics not searched; the transcripts were not re-counted, the figures are from the 2026-11-02 report, and the probe was not re-run.\nFiled: none (controller instruction: file nothing).",
+  "model": "claude-haiku-5-5",
+  "calls": 10,
+  "tokens": {
+   "output": 3467,
+   "cache_created": 30313,
+   "cache_read": 65609
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a33cca83fa1d2ed33.jsonl"
+ },
+ {
+  "item": "N7",
+  "arm": "A3",
+  "brief": "Answer: Often: 310 refusals in 14 days to 8 Nov 2026 (718 lifetime), the largest recoverable-error family; hint H-15 (not a block) proposed; 21 Nov default switch to permissive led T-41 to decide no change.\nEvidence:\n- 310 refusals in 14 days, 185 in last 7, 718 lifetime, pipe-to-trimmer then &&/;/newline - docs/boxes/codescout/pika/2026-11-08-il3-pipe-to-trimmer-followed-by-newline-310-refusals-in-14.md - \"310 refusals in 14 days, the largest recoverable-error family\"\n- Proposed hint, not a new block: H-15 - docs/boxes/codescout/pika/2026-11-08-il3-pipe-to-trimmer-followed-by-newline-310-refusals-in-14.md - \"Proposed hint, not a new block: [[codescout-pika:H-15]]\"\n- Guards run only under Strict; permissive default since 7ef24477e (2026-11-21) - docs/boxes/codescout/tool-usage-patterns/2026-11-26-t-41-the-two-il-3-guards-need-no-change-both-are-already-off.md - \"permissive` has been the default since `7ef24477e`\"\n- il3-pipe after switch: 1886 rows before, 60 after (51.7 to 6.5 per 10k calls) - same T-41 file - \"il3-pipe 1886 rows before, 60 after (51.7 → 6.5 per 10k calls)\"\nKnown: 2026-11-08-il3-pipe-to-trimmer-followed-by-newline-310-refusals-in-14 (pika U-53, open); 2026-11-26-t-41-the-two-il-3-guards-need-no-change-both-are-already-off (T-41, open)\nContradictions: none (U-53 counts predate the 21 Nov switch; T-41 measures after it; time-ordered, not conflicting)\nNot searched / empty: box find --all only; memory and quality/bugs not searched; src/tools/run_command not read; H-15 landing status unchecked; U-54 and archived H-1 (2026-05-17, dropped) not read; no counts after 26 Nov\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 15,
+  "tokens": {
+   "output": 5557,
+   "cache_created": 29305,
+   "cache_read": 94675
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a37a6ceeef4979fb0.jsonl"
+ },
+ {
+  "item": "N10",
+  "arm": "C0",
+  "brief": "Answer: The hold on `rm -r`/`rm -f` no longer applies by default. The default became `permissive` on 2026-11-21 (commit 7ef24477e), so an unset `CODESCOUT_GUARDS` skips the built-in dangerous-command patterns. The hold still applies under `CODESCOUT_GUARDS=strict`, and it always applies to patterns a project lists in `security.shell_dangerous_patterns`. The frequency figures come from before the default changed.\n\nEvidence:\n- The default is permissive when the env var is unset, and `strict` must be set explicitly - src/util/path_security.rs:96-115 (`from_env_value`: \"Unset, empty and `permissive` mean `Permissive`. `strict` means `Strict`.\") and the edge read `from_process_env`.\n- The built-in pattern that holds `rm` with -f/-r is `r\"rm\\s+(-[a-zA-Z]*f|-[a-zA-Z]*r|--force|--recursive)\"` - src/util/path_security.rs:1447.\n- Built-in patterns are checked only under Strict; project-listed patterns are checked in both modes - src/util/path_security.rs:1679-1690 (`if config.guard_mode == GuardMode::Strict { for ... cached.iter() }`, then the `shell_dangerous_patterns` loop with \"stay in force in both modes\").\n- The hold (`pending_ack` and `@ack_*`) is returned from step 2 of the run_command pipeline - src/tools/run_command/inner.rs:786-795. The source-file block (step 2.5) and the pipe refusal are also Strict-only - inner.rs:797, src/tools/run_command/mod.rs:541.\n- The tool's own help text says the same: \"Under `CODESCOUT_GUARDS=strict`, commands matching destructive patterns (rm -rf, dd, mkfs, …) are blocked; the default `permissive` runs them\" - src/tools/run_command/mod.rs:370-375.\n- Commit 7ef24477e, 2026-11-21, title: \"CODESCOUT_GUARDS=permissive|strict switches the dangerous-command patterns and the source-file shell block off, and unset means permissive\" (verified with git show).\n- Caveat on the type defaults: `GuardMode` and `PathSecurityConfig::default()` are `Strict` (src/util/path_security.rs:219, the `#[default]` on `Strict`), and `SecuritySection::to_path_security_config` sets `Strict` (src/config/project.rs:357). The edge overrides this: `ServerEnv` reads the env var (src/server.rs:156), and `Agent` stamps `self.guard_mode` onto every call's config (src/agent/mod.rs:1530-1531). Effective default in a running server = Permissive. Tests build Strict (src/server.rs:4623 asserts `ServerEnv::default()` is Strict).\n- The rejection text still exists for strict mode: the holds were returned as `pending_ack` with an `@ack_*` handle (inner.rs:786-795).\n\nBox entries (both `status: open`, in docs/boxes/codescout/tool-usage-patterns/):\n- 2026-11-26-t-35-rm-r-f-held-for-an-ack-76-of-the-holds-target-a.md - \"**Correction 2026-11-26.** The holds below all fall before 2026-11-22. `7ef24477e` (2026-11-21) made `permissive` the default, and in that mode the built-in dangerous-command patterns do not apply.\" Its numbers: 901 holds in 448,982 calls (20.1 per 10,000), 267 sessions; 582 redeemed (65%); 3,195 calls with `acknowledge_risk=true` up front; targets scratchpad 482, tmp 202, other 147, worktree 52, target 12, `.codescout` 6 (684 of 901 = 76% under scratchpad or tmp). These are pre-default figures, read from the box and NOT re-run in this session (the instrument `probe_ack_gates.py` and `usage.db` were not queried).\n- 2026-11-27-t-46-the-dangerous-command-holds-rm-git-are-gone-by-default.md - \"0 holds in 36,404 run_command calls on permissive-default binaries\". Post-default: 0 holds in 36,404 calls; pre-default (4,299 calls on older binaries): 15 holds - `rm` with --force/--recursive 9, `rm` inside a heredoc body 2, `git branch -D` 2, `git checkout -- .` 2. The probe split says `cmd-rm` 891 before 2026-11-21 and 11 after; `cmd-git` 59 and 4; `cmd-other` 36 and 0. The \"Not measured\" note says the cost of the permissive default (a wrong `rm -rf` that ran) is not measured.\n- Target breakdown (scratchpad/tmp dominance) is from T-35 only and not re-verified; T-35 itself marks \"Not verified: where the strict mode of these sessions comes from\".\n\nContradictions: none between code and box. Note that T-35's headline \"76% of holds target a scratchpad or tmp\" is a pre-default fact; the box's own correction says it no longer describes current behaviour. The code's type defaults (`Strict`) differ from the runtime default (`Permissive`) by design, see the caveat above.\n\nKnown: codescout box entries T-35 (2026-11-26-t-35-...) and T-46 (2026-11-27-t-46-...) cover the question. No live bug found for it (did not run `codescout box bugs list`).\n\nNot searched / empty: usage.db under ~/work (the hold counts were not re-queried); probe_ack_gates.py (not run); `codescout box miner` (no entry searched beyond the two above); the `docs/superpowers/specs` design docs for run_command guards (not read); the `docs/issues/archive/2026-08-31-dangerous-command-gate-scans-heredoc-body.md` file (named by grep, not read); `security.shell_dangerous_patterns` in any project.toml (not checked for this repo).\n\nFiled: none (controller instruction: file nothing in any box).\n\nPaths (absolute): /home/marius/work/claude/codescout/src/util/path_security.rs, /home/marius/work/claude/codescout/src/tools/run_command/inner.rs, /home/marius/work/claude/codescout/src/tools/run_command/mod.rs, /home/marius/work/claude/codescout/src/agent/mod.rs, /home/marius/work/claude/codescout/src/server.rs, /home/marius/work/claude/codescout/src/config/project.rs, /home/marius/work/claude/codescout/docs/boxes/codescout/tool-usage-patterns/2026-11-26-t-35-rm-r-f-held-for-an-ack-76-of-the-holds-target-a.md, /home/marius/work/claude/codescout/docs/boxes/codescout/tool-usage-patterns/2026-11-27-t-46-the-dangerous-command-holds-rm-git-are-gone-by-default.md.",
+  "model": "claude-haiku-5-5",
+  "calls": 24,
+  "tokens": {
+   "output": 6788,
+   "cache_created": 43695,
+   "cache_read": 267798
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a42e164e4b95b2a99.jsonl"
+ },
+ {
+  "item": "N2",
+  "arm": "C0",
+  "brief": "Answer: Not a known bug. No live bug or box entry names lifetime impls (bugs list and box find searched by title words, 4 loose hits, none on this).\nLikely cause, unverified at runtime: the tree-sitter impl branch takes the `type` field text, so `impl<'a> Foo<'a>` keeps its generics (\"Foo<'a>\"), giving the path \"Foo<'a>/method\", not \"Foo/method\". Not reproduced.\nThe function that compares the query with a path was not located (grep for name_path/match fns found nothing); the zero hit also warns that 743 files gave no LSP symbols, so a zero can be a false negative.\nEvidence:\n- impl type name is the `type` field text - src/ast/parser.rs:323 - \"let type_name = child_name(child, source, \\\"type\\\").or_else(|| {\"\n- path joined with \"/\" by make_name_path - src/ast/parser.rs:201 - \"fn make_name_path(prefix: &str, name: &str) -> String {\"\n- LSP names differ for trait impls - src/ast/parser.rs:~330 - \"This does NOT match how LSP reports symbols, despite what this\"\n- guide Rust row - get_guide(\"symbol-navigation\") - \"trait impls use the `impl Trait for Type/method` form\"\nKnown: none\nContradictions: none\nNot searched / empty: tests for lifetime impls in src/ast and tests/ (not grepped); the LSP symbol path and its name matching (not read); the symbols tool's name-query matcher (not found by name); bugs list searched by title only; no runtime repro.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 9,
+  "tokens": {
+   "output": 5243,
+   "cache_created": 35521,
+   "cache_read": 205273
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a4bc1e9886026f202.jsonl"
+ },
+ {
+  "item": "N3",
+  "arm": "C0",
+  "brief": "Answer: Yes, on this branch. A background pipe keeps the producer's full stream as an @cmd_* handle, named `unfiltered_output` in the job's record and `jobs` entry once the job ends. Before the fix (2026-12-14) that stream was lost.\nRead the job's end for the handle, then query it with `grep PATTERN @cmd_xxx`. `producer_exit_code` is the producer's own status, `exit_code` the filter's.\nThe handle appears only after the job ends. The 4 MiB cap is stated for foreground pipes only; I did not verify it for background.\nEvidence:\n- Background pipe names unfiltered_output once it ends - [[2026-12-14-a-background-run-command-pipe-keeps-only-the-filtered-lines]] - \"its record and jobs entry name unfiltered_output and producer_exit_code once it ends\"\n- Tool doc: background pipe gets the same capture - src/tools/run_command/mod.rs:336 - \"A pipe under `run_in_background` gets the same capture: its log holds the filter's\"\n- Regression test exists - src/tools/run_command/tests.rs:13617 - \"fn a_background_pipe_keeps_the_producers_stream_as_unfiltered_output()\"\n- Fix is in HEAD (git merge-base --is-ancestor d36ca2fa9 HEAD: yes); bug says \"Not released.\"\nKnown: 2026-12-14-a-background-run-command-pipe-keeps-only-the-filtered-lines (status fixed)\nContradictions: none\nNot searched / empty: live bugs list (not run); manual src docs/manual/src/tools/workflow-and-config.md:218 covers foreground only, its background sentence was cut off; no box entry matched the exact phrase; I did not run a live background job to confirm the handle.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 12,
+  "tokens": {
+   "output": 3413,
+   "cache_created": 31081,
+   "cache_read": 131741
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a4f9f3c43637d8f59.jsonl"
+ },
+ {
+  "item": "N10",
+  "arm": "A3",
+  "brief": "Answer: Not any more by default. Before 2026-11-22 the built-in gate held `rm -r`/`rm -f` often and mostly on scratchpad and tmp targets. From the commit that made permissive the default (7ef24477e, 2026-11-21), the built-in rm hold is gone unless CODESCOUT_GUARDS=strict is set. Project-listed `shell_dangerous_patterns` still hold in both modes. I checked this against the code, which agrees with both box records.\n\nEvidence:\n- Default mode is permissive when the env var is unset or empty - src/util/path_security.rs:105 - \"None | Some(\"\") | Some(\"permissive\") => Self::Permissive,\"\n- The built-in dangerous-pattern check runs only under strict - src/util/path_security.rs:1679 - \"if config.guard_mode == GuardMode::Strict {\"; custom project patterns are checked after it in both modes\n- The source-file shell block is also skipped unless strict - src/tools/run_command/inner.rs:797 - \"if !buffer_only && !acknowledge_risk && security.guard_mode == GuardMode::Strict {\"\n- Mode comes from the process env, not project.toml - src/config/project.rs:355-356 - \"The mode is a process-level choice made at the edge (`ServerEnv`), not a property of `project.toml`\"\n- Commit 7ef24477e - git show - \"...and unset means permissive\"\n- Pre-2026-11-22 holds: 901 in 448,982 run_command calls (20.1 per 10,000), 267 sessions, 582 redeemed; 684 of 901 (76%) targeted scratchpad or tmp - [[T-35]] (tool-usage-patterns) - \"901 holds in 448,982 calls (20.1 per 10,000) in 267 sessions\"\n- T-35's own correction: the figures are for strict or the older default - [[T-35]] - \"The holds below all fall before 2026-11-22.\"\n- Post-default: 0 rm holds in 36,404 calls on binaries with 7ef24477e; 15 holds on older binaries (rm --force/--recursive 9, heredoc-only 2, git branch -D 2, git checkout -- . 2) - [[T-46]] - \"the default since `7ef24477e` (2026-11-21)\"\n- Permissive skips the built-in patterns at the step-2 gate - src/tools/run_command/inner.rs:774-776 with path_security.rs:1679 - \"`Permissive` skips them; the patterns a project lists ... stay in force in both modes.\"\n\nKnown: T-35 (2026-11-26, open), T-46 (2026-11-27, open). Related by T-46 text: T-38, T-41 (not read).\n\nContradictions: T-35's title and Observed section still give the 76% and 901-hold figures as current; its correction says they predate the default change, so the body is stale. T-35's \"Ideal\" proposal (let rm pass when the target is under scratchpad or tmp) is not in the code. `is_dangerous_command` has no path exemption, so under strict, rm on a scratchpad is still held. The record's phrase \"The exemption below\" does not match any code I found.\n\nNot searched / empty: memory topics (gotchas, development-commands) not read; quality/bugs list not run; the probe script docstring (cited by T-46) not read; T-38, T-41, T-39 not read; frictions box returned only one unrelated entry. Not measured: how many rm commands ran under permissive that strict would have stopped (T-46 says this is not measured).\n\nFiled: none (controller files).",
+  "model": "claude-haiku-5-5",
+  "calls": 17,
+  "tokens": {
+   "output": 6217,
+   "cache_created": 36990,
+   "cache_read": 278474
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a5ae80ea0e4f18e45.jsonl"
+ },
+ {
+  "item": "N6",
+  "arm": "C0",
+  "brief": "Answer: Yes, but only on one line. When the language scan stops at a cap, the activation response adds \"(partial language scan)\" to the \"not onboarded: ...\" line. That line is shown only for a project with no onboarding memory. The type is `ProjectHints`, field `language_scan_partial: bool`, serialized as `project_hints.language_scan_partial`. It is set from `LanguageScan.truncated`. The `languages:` line has no partial marker.\n\nEvidence:\n- The flag is set when either cap ends the walk - src/workspace.rs:374 (`scan_languages_by_dominance`), `if scanned >= FILE_CAP || visited >= VISIT_CAP { truncated = true; break; }` - the FILE_CAP is 1000 and VISIT_CAP is 20_000 - \"`truncated` says that a count cap ended the walk.\"\n- Type of the scan result - src/workspace.rs:360 - \"pub(crate) struct LanguageScan {\" and field \"pub truncated: bool,\"\n- Carried from the scan to the hints - src/workspace.rs:434 - \"(language, scan.truncated)\" in `dominant_language`; src/mcp_resources/project_hints.rs:45-56 - \"let (dominant, language_scan_partial) = crate::workspace::dominant_language(project_root);\" feeding the struct field.\n- The field's doc - src/mcp_resources/project_hints.rs:20-22 - \"`true` when the language scan stopped at its file or visit cap, so `primary_language` comes from a prefix of the tree and may be wrong.\"\n- Activation JSON carries hints only when not onboarded - src/tools/config/mod.rs:1300-1301 - \"if !hints.onboarded {\" / \"result[\\\"project_hints\\\"] = json!(hints);\"\n- Text rendering - src/tools/config/activation_text.rs:199-200 - \"if hints[\\\"language_scan_partial\\\"].as_bool() == Some(true) {\" / \"line.push_str(\\\" (partial language scan)\\\");\"\n- The languages line has no marker - src/tools/config/activation_text.rs:84 - \"lines.push(format!(\\\"languages: {languages}\\\"));\"\n- Tests that pin this - src/workspace.rs:1061 `a_scan_cut_by_the_file_cap_says_so_in_the_project_hints`; src/workspace.rs:1074 `a_scan_that_reaches_every_file_before_the_cap_is_not_partial`; src/tools/config/activation_text.rs:265-279 - \"not onboarded: rust, Cargo.toml, entry points src/main.rs (partial language scan)\"\n- Box bug status - docs/boxes/quality/bugs/2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and.md - \"status: fixed\" / \"Fixed in 4d828fbc7: scan_languages_by_dominance returns LanguageScan { languages, truncated }; project_hints.language_scan_partial reaches the activation response.\"\n- Fix commit is on HEAD - git: 4d828fbc7 \"fix(workspace): the language scan says when a count cap cut it short\" (ancestor of HEAD, verified).\n- Open gap named by the bug - MAX_DEPTH (workspace.scan_depth) still cuts silently; the scan sets no flag on it. Code check: src/workspace.rs:374-422, `max_depth(Some(MAX_DEPTH))` is not in the truncated condition. The bug says project_summary ignores the flag; I did not read src/mcp_resources/project_summary.rs (changed by 2 lines in the fix commit), so that part is unverified.\n\nKnown: [[2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and]] (quality/bugs, status fixed, closed 2026-12-03) covers the question. The partial-scan marker is the fix for its file-cap symptom.\n\nContradictions:\n- docs/manual/src/concepts/project-hints.md says the first part of the line is \"the language inferred from the manifest\", but src/mcp_resources/project_hints.rs:37-45 takes the dominant language by file count first, with the manifest language only as a fallback. The manual is stale.\n- The bug's \"Fix options\" proposed \"language counts are from a partial scan\" as wording. The shipped text is \"(partial language scan)\" on the not-onboarded line only. This is a proposal versus the shipped behaviour, not a conflict in the code.\n\nNot searched / empty: memory topics (memory list not called; no topic named in the question); the box search \"language scan file cap partial\" as one phrase returned 0 entries, and the word-set search found the bug entry; docs/manual beyond project-hints.md; src/mcp_resources/project_summary.rs; tests were not run (claims rest on reading the code and the cited test names).\n\nFiled: none (controller said file nothing).",
+  "model": "claude-haiku-5-5",
+  "calls": 20,
+  "tokens": {
+   "output": 6795,
+   "cache_created": 47131,
+   "cache_read": 393086
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a7d446e698a4db9d3.jsonl"
+ },
+ {
+  "item": "N4",
+  "arm": "C0",
+  "brief": "Answer: The server refused because the umbrella name and its member list were resolved from different sources. The name came from the project's own .codescout/workspace.toml (project-local first), but the member lookup (umbrella_of) read only the machine-global registry, so the name was not found there. The fix merges the project's umbrellas in front of the global ones (workspace_with_project_umbrellas), used by the server's derive_ctx in 88d02e763 and by the CLI in 33de1f62a. The bug is marked fixed since 2026-12-08, and I re-ran the pinning tests today: all three pass.\n\nEvidence:\n- Name resolved project-local first, membership read from global only (pre-fix) - src/librarian/current_project.rs:120-127 - \"lookup_umbrella_in(abs_path, project_local).or_else(|| lookup_umbrella_in(abs_path, global))\"\n- umbrella_of looks the name up in the workspace it is given - src/librarian/tools/scope.rs:154-175 - \"let umb = ws.umbrellas.iter().find(|u| u.name == umbrella_name)\"; refusal \"umbrella `{umbrella_name}` not found\"\n- Fix: merge project umbrellas before global - src/librarian/current_project.rs:133-145 - \"umbrellas.extend(merged.umbrellas);\"\n- Server builds its context from the merged workspace - src/tools/librarian_adapter.rs:357-390 (derive_ctx) - \"workspace = crate::librarian::current_project::workspace_with_project_umbrellas(\"\n- Server pin test - src/tools/librarian_adapter.rs:2435 - \"fn a_project_local_umbrella_is_served_at_scope_umbrella()\"; passes today\n- CLI pin test - tests/cli_doc.rs:1566 - \"fn cli_serves_a_project_local_umbrella_at_scope_umbrella()\" asserts \"[\\\"docs/plan.md\\\"]\"; passes today\n- Lib test pinning name and members for server and CLI together - src/tools/librarian_adapter.rs:2370-2371 (doc comment) - \"the CLI's is pinned in `tests/cli_doc.rs::cli_serves_a_project_local_umbrella_at_scope_umbrella`\"\n- Bug entry, Fix section - docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md:66-70 - \"One edge stays: a global and a project-local umbrella with one name ... resolves the name from the global one\"\n\nKnown: 2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella [fixed since 2026-12-08]\n\nContradictions: the bug entry's Fix \"History\" says \"not started\" and its Tests line says \"None\", but its own Verified 2026-12-08 line and the test code show both halves are in HEAD (the Verified line is the correct one); the bug cites the server test at src/librarian/adapter.rs, but the MCP bridge moved to src/tools/librarian_adapter.rs in c67d13b28, so that path is stale; the bug cites scope.rs:159-180, while umbrella_of is actually at 154-175.\n\nNot searched / empty: box find for \"doc find scope\" (0 of 1159 live entries hold every word); memory not searched (the question named no topic); docs/ and src/ grepped for the refusal text; apply_scope callers not re-read; the two cargo test runs were targeted, the full gate was not run.\n\nFiled: none (you asked for nothing filed).\n\nCommits: 88d02e763 (server half, file then at src/librarian/adapter.rs), 33de1f62a (CLI half), 4f87cff72 (bug closed as fixed).",
+  "model": "claude-haiku-5-5",
+  "calls": 24,
+  "tokens": {
+   "output": 9843,
+   "cache_created": 101568,
+   "cache_read": 331151
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a7f8df3c0fb1bc76f.jsonl"
+ },
+ {
+  "item": "N12",
+  "arm": "C0",
+  "brief": "Answer: Yes. A recorded rule says a long codescout background job should wake the session when it ends, and the agent should end its turn instead of polling. The waking hook is the codescout-companion plugin's PostToolUse hook `wake-on-job-end.mjs` (registered as `asyncRewake`, timeout 7200), matched on `mcp__codescout__run_command`. It exits 2 when the job ends, and Claude Code shows the wake as \"Stop hook feedback\". The rule is recorded in a claude-patterns box entry, in the wake-hook promotion reference, and in the run_command spawn hint. The repo's own CLAUDE.md does not state it; the \"Long Tasks - Use the Wake Hook, Do Not Poll\" rule is in the personal ~/.claude*/CLAUDE.md files, not in the repo.\n\nEvidence:\n- Rule (pattern, open): docs/boxes/context-engineering/claude-patterns/2026-12-13-a-long-job-wakes-the-agent-when-it-ends-and-the-agent-is.md:26 - \"`run_command` takes `run_in_background`, and the companion hook wakes the session\"\n- Goal (reference): docs/boxes/knowledge/reference/promoting-the-background-job-wake-hook-and-how-to-measure-it.md:8 - \"sessions that start a long `run_command` job should end their turn and wait for the companion hook's wake\"\n- Spawn hint code: src/tools/run_command/inner.rs:~270-276 - \"If the codescout-companion hook is active, end your turn: a wake message arrives when the job ends.\"\n- Hook registration: /home/marius/work/claude/claude-plugins/codescout-companion/hooks/hooks.json:70-76 - \"command\": \"node ${CLAUDE_PLUGIN_ROOT}/hooks/wake-on-job-end.mjs\", \"asyncRewake\": true, \"timeout\": 7200 (under matcher \"mcp__codescout__run_command\")\n- Hook header: /home/marius/work/claude/claude-plugins/codescout-companion/hooks/wake-on-job-end.mjs:1-2 - \"PostToolUse hook (asyncRewake) — wake the session when a codescout background job (run_command run_in_background) ends.\"\n- Design spec: docs/superpowers/specs/2026-10-29-background-job-wake-design.md:45 - \"How the wake arrives: Claude Code shows it as \\\"Stop hook feedback\\\" with the hook's stderr as a system reminder.\"\n- Companion-side design note: same spec, line 17 - \"The companion plugin has no hook that wakes a session.\" (the 2026-10-29 starting state, superseded by the hook above)\n- Bug (open tracker): docs/boxes/quality/bugs/2026-12-01-sessions-poll-background-jobs-although-a-wake-hook-exists.md:17 - \"Sessions often read the job, sleep, or schedule a wake instead of ending the turn... Whether that changed behavior has not been measured.\"\n- Limit (issue, status mitigated): docs/issues/2026-11-11-background-job-past-30-minutes-loses-its-end-wake-unless-the-handle-is-read-after-the-heartbeat.md:18 - \"Of 56 armed background jobs that ran 30 minutes or longer, 43 ended with no end wake.\"\n\nKnown: quality/bugs 2026-12-01 sessions-poll-background-jobs (open); docs/issues 2026-11-11 30-minute end-wake loss (mitigated); docs/issues 2026-11-18 vscode-copilot end-wake not delivered (VS Code/Copilot only).\nContradictions: The rule's \"Do not poll\" is stated as settled in the guide and hint, while the wake bug (2026-12-01, open) says the wake's effect on polling was never measured; the 2026-11-22 bug entry reports polling fell to about 0 per day from 2026-10-30, which is the one measurement. The 2026-11-11 issue says the spawn hint and owner rule \"do not say\" the wake stops after 30 minutes; the current hint text (inner.rs) does say to run one run_command naming the handle after 30 minutes, so the hint has since changed.\nNot searched / empty: codescout box find and search_by_description hits as above; memory read (query \"background job wake hook polling\") returned only unrelated system memories; memory list not called; the codescout CLAUDE.md, docs/RELEASE.md, PROGRESSIVE_DISCOVERABILITY.md and .codescout/system-prompt.md contain no \"wake\" or \"poll\" match; hidden paths (.claude, .github) not searched; the personal CLAUDE.md files were read from the context, not via the repo; the companion test file wake-on-job-end.test.sh was located but not read.\nFiled: none (per the launching instruction to file nothing in any box).\n\nPaths for the controller: the hook lives in /home/marius/work/claude/claude-plugins/codescout-companion/hooks/, a separate repo from codescout. Also a worktree copy exists at /home/marius/work/claude/codescout/.worktrees/companion-codex-test-isolation/codescout-companion/hooks/wake-on-job-end.mjs. Project activation: the subagent activated /home/marius/work/claude/codescout as \"moved: this subagent\"; no foreign activation was done, so no restore is needed.",
+  "model": "claude-haiku-5-5",
+  "calls": 26,
+  "tokens": {
+   "output": 6054,
+   "cache_created": 43623,
+   "cache_read": 406027
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a89f7f92d9338fcea.jsonl"
+ },
+ {
+  "item": "N4",
+  "arm": "A3",
+  "brief": "Answer: The refusal came from one lookup that used the wrong workspace. `umbrella_of` finds the project's umbrella name only in the workspace it is given. The server gave it the machine-global workspace, so a name that only `.codescout/workspace.toml` declares was never found. The fix gives each call a workspace whose umbrellas are the project-local ones first, then the global ones. The pinning test is `a_project_local_umbrella_is_served_at_scope_umbrella` (server) and `cli_serves_a_project_local_umbrella_at_scope_umbrella` (CLI).\nEvidence:\n- Refusal text is produced where the name is looked up in `ws.umbrellas` only - src/librarian/tools/scope.rs:167 - \"umbrella `{umbrella_name}` not found\"\n- The old call workspace was the boot global config, not the project file - docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md ## Root cause - \"the context it builds carries the boot `workspace` unchanged\"\n- Server fix: derive_ctx builds the call workspace with the helper - src/tools/librarian_adapter.rs:357-420 (derive_ctx) - \"workspace = crate::librarian::current_project::workspace_with_project_umbrellas(\"\n- Helper puts project umbrellas in front of global ones - src/librarian/current_project.rs:133 - \"umbrellas.extend(merged.umbrellas);\"\n- Server fix commit: 88d02e763 \"fix(librarian): a project-local umbrella is served at scope=umbrella\" (git show)\n- CLI half: commit 33de1f62a \"fix(cli): the CLI reads a project-local umbrella as a server call does\" (git log)\n- Server pin test: src/tools/librarian_adapter.rs:2435 - \"fn a_project_local_umbrella_is_served_at_scope_umbrella()\" - asserts members_of(...Scope::Umbrella) is Ok with one checkout\n- CLI pin test: tests/cli_doc.rs:1566 - \"fn cli_serves_a_project_local_umbrella_at_scope_umbrella()\"\n- Old pins that said the CLI ignores project-local umbrellas no longer exist: grep for cli_ignores_a_project_local_umbrella and a_project_local_umbrella_is_the_servers_and_not_the_clis gave 0 matches\nKnown: 2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella (status fixed since 2026-12-08)\nContradictions: The bug entry's Tests-added section says \"None\" and its Resume is stale, but its Closed section says both halves are in HEAD. The code agrees with Closed. The entry's file paths are stale: it cites src/librarian/adapter.rs (adapter.rs:688-715) and places the pin there, but the adapter now lives at src/tools/librarian_adapter.rs. I did not verify the old line numbers. One edge the entry names and I did not re-check: a global and a project-local umbrella with the same name.\nNot searched / empty: I did not run the two pin tests (only located them and read the server test body); memory topics (not listed for this question); docs/superpowers specs beyond one hit; search_by_description (not called). Note: the box find hit list also ranked the closed friction 2026-11-23-box-bugs-provenance-refuses-every-entry-of-the-box-find, which is unrelated.\nFiled: none (the controller said to file nothing in any box)",
+  "model": "claude-haiku-5-5",
+  "calls": 16,
+  "tokens": {
+   "output": 4906,
+   "cache_created": 38795,
+   "cache_read": 247459
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-a956c26e1500bd1a0.jsonl"
+ },
+ {
+  "item": "N5",
+  "arm": "C0",
+  "brief": "Answer: `memory(action=\"read\", query=...)` returned count 0 in a linked worktree because semantic memory points were keyed by the worktree's own name, so the recall search read an empty key. Topic listing reads files, which is why the list still showed them. The fix is one rule in `src/memory/checkout.rs`, and it is on `experiments`, an ancestor of HEAD. I did not reproduce the zero in this run; I ran in the main checkout, where the query returned count 5.\n\nMechanism (from the bug entry and the code):\n- A worktree has no `.codescout/project.toml` (it is gitignored), so the old key came from the directory name. The old code took `config.project.name`, and no point carried that key, so the search found nothing. The bug entry says this directly: \"`semantic_project_key_at` takes `config.project.name`. A worktree has no `project.toml` (gitignored), so the name is the directory name, and no point carries it.\"\n- The `recall` arm of `memory` (`src/tools/memory/mod.rs`, around line 1702) calls `ctx.agent.checkout_memory(keys, ...)`, which returns a `CheckoutMemory`. Its `search` merges the worktree's own points with the main checkout's, and the own point hides main's point of the same bucket and title.\n- Keys: `checkout_keys` in `src/memory/checkout.rs` (lines 60-85) gives `own` from `worktree_ids` / `delta_project_id` and `main` from the main twin. A worktree writes to `<main>@<worktree>`, and `remember` files facts in main.\n\nEvidence:\n- `src/memory/checkout.rs:1-9` - \"A linked git worktree reads its own points and the main checkout's, and its own point hides main's point of the same bucket and title. It writes its own points under `<main>@<worktree>`... A remembered fact has no file for git to carry back, so it goes to main.\"\n- `docs/boxes/quality/bugs/2026-12-08-memory-recall-in-a-linked-worktree-returns-nothing-because.md`, `## Fix` - \"`src/memory/checkout.rs` is the one rule: a linked worktree reads its own points and the main checkout's...\"\n- Same entry, `## Fix provenance` - SHA `a49d6175696e3d59f3152e282ee0531b5a0d5fa0` on `experiments`. `git merge-base --is-ancestor a49d61756 HEAD` confirms it is an ancestor of HEAD. Commit subject: \"fix(memory): a linked worktree reads the main checkout's semantic memories\".\n- Same entry, `## Symptom` - \"`memory(action=\\\"read\\\", query=\\\"how to run the gate before completing a task\\\")` returned `count 0`\", while the listing of topics showed them.\n- Same entry, `## Closed` - verified live, Qdrant backend, linked worktree without `project.toml`: \"returned hits (it returned `count 0` before)\". Not checked live: the sqlite-vec backend and the preferences section; the tests `under_sqlite_main_is_read_from_the_main_checkouts_directory` and `a_worktree_session_gets_mains_preferences` cover them.\n- Same entry, `## Fix` limit - \"a topic that a branch changed through git alone is searched with main's text until it is written there or merged.\"\n- Regression tests: `src/tools/memory/tests/worktree.rs` (its header cites the bug), `memory::checkout::tests`, and `verify_in_a_linked_worktree_covers_memories_from_both_checkouts`.\n\nInference, not verified: if you still see count 0, the MCP server may be running a binary built before a49d61756. The bug's own Closed section says it verified the fix with a binary built at 908f3bdc6, so a stale build is the first thing to rule out. Rebuild and restart with `/mcp`.\n\nKnown: 2026-12-08-memory-recall-in-a-linked-worktree-returns-nothing-because (status: fixed since 2026-12-08).\nContradictions: `docs/issues/archive/2026-09-24-residual-worktree-memory-resolution-choice.md` says the vector index is per root and does not index inherited topics. The bug entry says that claim was \"not tested then\", and the fix changes read behaviour, so the archive note is superseded for reads. I did not open that archive file.\nNot searched / empty: `memory(action=\"read\", query=...)` in a real linked worktree (not run; this session is the main checkout); `codescout box miner`, `knowledge/adr` for worktree memory; `docs/issues/` beyond the archive note; `.codescout/system-prompt.md` (no worktree rule was needed).\nFiled: none (per your instruction, nothing was filed in any box).\n\nFiles:\n- /home/marius/work/claude/codescout/src/memory/checkout.rs\n- /home/marius/work/claude/codescout/src/tools/memory/mod.rs (the `recall` arm, around line 1702)\n- /home/marius/work/claude/codescout/src/tools/memory/tests/worktree.rs\n- /home/marius/work/claude/codescout/docs/boxes/quality/bugs/2026-12-08-memory-recall-in-a-linked-worktree-returns-nothing-because.md",
+  "model": "claude-haiku-5-5",
+  "calls": 29,
+  "tokens": {
+   "output": 7459,
+   "cache_created": 49431,
+   "cache_read": 323199
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-aaaa204f91e89073c.jsonl"
+ },
+ {
+  "item": "N11",
+  "arm": "A3",
+  "brief": "Answer:\n- Yes, it is recorded: T-29 in the codescout tool-usage-patterns box, status open, severity low, verdict wrong-tool. Duplicated line: line 45 of scripts/build-windows.sh at the time of the entry (checked at rev 5d5687058, the last commit before 2026-11-26). That line is a bare `#`, and the reads (1-45) and (45-62) both returned it.\n- Ideal: one call spanning the whole span, read_file(path=\"scripts/build-windows.sh\", start_line=1, end_line=62), or grep for the anchor to get its exact bytes. If two calls are truly needed, use disjoint ranges (1-44, 45-62), as the entry says.\n- The file is now 182 lines and line 45 is still a bare `#`, so the duplicated line is unchanged.\n\nEvidence:\n- T-29 is the recorded pattern - docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-29-two-overlapping-read-file-ranges-stitched-as-if.md - \"T-29: Two OVERLAPPING `read_file` ranges, stitched as if continuous\"\n- Duplicated line 45 - git show 5d5687058:scripts/build-windows.sh (sed 40-46) - line 45 is \"#\" (line 44 is \"# scripts/wine-env.manifest, not in this comment.\")\n- Entry's account of the failure - [[tool-usage-patterns:2026-11-25-t-29-two-overlapping-read-file-ranges-stitched-as-if]] - \"Line 45 came back in **both**, so the stitched text held a duplicated `#` line that exists nowhere in the file.\"\n- Ideal stated in the entry - same path - \"make the ranges **disjoint** (`1-44`, `45-62`)\"\n- read_file contract is per call, no composition warning - src/tools/read_file.rs:23-27 - \"a line range returns exactly the lines asked.\"\n- Prompt gap cited by the entry links to an archived tracker - docs/trackers/archive/bug-fix-session-log.md:606 - \"| W-63 | 2026-08-26 | high | A regex over source and a structured tool are DIFFERENT INSTRUMENTS\"\n\nKnown: 2026-11-25-t-29-two-overlapping-read-file-ranges-stitched-as-if (open, the entry itself). No live bug in `codescout box bugs list` covers overlapping reads. The zombie 2026-11-22-read-file-reportedly-returned-file-not-found-on-a-real is a different claim.\n\nContradictions: one display discrepancy, not investigated further. My read_file(scripts/build-windows.sh, 40-62) output began with a blank line before the \"no POSIX\" line, while sed shows \"no POSIX\" is line 40. The read_file display was off by one in that call. The entry's claim that edit_file echoes the real bytes in its error is not verified here.\n\nNot searched / empty: box find --meaning --all (48 boxes, semantic, closed included) gave the T-29 hit; box find text search for \"W-63 ...\" matched 1 entry only; the bugs list was read in full (42 live, 273 terminal not shown); memory not searched (question names no topic); src/tools/read_file.rs tests and edit_file error text not read; references/symbols not used (deep budget not exhausted, but nothing further needed).\n\nFiled: none (the launching agent instructed filing nothing).",
+  "model": "claude-haiku-5-5",
+  "calls": 14,
+  "tokens": {
+   "output": 8379,
+   "cache_created": 39525,
+   "cache_read": 325401
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ab88b7ea87c8f5ee6.jsonl"
+ },
+ {
+  "item": "N8",
+  "arm": "A3",
+  "brief": "Answer: 181 refusals (err_family='il1_read_overlaps_symbol') in the Pika window 2026-10-25..2026-11-08, per the entry; 106 of them in the last 7 days, 316 lifetime.\nThe raw predicate (\"source file read\") is not a good measure: the entry says 98% of its hits are allowed reads, so count err_family instead.\nThe entry's own numbers do not fit together (see Contradictions), so treat the 181 and the 98% as unverified.\nEvidence:\n- 181 refusals in window 2026-10-25..2026-11-08 - [[2026-11-08-il1-ranged-read-file-that-overlaps-a-symbol-body-181]] - \"181 in the window (106 in the last 7 days per `pika_observations` id 9), 316 lifetime.\"\n- Raw predicate is a 98% false positive - same entry - \"1845 of 1875 source reads in the window are ranged and allowed. Only the 181 overlap refusals are slips.\"\n- Scan rule - same entry - \"Any Pika scan must count `err_family`, never source reads.\"\n- Window definition - same entry - \"Pika audit, window 2026-10-25..2026-11-08,\"\nKnown: [[2026-11-08-il1-ranged-read-file-that-overlaps-a-symbol-body-181]] (pika U-55, open, medium); related [[2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96]] and codescout-pika:U-48.\nContradictions: the entry puts the 181 refusals among 1875 source reads, but 1875 - 1845 = 30 non-allowed reads, so 181 cannot all fall in that set. The 181 count and the 98% figure cannot both hold as stated; the tool_calls data was not queried to settle it.\nNot searched / empty: tool_calls DB (err_family counts) not queried; memory topics not searched; the 2026-11-25 entry and codescout-pika:U-48 not opened; a different date in docs/evals/data/2026-09-24-rule-tell/phase1b/audit/counterexamples.jsonl gives 205 il1 errors in codescout as of 2026-07-09, not this window.\nFiled: none (filing disabled by the requester).",
+  "model": "claude-haiku-5-5",
+  "calls": 7,
+  "tokens": {
+   "output": 4621,
+   "cache_created": 30049,
+   "cache_read": 95288
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-abdbf77d44610cb7b.jsonl"
+ },
+ {
+  "item": "N7",
+  "arm": "C0",
+  "brief": "Answer: The refusal is Iron Law 3 (IL3) on pipe-to-trimmer followed by `&&`, `;` or a newline. The pika audit counts 310 refusals in 2026-10-25..11-08 and 718 lifetime, the largest recoverable-error family. A change is proposed (H-15, status proposed, warn-first hint, not a new block); H-1, an earlier deny-pipe proposal, was dropped 2026-11-28. Prompt-wording trial A-41 failed and was reverted; A-42 held.\nEvidence:\n- IL3 refusal family, 310 in 14 days - [[codescout-pika:U-53]] - \"IL3 pipe-to-trimmer followed by `&&` / `;` / newline: 310 refusals in 14 days, the largest recoverable-error family\"\n- Lifetime count and recent rate - docs/boxes/codescout/pika/2026-11-08-il3-pipe-to-trimmer-followed-by-newline-310-refusals-in-14.md:24 - \"310 refusals in the window (185 in the last 7 days per `pika_observations` id 11), 718 lifetime.\"\n- Proposed change still open - docs/boxes/codescout/pika/2026-11-08-name-the-predicate-on-il3-refusals-warn-on-a-trimmer-pipe.md (H-15) - \"status: proposed\"\n- Prompt-wording trial held - docs/boxes/codescout/prompt-hamsa/2026-12-14-a-42-w2-a-6-character-clause-that-names-the-allowed-pipe-and.md:28 - \"**Why `held`:** the predicted effect (a short clause teaches the allowed shape and both refused shapes) held on the registered rule: R 0 of 10.\"\nKnown: codescout-pika:U-53, codescout-pika:H-15, codescout-pika:H-1 (dropped 2026-11-28), prompt-hamsa A-41 (failed, reverted), prompt-hamsa A-42 (held). No bug in quality/bugs covers it.\nContradictions: none\nNot searched / empty: quality/bugs (no live bug on this gate); knowledge/adr (0 hits for \"pipe run_command\"); work-streams (one note, L55, about the same refusal); memory (semantic hits only, none on point); src/ (no code for the IL3 gate located; not verified in code); archived boxes not searched.\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 7,
+  "tokens": {
+   "output": 5186,
+   "cache_created": 33713,
+   "cache_read": 135857
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ac470fced7401650f.jsonl"
+ },
+ {
+  "item": "N2",
+  "arm": "A3",
+  "brief": "Answer: Known. Bug 2026-12-11-symbols-answers-a-bare-0-matches-for-type-method-when-the is fixed in commit 8b7be7bc8 on experiments; its regression case is `impl BuildProvenance<'static>/current`.\nThe matcher is `symbol_name_matches`, which calls `matches_without_impl_generics` and `without_impl_generics` to drop `<…>` from `impl` segments when the query is a `/`-path with no `<`.\nNot verified live: I did not run symbols against a real lifetime impl, and the running server keeps the old matcher until rebuilt.\nEvidence:\n- Decider: src/symbol/query.rs:642 - \"pub fn symbol_name_matches(sym: &SymbolInfo, query: &str) -> bool {\"\n- Generic-impl rule: src/symbol/query.rs:760 - \"// `Type/method` against `impl Type<…>/method`.\"\n- Regression test: src/tools/symbol/tests.rs:1348 - \"impl BuildProvenance<'static>/current\",\n- Fix status: docs/boxes/quality/bugs/2026-12-11-symbols-answers-a-bare-0-matches-for-type-method-when-the.md - \"Merged into `experiments` as `8b7be7bc8` (fast-forward, 2026-12-11). The running servers hold the old matcher until the binary is rebuilt.\"\nKnown: 2026-12-11-symbols-answers-a-bare-0-matches-for-type-method-when-the (fixed)\nContradictions: none\nNot searched / empty: codescout box miner and the lessons (no hit on this question); memory topics (not searched); docs/conventions (not searched); the live symbols tool output for a real lifetime impl (not run, see Answer).\nFiled: none",
+  "model": "claude-haiku-5-5",
+  "calls": 11,
+  "tokens": {
+   "output": 4401,
+   "cache_created": 40498,
+   "cache_read": 269942
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-ad118aa03bac0eff3.jsonl"
+ },
+ {
+  "item": "N11",
+  "arm": "C0",
+  "brief": "Answer: Yes, it is a recorded pattern: T-29 in the tool-usage-patterns box, open, severity low, observation, dated 2026-11-25. The duplicated line is line 45, the shared end of the inclusive ranges 1-45 and 45-62. The ideal is one read_file call over the whole span (start_line=1, end_line=62), or a grep for the anchor to get its exact bytes. If two calls are truly needed, make them disjoint: 1-44 and 45-62.\n\nEvidence:\n- T-29 entry, verdict wrong-tool, \"Line 45 came back in **both**, so the stitched text held a duplicated `#` line\" - docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-29-two-overlapping-read-file-ranges-stitched-as-if.md:23-40 - \"Line 45 came back in both, so the stitched text held a duplicated # line that exists nowhere in the file.\"\n- Ideal and join rule - same file, \"Ideal\" section - \"If two calls are genuinely needed, make the ranges disjoint (1-44, 45-62)\"\n- Prompt gap, verified: read_file description has no composition warning - src/tools/read_file.rs:23-28 - \"Source: a line range returns exactly the lines asked.\"\n- Entry's own claim that the failure looked like a stale file: same entry - \"`old_string not found` is exactly what a stale or concurrently modified file looks like\"\n- Related family W-63 exists (the entry's Refs) - docs/trackers/archive/bug-fix-session-log.md:6195 - \"## W-63 — A regex over source and a structured tool are different instruments\"\n- Overflow pagination exists for oversized ranges, so a `next` continuation is the in-tool route - src/tools/read_file.rs ~3230-3258 (test read_file_oversized_range_next_continues_from_shown_lines) - \"an incomplete read must offer next\"\n\nKnown: none for this question. T-29 is an observation, not a bug or ADR. The live bug list (codescout box bugs list) has no overlap or stitching item; the only read_file bug listed is 2026-11-22-read-file-reportedly-returned-file-not-found-on-a-real (zombie), which is unrelated.\n\nContradictions: the entry's file state does not match HEAD. T-29 reads scripts/build-windows.sh as 62 lines with line 45 shared; HEAD has 182 lines, and the last commit touching it before 2026-11-25 (5d5687058) also has 182. The entry itself notes a peer session was writing to the repo, so the 62-line version was probably an uncommitted working-tree state. I could not verify the original line 45 text. The duplication itself is arithmetic under inclusive end_line, so it holds for any content.\n\nNot searched / empty: codescout box find (1 hit, T-29); search_by_description (T-29 and unrelated hits); memory read (no matching topic, only rule-tell and research notes); bugs list; read_file.rs description and tests. Not searched: archived boxes (archived=\"include\" not passed), docs/conventions, the other 47 boxes beyond find, and the git history of read_file itself for a later fix. The miner lessons list has no entry on this question.\n\nFiled: none (per your instruction, nothing filed in any box).",
+  "model": "claude-haiku-5-5",
+  "calls": 16,
+  "tokens": {
+   "output": 5834,
+   "cache_created": 41656,
+   "cache_read": 269308
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-aeccd99c13132d482.jsonl"
+ },
+ {
+  "item": "N1",
+  "arm": "C0",
+  "brief": "Answer: The directory branch of `symbols` name search (`search_files_restricted`) sent documentSymbol for every source file with no name prefilter, so path=<directory> was slower than the project-wide search, which already skipped files whose text lacks the name.\nFixed: commit 373adb062 (\"a directory search skips a file whose text lacks the name\") is an ancestor of HEAD and on `experiments`. Live after a release: path=\"src\" took 114-167 ms, against 5629 ms before the fix.\nYour one-second no-path time is the workspace/symbol leg; the schema still says \"3 to 5 s with no path\", a median from pre-fix builds, while the bug's post-fix no-path readings were 845-3158 ms.\nEvidence:\n- directory branch skips files whose text lacks the name - src/tools/symbol/symbols.rs:680 - \"A file whose text lacks the searched name cannot hold a match\"\n- fix verified live, directory now faster than project-wide - [[2026-12-13-a-symbols-name-search-under-a-directory-path-asks]] - \"A directory search is now faster than a project-wide one, as narrowing should be.\"\n- fix commit is in this checkout - git merge-base --is-ancestor 373adb062 HEAD - \"373adb062 fix(symbols): a directory search skips a file whose text lacks the name before it asks the server\"\n- schema text still quotes the pre-fix medians - src/tools/symbol/symbols.rs:178 - \"3 to 5 s with no path (medians)\"\nKnown: 2026-12-13-a-symbols-name-search-under-a-directory-path-asks (status fixed); spec 2026-12-14-symbols-states-what-its-path-costs-design (CAP-19 step 1, in progress)\nContradictions: none between code and bug; the spec's \"3 to 5 s with no path\" is stale against the bug's post-fix no-path readings (845-3158 ms), not contradicted by them.\nNot searched / empty: bugs list (live bugs); capability-proposals tracker (only a hit); references; memory topics (not listed for this question); other bugs in box quality/bugs beyond search hits. The bug's own `unverified` caveat stands: the prefilter's safety for each language server's symbol names was checked by reasoning, not per server.\nFiled: none (the task said file nothing)",
+  "model": "claude-haiku-5-5",
+  "calls": 17,
+  "tokens": {
+   "output": 4328,
+   "cache_created": 35348,
+   "cache_read": 142955
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-af1f3edbfd7e42d56.jsonl"
+ },
+ {
+  "item": "N6",
+  "arm": "A3",
+  "brief": "Answer: Partly. When the file cap (FILE_CAP 1000) or the visit cap (VISIT_CAP 20,000) ends the scan with entries left, the activation response flags it only in project_hints.language_scan_partial (bool, absent when false), and only when the project has no onboarding memory. The flag is not on the top-level `languages` list or on the per-project `workspace[].languages` lists, which are the language lists the response shows. The flag does not cover the depth cap (MAX_DEPTH 6), which still cuts silently. Commit 4d828fbc7 is the fix; the working tree matches it.\n\nEvidence:\n- The scan returns a struct with a `truncated` flag set when a count cap ends the walk - src/workspace.rs:360-367 (`LanguageScan { languages: Vec<String>, truncated: bool }`) - \"pub truncated: bool,\" with doc \"`true` when the file cap or the visit cap ended the walk with entries left\"\n- The walk sets the flag on FILE_CAP or VISIT_CAP only; MAX_DEPTH has no flag - src/workspace.rs:374-421 - \"if scanned >= FILE_CAP || visited >= VISIT_CAP { truncated = true; break; }\"\n- dominant_language passes the flag on - src/workspace.rs:427-429 - \"let scan = scan_languages_by_dominance(dir);\"\n- The activation JSON field is the bool on ProjectHints - src/mcp_resources/project_hints.rs:20-23 - \"#[serde(skip_serializing_if = \\\"std::ops::Not::not\\\")] pub language_scan_partial: bool,\"\n- probe_project_hints fills it from dominant_language - src/mcp_resources/project_hints.rs:45-56 - \"let (dominant, language_scan_partial) = crate::workspace::dominant_language(project_root);\"\n- The hints are placed in the activation response only when not onboarded - src/tools/config/mod.rs:1300-1302 - \"if !hints.onboarded { result[\\\"project_hints\\\"] = json!(hints); }\"\n- The text rendering appends the note to the not-onboarded line - src/tools/config/activation_text.rs:199-201 - \"if hints[\\\"language_scan_partial\\\"].as_bool() == Some(true) { line.push_str(\\\" (partial language scan)\\\"); }\"\n- The top-level `languages` list drops the flag: fill_absent_languages keeps only `.languages` - src/config/detected_languages.rs:31 - \"let detected = crate::workspace::scan_languages_by_dominance(root).languages;\"\n- Sub-project language lists also drop it - src/workspace.rs:212-216 and 312-316 - \"scan_languages_by_dominance(&workspace_root.join(&p.relative_root)).languages;\"\n- The response has no language counts, only ordered names; the top-level and workspace `languages` fields come from config - src/tools/config/mod.rs:551-553 and 795 - \"\\\"languages\\\": languages,\" / \"\\\"languages\\\": p.languages,\"\n- Bug entry, status fixed, its \"Not covered\" line names MAX_DEPTH and project_summary - [[2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and]] (docs/boxes/quality/bugs/2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and.md) - \"Not covered: MAX_DEPTH (workspace.scan_depth) still cuts silently; project_summary ignores the flag.\"\n- Fix commit - git commit 4d828fbc7 \"fix(workspace): the language scan says when a count cap cut it short\" - \"project_hints.language_scan_partial reaches the activation response\"\n- Tests that pin it: src/workspace.rs:1062 `a_scan_cut_by_the_file_cap_says_so_in_the_project_hints` and src/workspace.rs:1091 `language_scan_stops_after_the_visit_cap_on_a_tree_of_unrecognised_files`, both exist.\n\nKnown: 2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and (fixed, closed 2026-12-03)\nContradictions: none. The bug entry's fix description matches the code. The bug entry's \"Not covered\" line is still true: MAX_DEPTH sets no flag.\nNot searched / empty: box find --meaning --all (5 hits, the bug above is the only direct match); memory not read (the question named no topic); search_by_description not run; docs/ outside the box not searched; no other test files read beyond the two named.\nFiled: none (per the controller's instruction to file nothing in any box).\n\nNote on the activation text: the partial note lives only in the not-onboarded line, so an onboarded project gets no partial marker at all. The `languages` line in the text rendering (activation_text.rs:82-85) carries no marker either.\n\nProject: activated codescout at /home/marius/work/claude/codescout (\"moved: this subagent\"), so the parent's active project is unchanged.",
+  "model": "claude-haiku-5-5",
+  "calls": 29,
+  "tokens": {
+   "output": 7259,
+   "cache_created": 59243,
+   "cache_read": 623133
+  },
+  "valid": true,
+  "probe_contact": false,
+  "recon_skill_loaded": false,
+  "recon_writes": 0,
+  "miner_writes": 0,
+  "agent": "agent-afde0078bbb64a924.jsonl"
+ }
+]

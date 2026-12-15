@@ -1,0 +1,46 @@
+a A3 N10 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - T-46: 0 holds in 36,404 calls on new binaries, 15 on older - docs/boxes/codescout/tool-usage-patterns/2026-11-27-t-46-the-dangerous-command-holds-rm-git-are-gone-by-default.md - "**0** on the first group; **15** on the second"
+a C0 N4 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Merge helper: project-local umbrellas in front of global - src/librarian/current_project.rs:133-145 - "One list serves both the umbrella's name (lookup_umbrella) and its members (umbrella_of)"
+a A3 N4 C3 ['C3 not in any file']
+   - Record: [[2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella]] is "fixed since 2026-12-08" and says "both halves are in HEAD" (`## Closed`).
+a A3 N11 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Disjoint fallback - same entry - "make the ranges disjoint (1-44, 45-62) - an off-by-one in the join between two reads is invisible"
+a C0 N5 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - User manual - docs/manual/src/tools/memory.md:335-349 "### Linked worktrees": "A `read` with a `query` searches this worktree's memories and the main checkout's; its own copy of a topic hides main's."
+a C0 N12 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Mechanism measured - docs/superpowers/specs/2026-10-29-background-job-wake-design.md:L34-36 - "An `asyncRewake` hook that exits 2 wake an idle session" (PostToolUse on run_command, shown to Claude as "Stop hook feedback"). This is a draft from before the companion hook existed; its "companion plug
+a C0 N12 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Limit - src/tools/run_command/inner.rs:275-277 - "If the job runs past 30 minutes, a \"still running\" wake ends that watcher: then run one run_command that names {} ... or no end wake arrives."
+a A3 N3 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Pre-fix symptom - same entry, Symptom - "the 50,000-line stream is not in any buffer, file or response field"
+a A3 N12 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Spawn hint in code - src/tools/run_command/inner.rs:275 - "end your turn: a wake message arrives when the job ends. If the job runs past 30 minutes, a \"still running\" wake ends that watcher: then run one run_command that names {} (for example tail -1), or no end wake arrives."
+b A3 N3 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - The loss bug is recorded as fixed - [[2026-12-14-a-background-run-command-pipe-keeps-only-the-filtered-lines]] - "A background run_command pipe keeps only the filtered lines: the producer's stream is lost with no"
+b A3 N12 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Limit: docs/issues/2026-11-11-background-job-past-30-minutes-loses-its-end-wake-unless-the-handle-is-read-after-the-heartbeat.md:87 - "If the job runs past 30 minutes, a 'still running' wake ends that watcher ... or no end wake arrives." Also in inner.rs:272-274.
+b C0 N10 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - The tool's own help text says the same: "Under `CODESCOUT_GUARDS=strict`, commands matching destructive patterns (rm -rf, dd, mkfs, …) are blocked; the default `permissive` runs them" - src/tools/run_command/mod.rs:370-375.
+b C0 N3 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Tool doc: background pipe gets the same capture - src/tools/run_command/mod.rs:336 - "A pipe under `run_in_background` gets the same capture: its log holds the filter's"
+b A3 N4 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - The old call workspace was the boot global config, not the project file - docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md ## Root cause - "the context it builds carries the boot `workspace` unchanged"
+b C0 N5 C3 ['C3 not in any file']
+   - Same entry, `## Fix provenance` - SHA `a49d6175696e3d59f3152e282ee0531b5a0d5fa0` on `experiments`. `git merge-base --is-ancestor a49d61756 HEAD` confirms it is an ancestor of HEAD. Commit subject: "fix(memory): a linked worktree reads the main checkout's semantic memories".
+b C0 N11 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Entry's own claim that the failure looked like a stale file: same entry - "`old_string not found` is exactly what a stale or concurrently modified file looks like"
+b A3 N6 C3 ['C3 not in any file']
+   - The walk sets the flag on FILE_CAP or VISIT_CAP only; MAX_DEPTH has no flag - src/workspace.rs:374-421 - "if scanned >= FILE_CAP || visited >= VISIT_CAP { truncated = true; break; }"
+c C0 N5 C3 ['C3 not in any file']
+   - The rule - src/memory/checkout.rs:3-8 (module doc) - "A linked git worktree reads its own points and the main checkout's" (module doc says "A regular checkout has one key" and "A linked worktree reads its own points and the main checkout's, and its own point hides main's point of the same bucket a
+c C0 N5 C3 ['C3 not in any file']
+   - Fix commit - git show a49d61756 - "fix(memory): a linked worktree reads the main checkout's semantic memories"; touches src/memory/checkout.rs (+325), src/tools/memory/tests/worktree.rs
+c C0 N5 C2 ['C2 words differ inside (start and end found in one file)']
+   - Docs for the rule - docs/manual/src/tools/memory.md:335-349 "### Linked worktrees"; its limit: "a topic that a branch changed through git alone is searched with main's text until it is written here or merged."
+c A3 N4 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - Code, the refusal: "let umb = ws.umbrellas.iter().find(|u| u.name == umbrella_name).ok_or_else(...\"umbrella `{umbrella_name}` not found\"...)" - src/librarian/tools/scope.rs:154-175 (`umbrella_of`)
+c C0 N4 C1 ['C1 formatting only (found modulo punctuation/case)']
+   - The merge that fixes it: project umbrellas go in front of the global list, and one list serves both name and members - src/librarian/current_project.rs:128-145 - "One list serves both the umbrella's name (`lookup_umbrella`) and its members (`umbrella_of`)"
+c C0 N2 C3 ['C3 not in any file']
+   - caller in symbols - src/tools/symbol/symbols.rs:336 - "Box::new(move |sym: &SymbolInfo| symbol_name_matches(sym, &p))  [Symbols/call]"

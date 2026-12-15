@@ -321,3 +321,73 @@ def test_close_terminates_and_waits_for_the_child():
     client.p = Child()
     client.close()
     assert calls == ["terminate", "wait"]
+
+
+# --- the struggle count: navigation calls between the first touch of a cited file and the filing ------------
+
+
+def transcript(tmp_path, calls):
+    import json
+    f = tmp_path / "s.jsonl"
+    with f.open("w") as fh:
+        for name, inp in calls:
+            fh.write(json.dumps({"message": {"content": [{"type": "tool_use", "name": name, "input": inp}]}}) + "\n")
+        fh.write("not json at all\n")
+    return f
+
+
+FILING = ("Bash", {"command": "codescout box recon add --kind friction --title t"})
+
+
+def test_struggle_counts_calls_from_the_first_cited_path_to_the_filing(tmp_path):
+    m = load()
+    f = transcript(tmp_path, [
+        ("Grep", {"pattern": "early"}),
+        ("Read", {"file_path": "/repo/src/a.rs"}),
+        ("Grep", {"pattern": "x"}),
+        ("mcp__codescout__search_by_description", {"query": "q"}),
+        FILING,
+        ("Grep", {"pattern": "after"}),
+    ])
+    got = m.struggle(f, ["src/a.rs"])
+    assert got["start_found"] is True and got["filed"] is True
+    assert got["counts"] == {"read": 1, "grep": 1, "semantic": 1}
+    assert got["window_calls"] == 3
+
+
+def test_the_old_semantic_search_name_counts_as_semantic(tmp_path):
+    m = load()
+    f = transcript(tmp_path, [("Read", {"file_path": "src/a.rs"}), ("mcp__codescout__semantic_search", {"query": "q"}), FILING])
+    assert m.struggle(f, ["src/a.rs"])["counts"]["semantic"] == 1
+
+
+def test_classify_call_reads_shell_grep_and_cat():
+    m = load()
+    assert m.classify_call("Bash", {"command": "git grep -n foo"}) == "grep"
+    assert m.classify_call("mcp__codescout__run_command", {"command": "rg foo src"}) == "grep"
+    assert m.classify_call("Bash", {"command": "cat src/a.rs"}) == "read"
+    assert m.classify_call("Bash", {"command": "ls"}) == "other"
+    assert m.classify_call("mcp__codescout__symbols", {"path": "src/a.rs"}) == "symbols"
+
+
+def test_struggle_reports_no_start_and_no_filing(tmp_path):
+    m = load()
+    f = transcript(tmp_path, [("Grep", {"pattern": "x"})])
+    got = m.struggle(f, ["src/a.rs"])
+    assert got["start_found"] is False and got["filed"] is False and got["counts"] == {}
+
+
+def test_cli_struggle_reads_one_transcript_per_candidate_and_sums(tmp_path):
+    import json
+    recon = tmp_path / "recon"
+    recon.mkdir()
+    (recon / "2026-11-24-a.md").write_text(entry("friction", UUID, "wrong about `src/a.rs`"))
+    tdir = tmp_path / "t"
+    tdir.mkdir()
+    transcript(tdir, [("Read", {"file_path": "src/a.rs"}), ("Grep", {"pattern": "x"}), FILING])
+    (tdir / "s.jsonl").rename(tdir / f"{UUID}.jsonl")
+    out = run_cli("struggle", recon, "--transcripts", str(tdir / "{sid}.jsonl"))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert got["sessions"] == 1 and got["totals"] == {"read": 1, "grep": 1}
+    assert got["rows"][0]["key"] == "2026-11-24-a" and got["rows"][0]["window_calls"] == 2

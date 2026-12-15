@@ -4,6 +4,8 @@
 
 The IRON LAW in `CLAUDE.md` says how to design a surface. These rules say what the surface must achieve, in this order: quality of the result, then audit, then context. A rule that only repeats the IRON LAW or an ADR is a pointer here.
 
+**Two lists, two labels.** The IRON LAW of `CLAUDE.md` (how to design a surface) has rules A to G. Until 2026-12-15 they were numbered 1 to 7, and older entries cite them as `IRON LAW 4, token economy`; the name after the number says which rule is meant: 1 Simplicity = A, 2 Natural for an agent = B, 3 Known patterns = C, 4 Token economy = D, 5 Few turns = E, 6 Lenient = F, 7 Known by name = G. The Iron Laws that the server serves (`server_instructions`, `IL-n` in the refusal texts) keep their digits and are a different list.
+
 Figures marked *usage* come from `.codescout/usage.db` of this checkout, `client_name = 'claude-code'`, 2026-11-15 to 2026-12-01. That is one repository, and nobody separated headless runs from daily work. A rule with no figure says so.
 
 ## Quality of the result

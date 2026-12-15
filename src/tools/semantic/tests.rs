@@ -273,10 +273,51 @@ fn semantic_search_schema_does_not_advertise_the_library_scope() {
 }
 
 #[test]
-fn semantic_search_schema_has_include_memories() {
+fn semantic_search_surfaces_point_to_memory_query() {
     let schema = SemanticSearch.input_schema();
-    assert!(schema["properties"]["include_memories"].is_object());
-    assert_eq!(schema["properties"]["include_memories"]["type"], "boolean");
+    assert!(
+        schema["properties"].get("include_memories").is_none(),
+        "the schema advertises an unsupported option: {schema}"
+    );
+    assert!(SemanticSearch
+        .accepted_undeclared_params()
+        .contains(&"include_memories"));
+
+    for (surface, text) in [
+        ("tool help", SemanticSearch.long_docs().unwrap()),
+        (
+            "context-miner guide",
+            include_str!("../../prompts/guides/context-miner.md"),
+        ),
+    ] {
+        assert!(
+            !text.contains("include_memories"),
+            "{surface} advertises the old flag"
+        );
+        assert!(
+            text.contains(r#"memory(action="read", query="#),
+            "{surface} must name the memory query"
+        );
+    }
+}
+
+#[tokio::test]
+async fn semantic_search_legacy_memory_flag_names_the_working_call() {
+    let (_dir, ctx) = project_ctx().await;
+    let error = SemanticSearch
+        .call_content(
+            json!({"query": "branch conventions", "include_memories": true}),
+            &ctx,
+        )
+        .await
+        .expect_err("the historical flag cannot search memories");
+    let refusal = error
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("legacy calls should get a recoverable refusal");
+    let Some(crate::error::Guidance::Hint(hint)) = &refusal.guidance else {
+        panic!("expected a route to memory search: {refusal:?}");
+    };
+    assert!(hint.contains(r#"memory(action="read", query="#), "{hint}");
 }
 
 #[test]

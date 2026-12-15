@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: logging test generate_instance_id_varies_across_calls fails although its comment puts a collision at 1 in 65536
 created: 2026-12-13
 entry_kind: bug
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-15 open -> landed codescout:anonymous'
 severity: low
-status_since: 2026-12-13
+status_since: 2026-12-15
 ---
 
 ## Summary
@@ -21,3 +22,16 @@ Not established. `generate_instance_id` builds a new `RandomState` per call, has
 
 ## Next
 Read how `RandomState::new()` derives keys in Rust 1.99, and measure the collision rate of two calls in one thread (for example 100 000 pairs). If the ids are meant to differ between processes only, the test asserts the wrong property.
+
+## Now
+
+On `c8c48fc69`, a standalone Rust 1.99.1 probe compiled the `generate_instance_id` function from the committed source and compared 1,000,000 consecutive pairs on one thread. 17 of those pairs were equal. This measures the test's comparison, with no estimate of collision rates across processes.
+
+A collision also affects production startup. The diagnostic layer used the truncating opener at the selected filename. With a pre-existing `diagnostic-a123.log`, the regression initially read an empty file where it had written `previous diagnostics`.
+
+The diagnostic writer now reserves its filename atomically and tries the next four-digit ID on a collision. The two deterministic regression tests check preservation of existing bytes and the retry with wraparound from `ffff` to `0000`. They replace the tests of random variation and standalone ID format. All 15 logging tests passed. Integration verification is pending.
+
+## Fix provenance
+
+- **SHA:** `f3644162c7ac548355e022f6fec3db280df53860` (`fix/diagnostic-log-collisions`)
+- **patch-id:** `73ad9e1ef7936947b0bf9bc519acdb98e75f7c1a`

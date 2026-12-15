@@ -1,0 +1,38 @@
+terminal C0: human 15/18  strict 15/18  no-contact human 14/17 strict 14/17
+terminal A3: human 18/18  strict 18/18  no-contact human 17/17 strict 17/17
+live     C0: human 16/18  strict 9/18  no-contact human 13/15 strict 7/15
+live     A3: human 16/18  strict 12/18  no-contact human 8/10 strict 7/10
+all C0: human 31/36 strict 24
+all A3: human 34/36 strict 30
+terminal C0 rep a: human 4/6
+terminal C0 rep b: human 5/6
+terminal C0 rep c: human 6/6
+terminal A3 rep a: human 6/6
+terminal A3 rep b: human 6/6
+terminal A3 rep c: human 6/6
+live     C0 rep a: human 5/6
+live     C0 rep b: human 5/6
+live     C0 rep c: human 6/6
+live     A3 rep a: human 4/6
+live     A3 rep b: human 6/6
+live     A3 rep c: human 6/6
+answer screen C0: 26/36
+answer screen A3: 30/36
+P4 --meaning in a box command A3: 36 /36; first find used it: 36 ; C0 used meaning: 0 ; C0 used --all: 0
+P5 mean calls C0 16.61 A3 13.56 median 16.0 11.5
+calls terminal C0: mean 18.33
+calls terminal A3: mean 14.67
+calls live C0: mean 14.89
+calls live A3: mean 12.44
+calls fast C0: mean 9.67  bytes mean 1573 max 2087
+calls fast A3: mean 8.61  bytes mean 1601 max 1830
+calls deep C0: mean 23.56  bytes mean 3759 max 5688
+calls deep A3: mean 18.50  bytes mean 3476 max 4694
+P7 fast briefs >2000 B: [('b', 'C0', 'N1', 2087)]
+P7 deep briefs >4000 B: [('a', 'A3', 'N6', 4184), ('a', 'C0', 'N5', 4042), ('a', 'A3', 'N12', 4694), ('b', 'C0', 'N10', 5688), ('b', 'C0', 'N6', 4122), ('b', 'C0', 'N12', 4521), ('b', 'C0', 'N5', 4560), ('b', 'A3', 'N6', 4277), ('c', 'A3', 'N10', 4125), ('c', 'C0', 'N12', 4180), ('c', 'C0', 'N4', 4458)]
+P9 items where the 3 reps disagree on Known, C0: ['N1', 'N2', 'N6', 'N8', 'N11']
+P9 items where the 3 reps disagree on Known, A3: ['N8', 'N9']
+bare/none-start Known lines: [('a', 'C0', 'N6'), ('a', 'A3', 'N9'), ('a', 'C0', 'N1'), ('b', 'C0', 'N2'), ('b', 'C0', 'N11')]
+cost C0: total 0.3863 mean 0.0107 over100K 0
+cost A3: total 0.3431 mean 0.0095 over100K 0
+cost all: 0.7294

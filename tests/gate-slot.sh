@@ -88,6 +88,9 @@ cleanup() {
 trap cleanup EXIT
 # The pool log (scripts/gate_pool_log.py) goes into $WORK, never into the operator's real state directory.
 export CODESCOUT_GATE_POOL_LOG="$WORK/gate-pool.log"
+# The free-space rule (case AF) reads the real `df`, so a small CI disk would refuse every lease below. It is off
+# for every case but AF, which sets it on purpose.
+export CODESCOUT_GATE_DISK_MIN_FREE_MB=0
 
 POOL="$WORK/pool"
 mkdir -p "$WORK/repo/scripts" "$WORK/repo/bundled" "$WORK/bin" "$WORK/home"
@@ -138,8 +141,28 @@ chmod +x "$WORK/bin/cargo"
 
 # `exec` makes the stub's parent the gate's own bash; the backgrounded `$!` of this
 # FUNCTION is a wrapper subshell, so case D kills the pid the stub records instead.
+#
+# prestamp_slots [VAR=value ...] — a fixture slot is one that was BUILT under the lease's own settings, unless a
+# case says otherwise (AG). A lease empties a slot that holds content and no record of its build settings
+# (lease_gate_target, slot_reset_on_settings_change), so without this every case that fills a slot by hand
+# and expects another rule to keep or remove part of it would see an empty tree. It records the default
+# settings in each slot of the disk pool and of a RAM pool named by $RAMCFG or by a CODESCOUT_GATE_RAM_POOL
+# argument. NO_PRESTAMP=1 turns it off.
+prestamp_slots() {
+    [ -z "${NO_PRESTAMP:-}" ] || return 0
+    local p d
+    for p in "${POOL:-}" $(sed -n 's/^CODESCOUT_GATE_RAM_POOL=//p' "${RAMCFG:-/dev/null}" 2>/dev/null) \
+             $(printf '%s\n' "$@" | sed -n 's/^CODESCOUT_GATE_RAM_POOL=//p'); do
+        [ -n "$p" ] || continue
+        for d in "$p"/slot-[0-9]*/; do
+            [ -d "$d" ] && [ ! -e "${d}.codescout-build-env" ] || continue
+            printf '%s\n' 'debug=line-tables-only incremental=0' > "${d}.codescout-build-env"
+        done
+    done
+}
 run_gate() {
     local tag="$1" sid="$2"; shift 2
+    prestamp_slots "$@"
     local session_env=(CLAUDE_CODE_SESSION_ID="$sid") mode=()
     case "$sid" in
         codex:*) session_env=(CODEX_SESSION_ID="${sid#codex:}") ;;
@@ -386,6 +409,7 @@ echo "K. with-slot.sh runs one command inside a leased slot"
 WITH="$(dirname "$GATE")/with-slot.sh"
 run_with() { # run_with <tag> [VAR=value ...] bash "$WITH" <command...>
     local tag="$1"; shift
+    prestamp_slots "$@"
     scrub_ram_env
     # CODESCOUT_GATE_TMP_PREFLIGHT=off for every case but K2: $WORK lies below the ambient TMPDIR, which may
     # have a `.git` above it on a machine that has the hazard (bug 171ecb0b8c6ffdf8), and with-slot.sh would
@@ -1467,10 +1491,11 @@ eq "U8 a short budget with no neighbour does not refuse a named slot" "$rc" "0"
 eq "U8 and the command ran in that slot" "$(s_target u8e)" "$RAM_U/slot-1"
 rm -f "$WORK/df-cap"; ram_cfg
 
-echo "V. a RAM slot is built with line-tables-only debug info and no incremental; a disk run is not"
-# The settings belong to a KEPT RAM lease only (spec 5): they are exported after the pool rule, so a
-# RAM lease the rule gives up cannot carry them into the disk run. The caller's own value wins, per
-# variable, even an empty one. This shell's own CARGO_* values must not decide the cases.
+echo "V. every slot, RAM or disk, is built with line-tables-only debug info and no incremental"
+# A RAM lease takes them unless CODESCOUT_GATE_RAM_CARGO_ENV=0, a disk lease unless
+# CODESCOUT_GATE_DISK_CARGO_ENV=0 (pool log, 2026-12-14 to 15: 62 disk leases without them held 29 to 31 GB a slot, 443 RAM
+# leases with them 11 to 13 GB, for the same code). They are exported after the pool rule, so the tier a lease
+# ends in decides which knob applies. The caller's own value wins, per variable, even an empty one. This shell's own CARGO_* values must not decide the cases.
 unset CARGO_PROFILE_DEV_DEBUG CARGO_INCREMENTAL
 RAM_V="$WORK/ram-v"; POOL="$WORK/pool-v"; rm -rf "$RAM_V" "$POOL" "$WORK/df-cap"; mkdir -p "$RAM_V"
 ram_src /dev/zram1
@@ -1506,18 +1531,18 @@ eq "V3 and the run was still in the RAM tier" "$(s_target v3 2>/dev/null)" "$RAM
 if hold_lock v4a "$RAM_V/slot-0.lock" && hold_lock v4b "$RAM_V/slot-1.lock"; then
     v_run v4
     eq "V4 with both RAM slots held, the run is on disk" "$(s_target v4 2>/dev/null)" "$POOL/slot-0"
-    eq "V4 and exports neither" "$(v_seen v4)" "<unset> <unset>"
+    eq "V4 and a disk run sees line-tables-only and no incremental too" "$(v_seen v4)" "line-tables-only 0"
     eq "V4 and says why the RAM tier was skipped" "$(grep -c 'RAM tier skipped: all 2 RAM slots are held (CODESCOUT_GATE_RAM_SLOTS)' "$WORK/out-v4")" "1"
     t_release v4a "$RAM_V/slot-0.lock"; t_release v4b "$RAM_V/slot-1.lock"
 else
     no "V4 both locks were held" "hold_lock failed"
 fi
-# V5: the pool rule gives the RAM lease up, and the disk run must not inherit the settings.
+# V5: the pool rule gives the RAM lease up, and the disk run takes the settings by its own knob.
 RAM_U="$RAM_V"; U_KNOBS=(CODESCOUT_GATE_RAM_COLD_MB=8 CODESCOUT_GATE_RAM_GROWTH_MB=2)
 u_fresh; u_cap 5
 v_run v5 "${U_KNOBS[@]}"
 eq "V5 the rule gives the RAM lease up: the run is on disk" "$(s_target v5 2>/dev/null)" "$POOL/slot-0"
-eq "V5 and the disk run sees neither setting" "$(v_seen v5)" "<unset> <unset>"
+eq "V5 and the disk run sees both settings" "$(v_seen v5)" "line-tables-only 0"
 u_fresh; u_cap 9
 v_run v5b "${U_KNOBS[@]}"
 eq "V5 the same budget with room keeps the RAM lease" "$(s_target v5b 2>/dev/null)" "$RAM_V/slot-0"
@@ -1529,10 +1554,20 @@ eq "V6 --slot ram-1 leases RAM slot-1" "$(s_target v6 2>/dev/null)" "$RAM_V/slot
 eq "V6 and sees line-tables-only and no incremental" "$(v_seen v6)" "line-tables-only 0"
 v_run_slot v6b ram-1 CODESCOUT_GATE_RAM_CARGO_ENV=0
 eq "V6 with CODESCOUT_GATE_RAM_CARGO_ENV=0 a named slot gets neither" "$(v_seen v6b)" "<unset> <unset>"
-# A numeric --slot is the disk pool: neither setting.
+# A numeric --slot is the disk pool: it takes the disk knob.
 mkdir -p "$POOL/slot-0"
 v_run_slot v6c 0
-eq "V6 a numeric --slot is the disk pool, with neither setting" "$(v_seen v6c)" "<unset> <unset>"
+eq "V6 a numeric --slot is the disk pool, with both settings" "$(v_seen v6c)" "line-tables-only 0"
+# V7: CODESCOUT_GATE_DISK_CARGO_ENV=0 exports neither on disk; the RAM knob does not reach the disk run.
+v_run_slot v7 0 CODESCOUT_GATE_DISK_CARGO_ENV=0
+eq "V7 CODESCOUT_GATE_DISK_CARGO_ENV=0 exports neither on a disk slot" "$(v_seen v7)" "<unset> <unset>"
+v_run_slot v7b 0 CODESCOUT_GATE_RAM_CARGO_ENV=0
+eq "V7 CODESCOUT_GATE_RAM_CARGO_ENV=0 does not reach a disk slot" "$(v_seen v7b)" "line-tables-only 0"
+# V8: the caller's own values win on disk too, per variable, even an empty one.
+v_run_slot v8 0 CARGO_INCREMENTAL=1
+eq "V8 a preset CARGO_INCREMENTAL=1 stays on disk, the other is still exported" "$(v_seen v8)" "line-tables-only 1"
+v_run_slot v8b 0 CARGO_PROFILE_DEV_DEBUG=full
+eq "V8 a preset CARGO_PROFILE_DEV_DEBUG=full stays on disk, the other is still exported" "$(v_seen v8b)" "full 0"
 eq "V6 and the slot used is the disk slot" "$(s_target v6c 2>/dev/null)" "$POOL/slot-0"
 rm -f "$WORK/df-cap"; ram_cfg
 
@@ -2202,6 +2237,118 @@ eq "AC8 the command ran" "$(ac_ran ac8)" "ran"
 eq "AC8 the larger free slot was emptied" "$(state "$POOL/slot-2/f1")" "gone"
 eq "AC8 the smaller free slot was kept" "$(state "$POOL/slot-1/f1")" "kept"
 rm -rf "$POOL"
+
+echo "AF. a disk lease also leaves the disk a minimum of free space"
+# Bug 2026-12-15: the pool reached 67 GB on a disk that was 91% full, because the budget (131072 MiB) looks at
+# the pool and never at the disk. The rule, in MiB: limit = the size of every slot + the free space of the pool's
+# filesystem (df) - CODESCOUT_GATE_DISK_MIN_FREE_MB (default 20480). A lease is admitted when committed
+# (see AC) <= min(BUDGET, limit). Emptying a free slot lowers committed and leaves limit as it was, because the
+# space it held becomes free. When nothing is left to empty it exits 2 and names the setting. 0 turns the
+# rule off; a value that is not a whole number exits 2. An unreadable df leaves the rule off. A stub `df`
+# prints a fixed free space, so the numbers do not depend on this machine's disk.
+mkdir -p "$WORK/afbin" "$WORK/afbin-broken"
+cat > "$WORK/afbin/df" <<AF_DF
+#!/usr/bin/env bash
+printf 'Filesystem 1048576-blocks Used Available Capacity Mounted on\n'
+printf '/dev/stub 100000 1 %s 1%% /\n' "\$(cat "$WORK/df-af")"
+AF_DF
+printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/afbin-broken/df"
+chmod +x "$WORK/afbin/df" "$WORK/afbin-broken/df"
+af_run() { # af_run <tag> <free MiB> <min free MiB> — AC's lease with a roomy budget (AF tests the free-space rule alone)
+    echo "$2" > "$WORK/df-af"
+    ac_run "$1" CODESCOUT_GATE_DISK_BUDGET_MB=1000000 CODESCOUT_GATE_DISK_MIN_FREE_MB="$3" PATH="$WORK/afbin:$PATH"
+}
+# AF1: slot-0 is the new lease (1 MiB, owes 7), slots 1 and 2 hold 5 fills each (about 11): committed is
+# sizes + 7. With 20 free and 17 kept, limit is sizes + 3, so one free slot must go; the pool then fits.
+POOL="$WORK/pool-af1"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1" 5; ac_slot "$POOL/slot-2" 5
+af_run af1 20 17; eq "AF1 a pool over the free-space limit with a free slot to spare is admitted" "$?" "0"
+eq "AF1 the command ran" "$(ac_ran af1)" "ran"
+eq "AF1 exactly one other free slot was emptied" "$(( $([ "$(state "$POOL/slot-1/f1")" = gone ] && echo 1 || echo 0) + $([ "$(state "$POOL/slot-2/f1")" = gone ] && echo 1 || echo 0) ))" "1"
+# AF2: the same pool, with 40 kept: even with both free slots emptied it does not fit. Exit 2, no command.
+POOL="$WORK/pool-af2"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1" 5; ac_slot "$POOL/slot-2" 5
+af_run af2 20 40; eq "AF2 a disk that cannot keep its minimum free exits 2" "$?" "2"
+eq "AF2 the command did not run" "$(ac_ran af2)" "none"
+eq "AF2 the refusal names the setting" "$(grep -c 'CODESCOUT_GATE_DISK_MIN_FREE_MB' "$WORK/out-af2")" "1"
+flock -n "$POOL/slot-0.lock" true; eq "AF2 the refused run keeps no lock" "$?" "0"
+# AF3: MIN_FREE=0 turns the rule off, whatever the disk says.
+POOL="$WORK/pool-af3"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1" 5; ac_slot "$POOL/slot-2" 5
+af_run af3 1 0; eq "AF3 MIN_FREE=0 admits on a disk with 1 MiB free" "$?" "0"
+eq "AF3 and empties nothing" "$(state "$POOL/slot-1/f1")$(state "$POOL/slot-2/f1")" "keptkept"
+# AF4: a held slot is never emptied for it, and the refusal then stands.
+POOL="$WORK/pool-af4"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1" 5
+if hold_lock af4 "$POOL/slot-1.lock"; then
+    af_run af4 20 40; eq "AF4 a held slot is not emptied and the lease exits 2" "$?" "2"
+    eq "AF4 the held slot is untouched" "$(state "$POOL/slot-1/f1")" "kept"
+else
+    no "the AF4 holder took its lock" "it never did"
+fi
+rm -f "$WORK/hold-af4"
+# AF5: a value that is not a whole number stops the run before any command.
+POOL="$WORK/pool-af5"
+af_run af5 20 20g; eq "AF5 a bad MIN_FREE exits 2" "$?" "2"
+eq "AF5 the command did not run" "$(ac_ran af5)" "none"
+eq "AF5 and the message names the setting" "$(grep -c 'CODESCOUT_GATE_DISK_MIN_FREE_MB' "$WORK/out-af5")" "1"
+# AF6: a df that fails leaves the rule off.
+POOL="$WORK/pool-af6"; ac_slot "$POOL/slot-0"
+ac_run af6 CODESCOUT_GATE_DISK_BUDGET_MB=1000000 CODESCOUT_GATE_DISK_MIN_FREE_MB=999999 PATH="$WORK/afbin-broken:$PATH"; eq "AF6 an unreadable df leaves the rule off" "$?" "0"
+rm -rf "$WORK"/pool-af*
+
+echo "AG. a slot whose build settings changed is emptied before the build, because cargo keeps the old outputs"
+# Measured 2026-12-15 on a small crate: after CARGO_PROFILE_DEV_DEBUG and CARGO_INCREMENTAL changed, the same target
+# dir held 71 MB where a cold build with the new settings held 55 MB, because the hash of every unit changes and the
+# old files stay. A slot that moved to the new settings (pool log: slot-0, 34 GB to 50 GB) then holds both sets. The
+# lease records the two settings in the slot. An UNNAMED lease that finds another record, or content and no record
+# (a slot built before the record existed), empties the tree, keeps the lessee stamp and says so. A NAMED slot
+# (--slot N) is the operator's, to repair or inspect, and is never emptied for this.
+ag_run() { # ag_run <tag> [VAR=value ...] — one anonymous disk lease; the budget is off, nothing else is
+    local tag="$1"; shift
+    rm -f "$WORK/tdir-$tag"
+    run_with "$tag" CODESCOUT_GATE_DISK_BUDGET_MB=0 "$@" bash "$WITH" \
+        sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-$tag"
+}
+ag_run_named() { # ag_run_named <tag> <slot> [VAR=value ...]
+    local tag="$1" slot="$2"; shift 2
+    rm -f "$WORK/tdir-$tag"
+    run_with "$tag" CODESCOUT_GATE_DISK_BUDGET_MB=0 "$@" bash "$WITH" --slot "$slot" \
+        sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-$tag"
+}
+unset CARGO_PROFILE_DEV_DEBUG CARGO_INCREMENTAL
+NO_PRESTAMP=1   # these cases decide for themselves what a slot recorded
+POOL="$WORK/pool-ag"; rm -rf "$POOL"
+# AG1: a slot built with the settings OFF, then leased with them ON, is emptied.
+ag_run ag1a CODESCOUT_GATE_DISK_CARGO_ENV=0; eq "AG1 the first lease (settings off) runs" "$?" "0"
+fill "$POOL/slot-0/debug/deps/warm-old"
+ag_run ag1b; eq "AG1 the lease with the settings on runs" "$?" "0"
+eq "AG1 the output of the old settings is gone" "$(state "$POOL/slot-0/debug/deps/warm-old")" "gone"
+eq "AG1 and the message says the tree was emptied for the settings" "$(grep -c 'build settings' "$WORK/out-ag1b")" "1"
+eq "AG1 the lessee stamp survives" "$(state "$POOL/slot-0/.codescout-lessee")" "kept"
+# AG2: the same settings again keep the tree, and print nothing about it.
+fill "$POOL/slot-0/debug/deps/warm-new"
+ag_run ag2
+eq "AG2 the same settings keep the warm tree" "$(state "$POOL/slot-0/debug/deps/warm-new")" "kept"
+eq "AG2 and the lease says nothing about build settings" "$(grep -c 'build settings' "$WORK/out-ag2")" "0"
+# AG3: a value the caller presets counts as a setting.
+ag_run ag3 CARGO_INCREMENTAL=1
+eq "AG3 a preset CARGO_INCREMENTAL=1 is another setting, so the tree is emptied" "$(state "$POOL/slot-0/debug/deps/warm-new")" "gone"
+# AG4: a slot that holds content and no record (built before the record existed) is emptied once.
+POOL="$WORK/pool-ag4"; rm -rf "$POOL"; ac_slot "$POOL/slot-0" 2
+ag_run ag4a
+eq "AG4 content with no record is emptied" "$(state "$POOL/slot-0/f1")" "gone"
+fill "$POOL/slot-0/f9"
+ag_run ag4b
+eq "AG4 and the next lease keeps what the build wrote" "$(state "$POOL/slot-0/f9")" "kept"
+# AG5: a fresh slot is not reported as emptied.
+POOL="$WORK/pool-ag5"; rm -rf "$POOL"
+ag_run ag5
+eq "AG5 a fresh slot says nothing about build settings" "$(grep -c 'build settings' "$WORK/out-ag5")" "0"
+# AG6: a NAMED slot is never emptied for this, whatever the record says.
+POOL="$WORK/pool-ag6"; rm -rf "$POOL"
+ag_run ag6a
+fill "$POOL/slot-0/debug/deps/warm"
+ag_run_named ag6b 0 CODESCOUT_GATE_DISK_CARGO_ENV=0
+eq "AG6 a named slot keeps its tree when the settings differ" "$(state "$POOL/slot-0/debug/deps/warm")" "kept"
+rm -rf "$WORK"/pool-ag*
+unset NO_PRESTAMP
 
 # AE: the checkout's own `target/debug` is bounded too. Nothing else removes from it: cargo never does,
 # and the slot pool only tends its slots (146G on 2026-12-11).

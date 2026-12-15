@@ -2543,6 +2543,84 @@ async fn a_held_write_does_not_claim_a_checkout_or_a_path_it_did_not_write() {
     );
 }
 
+/// An approved write is called with `path=@ack_*`, a handle that names no file. Its answer must name
+/// the file that the kept input holds: `rel_path: "@ack_…"` read like a write to a file of that name.
+///
+/// Mutation that must kill this: take `write_path` from `input["path"]` as it is, with no look at
+/// the handle, and the answer names the handle again.
+/// `docs/boxes/quality/frictions/2026-12-14-create-file-path-ack-answers-wrote-to-project-root-and-rel.md`
+#[tokio::test]
+async fn an_approved_write_names_the_file_of_its_handle_and_not_the_handle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_root, ctx) = worktree_repo_ctx(&tmp).await;
+    let (target, dir) = if cfg!(windows) {
+        (r"C:\Users\u\.claude\settings.json", r"C:\Users\u\.claude")
+    } else {
+        ("/home/u/.claude/settings.json", "/home/u/.claude")
+    };
+    let handle = ctx.output_buffer.store_pending_write(
+        "edit_file".to_string(),
+        serde_json::json!({ "path": target }),
+        std::path::PathBuf::from(dir),
+    );
+    let tool = WriteEchoTool {
+        name: "edit_file",
+        result: serde_json::json!("ok"),
+    };
+    let content = tool
+        .call_content(serde_json::json!({ "path": handle }), &ctx)
+        .await
+        .unwrap();
+    let text = content[0]
+        .as_text()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    let val: serde_json::Value = serde_json::from_str(&text).expect("the answer is JSON");
+
+    assert_eq!(
+        val.get("abs_path").and_then(|v| v.as_str()),
+        Some(target),
+        "the answer names the file the handle stands for; got {val}"
+    );
+    assert!(
+        val.get("rel_path").is_none() && !text.contains("@ack_"),
+        "the handle names no file; got {val}"
+    );
+}
+
+#[tokio::test]
+async fn create_file_ack_replay_names_the_file_it_wrote() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_root, ctx) = worktree_repo_ctx(&tmp).await;
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let target = outside.join("plan.md");
+    let handle = ctx.output_buffer.store_pending_write(
+        "create_file".into(),
+        serde_json::json!({ "path": target, "content": "approved payload" }),
+        outside,
+    );
+
+    let content = crate::tools::create_file::CreateFile
+        .call_content(serde_json::json!({ "path": handle }), &ctx)
+        .await
+        .unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_str(&content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "approved payload"
+    );
+    assert_eq!(answer["status"], "ok", "{answer}");
+    assert_eq!(
+        answer["abs_path"],
+        crate::util::fs::display_path(&target),
+        "{answer}"
+    );
+    assert!(answer.get("rel_path").is_none(), "{answer}");
+    assert!(answer.get("wrote_to").is_none(), "{answer}");
+}
+
 /// `OP-4` now routes on a write response the pipeline actually produced.
 ///
 /// This replaces `op_4s_path_predicate_cannot_fire_against_a_write_response_today`

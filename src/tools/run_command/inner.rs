@@ -388,9 +388,9 @@ pub(super) struct TeeInjection {
     /// (`SplicePlan::producer_start` was `Some` and the file could be made); read back with
     /// `output::read_producer_status` once the command has ended.
     pub(super) producer_status: Option<TmpfileGuard>,
-    /// Deletes the file `tee` writes its pid to when dropped; `Some` only for a background run
-    /// (`AfterFilter::StopTee`). The filter side stops `tee` once the filter exits and writes `cut`
-    /// there when it was still running; read back with `output::read_tee_stop`.
+    /// Deletes the pid file for `AfterFilter::StopTee` when dropped. The filter side stops
+    /// `tee` on exit and writes `cut` there if `tee` was still running. Read the marker back
+    /// with `output::read_tee_stop`.
     pub(super) tee_stop: Option<TmpfileGuard>,
 }
 
@@ -418,6 +418,40 @@ fn inject_tee(resolved_command: &str, buffer_only: bool) -> anyhow::Result<TeeIn
     inject_tee_in(resolved_command, buffer_only, &tee_dir(), false)
 }
 
+/// GNU tail in follow mode observes a closed stdout pipe even when the file is quiet.
+fn is_tail_follow(command: &str) -> bool {
+    let Ok(words) = crate::platform::posix_tokenize(command) else {
+        return false;
+    };
+    let Some((program, args)) = words.split_first() else {
+        return false;
+    };
+    if program.rsplit('/').next() != Some("tail") {
+        return false;
+    }
+
+    let mut follow = false;
+    for arg in args.iter().take_while(|arg| arg.as_str() != "--") {
+        match arg.as_str() {
+            "--help" | "--version" => return false,
+            "--follow" | "--follow=name" | "--follow=descriptor" => follow = true,
+            _ => {
+                if let Some(flags) = arg
+                    .strip_prefix('-')
+                    .filter(|flags| !flags.starts_with('-'))
+                {
+                    // -n, -c and -s take the rest of the bundle as their value.
+                    follow |= flags
+                        .chars()
+                        .take_while(|flag| !matches!(flag, 'n' | 'c' | 's'))
+                        .any(|flag| matches!(flag, 'f' | 'F'));
+                }
+            }
+        }
+    }
+    follow
+}
+
 /// `inject_tee` with the capture directory as an argument, so a test can hand it one that
 /// cannot be written to without touching process env.
 ///
@@ -431,8 +465,8 @@ fn inject_tee(resolved_command: &str, buffer_only: bool) -> anyhow::Result<TeeIn
 /// must not be handed — and stays a refusal.
 /// docs/issues/archive/2026-09-24-run-command-refuses-a-filtered-command-when-tmp-is-full.md
 ///
-/// `background` picks what the filter side does once the filter exits (`AfterFilter`): the
-/// foreground drains up to the store limit, a background run stops `tee` (`TeeInjection::tee_stop`).
+/// Background jobs and Linux `tail` in follow mode stop `tee` when the filter exits.
+/// Other foreground pipelines drain up to the capture limit.
 pub(super) fn inject_tee_in(
     resolved_command: &str,
     buffer_only: bool,
@@ -466,9 +500,14 @@ pub(super) fn inject_tee_in(
             tmp_dir.display(),
         )))
     };
-    // Made before the capture file, so a refusal here leaves nothing behind. A background run with
-    // no pid file takes no capture: a drain in its place would hold a quiet producer open for good.
-    let tee_stop = if background {
+    // A follow-mode tail needs the same close-on-filter-exit behavior as a background job.
+    let stop_after_filter = background
+        || (cfg!(target_os = "linux")
+            && plan
+                .producer_start
+                .is_some_and(|start| is_tail_follow(&resolved_command[start..pipe_pos])));
+    // Without a pid file, run the plain pipeline instead of keeping a quiet producer open.
+    let tee_stop = if stop_after_filter {
         match side_file(tmp_dir, "codescout-tee-pid-") {
             Some(file) => Some(file),
             None => return Ok(skip(&"the file for the pid of `tee` could not be made")),
@@ -935,8 +974,7 @@ pub(crate) async fn run_command_inner(
         filter: tee_filter,
         prefix: tee_prefix,
         producer_status,
-        // `None` here: only a background run stops `tee`.
-        tee_stop: _,
+        tee_stop,
     } = inject_tee(resolved_command, buffer_only)?;
 
     // --- Step 5: Execute command ---
@@ -1079,12 +1117,13 @@ pub(crate) async fn run_command_inner(
         }
     }));
 
-    match tokio::time::timeout(
+    let outcome = tokio::time::timeout(
         std::time::Duration::from_secs(timeout_secs),
         child_output_fut,
     )
-    .await
-    {
+    .await;
+    let tee_stopped = tee_stop.as_ref().is_some_and(super::output::read_tee_stop);
+    match outcome {
         Ok(Ok(output)) => {
             // Bug bc0cb248b224d1dd: scrub at the ONE point the raw streams become text, so the inline
             // response, the @cmd buffer, test compaction and a background job's `cat @bg_*` all see only
@@ -1114,6 +1153,7 @@ pub(crate) async fn run_command_inner(
                 LateKeys {
                     redacted,
                     tee_skipped,
+                    tee_stopped,
                     // Built here, after the child exited, so `jobs` reports what the read saw.
                     envelope: super::envelope_keys(
                         ctx,
@@ -1217,7 +1257,7 @@ pub(crate) async fn run_command_inner(
                             };
                         let unfiltered = super::output::store_capture(
                             content,
-                            capture_cut,
+                            capture_cut || tee_stopped,
                             original_command,
                             -1,
                             &ctx.output_buffer,

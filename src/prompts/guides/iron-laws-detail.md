@@ -76,10 +76,9 @@ terminal filters are `grep`, `egrep`, `fgrep`, `rg`, `head`, `tail`,
 `sed`, `awk`, `cut`, `wc`, `sort`, `uniq`, `tr`. When the last stage
 is one of them and the first top-level pipe is followed by one plain
 pipeline (nothing after it but `|` stages), the server runs
-`A | ( ulimit -f N; exec tee <capture> ) | { REST; drain; }`. A
-filter that reads to the end (`grep`, `sort`, `tail`) receives the
-whole stream, and `A` runs until it ends or `timeout_secs` expires;
-only an early-exit filter stops `A` near the capture limit (below).
+`A | tee <capture> | REST` with bounded capture and cleanup after
+the filter. A filter that reads to the end receives the whole stream.
+An early-exit filter may cut the capture (below).
 The capture FILE is bounded for every filter: a little over 4 MiB in,
 `tee` stops writing it and keeps feeding the filter. The response
 carries the filtered result and:
@@ -109,11 +108,12 @@ carries the filtered result and:
 
 <!-- @seg iron-law-run-command-early-exit-filter -->
 An early-exit filter (`head`, `sed -n 1,5p`, `grep -m1`) leaves
-part of the stream unread: it does not stop `A` at once, a drain
-after the filter keeps it running and reads at most 4 MiB more, and
-then the pipe closes and `A` stops. The `exit_code` of the
-call is the filter's, as in any pipe without `pipefail`: read
-`producer_exit_code` for the producer's.
+part of the stream unread. A foreground drain reads up to 4 MiB more
+to capture the rest of a finite producer. For a Linux producer such
+as `tail -f log`, or a background pipeline, the filter closes the
+capture when it exits. A cut capture reports `unfiltered_truncated`.
+The call's `exit_code` is the filter's. Read `producer_exit_code` for
+the producer's status when recorded.
 
 <!-- @seg iron-law-run-command-timeout -->
 On `timeout_secs` the server kills the process group and returns the

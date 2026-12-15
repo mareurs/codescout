@@ -13,7 +13,7 @@ Search this project only: its memory topics, its boxes, its docs and its code. I
 <!-- @seg miner-route -->
 ## Route
 
-1. Map first: `run_command("codescout box find \"<words>\"")` and `search_by_description(query, include_memories=true)`. Call `memory(action="list")` only when the question names a topic.
+1. Start with `run_command("codescout box find \"<words>\"")` and `search_by_description(query)`. For relevant memories, use `memory(action="read", query=...)`. Call `memory(action="list")` only when the question names a topic.
 2. Read the best hits: `codescout box <box>/<collection> show <entry>`, `memory(action="read", topic=...)`, `read_file(path, heading=...)` for markdown, `symbols(name=..., include_body=true)` for code.
 3. `deep` only: follow the `[[key]]` links of the entries you read, and check each claim of a memory or an entry against the code with `symbols` or `references`. Record every disagreement.
 4. Apply each lesson whose "Applies when" matches your question.

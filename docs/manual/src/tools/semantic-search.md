@@ -52,7 +52,6 @@ ranked chunks with file path and line range.
 | `limit` | integer | no | `10` | Maximum number of results to return |
 | `offset` | integer | no | `0` | Skip this many results (for pagination) |
 | `scope` | string | no | `"project"` | `"project"`, `"libraries"` for all libraries, `"lib:<name>"` for one, `"all"` for everything |
-| `include_memories` | boolean | no | `false` | Also search semantic memories |
 | `archived` | string | no | `"exclude"` | Select `"exclude"`, `"only"`, or `"include"` for Markdown files under an `archive/` directory. |
 | `include_docs` | boolean | no | `true` | Include indexed Markdown, including docs and trackers. |
 | `project_id` | string | no | — | Filter to a workspace sub-project id. Result `file_path`s are relative to the root `read_file` resolves against, not the sub-project, so they feed `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...` from a sibling member, and member-relative when the call is pinned to the member (`workspace=<member root>`) or the session is focused on it. |
@@ -110,8 +109,9 @@ absolute meaning, so a threshold like "above 0.85 is a strong match" would be
 actively misleading. Judge relevance by rank order and by reading the chunk.
 
 `source` is omitted when it would be `"project"`, and is `"stack"` for ordinary
-hits from the retrieval stack. Memory hits carry their own source value when
-`include_memories` is set.
+hits from the retrieval stack.
+
+Search semantic memories with `memory(action="read", query=...)`.
 
 **Envelope fields:**
 

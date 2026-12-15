@@ -1,0 +1,9 @@
+A1 Known all 11 / 18 | clean 9 / 16 | answers 17 /18 | sensitivity (residual counts for M1,H1): 12 /18
+  per rep Known [4, 3, 4] | calls mean 17.44 | --all used 17 | ran box find 17 | bare none 1 | miner writes 0 | fast >2000B 1 | deep >4000B 2 | contact 2
+  misses by item {'H1': 1, 'H3': 3, 'M1': 3}
+A2 Known all 12 / 18 | clean 10 / 16 | answers 18 /18 | sensitivity (residual counts for M1,H1): 12 /18
+  per rep Known [4, 5, 3] | calls mean 17.06 | --all used 0 | ran box find 18 | bare none 0 | miner writes 1 | fast >2000B 0 | deep >4000B 0 | contact 2
+  misses by item {'E1': 1, 'H3': 3, 'M1': 2}
+baseline H0C Known 9 / 18 | sensitivity 9 / 18
+A1 items with the same Known in all 3 reps: 5 of 6
+A2 items with the same Known in all 3 reps: 4 of 6
