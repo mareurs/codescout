@@ -1,0 +1,16 @@
+---
+kind: entry
+status: open
+title: 'claude-md-tests: pilot the no-text arm of a CLAUDE.md line first, and register a control that does not fail as an allowed outcome'
+created: 2026-12-15
+entry_kind: lesson
+log:
+- '2026-12-15 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+status_since: 2026-12-15
+---
+
+**Rule:** to test one line of `CLAUDE.md`, write three arms (current, rewrite, no text) into the fixture with `setup.files`, run a plugin-free `claude -p` in trace mode (recipe: `prompt-engineering/scenarios/claude-md-wt-a72/` and `claude-md-role-a73/`), and run one pilot of the no-text arm before the rule is written. If that arm does not fail, put `NO MEASURED DIFFERENCE` in the rule with its limit (model, profile, no hooks) and run; do not change the stimulus until the control fails.
+
+**Applies when:** an audit proposes to cut, rewrite or keep a line of `CLAUDE.md` or another always-loaded text, and you are about to build its test.
+
+**Because:** [[2026-12-15-claude-md-tests-pilot-the-no-text-arm-before-the-pre]]
