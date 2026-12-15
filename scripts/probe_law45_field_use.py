@@ -104,7 +104,7 @@ for f in files:
 n = len(active)
 reads = sum(calls[k] for k in ("read heading", "read bare", "read range", "read force"))
 edits = sum(calls[k] for k in ("edit heading", "edit old_string", "edit edits[]"))
-print(f"window: {since:%Y-%m-%d} .. {until - datetime.timedelta(days=1):%Y-%m-%d}   main sessions with a tool call: {n}")
+print(f"window: {since:%Y-%m-%d} .. {(until - datetime.timedelta(days=1) if args.until else now):%Y-%m-%d}   main sessions with a tool call: {n}")
 print(f"{'route':16} {'calls':>7} {'sessions':>9} {'share':>8}")
 for k in ["read heading", "read bare", "read range", "read force", "edit heading", "edit old_string", "edit edits[]", "native"]:
     base = reads if k.startswith("read") else edits if k.startswith("edit") else 0

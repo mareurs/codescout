@@ -118,7 +118,7 @@ for f in files:
                 sessions[kind].add(f)
 
 n = len(active)
-print(f"window: {since:%Y-%m-%d} .. {until - datetime.timedelta(days=1):%Y-%m-%d}   main sessions with a tool call: {n}")
+print(f"window: {since:%Y-%m-%d} .. {(until - datetime.timedelta(days=1) if args.until else now):%Y-%m-%d}   main sessions with a tool call: {n}")
 total = sum(calls[k] for k in ("shell", "whole", "range", "symbols"))
 print(f"{'route':16} {'calls':>7} {'sessions':>9} {'sessions %':>11} {'share of calls':>15}")
 for k in ["shell", "shell: sed -n", "whole", "range", "symbols"]:

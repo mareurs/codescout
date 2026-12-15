@@ -11,7 +11,7 @@ log:
 status_since: 2026-12-15
 ---
 
-**Artifact:** the same two binaries as A-70 (`~/.cache/codescout-ab/{old,new}/codescout`, tree `5665f3519`; old serves laws 1, 4 and 5, new serves 2, 3 and 6) and the same instrument (`prompt-engineering` `scenarios/ab-laws-a70`, config `prompt_tdd.yaml`, plugin-free, sonnet, native tools disallowed, mode trace). Follows A-70, which closed `partial`: every cell was at the floor because `grep` or `symbols` answered each task in one call.
+**Artifact:** the same two binaries as A-70 (`~/.cache/codescout-ab/old/codescout and ~/.cache/codescout-ab/new/codescout`, tree `5665f3519`; old serves laws 1, 4 and 5, new serves 2, 3 and 6) and the same instrument (`prompt-engineering` `scenarios/ab-laws-a70`, config `prompt_tdd.yaml`, plugin-free, sonnet, native tools disallowed, mode trace). Follows A-70, which closed `partial`: every cell was at the floor because `grep` or `symbols` answered each task in one call.
 
 **Why this row.** The operator asked to run harder stimuli before the field window counts. A-68 and A-69 stay merged in `experiments` and in the binary of 2026-12-15 07:26 (operator ran `rb.sh`); this row only tests whether a stimulus can separate the arms.
 
@@ -39,3 +39,5 @@ status_since: 2026-12-15
 **What this bounds.** Law 1 does not bind in a real-MCP session when it is served: the arm with the law fails 10 of 10 on a task that tempts a whole read, and the arm without it fails 9 of 10 with a similar read size. Removing it costs nothing measurable here. For law 4 the cost of removal is still not measured: no run read 20 KB or more with or without the law.
 
 **Not shown:** the field; sessions with `CLAUDE.md` and the companion hooks; any file the heading map does not cover; a model other than sonnet. The prediction (|new - old| <= 3) holds on both stimuli, but s4 could not have failed.
+
+**Binaries (machine-local):** `old` serves laws 1, 2, 3, 4, 5 and 6; `new` serves laws 2, 3 and 6; both are built from tree `5665f3519` (`old` with the law text restored from `23f9a0d79`). If the files are gone, rebuild them with the recipe in `~/work/claude/prompt-engineering/scenarios/ab-laws-a70/README.md`.
