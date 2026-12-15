@@ -1720,7 +1720,22 @@ pub trait Tool: Send + Sync {
                 input
                     .get("path")
                     .and_then(Value::as_str)
-                    .map(str::to_string)
+                    // An approved write is called with `path=@ack_*`, a handle that names no file:
+                    // name the file of the kept input, or none when the handle is gone.
+                    .and_then(|p| {
+                        if crate::tools::output_buffer::looks_like_ack_handle(p) {
+                            ctx.output_buffer
+                                .get_pending_write(p.trim())
+                                .and_then(|kept| {
+                                    kept.input
+                                        .get("path")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_string)
+                                })
+                        } else {
+                            Some(p.to_string())
+                        }
+                    })
             } else {
                 None
             };
