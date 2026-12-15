@@ -2438,20 +2438,34 @@ mod tests {
             n[0].starts_with("ignored stray: `edit` changes the body"),
             "{n:?}"
         );
-        // A flag given twice keeps the last, and one with no value is ignored.
+        // A flag given twice keeps the last, and one with no value is ignored. (`--old` and `--new`
+        // are the exception: a repeat of either is a further pair of the body edit.)
         let (p, n) = notes_of(
             RewriteVerb::Edit,
-            &["cache", "--old", "a", "--old", "b", "--new"],
+            &["cache", "--status", "a", "--status", "b", "--new"],
         );
-        assert_eq!(p.old.as_deref(), Some("b"));
+        assert_eq!(p.status.as_deref(), Some("b"));
         assert_eq!(p.new, None);
         assert_eq!(
             n,
             [
-                "`--old` was given twice; used the last, b, and not a",
+                "`--status` was given twice; used the last, b, and not a",
                 "`--new` had no value; ignored"
             ]
         );
+        // A repeated pair is kept whole and in order: no note, no loss.
+        let (p, n) = notes_of(
+            RewriteVerb::Edit,
+            &[
+                "cache", "--old", "a", "--new", "b", "--old", "c", "--new", "d",
+            ],
+        );
+        assert_eq!((p.old.as_deref(), p.new.as_deref()), (Some("a"), Some("b")));
+        assert_eq!(
+            (p.extra_old, p.extra_new),
+            (vec!["c".to_string()], vec!["d".to_string()])
+        );
+        assert!(n.is_empty(), "{n:?}");
     }
 
     /// The loose words of `now` and `close` reach the entry as its text and its reason.
