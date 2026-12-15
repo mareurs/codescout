@@ -45,7 +45,14 @@ HEAD `aedbab9dd`, binary of the `experiments` checkout. Two git repos `a` and `b
 
 ## Suggested fix
 
-Not decided. Options: (a) an anchor form `<repo>:<path>` that resolves against a sibling repository root and hashes the file at that repository's HEAD; (b) resolve `[[repo/key]]` through the workspace projects and write a cross-repo edge, with a finding when the repository is unknown. Part (b) needs an owner decision on whether `box` may read a sibling repository.
+**Decided 2026-12-15 (operator):** option (b) first, read-only.
+- `[[repo/key]]` and `[[repo/key:TOKEN]]` resolve in the named repository and write an edge; `box check` reports a citation whose repository, document or entry does not exist. The operator wants entries, collections and boxes reachable: an entry by its key, a collection by its readme key (the path joined by `-`, nested ones included), a box by its folder key.
+- A repository name (`.codescout/repo.toml`) resolves along the librarian's scope ladder: the members of the current umbrella first, then any checkout the scan (`identity/checkouts.rs`) finds by name. A linked worktree of the same repository resolves to its main checkout (today `../overseer` and `../overseer-oracle` both declare `overseer`). `overseer` is not a member of `codescout-ecosystem`.
+- Read-only: a box verb never writes into another repository (the write-outside-root hold, T-45).
+- Deferred: option (a), anchors on a file of another repository, and a CLI form to read another repository's boxes (`--repo <name>`, the `gh --repo` pattern).
+- Starts after `2026-12-15-a-box-cannot-hold-a-folder-of-collections-an-address-has-one`, which fixes the key of a nested collection.
+
+Options as filed: (a) an anchor form `<repo>:<path>` that resolves against a sibling repository root and hashes the file at that repository's HEAD; (b) resolve `[[repo/key]]` through the workspace projects and write a cross-repo edge, with a finding when the repository is unknown. Part (b) needs an owner decision on whether `box` may read a sibling repository.
 
 ## Why it matters
 

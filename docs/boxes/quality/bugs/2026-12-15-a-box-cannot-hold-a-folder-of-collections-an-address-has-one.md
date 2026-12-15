@@ -34,6 +34,16 @@ So the topics became flat sibling collections `harness/evals-context-miner` and 
 - `box mv harness/evals-context-miner harness/evals/context-miner --apply` moves an existing flat collection into the group, with its entries and `files/`, and rewrites the citations.
 - The key space (`.codescout/key-space.toml`), `box check`, the layout scripts of the box-layout skill and the derived index read the deeper folders.
 
+**Decisions (2026-12-15, operator):** variant A, nested folders, over a separate box `harness-evals` and over a `group:` readme field.
+- A group folder holds no readme. A folder is a collection or a group, never both; `box check` refuses a collection inside a collection. `place` stays a function of the path alone (the reason the box-collections spec chose a fixed depth).
+- A bare name matches the last segment of a collection path. `x/y` reads as `<box>/<collection>` first, then as a suffix of a collection path. Several matches name every candidate.
+- Any depth, no fixed limit.
+- `scripts` and `files` are refused as a group or collection segment. A group has no `scripts/` of its own in the first version; a core verb on a group runs over its collections.
+- The `/`-address is a CLI form only. Citations stay on keys: the readme key joins the box and the path with `-`, so `[[repo/key]]` reaches a nested collection with one `/`.
+- Order: this first, then cross-repo citations (`2026-12-14-a-box-entry-cannot-refer-to-a-file-or-an-entry-of-another`).
+
+**Impact (measured 2026-12-15):** a newtype for `Address::collection` gave 59 compile errors in 27 files (`cargo check --workspace --all-targets`). The compiler does not see the string layer: `place` (`below.len() != 3`), `key_of` / `collection_readme_parts` (a nested readme would get its folder name as key), `collection_addresses`, `entry_files_of`, `in_scripts_folder`, `names::target_name`. Outside Rust: `COLLECTION_README` in claude-plugins `box-layout/layout_changes.py`, `grown_boxes` in `docs/boxes/scripts/measure.py`, `<box>/<collection>` in `src/prompts/mod.rs` and `src/prompts/guides/context-miner.md`, and decision i of `docs/superpowers/specs/2026-11-24-box-collections-design.md`. Depth-agnostic already: `derived/scan.rs`, `commit.rs`, the `files/` moves of `promote.rs`, the verb tests' `parent.parent`.
+
 **Workaround:** sibling collections with a shared prefix (`evals-<topic>`) and one template (`harness-evals` in overseer `.codescout/box/templates/`).
 
 **Related:** knowledge/horizon `2026-11-24-one-box-holds-several-ledgers-and-streams-runtime-takes` (adopted: one box holds several collections); `docs/superpowers/specs/2026-11-24-box-collections-design.md`.
