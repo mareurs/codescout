@@ -11,7 +11,7 @@
 # Output:
 #   stdout  one row per holder, `PID<TAB>KIND<TAB>CMDLINE`, ordered mux first, then the
 #           other stoppable kinds, then `child`, then `other`. KIND is one of
-#           mux | rust-analyzer | cargo | rustc | sccache | build-output | child | other
+#           mux | rust-analyzer | cargo | rustc | sccache | build-output | lsp | child | other
 #   stderr  the occupancy warning, refusals, `no holders under <path>`, one line per signal
 #           a stop sends (`worktree-remove: signalled <pid> <kind> with SIGTERM`, or
 #           `worktree-remove: could not signal <pid> <kind> (already gone, or not permitted)`),
@@ -55,6 +55,12 @@
 #   whatever its kind, a `cargo` too: the script prints it with `(the parent of this script)`
 #   or `(an ancestor of this script)` and exits 4 before any signal. The script never signals
 #   its own pid, its subshells or an ancestor.
+#   An `lsp` is a holder whose PARENT is a `codescout` that is not a mux and is itself an ancestor of
+#   this script: a language server (bash, typescript, python, ...) that the MCP server running this
+#   script started for this session alone. It is stoppable, and the server starts a new one on its next
+#   use (LspManager::get_or_start replaces a client that is not alive). The same process under a server
+#   that is not an ancestor (a peer's), or under a mux, stays `other`. Without `--stop` the occupancy
+#   warning gains two lines when a row is `lsp`.
 #   A `child` is a process that would be `other` by its command line but descends from a
 #   holder of a stoppable kind: a cold build's C compiler chain (`make`, `cc`, `cc1`, `as`,
 #   `sh configure`) runs under the `cargo` that runs a build script, and ends with it. It is
@@ -261,6 +267,15 @@ kind_of_argv() {
     echo other
 }
 
+# is_session_server PID: succeed when <proc>/PID is a `codescout` MCP server, that is a `codescout` whose
+# argv[1] is not `mux`. The caller has already found PID in the script's own ancestry, so it is the server
+# that runs this script, not a peer's. It reads the first two arguments of the command line only.
+is_session_server() {
+    local a0 a1
+    { IFS= read -r -d '' a0; IFS= read -r -d '' a1; } 2>/dev/null <"$PROC/$1/cmdline"
+    [ "${a0##*/}" = codescout ] && [ "$a1" != mux ]
+}
+
 # kind_rank KIND: the order rows are printed in, mux first and blockers last.
 kind_rank() {
     case $1 in
@@ -269,9 +284,10 @@ kind_rank() {
         cargo) echo 3 ;;
         rustc) echo 4 ;;
         sccache) echo 5 ;;
-        build-output) echo 6 ;;
-        child) echo 7 ;;
-        *) echo 8 ;;
+        lsp) echo 6 ;;
+        build-output) echo 7 ;;
+        child) echo 8 ;;
+        *) echo 9 ;;
     esac
 }
 
@@ -316,7 +332,7 @@ ancestry_of() {
 list_holders() {
     local wt=$1 d pid cwd a hit kind cmd argv_exempt rec parent=$PPID
     local self=" $$ $BASHPID ${WR_SCAN_SELF-} "
-    local -a argv rows=() hpids=() child_pids=()
+    local -a argv rows=() hpids=() child_pids=() lsp_pids=()
     local -A cwds=() hkind=() hcmd=() is_codescout=()
     local cur steps seen anc_done=0
     # Run as a bounded scan (scan_holders), the process above this one is `timeout`, not a
@@ -398,6 +414,12 @@ list_holders() {
             anc_done=1
         fi
         case $ANCESTRY in *" $pid "*) continue ;; esac
+        # A holder whose PARENT is the codescout server that runs this script is a language server of this
+        # session alone: kind `lsp`. A server that is not in the ancestry is a peer's, and a mux is shared.
+        if ppid_of "$pid" && case $ANCESTRY in *" $UP "*) true ;; *) false ;; esac && is_session_server "$UP"; then
+            lsp_pids+=("$pid")
+            continue
+        fi
         cur=$pid
         seen=" $pid "
         steps=0
@@ -415,6 +437,9 @@ list_holders() {
     done
     for pid in "${child_pids[@]+"${child_pids[@]}"}"; do
         hkind[$pid]=child
+    done
+    for pid in "${lsp_pids[@]+"${lsp_pids[@]}"}"; do
+        hkind[$pid]=lsp
     done
     for pid in "${hpids[@]+"${hpids[@]}"}"; do
         rows+=("$(kind_rank "${hkind[$pid]}")"$'\t'"$pid"$'\t'"${hkind[$pid]}"$'\t'"${hcmd[$pid]}")
@@ -753,6 +778,10 @@ main() {
         echo "  Each may have an occupant: a codescout mux is shared by every session working in this"
         echo "  checkout, and stopping it ends their language server. Ask the occupant before"
         echo "  stopping anything."
+        case $'\n'"$holders" in *$'\t'lsp$'\t'*)
+            echo "  lsp rows are language servers that this session's own codescout server started: --stop ends"
+            echo "  them and that server starts a new one on its next use. Nobody else holds them." ;;
+        esac
     } >&2
 
     blockers=$(blockers_of "$holders")

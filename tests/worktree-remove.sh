@@ -1278,6 +1278,42 @@ EOF
     contains "the child's signal line names its kind" "worktree-remove: signalled ${pk} child with SIGTERM" "$ERR"
 }
 
+# The language server of the session's OWN codescout server. The server runs this script (it is an ancestor), so
+# the language server it started belongs to this session alone: `--stop` ends it, and the server starts a new one
+# on its next use (LspManager::get_or_start replaces a client that is not alive). A server that is not an
+# ancestor is a peer's, and its language server stays a blocker; so does one under a mux, which is shared.
+case_a_language_server_of_the_sessions_own_server_is_an_lsp() {
+    echo "a_language_server_of_the_sessions_own_server_is_an_lsp"
+    new_case lsp_own
+    # 5100001 is `codescout start`, the parent of the script's parent. It is outside the worktree, so it is no row.
+    fake 5100001 "$C" codescout start --debug
+    FAKE_PPID=5100001 fake 5100002 "$WT" node /home/u/.local/bin/bash-language-server start
+    PARENT_PPID=5100001 run_with_fake_parent "$C" x
+    eq "exit 3 without --stop" 3 "$RC"
+    eq "the language server of the own server has kind lsp" "lsp" "$(kinds)"
+    contains "the refusal says --stop is safe for an lsp row" "lsp rows" "$ERR"
+    PARENT_PPID=5100001 run_with_fake_parent "$C" x --stop
+    eq "--stop does not refuse it: exit 5 (the fixture pid never exits), not 4" 5 "$RC"
+    contains "it is signalled by kind" "worktree-remove: could not signal 5100002 lsp (already gone, or not permitted)" "$ERR"
+
+    new_case lsp_peer
+    # The same language server under a server that is NOT an ancestor of the script: a peer's.
+    fake 5100011 "$C" codescout start --debug
+    FAKE_PPID=5100011 fake 5100012 "$WT" node /home/u/.local/bin/bash-language-server start
+    PARENT_PPID=5100019 run_with_fake_parent "$C" x
+    eq "a peer's language server stays other" "other" "$(kinds)"
+    PARENT_PPID=5100019 run_with_fake_parent "$C" x --stop
+    eq "--stop refuses it: exit 4" 4 "$RC"
+    lacks "nothing was signalled" "worktree-remove: signalled " "$ERR"
+
+    new_case lsp_mux
+    # Under a mux, which every session of the checkout shares: never an lsp, even when the mux is an ancestor.
+    fake 5100021 "$C" codescout mux --workspace x
+    FAKE_PPID=5100021 fake 5100022 "$WT" node /home/u/.local/bin/bash-language-server start
+    PARENT_PPID=5100021 run_with_fake_parent "$C" x
+    eq "a language server under a mux stays other" "other" "$(kinds)"
+}
+
 case_a_parent_whose_cwd_is_inside_is_a_holder
 case_a_scan_that_blocks_is_bounded
 case_a_failed_final_scan_names_its_outcome
@@ -1314,6 +1350,7 @@ case_a_holder_that_is_not_an_ancestor_is_still_stopped
 case_a_codescout_server_under_a_stoppable_holder_stays_a_blocker
 case_the_ancestor_walk_cap_is_exactly_64
 case_stop_ends_a_c_compile_child_and_removes
+case_a_language_server_of_the_sessions_own_server_is_an_lsp
 
 echo
 echo "passed=$PASS failed=$FAIL"
