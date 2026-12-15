@@ -13,7 +13,7 @@ topics:
 - forward-test
 ---
 
-**Question:** the code changed between the v2 runs and today. Does the same plan review (arm S, no hint) give another result with the binary built on 2026-12-15 12:39 (`sha256 666401137f69…`, from HEAD `780777477`; `registered.binN.txt`, `registered.binR.txt`)? Arm N is a first run of it; arm R repeats N on the same binary to measure the noise of one binary. Same 9 cases, trees, indexes (not rebuilt), plans, prompt, model (`claude-haiku-5-5`) and 3 repetitions as [[2026-12-15-haiku-plan-review-without-code-names-search-called-in-17-of]]. 54 runs, 0.86 USD.
+**Question:** the code changed between the v2 runs and today. Does the same plan review (arm S, no hint) give another result with the binary built on 2026-12-15 12:39 (`sha256 666401137f69…`, from HEAD `780777477`; `registered.binN.txt`, `registered.binR.txt`)? Arm N is a first run of it; arm R repeats N on the same binary to measure the noise of one binary. Same 9 cases, trees, indexes (not rebuilt), plans, prompt, model (`claude-haiku-5-5`) and 3 repetitions as [[2026-12-15-haiku-plan-review-without-code-names-search-called-in-17-of]]. 54 runs, 0.76 USD.
 
 **Funnel (27 runs per arm, Wilson 95%):**
 
