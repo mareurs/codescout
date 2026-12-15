@@ -55,18 +55,14 @@ Chosen by the operator on 2026-12-15: A.
 - **B. One commit hash per box.** The state is a few bytes and `changes` runs `git diff --name-status` on `docs/boxes`. It does not see uncommitted or `commit: batched` writes, a linked worktree has its own branch, and it must read the frontmatter of two versions to tell edited from closed.
 - **C. A hash per box, and a snapshot only for a box whose hash changed.** As exact as A, with a fast "nothing new" path. It has two mechanisms where A has one (IRON LAW 1).
 
-## Calls made by the author (not yet confirmed by the operator)
+## Settled
 
-- A session's own writes show in its next `changes`; no exception.
+Accepted with the design and the plan on 2026-12-15.
+
+- A session's own writes show in its next `changes`.
 - `changes` reads the working tree, not `HEAD`.
 - A linked worktree has its own baseline.
 - The session-start hook prints nothing in the first version.
-## Settled
-
-- A session's own writes show in its next `changes`: yes.
-- `changes` reads the working tree, not `HEAD`: yes.
-- A linked worktree has its own baseline.
-- The session-start hook prints nothing in the first version: yes.
 
 ## Open
 
