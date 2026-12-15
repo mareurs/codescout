@@ -144,18 +144,29 @@ pub(super) struct Reading {
     /// an entry is absent from `snapshot`: a caller that carries its old [`Seen`] over keeps it
     /// from showing as gone or changed.
     pub unreadable: BTreeSet<(String, String)>,
+    /// (collection address, one-line reason) of each collection that `load_collection_lenient`
+    /// refused. Such a collection is in neither `snapshot` nor `unreadable`: a caller that carries
+    /// its old baseline over wholesale keeps it from showing as gone, and names it to the reader.
+    pub unloaded: Vec<(String, String)>,
 }
 
 /// Read every box under `root` as the working tree holds it (not `HEAD`): each collection of
 /// `collection_addresses`, loaded leniently, with each entry that [`rows`] lists (live, terminal
-/// and archived). A collection that does not load is skipped and counts nothing. An entry file that
-/// cannot be read or parsed has no row: it is named in `unreadable` and counted in `unread`.
+/// and archived). A collection that does not load is named in `unloaded` with its reason and
+/// counts nothing. An entry file that cannot be read or parsed has no row: it is named in
+/// `unreadable` and counted in `unread`.
 pub(super) fn read_boxes(root: &Path) -> Reading {
     let mut reading = Reading::default();
     for address in collection_addresses(root) {
         let address = address.to_string();
-        let Ok(loaded) = load_collection_lenient(root, &address) else {
-            continue;
+        let loaded = match load_collection_lenient(root, &address) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                let reason = e.to_string();
+                let reason = reason.lines().next().unwrap_or_default().trim().to_string();
+                reading.unloaded.push((address, reason));
+                continue;
+            }
         };
         let mut kept = BTreeMap::new();
         for row in rows(&loaded) {
@@ -206,15 +217,16 @@ fn key_of_file(rel_path: &str) -> String {
 }
 
 /// The first 16 hex characters of the SHA-256 of `title`, a NUL byte and the text of the file at
-/// `root/rel_path` after its frontmatter. `None` when the file cannot be read or its frontmatter
-/// does not parse.
+/// `root/rel_path` after its frontmatter, with each CRLF of the body read as an LF, so a checkout
+/// that converts line endings does not show every entry as edited. `None` when the file cannot be
+/// read or its frontmatter does not parse.
 fn entry_hash(root: &Path, rel_path: &str, title: &str) -> Option<String> {
     let file = std::fs::read_to_string(root.join(rel_path)).ok()?;
     let (_, body) = frontmatter::parse(&file).ok()?;
     let mut hasher = Sha256::new();
     hasher.update(title.as_bytes());
     hasher.update([0u8]);
-    hasher.update(body.as_bytes());
+    hasher.update(body.replace("\r\n", "\n").as_bytes());
     Some(hex::encode(hasher.finalize())[..16].to_string())
 }
 
@@ -305,11 +317,65 @@ mod tests {
                 status: "fixed".into(),
             }
         );
+        let from_lines: BTreeSet<_> = got.lines.keys().cloned().collect();
+        let from_snapshot: BTreeSet<_> = got
+            .snapshot
+            .iter()
+            .flat_map(|(address, entries)| {
+                entries
+                    .keys()
+                    .map(move |key| (address.clone(), key.clone()))
+            })
+            .collect();
         assert_eq!(
-            got.lines.keys().collect::<Vec<_>>().len(),
-            got.entries,
-            "lines is keyed by exactly the entries of the snapshot"
+            from_lines, from_snapshot,
+            "lines is keyed by exactly the (address, key) pairs of the snapshot"
         );
+    }
+
+    #[test]
+    fn an_archived_entry_is_in_the_snapshot() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.entry_with("k", "live", "Live", "open", "2026-11-10", false);
+        r.entry_with("k", "old", "Old", "fixed", "2026-11-11", true);
+        let got = read_boxes(r.path());
+        assert_eq!(
+            got.snapshot["k/k"].keys().collect::<Vec<_>>(),
+            ["live", "old"],
+            "an archived entry is read like any other"
+        );
+        assert_eq!(got.snapshot["k/k"]["old"].status, "fixed");
+        assert!(got
+            .lines
+            .contains_key(&("k/k".to_string(), "old".to_string())));
+        assert_eq!(got.entries, 2);
+    }
+
+    #[test]
+    fn a_collection_that_does_not_load_is_named_and_does_not_abort_the_others() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.entry_with("k", "one", "First", "open", "2026-11-10", false);
+        // A readme whose frontmatter is broken YAML: the collection does not load.
+        r.write(
+            "docs/boxes/bad/bad/readme.md",
+            "---\ntitle: [unclosed\nlifetime: ledger\n---\nbody\n",
+        );
+        let got = read_boxes(r.path());
+        assert_eq!(got.snapshot.keys().collect::<Vec<_>>(), ["k/k"]);
+        assert_eq!(got.snapshot["k/k"].keys().collect::<Vec<_>>(), ["one"]);
+        assert_eq!(got.unloaded.len(), 1, "{:?}", got.unloaded);
+        assert_eq!(got.unloaded[0].0, "bad/bad");
+        assert!(!got.unloaded[0].1.is_empty());
+        assert!(
+            !got.unloaded[0].1.contains('\n'),
+            "the reason is one line: {:?}",
+            got.unloaded[0].1
+        );
+        assert!(got.unreadable.is_empty());
+        assert_eq!(got.unread, 0);
+        assert_eq!(got.entries, 1);
     }
 
     #[test]
@@ -336,6 +402,31 @@ mod tests {
         );
         assert_ne!(hash_of(&r, "T", "open", "2026-11-10", "two word\n"), base);
         assert_ne!(hash_of(&r, "U", "open", "2026-11-10", "one word\n"), base);
+    }
+
+    #[test]
+    fn the_hash_does_not_depend_on_other_frontmatter_keys() {
+        let r = Repo::new();
+        r.ledger("k");
+        let base = hash_of(&r, "T", "open", "2026-11-10", "one word\n");
+        // `created` changes and a field that `entry_text` never writes is added: the frontmatter
+        // beside the title is not in the hash.
+        r.write(
+            "docs/boxes/k/k/e.md",
+            "---\nentry_kind: f\ntitle: T\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-01-01\nseverity: high\n---\none word\n",
+        );
+        assert_eq!(read_boxes(r.path()).snapshot["k/k"]["e"].hash, base);
+    }
+
+    #[test]
+    fn the_hash_ignores_the_line_ending_of_the_body() {
+        let r = Repo::new();
+        r.ledger("k");
+        let lf = hash_of(&r, "T", "open", "2026-11-10", "one word\nnext line\n");
+        let crlf = hash_of(&r, "T", "open", "2026-11-10", "one word\r\nnext line\r\n");
+        assert_eq!(crlf, lf, "CRLF and LF give one hash");
+        let other = hash_of(&r, "T", "open", "2026-11-10", "two word\r\nnext line\r\n");
+        assert_ne!(other, lf, "a changed word still changes the hash");
     }
 
     #[test]
