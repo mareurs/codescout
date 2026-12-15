@@ -20,7 +20,7 @@ A design that adds a surface, a mode, a format or a guide names which of these i
 
 What a surface must achieve (result quality, audit, context, onboarding, generated text) → [`docs/conventions/what-codescout-owes-an-agent.md`](docs/conventions/what-codescout-owes-an-agent.md).
 
-**File a friction at once.** A retry, a workaround or a refusal that names no fix: in the same turn `codescout box frictions find "<words>"`, then `frictions note --title "<line>" --tool <name>`. Not your slips.
+**File a friction at once.** A retry, a workaround or a refusal that names no fix: in the same turn `codescout box frictions find "<words>"`, then `frictions note --title "<line>" --tool <name>`.
 
 ## What belongs in this file
 
