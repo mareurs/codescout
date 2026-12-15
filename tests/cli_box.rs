@@ -15149,6 +15149,18 @@ fn promote_out_of_a_typed_collection_does_not_advise_a_statuses_line() {
     assert_eq!(item_text(&fx, &key), before, "the refusal wrote: {stdout}");
 }
 
+// `add` takes `--title`, so an agent passes it to `edit` as well: it sets the title.
+// mutation: `rewrite_flags` refuses `--title` as a flag of `edit`.
+#[test]
+fn edit_takes_title_as_a_flag_as_add_does() {
+    let fx = typed_ledger(TYPED_BUGS);
+    let key = file_item(&fx, "bug", "Old title", "body\n", &["--severity", "low"]);
+    done(&fx, &["edit", &key, "--title", "A new title"]);
+    let text = item_text(&fx, &key);
+    assert!(text.contains("title: A new title"), "{text}");
+    assert!(!text.contains("Old title"), "{text}");
+}
+
 // mutation: `moved` does not call `natural::apply`.
 #[test]
 fn fix_closes_a_bug_and_asks_nothing_close_does_not_ask() {

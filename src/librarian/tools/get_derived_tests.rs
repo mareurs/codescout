@@ -611,6 +611,22 @@ async fn get_links_on_the_derived_path_come_from_the_index() {
         json!({"outgoing": [], "incoming": [bad, other]}),
         "{inward}"
     );
+    // The answer names its two lists `incoming` and `outgoing`, so an agent passes those words back:
+    // they mean `in` and `out`.
+    // mutation: `checked_links_direction` refuses `incoming` and `outgoing`.
+    for (spelled, canonical) in [("incoming", "in"), ("outgoing", "out")] {
+        let said = got(
+            &ctx,
+            json!({"id": "plan", "include_links": true, "links_direction": spelled}),
+        )
+        .await;
+        let meant = got(
+            &ctx,
+            json!({"id": "plan", "include_links": true, "links_direction": canonical}),
+        )
+        .await;
+        assert_eq!(said["links"], meant["links"], "{spelled}: {said}");
+    }
     let labelled = got(
         &ctx,
         json!({"id": "plan", "include_links": true, "links_rel": "depends_on"}),

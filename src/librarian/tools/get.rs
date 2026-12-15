@@ -276,17 +276,18 @@ impl Args {
     }
 }
 
-/// `links_direction` as given (`None` is `both`), refused unless it is `out`, `in` or `both`
-/// (E4d-R6).
-pub(super) fn checked_links_direction(direction: Option<&str>) -> Result<&str> {
-    let direction = direction.unwrap_or("both");
-    if !matches!(direction, "out" | "in" | "both") {
-        return Err(LibrarianRecoverableError::new(format!(
-            "invalid links_direction '{}' — must be \"out\", \"in\", or \"both\"",
-            direction
-        )));
+/// `links_direction` as given (`None` is `both`) as `out`, `in` or `both`, refused otherwise
+/// (E4d-R6). The answer names its lists `outgoing` and `incoming`, so those two words mean `out` and
+/// `in`.
+pub(super) fn checked_links_direction(direction: Option<&str>) -> Result<&'static str> {
+    match direction.unwrap_or("both") {
+        "out" | "outgoing" => Ok("out"),
+        "in" | "incoming" => Ok("in"),
+        "both" => Ok("both"),
+        other => Err(LibrarianRecoverableError::new(format!(
+            "invalid links_direction '{other}' — must be \"out\", \"in\", or \"both\""
+        ))),
     }
-    Ok(direction)
 }
 
 /// The newest event of a document, as the answer's `latest_event` shows it.
