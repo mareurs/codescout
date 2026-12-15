@@ -192,7 +192,10 @@ pub fn head_blob(root: &Path, base: &str, rel: &str) -> Result<Blob> {
     }
 }
 
-fn session_file_name(session: &str) -> Result<String> {
+/// Whether `session` can name a file of the state folders: not empty, not `.` or `..`, and with no
+/// path separator or NUL. The one rule for every per-session file (`<session>.jsonl`,
+/// `<session>.last`, the baseline of `changes`).
+pub(super) fn valid_session_name(session: &str) -> Result<()> {
     if session.is_empty()
         || session == "."
         || session == ".."
@@ -200,6 +203,11 @@ fn session_file_name(session: &str) -> Result<String> {
     {
         bail!("`{session}` is not usable as a session file name");
     }
+    Ok(())
+}
+
+fn session_file_name(session: &str) -> Result<String> {
+    valid_session_name(session)?;
     Ok(format!("{session}.jsonl"))
 }
 
@@ -805,6 +813,18 @@ mod tests {
             files.iter().all(|f| f == ".gitignore"),
             "nothing was written: {files:?}"
         );
+    }
+
+    #[test]
+    fn one_rule_names_a_usable_session_for_every_session_file() {
+        for bad in ["", ".", "..", "a/b", "a\\b", "a\0b"] {
+            assert!(valid_session_name(bad).is_err(), "{bad:?}");
+            assert!(session_file_name(bad).is_err(), "{bad:?}");
+        }
+        for good in ["s1", "0a1b2c3d-4e5f", "a.b", "...", "a b"] {
+            assert!(valid_session_name(good).is_ok(), "{good:?}");
+            assert_eq!(session_file_name(good).unwrap(), format!("{good}.jsonl"));
+        }
     }
 
     #[test]

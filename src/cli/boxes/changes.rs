@@ -1,19 +1,25 @@
-//! `codescout box changes`: the pure diff of two snapshots of the boxes.
+//! `codescout box changes`: the pure diff of two snapshots of the boxes, the reader of the boxes
+//! and the per-session baseline file.
 //!
 //! A [`Snapshot`] maps each collection address to its entries, each entry key to what a session
 //! saw of it ([`Seen`]: the status and a hash of the file). [`diff`] compares the snapshot a
 //! session saw last with the one of the working tree now and says what was added, edited, moved
-//! to another status or removed. It does no I/O.
+//! to another status or removed; it does no I/O. [`read_boxes`] reads the snapshot of the working
+//! tree. [`load`] and [`store`] keep what a session saw in `.codescout/box/state/seen`.
 
 // Task 4 wires these in.
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::batch::valid_session_name;
+use super::run_verb::make_state_dir;
 use crate::librarian::identity::key::key_of;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
@@ -228,6 +234,78 @@ fn entry_hash(root: &Path, rel_path: &str, title: &str) -> Option<String> {
     hasher.update([0u8]);
     hasher.update(body.replace("\r\n", "\n").as_bytes());
     Some(hex::encode(hasher.finalize())[..16].to_string())
+}
+
+/// The folder of the baselines of `changes`, one `<session>.json` per session. It sits beside
+/// [`BATCH_DIR`](super::batch::BATCH_DIR) in the state folder, which git ignores.
+pub(super) const SEEN_DIR: &str = ".codescout/box/state/seen";
+
+/// A baseline file that has not been written for this long belongs to a session that is over;
+/// [`store`] removes it.
+const SEEN_KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// What a session saw when it last ran `changes`: when, and every collection it was shown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Stored {
+    /// When the baseline was taken, RFC 3339 in UTC (`2026-12-15T09:30:00Z`).
+    pub taken: String,
+    /// The snapshot the session saw, by collection address.
+    pub collections: Snapshot,
+}
+
+/// The baseline file of `session` under `root`: `<root>/.codescout/box/state/seen/<session>.json`.
+/// Refuses a session that is no usable file name (empty, `.`, `..`, or holding a path separator).
+pub(super) fn seen_path(root: &Path, session: &str) -> Result<PathBuf> {
+    valid_session_name(session)?;
+    Ok(root.join(SEEN_DIR).join(format!("{session}.json")))
+}
+
+/// The baseline of `session`. `None` when there is none: the file is absent, cannot be read, does
+/// not parse as a [`Stored`], or the session is no usable file name. A caller treats all of them
+/// alike, as no baseline, and writes a new one with [`store`].
+pub(super) fn load(root: &Path, session: &str) -> Option<Stored> {
+    let text = std::fs::read_to_string(seen_path(root, session).ok()?).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Write `stored` as the baseline of `session`, atomically, making the folder (with a
+/// `.gitignore` of `*`) on first use. Then remove the baselines in the folder that are older than
+/// 14 days; a file that cannot be removed is left for the next call.
+pub(super) fn store(root: &Path, session: &str, stored: &Stored) -> Result<()> {
+    let path = seen_path(root, session)?;
+    let dir = root.join(SEEN_DIR);
+    make_state_dir(&dir)?;
+    let text = serde_json::to_string(stored).context("cannot serialise the baseline")?;
+    crate::util::fs::atomic_write(&path, &format!("{text}\n"))
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    remove_stale(&dir);
+    Ok(())
+}
+
+/// Remove each `*.json` file of `dir` last written more than [`SEEN_KEEP`] ago. The `.gitignore`
+/// and anything that is not a regular `.json` file stay.
+fn remove_stale(dir: &Path) {
+    let Some(cutoff) = SystemTime::now().checked_sub(SEEN_KEEP) else {
+        return;
+    };
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let path = entry.path();
+        if !matches!(path.extension(), Some(ext) if ext == "json") {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .ok()
+            .filter(|meta| meta.is_file())
+            .and_then(|meta| meta.modified().ok())
+            .is_some_and(|written| written < cutoff);
+        if stale {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -689,5 +767,152 @@ mod tests {
             ("k/adr", &[("x", "accepted", "h3")]),
         ]);
         assert!(diff(&old, &old.clone(), &lines_of(&old)).is_empty());
+    }
+
+    fn stored(taken: &str) -> Stored {
+        Stored {
+            taken: taken.into(),
+            collections: snap(&[
+                ("k/k", &[("one", "open", "aaaa"), ("two", "fixed", "bbbb")]),
+                ("m/m", &[]),
+            ]),
+        }
+    }
+
+    /// Set the mtime of the baseline of `session` to `days` days ago.
+    fn age(root: &Path, session: &str, days: u64) {
+        let when = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+        filetime::set_file_mtime(
+            seen_path(root, session).unwrap(),
+            filetime::FileTime::from_system_time(when),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn store_then_load_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let want = stored("2026-12-15T09:30:00Z");
+        store(dir.path(), "s1", &want).unwrap();
+        assert_eq!(load(dir.path(), "s1"), Some(want.clone()));
+        assert_eq!(load(dir.path(), "s2"), None, "another session has none");
+        let again = stored("2026-12-16T10:00:00Z");
+        store(dir.path(), "s1", &again).unwrap();
+        assert_eq!(load(dir.path(), "s1"), Some(again), "a store replaces");
+        assert!(
+            dir.path().join(SEEN_DIR).join(".gitignore").is_file(),
+            "git ignores the folder"
+        );
+        let mut files: Vec<_> = std::fs::read_dir(dir.path().join(SEEN_DIR))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        assert_eq!(files, [".gitignore", "s1.json"], "no staging file is left");
+    }
+
+    #[test]
+    fn the_state_file_has_one_known_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        store(dir.path(), "s1", &stored("2026-12-15T09:30:00Z")).unwrap();
+        let text = std::fs::read_to_string(seen_path(dir.path(), "s1").unwrap()).unwrap();
+        let got: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            got,
+            serde_json::json!({
+                "taken": "2026-12-15T09:30:00Z",
+                "collections": {
+                    "k/k": {
+                        "one": {"status": "open", "hash": "aaaa"},
+                        "two": {"status": "fixed", "hash": "bbbb"}
+                    },
+                    "m/m": {}
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn seen_dir_sits_in_the_state_folder() {
+        assert_eq!(
+            SEEN_DIR,
+            format!("{}/seen", crate::cli::boxes::names::STATE_DIR)
+        );
+        assert_eq!(
+            seen_path(Path::new("/r"), "s1").unwrap(),
+            Path::new("/r/.codescout/box/state/seen/s1.json")
+        );
+    }
+
+    #[test]
+    fn a_corrupt_file_loads_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        for (i, text) in [
+            "",
+            "not json",
+            "{\"taken\": \"x\"}",
+            "{\"taken\": 1, \"collections\": {}}",
+            "{\"taken\": \"x\", \"collections\": {\"a\": {\"e\": {\"status\": \"s\"}}}}",
+            "[1, 2",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let session = format!("s{i}");
+            let path = seen_path(dir.path(), &session).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(load(dir.path(), &session), None, "{text:?}");
+        }
+        // A file that is not a regular file cannot be read either.
+        let folder = seen_path(dir.path(), "dir").unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(load(dir.path(), "dir"), None);
+        // A corrupt baseline is replaced by the next store.
+        let want = stored("2026-12-15T09:30:00Z");
+        store(dir.path(), "s1", &want).unwrap();
+        assert_eq!(load(dir.path(), "s1"), Some(want));
+    }
+
+    #[test]
+    fn a_session_name_with_a_slash_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for bad in ["a/b", "../x", "a\\b", "", ".", "..", "a\0b"] {
+            assert!(seen_path(dir.path(), bad).is_err(), "{bad:?}");
+            assert!(
+                store(dir.path(), bad, &stored("2026-12-15T09:30:00Z")).is_err(),
+                "{bad:?}"
+            );
+            assert_eq!(load(dir.path(), bad), None, "{bad:?}");
+        }
+        assert!(
+            !dir.path().join(".codescout").exists(),
+            "a refused name writes nothing"
+        );
+    }
+
+    #[test]
+    fn store_removes_files_older_than_14_days_and_keeps_newer_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = stored("2026-12-15T09:30:00Z");
+        for session in ["old", "fresh", "ancient"] {
+            store(dir.path(), session, &s).unwrap();
+        }
+        age(dir.path(), "old", 15);
+        age(dir.path(), "fresh", 13);
+        age(dir.path(), "ancient", 40);
+        // A file of the folder that is no baseline stays, however old.
+        let keep = dir.path().join(SEEN_DIR).join("notes.txt");
+        std::fs::write(&keep, "x").unwrap();
+        filetime::set_file_mtime(&keep, filetime::FileTime::from_unix_time(1000, 0)).unwrap();
+        let gitignore = dir.path().join(SEEN_DIR).join(".gitignore");
+        filetime::set_file_mtime(&gitignore, filetime::FileTime::from_unix_time(1000, 0)).unwrap();
+        store(dir.path(), "now", &s).unwrap();
+        assert_eq!(load(dir.path(), "old"), None, "15 days old is removed");
+        assert_eq!(load(dir.path(), "ancient"), None, "40 days old is removed");
+        assert_eq!(load(dir.path(), "fresh"), Some(s.clone()), "13 days stays");
+        assert_eq!(load(dir.path(), "now"), Some(s));
+        assert!(keep.is_file(), "a file that is no baseline stays");
+        assert!(gitignore.is_file(), "the .gitignore stays");
     }
 }
