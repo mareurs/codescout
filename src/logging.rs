@@ -29,13 +29,13 @@ pub fn rotate_logs(dir: &Path) {
     let _ = std::fs::rename(dir.join("debug.log"), dir.join("debug.log.1"));
 }
 
-/// Generate a 4-hex-char random instance ID for log file naming.
-/// Uses std::hash::RandomState which is randomly seeded per process.
-fn generate_instance_id() -> String {
+/// Pick the first candidate for a diagnostic log's 4-hex-character ID.
+/// The log file is reserved separately because a random candidate can collide.
+fn generate_instance_id() -> u16 {
     use std::hash::{BuildHasher, Hasher};
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_usize(std::process::id() as usize);
-    format!("{:04x}", hasher.finish() as u16)
+    hasher.finish() as u16
 }
 
 /// Rotate diagnostic log files: keep the 6 most recent by mtime.
@@ -96,11 +96,27 @@ impl SizeRotatingFile {
     const KEEP: u32 = 3;
 
     fn open(path: PathBuf, max_bytes: u64) -> std::io::Result<Self> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&path)?;
+        Self::open_with(
+            path,
+            max_bytes,
+            std::fs::OpenOptions::new().create_new(true),
+        )
+    }
+
+    fn open_truncating(path: PathBuf, max_bytes: u64) -> std::io::Result<Self> {
+        Self::open_with(
+            path,
+            max_bytes,
+            std::fs::OpenOptions::new().create(true).truncate(true),
+        )
+    }
+
+    fn open_with(
+        path: PathBuf,
+        max_bytes: u64,
+        options: &mut std::fs::OpenOptions,
+    ) -> std::io::Result<Self> {
+        let file = options.write(true).open(&path)?;
         Ok(Self {
             path,
             file,
@@ -132,6 +148,23 @@ fn numbered(path: &Path, n: u32) -> PathBuf {
     let mut s = path.as_os_str().to_os_string();
     s.push(format!(".{n}"));
     PathBuf::from(s)
+}
+
+fn open_diagnostic_log(dir: &Path, first_id: u16) -> std::io::Result<(String, SizeRotatingFile)> {
+    for offset in 0..=u16::MAX {
+        let id = format!("{:04x}", first_id.wrapping_add(offset));
+        let path = dir.join(format!("diagnostic-{id}.log"));
+        match SizeRotatingFile::open(path, MAX_LOG_BYTES) {
+            Ok(file) => return Ok((id, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "all diagnostic log IDs are already in use",
+    ))
 }
 
 impl std::io::Write for SizeRotatingFile {
@@ -277,7 +310,7 @@ pub fn init(debug: bool) -> LoggingGuards {
     // --- Debug file layer (DEBUG level) ---
     let debug_layer = if debug {
         rotate_logs(&log_dir);
-        match SizeRotatingFile::open(log_dir.join("debug.log"), MAX_LOG_BYTES) {
+        match SizeRotatingFile::open_truncating(log_dir.join("debug.log"), MAX_LOG_BYTES) {
             Ok(file) => {
                 let (non_blocking, guard) = tracing_appender::non_blocking(file);
                 guards.push(guard);
@@ -301,13 +334,11 @@ pub fn init(debug: bool) -> LoggingGuards {
     let mut instance_id = None;
     let diagnostic_layer = if debug {
         rotate_diagnostic_logs(&log_dir);
-        let id = generate_instance_id();
-        let filename = format!("diagnostic-{id}.log");
-        match SizeRotatingFile::open(log_dir.join(&filename), MAX_LOG_BYTES) {
-            Ok(file) => {
+        match open_diagnostic_log(&log_dir, generate_instance_id()) {
+            Ok((id, file)) => {
+                DIAGNOSTIC_PATH.set(file.path.clone()).ok();
                 let (non_blocking, guard) = tracing_appender::non_blocking(file);
                 guards.push(guard);
-                DIAGNOSTIC_PATH.set(log_dir.join(&filename)).ok();
                 instance_id = Some(id);
                 Some(
                     tracing_subscriber::fmt::layer()
@@ -317,7 +348,10 @@ pub fn init(debug: bool) -> LoggingGuards {
                 )
             }
             Err(e) => {
-                eprintln!("codescout: could not open diagnostic log {filename}: {e}");
+                eprintln!(
+                    "codescout: could not open diagnostic log in {}: {e}",
+                    log_dir.display()
+                );
                 None
             }
         }
@@ -487,22 +521,44 @@ mod tests {
     }
 
     #[test]
-    fn generate_instance_id_is_4_hex_chars() {
-        let id = super::generate_instance_id();
-        assert_eq!(id.len(), 4, "instance ID must be 4 chars: got '{id}'");
-        assert!(
-            id.chars().all(|c| c.is_ascii_hexdigit()),
-            "instance ID must be hex: got '{id}'"
+    fn diagnostic_log_open_preserves_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diagnostic-a123.log");
+        std::fs::write(&path, "previous diagnostics").unwrap();
+
+        let result = super::SizeRotatingFile::open(path.clone(), super::MAX_LOG_BYTES);
+
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "previous diagnostics"
+        );
+        assert_eq!(
+            result.err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::AlreadyExists)
         );
     }
 
     #[test]
-    fn generate_instance_id_varies_across_calls() {
-        // RandomState is randomly seeded, so two calls should differ.
-        // There's a 1/65536 chance of collision — acceptable for a test.
-        let a = super::generate_instance_id();
-        let b = super::generate_instance_id();
-        assert_ne!(a, b, "instance IDs should vary across calls");
+    fn diagnostic_log_retries_an_occupied_id_and_keeps_the_file() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let occupied = dir.path().join("diagnostic-ffff.log");
+        std::fs::write(&occupied, "previous diagnostics").unwrap();
+
+        let (id, mut file) = super::open_diagnostic_log(dir.path(), u16::MAX).unwrap();
+        file.write_all(b"new diagnostics").unwrap();
+        file.flush().unwrap();
+
+        assert_eq!(id, "0000");
+        assert_eq!(
+            std::fs::read_to_string(&occupied).unwrap(),
+            "previous diagnostics"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("diagnostic-0000.log")).unwrap(),
+            "new diagnostics"
+        );
     }
 
     #[test]
