@@ -3,7 +3,10 @@
 //! The index of the checkout being read is opened `immutable=1`: SQLite reads the main file
 //! only, takes no lock and creates no `-shm` or `-wal` file, so the open works in a folder the
 //! user cannot write to and leaves every file of that checkout as it was. The price is that rows
-//! still in the write-ahead log are not seen: the view is the last checkpointed commit.
+//! still in the write-ahead log are not seen: the view is the last checkpointed commit. While the
+//! owner of the index checkpoints, an immutable reader can read a torn file and SQLite may then
+//! return wrong rows without an error, so a caller treats a missing answer as uncertain and
+//! confirms it by a second read.
 //! [`schema::open`] is never called here, because it creates the file, switches it to WAL and may
 //! empty an index of an older schema.
 
@@ -12,6 +15,7 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags};
 
 use super::schema::{derived_catalog_in, SCHEMA_VERSION};
+use crate::librarian::identity::key::Key;
 
 /// The derived index of another checkout, opened for reading only.
 pub(crate) struct Foreign {
@@ -79,7 +83,8 @@ pub(crate) fn open(git_root: &Path) -> Result<Foreign, NotServed> {
 
 /// The index file at `path` as a read-only, immutable connection.
 fn open_immutable(path: &Path) -> Result<Connection, NotServed> {
-    let mut url = url::Url::from_file_path(path).map_err(|()| not_served(UNREADABLE))?;
+    let path = std::path::absolute(path).map_err(|_| not_served(UNREADABLE))?;
+    let mut url = url::Url::from_file_path(&path).map_err(|()| not_served(UNREADABLE))?;
     url.set_query(Some("immutable=1"));
     Connection::open_with_flags(
         url.as_str(),
@@ -88,6 +93,64 @@ fn open_immutable(path: &Path) -> Result<Connection, NotServed> {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| classify(&e))
+}
+
+/// What a key (and a token) names in an index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lookup {
+    /// One document holds the key, and, when a token was asked, defines it.
+    Found,
+    /// No document holds the key.
+    NoKey,
+    /// More than one document holds the key, or the index records a `duplicate_key` for it.
+    AmbiguousKey,
+    /// One document holds the key and does not define the token.
+    NoToken,
+}
+
+/// Look `key` up in the index of `conn`, and `token` in the document that holds it.
+///
+/// Reads `document`, `problem` and `entry` only.
+pub(crate) fn lookup(
+    conn: &Connection,
+    key: &Key,
+    token: Option<&str>,
+) -> rusqlite::Result<Lookup> {
+    let mut stmt = conn.prepare("SELECT rel_path FROM document WHERE \"key\" = ?1 LIMIT 2")?;
+    let holders: Vec<String> = stmt
+        .query_map([key.as_str()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let collision: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM problem WHERE kind = 'duplicate_key' AND \"key\" = ?1)",
+        [key.as_str()],
+        |r| r.get(0),
+    )?;
+    if collision || holders.len() > 1 {
+        return Ok(Lookup::AmbiguousKey);
+    }
+    let Some(rel_path) = holders.first() else {
+        return Ok(Lookup::NoKey);
+    };
+    let Some(token) = token else {
+        return Ok(Lookup::Found);
+    };
+    let defined: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM entry WHERE rel_path = ?1 AND token = ?2)",
+        [rel_path.as_str(), token],
+        |r| r.get(0),
+    )?;
+    Ok(if defined {
+        Lookup::Found
+    } else {
+        Lookup::NoToken
+    })
+}
+
+/// The commit `HEAD` of the checkout at `git_root`, read from its repository; `None` on any error.
+pub(crate) fn head_sha(git_root: &Path) -> Option<String> {
+    let repo = git2::Repository::open(git_root).ok()?;
+    let id = repo.head().ok()?.peel_to_commit().ok()?.id();
+    Some(id.to_string())
 }
 
 /// A file SQLite reads as no database is "not a derived index"; any other failure is unreadable.
@@ -106,6 +169,7 @@ fn classify(e: &rusqlite::Error) -> NotServed {
 mod tests {
     use super::*;
     use crate::librarian::derived::{reader, testkit};
+    use crate::librarian::identity::key::Key;
 
     /// A checkout named `target` whose index is built.
     fn target() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -138,6 +202,134 @@ mod tests {
             })
             .collect();
         out.sort();
+        let dir = std::fs::metadata(root.join(".codescout")).unwrap();
+        out.push((".".to_owned(), 0, dir.modified().unwrap()));
+        out
+    }
+
+    fn key(s: &str) -> Key {
+        Key::parse(s).unwrap()
+    }
+
+    /// Two documents (`alpha`, `beta`); `alpha` holds the entry `F-3`.
+    fn two_documents() -> testkit::Built {
+        testkit::build_files(&[
+            ("docs/alpha.md", "## F-3 — first\n\ntext\n"),
+            ("docs/trackers/beta.md", "# Beta\n"),
+        ])
+    }
+
+    #[test]
+    fn a_document_key_is_found() {
+        let b = two_documents();
+        assert_eq!(lookup(&b.conn, &key("alpha"), None).unwrap(), Lookup::Found);
+        assert_eq!(lookup(&b.conn, &key("beta"), None).unwrap(), Lookup::Found);
+    }
+
+    #[test]
+    fn an_unknown_key_is_no_key() {
+        let b = two_documents();
+        assert_eq!(lookup(&b.conn, &key("gamma"), None).unwrap(), Lookup::NoKey);
+        assert_eq!(
+            lookup(&b.conn, &key("gamma"), Some("F-3")).unwrap(),
+            Lookup::NoKey
+        );
+    }
+
+    #[test]
+    fn a_token_of_the_document_is_found() {
+        let b = two_documents();
+        assert_eq!(
+            lookup(&b.conn, &key("alpha"), Some("F-3")).unwrap(),
+            Lookup::Found
+        );
+    }
+
+    #[test]
+    fn an_unknown_token_is_no_token() {
+        let b = two_documents();
+        assert_eq!(
+            lookup(&b.conn, &key("alpha"), Some("F-9")).unwrap(),
+            Lookup::NoToken
+        );
+        assert_eq!(
+            lookup(&b.conn, &key("beta"), Some("F-3")).unwrap(),
+            Lookup::NoToken,
+            "the token belongs to another document"
+        );
+    }
+
+    #[test]
+    fn a_key_that_two_documents_hold_is_ambiguous() {
+        let b = testkit::build_files(&[
+            ("docs/alpha.md", "## F-3 — first\n"),
+            ("docs/x/alpha.md", "# Alpha two\n"),
+        ]);
+        let problems: i64 = b
+            .conn
+            .query_row(
+                "SELECT count(*) FROM problem WHERE kind = 'duplicate_key' AND \"key\" = 'alpha'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(problems, 1, "precondition: the index records the collision");
+        assert_eq!(
+            lookup(&b.conn, &key("alpha"), None).unwrap(),
+            Lookup::AmbiguousKey
+        );
+        assert_eq!(
+            lookup(&b.conn, &key("alpha"), Some("F-3")).unwrap(),
+            Lookup::AmbiguousKey
+        );
+    }
+
+    #[test]
+    fn a_collision_problem_row_alone_makes_the_key_ambiguous() {
+        let b = two_documents();
+        b.conn
+            .execute(
+                "INSERT INTO problem (kind, \"key\", rel_paths, origin) \
+                 VALUES ('duplicate_key', 'alpha', '[]', 'x')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            lookup(&b.conn, &key("alpha"), None).unwrap(),
+            Lookup::AmbiguousKey
+        );
+    }
+
+    #[test]
+    fn head_sha_reads_the_commit_of_a_checkout() {
+        let (_tmp, root) = target();
+        let expected = testkit::git(&root, &["rev-parse", "HEAD"]);
+        assert_eq!(super::head_sha(&root).as_deref(), Some(expected.trim()));
+        let plain = tempfile::tempdir().unwrap();
+        assert_eq!(super::head_sha(plain.path()), None);
+    }
+
+    #[test]
+    fn a_relative_git_root_is_served() {
+        let (_tmp, root) = target();
+        let cwd = std::env::current_dir().unwrap();
+        let rel = pathdiff_relative(&cwd, &root);
+        assert!(rel.is_relative(), "precondition: {rel:?}");
+        assert_eq!(open(&rel).unwrap().repo_name, "target");
+    }
+
+    /// `to` as a path relative to `from`, both absolute.
+    fn pathdiff_relative(from: &Path, to: &Path) -> std::path::PathBuf {
+        let from: Vec<_> = from.components().collect();
+        let to: Vec<_> = to.components().collect();
+        let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+        let mut out = std::path::PathBuf::new();
+        for _ in common..from.len() {
+            out.push("..");
+        }
+        for c in &to[common..] {
+            out.push(c);
+        }
         out
     }
 
@@ -235,9 +427,10 @@ mod tests {
         let old = head_sha(&root);
         let writer = Connection::open(root.join(".codescout/derived.db")).unwrap();
         writer.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
-        writer
+        let changed = writer
             .execute("UPDATE checkout SET commit_sha = ?1", [&"f".repeat(40)])
             .unwrap();
+        assert_eq!(changed, 1, "precondition: the update touched the one row");
         let foreign = open(&root).unwrap();
         assert_eq!(foreign.commit_sha, old);
         drop(writer);
