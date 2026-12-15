@@ -5,21 +5,25 @@
 //! saw of it ([`Seen`]: the status and a hash of the file). [`diff`] compares the snapshot a
 //! session saw last with the one of the working tree now and says what was added, edited, moved
 //! to another status or removed; it does no I/O. [`read_boxes`] reads the snapshot of the working
-//! tree. [`load`] and [`store`] keep what a session saw in `.codescout/box/seen`.
-
-// Task 4 wires these in.
-#![allow(dead_code)]
+//! tree. [`load`] and [`store`] keep what a session saw in `.codescout/box/seen`. [`ensure_baseline`]
+//! takes the first baseline of a session and [`run`] answers `codescout box changes`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::batch::valid_session_name;
+use super::core::Session;
+use super::read;
 use super::run_verb::make_state_dir;
+use super::BoxArgs;
+use crate::cli::hot_view::Outcome;
 use crate::librarian::identity::key::key_of;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
@@ -141,6 +145,9 @@ pub(super) struct Reading {
     pub snapshot: Snapshot,
     /// What is printed for each entry of `snapshot`, keyed by exactly its (address, key) pairs.
     pub lines: BTreeMap<(String, String), Line>,
+    /// The `created` and `status_since` days of each entry of `snapshot`, keyed by exactly its
+    /// (address, key) pairs.
+    pub dates: BTreeMap<(String, String), (NaiveDate, NaiveDate)>,
     /// The number of entries in `snapshot`.
     pub entries: usize,
     /// The number of entry files that could not be read or parsed, summed over the collections:
@@ -183,6 +190,10 @@ pub(super) fn read_boxes(root: &Path) -> Reading {
                 continue;
             };
             let status = node.meta.status.clone();
+            reading.dates.insert(
+                (address.clone(), key.clone()),
+                (node.meta.created, node.meta.status_since),
+            );
             reading.lines.insert(
                 (address.clone(), key.clone()),
                 Line {
@@ -311,6 +322,404 @@ fn remove_stale(dir: &Path) {
     }
 }
 
+/// The usage of `codescout box changes`, the answer of every spelling of its help.
+pub(super) const USAGE: &str = concat!(
+    "codescout box changes [--since YYYY-MM-DD] [--json]\n",
+    "  The entries that were added (+), edited (~), moved to another status (>) or removed (-)\n",
+    "  since this session last ran changes: key, kind, status and title, never a body.\n",
+    "  The first box call of a session takes the baseline and only changes moves it, so each\n",
+    "  change shows once. A new collection is one line with its entry count.\n",
+    "  --since YYYY-MM-DD  the entries created or moved to their status on or after the date.\n",
+    "                      It needs no session, moves no baseline and cannot see a body edit.\n",
+    "Without a session id changes refuses (exit 2); --since still works.\n",
+);
+
+/// The refusal of `changes` when the call has no session id to keep a baseline for.
+const NO_SESSION: &str =
+    "no session id: changes compares with what this session last saw, and this call has none";
+
+/// The first line of the answer when the state file of the session could not be read.
+const RESTARTED: &str = "baseline restarted: the state file could not be read";
+
+/// The first line of the answer when the session has no state file yet.
+const TAKEN: &str = "baseline taken: this session had none, so there is nothing to compare";
+
+/// The last line of a `--since` answer.
+const SINCE_NOTE: &str =
+    "note: --since sees a created entry or a status move, not a body edit; changes shows edits";
+
+/// The first line of [`USAGE`].
+fn usage_line() -> &'static str {
+    USAGE.lines().next().unwrap_or_default()
+}
+
+/// Whether the call asks for the help of `changes`: `--help` the parser took, or `--help` or `-h`
+/// among the words after the key.
+pub(super) fn asks_for_help(args: &BoxArgs) -> bool {
+    args.key.as_deref() == Some("changes")
+        && (args.help
+            || args
+                .verb
+                .iter()
+                .chain(args.args.iter())
+                .any(|a| a == "--help" || a == "-h"))
+}
+
+/// The session id that can keep a baseline: set, and not a Codex root.
+fn usable_id(session: &Session) -> Option<&str> {
+    session
+        .id
+        .as_deref()
+        .filter(|id| Session::codex_root(id).is_none())
+}
+
+/// Now, as a baseline stores it: RFC 3339 in UTC, to the second.
+fn stamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// Take the baseline of `session` when it has none: the first `codescout box` call of a session
+/// runs this before its verb, so the entries that call changes show in the next `changes`. It
+/// writes only when the state file does not exist: an unparsable file is left for `changes` to
+/// report. It is silent and never fails the call: a session with no usable id, or a write that
+/// fails, leaves no baseline, and `changes` then takes one.
+pub(super) fn ensure_baseline(_args: &BoxArgs, root: &Path, session: &Session) {
+    let Some(id) = usable_id(session) else {
+        return;
+    };
+    let Ok(path) = seen_path(root, id) else {
+        return;
+    };
+    let absent = matches!(
+        path.symlink_metadata(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    );
+    if !absent {
+        return;
+    }
+    let stored = Stored {
+        taken: stamp(),
+        collections: read_boxes(root).snapshot,
+    };
+    let _ = store(root, id, &stored);
+}
+
+/// What `args` (the words after `changes`, without `--json`) ask: the `--since` date, if any. An
+/// `Err` is the one-line reason of a refusal.
+fn parse_since(args: &[String]) -> std::result::Result<Option<NaiveDate>, String> {
+    let Some(first) = args.first() else {
+        return Ok(None);
+    };
+    let (value, rest) = match first.strip_prefix("--since=") {
+        Some(value) => (Some(value), &args[1..]),
+        None if first == "--since" => (
+            args.get(1).map(String::as_str),
+            args.get(2..).unwrap_or_default(),
+        ),
+        None => {
+            return Err(format!(
+                "`{first}` is not an argument of changes; usage: {}",
+                usage_line()
+            ))
+        }
+    };
+    if let Some(extra) = rest.first() {
+        return Err(format!(
+            "`{extra}` is not an argument of changes; usage: {}",
+            usage_line()
+        ));
+    }
+    let Some(value) = value else {
+        return Err("--since needs a date: --since YYYY-MM-DD".to_string());
+    };
+    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| format!("--since `{value}` is not a date; write YYYY-MM-DD"))
+}
+
+/// `n` and the noun that fits it.
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// What one read examined, for the first line: the collections and entries read, the entries that
+/// could not be read (always with `full`, else only when there are some), and the collections
+/// that did not load.
+fn scope(reading: &Reading, full: bool) -> String {
+    let mut out = format!(
+        "{}, {}",
+        count(reading.snapshot.len(), "collection", "collections"),
+        count(reading.entries, "entry", "entries")
+    );
+    if full || reading.unread > 0 {
+        out.push_str(&format!("; {} unread", reading.unread));
+    }
+    if !reading.unloaded.is_empty() {
+        let names: Vec<&str> = reading.unloaded.iter().map(|(a, _)| a.as_str()).collect();
+        out.push_str(&format!(
+            "; {} did not load: {}",
+            count(reading.unloaded.len(), "collection", "collections"),
+            names.join(", ")
+        ));
+    }
+    out
+}
+
+/// The text line of one changed entry: the sign, key, kind, status and title (clipped to one
+/// line), then `tail` when there is one.
+fn entry_line(sign: char, line: &Line, tail: &str) -> String {
+    let mut out = format!(
+        "{sign} {}  {}  {}  {}",
+        read::flattened(&line.key),
+        read::flattened(&line.kind),
+        read::flattened(&line.status),
+        read::clipped(&line.title)
+    );
+    if !tail.is_empty() {
+        out.push_str("  ");
+        out.push_str(tail);
+    }
+    out
+}
+
+/// The text line of one change.
+fn change_line(change: &Change) -> String {
+    match change {
+        Change::Added(line) => entry_line('+', line, ""),
+        Change::Edited(line) => entry_line('~', line, "edited"),
+        Change::Moved { line, from } => {
+            entry_line('>', line, &format!("was {}", read::flattened(from)))
+        }
+        Change::Gone(key) => format!("- {}  gone", read::flattened(key)),
+    }
+}
+
+/// The text answer: `head` (or `empty` when nothing changed), the scope, then each changed
+/// collection and its lines.
+fn render_text(head: &str, empty: &str, reading: &Reading, changed: &[CollectionChange]) -> String {
+    let first = if changed.is_empty() { empty } else { head };
+    let mut out = format!("{first} ({})\n", scope(reading, changed.is_empty()));
+    for collection in changed {
+        if let Some(n) = collection.new_collection {
+            out.push_str(&format!(
+                "{}  + collection ({})\n",
+                collection.address,
+                count(n, "entry", "entries")
+            ));
+            continue;
+        }
+        out.push_str(&format!("{}\n", collection.address));
+        for change in &collection.changes {
+            out.push_str(&format!("  {}\n", change_line(change)));
+        }
+    }
+    out
+}
+
+/// One change as a JSON object: `op`, `key`, and for an entry still there its `kind`, `title` and
+/// `status`, and `from` for a move.
+fn change_json(change: &Change) -> serde_json::Value {
+    let item = |op: &str, line: &Line| {
+        json!({
+            "op": op,
+            "key": line.key,
+            "kind": line.kind,
+            "title": read::clipped(&line.title),
+            "status": line.status,
+        })
+    };
+    match change {
+        Change::Added(line) => item("added", line),
+        Change::Edited(line) => item("edited", line),
+        Change::Moved { line, from } => {
+            let mut value = item("moved", line);
+            value["from"] = json!(from);
+            value
+        }
+        Change::Gone(key) => json!({"op": "gone", "key": key}),
+    }
+}
+
+/// The JSON answer: the scope and the changed collections, and `extra` keys beside them.
+fn render_json(
+    since: &str,
+    reading: &Reading,
+    changed: &[CollectionChange],
+    extra: &[(&str, serde_json::Value)],
+) -> String {
+    let changed: Vec<serde_json::Value> = changed
+        .iter()
+        .map(|collection| {
+            let mut value = json!({
+                "address": collection.address,
+                "new_collection": collection.new_collection.is_some(),
+                "changes": collection.changes.iter().map(change_json).collect::<Vec<_>>(),
+            });
+            if let Some(n) = collection.new_collection {
+                value["entries"] = json!(n);
+            }
+            value
+        })
+        .collect();
+    let unloaded: Vec<serde_json::Value> = reading
+        .unloaded
+        .iter()
+        .map(|(address, reason)| json!({"address": address, "reason": reason}))
+        .collect();
+    let mut value = json!({
+        "since": since,
+        "collections": reading.snapshot.len(),
+        "entries": reading.entries,
+        "unread": reading.unread,
+        "unloaded": unloaded,
+        "changed": changed,
+    });
+    for (key, extra) in extra {
+        value[*key] = extra.clone();
+    }
+    format!("{value}\n")
+}
+
+/// The snapshot to compare and to store: what was read, with the old rows of the entries that
+/// could not be read (so they are neither gone nor changed) and the whole old baseline of each
+/// collection that did not load (so it is not gone).
+fn carried(old: &Snapshot, reading: &Reading) -> Snapshot {
+    let mut now = reading.snapshot.clone();
+    for (address, key) in &reading.unreadable {
+        if let Some(seen) = old.get(address).and_then(|entries| entries.get(key)) {
+            now.entry(address.clone())
+                .or_default()
+                .insert(key.clone(), seen.clone());
+        }
+    }
+    for (address, _) in &reading.unloaded {
+        if let Some(entries) = old.get(address) {
+            now.insert(address.clone(), entries.clone());
+        }
+    }
+    now
+}
+
+/// The entries created, or moved to their status, on or after `date`, as additions by collection.
+fn since_changes(reading: &Reading, date: NaiveDate) -> Vec<CollectionChange> {
+    let mut by_address: BTreeMap<String, Vec<Change>> = BTreeMap::new();
+    for ((address, key), (created, status_since)) in &reading.dates {
+        if *created < date && *status_since < date {
+            continue;
+        }
+        if let Some(line) = reading.lines.get(&(address.clone(), key.clone())) {
+            by_address
+                .entry(address.clone())
+                .or_default()
+                .push(Change::Added(line.clone()));
+        }
+    }
+    by_address
+        .into_iter()
+        .map(|(address, changes)| CollectionChange {
+            address,
+            new_collection: None,
+            changes,
+        })
+        .collect()
+}
+
+/// `codescout box changes [--since YYYY-MM-DD]`: `args` are the words after the key. It shows the
+/// entries that differ from what `session` saw when it last ran `changes`, then stores the new
+/// baseline; `--since` shows entries by date and stores nothing. A refusal is a `NOT DONE`
+/// outcome; the error is a failed read of the state folder that no outcome can describe.
+pub(super) fn run(root: &Path, args: &[String], json: bool, session: &Session) -> Result<Outcome> {
+    let (args, json) = read::without_json(args, json);
+    let since = match parse_since(&args) {
+        Ok(since) => since,
+        Err(reason) => return Ok(super::not_done(json, &reason)),
+    };
+    if let Some(date) = since {
+        let reading = read_boxes(root);
+        let changed = since_changes(&reading, date);
+        let label = date.format("%Y-%m-%d").to_string();
+        let stdout = if json {
+            render_json(&label, &reading, &changed, &[("note", json!(SINCE_NOTE))])
+        } else {
+            let mut text = render_text(
+                &format!("since {label}"),
+                &format!("no entries created or moved since {label}"),
+                &reading,
+                &changed,
+            );
+            text.push_str(SINCE_NOTE);
+            text.push('\n');
+            text
+        };
+        return Ok(Outcome { code: 0, stdout });
+    }
+    let Some(id) = usable_id(session) else {
+        return Ok(super::not_done(json, NO_SESSION));
+    };
+    let path = match seen_path(root, id) {
+        Ok(path) => path,
+        Err(e) => return Ok(super::not_done(json, &e.to_string())),
+    };
+    let existed = path.symlink_metadata().is_ok();
+    let reading = read_boxes(root);
+    let taken = stamp();
+    let (since, changed, first, now) = match load(root, id) {
+        Some(old) => {
+            let now = carried(&old.collections, &reading);
+            let changed = diff(&old.collections, &now, &reading.lines);
+            (old.taken, changed, None, now)
+        }
+        None => {
+            let first = if existed { RESTARTED } else { TAKEN };
+            (
+                taken.clone(),
+                Vec::new(),
+                Some(first),
+                reading.snapshot.clone(),
+            )
+        }
+    };
+    let stored = store(
+        root,
+        id,
+        &Stored {
+            taken,
+            collections: now,
+        },
+    );
+    let stdout = match first {
+        Some(_) if json => render_json(
+            &since,
+            &reading,
+            &changed,
+            &[(
+                "baseline",
+                json!(if existed { "restarted" } else { "taken" }),
+            )],
+        ),
+        Some(first) => format!(
+            "{first}\nbaseline now {since} ({})\n",
+            scope(&reading, true)
+        ),
+        None if json => render_json(&since, &reading, &changed, &[]),
+        None => render_text(
+            &format!("changes since {since}"),
+            &format!("no changes since {since}"),
+            &reading,
+            &changed,
+        ),
+    };
+    let out = Outcome { code: 0, stdout };
+    Ok(match stored {
+        Ok(()) => out,
+        Err(e) => read::with_notes(
+            out,
+            &[format!("the baseline could not be updated: {e:#}")],
+            json,
+        ),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,6 +821,25 @@ mod tests {
             from_lines, from_snapshot,
             "lines is keyed by exactly the (address, key) pairs of the snapshot"
         );
+    }
+
+    #[test]
+    fn read_boxes_holds_the_created_and_status_since_dates_of_each_entry() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(
+            "docs/boxes/k/k/e.md",
+            "---\nentry_kind: f\ntitle: T\nstatus: fixed\nstatus_since: 2026-12-03\ncreated: 2026-10-01\n---\nbody\n",
+        );
+        let got = read_boxes(r.path());
+        let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(
+            got.dates[&("k/k".to_string(), "e".to_string())],
+            (day(2026, 10, 1), day(2026, 12, 3))
+        );
+        let from_dates: BTreeSet<_> = got.dates.keys().cloned().collect();
+        let from_lines: BTreeSet<_> = got.lines.keys().cloned().collect();
+        assert_eq!(from_dates, from_lines, "one pair of dates per read entry");
     }
 
     #[test]

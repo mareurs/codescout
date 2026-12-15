@@ -331,6 +331,11 @@ fn show(
         (Some("timeline"), verb) => {
             timeline::timeline(root, None, &root_view_args(args, verb), json)
         }
+        // `changes` is a reserved key too: what changed in the boxes since this session last asked.
+        (Some("changes"), _) if changes::asks_for_help(args) => {
+            help(json, root, None, Some("changes"))
+        }
+        (Some("changes"), verb) => changes::run(root, &root_view_args(args, verb), json, session),
         (Some("new"), None) => Ok(new::list(root, json)),
         // A make is async and runs in `run` (`make_run`), never here: `evaluate` is not async.
         (Some("new"), Some(_)) => Ok(not_done(
@@ -687,13 +692,14 @@ fn wants_json(args: &BoxArgs) -> bool {
     args.json || binarys_own && args.args.iter().any(|a| a == "--json")
 }
 
-/// Whether the key of the call is `flush`, `help`, `migrate`, `new`, `decisions` or `timeline`: the
+/// Whether the key of the call is `flush`, `help`, `migrate`, `mv`, `new`, `decisions`, `timeline`
+/// or `changes`: the
 /// binary's own commands, which take no box. Everything that follows such a key is the binary's, so
 /// a `--json` among it counts.
 fn is_root_command(args: &BoxArgs) -> bool {
     matches!(
         args.key.as_deref(),
-        Some("flush" | "help" | "migrate" | "mv" | "new" | "decisions" | "timeline")
+        Some("flush" | "help" | "migrate" | "mv" | "new" | "decisions" | "timeline" | "changes")
     )
 }
 
@@ -1276,6 +1282,15 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
                 view,
                 verb.map(str::to_string).into_iter().chain(rest()).collect(),
             ),
+            // `changes` is the binary's own command too, with no box key.
+            (Some("changes"), _) if changes::asks_for_help(args) => {
+                (None, "help", vec!["changes".to_string()])
+            }
+            (Some("changes"), verb) => (
+                None,
+                "changes",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
             (Some("new"), verb) => (
                 None,
                 "new",
@@ -1460,6 +1475,11 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     // Before the call, so a view shows what is left; the lines go with the answer below. The
     // skeleton comes first: the sweep and the view then see what it made.
     let skeleton_lines = skeleton::ensure(&args, &cwd).await;
+    // The first box call of a session takes its `changes` baseline here, before the call acts, so
+    // what the call writes shows in the next `changes`.
+    if let Ok(root) = project_root(&args, &cwd) {
+        changes::ensure_baseline(&args, &root, &session);
+    }
     let sweep_lines = pending::sweep(&args, &cwd).await;
     // The root view only: the friction and residual entries of the scratch boxes of the sessions
     // that are gone go to their targets before the view reads the scratch boxes.
@@ -1820,6 +1840,17 @@ mod tests {
             (Some("decisions"), Some("--help"), &[], false),
             (Some("timeline"), Some("-h"), &[], false),
             (Some("timeline"), None, &["--help"], false),
+            (Some("changes"), None, &[], false),
+            (Some("changes"), None, &[], true),
+            (Some("changes"), Some("--help"), &[], false),
+            (Some("changes"), Some("-h"), &[], false),
+            (Some("changes"), Some("--since"), &["2026-12-01"], false),
+            (
+                Some("changes"),
+                Some("--since"),
+                &["2026-12-01", "--help"],
+                false,
+            ),
         ];
         for &(key, verb, rest, help) in forms {
             for json_at in [None, Some(0usize), Some(usize::MAX)] {
@@ -3616,6 +3647,545 @@ mod tests {
         let r = Repo::new();
         let line = open::python_line(Path::new("/nonexistent/codescout"), r.path());
         assert!(line.starts_with("python environment: unknown ("), "{line}");
+    }
+
+    /// The verb `changes`: the first-call baseline, the answer and its refusals.
+    mod changes_verb {
+        use super::*;
+        use crate::cli::boxes::changes as chg;
+
+        /// A repository with the ledger `k` holding the entries `one` and `two`.
+        fn repo() -> Repo {
+            let r = Repo::new();
+            r.ledger("k");
+            r.entry_with("k", "one", "First", "open", "2026-11-10", false);
+            r.entry_with("k", "two", "Second", "open", "2026-11-11", false);
+            r
+        }
+
+        /// What `codescout box changes <rest>` answers in `session`, without the card the first
+        /// box call of a session puts in front.
+        fn ask(r: &Repo, session: &Session, rest: &[&str], json: bool) -> Outcome {
+            let (verb, tail) = match rest.split_first() {
+                Some((verb, tail)) => (Some(*verb), tail),
+                None => (None, &[][..]),
+            };
+            let mut out = call_in(r, session, Some("changes"), verb, tail, json);
+            if let Some(rest) = out.stdout.strip_prefix(&format!("{}\n", core::CARD)) {
+                out.stdout = rest.to_string();
+            }
+            // The card of a first call stands as a key of a JSON answer.
+            if let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&out.stdout) {
+                object.remove("core_card");
+                out.stdout = format!("{}\n", Value::Object(object));
+            }
+            out
+        }
+
+        /// What the first box call of `session` does before it runs.
+        fn first_call(r: &Repo, session: &Session) {
+            let typed = args_of(Some("changes"), None, &[], false);
+            chg::ensure_baseline(&typed, r.path(), session);
+        }
+
+        #[test]
+        fn the_first_box_call_writes_the_baseline_and_changes_then_shows_nothing() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c1", hints.path());
+            assert!(chg::load(r.path(), "sess-c1").is_none());
+            first_call(&r, &s);
+            let stored = chg::load(r.path(), "sess-c1").expect("the first call wrote a baseline");
+            assert_eq!(
+                stored.collections["k/k"].keys().collect::<Vec<_>>(),
+                ["one", "two"]
+            );
+            let out = ask(&r, &s, &[], false);
+            assert_eq!(out.code, 0, "{out:?}");
+            assert_eq!(
+                out.stdout,
+                format!(
+                    "no changes since {} (1 collection, 2 entries; 0 unread)\n",
+                    stored.taken
+                )
+            );
+        }
+
+        #[test]
+        fn changes_shows_an_added_edited_moved_and_gone_entry_once_and_the_next_call_shows_nothing()
+        {
+            let r = repo();
+            r.entry_with("k", "three", "Third", "open", "2026-11-12", false);
+            r.entry_with("k", "four", "Fourth", "open", "2026-11-13", false);
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c2", hints.path());
+            first_call(&r, &s);
+            let taken = chg::load(r.path(), "sess-c2").unwrap().taken;
+            r.entry_with("k", "five", "Fifth", "open", "2026-11-14", false);
+            r.entry_with("k", "two", "Second, reworded", "open", "2026-11-11", false);
+            r.entry_with("k", "three", "Third", "fixed", "2026-11-12", false);
+            std::fs::remove_file(r.path().join("docs/boxes/k/k/four.md")).unwrap();
+            let out = ask(&r, &s, &[], false);
+            assert_eq!(out.code, 0, "{out:?}");
+            assert_eq!(
+                out.stdout,
+                format!(
+                    "changes since {taken} (1 collection, 4 entries)\n\
+                     k/k\n\
+                     \x20 + five  f  open  Fifth\n\
+                     \x20 > three  f  fixed  Third  was open\n\
+                     \x20 ~ two  f  open  Second, reworded  edited\n\
+                     \x20 - four  gone\n"
+                ),
+                "{out:?}"
+            );
+            let next = ask(&r, &s, &[], false);
+            assert!(
+                next.stdout.starts_with("no changes since "),
+                "the printed changes are seen: {next:?}"
+            );
+            let stored = chg::load(r.path(), "sess-c2").unwrap();
+            assert_eq!(
+                stored.collections["k/k"].keys().collect::<Vec<_>>(),
+                ["five", "one", "three", "two"]
+            );
+            assert_ne!(stored.taken, "", "the baseline carries its time");
+        }
+
+        #[test]
+        fn changes_in_json_is_one_object_with_the_scope_and_the_changes() {
+            let r = repo();
+            r.ledger("m");
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c2j", hints.path());
+            // The baseline holds `k/k` only: `m/m` is a collection that is new since.
+            let mut old = chg::read_boxes(r.path()).snapshot;
+            old.remove("m/m");
+            chg::store(
+                r.path(),
+                "sess-c2j",
+                &chg::Stored {
+                    taken: "2026-12-15T06:12:03Z".into(),
+                    collections: old,
+                },
+            )
+            .unwrap();
+            r.entry_with("k", "three", "Third", "open", "2026-11-12", false);
+            r.entry_with("k", "one", "First", "fixed", "2026-11-10", false);
+            std::fs::remove_file(r.path().join("docs/boxes/k/k/two.md")).unwrap();
+            let out = ask(&r, &s, &[], true);
+            assert_eq!(out.code, 0, "{out:?}");
+            let v = parse(&out);
+            assert_eq!(
+                v,
+                json!({
+                    "since": "2026-12-15T06:12:03Z",
+                    "collections": 2,
+                    "entries": 2,
+                    "unread": 0,
+                    "unloaded": [],
+                    "changed": [
+                        {"address": "k/k", "new_collection": false, "changes": [
+                            {"op": "moved", "key": "one", "kind": "f", "title": "First", "status": "fixed", "from": "open"},
+                            {"op": "added", "key": "three", "kind": "f", "title": "Third", "status": "open"},
+                            {"op": "gone", "key": "two"}
+                        ]},
+                        {"address": "m/m", "new_collection": true, "entries": 0, "changes": []}
+                    ]
+                })
+            );
+        }
+
+        #[test]
+        fn a_new_collection_is_one_line_with_its_entry_count() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c2n", hints.path());
+            first_call(&r, &s);
+            r.ledger("m");
+            r.entry_with("m", "a", "A", "open", "2026-11-10", false);
+            r.entry_with("m", "b", "B", "open", "2026-11-10", false);
+            let out = ask(&r, &s, &[], false);
+            assert!(
+                out.stdout
+                    .lines()
+                    .any(|l| l == "m/m  + collection (2 entries)"),
+                "{out:?}"
+            );
+            assert!(!out.stdout.contains("+ a  "), "no entry line: {out:?}");
+        }
+
+        #[test]
+        fn changes_moves_the_baseline_only_for_the_collections_it_printed() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c3", hints.path());
+            first_call(&r, &s);
+            let before = std::fs::read(chg::seen_path(r.path(), "sess-c3").unwrap()).unwrap();
+            r.entry_with("k", "three", "Third", "open", "2026-12-20", false);
+            // `--since` prints it and moves nothing: the entry stays unseen.
+            let since = ask(&r, &s, &["--since", "2026-12-01"], false);
+            assert!(
+                since.stdout.contains("+ three  f  open  Third"),
+                "{since:?}"
+            );
+            let after = std::fs::read(chg::seen_path(r.path(), "sess-c3").unwrap()).unwrap();
+            assert_eq!(before, after, "--since stores nothing");
+            let plain = ask(&r, &s, &[], false);
+            assert!(
+                plain.stdout.contains("+ three  f  open  Third"),
+                "{plain:?}"
+            );
+            let again = ask(&r, &s, &[], false);
+            assert!(again.stdout.starts_with("no changes since "), "{again:?}");
+        }
+
+        #[test]
+        fn a_call_without_a_session_id_refuses_in_one_line() {
+            let r = repo();
+            let reason = "no session id: changes compares with what this session last saw, and this call has none";
+            let hints = tempfile::tempdir().unwrap();
+            let none = Session {
+                id: None,
+                hints_dir: Some(hints.path().to_path_buf()),
+            };
+            let out = ask(&r, &none, &[], false);
+            assert_eq!(out.code, 2, "{out:?}");
+            assert_eq!(out.stdout, format!("NOT DONE — {reason}\n"));
+            let out = ask(&r, &none, &[], true);
+            assert_eq!(out.code, 2, "{out:?}");
+            assert_eq!(parse(&out), json!({"done": false, "not_done": reason}));
+            // A Codex root is no usable id either.
+            let codex = session("_codex-abc", hints.path());
+            let out = ask(&r, &codex, &[], false);
+            assert_eq!(out.code, 2, "{out:?}");
+            assert_eq!(out.stdout, format!("NOT DONE — {reason}\n"));
+            assert!(
+                !r.path().join(chg::SEEN_DIR).exists(),
+                "a refusal writes nothing"
+            );
+        }
+
+        #[test]
+        fn changes_without_a_session_id_refuses_but_since_works() {
+            let r = repo();
+            let none = Session::none();
+            let refused = ask(&r, &none, &[], false);
+            assert_eq!(refused.code, 2, "{refused:?}");
+            let since = ask(&r, &none, &["--since", "2026-11-11"], false);
+            assert_eq!(since.code, 0, "{since:?}");
+            assert!(since.stdout.contains("+ two  f  open  Second"), "{since:?}");
+            assert!(!since.stdout.contains("+ one  "), "{since:?}");
+        }
+
+        #[test]
+        fn a_corrupt_state_file_restarts_the_baseline_and_says_so() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c4", hints.path());
+            let path = chg::seen_path(r.path(), "sess-c4").unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "{ not json").unwrap();
+            first_call(&r, &s);
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "{ not json",
+                "the first call leaves an unreadable file for `changes` to report"
+            );
+            let out = ask(&r, &s, &[], false);
+            assert_eq!(out.code, 0, "{out:?}");
+            assert_eq!(
+                out.stdout.lines().next(),
+                Some("baseline restarted: the state file could not be read"),
+                "{out:?}"
+            );
+            assert!(!out.stdout.contains("  + "), "nothing is listed: {out:?}");
+            assert!(
+                chg::load(r.path(), "sess-c4").is_some(),
+                "a baseline is stored"
+            );
+            let next = ask(&r, &s, &[], false);
+            assert!(next.stdout.starts_with("no changes since "), "{next:?}");
+        }
+
+        #[test]
+        fn a_session_with_no_file_takes_a_baseline_and_says_so() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c4b", hints.path());
+            let out = ask(&r, &s, &[], false);
+            assert_eq!(out.code, 0, "{out:?}");
+            assert!(out.stdout.starts_with("baseline taken: "), "{out:?}");
+            assert!(chg::load(r.path(), "sess-c4b").is_some());
+        }
+
+        #[test]
+        fn a_key_less_changes_does_not_read_a_box_named_changes_as_a_box() {
+            let r = repo();
+            r.ledger("changes");
+            r.entry_with("changes", "mine", "Mine", "open", "2026-11-10", false);
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c5", hints.path());
+            first_call(&r, &s);
+            let out = ask(&r, &s, &[], false);
+            assert!(
+                out.stdout.starts_with("no changes since "),
+                "the reserved key wins: {out:?}"
+            );
+            assert!(!out.stdout.contains("The readme body."), "{out:?}");
+            // The box is a finding of `check`, which names the reserved word.
+            let found = crate::cli::boxes::check::findings(r.path(), "changes").unwrap();
+            assert_eq!(found.reserved_key.as_deref(), Some("changes"), "{found:?}");
+        }
+
+        #[test]
+        fn an_empty_answer_names_its_scope() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c6", hints.path());
+            chg::store(
+                r.path(),
+                "sess-c6",
+                &chg::Stored {
+                    taken: "2026-12-15T06:12:03Z".into(),
+                    collections: chg::read_boxes(r.path()).snapshot,
+                },
+            )
+            .unwrap();
+            let out = ask(&r, &s, &[], false);
+            assert_eq!(
+                out.stdout,
+                "no changes since 2026-12-15T06:12:03Z (1 collection, 2 entries; 0 unread)\n"
+            );
+            // The answer moved the baseline: the next one is since that time.
+            let taken = chg::load(r.path(), "sess-c6").unwrap().taken;
+            assert_ne!(taken, "2026-12-15T06:12:03Z");
+            let v = parse(&ask(&r, &s, &[], true));
+            assert_eq!(v["since"], taken, "{v}");
+            assert_eq!(
+                (&v["collections"], &v["entries"], &v["unread"]),
+                (&json!(1), &json!(2), &json!(0))
+            );
+            assert_eq!(v["changed"], json!([]));
+        }
+
+        #[test]
+        fn an_unreadable_entry_is_neither_gone_nor_changed() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c7", hints.path());
+            first_call(&r, &s);
+            // Bytes that are no UTF-8: the file cannot be read now.
+            let mut bad = std::fs::read(r.path().join("docs/boxes/k/k/two.md")).unwrap();
+            bad.extend_from_slice(&[0xff, 0xfe]);
+            std::fs::write(r.path().join("docs/boxes/k/k/two.md"), bad).unwrap();
+            r.entry_with("k", "three", "Third", "open", "2026-11-12", false);
+            let out = ask(&r, &s, &[], false);
+            assert!(out.stdout.contains("+ three  f  open  Third"), "{out:?}");
+            assert!(
+                !out.stdout.contains("two"),
+                "two is neither gone nor changed: {out:?}"
+            );
+            assert!(out.stdout.contains("1 unread"), "{out:?}");
+            let stored = chg::load(r.path(), "sess-c7").unwrap();
+            assert_eq!(
+                stored.collections["k/k"].keys().collect::<Vec<_>>(),
+                ["one", "three", "two"],
+                "the old row of the unread entry is kept"
+            );
+            let next = ask(&r, &s, &[], false);
+            assert!(next.stdout.starts_with("no changes since "), "{next:?}");
+            assert!(next.stdout.contains("1 unread"), "{next:?}");
+        }
+
+        #[test]
+        fn a_collection_that_did_not_load_keeps_its_old_baseline_and_is_named() {
+            let r = repo();
+            r.ledger("m");
+            r.entry_with("m", "a", "A", "open", "2026-11-10", false);
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c8", hints.path());
+            first_call(&r, &s);
+            r.write(
+                "docs/boxes/m/m/readme.md",
+                "---\ntitle: [unclosed\nlifetime: ledger\n---\nbody\n",
+            );
+            r.entry_with("k", "three", "Third", "open", "2026-11-12", false);
+            let out = ask(&r, &s, &[], false);
+            assert!(out.stdout.contains("+ three  f  open  Third"), "{out:?}");
+            assert!(!out.stdout.contains("gone"), "m/m is not gone: {out:?}");
+            assert!(
+                out.stdout.contains("1 collection did not load: m/m"),
+                "{out:?}"
+            );
+            let stored = chg::load(r.path(), "sess-c8").unwrap();
+            assert_eq!(
+                stored.collections["m/m"].keys().collect::<Vec<_>>(),
+                ["a"],
+                "the collection keeps its old rows"
+            );
+            let json = parse(&ask(&r, &s, &[], true));
+            assert_eq!(json["unloaded"][0]["address"], "m/m", "{json}");
+        }
+
+        #[test]
+        fn since_lists_entries_by_date_and_stores_nothing() {
+            let r = repo();
+            r.entry_with("k", "late", "Late one", "open", "2026-12-01", false);
+            // An old entry that moved to another status late.
+            r.write(
+                "docs/boxes/k/k/moved.md",
+                "---\nentry_kind: f\ntitle: Moved late\nstatus: fixed\nstatus_since: 2026-12-03\ncreated: 2026-10-01\n---\n",
+            );
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c9", hints.path());
+            first_call(&r, &s);
+            let before = std::fs::read(chg::seen_path(r.path(), "sess-c9").unwrap()).unwrap();
+            let out = ask(&r, &s, &["--since", "2026-11-20"], false);
+            assert_eq!(out.code, 0, "{out:?}");
+            let lines: Vec<&str> = out.stdout.lines().collect();
+            assert!(lines[0].starts_with("since 2026-11-20 "), "{out:?}");
+            assert!(lines.contains(&"k/k"), "{out:?}");
+            assert!(lines.contains(&"  + late  f  open  Late one"), "{out:?}");
+            assert!(
+                lines.contains(&"  + moved  f  fixed  Moved late"),
+                "{out:?}"
+            );
+            assert!(!out.stdout.contains("First"), "{out:?}");
+            assert!(
+                lines.last().unwrap().contains("body edit"),
+                "the last line says that a body edit is invisible: {out:?}"
+            );
+            let after = std::fs::read(chg::seen_path(r.path(), "sess-c9").unwrap()).unwrap();
+            assert_eq!(before, after, "nothing is stored");
+            // `--since=DATE` is the same call.
+            let eq = ask(&r, &s, &["--since=2026-11-20"], false);
+            assert_eq!(eq.stdout, out.stdout);
+            let v = parse(&ask(&r, &s, &["--since", "2026-11-20"], true));
+            assert_eq!(v["since"], "2026-11-20", "{v}");
+            assert_eq!(v["changed"][0]["changes"][0]["op"], "added", "{v}");
+            // A date that is none is a refusal that names the form.
+            let bad = ask(&r, &s, &["--since", "yesterday"], false);
+            assert_eq!(bad.code, 2, "{bad:?}");
+            assert!(bad.stdout.contains("YYYY-MM-DD"), "{bad:?}");
+            let missing = ask(&r, &s, &["--since"], false);
+            assert_eq!(missing.code, 2, "{missing:?}");
+            assert!(missing.stdout.contains("YYYY-MM-DD"), "{missing:?}");
+        }
+
+        #[test]
+        fn a_stray_argument_is_refused_with_the_usage_line() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c10", hints.path());
+            let out = ask(&r, &s, &["everything"], false);
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(
+                out.stdout
+                    .contains("codescout box changes [--since YYYY-MM-DD]"),
+                "{out:?}"
+            );
+        }
+
+        #[test]
+        fn every_spelling_of_the_help_of_changes_prints_the_one_usage_block() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c11", hints.path());
+            first_call(&r, &s);
+            let forms: [(Option<&str>, Option<&str>, &[&str]); 4] = [
+                (Some("changes"), Some("--help"), &[]),
+                (Some("changes"), Some("-h"), &[]),
+                (Some("changes"), Some("--since"), &["2026-01-01", "--help"]),
+                (Some("help"), Some("changes"), &[]),
+            ];
+            for (key, verb, rest) in forms {
+                let out = call_in(&r, &s, key, verb, rest, false);
+                assert_eq!(out.code, 0, "{key:?} {verb:?}: {out:?}");
+                assert!(
+                    out.stdout.ends_with(chg::USAGE),
+                    "{key:?} {verb:?}: {out:?}"
+                );
+            }
+            assert!(
+                !r.path().join(chg::SEEN_DIR).join("sess-c11.json").exists()
+                    || chg::load(r.path(), "sess-c11").is_some(),
+                "help moves nothing"
+            );
+            let json = call_in(&r, &s, Some("changes"), Some("--help"), &["--json"], false);
+            assert_eq!(parse(&json)["help"], chg::USAGE, "{json:?}");
+            assert_eq!(
+                core::help_text(r.path(), None, Some("changes")).unwrap(),
+                chg::USAGE
+            );
+            assert!(core::ROOT_HELP.contains("codescout box changes"));
+        }
+
+        #[test]
+        fn the_usage_row_of_changes_names_the_verb_and_not_the_json_flag() {
+            let row = |verb: Option<&str>, rest: &[&str]| {
+                usage_input(&args_of(Some("changes"), verb, rest, false)).unwrap()
+            };
+            assert_eq!(
+                row(None, &[]),
+                json!({"key": null, "verb": "changes", "args": []})
+            );
+            assert_eq!(
+                row(Some("--since"), &["2026-12-01", "--json"]),
+                json!({"key": null, "verb": "changes", "args": ["--since", "2026-12-01"]})
+            );
+            assert_eq!(
+                row(Some("--help"), &[]),
+                json!({"key": null, "verb": "help", "args": ["changes"]})
+            );
+        }
+
+        #[test]
+        fn ensure_baseline_leaves_an_unparsable_file_alone() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-c12", hints.path());
+            let path = chg::seen_path(r.path(), "sess-c12").unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "garbage").unwrap();
+            first_call(&r, &s);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "garbage");
+            // A valid file is left alone too: only `changes` moves it.
+            let kept = chg::Stored {
+                taken: "2026-01-01T00:00:00Z".into(),
+                collections: chg::Snapshot::new(),
+            };
+            chg::store(r.path(), "sess-c12", &kept).unwrap();
+            first_call(&r, &s);
+            assert_eq!(chg::load(r.path(), "sess-c12"), Some(kept));
+        }
+
+        #[test]
+        fn ensure_baseline_writes_nothing_without_a_usable_session() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            first_call(&r, &Session::none());
+            first_call(&r, &session("_codex-abc", hints.path()));
+            first_call(&r, &session("../escape", hints.path()));
+            assert!(!r.path().join(chg::SEEN_DIR).exists());
+            assert!(!r.path().join(".codescout/escape.json").exists());
+        }
+
+        // The call in `run` is process-level; this pins that it is there and where.
+        #[test]
+        fn run_takes_the_baseline_after_the_skeleton_and_before_any_verb_runs() {
+            let source = include_str!("mod.rs");
+            let run = &source[source.find("pub async fn run(").unwrap()..];
+            let run = &run[..run.find("#[cfg(test)]").unwrap()];
+            let skeleton = run
+                .find("skeleton::ensure(")
+                .expect("run makes the skeleton");
+            let baseline = run
+                .find("changes::ensure_baseline(")
+                .expect("run takes the baseline");
+            let first_verb = run.find("let mut done = ").expect("run dispatches");
+            assert!(skeleton < baseline && baseline < first_verb);
+        }
     }
 }
 

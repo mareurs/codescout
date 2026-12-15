@@ -1249,7 +1249,15 @@ mod tests {
 
     #[test]
     fn a_box_keyed_with_a_reserved_word_is_a_finding_that_names_the_true_reason() {
-        for key in ["batched", "help", "new", "decisions", "timeline", "scratch"] {
+        for key in [
+            "batched",
+            "help",
+            "new",
+            "decisions",
+            "timeline",
+            "changes",
+            "scratch",
+        ] {
             let r = Repo::with_key(key);
             let f = findings(r.0.path(), key).unwrap();
             assert_eq!(f.reserved_key.as_deref(), Some(key), "{f:?}");

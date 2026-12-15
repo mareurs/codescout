@@ -27,7 +27,7 @@ use crate::librarian::lifecycle::write::split_sections;
 /// Words that are not box keys at the key position: `codescout box at`, `codescout box flush`,
 /// `codescout box help`,
 /// `codescout box migrate`, `codescout box new`, `codescout box decisions`, `codescout box
-/// timeline` and `codescout box scratch` are the binary's own commands,
+/// timeline`, `codescout box changes` and `codescout box scratch` are the binary's own commands,
 /// and `scripts` is the folder of the code of a box: a box folder holds its collections and its
 /// `scripts/` folder, so a box or a collection of that name would be read as code, not a place
 /// for documents. The tests of the root verbs live in `docs/boxes/scripts/tests`, below that
@@ -38,6 +38,7 @@ use crate::librarian::lifecycle::write::split_sections;
 pub const RESERVED_KEYS: &[&str] = &[
     "at",
     "batched",
+    "changes",
     "decisions",
     "flush",
     "help",
@@ -1782,6 +1783,7 @@ mod tests {
             [
                 "at",
                 "batched",
+                "changes",
                 "decisions",
                 "flush",
                 "help",
