@@ -2058,6 +2058,33 @@ impl OutputBuffer {
         Ok(Some(String::from_utf8_lossy_owned(bytes)))
     }
 
+    /// `"Closest live handle: <h>. "` when exactly one live handle of `handle`'s kind differs
+    /// from it in at most two hex digits (a mistyped or transposed digit), else `""`. The note
+    /// only names the handle: the caller still refuses, so a guess is never spliced into a
+    /// command that may write. Two equally near handles name none, because either could be wrong.
+    fn closest_live_note(&self, handle: &str) -> String {
+        let Some((kind, digits)) = handle.rsplit_once('_') else {
+            return String::new();
+        };
+        let prefix = format!("{kind}_");
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut near = inner.entries.keys().filter(|k| {
+            k.strip_prefix(&prefix).is_some_and(|d| {
+                d.len() == digits.len()
+                    && d != digits
+                    && d.chars()
+                        .zip(digits.chars())
+                        .filter(|(a, b)| a != b)
+                        .count()
+                        <= 2
+            })
+        });
+        match (near.next(), near.next()) {
+            (Some(one), None) => format!("Closest live handle: {one}. "),
+            _ => String::new(),
+        }
+    }
+
     /// Resolve `@cmd_<8hex>` (and `@cmd_<8hex>.err`) references in a command string.
     ///
     /// Each reference is replaced with a path to a read-only temp file containing
@@ -2233,7 +2260,14 @@ impl OutputBuffer {
             let (entry, was_refreshed) = self.get_with_refresh_flag(base_id).ok_or_else(|| {
                 RecoverableError::with_hint(
                     format!("buffer reference not found: {}", token),
-                    mention_escape_hint(token, &ref_gone_hint(token)),
+                    mention_escape_hint(
+                        token,
+                        &format!(
+                            "{}{}",
+                            self.closest_live_note(base_id),
+                            ref_gone_hint(base_id)
+                        ),
+                    ),
                 )
             })?;
 
@@ -3115,6 +3149,45 @@ mod tests {
         let buf = OutputBuffer::new(20);
         let result = buf.resolve_refs("grep foo @cmd_deadbeef");
         assert!(result.is_err());
+    }
+
+    /// A handle one hex digit off a live handle of the same kind names that handle in the
+    /// refusal, so the fix takes one call. The refusal still refuses: a guessed handle is never
+    /// spliced into a command that may write.
+    #[test]
+    fn resolve_refs_unknown_ref_names_the_closest_live_handle() {
+        let buf = OutputBuffer::new(20);
+        let live = buf.store("cmd".into(), "data".into(), "".into(), 0);
+        let last = live.chars().last().unwrap();
+        let other = if last == '0' { '1' } else { '0' };
+        let typo = format!("{}{}", &live[..live.len() - 1], other);
+
+        let err = buf.resolve_refs(&format!("grep x {typo}")).unwrap_err();
+        let rec = err.downcast_ref::<RecoverableError>().expect("recoverable");
+        let hint = rec.hint().unwrap_or_default();
+
+        assert!(
+            rec.message.starts_with("buffer reference not found"),
+            "{}",
+            rec.message
+        );
+        assert!(
+            hint.contains(&format!("Closest live handle: {live}")),
+            "{hint}"
+        );
+    }
+
+    /// No live handle near: the refusal names none, so no hint misleads.
+    #[test]
+    fn resolve_refs_unknown_ref_names_no_handle_when_none_is_near() {
+        let buf = OutputBuffer::new(20);
+        buf.store("cmd".into(), "data".into(), "".into(), 0);
+
+        let err = buf.resolve_refs("grep x @cmd_ffffffff").unwrap_err();
+        let rec = err.downcast_ref::<RecoverableError>().expect("recoverable");
+        let hint = rec.hint().unwrap_or_default();
+
+        assert!(!hint.contains("Closest live handle"), "{hint}");
     }
 
     #[test]
