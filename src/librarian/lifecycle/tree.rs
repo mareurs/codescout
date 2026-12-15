@@ -481,7 +481,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_in_a_folder_below_a_collection_is_in_no_collection() {
+    fn a_folder_below_a_collection_is_a_collection_of_its_own() {
         let t = build([
             doc("docs/boxes/l/l/readme.md", LEDGER),
             doc("docs/boxes/l/l/2026-10-01-a.md", &entry("open", "", "")),
@@ -495,30 +495,27 @@ mod tests {
                 &entry("open", "", ""),
             ),
         ]);
-        let mut outside: Vec<&str> = t
-            .problems
-            .iter()
-            .filter_map(|p| match p {
-                TreeProblem::Placement(PlacementError::OutsideCollection(path)) => {
-                    Some(path.as_str())
-                }
-                _ => None,
-            })
-            .collect();
-        outside.sort_unstable();
+        // A folder with a readme is a collection; one without is no collection, and its entry
+        // is an orphan.
         assert_eq!(
-            outside,
-            [
-                "docs/boxes/l/l/archive/2026-10-01-s.md",
-                "docs/boxes/l/l/reports/2026-10-01-r.md",
-                "docs/boxes/l/l/reports/readme.md",
-            ]
+            t.problems,
+            [TreeProblem::OrphanEntry(
+                "docs/boxes/l/l/archive/2026-10-01-s.md".into()
+            )]
         );
-        assert_eq!(t.problems.len(), 3, "{:?}", t.problems);
-        // The enclosing collection keeps only its own entry.
-        assert_eq!(t.collections.len(), 1);
-        assert_eq!(t.collections[0].entries.len(), 1);
-        assert_eq!(t.collections[0].entries[0].key.as_str(), "2026-10-01-a");
+        let mut dirs: Vec<&str> = t.collections.iter().map(|c| c.dir.as_str()).collect();
+        dirs.sort_unstable();
+        assert_eq!(dirs, ["docs/boxes/l/l", "docs/boxes/l/l/reports"]);
+        // Each collection keeps only its own entry.
+        for c in &t.collections {
+            assert_eq!(c.entries.len(), 1, "{}", c.dir);
+        }
+        let outer = t
+            .collections
+            .iter()
+            .find(|c| c.dir == "docs/boxes/l/l")
+            .unwrap();
+        assert_eq!(outer.entries[0].key.as_str(), "2026-10-01-a");
     }
 
     #[test]

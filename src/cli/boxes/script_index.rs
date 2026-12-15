@@ -128,7 +128,9 @@ mod tests {
     fn addr() -> Address {
         Address {
             box_key: Key::parse("l").unwrap(),
-            collection: Key::parse("l").unwrap(),
+            collection: crate::librarian::lifecycle::address::CollectionPath::single(
+                Key::parse("l").unwrap(),
+            ),
         }
     }
 

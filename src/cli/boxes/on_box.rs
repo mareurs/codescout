@@ -346,7 +346,7 @@ mod tests {
     fn a(b: &str, c: &str) -> Address {
         Address {
             box_key: k(b),
-            collection: k(c),
+            collection: crate::librarian::lifecycle::address::CollectionPath::single(k(c)),
         }
     }
 
@@ -507,7 +507,7 @@ mod tests {
         let cols = [a("q", "one"), a("q", "two")];
         let out = over_each("q", &cols, false, |address| {
             Ok(Outcome {
-                code: if address.collection.as_str() == "two" {
+                code: if address.collection.leaf().as_str() == "two" {
                     1
                 } else {
                     0

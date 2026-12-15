@@ -2,8 +2,8 @@
 //!
 //! A `readme.md` takes the name of its folder (`docs/research/README.md` has
 //! the key `research`); a root-level readme has the key `readme`. The one exception is a
-//! collection readme, `docs/boxes/<box>/<collection>/readme.md`, whose key is
-//! `<box>-<collection>`. The key must
+//! collection readme, `docs/boxes/<box>/<path>/readme.md` (a path of one or more folders), whose
+//! key is `<box>-<path>` joined by `-`. The key must
 //! match `^[a-z0-9]+(-[a-z0-9]+)*$` and must not be exactly 16 hex characters
 //! (the shape of a repo id). A path that cannot give such a key is an error:
 //! this module never guesses or folds a key.
@@ -140,13 +140,13 @@ pub fn key_of(rel_path: &str) -> Result<Key, KeyError> {
     };
     let key = if is_folder_index(rel_path) {
         match collection_readme_parts(&parts) {
-            // `docs/boxes/<box>/<collection>/readme.md` is `<box>-<collection>`: two
+            // `docs/boxes/<box>/<path>/readme.md` is `<box>-<path joined by '-'>`: two
             // collections of one name in two boxes keep distinct readme keys.
-            Some((box_dir, collection_dir)) => format!(
-                "{}-{}",
-                box_dir.to_ascii_lowercase(),
-                collection_dir.to_ascii_lowercase()
-            ),
+            Some((box_dir, path)) => std::iter::once(box_dir)
+                .chain(path)
+                .map(str::to_ascii_lowercase)
+                .collect::<Vec<_>>()
+                .join("-"),
             None => match parts.len().checked_sub(2).and_then(|i| parts.get(i)) {
                 Some(folder) => folder.to_ascii_lowercase(),
                 None => stem,
@@ -158,15 +158,25 @@ pub fn key_of(rel_path: &str) -> Result<Key, KeyError> {
     Key::checked(rel_path, key)
 }
 
-/// The box and collection folder names when `parts` is exactly
-/// `docs/boxes/<box>/<collection>/<readme>`; `None` for any other shape.
+/// The box folder name and the folder names of the path when `parts` is
+/// `docs/boxes/<box>/<path...>/<readme>` with a non-empty path that holds no support folder
+/// (`scripts`, `files`, `.hidden`); `None` for any other shape.
 ///
-/// The root is the literal of `lifecycle::layout::BOXES_DIR`; identity sits below lifecycle, so
-/// it cannot import it, and a test pins the two together.
-fn collection_readme_parts(parts: &[String]) -> Option<(&str, &str)> {
+/// The root and the support names are literals of `lifecycle::layout` (`BOXES_DIR`,
+/// `RESERVED_SEGMENTS`, `HIDDEN_DIR`); identity sits below lifecycle, so it cannot import them,
+/// and a test pins them.
+fn collection_readme_parts(parts: &[String]) -> Option<(&str, Vec<&str>)> {
+    // The support-folder literals of `lifecycle::layout` (`RESERVED_SEGMENTS`, `HIDDEN_DIR`); a
+    // test pins them.
+    const SUPPORT: [&str; 3] = ["scripts", "files", ".hidden"];
     match parts {
-        [docs, boxes, box_dir, collection_dir, _readme] if docs == "docs" && boxes == "boxes" => {
-            Some((box_dir, collection_dir))
+        [docs, boxes, box_dir, path @ .., _readme]
+            if docs == "docs"
+                && boxes == "boxes"
+                && !path.is_empty()
+                && !path.iter().any(|s| SUPPORT.contains(&s.as_str())) =>
+        {
+            Some((box_dir, path.iter().map(String::as_str).collect()))
         }
         _ => None,
     }
@@ -235,12 +245,53 @@ mod tests {
         assert_eq!(k("docs/research/readme.md"), "research");
         // Spelling: case and separators read as `components` reads them.
         assert_eq!(k(r"docs\boxes\Quality\Bugs\README.md"), "quality-bugs");
-        // Only exactly docs/boxes/<b>/<c>/readme.md joins: deeper, shallower or elsewhere keep
-        // the folder-name rule.
+        // Only `docs/boxes/<box>/<path...>/readme.md` joins: shallower or elsewhere keeps
+        // the folder-name rule, and so does a path through a support folder.
         assert_eq!(k("docs/boxes/readme.md"), "boxes");
-        assert_eq!(k("docs/boxes/quality/bugs/sub/readme.md"), "sub");
+        assert_eq!(
+            k("docs/boxes/quality/bugs/sub/readme.md"),
+            "quality-bugs-sub"
+        );
+        assert_eq!(k("docs/boxes/h/evals/cm/readme.md"), "h-evals-cm");
         assert_eq!(k("other/docs/boxes/quality/bugs/readme.md"), "bugs");
         assert_eq!(k("docs/boxes/quality/bugs/notes.md"), "notes");
+    }
+
+    #[test]
+    fn a_readme_below_a_support_folder_is_no_collection_readme() {
+        let k = |p: &str| key_of(p).unwrap().as_str().to_string();
+        assert_ne!(
+            k("docs/boxes/h/evals/cm/files/k/readme.md"),
+            "h-evals-cm-files-k"
+        );
+        assert_eq!(k("docs/boxes/h/evals/cm/files/k/readme.md"), "k");
+        assert_eq!(k("docs/boxes/h/evals/cm/.hidden/k/readme.md"), "k");
+        assert_eq!(k("docs/boxes/h/scripts/readme.md"), "scripts");
+    }
+
+    // The support-folder literals of `collection_readme_parts` are the constants of the layout.
+    #[test]
+    fn the_support_literals_are_the_layout_constants() {
+        use crate::librarian::lifecycle::layout::{
+            BOXES_DIR, FILES_DIR, HIDDEN_DIR, RESERVED_SEGMENTS, SCRIPTS_FOLDER,
+        };
+        assert_eq!(BOXES_DIR, "docs/boxes");
+        assert_eq!(RESERVED_SEGMENTS, ["scripts", "files"]);
+        assert_eq!(
+            (SCRIPTS_FOLDER, FILES_DIR, HIDDEN_DIR),
+            ("scripts", "files", ".hidden")
+        );
+        // Each literal stops a path from reading as a collection readme.
+        for seg in RESERVED_SEGMENTS.into_iter().chain([HIDDEN_DIR]) {
+            let parts: Vec<String> = ["docs", "boxes", "b", "c", seg, "readme.md"]
+                .map(String::from)
+                .to_vec();
+            assert_eq!(collection_readme_parts(&parts), None, "{seg}");
+        }
+        let ok: Vec<String> = ["docs", "boxes", "b", "c", "readme.md"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(collection_readme_parts(&ok), Some(("b", vec!["c"])));
     }
 
     #[test]

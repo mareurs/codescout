@@ -1062,7 +1062,7 @@ mod tests {
         assert!(a
             .placement
             .as_ref()
-            .is_some_and(|p| p.address.collection == k("l")));
+            .is_some_and(|p| p.address.collection.leaf() == &k("l")));
         assert!(matches!(
             set.index.resolve(&k("b")),
             Resolution::One("docs/boxes/l/l/b.md")

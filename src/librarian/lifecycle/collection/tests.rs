@@ -332,7 +332,7 @@ fn an_old_layout_refuses_the_load_before_any_collection_is_read() {
 fn a_bad_key_is_refused_before_any_read() {
     // The root does not exist: a read would not give `BadKey`.
     let nowhere = Path::new("/nonexistent-collection-root");
-    for key in ["../x", "", "Bad", "a/b/c", "A/b", "a_b", ".."] {
+    for key in ["../x", "", "Bad", "a/B/c", "A/b", "a_b", "..", "a//b"] {
         assert!(
             matches!(load_collection(nowhere, key), Err(CollectionLoadError::BadKey(k)) if k == key),
             "{key:?}"
@@ -714,7 +714,6 @@ fn a_dir_that_is_not_a_collection_is_refused() {
     for dir in [
         "docs/trackers/ledgers",
         "docs/trackers",
-        "docs/boxes/a/a/sub",
         "docs/boxes/a/a/archive",
         "docs/boxes/entries-only/entries-only",
         "docs/boxes/missing/missing",

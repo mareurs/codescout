@@ -694,7 +694,7 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
     ));
     assert_eq!(v["rel_path"], json!(NEW_README), "{v}");
     let loaded = load_collection_dir(tmp.path(), NEW_DIR).unwrap();
-    assert_eq!(loaded.address.collection.as_str(), "frictions");
+    assert_eq!(loaded.address.collection.leaf().as_str(), "frictions");
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
 
     // The collection takes an entry at once, by its key.
@@ -761,7 +761,7 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
         "docs/trackers/"
     ));
     let loaded = load_collection_dir(&root, NEW_DIR).unwrap();
-    assert_eq!(loaded.address.collection.as_str(), "frictions");
+    assert_eq!(loaded.address.collection.leaf().as_str(), "frictions");
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
 
     let entry = call(
@@ -893,7 +893,7 @@ async fn a_nested_path_is_refused() {
     let tmp = checkout(&[]);
     let ctx = mk_ctx(tmp.path());
     for rel in [
-        "docs/boxes/frictions/frictions/sub/readme.md",
+        "docs/boxes/frictions/frictions/files/k/readme.md",
         "docs/boxes/frictions/frictions/notes.md",
         "docs/boxes/frictions/frictions/README.md",
     ] {

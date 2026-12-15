@@ -22,8 +22,9 @@ pub struct Judged {
     pub rel_path: String,
     /// Every reason the decision is suspect, as `decisions` words it; empty when it is not.
     pub reasons: Vec<String>,
-    /// `(target, the box that holds it)` for each `**Supersedes:**` target that is still in force.
-    pub live_targets: Vec<(Key, Key)>,
+    /// `(target, the collection that holds it)` for each `**Supersedes:**` target that is still
+    /// in force; the holder is the collection's path below its box, as `codescout box` reads it.
+    pub live_targets: Vec<(Key, String)>,
 }
 
 /// Whether the box `loaded` holds an entry of a kind it judges, in force or not.
@@ -93,7 +94,7 @@ fn judge_in(
                         .as_ref()?
                         .address
                         .collection
-                        .clone();
+                        .to_string();
                     Some((target, holder))
                 })
                 .collect(),

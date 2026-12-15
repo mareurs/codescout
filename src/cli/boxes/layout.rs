@@ -59,7 +59,7 @@ pub fn layout_notes(root: &Path) -> Vec<String> {
     let mut skills = Vec::new();
     let mut by_summary: BTreeMap<String, Vec<Address>> = BTreeMap::new();
     for address in collection_addresses(root) {
-        let (box_key, name) = (address.box_key.as_str(), address.collection.as_str());
+        let (box_key, name) = (address.box_key.as_str(), address.collection.leaf().as_str());
         let full = address.to_string();
         if box_key != SKILL_BOX && SKILL_COLLECTIONS.contains(&name) {
             // The target `codescout/<name>` also removes a repeat of the box name.

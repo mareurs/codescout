@@ -28,6 +28,7 @@ use super::names::{is_root_ledger, STATE_DIR};
 use super::roles::ROLES_FILE;
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
+use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::{parse_target, Address, Target};
 use crate::librarian::lifecycle::collection::resolve;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
@@ -208,7 +209,9 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
     if is_root_ledger(&from) || is_root_ledger(&to) {
         return Err("the root ledger stays where it is".to_string());
     }
-    for name in [to.box_key.as_str(), to.collection.as_str()] {
+    // A reserved word names no box, group or collection: `codescout box <name>` would read it as
+    // a command.
+    for name in to.segments().into_iter().map(Key::as_str) {
         if super::new::RESERVED_KEYS.contains(&name) {
             return Err(format!("{name} is a word box reserves: use another name"));
         }
@@ -228,7 +231,9 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
             entries.all(|entry| {
                 entry.is_ok_and(|entry| {
                     let name = entry.file_name();
-                    name == "readme.md" || name == "__pycache__" || name == from.collection.as_str()
+                    name == "readme.md"
+                        || name == "__pycache__"
+                        || name == from.collection.segments()[0].as_str()
                 })
             })
         });

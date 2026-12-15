@@ -7,8 +7,8 @@
 
 use std::path::Path;
 
-use super::address::Address;
-use super::layout::{below_boxes, folder_key, PlacementError, BOXES_DIR};
+use super::address::{Address, CollectionPath};
+use super::layout::{below_boxes, folder_key, PlacementError, BOXES_DIR, RESERVED_SEGMENTS};
 use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::markdown::frontmatter;
 
@@ -137,23 +137,40 @@ pub fn box_keys(root: &Path) -> Vec<Key> {
         .collect()
 }
 
-/// The collections under `root`: the folders `docs/boxes/<box>/<collection>/` that hold a
-/// readme, sorted by address. A box folder needs no readme of its own to be walked.
+/// The collections under `root`: the folders `docs/boxes/<box>/<path...>/` that hold a readme,
+/// at any depth, sorted by address. A box folder or a group folder needs no readme of its own to
+/// be walked; the walk skips the support folders (`scripts`, `files`, hidden) and enters a
+/// collection, so a collection inside a collection is listed too.
 pub fn collection_addresses(root: &Path) -> Vec<Address> {
     let boxes = root.join(BOXES_DIR);
     let mut out = Vec::new();
     for box_key in key_folders(&boxes) {
         let box_dir = boxes.join(box_key.as_str());
-        for collection in key_folders(&box_dir) {
-            if has_readme(&box_dir.join(collection.as_str())) {
+        walk_collections(&box_dir, &box_key, &mut Vec::new(), &mut out);
+    }
+    out.sort();
+    out
+}
+
+/// Push every collection at or below `dir`, whose path below its box is `path`.
+fn walk_collections(dir: &Path, box_key: &Key, path: &mut Vec<Key>, out: &mut Vec<Address>) {
+    for folder in key_folders(dir) {
+        if RESERVED_SEGMENTS.contains(&folder.as_str()) {
+            continue;
+        }
+        let child = dir.join(folder.as_str());
+        path.push(folder);
+        if has_readme(&child) {
+            if let Some(collection) = CollectionPath::new(path.clone()) {
                 out.push(Address {
                     box_key: box_key.clone(),
                     collection,
                 });
             }
         }
+        walk_collections(&child, box_key, path, out);
+        path.pop();
     }
-    out
 }
 
 #[cfg(test)]
@@ -236,6 +253,11 @@ mod tests {
             // A folder that is not a plain name is left out of both lists.
             "docs/boxes/Bad_Name/readme.md",
             "docs/boxes/quality/Bad_Name/readme.md",
+            // Collections nest: a group folder (no readme) holds collections at any depth, and a
+            // support folder is no collection.
+            "docs/boxes/harness/evals/cm/readme.md",
+            "docs/boxes/harness/evals/cl/readme.md",
+            "docs/boxes/quality/inbox/files/k/readme.md",
         ] {
             let path = t.path().join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -251,6 +273,8 @@ mod tests {
         assert_eq!(
             addresses,
             [
+                "harness/evals/cl",
+                "harness/evals/cm",
                 "loose/c",
                 "quality/inbox",
                 "runtime/inbox",

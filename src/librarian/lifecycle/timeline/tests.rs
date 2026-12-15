@@ -853,7 +853,7 @@ fn item(date: &str, key: &str, collection: &str, kind: ItemKind) -> Item {
     Item {
         date: d(date),
         key: k(key),
-        collection: k(collection),
+        collection: CollectionPath::single(k(collection)),
         kind,
     }
 }

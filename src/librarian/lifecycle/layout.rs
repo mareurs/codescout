@@ -1,10 +1,12 @@
-//! Where a box file sits under `docs/boxes/<box>/<collection>/`, and what that makes it.
+//! Where a box file sits under `docs/boxes/<box>/<path>/`, and what that makes it.
 //!
 //! Path logic only, but for [`old_layout`], the one function that lists folders. Below `docs/boxes/`, `<box>/readme.md` is
-//! a box readme (see `box_folder`), `<box>/<collection>/readme.md` is a collection readme and
-//! `<box>/<collection>/<key>.md` is an entry. Any other shape is a placement error.
+//! a box readme (see `box_folder`), `<box>/<path>/readme.md` is a collection readme and
+//! `<box>/<path>/<key>.md` is an entry; `<path>` is one or more folder keys, so a markdown
+//! file's collection is always its parent folder. The first folder named `scripts`, `files` or
+//! `.hidden` below the collection starts a support folder. Any other shape is a placement error.
 
-use super::address::Address;
+use super::address::{Address, CollectionPath};
 use crate::librarian::identity::key::{components, is_folder_index, Key, KeyError};
 
 /// The root of the box layout, repo-relative: `docs/boxes/<box>/<collection>/`.
@@ -17,6 +19,9 @@ pub const TRACKERS_DIR: &str = "docs/trackers";
 pub const FILES_DIR: &str = "files";
 /// The reserved folder of a collection that holds files git never commits.
 pub const HIDDEN_DIR: &str = ".hidden";
+/// The folder names no group or collection may take: a box's support folders that are also plain
+/// key names (`.hidden` is no key, so it needs no entry).
+pub const RESERVED_SEGMENTS: [&str; 2] = [SCRIPTS_FOLDER, FILES_DIR];
 
 /// The refusal on the old layout. The box CLI prints `NOT DONE — {OLD_LAYOUT}` (every command but
 /// `migrate` and `help`), `codescout hot-view` prints `NOT SHOWN — {OLD_LAYOUT}`, and the loaders
@@ -81,7 +86,7 @@ pub enum Role {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub address: Address,
-    /// Repo-relative folder of the collection: `docs/boxes/<box>/<collection>`.
+    /// Repo-relative folder of the collection: `docs/boxes/<box>/<path>`.
     pub collection_dir: String,
     pub role: Role,
 }
@@ -91,10 +96,10 @@ pub struct Placement {
 pub enum PlacementError {
     /// The file is not a markdown file.
     NotMarkdown(String),
-    /// The file sits in no collection: directly in `docs/boxes/`, directly in a box folder (other
-    /// than its readme), or in a folder below a collection.
+    /// The file sits in no collection: directly in `docs/boxes/`, or directly in a box folder
+    /// (other than its readme).
     OutsideCollection(String),
-    /// A name that must be a key is not one: the box or collection folder name, or an entry
+    /// A name that must be a key is not one: a box or collection folder name, or an entry
     /// file's stem. `rel_path` is the FILE's repo-relative path in every case, so a problem names
     /// the file to fix; `error` carries the offending name.
     BadKey { rel_path: String, error: KeyError },
@@ -136,17 +141,24 @@ pub fn place(rel_path: &str) -> Option<Result<Placement, PlacementError>> {
     if rel_path.ends_with(['/', '\\']) || !file.to_ascii_lowercase().ends_with(".md") {
         return Some(Err(PlacementError::NotMarkdown(rel_path.to_string())));
     }
-    if below.len() != 3 {
+    if below.len() < 3 {
         return Some(Err(PlacementError::OutsideCollection(rel_path.to_string())));
     }
-    let address = match folder_key(&below[0], rel_path)
-        .and_then(|box_key| Ok((box_key, folder_key(&below[1], rel_path)?)))
-    {
-        Ok((box_key, collection)) => Address {
-            box_key,
-            collection,
-        },
-        Err(e) => return Some(Err(e)),
+    // The collection of a markdown file is its parent folder: the first folder is the box, the
+    // rest the path.
+    let mut keys = Vec::with_capacity(below.len() - 1);
+    for name in &below[..below.len() - 1] {
+        match folder_key(name, rel_path) {
+            Ok(key) => keys.push(key),
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    let mut keys = keys.into_iter();
+    let box_key = keys.next()?;
+    let collection = CollectionPath::new(keys.collect())?;
+    let address = Address {
+        box_key,
+        collection,
     };
     let role = if is_folder_index(file) {
         Role::CollectionReadme
@@ -161,7 +173,7 @@ pub fn place(rel_path: &str) -> Option<Result<Placement, PlacementError>> {
 }
 
 /// The reserved folder of the code of a box: `docs/boxes/scripts/`, `docs/boxes/<box>/scripts/`
-/// or `docs/boxes/<box>/<collection>/scripts/`. Nothing below it is a document.
+/// or `docs/boxes/<box>/<path>/scripts/`. Nothing below it is a document.
 pub const SCRIPTS_FOLDER: &str = "scripts";
 
 /// Whether `rel_path` is a file below a `scripts/` folder of the box root, a box or a collection.
@@ -170,11 +182,20 @@ pub fn in_scripts_folder(rel_path: &str) -> bool {
     let Some(below) = below_boxes(rel_path) else {
         return false;
     };
-    below
-        .iter()
-        .take(3)
-        .position(|s| s == SCRIPTS_FOLDER)
-        .is_some_and(|i| i + 1 < below.len())
+    support_split(&below).is_some_and(|(i, name)| name == SCRIPTS_FOLDER && i + 1 < below.len())
+}
+
+/// The index and name of the first segment of `below` (a path below `docs/boxes/`) that starts a
+/// support folder: `scripts` at any index (the root, a box or a collection), `files` or `.hidden`
+/// at index 2 or later (a collection folder sits at index 1 or deeper, so a `files` at index 1 is
+/// a collection of that name). The first such segment decides.
+fn support_split(below: &[String]) -> Option<(usize, &str)> {
+    below.iter().enumerate().find_map(|(i, seg)| {
+        let name = seg.as_str();
+        let support =
+            name == SCRIPTS_FOLDER || (i >= 2 && (name == FILES_DIR || name == HIDDEN_DIR));
+        support.then_some((i, name))
+    })
 }
 
 /// Whether `rel_path` is a file that belongs to a box but is no document: an entry file (see
@@ -186,7 +207,7 @@ pub fn is_box_support_path(rel_path: &str) -> bool {
 /// A file below a collection's `files/` or `.hidden/` folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryFilesPath {
-    /// Repo-relative folder of the collection: `docs/boxes/<box>/<collection>`.
+    /// Repo-relative folder of the collection: `docs/boxes/<box>/<path>`.
     pub collection_dir: String,
     /// True below `.hidden/`, false below `files/`.
     pub hidden: bool,
@@ -196,23 +217,25 @@ pub struct EntryFilesPath {
     pub rest: String,
 }
 
-/// Read a path as an entry file of a collection: a file below
-/// `docs/boxes/<box>/<collection>/files/` or `docs/boxes/<box>/<collection>/.hidden/`. `None` for
-/// every other path. The first segment below the collection folder decides.
+/// Read a path as an entry file of a collection: a file below `files/` or `.hidden/` in the
+/// collection folder `docs/boxes/<box>/<path>/`. `None` for every other path. The first
+/// support segment below the collection folder decides (see `support_split`), so
+/// `files/<entry>/readme.md` and `files/<entry>/scripts/x.py` are entry files.
 pub fn entry_files_of(rel_path: &str) -> Option<EntryFilesPath> {
     let below = below_boxes(rel_path)?;
-    let hidden = match below.get(2)?.as_str() {
+    let (i, name) = support_split(&below)?;
+    let hidden = match name {
         FILES_DIR => false,
         HIDDEN_DIR => true,
         _ => return None,
     };
-    let (entry_key, rest) = match &below[3..] {
+    let (entry_key, rest) = match &below[i + 1..] {
         [] => return None,
         [name] => (None, name.clone()),
         [key, rest @ ..] => (Some(key.clone()), rest.join("/")),
     };
     Some(EntryFilesPath {
-        collection_dir: format!("{BOXES_DIR}/{}/{}", below[0], below[1]),
+        collection_dir: format!("{BOXES_DIR}/{}", below[..i].join("/")),
         hidden,
         entry_key,
         rest,
@@ -328,13 +351,7 @@ mod tests {
 
     #[test]
     fn misplaced_files_under_docs_boxes_are_errors() {
-        for path in [
-            "docs/boxes/loose.md",
-            "docs/boxes/quality/loose.md",
-            "docs/boxes/quality/bugs/sub/x.md",
-            "docs/boxes/quality/bugs/sub/readme.md",
-            "docs/boxes/quality/bugs/archive/2026-01-01-old.md",
-        ] {
+        for path in ["docs/boxes/loose.md", "docs/boxes/quality/loose.md"] {
             assert_eq!(
                 place(path),
                 Some(Err(PlacementError::OutsideCollection(path.to_string()))),
@@ -380,6 +397,75 @@ mod tests {
         }
         // Outside the tree a path is still `None`, trailing separator or not.
         assert!(place("docs/issues/2026-01-01-x.md/").is_none());
+    }
+
+    #[test]
+    fn nested_entries_place_in_their_parent_folder() {
+        let e = p("docs/boxes/h/evals/cm/2026-01-01-x.md");
+        assert_eq!(e.role, Role::Entry);
+        assert_eq!(e.address.to_string(), "h/evals/cm");
+        assert_eq!(e.collection_dir, "docs/boxes/h/evals/cm");
+        let r = p("docs/boxes/h/evals/cm/readme.md");
+        assert_eq!(r.role, Role::CollectionReadme);
+        assert_eq!(r.address.to_string(), "h/evals/cm");
+        let two = p("docs/boxes/quality/bugs/x.md");
+        assert_eq!(two.address.to_string(), "quality/bugs");
+        assert_eq!(two.collection_dir, "docs/boxes/quality/bugs");
+        // A folder below a collection is a collection of its own, whatever its name.
+        let sub = p("docs/boxes/quality/bugs/sub/x.md");
+        assert_eq!(sub.address.to_string(), "quality/bugs/sub");
+        assert_eq!(
+            p("docs/boxes/quality/bugs/archive/2026-01-01-old.md").collection_dir,
+            "docs/boxes/quality/bugs/archive"
+        );
+        assert_eq!(
+            p("docs/boxes/quality/bugs/sub/readme.md").role,
+            Role::CollectionReadme
+        );
+        // A folder name that is not a plain name is refused at any depth.
+        assert!(matches!(
+            place("docs/boxes/h/Bad_Name/cm/x.md"),
+            Some(Err(PlacementError::BadKey { .. }))
+        ));
+    }
+
+    #[test]
+    fn support_folders_decide_at_their_first_segment() {
+        let f = entry_files_of("docs/boxes/h/evals/cm/files/k/readme.md").unwrap();
+        assert_eq!(f.collection_dir, "docs/boxes/h/evals/cm");
+        assert!(!f.hidden);
+        assert_eq!(f.entry_key.as_deref(), Some("k"));
+        assert_eq!(f.rest, "readme.md");
+        let h = entry_files_of("docs/boxes/h/evals/cm/.hidden/k/x.txt").unwrap();
+        assert!(h.hidden);
+        assert_eq!(h.collection_dir, "docs/boxes/h/evals/cm");
+        assert!(!in_scripts_folder(
+            "docs/boxes/h/evals/cm/files/k/scripts/x.py"
+        ));
+        let nested = entry_files_of("docs/boxes/h/evals/cm/files/k/scripts/x.py").unwrap();
+        assert_eq!(nested.entry_key.as_deref(), Some("k"));
+        assert_eq!(nested.rest, "scripts/x.py");
+        assert!(in_scripts_folder("docs/boxes/h/evals/cm/scripts/v.py"));
+        assert!(entry_files_of("docs/boxes/h/evals/cm/scripts/v.py").is_none());
+        for path in [
+            "docs/boxes/h/evals/cm/files/k/readme.md",
+            "docs/boxes/h/evals/cm/files/k/scripts/x.py",
+            "docs/boxes/h/evals/cm/scripts/v.py",
+        ] {
+            assert!(place(path).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_backslash_path_places_as_a_slash_path() {
+        assert_eq!(
+            place("docs\\boxes\\h\\evals\\cm\\x.md"),
+            place("docs/boxes/h/evals/cm/x.md")
+        );
+        assert_eq!(
+            entry_files_of("docs\\boxes\\h\\evals\\cm\\files\\k\\a.py"),
+            entry_files_of("docs/boxes/h/evals/cm/files/k/a.py")
+        );
     }
 
     #[test]

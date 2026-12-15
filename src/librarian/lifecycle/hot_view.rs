@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 use chrono::NaiveDate;
 use serde::Serialize;
 
+use super::address::CollectionPath;
 use super::collection::LoadedCollection;
 use super::entry::revisit_due;
 use super::ranking::{hint, rank_key, rank_values, EntryTimes, RankKey};
@@ -68,9 +69,9 @@ pub struct HotEntry {
 /// The hot view of one collection.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HotView {
-    /// The name of the collection within its box.
-    #[serde(serialize_with = "super::table::key_as_str")]
-    pub collection: Key,
+    /// The path of the collection below its box (its name, for a collection of the box itself).
+    #[serde(serialize_with = "super::table::path_as_str")]
+    pub collection: CollectionPath,
     /// Repo-relative folder of the collection.
     pub dir: String,
     /// At most `cap` entries, in rank order.

@@ -420,7 +420,9 @@ mod tests {
             target: "runtime".to_string(),
             address: crate::librarian::lifecycle::address::Address {
                 box_key: crate::librarian::identity::key::Key::parse("runtime").unwrap(),
-                collection: crate::librarian::identity::key::Key::parse("runtime").unwrap(),
+                collection: crate::librarian::lifecycle::address::CollectionPath::single(
+                    crate::librarian::identity::key::Key::parse("runtime").unwrap(),
+                ),
             },
             made_box: None,
             name: "runtime".to_string(),

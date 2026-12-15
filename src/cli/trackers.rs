@@ -1132,7 +1132,7 @@ fn existing_collection(
     let dir = address.dir();
     let loaded = load_collection_dir(git_root, &dir).map_err(|e| {
         // A collection of that name in another box: name its address, so the fix is one edit.
-        if let Ok(other) = load_collection(git_root, address.collection.as_str()) {
+        if let Ok(other) = load_collection(git_root, address.collection.leaf().as_str()) {
             return Stop::Refused(vec![format!(
                 "target.existing is true, but {dir} holds no collection; the collection {} is \
                  at {}. Set target.box = \"{}\".",

@@ -148,7 +148,7 @@ pub fn resolve(root: &Path, target: &str) -> Result<Address, CollectionLoadError
             let all = collection_addresses(root);
             let mut found: Vec<Address> = all
                 .iter()
-                .filter(|a| a.collection == name)
+                .filter(|a| *a.collection.leaf() == name)
                 .cloned()
                 .collect();
             if found.is_empty() {
@@ -309,7 +309,8 @@ fn list_files(
 /// name), and a file gone between the listing and the read is skipped. Any other failed read is
 /// an error, not a skip: a collection read without one of its files would be a wrong one.
 ///
-/// In [`Mode::Lenient`] a Markdown file that `place` classes as an entry file, and that is not a
+/// In [`Mode::Lenient`] a Markdown file that `place` classes as an entry file of the collection
+/// `dir` itself (not of one nested below it), and that is not a
 /// folder index (`is_folder_index`: a readme, a nested one included), and that cannot be read is
 /// not an error: it gets empty text and is returned in the second list, in path order.
 fn read_docs(
@@ -340,8 +341,11 @@ fn read_docs(
             Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
                 let reason = portable_reason(&e.to_string(), &roots, &rel_path);
+                // An entry of this collection only: a file of a collection nested below it is
+                // that collection's, and refuses this load.
                 let is_entry_file = !is_folder_index(&rel_path)
-                    && matches!(place(&rel_path), Some(Ok(p)) if p.role == Role::Entry);
+                    && matches!(place(&rel_path), Some(Ok(p))
+                        if p.role == Role::Entry && p.collection_dir == dir);
                 if mode == Mode::Lenient && is_entry_file {
                     docs.push(DocInput {
                         rel_path: rel_path.clone(),

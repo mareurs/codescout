@@ -564,7 +564,8 @@ fn open_whole_box(
         } else {
             let _ = writeln!(text, "collections:");
             for c in &lines {
-                let (mut line, _) = collection_text(c, "  ", c.address.collection.as_str(), false);
+                let (mut line, _) =
+                    collection_text(c, "  ", &c.address.collection.to_string(), false);
                 if !c.title.is_empty() {
                     line = format!("{}: {}\n", line.trim_end(), c.title);
                 }
@@ -845,7 +846,10 @@ fn missing_boxes(root: &Path, live: &[Address]) -> Vec<String> {
             continue;
         }
         for collection in folders(root, &path) {
-            if !held.iter().any(|a| a.collection.as_str() == collection) {
+            if !held
+                .iter()
+                .any(|a| a.collection.segments()[0].as_str() == collection)
+            {
                 out.push(format!("{path}/{collection}"));
             }
         }
@@ -1085,7 +1089,7 @@ fn box_group(box_key: &str, summary: &str, group: &[&CollectionLine]) -> (String
     let mut text = format!("{}\n", clip_bytes(&line, BOX_LINE_BYTES));
     let mut warning = false;
     for c in group {
-        let (child, warn) = collection_text(c, "    ", c.address.collection.as_str(), false);
+        let (child, warn) = collection_text(c, "    ", &c.address.collection.to_string(), false);
         text.push_str(&child);
         warning |= warn;
     }
@@ -1724,7 +1728,9 @@ mod tests {
         }
         let live = [Address {
             box_key: crate::librarian::identity::key::Key::parse("live").unwrap(),
-            collection: crate::librarian::identity::key::Key::parse("live").unwrap(),
+            collection: crate::librarian::lifecycle::address::CollectionPath::single(
+                crate::librarian::identity::key::Key::parse("live").unwrap(),
+            ),
         }];
         assert_eq!(
             missing_boxes(d.path(), &live),
@@ -1764,7 +1770,9 @@ mod tests {
         std::fs::write(d.path().join(".codescout/box/scripts/other/x.py"), "").unwrap();
         let live = [Address {
             box_key: crate::librarian::identity::key::Key::parse("live").unwrap(),
-            collection: crate::librarian::identity::key::Key::parse("live").unwrap(),
+            collection: crate::librarian::lifecycle::address::CollectionPath::single(
+                crate::librarian::identity::key::Key::parse("live").unwrap(),
+            ),
         }];
         assert!(missing_boxes(d.path(), &live).is_empty());
     }

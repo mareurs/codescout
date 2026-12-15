@@ -11,7 +11,7 @@ use chrono::NaiveDate;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-use super::address::Address;
+use super::address::{Address, CollectionPath};
 use super::entry::class_of;
 use super::schema::StatusClass;
 use super::tree::LifecycleTree;
@@ -42,6 +42,11 @@ pub struct EntryRow {
 
 pub(super) fn key_as_str<S: Serializer>(key: &Key, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(key.as_str())
+}
+
+/// A collection path as the string `a/b`, one key for a path of one.
+pub(super) fn path_as_str<S: Serializer>(path: &CollectionPath, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_str(path)
 }
 
 /// The entries of the collection at `collection`, newest `created` first and then by key;
@@ -141,7 +146,7 @@ mod tests {
     fn a(c: &str) -> Address {
         Address {
             box_key: k(c),
-            collection: k(c),
+            collection: CollectionPath::single(k(c)),
         }
     }
     use crate::librarian::lifecycle::tree::LifecycleTree;
@@ -422,7 +427,7 @@ mod tests {
         assert_eq!(tree.collections.len(), 2);
         let in_box = |b: &str| Address {
             box_key: k(b),
-            collection: k("c"),
+            collection: CollectionPath::single(k("c")),
         };
         let r = rows(&tree, &in_box("a"), false).unwrap();
         assert_eq!(keys(&r), ["2026-10-01-p"]);

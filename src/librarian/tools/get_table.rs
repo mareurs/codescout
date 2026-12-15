@@ -80,7 +80,7 @@ fn load_refusal(e: &CollectionLoadError, placement: &Placement, root: &Path) -> 
             format!("{e}, reading the readme with full=true and no entry_filter")
         }
         CollectionLoadError::Unreadable(problem)
-            if load_collection_lenient(root, placement.address.collection.as_str()).is_ok() =>
+            if load_collection_lenient(root, &placement.address.collection.to_string()).is_ok() =>
         {
             format!(
                 "{problem}; `codescout box {} list` reads the rest of the collection and names \

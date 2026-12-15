@@ -5718,7 +5718,9 @@ mod tests {
         let mut targets = collection_targets(r.path());
         let ghost = crate::librarian::lifecycle::address::Address {
             box_key: crate::librarian::identity::key::Key::parse("ghost").unwrap(),
-            collection: crate::librarian::identity::key::Key::parse("ghost").unwrap(),
+            collection: crate::librarian::lifecycle::address::CollectionPath::single(
+                crate::librarian::identity::key::Key::parse("ghost").unwrap(),
+            ),
         };
         targets.push(("ghost".to_string(), ghost));
 

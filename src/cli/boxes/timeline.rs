@@ -23,6 +23,7 @@ use super::core::CORE;
 use super::read::{clipped, with_notes, without_json};
 use crate::cli::hot_view::{not_shown, Outcome};
 use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::address::CollectionPath;
 use crate::librarian::lifecycle::anchor::AnchorTarget;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::entry::{parse_date, EntryMeta};
@@ -187,13 +188,13 @@ pub(super) struct Held<'a> {
 /// The judged entries of one box: every entry of the kinds `box_views` is given in its folder, archived ones included,
 /// newest `created` first and the key as the tie-break (the order `list` uses).
 pub(super) struct BoxView<'a> {
-    pub(super) key: Key,
+    pub(super) key: CollectionPath,
     pub(super) dir: String,
     pub(super) held: Vec<Held<'a>>,
 }
 
 /// The box a call is about: its key and its folder.
-pub(super) type Only = (Key, String);
+pub(super) type Only = (CollectionPath, String);
 
 /// The boxes of `set` that hold an entry of one of `kinds`, by folder; with `only`, that box alone,
 /// present even when it holds none (a box with no such entry still answers). The history verbs and
@@ -1028,7 +1029,10 @@ mod tests {
     }
 
     fn only(key: &str) -> Only {
-        (Key::parse(key).unwrap(), format!("docs/boxes/{key}/{key}"))
+        (
+            CollectionPath::single(Key::parse(key).unwrap()),
+            format!("docs/boxes/{key}/{key}"),
+        )
     }
 
     // ---- arguments ----

@@ -217,7 +217,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 .map(|(word, class)| (word.clone(), class.word().to_string()))
                 .collect(),
         };
-        if let Some(why) = undeclared(placement.address.collection.as_str(), &declared) {
+        if let Some(why) = undeclared(&placement.address.collection.to_string(), &declared) {
             return Err(refuse(
                 format!("`{key}` cannot be superseded: {why}"),
                 "a box that holds decisions declares `superseded: terminal`",

@@ -435,7 +435,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     let readme_path = served.map(|s| s.path);
     // A reserved key makes the bare name of a collection unreachable (`codescout box <key>` is the
     // binary's own command) or shares its folder (`batched`): a finding.
-    let name = loaded.address.collection.as_str();
+    let name = loaded.address.collection.leaf().as_str();
     let reserved_key = RESERVED_KEYS.contains(&name).then(|| name.to_string());
     let mut notes = Vec::new();
     let file_report = file_report(root, &loaded);

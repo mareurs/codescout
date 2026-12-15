@@ -36,7 +36,7 @@ use super::rewrite::rewrite_record_citations;
 use crate::librarian::augmentation_sidecar::declared_sidecar;
 use crate::librarian::augmentation_sidecar::rel_path_for;
 use crate::librarian::identity::grammar::{extract, Reference};
-use crate::librarian::lifecycle::address::Address;
+use crate::librarian::lifecycle::address::{Address, CollectionPath};
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::entry::KEY_ARCHIVED;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
@@ -166,7 +166,7 @@ pub fn target_address(m: &Mapping, old_key: &str) -> Result<Address, Vec<String>
     let (box_key, collection) = target_names(m, old_key)?;
     Ok(Address {
         box_key,
-        collection,
+        collection: CollectionPath::single(collection),
     })
 }
 
@@ -189,7 +189,7 @@ fn reserved_problems(
             "target.box \"{box_key}\" {RESERVED_WHY}. Set target.box."
         ));
     }
-    let name = address.collection.as_str();
+    let name = address.collection.leaf().as_str();
     if reserved.contains(name) {
         problems.push(match (&m.target.collection, m.sources.first()) {
             (None, Some(first)) => format!(
@@ -426,7 +426,7 @@ pub fn plan_migration(input: &MigrationInput) -> MigrationPlan {
                 parts.push(part.trim_matches('\n').to_string());
             }
             let body = parts.join("\n\n");
-            match new_readme(m, address.collection.as_str(), &body, input.now) {
+            match new_readme(m, address.collection.leaf().as_str(), &body, input.now) {
                 Ok((text, schema)) => {
                     readme_text = Some(text);
                     (Some(schema), entry_template(&body))

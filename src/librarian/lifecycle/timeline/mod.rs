@@ -15,6 +15,7 @@ use std::fmt;
 use chrono::NaiveDate;
 
 use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::address::CollectionPath;
 use crate::librarian::lifecycle::anchor::{Anchor, AnchorTarget};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::EntryMeta;
@@ -420,8 +421,8 @@ pub enum ItemKind {
 pub struct Item {
     pub date: NaiveDate,
     pub key: Key,
-    /// The collection (box) the decision sits in.
-    pub collection: Key,
+    /// The collection the decision sits in, by its path below the box.
+    pub collection: CollectionPath,
     pub kind: ItemKind,
 }
 

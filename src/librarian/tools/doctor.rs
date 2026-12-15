@@ -3567,7 +3567,7 @@ fn box_key_of(abs_path: &Path) -> Option<String> {
     let boxes = format!("{}/", crate::librarian::lifecycle::layout::BOXES_DIR);
     let at = text.rfind(boxes.as_str())?;
     match crate::librarian::lifecycle::layout::place(&text[at..])? {
-        Ok(placement) => Some(placement.address.collection.as_str().to_string()),
+        Ok(placement) => Some(placement.address.collection.to_string()),
         Err(_) => None,
     }
 }

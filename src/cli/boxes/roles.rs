@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn a_line_that_is_not_an_address_is_left_out() {
         let dir = repo(
-            "[roles]\nrecon = \"codescout\"\nhygiene = 3\n\"a/b\" = \"c/d\"\npika = \"x/y/z\"\nkept = \"a/b\"\n",
+            "[roles]\nrecon = \"codescout\"\nhygiene = 3\n\"a/b\" = \"c/d\"\npika = \"x/y/\"\nkept = \"a/b\"\n",
         );
         let loaded: Vec<_> = load(dir.path()).into_iter().collect();
         assert_eq!(loaded, [("kept".to_string(), "a/b".to_string())]);

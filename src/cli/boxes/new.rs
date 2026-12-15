@@ -15,7 +15,7 @@ use super::{names, not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
-use crate::librarian::lifecycle::address::{parse_target, Address, Target};
+use crate::librarian::lifecycle::address::{parse_target, Address, CollectionPath, Target};
 use crate::librarian::lifecycle::box_folder::{collection_addresses, has_readme};
 use crate::librarian::lifecycle::collection::DEFAULT_BOX;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
@@ -432,12 +432,15 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(Address, Value), String>
     }
     let (given, _) = resolve_target(t, a.key.as_deref())?;
     let address = address_of(&given)?;
-    // One rule for both names: `box check` reports a box or a collection named by a reserved word
-    // as unreachable, so `box new` makes neither.
-    for (what, name) in [
-        ("box", address.box_key.as_str()),
-        ("collection", address.collection.as_str()),
-    ] {
+    // One rule for every name: `box check` reports a box, group or collection named by a
+    // reserved word as unreachable, so `box new` makes none.
+    let box_name = ("box", address.box_key.as_str());
+    let path_names = address
+        .collection
+        .segments()
+        .iter()
+        .map(|k| ("collection", k.as_str()));
+    for (what, name) in std::iter::once(box_name).chain(path_names) {
         if let Some(refusal) = reserved_name_refusal(what, name) {
             return Err(refusal);
         }
@@ -483,7 +486,7 @@ fn address_of(given: &str) -> Result<Address, String> {
         Ok(Target::Address(address)) => Ok(address),
         Ok(Target::Bare(name)) => Ok(Address {
             box_key: name.clone(),
-            collection: name,
+            collection: CollectionPath::single(name),
         }),
         Err(_) => Err(format!(
             "{given:?} is not a key or an address <box>/<collection>; give lowercase letters, digits and single hyphens, as in notes or work/notes"
@@ -515,11 +518,16 @@ fn reserved_name_refusal(what: &str, name: &str) -> Option<String> {
 /// How the answer names the collection `address`: its bare name for a box of the same name, else
 /// its address. Either opens it with `codescout box <target>`.
 fn target_of(address: &Address) -> String {
-    if address.box_key == address.collection {
+    if names_one_name(address) {
         address.collection.to_string()
     } else {
         address.to_string()
     }
+}
+
+/// Whether the box and the collection are one name: the collection is one key, the box's own.
+fn names_one_name(address: &Address) -> bool {
+    address.collection.segments() == std::slice::from_ref(&address.box_key)
 }
 
 /// The path of the readme of the box `box_key`.
@@ -942,7 +950,7 @@ fn check_box_is_free(root: &Path, address: &Address) -> Result<(), String> {
 fn check_root_verbs(root: &Path, address: &Address) -> Result<(), String> {
     for (what, name) in [
         ("box", address.box_key.as_str()),
-        ("collection", address.collection.as_str()),
+        ("collection", address.collection.leaf().as_str()),
     ] {
         if names::names_a_box(root, name) {
             continue;
@@ -1266,7 +1274,7 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
             .chain(commit_files.iter().map(String::as_str))
             .chain(also_commit.iter().map(String::as_str))
             .collect();
-        let what = if address.box_key == address.collection {
+        let what = if names_one_name(address) {
             "box"
         } else {
             "collection"
@@ -2236,7 +2244,7 @@ mod tests {
             "{err}"
         );
         // A target that is neither a name nor an address is refused before a path is built from it.
-        for bad in ["../out", "a/b/c", "Bad_Key", "a/", "/a", "a//b"] {
+        for bad in ["../out", "a/b/", "Bad_Key", "a/", "/a", "a//b"] {
             let err = door_input(&worklog(), &args_of(Some(bad), "T")).unwrap_err();
             assert!(
                 err.starts_with(&format!(

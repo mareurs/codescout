@@ -128,7 +128,7 @@ pub(super) fn root_ledger_address() -> Address {
 pub(super) fn state_dir(root: &Path, address: &Address) -> PathBuf {
     root.join(STATE_DIR)
         .join(address.box_key.as_str())
-        .join(address.collection.as_str())
+        .join(address.collection.to_string())
 }
 
 /// Every `.py` file of the collection `address` (`None`: the root box), sorted by name, the files
@@ -238,7 +238,7 @@ pub fn names_a_box(root: &Path, name: &str) -> bool {
     box_keys(root).iter().any(|k| k.as_str() == name)
         || collection_addresses(root)
             .iter()
-            .any(|a| a.box_key.as_str() == name || a.collection.as_str() == name)
+            .any(|a| a.box_key.as_str() == name || a.collection.leaf().as_str() == name)
 }
 
 /// The scripts of the collection `address` that never run because a core verb or a natural verb of
