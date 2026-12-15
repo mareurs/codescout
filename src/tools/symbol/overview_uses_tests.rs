@@ -73,13 +73,40 @@ async fn the_declaration_is_not_a_use() {
 #[tokio::test(start_paused = true)]
 async fn a_symbol_with_only_its_declaration_has_zero_uses() {
     let f = file();
-    let client = MockLspClient::new().with_references_sequence(vec![vec![at(&f, 0)]]);
+    let client = MockLspClient::new()
+        .with_cold_start_window(false)
+        .with_references_sequence(vec![vec![at(&f, 0)]]);
     let symbols = [sym("unused", SymbolKind::Function, &f, 0)];
 
     let client = std::sync::Arc::new(client);
     let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert_eq!(pass.rows, vec![Uses::Count(0)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_declaration_only_answer_while_starting_is_provisional() {
+    let f = file();
+    let client = MockLspClient::new()
+        .with_cold_start_window(true)
+        .with_references_sequence(vec![vec![at(&f, 0)]]);
+    let symbols = [sym("exported", SymbolKind::Function, &f, 0)];
+
+    let pass = count_uses(
+        std::sync::Arc::new(client),
+        &f,
+        "typescript",
+        &symbols,
+        BUDGET,
+    )
+    .await;
+
+    assert_eq!(pass.rows, vec![Uses::Unknown]);
+    assert!(!pass.spent, "the server answered within the budget");
+    let mut json = [json!({"name": "exported"})];
+    let note = attach_uses(&mut json, &pass).expect("the provisional count needs a hint");
+    assert_eq!(json[0].get("uses"), Some(&serde_json::Value::Null));
+    assert!(note.contains("still starting"), "{note}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -319,25 +346,25 @@ mod overview {
 
     #[tokio::test]
     async fn each_top_level_symbol_carries_its_uses() {
-        let p = project(|m, lib| {
-            m.with_references_sequence(vec![
-                vec![at(lib, 0), at(lib, 2), at(lib, 4)],
-                vec![at(lib, 2)],
-                vec![at(lib, 4), at(lib, 0)],
-            ])
-        })
-        .await;
+        for (warming, declaration_only) in [(false, json!(0)), (true, Value::Null)] {
+            let p = project(|m, lib| {
+                m.with_cold_start_window(warming)
+                    .with_references_sequence(vec![
+                        vec![at(lib, 0), at(lib, 2), at(lib, 4)],
+                        vec![at(lib, 2)],
+                        vec![at(lib, 4), at(lib, 0)],
+                    ])
+            })
+            .await;
 
-        let result = Symbols
-            .call(json!({ "path": "src/lib.rs" }), &p.ctx)
-            .await
-            .unwrap();
+            let result = Symbols
+                .call(json!({ "path": "src/lib.rs" }), &p.ctx)
+                .await
+                .unwrap();
 
-        assert_eq!(uses_of(&result), vec![json!(2), json!(0), json!(1)]);
-        assert!(
-            result.get("uses_note").is_none(),
-            "a complete pass needs no note: {result}"
-        );
+            assert_eq!(uses_of(&result), vec![json!(2), declaration_only, json!(1)]);
+            assert_eq!(result.get("uses_note").is_some(), warming, "{result}");
+        }
     }
 
     #[tokio::test]

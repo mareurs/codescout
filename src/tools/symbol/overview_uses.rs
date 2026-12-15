@@ -27,7 +27,7 @@ pub(super) const MAX_IN_FLIGHT: usize = 8;
 pub(super) enum Uses {
     /// The server answered: this many places use the symbol (its own declaration excluded).
     Count(usize),
-    /// No number: the budget was spent, the server answered nothing, or the request failed.
+    /// No number: the request failed, ran out of budget, or returned no settled count.
     Unknown,
     /// A row a use count does not describe (a module, an `impl` block): no field is shown.
     NotApplicable,
@@ -39,8 +39,7 @@ pub(super) struct UsesPass {
     pub rows: Vec<Uses>,
     /// The budget ran out before every eligible row had a number.
     pub spent: bool,
-    /// The language server is inside its cold-start window: a number that is missing may arrive
-    /// on a later call.
+    /// The pass started inside the language server's cold-start window.
     pub warming: bool,
 }
 
@@ -63,6 +62,9 @@ pub(super) fn count_uses<'a>(
     use futures::{FutureExt, StreamExt};
 
     async move {
+        // With only a declaration the server can still be building its reference index.
+        // Use the startup state at the beginning of the pass for every row and its hint.
+        let warming = client.cold_start_window_open();
         let deadline = tokio::time::Instant::now() + budget;
         // Built up front: a future does nothing until the stream polls it, so the limit below
         // still decides how many requests are open. A `map` closure inside the stream made the
@@ -85,6 +87,7 @@ pub(super) fn count_uses<'a>(
         let rows = answers
             .into_iter()
             .map(|a| match a {
+                Answer::Row(Uses::Count(0)) if warming => Uses::Unknown,
                 Answer::Row(row) => row,
                 Answer::OutOfBudget => Uses::Unknown,
             })
@@ -92,7 +95,7 @@ pub(super) fn count_uses<'a>(
         UsesPass {
             rows,
             spent,
-            warming: client.cold_start_window_open(),
+            warming,
         }
     }
     .boxed()
@@ -169,12 +172,12 @@ pub(super) fn attach_uses(symbols: &mut [serde_json::Value], pass: &UsesPass) ->
     let reason = if pass.spent {
         format!("the {} s budget is spent", USES_BUDGET.as_secs())
     } else {
-        "the language server gave no answer for the others".to_string()
+        "the language server did not confirm the other counts".to_string()
     };
     // A number missing right after the server started is not a verdict: say so, so the agent asks
     // again instead of counting with grep.
     let retry = if pass.warming {
-        "; the language server is still starting, so call again in a few seconds"
+        ". The language server is still starting. Call again later or use references for one symbol."
     } else {
         ""
     };
