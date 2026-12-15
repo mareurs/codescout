@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: 'A-70: real-MCP A/B of the served prompt with and without laws 1, 4 and 5, from two binaries built off one tree'
+closed: 2026-12-15
 created: 2026-12-15
 entry_kind: audit
 log:
 - '2026-12-15 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-15 open -> partial codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-15
 ---
 
@@ -29,3 +31,16 @@ status_since: 2026-12-15
 - Read the evidence file for every run, passing runs too, before any verdict.
 
 **Limits:** sonnet only; plugin-free profile with no `CLAUDE.md` and no companion hooks; native tools disallowed, which the field does not do; a 57-line source file and one 563-line markdown file; n=10 gives a noise band of about 30 points; one agent session per run, no `ToolSearch` guard; both binaries carry every peer commit of `5665f3519`, so only the prompt text differs.
+
+## Closed
+
+**Result (2026-12-15, 60 scored runs, 4.88 USD from `~/.claude`, all 60 read in `~/.local/share/prompt-tdd-evidence/ab-laws-a70/responses.jsonl`):** B = 0 of 10 in every cell. By the pre-registered rule each stimulus is NOT INFORMATIVE (both arms at the floor), so the REGRESSION and NEW BETTER rules could not fire. What the runs show, run by run:
+- s1 (law 1): 20 of 20 runs made the same two calls, `ToolSearch` then `symbols` (2,835 bytes), with the law (old) and without it (new). No shell read, no whole-file read, in either arm.
+- s2 (law 4): no run read more than 5.4 KB of a 50 KB file. Mean bytes read: old 3,740, new 3,421. `read_file` with `heading`: old 3 of 10, new 4 of 10. `read_file` with `force=true`: old 0 of 10, new 8 of 10 (each of those reads returned 3,382 bytes or fewer; I did not check what `force` returns on a file with no heading, so that is a route difference, not a cost). The old arm used bare `read_file` (a 4,783-byte answer) or `grep`.
+- s3 (law 5): 20 of 20 edits used `edit_file` with `old_string`; 0 of 20 used `heading`, with the law present or absent. All 20 edits were applied. Mean bytes read: old 3,634, new 3,986 (the `grep` call).
+
+**What this bounds.** On a 57-line source file, a 563-line markdown file and three easy tasks, a real-MCP sonnet agent with the native tools disallowed does not read more or edit worse when laws 1, 4 and 5 are absent from the served prompt. Law 5 had no visible effect on the edit route even when present. The tasks are too easy: `grep` or `symbols` answers each in one call, so a law that matters only when a whole-file read is tempting is not exercised. The prediction (|new B - old B| <= 3) holds, but the row could not have failed, so it is `partial`.
+
+**Not shown:** a harder stimulus (an understand-the-whole-module question, a file with no headings, an edit the agent cannot do with one exact string); the field cost; sessions with the companion hooks and a `CLAUDE.md`.
+
+**Recipe for the next unmerged prompt change:** the Instrument paragraph above; the short form is a lesson in the `recon` box and `scenarios/ab-laws-a70/README.md` in prompt-engineering.
