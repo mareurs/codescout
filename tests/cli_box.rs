@@ -15149,6 +15149,99 @@ fn promote_out_of_a_typed_collection_does_not_advise_a_statuses_line() {
     assert_eq!(item_text(&fx, &key), before, "the refusal wrote: {stdout}");
 }
 
+// A repeated `--old/--new` pair is applied, in order, as the `edits[]` of `edit_file` are: one call
+// that names two edits must not land only the last.
+// mutation: `rewrite_flags` keeps the last of a repeated `--old` and `--new` (`take_last`).
+#[test]
+fn edit_applies_every_old_new_pair_in_order() {
+    let fx = typed_ledger(TYPED_BUGS);
+    let key = file_item(
+        &fx,
+        "bug",
+        "Two edits",
+        "**When:** a\n\n**Holds:** b\n",
+        &["--severity", "low"],
+    );
+    done(
+        &fx,
+        &[
+            "edit",
+            &key,
+            "--old",
+            "**When:**",
+            "--new",
+            "**When (A):**",
+            "--old",
+            "**Holds:**",
+            "--new",
+            "**Holds (B):**",
+        ],
+    );
+    let text = item_text(&fx, &key);
+    assert!(text.contains("**When (A):** a"), "{text}");
+    assert!(text.contains("**Holds (B):** b"), "{text}");
+}
+
+// One pair that cannot apply refuses the call and writes none of them.
+// mutation: `box_edit_all` writes after each pair instead of once, after the last.
+#[test]
+fn edit_with_a_pair_that_cannot_apply_writes_no_pair() {
+    let fx = typed_ledger(TYPED_BUGS);
+    let key = file_item(
+        &fx,
+        "bug",
+        "Two edits",
+        "**When:** a\n\n**Holds:** b\n",
+        &["--severity", "low"],
+    );
+    let said = refused_unchanged(
+        &fx,
+        &key,
+        &[
+            "edit",
+            &key,
+            "--old",
+            "**When:**",
+            "--new",
+            "X",
+            "--old",
+            "absent",
+            "--new",
+            "Y",
+        ],
+    );
+    assert!(said.contains("not found"), "{said}");
+}
+
+// `--old` and `--new` come in pairs: a call that gives them in different numbers cannot be read.
+// mutation: `rewrite_flags` drops the count check of the pairs.
+#[test]
+fn edit_refuses_old_and_new_given_in_different_numbers() {
+    let fx = typed_ledger(TYPED_BUGS);
+    let key = file_item(
+        &fx,
+        "bug",
+        "Two edits",
+        "**When:** a\n\n**Holds:** b\n",
+        &["--severity", "low"],
+    );
+    let said = refused_unchanged(
+        &fx,
+        &key,
+        &[
+            "edit",
+            &key,
+            "--old",
+            "**When:**",
+            "--old",
+            "**Holds:**",
+            "--new",
+            "X",
+        ],
+    );
+    assert!(said.contains("--old") && said.contains("--new"), "{said}");
+}
+
 // `add` takes `--title`, so an agent passes it to `edit` as well: it sets the title.
 // mutation: `rewrite_flags` refuses `--title` as a flag of `edit`.
 #[test]
