@@ -25,10 +25,10 @@ topics:
 | 12-08 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
 | 12-14 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 | 1, 1, 0 |
 
-**What this shows:** no variant of the hint moves 12-08 (no answer in 15 names the plan of the same day) or 12-14. In 11-28 one run of W and one of S reach grade 2. W gives two zeros, the only zeros among the 153 graded answers of this series: one says the CLI route of step 2 matches (the opposite of the friction), one says step 3 of 12-14 matches. With 3 runs per cell this is not a rate; it is a reason not to ship this sentence unchecked.
+**What this shows:** no variant of the hint moves 12-08 (no answer in 15 names the plan of the same day) or 12-14. In 11-28 one run of W and one of S reach grade 2. The batch holds three zeros: two in W and one in G. The W zeros: one answer says the CLI route of step 2 matches (the opposite of the friction), one says step 3 of 12-14 matches. The G zero (11-28) asserts that `codescout call` reaches any librarian tool. The earlier batches (81 and 108 answers) held no zero, so the marks of this small batch are on a stricter scale than theirs: the same G answers for 11-28 got 1 there. With 3 runs per cell nothing here is a rate, and the W zeros are not a result against W.
 
 **Reading:** the agent checks what the plan claims and stops. The fact that matters lies outside the words of the plan, so a sentence in the system prompt does not lead there. A change that would, if any, is in what the tool returns (for example recent documents on the same subject beside the code), which this test does not try.
 
 **What it does not show:** a rate for any case (3 runs); that a differently worded sentence would also fail; any other model. **Defects:** one grader, not checked against a human; the grader batch holds 45 answers of 3 cases, so its marks are not on the same scale as the batches of 81 and 108.
 
-**Data:** `score5.json` is not kept (the arm has no funnel table of its own); `grades5.json` and `grading_key5.json` hold the marks and the arm of each answer.
+**Data:** `grades5.json` and `grading_key5.json` hold the marks and the arm of each answer.
