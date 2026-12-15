@@ -317,6 +317,10 @@ enum Commands {
     /// The session is `CLAUDE_CODE_SESSION_ID`; `--session` must name the same id. Exit 0 flush
     /// ran (stuck paths are printed, not errors); 1 the commit step failed or a commit stands; 2 `NOT DONE`.
     ///
+    /// `codescout box changes [--since YYYY-MM-DD] [--json]` lists the entries added, edited, moved
+    /// to another status or removed since this session last ran it: key, kind, status and title.
+    /// `codescout box help changes` prints its usage.
+    ///
     /// `codescout box migrate [--mapping <file>] [--apply] [--json]` moves the old tracker layout
     /// `docs/trackers/<lifecycle>/<key>/` to `docs/boxes/<box>/<key>/` and rewrites its citations.
     /// Without `--apply` it is a dry run that writes nothing; `--apply` commits nothing and prints

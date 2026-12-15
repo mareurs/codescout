@@ -4,6 +4,10 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Added — `codescout box changes` shows which box entries changed since the session last asked
+
+- **The verb.** `codescout box changes [--since YYYY-MM-DD] [--json]` lists the entries added (`+`), edited (`~`), moved to another status (`>`) or removed (`-`) since the session last ran it: key, kind, status and title, never a body. A new collection is one line with its entry count. The first box call of a session takes the baseline (a scratch call takes none); only `changes` moves it. `--since` needs no session and stores nothing. `changes` is a reserved root key beside `flush` and `mv`, and not a core verb.
+
 ### Added — `codescout box scratch` takes `plan`, `friction` and `residual`; the root view promotes a dead session's frictions and residuals
 
 - **Kinds.** A scratch box takes `plan` beside `note`, `todo`, `question` and `ruling`, and `friction` and `residual`. A scratch box that already exists keeps its four kinds until its session ends.
