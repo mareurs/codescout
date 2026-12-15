@@ -168,6 +168,16 @@ def test_arm_v_appends_the_hint_with_the_verify_sentence(tmp_path):
     assert m.HINT_V.startswith(m.HINT) and "open the file" in m.HINT_V
 
 
+def test_only_limits_the_cases_and_arm_w_extends_the_verify_hint(tmp_path):
+    d = case_dir(tmp_path)
+    m = load()
+    launch, calls = stub([FOUND])
+    assert m.run_all(d, reps=1, cap=30.0, launch=launch, arms=("W",), only=("nomatch",))["ran"] == 0 and calls == []
+    r = m.run_all(d, reps=1, cap=30.0, launch=launch, arms=("W",), only=("c1",))
+    assert r["ran"] == 1 and calls[0][calls[0].index("--append-system-prompt") + 1] == m.HINT_W
+    assert m.HINT_W.startswith(m.HINT_V) and "plans, specs" in m.HINT_W
+
+
 def test_run_stops_at_the_cap_and_says_so(tmp_path):
     d = case_dir(tmp_path)
     launch, calls = stub([FOUND, MISSED])
