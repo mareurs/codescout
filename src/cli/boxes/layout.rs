@@ -108,7 +108,7 @@ mod tests {
 
     /// A collection readme whose first sentence is `summary`.
     fn readme(summary: &str) -> String {
-        format!("---\ntitle: T\nlifetime: ledger\n---\n# T\n\n{summary}\n")
+        format!("---\ntitle: T\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n---\n# T\n\n{summary}\n")
     }
 
     #[test]

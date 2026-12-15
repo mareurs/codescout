@@ -24,7 +24,7 @@ use super::topics::{normal, topics_in};
 use super::{BoxArgs, Outcome};
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{
-    is_live_collection, load_collection_lenient, resolve, LoadedCollection,
+    is_live_collection, load_collection_lenient, readme_problems, resolve, LoadedCollection,
 };
 use crate::librarian::lifecycle::layout::SCRIPTS_FOLDER;
 use crate::librarian::lifecycle::schema::StatusClass;
@@ -350,7 +350,8 @@ pub(super) fn old_place_pointer(root: &Path, new: &str) -> String {
 
 /// What is wrong with the root box beyond its ledger, one sentence each: an old folder of the box
 /// system, a folder of scripts of the root ledger's own (its scripts are the root scripts), a root
-/// script that a box shadows, and a box that a reserved word names.
+/// script that a box shadows, a box that a reserved word names, and a collection whose readme gives
+/// no schema (so the collection cannot be loaded).
 fn root_problems(root: &Path) -> Vec<String> {
     let mut out = legacy_folder_problems(root);
     // The root ledger's verbs are the root scripts, so a `scripts/` folder in its folder never runs.
@@ -387,6 +388,16 @@ fn root_problems(root: &Path) -> Vec<String> {
             "the box {key} is unreachable: {key} is a reserved word or a core verb; rename the box"
         ));
     }
+    // A collection whose readme gives no schema cannot be loaded, and its own `check` refuses it; the
+    // root check, which reads the readme of every live collection, names it too.
+    for address in collection_addresses(root) {
+        for problem in readme_problems(root, &address) {
+            out.push(format!(
+                "{}/readme.md cannot be loaded: {problem}",
+                address.dir()
+            ));
+        }
+    }
     out
 }
 
@@ -415,9 +426,9 @@ fn render_candidates(found: &[Candidate]) -> String {
 }
 
 /// `codescout box check`: the findings of the ledger `runtime`, then the root findings (open entries
-/// with no topic, then four root problems: an old folder of the box system, a folder
+/// with no topic, then five root problems: an old folder of the box system, a folder
 /// `docs/boxes/runtime/runtime/scripts/`, a root script a box shadows, a box a reserved word
-/// names), then the box candidates, then a root `check.py` if
+/// names, a collection readme that cannot be loaded), then the box candidates, then a root `check.py` if
 /// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. The scope line
 /// names what the check read: the ledger folder, the root scripts and the keys and readmes of the live
 /// collections. After the candidates come the layout notes ([`layout_notes`]) as a `layout notes (N):`

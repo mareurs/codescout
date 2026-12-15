@@ -204,12 +204,11 @@ fn load_collection_in(
     read_collection_dir(root, &address.dir(), mode)
 }
 
-/// The schema the readme of the collection `address` declares, read from that one file: no entry
-/// file is opened, so one that cannot be read changes nothing. `None` when the folder holds no
-/// readme that can be read, or the readme gives no schema.
-pub fn readme_schema(root: &Path, address: &Address) -> Option<CollectionSchema> {
+/// The text of the readme of the collection `address`, read from that one file: no entry file is
+/// opened. The first in name order, as the tree takes it when a folder holds two. `None` when the
+/// folder holds no readme that can be read.
+fn readme_text(root: &Path, address: &Address) -> Option<String> {
     let dir = root.join(address.dir());
-    // The first in name order, as the tree takes it when a folder holds two.
     let name = std::fs::read_dir(&dir)
         .ok()?
         .flatten()
@@ -217,8 +216,30 @@ pub fn readme_schema(root: &Path, address: &Address) -> Option<CollectionSchema>
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|name| is_folder_index(name))
         .min()?;
-    let text = read_door::for_project(root).text(&dir.join(name)).ok()?;
-    parse_schema(&frontmatter::parse(&text).ok()?.0?).ok()
+    read_door::for_project(root).text(&dir.join(name)).ok()
+}
+
+/// The schema the readme of the collection `address` declares, read from that one file: no entry
+/// file is opened, so one that cannot be read changes nothing. `None` when the folder holds no
+/// readme that can be read, or the readme gives no schema.
+pub fn readme_schema(root: &Path, address: &Address) -> Option<CollectionSchema> {
+    parse_schema(&frontmatter::parse(&readme_text(root, address)?).ok()?.0?).ok()
+}
+
+/// What keeps the readme of the collection `address` from giving a schema, one sentence each and
+/// empty when it gives one (or holds none that can be read): the collection cannot be loaded while
+/// any is left. Read from that one file, as [`readme_schema`] reads it.
+pub fn readme_problems(root: &Path, address: &Address) -> Vec<String> {
+    let Some(text) = readme_text(root, address) else {
+        return Vec::new();
+    };
+    let Ok((Some(fm), _)) = frontmatter::parse(&text) else {
+        return Vec::new();
+    };
+    match parse_schema(&fm) {
+        Ok(_) => Vec::new(),
+        Err(found) => found.iter().map(ToString::to_string).collect(),
+    }
 }
 
 /// `OldLayout` while the checkout has `docs/trackers/<lifecycle>/<key>/` collections: nothing is
