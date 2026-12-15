@@ -67,6 +67,9 @@ files = []
 for d in dirs:
     files += glob.glob(os.path.expanduser(d) + "/projects/-home-marius-work-claude-codescout/*.jsonl")
 
+# A transcript last written before the window holds no call of the window: skip it unread.
+files = [f for f in files if datetime.datetime.fromtimestamp(os.path.getmtime(f), datetime.timezone.utc) >= since]
+
 seen = set()
 calls = collections.Counter()
 sessions = collections.defaultdict(set)
@@ -116,7 +119,10 @@ for f in files:
 
 n = len(active)
 print(f"window: {since:%Y-%m-%d} .. {until - datetime.timedelta(days=1):%Y-%m-%d}   main sessions with a tool call: {n}")
-print(f"{'route':16} {'calls':>7} {'sessions':>9} {'sessions %':>11}")
+total = sum(calls[k] for k in ("shell", "whole", "range", "symbols"))
+print(f"{'route':16} {'calls':>7} {'sessions':>9} {'sessions %':>11} {'share of calls':>15}")
 for k in ["shell", "shell: sed -n", "whole", "range", "symbols"]:
     pct = 100 * len(sessions[k]) / n if n else 0
-    print(f"{k:16} {calls[k]:7d} {len(sessions[k]):9d} {pct:10.0f}%")
+    share = f"{100 * calls[k] / total:14.1f}%" if total and ":" not in k else f"{'':>15}"
+    print(f"{k:16} {calls[k]:7d} {len(sessions[k]):9d} {pct:10.0f}% {share}")
+print(f"source-read calls (shell + whole + range + symbols): {total}")
