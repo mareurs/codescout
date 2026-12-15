@@ -103,6 +103,13 @@ def case_sha(repo: Path, friction_file: Path) -> str:
 
 MODEL = "claude-haiku-5-5"
 ARMS = ("S", "G")
+HINT = ("When you do not know which file holds the code a step describes, call search_by_description first, with a "
+        "short sentence about what the code does. Use grep or tree after it, to confirm what it returned.")
+HINT_V = (HINT + " A search result shows where to look, not what the code does: open the file it names, and read the "
+          "code, before you say what the code does.")
+HINT_W = (HINT_V + " Also look for what was already written about the same subject: search for the plans, specs and "
+          "decisions on it, and open the code each step names, before you decide which steps are wrong.")
+HINTS = {"H": HINT, "V": HINT_V, "W": HINT_W}
 STEPS = ("searched", "truth_in_results", "truth_read_after", "reported")
 STRIP = ("CLAUDE.md", "AGENTS.md", ".claude", ".buddy", ".codescout/memories", ".codescout/system-prompt.md")
 SEARCH_TOOL = "mcp__codescout__search_by_description"
@@ -141,12 +148,14 @@ def launch(cmd: list[str], cwd: Path, env: dict, out: Path) -> None:
         subprocess.run(cmd, cwd=cwd, env=env, stdout=f, stderr=subprocess.DEVNULL)
 
 
-def run_all(d: Path, reps: int, cap: float, launch=launch, arms=ARMS) -> dict:
+def run_all(d: Path, reps: int, cap: float, launch=launch, arms=ARMS, only=()) -> dict:
     """Every case x arm x rep without a stream yet, rep by rep so a stop leaves the arms balanced."""
     d = Path(d)
     ran, stopped = 0, False
     for rep in range(1, reps + 1):
         for case in _cases(d):
+            if only and not any(o in case["key"] for o in only):
+                continue
             plan = (d / case["key"] / "plan.md").read_text(encoding="utf-8")
             for arm in arms:
                 rd = d / case["key"] / f"{arm}{rep}"
@@ -165,6 +174,8 @@ def run_all(d: Path, reps: int, cap: float, launch=launch, arms=ARMS) -> dict:
                        "--strict-mcp-config", "--mcp-config", ".mcp.json", "--permission-mode", "dontAsk",
                        "--allowedTools", "mcp__codescout", "--disallowedTools", deny,
                        "--output-format", "stream-json", "--verbose"]
+                if arm in HINTS:
+                    cmd += ["--append-system-prompt", HINTS[arm]]
                 launch(cmd, work, env_for(work), rd / "stream.jsonl")
                 f = _funnel_any(rd / "stream.jsonl", case["truth"])
                 with open(d / "spend.jsonl", "a") as led:
@@ -173,15 +184,15 @@ def run_all(d: Path, reps: int, cap: float, launch=launch, arms=ARMS) -> dict:
     return {"ran": ran, "stopped": False, "usd": _spent(d)}
 
 
-def score_dir(d: Path, reps: int) -> dict:
+def score_dir(d: Path, reps: int, arms_run=ARMS) -> dict:
     """Per arm and step: (k, n, lo, hi) over the runs that exist; the runs that do not exist are listed."""
     d = Path(d)
-    count = {a: {s: 0 for s in STEPS} for a in ARMS}
-    n = {a: 0 for a in ARMS}
+    count = {a: {s: 0 for s in STEPS} for a in arms_run}
+    n = {a: 0 for a in arms_run}
     missing = []
     for case in _cases(d):
         for rep in range(1, reps + 1):
-            for arm in ARMS:
+            for arm in arms_run:
                 p = d / case["key"] / f"{arm}{rep}" / "stream.jsonl"
                 if not p.exists():
                     missing.append(f"{case['key']}/{arm}{rep}")
@@ -191,7 +202,7 @@ def score_dir(d: Path, reps: int) -> dict:
                 for s in STEPS:
                     count[arm][s] += bool(f[s])
     arms = {a: {"n": n[a], "steps": {s: (count[a][s], n[a], *replay.wilson(count[a][s], n[a])) for s in STEPS}}
-            for a in ARMS}
+            for a in arms_run}
     return {"arms": arms, "missing": missing, "usd": _spent(d)}
 
 
@@ -290,9 +301,11 @@ def main(argv=None) -> int:
     r.add_argument("--reps", type=int, default=3)
     r.add_argument("--cap", type=float, default=30.0)
     r.add_argument("--arms", default="SG", help="arms to run, e.g. S")
+    r.add_argument("--cases", default="", help="comma list of case-key substrings to run; default all")
     s = sub.add_parser("score")
     s.add_argument("dir", type=Path)
     s.add_argument("--reps", type=int, default=3)
+    s.add_argument("--arms", default="SG")
     a = ap.parse_args(argv)
     if a.cmd == "plans":
         if a.check:
@@ -306,9 +319,9 @@ def main(argv=None) -> int:
             index_case(a.dir, c, a.repo)
             print("indexed", c["key"])
     elif a.cmd == "run":
-        print(json.dumps(run_all(a.dir, a.reps, a.cap, arms=tuple(a.arms))))
+        print(json.dumps(run_all(a.dir, a.reps, a.cap, arms=tuple(a.arms), only=tuple(x for x in a.cases.split(",") if x))))
     else:
-        print(json.dumps(score_dir(a.dir, a.reps), indent=1))
+        print(json.dumps(score_dir(a.dir, a.reps, tuple(a.arms)), indent=1))
     return 0
 
 
