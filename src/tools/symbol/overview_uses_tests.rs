@@ -563,3 +563,74 @@ async fn a_request_cut_at_the_budget_is_not_dropped_so_no_cancel_reaches_the_ser
         "the cut request was dropped before it finished, so the server would be sent a cancel"
     );
 }
+
+/// A count whose every place is in the definition file is provisional while the server starts: a
+/// TypeScript server that has not loaded the other files of the project answers a file's own
+/// declaration and its own calls only. On 2026-12-14 the first overview of `src/radar/boxes.ts`
+/// said `uses=0` for `readOpenWork` and `uses=1` for `parseBoxJson`; the same call a few minutes
+/// later said 6 and 12. The `references` tool already treats that answer as provisional
+/// (`Settle::ExternalZero`); the overview must say so too, whether or not every row has a number.
+///
+/// Mutation that must kill this: drop the `file_local` count from `attach_uses`, and the cold
+/// overview presents the numbers as final again.
+/// `docs/boxes/quality/frictions/2026-12-14-symbols-overview-uses-0-for-readopenwork-src-radar-boxes-ts.md`
+async fn note_of_a_complete_pass(
+    open: bool,
+    locations: Vec<lsp_types::Location>,
+) -> Option<String> {
+    let f = file();
+    let client = MockLspClient::new()
+        .with_cold_start_window(open)
+        .with_references_sequence(vec![locations]);
+    let symbols = [sym("helper", SymbolKind::Function, &f, 0)];
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
+    let mut rows = vec![json!({"name": "helper"})];
+    let note = attach_uses(&mut rows, &pass);
+    assert_eq!(
+        rows[0]["uses"],
+        json!(locations_outside_declaration(&pass)),
+        "the number stays: the note qualifies it"
+    );
+    note
+}
+
+fn locations_outside_declaration(pass: &crate::tools::symbol::overview_uses::UsesPass) -> usize {
+    match pass.rows[0] {
+        Uses::Count(n) => n,
+        other => panic!("a counted row was expected, got {other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_count_from_this_file_alone_is_provisional_while_the_server_starts() {
+    let f = file();
+    let note = note_of_a_complete_pass(true, vec![at(&f, 0), at(&f, 4)])
+        .await
+        .expect("every place is in the definition file and the server is starting: a note says so");
+
+    assert!(
+        note.contains("this file") && note.contains("still starting") && note.contains("again"),
+        "the note names what the number covers and what to do: {note}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_count_from_this_file_alone_is_final_once_the_server_is_warm() {
+    let f = file();
+
+    assert_eq!(
+        note_of_a_complete_pass(false, vec![at(&f, 0), at(&f, 4)]).await,
+        None
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_use_in_another_file_makes_the_cold_count_final() {
+    let f = file();
+
+    assert_eq!(
+        note_of_a_complete_pass(true, vec![at(&f, 0), at(&other(), 1)]).await,
+        None
+    );
+}
