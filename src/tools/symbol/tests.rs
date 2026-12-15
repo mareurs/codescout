@@ -14120,3 +14120,53 @@ fn edit_code_checked_lists_only_what_ran_and_passed() {
     // Symbol extraction failed: only `corruption_check: "skipped"` speaks.
     assert!(checked(&Unverified, rs, "fn a() {}\n", true).is_empty());
 }
+
+/// A path that is missing under the active root is the usual shape of "this file lives in another
+/// checkout": an agent that works in a worktree passes `src/lib.rs` and the session is rooted
+/// elsewhere. Every action must say the file is absent, name the root it searched and name the
+/// `workspace=` pin, instead of letting the language-server layer fail with `Failed to read file
+/// for didOpen` and no remedy.
+#[tokio::test]
+async fn edit_code_on_a_path_missing_under_the_root_says_file_not_found_and_names_workspace() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+    let ctx = test_ctx_with_agent(agent);
+
+    for (action, extra) in [
+        ("remove", json!({})),
+        ("replace", json!({ "body": "fn f() {}" })),
+        ("insert", json!({ "body": "fn g() {}" })),
+        ("rename", json!({ "new_name": "g" })),
+    ] {
+        let mut input = json!({
+            "action": action, "symbol": "f", "path": "src/only_in_another_checkout.rs",
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        let err = EditCode
+            .call(input, &ctx)
+            .await
+            .expect_err("the file is absent under this root");
+        let recoverable = err
+            .downcast_ref::<crate::error::RecoverableError>()
+            .unwrap_or_else(|| panic!("{action}: a missing file is recoverable, got: {err:#}"));
+        assert!(
+            recoverable.message.starts_with("file not found:"),
+            "{action}: usage classification keys on this prefix; got: {}",
+            recoverable.message
+        );
+        assert!(
+            recoverable.message.contains(&root.display().to_string()),
+            "{action}: the error must name the root it searched; got: {}",
+            recoverable.message
+        );
+        assert!(
+            recoverable.hint().is_some_and(|h| h.contains("workspace=")),
+            "{action}: the hint must name the `workspace=` pin; got: {:?}",
+            recoverable.hint()
+        );
+    }
+}

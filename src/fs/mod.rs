@@ -571,6 +571,20 @@ pub(crate) async fn get_lsp_client(
         )
     })?;
     let root = agent.require_project_root_for(workspace_override).await?;
+    // A missing file is the usual shape of "this file lives in another checkout": the path was
+    // resolved against a root that is not the one the caller meant. Say so here, with the
+    // `workspace=` remedy, before the language server fails with `Failed to read file for didOpen`.
+    if !path.exists() {
+        return Err(RecoverableError::with_hint(
+            format!(
+                "file not found: '{}' (searched under {})",
+                path.display(),
+                root.display()
+            ),
+            crate::tools::read_file::not_found_hint(path),
+        )
+        .into());
+    }
     // A file inside a linked worktree of the project belongs to a server rooted at that worktree:
     // the server rooted at `root` excludes `.worktrees`, so it would answer `null` for ever.
     let root = crate::util::path_security::lsp_root_for(&root, path);
