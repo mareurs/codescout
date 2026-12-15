@@ -347,6 +347,29 @@ fn source_of(root: &Path, key: &str, entry: &str) -> Result<Source, Refusal> {
     }
     match loaded.node().schema.statuses.get(PROMOTED) {
         Some(StatusClass::Terminal) => {}
+        _ if !loaded.node().schema.types.is_empty() => {
+            // A typed readme takes its statuses from the type and refuses a `statuses` key, so the
+            // line that an untyped readme is told to add would only meet a second refusal.
+            let schema = &loaded.node().schema;
+            let terminals: Vec<&str> = schema
+                .statuses
+                .iter()
+                .filter(|(_, class)| matches!(class, StatusClass::Terminal))
+                .map(|(name, _)| name.as_str())
+                .collect();
+            return Err(Refusal {
+                reason: format!(
+                    "box `{key}` takes its statuses from the type {}, which has no `{PROMOTED}` \
+                     status, so an entry cannot be promoted out of it",
+                    schema.types.join(", ")
+                ),
+                hint: Some(format!(
+                    "file the entry in the target box with `add`, then close this one with a \
+                     terminal status of its type ({})",
+                    terminals.join(", ")
+                )),
+            });
+        }
         declared => {
             let said = match declared {
                 Some(class) => {

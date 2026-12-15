@@ -15086,6 +15086,32 @@ fn has_status(fx: &Fixture, key: &str, status: &str) -> bool {
     item_text(fx, key).lines().any(|l| l == line)
 }
 
+// A typed readme takes its statuses from the type and refuses a `statuses` key, so the refusal of
+// `promote` must not tell the agent to add a `promoted: terminal` line to it.
+// mutation: `source_of` hints `promoted: terminal` for every source box, a typed one included.
+#[test]
+fn promote_out_of_a_typed_collection_does_not_advise_a_statuses_line() {
+    let fx = typed_ledger(TYPED_BUGS);
+    collection_at(&fx, "work/target", LESSONS);
+    commit_all(&fx);
+    let key = file_item(&fx, "bug", "Typed bug", "body\n", &["--severity", "low"]);
+    let before = item_text(&fx, &key);
+    let out = boxed(&fx, &["work/items", "promote", &key, "--to", "work/target"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with(
+            "NOT DONE — box `work/items` takes its statuses from the type bug, which has no \
+             `promoted` status, so an entry cannot be promoted out of it"
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("promoted: terminal"), "{stdout}");
+    assert!(stdout.contains("with `add`"), "{stdout}");
+    assert!(stdout.contains("fixed"), "{stdout}");
+    assert_eq!(item_text(&fx, &key), before, "the refusal wrote: {stdout}");
+}
+
 // mutation: `moved` does not call `natural::apply`.
 #[test]
 fn fix_closes_a_bug_and_asks_nothing_close_does_not_ask() {
