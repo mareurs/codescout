@@ -41,6 +41,20 @@ A per-session baseline of the entries seen, and a verb that diffs it.
 - An edited body is a change. The baseline holds a content hash per entry, so an edit shows as `~ edited`.
 - Baseline shape: `.codescout/box/state/seen/<session>.json`, a map from collection to a map from entry key to `<status>:<hash of the entry file>`. The diff compares the two maps: a key only now is new, a key only in the baseline is gone, a changed status is closed or reopened, and a changed hash with the same status is edited.
 
+## Approaches
+
+Chosen by the operator on 2026-12-15: A.
+
+- **A. A snapshot per entry (chosen).** The session file holds `<key> -> <status>:<hash>` for every entry. It sees writes that are not committed and tells new, closed and edited apart. It grows with the entries: 1,140 live entries on 2026-12-15, about 90 KB per session by estimate, to measure at build time. Files of dead sessions need cleanup.
+- **B. One commit hash per box.** The state is a few bytes and `changes` runs `git diff --name-status` on `docs/boxes`. It does not see uncommitted or `commit: batched` writes, a linked worktree has its own branch, and it must read the frontmatter of two versions to tell edited from closed.
+- **C. A hash per box, and a snapshot only for a box whose hash changed.** As exact as A, with a fast "nothing new" path. It has two mechanisms where A has one (IRON LAW 1).
+
+## Calls made by the author (not yet confirmed by the operator)
+
+- A session's own writes show in its next `changes`; no exception.
+- `changes` reads the working tree, not `HEAD`.
+- A linked worktree has its own baseline.
+- The session-start hook prints nothing in the first version.
 ## Open
 
 - A session's own writes would show in its next `changes`. Should a write by this session move its own baseline?
