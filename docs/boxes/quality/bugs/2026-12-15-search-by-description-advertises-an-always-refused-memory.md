@@ -25,5 +25,7 @@ Source friction: [[2026-12-14-search-by-description-include-memories-true-always
 
 ## Fix provenance
 
-- **SHA:** `8360ee63a8f884b3e78441d6339270bd4bf273b4` (`fix/search-memory-guidance`)
-- **patch-id:** `8b404a6397c183cd6553a8100cc24ec130fa696e`
+- **SHA:** `cb3e447c315e6a64c0f4a16ecccfdac98361fe02` (`integrate/triage-fixes`)
+- **patch-id:** `42341b05d74e2e8f18205bb98186280c369d873f`
+- **SHA:** `b665e1570f0c8621102f2db0063cf3cf2917195d` (`integrate/triage-fixes`)
+- **patch-id:** `955097dc148048d97687f930ac3d1201deb023c0`
