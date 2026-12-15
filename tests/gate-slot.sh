@@ -141,8 +141,28 @@ chmod +x "$WORK/bin/cargo"
 
 # `exec` makes the stub's parent the gate's own bash; the backgrounded `$!` of this
 # FUNCTION is a wrapper subshell, so case D kills the pid the stub records instead.
+#
+# prestamp_slots [VAR=value ...] — a fixture slot is one that was BUILT under the lease's own settings, unless a
+# case says otherwise (AG). A lease empties a slot that holds content and no record of its build settings
+# (lease_gate_target, slot_reset_on_settings_change), so without this every case that fills a slot by hand
+# and expects another rule to keep or remove part of it would see an empty tree. It records the default
+# settings in each slot of the disk pool and of a RAM pool named by $RAMCFG or by a CODESCOUT_GATE_RAM_POOL
+# argument. NO_PRESTAMP=1 turns it off.
+prestamp_slots() {
+    [ -z "${NO_PRESTAMP:-}" ] || return 0
+    local p d
+    for p in "${POOL:-}" $(sed -n 's/^CODESCOUT_GATE_RAM_POOL=//p' "${RAMCFG:-/dev/null}" 2>/dev/null) \
+             $(printf '%s\n' "$@" | sed -n 's/^CODESCOUT_GATE_RAM_POOL=//p'); do
+        [ -n "$p" ] || continue
+        for d in "$p"/slot-[0-9]*/; do
+            [ -d "$d" ] && [ ! -e "${d}.codescout-build-env" ] || continue
+            printf '%s\n' 'debug=line-tables-only incremental=0' > "${d}.codescout-build-env"
+        done
+    done
+}
 run_gate() {
     local tag="$1" sid="$2"; shift 2
+    prestamp_slots "$@"
     local session_env=(CLAUDE_CODE_SESSION_ID="$sid") mode=()
     case "$sid" in
         codex:*) session_env=(CODEX_SESSION_ID="${sid#codex:}") ;;
@@ -389,6 +409,7 @@ echo "K. with-slot.sh runs one command inside a leased slot"
 WITH="$(dirname "$GATE")/with-slot.sh"
 run_with() { # run_with <tag> [VAR=value ...] bash "$WITH" <command...>
     local tag="$1"; shift
+    prestamp_slots "$@"
     scrub_ram_env
     # CODESCOUT_GATE_TMP_PREFLIGHT=off for every case but K2: $WORK lies below the ambient TMPDIR, which may
     # have a `.git` above it on a machine that has the hazard (bug 171ecb0b8c6ffdf8), and with-slot.sh would
@@ -2271,6 +2292,63 @@ eq "AF5 and the message names the setting" "$(grep -c 'CODESCOUT_GATE_DISK_MIN_F
 POOL="$WORK/pool-af6"; ac_slot "$POOL/slot-0"
 ac_run af6 CODESCOUT_GATE_DISK_BUDGET_MB=1000000 CODESCOUT_GATE_DISK_MIN_FREE_MB=999999 PATH="$WORK/afbin-broken:$PATH"; eq "AF6 an unreadable df leaves the rule off" "$?" "0"
 rm -rf "$WORK"/pool-af*
+
+echo "AG. a slot whose build settings changed is emptied before the build, because cargo keeps the old outputs"
+# Measured 2026-12-15 on a small crate: after CARGO_PROFILE_DEV_DEBUG and CARGO_INCREMENTAL changed, the same target
+# dir held 71 MB where a cold build with the new settings held 55 MB, because the hash of every unit changes and the
+# old files stay. A slot that moved to the new settings (pool log: slot-0, 34 GB to 50 GB) then holds both sets. The
+# lease records the two settings in the slot. An UNNAMED lease that finds another record, or content and no record
+# (a slot built before the record existed), empties the tree, keeps the lessee stamp and says so. A NAMED slot
+# (--slot N) is the operator's, to repair or inspect, and is never emptied for this.
+ag_run() { # ag_run <tag> [VAR=value ...] — one anonymous disk lease; the budget is off, nothing else is
+    local tag="$1"; shift
+    rm -f "$WORK/tdir-$tag"
+    run_with "$tag" CODESCOUT_GATE_DISK_BUDGET_MB=0 "$@" bash "$WITH" \
+        sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-$tag"
+}
+ag_run_named() { # ag_run_named <tag> <slot> [VAR=value ...]
+    local tag="$1" slot="$2"; shift 2
+    rm -f "$WORK/tdir-$tag"
+    run_with "$tag" CODESCOUT_GATE_DISK_BUDGET_MB=0 "$@" bash "$WITH" --slot "$slot" \
+        sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-$tag"
+}
+unset CARGO_PROFILE_DEV_DEBUG CARGO_INCREMENTAL
+NO_PRESTAMP=1   # these cases decide for themselves what a slot recorded
+POOL="$WORK/pool-ag"; rm -rf "$POOL"
+# AG1: a slot built with the settings OFF, then leased with them ON, is emptied.
+ag_run ag1a CODESCOUT_GATE_DISK_CARGO_ENV=0; eq "AG1 the first lease (settings off) runs" "$?" "0"
+fill "$POOL/slot-0/debug/deps/warm-old"
+ag_run ag1b; eq "AG1 the lease with the settings on runs" "$?" "0"
+eq "AG1 the output of the old settings is gone" "$(state "$POOL/slot-0/debug/deps/warm-old")" "gone"
+eq "AG1 and the message says the tree was emptied for the settings" "$(grep -c 'build settings' "$WORK/out-ag1b")" "1"
+eq "AG1 the lessee stamp survives" "$(state "$POOL/slot-0/.codescout-lessee")" "kept"
+# AG2: the same settings again keep the tree, and print nothing about it.
+fill "$POOL/slot-0/debug/deps/warm-new"
+ag_run ag2
+eq "AG2 the same settings keep the warm tree" "$(state "$POOL/slot-0/debug/deps/warm-new")" "kept"
+eq "AG2 and the lease says nothing about build settings" "$(grep -c 'build settings' "$WORK/out-ag2")" "0"
+# AG3: a value the caller presets counts as a setting.
+ag_run ag3 CARGO_INCREMENTAL=1
+eq "AG3 a preset CARGO_INCREMENTAL=1 is another setting, so the tree is emptied" "$(state "$POOL/slot-0/debug/deps/warm-new")" "gone"
+# AG4: a slot that holds content and no record (built before the record existed) is emptied once.
+POOL="$WORK/pool-ag4"; rm -rf "$POOL"; ac_slot "$POOL/slot-0" 2
+ag_run ag4a
+eq "AG4 content with no record is emptied" "$(state "$POOL/slot-0/f1")" "gone"
+fill "$POOL/slot-0/f9"
+ag_run ag4b
+eq "AG4 and the next lease keeps what the build wrote" "$(state "$POOL/slot-0/f9")" "kept"
+# AG5: a fresh slot is not reported as emptied.
+POOL="$WORK/pool-ag5"; rm -rf "$POOL"
+ag_run ag5
+eq "AG5 a fresh slot says nothing about build settings" "$(grep -c 'build settings' "$WORK/out-ag5")" "0"
+# AG6: a NAMED slot is never emptied for this, whatever the record says.
+POOL="$WORK/pool-ag6"; rm -rf "$POOL"
+ag_run ag6a
+fill "$POOL/slot-0/debug/deps/warm"
+ag_run_named ag6b 0 CODESCOUT_GATE_DISK_CARGO_ENV=0
+eq "AG6 a named slot keeps its tree when the settings differ" "$(state "$POOL/slot-0/debug/deps/warm")" "kept"
+rm -rf "$WORK"/pool-ag*
+unset NO_PRESTAMP
 
 # AE: the checkout's own `target/debug` is bounded too. Nothing else removes from it: cargo never does,
 # and the slot pool only tends its slots (146G on 2026-12-11).

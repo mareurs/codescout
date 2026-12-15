@@ -156,6 +156,8 @@ A lease that ends on the disk pool takes the same two build settings as a RAM le
 
 An unnamed disk lease must also leave the disk free space. The pool may hold at most its own size, plus the free space that `df -Pm` reports for it, less `CODESCOUT_GATE_DISK_MIN_FREE_MB` (default 20480). The lease empties free slots, largest first, to meet this and the older `CODESCOUT_GATE_DISK_BUDGET_MB`. If it still does not fit, the lease exits 2 and runs nothing. `CODESCOUT_GATE_DISK_MIN_FREE_MB=0` turns this rule off, and so does a `df` that fails.
 
+A slot is emptied when its build settings change. Cargo puts the debug level and the incremental switch into the hash of every unit. After a change, a tree keeps the old outputs beside the new ones. A small crate held 71 MB after the change, and 55 MB when built cold with the new settings (2026-12-15). Each unnamed lease, RAM or disk, records the two values in `<slot>/.codescout-build-env`. It empties the slot, except the `.codescout-*` stamps, when the record differs. It does the same when the slot holds files and has no record, which is a slot that an older version built. A fresh slot is only stamped. A named slot (`--slot N`) is never emptied for this. `RUSTFLAGS` is not in the record: its effect was not measured.
+
 ## 4. The evictor timer (as your user)
 
 A lease empties idle RAM slots only when a gate runs. Something else must run when no gate does. `scripts/gate-ram-evict.sh` is that script. It takes no arguments. Point the timer at your main checkout, not at a worktree that you may delete.

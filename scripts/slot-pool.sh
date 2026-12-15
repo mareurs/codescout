@@ -848,6 +848,25 @@ disk_budget_admit() {
 # lease returns 2, running nothing. A named disk slot N is never budgeted. Whether the RAM tier is configured is read off the RETURN CODES of
 # ram_tier_load_config and ram_tier_admit, never off the RAM_* globals: after a refusal they
 # keep stale values.
+# slot_reset_on_settings_change <who> <tree> — the lease's last step before the build. Cargo hashes the debug
+# level and the incremental switch into every unit, so a tree built under other settings keeps its old outputs
+# next to the new ones (measured 2026-12-15 on a small crate: 71 MB where a cold build held 55 MB; pool log: a disk
+# slot went from 34 GB to 50 GB when it moved to the settings of lease_gate_target). The record is
+# `<tree>/.codescout-build-env`, one line with the two values this lease exports. When it differs, or is missing
+# from a tree that holds anything but dot files (a slot built before the record), the tree is emptied: every entry
+# except the `.codescout-*` stamps, which belong to the pool. A fresh or empty tree is only stamped, and says nothing.
+# The caller does not call it for a NAMED slot, which is the operator's to inspect or repair.
+slot_reset_on_settings_change() {
+    local who="$1" tree="$2" want have="" file="$2/.codescout-build-env"
+    want="debug=${CARGO_PROFILE_DEV_DEBUG-<unset>} incremental=${CARGO_INCREMENTAL-<unset>}"
+    [ -r "$file" ] && IFS= read -r have < "$file"
+    if [ "$have" != "$want" ] && [ -n "$(find "$tree" -mindepth 1 -maxdepth 1 ! -name '.codescout-*' -print -quit 2>/dev/null)" ]; then
+        echo "$who: $tree was built with other build settings (${have:-no record}, now $want); emptying it, so this run builds cold and the old outputs do not stay beside the new" >&2
+        find "$tree" -mindepth 1 -maxdepth 1 ! -name '.codescout-*' -exec rm -rf -- {} + 2>/dev/null
+    fi
+    mkdir -p "$tree" 2>/dev/null && printf '%s\n' "$want" > "$file"
+}
+
 lease_gate_target() {
     local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0
     GATE_POOL="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}"
@@ -939,6 +958,8 @@ lease_gate_target() {
         [ -n "${CARGO_INCREMENTAL+x}" ] || export CARGO_INCREMENTAL=0
     fi
     gate_rustflags_apply "$who"
+    # A NAMED slot is the operator's, to repair or inspect: it is never emptied for a change of settings.
+    [ -n "$slot" ] || slot_reset_on_settings_change "$who" "$SLOT_DIR"
     export CARGO_TARGET_DIR="$SLOT_DIR"
     gate_pool_watch "$who"
 }
