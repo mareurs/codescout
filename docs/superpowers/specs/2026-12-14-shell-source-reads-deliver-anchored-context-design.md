@@ -11,7 +11,7 @@ anchors:
 
 # A shell read of project source delivers what a `read_file` of it delivers, and Iron Law 1 drops "(never cat/sed/awk)"
 
-Status: implemented, 2026-12-14 (`8ba5da906`, merged in `644079b6d`; not released). Amended 2026-12-15: audit A-68 (`b6eb9decc`) removed law 1 from the served text, so point 4 records the text of this design as it was, and the anchor above hashes the fragment as it stands now (the heading alone). The file bound of step 3 is 3 files per command (`SHELL_READ_FILES_DELIVERED`). Parser cost, measured on a debug build: 52 µs for `sed -n 1600,1629p src/tools/core/types.rs; echo ....; grep -n ... src/tools/core/types.rs`, 19 µs for `cargo test --lib -- foo 2>&1 | tail -20`. Source: hamsa A-65 (`docs/boxes/codescout/prompt-hamsa/2026-12-14-a-65-iron-law-1-carries-an-exemption-clause-that-code.md`), which holds the field counts and the code check this design rests on.
+Status: implemented, 2026-12-14 (`8ba5da906`, merged in `644079b6d`; not released). Amended 2026-12-15: audit A-68 (`36189b5fa`) removed law 1 from the served text, so point 4 records the text of this design as it was, and the anchor above hashes the fragment as it stands now (the heading alone). The file bound of step 3 is 3 files per command (`SHELL_READ_FILES_DELIVERED`). Parser cost, measured on a debug build: 52 µs for `sed -n 1600,1629p src/tools/core/types.rs; echo ....; grep -n ... src/tools/core/types.rs`, 19 µs for `cargo test --lib -- foo 2>&1 | tail -20`. Source: hamsa A-65 (`docs/boxes/codescout/prompt-hamsa/2026-12-14-a-65-iron-law-1-carries-an-exemption-clause-that-code.md`), which holds the field counts and the code check this design rests on.
 
 ## Decision
 
