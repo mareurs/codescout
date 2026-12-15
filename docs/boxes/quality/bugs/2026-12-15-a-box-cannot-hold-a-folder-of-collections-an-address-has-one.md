@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: 'A box cannot hold a folder of collections: an address has one ''/'', so harness/evals/<topic> is refused and topics become flat sibling collections'
 anchors:
 - src/librarian/lifecycle/address.rs#parse_target sha256:aaa8a107af4ac754d6ab2b999e5d5a12166131e9f1f684a8e6be3122091940cc
 - src/librarian/lifecycle/address.rs#Address sha256:9097b9dfe78687d75d675bb75aab32bc8e950f45fc508f5eb118073b0cfddeca
+closed: 2026-12-15
 created: 2026-12-15
 entry_kind: bug
 log:
 - '2026-12-15 open created codescout:a5e0a5d8-272a-495c-b0fb-f7cdc17533f8'
 - '2026-12-15 open -> landed codescout:d1d6f030-29df-4658-823a-f71cf4cd57ee'
+- '2026-12-15 landed -> fixed codescout:d1d6f030-29df-4658-823a-f71cf4cd57ee'
 severity: low
 status_since: 2026-12-15
 ---
@@ -65,3 +67,7 @@ So the topics became flat sibling collections `harness/evals-context-miner` and 
 - **patch-id:** `9a0cd27ab890e46bc4b921391bb2ec4036895266`
 - **SHA:** `4978299020c2580aedca1b222a7850f2db50adb6` (`experiments`)
 - **patch-id:** `8a6b75def89d4a1f79bcc2e8c79f3232af07b9f7`
+
+## Closed
+
+Fixed on experiments (commits in § Fix provenance). Verified: the gate passed on the rebased branch (fmt, clippy, lean and default nextest, Python light), and the end-to-end test a_nested_collection_works_end_to_end drives new, add, list, show, find and a flat-to-nested mv on a group. The claude-plugins reader layout_changes.py takes the nested form (claude-plugins 2d67c231). Open items live in the scratch residual 2026-12-15-nested-collections-plugin-change-and-deferred-minors-after and in docs/sdd/2026-12-15-nested-collections/.
