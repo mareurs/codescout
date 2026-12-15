@@ -158,6 +158,16 @@ def test_arm_h_appends_the_hint_and_the_other_arms_do_not(tmp_path):
     assert "mcp__codescout__search_by_description" not in h[h.index("--disallowedTools") + 1]
 
 
+def test_arm_v_appends_the_hint_with_the_verify_sentence(tmp_path):
+    d = case_dir(tmp_path)
+    launch, calls = stub([FOUND])
+    m = load()
+    m.run_all(d, reps=1, cap=30.0, launch=launch, arms=("V",))
+    v = calls[0]
+    assert v[v.index("--append-system-prompt") + 1] == m.HINT_V
+    assert m.HINT_V.startswith(m.HINT) and "open the file" in m.HINT_V
+
+
 def test_run_stops_at_the_cap_and_says_so(tmp_path):
     d = case_dir(tmp_path)
     launch, calls = stub([FOUND, MISSED])

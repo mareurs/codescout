@@ -105,6 +105,9 @@ MODEL = "claude-haiku-5-5"
 ARMS = ("S", "G")
 HINT = ("When you do not know which file holds the code a step describes, call search_by_description first, with a "
         "short sentence about what the code does. Use grep or tree after it, to confirm what it returned.")
+HINT_V = (HINT + " A search result shows where to look, not what the code does: open the file it names, and read the "
+          "code, before you say what the code does.")
+HINTS = {"H": HINT, "V": HINT_V}
 STEPS = ("searched", "truth_in_results", "truth_read_after", "reported")
 STRIP = ("CLAUDE.md", "AGENTS.md", ".claude", ".buddy", ".codescout/memories", ".codescout/system-prompt.md")
 SEARCH_TOOL = "mcp__codescout__search_by_description"
@@ -167,8 +170,8 @@ def run_all(d: Path, reps: int, cap: float, launch=launch, arms=ARMS) -> dict:
                        "--strict-mcp-config", "--mcp-config", ".mcp.json", "--permission-mode", "dontAsk",
                        "--allowedTools", "mcp__codescout", "--disallowedTools", deny,
                        "--output-format", "stream-json", "--verbose"]
-                if arm == "H":
-                    cmd += ["--append-system-prompt", HINT]
+                if arm in HINTS:
+                    cmd += ["--append-system-prompt", HINTS[arm]]
                 launch(cmd, work, env_for(work), rd / "stream.jsonl")
                 f = _funnel_any(rd / "stream.jsonl", case["truth"])
                 with open(d / "spend.jsonl", "a") as led:
