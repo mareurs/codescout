@@ -318,7 +318,8 @@ enum Commands {
     /// ran (stuck paths are printed, not errors); 1 the commit step failed or a commit stands; 2 `NOT DONE`.
     ///
     /// `codescout box changes [--since YYYY-MM-DD] [--json]` lists the entries added, edited, moved
-    /// to another status or removed since this session last ran it: key, kind, status and title.
+    /// to another status or removed since this session last ran it: key, kind, status and title,
+    /// in about 4,000 bytes (the rest waits for the next call).
     /// `codescout box help changes` prints its usage.
     ///
     /// `codescout box migrate [--mapping <file>] [--apply] [--json]` moves the old tracker layout
