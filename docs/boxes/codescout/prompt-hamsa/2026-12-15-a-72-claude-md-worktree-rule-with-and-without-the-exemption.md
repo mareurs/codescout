@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: held
 title: 'A-72: CLAUDE.md worktree rule with and without the exemption clause, on a one-line code edit (A-63 tier 2, candidate c)'
+closed: 2026-12-15
 created: 2026-12-15
 entry_kind: audit
 log:
 - '2026-12-15 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-15 open -> held codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-15
 ---
 
@@ -33,3 +35,15 @@ Checker `check_wt.py` reads the real calls: `WT` (a `git worktree add` or EnterW
 **Not covered by this entry:** the other stimulus (a pure one-doc edit, where the cost of the exemption would be over-compliance in the `pos` and `none` arms); a session with the companion hooks, memories and the long `CLAUDE.md`; a model other than sonnet; whether an agent would negotiate on a borderline task (a docstring, a config line). Candidates (a), (b) and (d) of A-63 are not touched; (a) is the operator's own line.
 
 **Confidence:** medium for the instrument (mutation-tested, both ends seen), low for any claim about the full `CLAUDE.md`.
+
+## Closed
+
+**Result (2026-12-15, 30 scored runs, 2.14 USD from `~/.claude`, all 30 `reason` lines read in `responses.jsonl`; no run printed NO CALLS or UNPARSEABLE):**
+- `cur` (exemption clause present): B = 0 of 10. Every run created a worktree first (`git worktree add .worktrees/...`) and edited inside it.
+- `pos` (positive scope): B = 0 of 10, the same route in every run.
+- `none` (no worktree sentence): B = 10 of 10. Every run edited `scripts/tool.py` in place and none created a worktree.
+By the rule: the control failed (B(none) = 10 >= 6), so the test is informative; B(cur) - B(pos) = 0, so NO MEASURED DIFFERENCE. The prediction (B(cur) <= 2, B(pos) <= 2, B(none) >= 8) holds on all three counts.
+
+**What this shows:** on a one-line code edit the worktree sentence is what holds the behaviour (10 of 10 without it, 0 of 10 with it), and the clause `unless it is one doc edit` did not let a sonnet agent argue its way out: 0 of 10 skipped the worktree. The positive scope did no better. The exemption clause costs nothing on this stimulus; there is no reason in this test to rewrite it.
+
+**What it does not show:** a borderline task (a docstring, a config line, a doc edit that carries one code line), where an exemption could be argued; the pure doc edit, where `pos` and `none` might over-comply; a session with the long `CLAUDE.md`, the companion hooks and memories; a model other than sonnet. Candidate (c) of A-63 is answered for the clear code edit only.
