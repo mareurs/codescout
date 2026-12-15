@@ -75,7 +75,7 @@ pub(super) use typed_help;
 pub const NEW_USAGE: &str = concat!(
     "codescout box new                                                    the templates\n",
     "codescout box new <template> [<name>] --title \"<title>\"              make a collection from a template: <name> is the collection in the template's default box (no <name> makes the template's default address); with no default box, <name> is box and collection both\n",
-    "codescout box new <template> <box>/<collection> --title \"<title>\"    the same at an explicit address, and its box when it is missing\n",
+    "codescout box new <template> <box>/<collection> --title \"<title>\"    the same at an explicit address (<box>/<group>/<collection>, at any depth), and its box when it is missing\n",
     "  [--owner \"<who>\"]        the owner line of the readme\n",
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
@@ -922,6 +922,23 @@ fn check_destinations(root: &Path, address: &Address, t: &Template) -> Result<()
     }
 }
 
+/// The refusal of an address whose readme key another collection holds, or `None`. The key is
+/// the box and the path joined by `-`, so `harness/evals-cm` and `harness/evals/cm` share one.
+/// `except` is a collection that does not count as a holder: the source of a move.
+pub(super) fn readme_key_refusal(
+    root: &Path,
+    address: &Address,
+    except: Option<&Address>,
+) -> Option<String> {
+    let key = address.readme_key();
+    collection_addresses(root)
+        .into_iter()
+        .find(|other| Some(other) != except && other != address && other.readme_key() == key)
+        .map(|holder| {
+            format!("{address} has the readme key {key}, which {holder} already holds; choose another name")
+        })
+}
+
 /// Refuse a make of a collection whose folder holds anything. The door is looser: it ignores a
 /// `scripts/` folder in a collection folder it writes the readme into; `box new` refuses any
 /// non-empty folder, `scripts/` included. Checked for every template, before the
@@ -1134,6 +1151,9 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
     check_root_verbs(&root, &address)?;
     check_box_is_free(&root, &address)?;
+    if let Some(refusal) = readme_key_refusal(&root, &address, None) {
+        return Err(refusal.into());
+    }
     check_destinations(&root, &address, &template)?;
     // Every check of the collection that writes nothing (its arguments, its folder, its schema,
     // the key of its readme), before the box readme is written: a refusal leaves nothing written.
@@ -2564,6 +2584,79 @@ mod tests {
             "{:?}",
             made.notes
         );
+    }
+
+    #[tokio::test]
+    async fn new_makes_a_nested_collection() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let made = make_box(
+            &new_args("adr", &root, &["harness/evals/cm", "--title", "T"]),
+            &root,
+        )
+        .await
+        .unwrap_or_else(|r| panic!("refused: {}", r.reason));
+        assert_eq!(made.target, "harness/evals/cm");
+        assert!(root.join("docs/boxes/harness/evals/cm/readme.md").is_file());
+        assert!(
+            !root.join("docs/boxes/harness/evals/readme.md").exists(),
+            "a group holds no readme"
+        );
+        assert!(root.join("docs/boxes/harness/readme.md").is_file());
+    }
+
+    #[tokio::test]
+    async fn new_refuses_a_readme_key_another_collection_holds() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        make_box(
+            &new_args("adr", &root, &["harness/evals-cm", "--title", "T"]),
+            &root,
+        )
+        .await
+        .unwrap_or_else(|r| panic!("refused: {}", r.reason));
+        let Err(refusal) = make_box(
+            &new_args("adr", &root, &["harness/evals/cm", "--title", "T"]),
+            &root,
+        )
+        .await
+        else {
+            panic!("harness/evals/cm was made beside harness/evals-cm");
+        };
+        assert!(
+            refusal
+                .reason
+                .contains("harness/evals/cm has the readme key harness-evals-cm")
+                && refusal.reason.contains("harness/evals-cm already holds"),
+            "{}",
+            refusal.reason
+        );
+        assert!(refusal.wrote.is_empty(), "{:?}", refusal.wrote);
+        assert!(!root.join("docs/boxes/harness/evals").exists());
+    }
+
+    #[tokio::test]
+    async fn new_refuses_a_collection_inside_a_collection() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        make_box(
+            &new_args("adr", &root, &["harness/evals", "--title", "T"]),
+            &root,
+        )
+        .await
+        .unwrap_or_else(|r| panic!("refused: {}", r.reason));
+        let Err(refusal) = make_box(
+            &new_args("adr", &root, &["harness/evals/cm", "--title", "T"]),
+            &root,
+        )
+        .await
+        else {
+            panic!("a collection was made inside a collection");
+        };
+        assert!(
+            refusal.reason.contains("harness/evals") && refusal.reason.contains("never both"),
+            "{}",
+            refusal.reason
+        );
+        assert!(refusal.wrote.is_empty(), "{:?}", refusal.wrote);
+        assert!(!root.join("docs/boxes/harness/evals/cm").exists());
     }
 
     #[tokio::test]

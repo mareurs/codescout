@@ -4,7 +4,8 @@
 //! A collection is the folder `docs/boxes/<box>/<collection>`, and its key is `<box>-<collection>`.
 //! A move to another box changes both, so every citation of the old place stops resolving. The
 //! command moves the folder (and its state folder), makes the destination box when it is new,
-//! removes a generated readme stub from a source box that holds nothing else, and rewrites in
+//! removes the group folders it leaves empty and a generated readme stub from a source box that
+//! holds nothing else, and rewrites in
 //! the tracked markdown files and in `roles.toml`: the path, the address `<box>/<collection>` and the
 //! citation `[[<box>-<collection>]]` (with `:TOKEN`). A frontmatter is never rewritten
 //! (the rule of `migrate`): a line of one that names the old place, and a file that is not
@@ -29,21 +30,24 @@ use super::roles::ROLES_FILE;
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::identity::key::Key;
-use crate::librarian::lifecycle::address::{parse_target, Address, Target};
+use crate::librarian::lifecycle::address::{parse_target, Address, CollectionPath, Target};
 use crate::librarian::lifecycle::collection::resolve;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::relayout::rewrite_body;
+use crate::librarian::tools::create_lifecycle::collection_above;
 
 /// The usage of `codescout box mv`, the answer of every spelling of its help.
 pub const MV_USAGE: &str = concat!(
     "codescout box mv <from> <to> [--apply] [--json]\n",
     "  Move a collection to another box, and repoint every citation of it.\n",
-    "  <from>  a collection: <box>/<collection>, or its bare name when one box holds it.\n",
-    "  <to>    <box>/<collection> (the collection is renamed), or a box (it keeps its name).\n",
+    "  <from>  a collection: <box>/<collection> (any folder depth: <box>/<group>/<collection>), or\n",
+    "          its bare name when one box holds it.\n",
+    "  <to>    <box>/<collection> (the collection is renamed), or a box (it keeps its path).\n",
     "  A dry run (the default) lists what would change and writes nothing. --apply writes,\n",
     "  commits nothing, and prints the commit line.\n",
     "It moves the folder and its state folder and makes the destination box when it is new.\n",
-    "A source box left with only a generated readme stub loses that stub. Other readmes are kept.\n",
+    "A group folder the move leaves empty is removed. A source box left with only a generated\n",
+    "readme stub loses that stub. Other readmes are kept.\n",
     "In the tracked markdown files (not under\n",
     "  .codescout/audit/ or docs/research/data/) and in .codescout/box/roles.toml it rewrites the\n",
     "path docs/boxes/<box>/<collection>, the address <box>/<collection> and the citation\n",
@@ -147,6 +151,8 @@ struct Plan {
     to: Address,
     /// The readme of the destination box, when the box is new.
     box_made: Option<String>,
+    /// The group folders of the source path that the move leaves empty, deepest first.
+    groups_removed: Vec<String>,
     /// The generated readme stub of the source box, when nothing else is left in it.
     box_removed: Option<String>,
     /// The readme kept because it does not match a generated stub.
@@ -193,6 +199,34 @@ fn is_generated_box_readme(path: &Path, box_key: &str) -> bool {
     }) && std::fs::read_to_string(path).is_ok_and(|text| text == move_stub || text == default_stub)
 }
 
+/// The group folders of `from`'s path (below the box folder, deepest first) that hold nothing once
+/// the collection has moved out: each holds only the folder on the path (or an emptied group
+/// below it). A group the destination lies in is not emptied. The walk stops at the first folder
+/// that holds anything else or cannot be read.
+fn emptied_groups(root: &Path, from: &Address, to: &Address) -> Vec<String> {
+    let path = from.collection.segments();
+    let mut removed = Vec::new();
+    for n in (1..path.len()).rev() {
+        let lands_inside =
+            from.box_key == to.box_key && to.collection.segments().starts_with(&path[..n]);
+        let group = Address {
+            box_key: from.box_key.clone(),
+            collection: CollectionPath::new(path[..n].to_vec())
+                .expect("a prefix of a non-empty path holds a key"),
+        };
+        let holds_only_the_path = std::fs::read_dir(root.join(group.dir())).is_ok_and(|entries| {
+            entries
+                .into_iter()
+                .all(|e| e.is_ok_and(|e| e.file_name() == path[n].as_str()))
+        });
+        if lands_inside || !holds_only_the_path {
+            break;
+        }
+        removed.push(group.dir());
+    }
+    removed
+}
+
 /// Read the call and the checkout into a plan, or the one-line reason it cannot be one.
 fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
     let from = resolve(root, from_arg).map_err(|e| format!("{from_arg}: {e}"))?;
@@ -219,24 +253,38 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
     if root.join(to.dir()).exists() {
         return Err(format!("{} exists: it is not overwritten", to.dir()));
     }
+    // A folder is a collection or a group, never both: nothing moves below a readme.
+    if let Some(parent) = collection_above(root, &to) {
+        return Err(format!(
+            "{} is the collection {parent}: a folder is a collection or a group, never both; \
+             give {to} a folder beside it",
+            parent.dir()
+        ));
+    }
+    // The readme key is the box and the path joined by `-`, so `a/b-c` and `a/b/c` share one.
+    // The source keeps its own key through a move into or out of a group, and is not a holder.
+    if let Some(refusal) = super::new::readme_key_refusal(root, &to, Some(&from)) {
+        return Err(refusal);
+    }
     let box_dir = |b: &Address| format!("{BOXES_DIR}/{}", b.box_key);
     let readme = |b: &Address| format!("{}/readme.md", box_dir(b));
     let same_box = from.box_key == to.box_key;
     let box_made = (!same_box && !root.join(readme(&to)).is_file()).then(|| readme(&to));
+    let groups_removed = emptied_groups(root, &from, &to);
     let source_readme = readme(&from);
     let source_path = root.join(&source_readme);
+    // The folder directly in the box that the move leaves empty: the moved collection itself,
+    // or the outermost group when every group up to it is emptied.
+    let top_goes = groups_removed.len() + 1 == from.collection.segments().len();
     let source_is_empty_after_move = !same_box
         && source_path.is_file()
         && std::fs::read_dir(root.join(box_dir(&from))).is_ok_and(|mut entries| {
             entries.all(|entry| {
                 entry.is_ok_and(|entry| {
                     let name = entry.file_name();
-                    // A collection directly in the box is the moved folder; a group folder
-                    // counts as content of the box.
                     name == "readme.md"
                         || name == "__pycache__"
-                        || (from.collection.segments().len() == 1
-                            && name == from.collection.leaf().as_str())
+                        || (top_goes && name == from.collection.segments()[0].as_str())
                 })
             })
         });
@@ -317,6 +365,7 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
         from,
         to,
         box_made,
+        groups_removed,
         box_removed,
         box_kept,
         state,
@@ -347,6 +396,10 @@ fn apply(root: &Path, plan: &Plan) -> Result<()> {
             std::fs::create_dir_all(parent).context("cannot make the state folder")?;
         }
         std::fs::rename(root.join(from), &to).with_context(|| format!("cannot move {from}"))?;
+    }
+    // `remove_dir` takes an empty folder only: a group that gained a file since the plan stays.
+    for group in &plan.groups_removed {
+        let _ = std::fs::remove_dir(root.join(group));
     }
     if let Some(readme) = &plan.box_removed {
         std::fs::remove_file(root.join(readme))
@@ -476,6 +529,7 @@ fn render(
             "move": {"from": plan.from.dir(), "to": plan.to.dir()},
             "state": plan.state.as_ref().map(|(f, t)| json!({"from": f, "to": t})),
             "box_made": plan.box_made,
+            "groups_removed": plan.groups_removed,
             "box_removed": plan.box_removed,
             "box_kept": plan.box_kept,
             "rewrites": plan.edits.iter().map(|e| json!({"path": e.rel, "citations": e.count})).collect::<Vec<_>>(),
@@ -496,6 +550,9 @@ fn render(
     }
     if let Some(readme) = &plan.box_made {
         out.push_str(&format!("box {readme}: made\n"));
+    }
+    for group in &plan.groups_removed {
+        out.push_str(&format!("group {group}: empty folder removed\n"));
     }
     if let Some(readme) = &plan.box_removed {
         out.push_str(&format!("box {readme}: generated stub removed\n"));
@@ -812,10 +869,10 @@ mod tests {
         assert!(!out.stdout.contains("removed"), "{}", out.stdout);
     }
 
-    // A group folder counts as content of the box, so moving the only collection of a group keeps
-    // the box readme.
+    // The folder of the only collection of a group is empty after the move and is removed; the box
+    // then holds nothing but its generated readme, which goes too.
     #[tokio::test]
-    async fn moving_the_only_collection_of_a_group_keeps_the_box_readme() {
+    async fn moving_the_only_collection_of_a_group_removes_the_group_and_the_box_stub() {
         let dir = fixture(false);
         let r = dir.path();
         std::fs::remove_dir_all(r.join("docs/boxes/runtime/recon")).unwrap();
@@ -826,10 +883,199 @@ mod tests {
         );
         sh(r, &["add", "-A"]);
         sh(r, &["commit", "-qm", "a group of one"]);
+        let dry = run(r, &["runtime/evals/cm", "codescout"]).await;
+        assert_eq!(dry.code, 0, "{}", dry.stdout);
+        assert!(
+            dry.stdout
+                .contains("group docs/boxes/runtime/evals: empty folder removed"),
+            "{}",
+            dry.stdout
+        );
+        assert!(
+            dry.stdout
+                .contains("box docs/boxes/runtime/readme.md: generated stub removed"),
+            "{}",
+            dry.stdout
+        );
         let out = run(r, &["runtime/evals/cm", "codescout", "--apply"]).await;
         assert_eq!(out.code, 0, "{}", out.stdout);
         assert!(r.join("docs/boxes/codescout/evals/cm/readme.md").is_file());
+        assert!(
+            !r.join("docs/boxes/runtime").exists(),
+            "the group folder and the generated box readme are gone"
+        );
+    }
+
+    // A box that holds another collection beside the emptied group keeps its readme.
+    #[tokio::test]
+    async fn an_emptied_group_goes_and_a_box_with_other_content_stays() {
+        let dir = fixture(true);
+        let r = dir.path();
+        std::fs::remove_dir_all(r.join("docs/boxes/runtime/recon")).unwrap();
+        put(
+            r,
+            "docs/boxes/runtime/evals/cm/readme.md",
+            "---\nkind: collection\ntitle: C\n---\n",
+        );
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-qm", "a group of one beside probes"]);
+        let out = run(r, &["runtime/evals/cm", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(!r.join("docs/boxes/runtime/evals").exists());
         assert!(r.join("docs/boxes/runtime/readme.md").is_file());
+        assert!(r.join("docs/boxes/runtime/probes/readme.md").is_file());
+    }
+
+    #[tokio::test]
+    async fn mv_out_of_a_group_removes_the_empty_group_folder() {
+        let dir = fixture(true);
+        let r = dir.path();
+        // Two groups deep: both empty folders go; a group that keeps another collection stays.
+        for rel in [
+            "docs/boxes/runtime/a/b/cm/readme.md",
+            "docs/boxes/runtime/a/keep/readme.md",
+            "docs/boxes/runtime/evals/cm/readme.md",
+        ] {
+            put(r, rel, "---\nkind: collection\ntitle: C\n---\n");
+        }
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-qm", "groups"]);
+        let out = run(r, &["runtime/a/b/cm", "quality", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/quality/a/b/cm/readme.md").is_file());
+        assert!(
+            !r.join("docs/boxes/runtime/a/b").exists(),
+            "the empty group goes"
+        );
+        assert!(
+            r.join("docs/boxes/runtime/a/keep/readme.md").is_file(),
+            "a group that holds another collection stays"
+        );
+        let out = run(r, &["runtime/evals/cm", "quality/evals-cm", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/quality/evals-cm/readme.md").is_file());
+        assert!(
+            !r.join("docs/boxes/runtime/evals").exists(),
+            "docs/boxes/runtime/evals is empty and removed"
+        );
+    }
+
+    // A move that lands in the group it leaves does not empty it.
+    #[tokio::test]
+    async fn a_move_within_its_group_keeps_the_group_folder() {
+        let dir = fixture(true);
+        let r = dir.path();
+        put(
+            r,
+            "docs/boxes/runtime/evals/cm/readme.md",
+            "---\nkind: collection\ntitle: C\n---\n",
+        );
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-qm", "a group"]);
+        let out = run(r, &["runtime/evals/cm", "runtime/evals/cl", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/runtime/evals/cl/readme.md").is_file());
+        assert!(!r.join("docs/boxes/runtime/evals/cm").exists());
+    }
+
+    // A flat `runtime/evals-cm` and a nested `runtime/evals/cm` share the readme key
+    // `runtime-evals-cm`: the move keeps every key citation and repoints the address and path.
+    #[tokio::test]
+    async fn mv_moves_a_flat_collection_into_a_group() {
+        let dir = fixture(true);
+        let r = dir.path();
+        put(
+            r,
+            "docs/boxes/runtime/evals-cm/readme.md",
+            "---\nkind: collection\ntitle: C\n---\n",
+        );
+        put(
+            r,
+            "docs/boxes/runtime/evals-cm/e1.md",
+            "---\nkind: entry\ntitle: E\n---\n\nbody\n",
+        );
+        put(
+            r,
+            "docs/boxes/runtime/evals-cm/files/e1/a.txt",
+            "attached\n",
+        );
+        put(
+            r,
+            "docs/boxes/quality/bugs/b2.md",
+            "---\nkind: entry\ntitle: B2\n---\n\nSee [[runtime-evals-cm:E-1]] and runtime/evals-cm and docs/boxes/runtime/evals-cm/e1.md.\n",
+        );
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-qm", "a flat collection"]);
+        let dry = run(r, &["runtime/evals-cm", "runtime/evals/cm"]).await;
+        assert_eq!(dry.code, 0, "{}", dry.stdout);
+        assert!(
+            dry.stdout
+                .contains("rewrite docs/boxes/quality/bugs/b2.md: 2 citation(s)"),
+            "the address and the path are repointed, the key stays: {}",
+            dry.stdout
+        );
+        let out = run(r, &["runtime/evals-cm", "runtime/evals/cm", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/runtime/evals/cm/readme.md").is_file());
+        assert!(r.join("docs/boxes/runtime/evals/cm/e1.md").is_file());
+        assert!(r
+            .join("docs/boxes/runtime/evals/cm/files/e1/a.txt")
+            .is_file());
+        assert!(!r.join("docs/boxes/runtime/evals-cm").exists());
+        assert!(
+            !r.join("docs/boxes/runtime/evals/readme.md").exists(),
+            "a group holds no readme"
+        );
+        assert_eq!(
+            read(r, "docs/boxes/quality/bugs/b2.md"),
+            "---\nkind: entry\ntitle: B2\n---\n\nSee [[runtime-evals-cm:E-1]] and runtime/evals/cm and docs/boxes/runtime/evals/cm/e1.md.\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn mv_refuses_a_readme_key_another_collection_holds() {
+        let dir = fixture(false);
+        let r = dir.path();
+        put(
+            r,
+            "docs/boxes/runtime/evals/cm/readme.md",
+            "---\nkind: collection\ntitle: C\n---\n",
+        );
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-qm", "a nested collection"]);
+        let out = run(r, &["runtime/recon", "runtime/evals-cm"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(
+            out.stdout
+                .contains("runtime/evals-cm has the readme key runtime-evals-cm")
+                && out.stdout.contains("runtime/evals/cm already holds"),
+            "{}",
+            out.stdout
+        );
+        assert!(r.join("docs/boxes/runtime/recon").is_dir());
+    }
+
+    #[tokio::test]
+    async fn mv_refuses_a_destination_inside_a_collection() {
+        let dir = fixture(true);
+        let r = dir.path();
+        let out = run(r, &["runtime/recon", "runtime/probes/cm"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("runtime/probes") && out.stdout.contains("never both"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    // The words box reserves are refused in every segment of the destination, a group included.
+    #[tokio::test]
+    async fn a_reserved_word_is_refused_as_a_group_of_the_destination() {
+        let dir = fixture(false);
+        let r = dir.path();
+        let out = run(r, &["runtime/recon", "runtime/new/cm"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("reserves"), "{}", out.stdout);
     }
 
     #[tokio::test]

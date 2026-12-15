@@ -505,24 +505,29 @@ fn schema_refusal(problems: &[SchemaError]) -> anyhow::Error {
 /// collection or a group, never both. Every folder between the box and the new collection is
 /// asked.
 fn check_no_collection_above(root: &Path, placement: &Placement) -> Result<()> {
-    let address = &placement.address;
+    match collection_above(root, &placement.address) {
+        Some(parent) => Err(refuse(format!(
+            "{} is the collection {parent}: a folder is a collection or a group, never both; \
+             give {} a folder beside it",
+            parent.dir(),
+            placement.collection_dir
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The collection whose folder lies above `address`: the first folder between the box and the
+/// collection that holds a readme, shallowest first. `None` when every one is a group (or absent).
+pub(crate) fn collection_above(root: &Path, address: &Address) -> Option<Address> {
     let path = address.collection.segments();
-    for n in 1..path.len() {
+    (1..path.len()).find_map(|n| {
         let parent = Address {
             box_key: address.box_key.clone(),
             collection: CollectionPath::new(path[..n].to_vec())
                 .expect("a prefix of a non-empty path holds a key"),
         };
-        if has_readme(&root.join(parent.dir())) {
-            return Err(refuse(format!(
-                "{} is the collection {parent}: a folder is a collection or a group, never both; \
-                 give {} a folder beside it",
-                parent.dir(),
-                placement.collection_dir
-            )));
-        }
-    }
-    Ok(())
+        has_readme(&root.join(parent.dir())).then_some(parent)
+    })
 }
 
 /// Place `rel_path` as the readme of a collection, or refuse it. Returns the placement and the
