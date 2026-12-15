@@ -32,6 +32,15 @@ use std::path::{Path, PathBuf};
 // cap-class: NOT_A_CAP — garbage-collection retention window for idle ledger files; it deletes bookkeeping state and no tool result reads it
 const GC_MAX_IDLE_DAYS: i64 = 35;
 
+/// The file of the ledger directory whose mtime is the time of the last sweep ([`gc`]). Its name
+/// does not end in `.json`, so the sweep never reads it as a ledger.
+const GC_MARKER: &str = ".gc-stamp";
+
+/// How long a sweep stays fresh: [`gc`] opens every ledger file, so a CLI call must not run it
+/// each time. A day keeps the 35-day retention within a day of exact.
+// cap-class: NOT_A_CAP — how often the cleanup runs; it bounds no tool result
+const GC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(86_400);
+
 /// The topic of the core card in the box ledger `box-<session id>`, which the box CLI writes.
 pub const BOX_CARD_TOPIC: &str = "box-core";
 
@@ -727,9 +736,22 @@ impl GuideLedger {
 /// scanning, so the directory can be relocated without auditing this call.
 /// (Same note as `src/lsp/mux/mod.rs:68-72`; recon ledger R-45.)
 fn gc(dir: &Path, skip: &Path) {
+    let marker = dir.join(GC_MARKER);
+    let fresh = file_mtime(&marker).is_some_and(|at| {
+        Utc::now()
+            .signed_duration_since(at)
+            .to_std()
+            .is_ok_and(|age| age < GC_INTERVAL)
+    });
+    if fresh {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
+    // Stamped before the walk: a sweep that is cut short still counts, so the next load does not
+    // start the same walk again. A directory that cannot hold the marker sweeps every time.
+    let _ = std::fs::write(&marker, b"");
     let cutoff = Utc::now() - chrono::Duration::days(GC_MAX_IDLE_DAYS);
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
@@ -1949,6 +1971,61 @@ mod tests {
 
         let _ = GuideLedger::load("other", Some(hints.clone()));
         assert!(!stale.exists(), "load prunes it");
+    }
+
+    /// The sweep opens every ledger of the directory (6672 files cost ~43 ms of each CLI call on
+    /// 2026-12-15), so it runs once a day, not on every load. A stale ledger planted after a
+    /// sweep stays until the day is over.
+    #[test]
+    fn a_load_within_a_day_of_a_sweep_does_not_sweep_again() {
+        let dir = tempdir().unwrap();
+        let hints = dir.path().join("guide_hints");
+        std::fs::create_dir_all(&hints).unwrap();
+        let _ = GuideLedger::load("first", Some(hints.clone()));
+
+        let ancient = chrono::Utc::now() - chrono::Duration::days(GC_MAX_IDLE_DAYS + 5);
+        let stale = hints.join("dead.json");
+        std::fs::write(
+            &stale,
+            serde_json::json!({ "librarian": ancient.to_rfc3339() }).to_string(),
+        )
+        .unwrap();
+
+        let _ = GuideLedger::load("second", Some(hints.clone()));
+        assert!(
+            stale.exists(),
+            "the second load found the sweep still fresh"
+        );
+    }
+
+    /// A sweep older than a day runs again, so the retention window still holds.
+    #[test]
+    fn a_load_a_day_after_a_sweep_sweeps_again() {
+        let dir = tempdir().unwrap();
+        let hints = dir.path().join("guide_hints");
+        std::fs::create_dir_all(&hints).unwrap();
+        let _ = GuideLedger::load("first", Some(hints.clone()));
+
+        let ancient = chrono::Utc::now() - chrono::Duration::days(GC_MAX_IDLE_DAYS + 5);
+        let stale = hints.join("dead.json");
+        std::fs::write(
+            &stale,
+            serde_json::json!({ "librarian": ancient.to_rfc3339() }).to_string(),
+        )
+        .unwrap();
+        let marker = std::fs::File::options()
+            .write(true)
+            .open(hints.join(GC_MARKER))
+            .expect("the first sweep left its marker");
+        marker
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400))
+            .unwrap();
+
+        let _ = GuideLedger::load("second", Some(hints.clone()));
+        assert!(
+            !stale.exists(),
+            "a sweep two days old is due, so load pruned it"
+        );
     }
 
     #[test]
