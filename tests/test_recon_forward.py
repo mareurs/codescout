@@ -147,6 +147,17 @@ def test_run_gives_each_arm_its_tools_and_a_prompt_that_names_none(tmp_path):
     assert (d / "c1" / "S1" / "stream.jsonl").exists() and (d / "c1" / "G1" / "stream.jsonl").exists()
 
 
+def test_arm_h_appends_the_hint_and_the_other_arms_do_not(tmp_path):
+    d = case_dir(tmp_path)
+    launch, calls = stub([FOUND, FOUND, MISSED])
+    m = load()
+    m.run_all(d, reps=1, cap=30.0, launch=launch, arms=("S", "H", "G"))
+    s, h, g = calls
+    assert "--append-system-prompt" not in s and "--append-system-prompt" not in g
+    assert h[h.index("--append-system-prompt") + 1] == m.HINT
+    assert "mcp__codescout__search_by_description" not in h[h.index("--disallowedTools") + 1]
+
+
 def test_run_stops_at_the_cap_and_says_so(tmp_path):
     d = case_dir(tmp_path)
     launch, calls = stub([FOUND, MISSED])
