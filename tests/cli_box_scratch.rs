@@ -566,6 +566,54 @@ fn the_root_json_lists_a_dead_sessions_box_under_scratch() {
     assert_eq!(arr[0]["open"], 1, "{v}");
 }
 
+// mutation: count a plan as open: the root view then lists the box, or `--json` answers `listed`.
+#[test]
+fn a_dead_sessions_plan_only_box_is_removed_with_no_line() {
+    let fx = fx();
+    ok(&boxed(
+        &fx,
+        claude("s-0"),
+        &[
+            "scratch",
+            "add",
+            "--kind",
+            "plan",
+            "--title",
+            "Plan of this session",
+        ],
+    ));
+    age_files(&fx.boxes().join("s-0"), Duration::from_secs(2 * 3600));
+    let json: serde_json::Value =
+        serde_json::from_str(&out(ok(&boxed(&fx, claude("s-1"), &["--json"])))).unwrap();
+    let arr = json["scratch"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{json}"));
+    assert_eq!(arr.len(), 1, "{json}");
+    assert_eq!(arr[0]["action"], "removed_plans_only", "{json}");
+    assert!(!fx.boxes().join("s-0").exists(), "the box is gone");
+
+    ok(&boxed(
+        &fx,
+        claude("s-2"),
+        &[
+            "scratch",
+            "add",
+            "--kind",
+            "plan",
+            "--title",
+            "Plan of this session",
+        ],
+    ));
+    age_files(&fx.boxes().join("s-2"), Duration::from_secs(2 * 3600));
+    let root = out(ok(&boxed(&fx, claude("s-1"), &[])));
+    assert!(
+        !root.lines().any(|l| l.starts_with("scratch:")),
+        "a plan-only box has no line: {root}"
+    );
+    assert!(!fx.boxes().join("s-2").exists(), "the box is gone");
+    assert!(!fx.boxes().join("expired.log").exists());
+}
+
 /// A checkout with one batched ledger `l/l` and an entry filed by the session `dead-1` whose record
 /// file is two hours old: the record is due for the sweep of any other call.
 fn with_due_record() -> Fx {

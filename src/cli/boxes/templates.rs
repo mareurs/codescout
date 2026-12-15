@@ -1443,6 +1443,13 @@ mod tests {
             assert!(!s.extra.contains_key(key), "{key}");
         }
         assert!(s.body.starts_with("# Scratch: session {title}"));
+        assert!(
+            s.body.contains(
+                "- `plan`: the steps of this session; close `done` or `dropped`; a plan left open is not shown to later sessions.\n"
+            ),
+            "{}",
+            s.body
+        );
     }
 
     #[test]

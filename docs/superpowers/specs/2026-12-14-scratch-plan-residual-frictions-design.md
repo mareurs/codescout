@@ -2,6 +2,7 @@
 
 **Status:** short design, 2026-12-14, approved by the operator the same day. Plan: `docs/superpowers/plans/2026-12-14-scratch-plan-friction-residual.md`.
 **Size:** a small change (four small parts). It extends [[2026-11-21-box-lifetimes-templates-promotion-design]] (D1, D4, D6) and the scratch box built in `docs/superpowers/plans/2026-11-29-scratch-box.md`.
+**Amended 2026-12-15:** the sweep does not count, list or report an open `plan` entry; see `docs/superpowers/specs/2026-12-15-scratch-start-demo-design.md`.
 
 ## Intent
 
