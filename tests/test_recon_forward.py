@@ -222,3 +222,29 @@ def test_reported_accepts_the_basename_as_a_whole_word_and_rejects_a_longer_word
     ok = mod.funnel(stream(tmp_path, [final("the gate lives in a.rs:709")], "ok.jsonl"), TRUTH)
     longer = mod.funnel(stream(tmp_path, [final("see data.rs and mya.rs")], "no.jsonl"), TRUTH)
     assert ok["reported"] is True and longer["reported"] is False
+
+
+def test_a_search_started_from_a_shell_counts_as_a_search(tmp_path):
+    cmd = {"command": "codescout call search_by_description '{\"query\": \"q\"}'"}
+    f = load().funnel(stream(tmp_path, [use(1, "mcp__codescout__run_command", cmd), got(1, "src/a.rs"), final("x")]), TRUTH)
+    assert f["searched"] is True and f["truth_in_results"] is True
+
+
+def test_a_grep_for_the_tool_name_is_not_a_search(tmp_path):
+    f = load().funnel(stream(tmp_path, [use(1, GREP, {"pattern": "search_by_description"}), got(1, "src/a.rs"), final("x")]), TRUTH)
+    assert f["searched"] is False
+
+
+def test_env_passes_the_proxy_url_only_when_asked(tmp_path, monkeypatch):
+    mod = load()
+    monkeypatch.delenv("FORWARD_BASE_URL", raising=False)
+    assert "ANTHROPIC_BASE_URL" not in mod.env_for(tmp_path)
+    monkeypatch.setenv("FORWARD_BASE_URL", "http://localhost:8082")
+    assert mod.env_for(tmp_path)["ANTHROPIC_BASE_URL"] == "http://localhost:8082"
+
+
+def test_run_can_be_limited_to_one_arm(tmp_path):
+    d = case_dir(tmp_path)
+    launch, calls = stub([FOUND])
+    assert load().run_all(d, reps=1, cap=30.0, launch=launch, arms=("S",))["ran"] == 1
+    assert len(calls) == 1 and (d / "c1" / "S1" / "stream.jsonl").exists() and not (d / "c1" / "G1").exists()

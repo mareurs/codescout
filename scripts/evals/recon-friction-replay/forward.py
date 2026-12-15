@@ -132,7 +132,8 @@ def _spent(d: Path) -> float:
 def env_for(work: Path) -> dict:
     return {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"], "USER": os.environ.get("USER", "eval"),
             "LANG": "C.UTF-8", "CLAUDE_CONFIG_DIR": os.environ.get("FORWARD_PROFILE", str(Path.home() / ".prompt-tdd/profiles/default/blast-radius-cs")),
-            "XDG_STATE_HOME": str(work / "xdg/state"), "XDG_DATA_HOME": str(work / "xdg/data")}
+            "XDG_STATE_HOME": str(work / "xdg/state"), "XDG_DATA_HOME": str(work / "xdg/data"),
+            **({"ANTHROPIC_BASE_URL": os.environ["FORWARD_BASE_URL"]} if os.environ.get("FORWARD_BASE_URL") else {})}
 
 
 def launch(cmd: list[str], cwd: Path, env: dict, out: Path) -> None:
@@ -140,14 +141,14 @@ def launch(cmd: list[str], cwd: Path, env: dict, out: Path) -> None:
         subprocess.run(cmd, cwd=cwd, env=env, stdout=f, stderr=subprocess.DEVNULL)
 
 
-def run_all(d: Path, reps: int, cap: float, launch=launch) -> dict:
+def run_all(d: Path, reps: int, cap: float, launch=launch, arms=ARMS) -> dict:
     """Every case x arm x rep without a stream yet, rep by rep so a stop leaves the arms balanced."""
     d = Path(d)
     ran, stopped = 0, False
     for rep in range(1, reps + 1):
         for case in _cases(d):
             plan = (d / case["key"] / "plan.md").read_text(encoding="utf-8")
-            for arm in ARMS:
+            for arm in arms:
                 rd = d / case["key"] / f"{arm}{rep}"
                 if (rd / "stream.jsonl").exists():
                     continue
@@ -266,6 +267,7 @@ def main(argv=None) -> int:
     r.add_argument("dir", type=Path)
     r.add_argument("--reps", type=int, default=3)
     r.add_argument("--cap", type=float, default=30.0)
+    r.add_argument("--arms", default="SG", help="arms to run, e.g. S")
     s = sub.add_parser("score")
     s.add_argument("dir", type=Path)
     s.add_argument("--reps", type=int, default=3)
@@ -282,7 +284,7 @@ def main(argv=None) -> int:
             index_case(a.dir, c, a.repo)
             print("indexed", c["key"])
     elif a.cmd == "run":
-        print(json.dumps(run_all(a.dir, a.reps, a.cap)))
+        print(json.dumps(run_all(a.dir, a.reps, a.cap, arms=tuple(a.arms))))
     else:
         print(json.dumps(score_dir(a.dir, a.reps), indent=1))
     return 0

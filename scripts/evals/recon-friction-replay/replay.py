@@ -183,6 +183,8 @@ def classify_call(name: str, inp: dict) -> str:
         return "symbols"
     if n in ("bash", "run_command"):
         command = inp.get("command", "") if isinstance(inp, dict) else ""
+        if re.search(r"\bcodescout\s+call\s+(search_by_description|semantic_search)\b", command):
+            return "semantic"
         if re.search(r"\b(rg|grep)\b", command):
             return "grep"
         if re.search(r"\b(cat|head|tail)\b|sed -n", command):
