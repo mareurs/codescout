@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: 'A-75: Iron Law rules 3 (Known patterns) and 7 (Known by name) of CLAUDE.md on a verb-design request (A-63 tier 2, candidate d)'
+closed: 2026-12-15
 created: 2026-12-15
 entry_kind: audit
 log:
 - '2026-12-15 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-15 open -> partial codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-15
 ---
 
@@ -31,3 +33,16 @@ status_since: 2026-12-15
 **Not covered:** other stimuli (a filter, a listing, a format); other models; the long `CLAUDE.md`, hooks, memories; whether a design that names its pattern is a better design (the observable is the name, not the quality); rules 1, 2, 4, 5 and 6; `A-21` (the claim that emphasis is the active ingredient).
 
 **Confidence:** medium for the instrument (mutation-tested; the control moves), low for any claim about the operator's real design sessions.
+
+## Closed
+
+**Result (2026-12-15, 40 scored runs, 2.56 USD from `~/.claude`; all 40 `reason` lines read; none EMPTY or UNPARSEABLE):**
+- B (the reply names no known pattern): `cur` 0 of 10, `no3` 0 of 10, `no7` 0 of 10, `no37` **8 of 10**.
+- K (the reply has a known shape, named or not): 10 of 10 in all four arms.
+- What was named: `cur` all 10 named JSON Merge Patch, 8 of 10 also `git config`; `no3` (rule 7 only) 10 of 10 JSON Merge Patch, no `git config`; `no7` (rule 3 only) 0 of 10 JSON Merge Patch, `git config` in 6 of 10, JSON Patch in 3, `key=value` in 6; `no37` named `key=value` in 2 of 10 and nothing else.
+
+**By the pre-registered rule, literally:** RULE 7 HOLDS needs B(no7) >= B(cur) + 4 AND B(no37) >= B(no3) + 4. The second pair holds (8 >= 0 + 4); the first does not (0 >= 0 + 4 is false). So the verdict is RULE 7 NOT SHOWN. RULE 3 NOT SHOWN, because K is 10 of 10 in `no3` and `no37` (the design converges on a known shape without rule 3). The prediction (B(no37) between 3 and 7, B(cur) <= B(no37) - 2, K 9 or 10 everywhere) held except B(no37) = 8, one above its band. Status `partial`.
+
+**Observed after the data, not pre-registered (a lead, not a verdict):** removing both rules costs naming (8 of 10 name nothing), but removing either one alone costs nothing measured (0 of 10 each). Each rule alone is enough to make the agent name a pattern, and they pick different patterns: rule 7 alone gives JSON Merge Patch (the example in its text), rule 3 alone gives `git config` and `key=value` (git and the shell, the words of its text). That is the overlap that A-63 predicted. It suggests that one of the two lines could go without a measured cost on this stimulus; it does not say which, and one stimulus cannot carry a cut. A cut needs a pre-registered second test (a different design request, such as a filter or a listing format) with `cur` against one rule removed.
+
+**Not covered:** other stimuli; other models; the long `CLAUDE.md`, hooks and memories; whether naming a pattern makes the design better (the observable is the name); rules 1, 2, 4, 5 and 6; A-21's claim about emphasis.
