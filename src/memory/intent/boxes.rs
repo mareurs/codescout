@@ -1241,8 +1241,40 @@ pub(crate) async fn box_edit(
     old_string: &str,
     new_string: &str,
 ) -> Result<Value> {
+    box_edit_all(
+        door,
+        box_key,
+        subject,
+        &[(old_string.to_string(), new_string.to_string())],
+    )
+    .await
+}
+
+/// Applies each `(old, new)` of `edits`, in order, to the body of the live entry titled `subject`:
+/// each `old` must occur exactly once in the body as the earlier pairs left it. The entry is written
+/// once, after the last pair, so a pair that cannot apply (the refusal names it when there are
+/// several) leaves the entry as it was.
+pub(crate) async fn box_edit_all(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    edits: &[(String, String)],
+) -> Result<Value> {
     box_rewrite(door, box_key, subject, |body| {
-        edit_in_entry(body, old_string, new_string)
+        let mut text = body.to_string();
+        for (at, (old, new)) in edits.iter().enumerate() {
+            text = edit_in_entry(&text, old, new).map_err(|e| {
+                if edits.len() == 1 {
+                    e
+                } else {
+                    refuse(
+                        format!("pair {} of {}: {e}", at + 1, edits.len()),
+                        "nothing was written; fix that pair and repeat the call",
+                    )
+                }
+            })?;
+        }
+        Ok(text)
     })
     .await
 }

@@ -29,7 +29,7 @@ use crate::cli::text_fields::TextArg;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::schema::CommitMode;
 use crate::memory::intent::boxes::{
-    box_close_with, box_edit, box_now, box_set_with_tags, linked_worktree, normalise, DocDoor,
+    box_close_with, box_edit_all, box_now, box_set_with_tags, linked_worktree, normalise, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -81,9 +81,11 @@ pub(super) enum Change {
     Now {
         text: String,
     },
+    /// Replace, in the body and in this order, the one occurrence of each `old` with its `new`: one
+    /// pair for `--old T --new T` or the JSON `{"old", "new"}`, more for a repeated pair. All apply
+    /// or none is written.
     Edit {
-        old: String,
-        new: String,
+        edits: Vec<(String, String)>,
     },
     /// Set the `title`, the declared `fields` and the `status` (a status that is not terminal) of the
     /// entry, by `edit`; a `null` field is deleted. It leaves the body as it is.
@@ -123,6 +125,10 @@ struct RewriteArgs {
     title: Option<String>,
     old: Option<String>,
     new: Option<String>,
+    /// The `--old` and the `--new` after the first of each, in the order given: the pairs that follow
+    /// the first one.
+    extra_old: Vec<String>,
+    extra_new: Vec<String>,
     texts: Vec<TextArg>,
     encoded: bool,
     /// The argument that starts with `{`.
@@ -139,7 +145,9 @@ struct RewriteArgs {
 }
 
 /// Read the arguments of `verb`: the entry, the status after it (`close`), `--old`, `--new` and
-/// `--status` (`edit`), `--text`, `--encoded` and one JSON object. A flag given twice keeps its last value, a
+/// `--status` (`edit`), `--text`, `--encoded` and one JSON object. A repeated `--old` and `--new` are
+/// further pairs of the body edit, and a different number of the two is refused; any other flag given
+/// twice keeps its last value, a
 /// flag without its value and a flag the verb does not have are ignored, and so are the words that
 /// no use is found for; each says so in `notes`. The words after the entry of `now` are its text,
 /// and the words after the status of `close` are its reason. `--project` (moved before the key
@@ -164,6 +172,13 @@ fn rewrite_flags(
                     _ => &mut a.status,
                 };
                 match args.get(i + 1) {
+                    // A second `--old` or `--new` starts a further pair, as `edits[]` of `edit_file`.
+                    Some(value) if slot.is_some() && arg == "--old" => {
+                        a.extra_old.push(value.clone())
+                    }
+                    Some(value) if slot.is_some() && arg == "--new" => {
+                        a.extra_new.push(value.clone())
+                    }
                     Some(value) => take_last(slot, arg, value, notes),
                     None => notes.push(no_value_note(arg)),
                 }
@@ -224,6 +239,16 @@ fn rewrite_flags(
                 i += 1;
             }
         }
+    }
+    if a.extra_old.len() != a.extra_new.len() {
+        let count =
+            |first: &Option<String>, more: &[String]| usize::from(first.is_some()) + more.len();
+        return Err(format!(
+            "`--old` was given {} times and `--new` {}; they come in pairs, `--old T --new T` each, \
+             and a pair that is not whole would be guessed at",
+            count(&a.old, &a.extra_old),
+            count(&a.new, &a.extra_new)
+        ));
     }
     if let Some(at) = rest.iter().position(|r| is_json_arg(r)) {
         a.json = Some(rest.remove(at).to_string());
@@ -398,7 +423,9 @@ fn change_of(verb: RewriteVerb, obj: &Map<String, Value>) -> Result<Change, Refu
                     "`new` is missing; give the replacement (an empty string deletes `old`)",
                 )
             })?;
-            Ok(Change::Edit { old, new })
+            Ok(Change::Edit {
+                edits: vec![(old, new)],
+            })
         }
         RewriteVerb::Close => {
             let status = match text("status")? {
@@ -515,6 +542,18 @@ pub(super) fn rewrite_args(
             Err(r) => return Err(r),
         }
     };
+    // The pairs after the first one (`--old T --new T` repeated) follow it, in the order given.
+    let change = match change {
+        Some(Change::Edit { mut edits }) if !a.extra_old.is_empty() => {
+            edits.extend(a.extra_old.iter().cloned().zip(a.extra_new.iter().cloned()));
+            notes.push(format!(
+                "applied {} --old/--new pairs in order; none is written unless every one applies",
+                edits.len()
+            ));
+            Some(Change::Edit { edits })
+        }
+        change => change,
+    };
     let change = match (change, tag_edit) {
         (None, true) => Some(Change::Set {
             title: None,
@@ -605,7 +644,7 @@ pub(in super::super) fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Optio
 
 /// `now`, `edit` or `close` (`rw.change`) on the entry of the box `key` that `rw.entry` names, through
 /// `door`. The entry is named as `show` names it ([`resolve`]: a key, a fragment of a key or a
-/// title), and the box function ([`box_now`], [`box_edit`], [`box_set`], [`box_close_with`]) is given its title.
+/// title), and the box function ([`box_now`], [`box_edit_all`], [`box_set`], [`box_close_with`]) is given its title.
 /// `close` of an entry that is closed already is refused by [`box_close_with`], naming its status.
 /// A box that cannot be read whole is left to the box function, which refuses it in its own words.
 /// Nothing is committed: the answer is the key of the entry and the one `git add … && git commit …`
@@ -729,7 +768,7 @@ pub(super) async fn rewrite(
         Some(change) => {
             let done = match change {
                 Change::Now { text } => box_now(door, key, &subject, text).await,
-                Change::Edit { old, new } => box_edit(door, key, &subject, old, new).await,
+                Change::Edit { edits } => box_edit_all(door, key, &subject, edits).await,
                 Change::Set {
                     title,
                     fields,
@@ -2399,20 +2438,34 @@ mod tests {
             n[0].starts_with("ignored stray: `edit` changes the body"),
             "{n:?}"
         );
-        // A flag given twice keeps the last, and one with no value is ignored.
+        // A flag given twice keeps the last, and one with no value is ignored. (`--old` and `--new`
+        // are the exception: a repeat of either is a further pair of the body edit.)
         let (p, n) = notes_of(
             RewriteVerb::Edit,
-            &["cache", "--old", "a", "--old", "b", "--new"],
+            &["cache", "--status", "a", "--status", "b", "--new"],
         );
-        assert_eq!(p.old.as_deref(), Some("b"));
+        assert_eq!(p.status.as_deref(), Some("b"));
         assert_eq!(p.new, None);
         assert_eq!(
             n,
             [
-                "`--old` was given twice; used the last, b, and not a",
+                "`--status` was given twice; used the last, b, and not a",
                 "`--new` had no value; ignored"
             ]
         );
+        // A repeated pair is kept whole and in order: no note, no loss.
+        let (p, n) = notes_of(
+            RewriteVerb::Edit,
+            &[
+                "cache", "--old", "a", "--new", "b", "--old", "c", "--new", "d",
+            ],
+        );
+        assert_eq!((p.old.as_deref(), p.new.as_deref()), (Some("a"), Some("b")));
+        assert_eq!(
+            (p.extra_old, p.extra_new),
+            (vec!["c".to_string()], vec!["d".to_string()])
+        );
+        assert!(n.is_empty(), "{n:?}");
     }
 
     /// The loose words of `now` and `close` reach the entry as its text and its reason.
