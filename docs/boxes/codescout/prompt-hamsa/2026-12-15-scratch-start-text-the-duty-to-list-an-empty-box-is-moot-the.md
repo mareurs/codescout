@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: 'scratch start text: the duty to list an empty box is moot; the missing trigger is the undone step'
+closed: 2026-12-15
 created: 2026-12-15
 entry_kind: audit
 log:
 - '2026-12-15 open created codescout:c01701c7-14f5-4008-a7b8-d572b5c7479f'
+- '2026-12-15 open -> partial codescout:c01701c7-14f5-4008-a7b8-d572b5c7479f'
 status_since: 2026-12-15
 ---
 
@@ -30,3 +32,7 @@ status_since: 2026-12-15
 **Confidence:** medium (n=6 and n=1 delivery check; one model; `-p` is non-interactive, so the "propose the session end" duty could not show).
 
 **Outcome:**
+
+## Closed
+
+Outcome partial (measured 2026-12-15, root ledger 2026-12-15-scratch-start-demo-measured-residual-filed-in-3-of-10): the worked demo moved residual filing from 0 of 10 (prose) to 3 of 10 (demo) against a predicted 6 of 10; a mandatory directive gave 10 of 10. Demo alone is not enough; the closing rule needs to be a step of the task.
