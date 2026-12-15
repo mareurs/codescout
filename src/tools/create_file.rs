@@ -108,6 +108,9 @@ impl Tool for CreateFile {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
+        let replayed = input["path"]
+            .as_str()
+            .is_some_and(super::output_buffer::looks_like_ack_handle);
         let input = super::maybe_replay_ack(ctx, input, "create_file").await?;
         let path = super::require_str_param_or_hint(
             &input,
@@ -213,12 +216,17 @@ impl Tool for CreateFile {
                 e
             ));
         }
+        let answer = if replayed {
+            json!({ "status": "ok", "abs_path": crate::util::fs::display_path(&resolved) })
+        } else {
+            json!("ok")
+        };
         ctx.lsp.notify_file_changed(&resolved).await;
         ctx.agent
             .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)
             .await;
         Ok(crate::tools::write_report::annotate(
-            json!("ok"),
+            answer,
             crate::tools::write_report::whole_file_lines(content),
             &[],
         ))

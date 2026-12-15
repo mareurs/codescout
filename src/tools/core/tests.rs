@@ -2588,6 +2588,39 @@ async fn an_approved_write_names_the_file_of_its_handle_and_not_the_handle() {
     );
 }
 
+#[tokio::test]
+async fn create_file_ack_replay_names_the_file_it_wrote() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_root, ctx) = worktree_repo_ctx(&tmp).await;
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let target = outside.join("plan.md");
+    let handle = ctx.output_buffer.store_pending_write(
+        "create_file".into(),
+        serde_json::json!({ "path": target, "content": "approved payload" }),
+        outside,
+    );
+
+    let content = crate::tools::create_file::CreateFile
+        .call_content(serde_json::json!({ "path": handle }), &ctx)
+        .await
+        .unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_str(&content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "approved payload"
+    );
+    assert_eq!(answer["status"], "ok", "{answer}");
+    assert_eq!(
+        answer["abs_path"],
+        crate::util::fs::display_path(&target),
+        "{answer}"
+    );
+    assert!(answer.get("rel_path").is_none(), "{answer}");
+    assert!(answer.get("wrote_to").is_none(), "{answer}");
+}
+
 /// `OP-4` now routes on a write response the pipeline actually produced.
 ///
 /// This replaces `op_4s_path_predicate_cannot_fire_against_a_write_response_today`
