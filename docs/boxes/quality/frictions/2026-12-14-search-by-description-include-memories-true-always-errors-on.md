@@ -19,6 +19,10 @@ tool: search_by_description
 
 **Promoted from:** [[2026-12-14-gate-rustflags-search-by-description-with-include-memories]]
 
+## Integration
+
+`semantic_search_surfaces_point_to_memory_query` checks the guidance on the advertised surfaces. `semantic_search_legacy_memory_flag_names_the_working_call` calls the tool with the legacy flag and checks the recovery hint. See [[2026-12-15-search-by-description-advertises-an-always-refused-memory]].
+
 ## Closed
 
 Fixed in 6b5511383 (fix cb3e447c3): the schema, the long docs, the manual and the context-miner guide no longer offer include_memories. The parameter still parses and still answers the refusal with memory(action=read, query=...). The context-miner route now names that call. Test: semantic_search_does_not_advertise_include_memories.
