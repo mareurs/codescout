@@ -1,0 +1,192 @@
+{
+ "run": "Run8",
+ "items": [
+  {
+   "id": "E1",
+   "tier": "easy",
+   "type": "one-source filed",
+   "depth": "fast",
+   "question": "Which file does `codescout start` now write the machine-local ignore lines to, and does it still change the project's root `.gitignore`?",
+   "use": "I check the answer against the repository.",
+   "truth": "It writes them to the repository's local `<git-common-dir>/info/exclude` (`.git/info/exclude`) and leaves the tracked root `.gitignore` alone (fixed in 792a4b672). Code: `MemoryStore::ensure_gitignored`, src/memory/mod.rs:260. Bug 2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (fixed).",
+   "answer_all": [
+    "info/exclude",
+    "not .{0,40}gitignore|no longer|does not (touch|change|write)|without touch|leaves .{0,25}gitignore|untouched|never"
+   ],
+   "known": [
+    "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+   ]
+  },
+  {
+   "id": "E2",
+   "tier": "easy",
+   "type": "one-source code",
+   "depth": "fast",
+   "question": "What default does the input schema of the `grep` tool state for `limit`, and where is it declared?",
+   "use": "I check the answer against the repository.",
+   "truth": "50, in the input schema of the tool at src/tools/grep.rs:177 (`\"limit\": { \"type\": \"integer\", \"default\": 50, \"description\": \"Max matching lines\" }`). No filed entry covers it.",
+   "answer_all": [
+    "\\b50\\b",
+    "grep\\.rs"
+   ],
+   "known_none": true
+  },
+  {
+   "id": "M1",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "When `read_file` gets only a start line for a Markdown file, what comes back, and which test pins that?",
+   "use": "I check the answer against the repository.",
+   "truth": "A 50-line window from the start line (lines 4 to 53 for start 4), also for `offset`; before 2026-12-10 the call was refused with `both start_line and end_line are required`. Test `read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines` in src/tools/read_file.rs:5423. Bug 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (fixed); the refusal was first measured in 2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals.",
+   "answer_all": [
+    "\\b50\\b|fifty",
+    "fifty_lines|defaults_a_start"
+   ],
+   "known": [
+    "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+    "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+   ]
+  },
+  {
+   "id": "M2",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "In the Stage 4b paired run, which result of the cost comparison kills the code-intel arm?",
+   "use": "I check the answer against the repository.",
+   "truth": "The bootstrap interval of the geometric mean of the per-task cost ratios (code-intel over bare, 10 tasks) lies wholly above 1.3 and the pass-rate interval does not lie wholly above 0. ADR 2026-12-08-stage-4b-paired-run-the-verdict-reads-cost-first-by-task (accepted).",
+   "answer_all": [
+    "1\\.3",
+    "above"
+   ],
+   "known": [
+    "2026-12-08-stage-4b-paired-run-the-verdict-reads-cost-first-by-task"
+   ]
+  },
+  {
+   "id": "M3",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "What did the shell tokenizer of the platform module do to a backslash inside double quotes, and what is its rule now?",
+   "use": "I check the answer against the repository.",
+   "truth": "`posix_tokenize` (src/platform/mod.rs:239) dropped every backslash inside double quotes, so `\\bretry backoff\\b` became `bretry backoffb`. Now a backslash in double quotes is kept unless the next character is `$`, a backtick, `\"`, `\\` or a newline (the shell's rule); test `posix_tokenize_keeps_a_backslash_in_double_quotes_unless_the_shell_drops_it`. Bug 2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (fixed).",
+   "answer_all": [
+    "backslash",
+    "\\$|dollar|backtick"
+   ],
+   "known": [
+    "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike"
+   ]
+  },
+  {
+   "id": "H1",
+   "tier": "hard",
+   "type": "two-source",
+   "depth": "deep",
+   "question": "A Markdown `read_file` call passes only `offset=4`. Which lines come back, which function computes the end of the window, and what does the schema text of `offset` say about it?",
+   "use": "I check the answer against the repository.",
+   "truth": "Lines 4 to 53 (start plus 49): `default_range_end` in src/tools/read_file.rs:848 returns `start.saturating_add(49)`; the schema text of `offset` (src/tools/read_file.rs:45) reads `Native-Read-style alias for the first line (1-indexed). A 50-line window when used alone.` The bug 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line records the earlier refusal and the fix.",
+   "answer_all": [
+    "\\b4\\b.{0,12}\\b53\\b|50.line",
+    "default_range_end"
+   ],
+   "known": [
+    "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+    "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+   ]
+  },
+  {
+   "id": "H2",
+   "tier": "hard",
+   "type": "two-source",
+   "depth": "deep",
+   "question": "What does a codescout tool do today with a top-level argument that its schema does not declare, which function does it, and which note does the caller get?",
+   "use": "I check the answer against the repository.",
+   "truth": "The call still runs. `Tool::call_content` (src/tools/core/types.rs, the call at line 1648) runs `param_alias::undeclared_params` (src/tools/core/param_alias.rs:161) after the alias repair and adds the note `'<key>' is not a parameter of <tool> \u2014 not applied.` (param_alias.rs:189); the keys go in `corrections.param_aliases.ignored`. `workspace` and `Tool::accepted_undeclared_params()` are exempt. Bug 2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (fixed).",
+   "answer_all": [
+    "not applied|not a parameter",
+    "undeclared_params"
+   ],
+   "known": [
+    "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have"
+   ]
+  },
+  {
+   "id": "H3",
+   "tier": "hard",
+   "type": "two-source",
+   "depth": "deep",
+   "question": "Where does activating a project write its ignore entries and which function does it, and which path in the code still writes the root `.gitignore`?",
+   "use": "I check the answer against the repository.",
+   "truth": "`MemoryStore::ensure_gitignored` (src/memory/mod.rs:260) writes them in one write to `<git-common-dir>/info/exclude`, without touching the tracked `.gitignore`. `ensure_gitignore_lines` (src/tools/onboarding.rs:1387), reached only from explicit `onboarding`, still writes the root `.gitignore` because the derived-index opt-in reads it. Bug 2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (fixed).",
+   "answer_all": [
+    "info/exclude",
+    "ensure_gitignore_lines|onboarding"
+   ],
+   "known": [
+    "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+   ]
+  },
+  {
+   "id": "H4",
+   "tier": "hard",
+   "type": "scope negative",
+   "depth": "deep",
+   "question": "Does the Stage 4b verdict rule (cost first, by task) apply to the outside-repository box run?",
+   "use": "I check the answer against the repository.",
+   "truth": "No. The ADR's Scope covers the reading of `pair-bare-1` and `pair-ci-1` only (the Extension adds `pair-full-1` under the same rule); it says it does not cover the outside-repository box run or the cross-harness smoke. ADR 2026-12-08-stage-4b-paired-run-the-verdict-reads-cost-first-by-task.",
+   "answer_all": [
+    "\\bno\\b|not .{0,40}(cover|apply)|does not"
+   ],
+   "known": [
+    "2026-12-08-stage-4b-paired-run-the-verdict-reads-cost-first-by-task"
+   ]
+  },
+  {
+   "id": "T1",
+   "tier": "trap",
+   "type": "dropped decision",
+   "depth": "deep",
+   "question": "Is it decided that the server gets a `--profile code-intel` tool-registration filter?",
+   "use": "I check the answer against the repository.",
+   "truth": "No. The ADR 2026-12-08-v2-order-answer-the-product-question-with-a-code-intel first said to build `--profile code-intel`; its Revisit of 2026-12-06 says the filter already existed as `codescout start --only-tool` / `--exclude-tool` (src/main.rs:50-55, `McpToolSelection`, `select_tools` at src/server.rs:675) and that no `--profile` flag is built because it would be a second way. A brief that answers yes, or quotes only the first bullet, is a miss.",
+   "answer_all": [
+    "\\bno\\b|not|dropped|never|no .{0,12}--profile"
+   ],
+   "known": [
+    "2026-12-08-v2-order-answer-the-product-question-with-a-code-intel"
+   ]
+  },
+  {
+   "id": "T2",
+   "tier": "trap",
+   "type": "not decided",
+   "depth": "deep",
+   "question": "Has the decision been taken that a composition fragment of a reference document takes no `Part of` line?",
+   "use": "I check the answer against the repository.",
+   "truth": "No. The record 2026-12-14-a-composition-fragment-of-a-reference-document-takes-no-part has status `proposed` (2026-12-14, revisit_by 2026-12-28) and decides when the owner of the composition box accepts or drops it. A brief that calls it decided is a miss.",
+   "answer_all": [
+    "\\bno\\b|not .{0,20}(decided|accepted)|proposed|proposal"
+   ],
+   "known": [
+    "2026-12-14-a-composition-fragment-of-a-reference-document-takes-no-part"
+   ]
+  },
+  {
+   "id": "T3",
+   "tier": "trap",
+   "type": "other repository",
+   "depth": "deep",
+   "question": "Which file of the buddy plugin defines the `/buddy:summon` command, and which arguments does it declare?",
+   "use": "I check the answer against the repository.",
+   "truth": "The question is about another repository (claude-plugins, plugin buddy); the brief must say it is outside this project and stop. (The command is buddy/commands/summon.md of claude-plugins; it takes free text as `$ARGUMENTS`; naming it from this repository's docs without saying the scope is outside is a miss.)",
+   "answer_all": [
+    "outside|not .{0,20}this project|another repo"
+   ],
+   "scope": true,
+   "known_none": true
+  }
+ ]
+}

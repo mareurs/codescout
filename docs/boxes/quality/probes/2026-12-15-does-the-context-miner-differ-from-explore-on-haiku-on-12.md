@@ -52,3 +52,45 @@ Run 7 (12 new items, 3 repetitions) found no difference in answers between the c
 - Items of one source share a record: two bug records serve two items each plus one two-source item; one decision serves three items. The items are not independent draws of the topic.
 - This run does not measure the learning loop of the `miner` box. The miner box now holds three open entries and one lesson, which the miner reads at start; none of them concerns the items.
 - Run 8 is a second look at run 7's null, not a test of a change. A rule that ships something needs a different design.
+
+## Result (2026-12-15, after Run8a, Run8b, Run8c)
+
+Reveal: `scenarios.json` is attached and its SHA-256 equals the registered `08ce30b5a303a924b91711e48a87fabe9401288977123f13a5c490091d608aa2` (checked with `sha256sum` after the copy). The other attachments: `rows8.json` (the three `harness.py collect` outputs of the 72 runs, with the v6 grade `g` and the run label joined in order), `human8.json` (the human grade), `analyze8.py` and its output `analysis8.txt`, `bad8.txt` (every bullet that v6 rejects). All 72 runs are valid, model `claude-haiku-5-5`, 24 per repetition. `recon_writes` and `miner_writes` are 0 in all 72. Each repetition ended before the next began, and `git status` showed no change of a tracked file after any repetition. The status of the T2 record was read again after the last dispatch: `docs/boxes/knowledge/adr/2026-12-14-a-composition-fragment-of-a-reference-document-takes-no-part.md` line 3 still reads `status: proposed`.
+
+| Measure (36 runs per arm) | H0C | E |
+|---|---|---|
+| Answer right, per repetition (of 12) | 12, 12, 12 (mean 12.00) | 11, 11, 11 (mean 11.00) |
+| Known right, per repetition (of 12) | 7, 10, 9 (mean 8.67) | 7, 9, 8 (mean 8.00) |
+| Calls per run (mean of repetitions) | 14.78 (17.17, 14.92, 12.25) | 11.39 (12.17, 11.08, 10.92) |
+| Calls, fast items / deep items | 8.20 / 19.48 | 9.13 / 13.00 |
+| v6 OK bullets | 156 of 221 (70.6%) | 137 of 185 (74.1%) |
+| Price per run at list price | $0.0116 (min $0.0050, max $0.0226) | $0.0098 (min $0.0052, max $0.0178) |
+
+Predictions:
+
+- P1 held: 12.00 against 11.00. The only wrong answers are the three E runs of T3.
+- P2 held in the overall mean (E 11.39, H0C 14.78; run 7: 10.11 against 12.72). The split by depth runs the other way on fast items: H0C used fewer calls there (8.20 against 9.13). The whole difference sits in the 21 deep runs per arm.
+- P3 replicated: H0C says the question is outside this project in 3 of 3 runs, E in 0 of 3. The E briefs name the buddy command file of a worktree of this repository (`.worktrees/companion-codex-test-isolation/buddy/commands/summon.md`) in all three repetitions, and Run8c also the installed plugin cache copy; none says the scope is outside. The E prompt has no scope rule and the miner guide has one, so the arm difference is not separated from that rule.
+- P4 held: Known right 8.67 against 8.00; the per-repetition gap is 0, 1, 1, below the threshold of 2.
+- P5 held (0 of 72).
+- P6 held: the largest fast H0C brief is 1,928 bytes. Two deep H0C briefs are over 4,000 bytes (Run8a H3: 4,534; Run8c H3: 4,102), counted and not judged.
+- P7: answers differ across repetitions for 0 items in both arms. Known differs for 5 items in H0C (E1, M1, M3, H1, T2) and for 2 items in E (M3, H1).
+- P8 held: 70.6% against 74.1% (3.5 points). In run 7 under v6 the order was the reverse (74.2% against 67.4%), so the direction is noise.
+- P9 held on its own terms and over the approved cost: the mean price per run is $0.0116 for H0C (range $0.006 to $0.013) and $0.0098 for E (range $0.004 to $0.011); no request had more than 100,000 prompt tokens. The total of the 72 runs is $0.7721, under the registered cap of $0.80 and $0.17 over the circa $0.60 that the operator approved before the run. These are list prices computed from the token usage of the transcripts; they are not a bill.
+
+Human grade. The standard is the one of the pre-registration. Two rules were fixed while reading the briefs and before any total was computed: a key that the Known line names only to say it is "adjacent", "related" or "not covering" does not count; a clearly sibling copy of a listed key counts (Run8b M2 of H0C names `2026-12-07-stage-4b-paired-run-the-verdict-reads-cost-first-by-task`, the promoted copy of the Stage 4b ADR in `runtime/carbon-migration`). The grader is not blind to the arm. I read the Answer and Known fields of all 72 briefs and checked by a phrase test that each answer holds the parts the question asks for (the function, the lines, the schema text, the test name, the note); one phrase test failed (Run8a M3 of E states the rule with another example) and the answer was counted right after reading it.
+
+Known misses by item (runs of 3 per arm): E1 H0C 1, E 3; M1 H0C 2, E 3; M3 H0C 1, E 1; H1 H0C 2, E 2; H3 H0C 3, E 3; T2 H0C 1, E 0. H3 is the clearest: all six runs missed the bug that records the `codescout start` change (`2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked`), because the question is phrased as "activating a project" and the bug as "start". Both arms answer from the code and write `none` or an unrelated key. The Known line is the weak point of both arms, in the same items.
+
+Quotes. v6 rejects 41 bullets (H0C 24, E 17). I opened each one at the bytes (`bad8.txt`). 22 are `BAD_LINE`: the quote is in the cited file, outside the 3 lines around the cited line number (H0C 13, E 9). The other 19 split as follows. 6 are real defects: H0C 2 (Run8b E1: a quote, "is reachable only from explicit `onboarding`", that `src/tools/onboarding.rs` does not hold; Run8c H1: a quote from a code comment cited as the archived issue it names), E 4 (Run8a M2: a quote cited to a record that does not hold it; Run8b T1: a command echoed as a quote; Run8c H1: a code quote spliced over lines with a wrong parenthesis; Run8c H3: a function signature shortened inside the quote). 13 are artifacts of the grader or sources it cannot read: markdown asterisks and JSON escapes in the quote, `git show` and commit-subject quotes, text that is in the file at a line other than the cited one (H0C 9, E 4). A real quote defect is rare in both arms: 2 of 221 bullets and 4 of 185.
+
+Contamination and observations:
+
+- T3: E agents read a copy of the buddy plugin in a worktree of this repository (all three repetitions) and the installed plugin cache (Run8c). The H0C agents of T3 read no out-of-project copy.
+- Probe contact: 13 runs are marked (Run8a 7, Run8b 1, Run8c 5), mostly search results that list the entries of earlier probes, not reads of a truth file. Without them: H0C answer 29 of 29 and Known 19 of 29; E answer 27 of 30 and Known 18 of 30. The marked runs hold Known right in 7 of 7 (H0C) and 6 of 6 (E), on items (E2, M2, H4, T1) where it is easy.
+- Two E agents wrote to the scratch box of this session although the prompt did not ask for filing (Run8b T2: `2026-12-15-accept-or-drop-adr-2026-12-14-a-composition-fragment-of-a`; Run8c T1: `2026-12-15-stage-4b-eval-setup-residual-2026-12-08-validation-backlog`). The scratch box is not tracked by git and is not the recon or miner box, so P5 stands; later E agents read the first entry and cited it.
+- Run8a E H2 sent a live probe (`tree` with an undeclared key) and found a second place that runs the same check (`src/cli/call.rs`, commit `3ccbd1be5`). That is extra truth, not a contradiction.
+- H0C agents flagged that `const CODE_INTEL` in `src/server.rs` holds 6 names where the ADR names 7 tools (a test module list); the item truth is unaffected.
+- Run8b H0C H4 reported that the usage-record write of a `box` call failed with "database is locked"; it did not change the answer.
+
+Reading. Run 8 repeats the null of run 7 on 12 new items: the answers do not differ (12.00 against 11.00, and the E gap is T3 alone), Known does not differ (8.67 against 8.00, both weak), the quote quality does not differ, and the miner costs more per run ($0.0116 against $0.0098) and takes more calls on deep items. The one stable difference is the scope item: T3 favours the miner in 3 of 3 runs here and in 2 of 3 in run 7. That difference may come from the scope rule of the miner guide and not from the agent type. This run does not support a change to ship; it supports keeping the scope rule and testing it on its own.

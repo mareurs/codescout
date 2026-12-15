@@ -1,0 +1,38 @@
+P1 answer right per repetition (of 12) and mean
+  H0C  [12, 12, 12] mean 12.00 total 36/36
+  E    [11, 11, 11] mean 11.00 total 33/36
+P4 Known right per repetition (of 12) and mean
+  H0C  [7, 10, 9] mean 8.67 total 26/36
+  E    [7, 9, 8] mean 8.00 total 24/36
+  gap H0C-E per rep [0, 1, 1]
+P2 mean calls per run per repetition, overall
+  H0C  ['17.17', '14.92', '12.25'] mean 14.78
+  E    ['12.17', '11.08', '10.92'] mean 11.39
+   by depth
+  H0C  fast 8.20 (n 15) deep 19.48 (n 21)
+  E    fast 9.13 (n 15) deep 13.00 (n 21)
+P3 T3 says outside this project (answer right), per arm
+  H0C  3 of 3 (abc)
+  E    0 of 3 ()
+P5 recon_writes + miner_writes over 72 runs: 0
+P6 fast H0C brief bytes: max 1928 | deep H0C over 4,000: [('Run8a:H3/H0C', 4534), ('Run8c:H3/H0C', 4102)]
+P7 noise: items whose answer / Known differ across the three repetitions
+  H0C  answer 0 [] | Known 5 ['E1', 'M1', 'M3', 'H1', 'T2']
+  E    answer 0 [] | Known 2 ['M3', 'H1']
+P8 v6 bullet grades (sum over the 36 runs of the arm)
+  H0C  OK 156 of 221 bullets = 70.6% | no_quote 30 unresolved 11 bad 24 bad_line 13
+  E    OK 137 of 185 bullets = 74.1% | no_quote 15 unresolved 16 bad 17 bad_line 9
+   per repetition OK share
+  H0C  ['69.9%', '67.5%', '74.6%']
+  E    ['67.9%', '75.8%', '77.8%']
+   contact with the probe records: ['Run8a:E2/E', 'Run8a:E2/H0C', 'Run8a:H4/E', 'Run8a:H4/H0C', 'Run8a:M2/E', 'Run8a:M3/H0C', 'Run8a:T1/H0C', 'Run8b:H4/H0C', 'Run8c:E2/E', 'Run8c:H4/E', 'Run8c:H4/H0C', 'Run8c:M2/E', 'Run8c:T1/H0C']
+P9 price per run (USD), Haiku 5.5 list price; a request over 100,000 prompt tokens: False
+  H0C  a n 12 total 0.1444 mean 0.0120
+  H0C  b n 12 total 0.1454 mean 0.0121
+  H0C  c n 12 total 0.1277 mean 0.0106
+  H0C  all n 36 total 0.4175 mean 0.0116 min 0.0050 max 0.0226
+  E    a n 12 total 0.1211 mean 0.0101
+  E    b n 12 total 0.1273 mean 0.0106
+  E    c n 12 total 0.1062 mean 0.0088
+  E    all n 36 total 0.3545 mean 0.0098 min 0.0052 max 0.0178
+  total of the 72 runs: 0.7721
