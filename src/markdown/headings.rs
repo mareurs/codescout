@@ -220,7 +220,9 @@ pub fn resolve_section_range<'a>(
     if headings.is_empty() {
         return Err(RecoverableError::with_hint(
             "no headings found in file",
-            "The file contains no Markdown headings to navigate",
+            "The file has no Markdown headings: find the line with grep(pattern, path), then \
+             read_file(path, start_line, end_line). A box entry marks its parts with bold labels: \
+             `codescout box <key> show <entry> --full` prints it whole",
         ));
     }
 

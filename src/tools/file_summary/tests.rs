@@ -2797,6 +2797,21 @@ fn parse_all_headings_empty_doc() {
     assert!(headings.is_empty());
 }
 
+// A box entry marks its parts with bold labels, not headings, so `heading=` finds nothing there: the
+// refusal names the two reads that do work, a line search and a line range.
+// mutation: the hint of "no headings found" says only that the file has none.
+#[test]
+fn a_heading_query_on_a_file_without_headings_names_the_reads_that_work() {
+    let err =
+        resolve_section_range("**Outcome:** a\n\n**Prediction:** b\n", "## Outcome").unwrap_err();
+    assert_eq!(err.message, "no headings found in file");
+    let hint = err.hint().expect("the refusal carries a hint");
+    assert!(
+        hint.contains("grep") && hint.contains("start_line"),
+        "{hint}"
+    );
+}
+
 #[test]
 fn strip_inline_formatting_backticks() {
     assert_eq!(
