@@ -1069,6 +1069,67 @@ fn a_bare_name_the_runtime_box_holds_files_the_entry_there() {
     assert!(entry_files(&fx, "quality/inbox").is_empty(), "{said}");
 }
 
+// mutation: take the baseline after the verb runs (or not at all) in `run`, or leave a written
+// entry out of the snapshot.
+#[test]
+fn changes_lists_the_entry_that_a_write_verb_of_the_same_session_filed() {
+    let fx = fixture();
+    identity_repo(&fx);
+    opt_in(&fx);
+    let inbox = "---\ntitle: Inbox\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+    collection_at(&fx, "quality/inbox", inbox);
+    commit_all(&fx);
+    let file = body_file(&fx, "Body.\n");
+    // The first box call of the session is a write: the baseline is taken before it runs.
+    let add = boxed_in(
+        &fx,
+        Some("sess-changes"),
+        &[
+            "inbox",
+            "add",
+            "--title",
+            "Filed by this session",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &file,
+        ],
+    );
+    let said = format!("{}{}", text(&add.stdout), text(&add.stderr));
+    assert_eq!(add.status.code(), Some(0), "{said}");
+    assert!(
+        fx.root
+            .join(".codescout/box/seen/sess-changes.json")
+            .is_file(),
+        "the first call took the baseline: {said}"
+    );
+    let out = boxed_in(&fx, Some("sess-changes"), &["changes"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(shown.contains("\nquality/inbox\n"), "{shown}");
+    assert!(
+        shown
+            .lines()
+            .any(|l| l.starts_with("  + ") && l.ends_with("  note  open  Filed by this session")),
+        "the entry the session filed is added: {shown}"
+    );
+    let again = boxed_in(&fx, Some("sess-changes"), &["changes"]);
+    assert!(
+        text(&again.stdout).contains("no changes since "),
+        "it shows once: {}",
+        text(&again.stdout)
+    );
+    // Another session whose first box call is `changes` took its baseline just before: it sees
+    // the entry as already there.
+    let other = boxed_in(&fx, Some("sess-late"), &["changes"]);
+    assert!(
+        text(&other.stdout).contains("no changes since "),
+        "{}",
+        text(&other.stdout)
+    );
+}
+
 #[test]
 fn state_written_by_a_verb_leaves_git_status_clean() {
     let fx = fixture();
