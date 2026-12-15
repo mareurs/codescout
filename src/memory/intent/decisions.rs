@@ -618,10 +618,12 @@ pub(crate) async fn box_reaffirm_tracked(
         (given.to_vec(), false)
     };
     let hint = if stored {
+        // A file that was only edited needs a commit, so that is the first road; replacing the
+        // anchors is the road for a target that is gone or no longer wanted.
         format!(
-            "fix the target, or replace the stored anchors with those the entry should keep: \
-             codescout box {box_key} reaffirm {} --anchor <target>; a target is hashed from a \
-             file committed as it is",
+            "commit the target, then repeat the call; or replace the stored anchors with those the \
+             entry should keep: codescout box {box_key} reaffirm {} --anchor <target>; a target is \
+             hashed from a file committed as it is",
             at.key
         )
     } else {
@@ -1769,6 +1771,12 @@ mod tests {
             "{text}"
         );
         assert!(text.contains(&repair), "{text}");
+        // The first road for a file that was only edited is to commit it, not to replace the anchors.
+        // mutation: the hint of a stored anchor leads with `--anchor` and never says to commit.
+        assert!(
+            text.contains("commit the target, then repeat the call"),
+            "{text}"
+        );
         assert_eq!(snapshot(&c.root), before);
 
         // A stored target whose file is gone.
