@@ -30,7 +30,7 @@ use crate::librarian::lifecycle::timeline::{anchor_reasons, load::hash_in_worktr
 use crate::markdown::frontmatter;
 use crate::markdown::headings::{extract_markdown_section, parse_all_headings, HeadingQuery};
 use crate::memory::intent::boxes::{
-    box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
+    box_query, boxes_query, entry_section_heading, linked_worktree, normalise, DocDoor,
 };
 
 /// The longest title a `list` line shows, in characters, the `…` that marks a cut included.
@@ -1506,8 +1506,9 @@ pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
 /// `--all` adds and which entry files do not parse (per box, with the count). A text of several
 /// words that no entry of any box holds is read by word ([`read_by_word`]), for every box alike. In `--json`,
 /// `unparsed` lists those paths for every box, as single-box `find` and `list` do, `unparsed_count`
-/// counts them and `unparsed_boxes` groups them by box. `--meaning` searches
-/// one box and is refused. No hit is exit 0.
+/// counts them and `unparsed_boxes` groups them by box. `--meaning` asks the
+/// semantic index, which only [`find_many_by_meaning`] reaches (the async path); here it is refused.
+/// No hit is exit 0.
 pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
     find_over(root, collection_targets(root), None, args, json)
 }
@@ -1612,7 +1613,8 @@ fn find_over(
     if asks_for_meaning(&args) {
         return Ok(not_done(
             json,
-            "find --meaning searches one box; give its key: codescout box <key> find --meaning <text>",
+            "`--meaning` asks the semantic index, which runs in `run` and not in `evaluate`: \
+             nothing is searched here",
         ));
     }
     let (mut opts, mut notes) = match find_args(&args) {
@@ -2016,6 +2018,274 @@ pub async fn find_by_meaning(
     };
     let door = LibrarianDoor::new(&ctx)?;
     find_through(&door, key, &args, json).await
+}
+
+/// `find --meaning` over the collections `targets` (every collection of the repository, or, with
+/// `in_box`, those of that box): the context of `cli::open_ctx`, the `doc` door on it, and
+/// [`find_many_through`]. As [`find_by_meaning`], a query reads and writes nothing, an argument that
+/// is refused is refused before the context is opened, and a linked worktree or a context that
+/// cannot open is answered by the text search of [`find_many_text`].
+pub async fn find_many_by_meaning(
+    root: &Path,
+    targets: Vec<(String, Address)>,
+    in_box: Option<&str>,
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
+    let (args, json) = without_json(args, json);
+    let (opts, notes) = match meaning_args(&args) {
+        Err(why) => return Ok(not_done(json, &why)),
+        // The dispatcher sends no such call here; one that arrives is the plain text search.
+        Ok(None) => return find_over(root, targets, in_box, &args, json),
+        Ok(Some(parsed)) => parsed,
+    };
+    if let Some(note) = worktree_meaning_note(root, &opts) {
+        return find_many_text(root, targets, in_box, &opts, notes, note, json);
+    }
+    let ctx = match super::write::context_of(root).await {
+        Ok(ctx) => ctx,
+        Err(e) => {
+            let note = format!(
+                "the semantic query \"{}\" could not start ({}); the text was searched in the \
+                 box folders instead",
+                clipped(&opts.query),
+                clipped_to(&one_line(&e), 300)
+            );
+            return find_many_text(root, targets, in_box, &opts, notes, note, json);
+        }
+    };
+    let door = LibrarianDoor::new(&ctx)?;
+    find_many_through(&door, targets, in_box, &args, json).await
+}
+
+/// `find --meaning` over the collections `targets` through `door`: the entries the semantic index
+/// ranks over all of them with one `doc(find)` ([`boxes_query`]), best first, at most `--limit`,
+/// each line `<box>  <entry key>  <status>  <title>`. A query that did not run is answered by
+/// [`find_many_text`], with a note that says no index answered. Arguments without `--meaning` are
+/// the plain text search of [`find_over`].
+pub async fn find_many_through(
+    door: &dyn DocDoor,
+    targets: Vec<(String, Address)>,
+    in_box: Option<&str>,
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
+    let (args, json) = without_json(args, json);
+    let (opts, notes) = match meaning_args(&args) {
+        Err(why) => return Ok(not_done(json, &why)),
+        Ok(None) => return find_over(door.root(), targets, in_box, &args, json),
+        Ok(Some(parsed)) => parsed,
+    };
+    if let Some(note) = worktree_meaning_note(door.root(), &opts) {
+        return find_many_text(door.root(), targets, in_box, &opts, notes, note, json);
+    }
+    let keys: Vec<String> = targets.iter().map(|(_, a)| a.to_string()).collect();
+    let answer = match boxes_query(door, &keys, &opts.query, opts.limit).await {
+        Ok(answer) => answer,
+        Err(e) => {
+            let why = match e.downcast_ref::<RecoverableError>() {
+                Some(refusal) => refusal.message.clone(),
+                None => one_line(&e),
+            };
+            let note = format!(
+                "the semantic query \"{}\" did not run, so no semantic index answered ({}); the \
+                 text was searched in the box folders instead",
+                clipped(&opts.query),
+                clipped_to(&why, 300)
+            );
+            return find_many_text(door.root(), targets, in_box, &opts, notes, note, json);
+        }
+    };
+    Ok(with_notes(
+        many_meaning_outcome(door.root(), &targets, in_box, &opts, &answer, json),
+        &notes,
+        json,
+    ))
+}
+
+/// The answer of a `--meaning` query over several collections that no semantic index can give:
+/// `find` for the longest word of the query as a text in the same collections ([`find_over`]), and
+/// the `note` that says why, after the notes of the arguments.
+fn find_many_text(
+    root: &Path,
+    targets: Vec<(String, Address)>,
+    in_box: Option<&str>,
+    opts: &MeaningArgs,
+    mut notes: Vec<String>,
+    note: String,
+    json: bool,
+) -> Result<Outcome> {
+    notes.push(note);
+    let word = longest_word(&opts.query);
+    if word != opts.query.trim() {
+        notes.push(format!(
+            "a text search holds a text, not a meaning: searched the longest word of the query, \"{}\"",
+            clipped(word)
+        ));
+    }
+    let out = find_over(root, targets, in_box, &[word.to_string()], json)?;
+    Ok(with_notes(out, &notes, json))
+}
+
+/// The answer of [`find_many_through`] for the [`boxes_query`] answer `answer`: one line per entry
+/// (`<box>  <entry key>  <status>  <title>`, the box named as `targets` name it), `not searched:`
+/// and `not read:` lines, then the scope as the last line: how many entries ranked, how many boxes
+/// the semantic index covered, what it includes and leaves out, and, when rows past the page were
+/// not seen, that more may match. No entry is exit 0.
+fn many_meaning_outcome(
+    root: &Path,
+    targets: &[(String, Address)],
+    in_box: Option<&str>,
+    opts: &MeaningArgs,
+    answer: &Value,
+    json: bool,
+) -> Outcome {
+    let name_of = |key: &str| -> String {
+        targets
+            .iter()
+            .find(|(_, address)| address.to_string() == key)
+            .map_or_else(|| key.to_string(), |(name, _)| name.clone())
+    };
+    let hits: Vec<Value> = answer["entries"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|entry| {
+            let path = entry["path"].as_str().unwrap_or_default();
+            let stem = Path::new(path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            json!({
+                "box": name_of(entry["box"].as_str().unwrap_or_default()),
+                "key": stem,
+                "status": entry["status"],
+                "title": entry["title"],
+                "path": relative_to(root, path),
+            })
+        })
+        .collect();
+    let searched = answer["boxes"].as_u64().unwrap_or(0);
+    let has_more = answer["has_more"].as_bool().unwrap_or(false);
+    let not_searched: Vec<(String, String)> = answer["not_searched"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|n| {
+            (
+                name_of(n["key"].as_str().unwrap_or_default()),
+                clipped_to(n["reason"].as_str().unwrap_or_default(), REASON_CLIP),
+            )
+        })
+        .collect();
+    let unread: &[Value] = answer["unread"].as_array().map_or(&[][..], Vec::as_slice);
+    let unparsed = answer["unparsed"].as_array().map_or(0, Vec::len);
+    let over = match in_box {
+        Some(key) => format!(
+            "{searched} {} of box {key}",
+            if searched == 1 {
+                "collection"
+            } else {
+                "collections"
+            }
+        ),
+        None => format!("{searched} {}", if searched == 1 { "box" } else { "boxes" }),
+    };
+    let mut scope = vec![
+        format!("semantic index of {over}"),
+        "closed entries included".to_string(),
+        "archived entries not searched".to_string(),
+    ];
+    if !unread.is_empty() {
+        let files = if unread.len() == 1 { "file" } else { "files" };
+        scope.push(format!("{} {files} not read", unread.len()));
+    }
+    match unparsed {
+        0 => {}
+        1 => scope.push("1 file does not parse: codescout box check".to_string()),
+        n => scope.push(format!("{n} files do not parse: codescout box check")),
+    }
+    if !not_searched.is_empty() {
+        let names: Vec<&str> = not_searched.iter().map(|(k, _)| k.as_str()).collect();
+        let word = if names.len() == 1 { "box" } else { "boxes" };
+        scope.push(format!(
+            "{} {word} not searched: {}",
+            names.len(),
+            names.join(", ")
+        ));
+    }
+    if hits.is_empty() && searched > 0 {
+        scope.push(
+            "an entry the index has not embedded is never ranked: codescout box find <text> \
+             reads the folders"
+                .to_string(),
+        );
+    }
+    if has_more {
+        scope.push(format!(
+            "more entries may match than the {} shown: raise --limit, or ask a narrower query",
+            opts.limit
+        ));
+    }
+    let scope = scope.join("; ");
+    let stdout = if json {
+        let mut value = json!({
+            "shown": true,
+            "meaning": opts.query,
+            "limit": opts.limit,
+            "hits": hits,
+            "has_more": has_more,
+            "scope": scope,
+            "boxes_searched": searched,
+            "not_searched_boxes": not_searched
+                .iter()
+                .map(|(key, reason)| json!({"key": key, "reason": reason}))
+                .collect::<Vec<_>>(),
+            "unparsed": answer["unparsed"].as_array().cloned().unwrap_or_default(),
+            "unread": unread,
+        });
+        for field in ["semantic_coverage", "hints"] {
+            if let Some(diagnostic) = answer.get(field) {
+                value[field] = diagnostic.clone();
+            }
+        }
+        format!("{value}\n")
+    } else {
+        let mut text = String::new();
+        for hit in &hits {
+            text.push_str(&format!(
+                "{}  {}  {}  {}\n",
+                hit["box"].as_str().unwrap_or_default(),
+                hit["key"].as_str().unwrap_or_default(),
+                hit["status"].as_str().unwrap_or_default(),
+                clipped(hit["title"].as_str().unwrap_or_default())
+            ));
+        }
+        for file in unread {
+            text.push_str(&format!(
+                "not read: {}: {}\n",
+                clipped_to(file["path"].as_str().unwrap_or_default(), UNREAD_PATH_CLIP),
+                clipped(file["reason"].as_str().unwrap_or_default())
+            ));
+        }
+        for (key, reason) in &not_searched {
+            text.push_str(&format!("not searched: {key}: {reason}\n"));
+        }
+        let entries = if hits.len() == 1 { "entry" } else { "entries" };
+        text.push_str(&format!(
+            "{} {entries} ranked for \"{}\" ({scope})\n",
+            hits.len(),
+            clipped(&opts.query)
+        ));
+        if let Some(hints) = answer["hints"].as_object() {
+            for hint in hints.values().filter_map(Value::as_str) {
+                text.push_str(hint);
+                text.push('\n');
+            }
+        }
+        text
+    };
+    Outcome { code: 0, stdout }
 }
 
 /// The entries of the box `key` that the semantic index ranks for `opts.query`, best first, at most
@@ -3862,7 +4132,8 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(
             out.stdout,
-            "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+            "NOT DONE — `--meaning` asks the semantic index, which runs in `run` and not in \
+             `evaluate`: nothing is searched here\n"
         );
         let out = find_all_of(&r, &["  "], false);
         assert_eq!(out.code, 2, "{out:?}");
@@ -5214,6 +5485,282 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    /// A door that answers `doc(find, semantic=…)` over several boxes as [`RankedDoor`] does over
+    /// one: the readme of box `a` and then the rows of `ranked`, each `(box, file stem, status,
+    /// title)`, best first. It records every input; `fails` is the refusal `doc` gives instead.
+    struct ManyDoor {
+        root: PathBuf,
+        ranked: Vec<(&'static str, &'static str, &'static str, &'static str)>,
+        fails: Option<&'static str>,
+        page_metadata: Value,
+        calls: Mutex<Vec<Value>>,
+    }
+
+    impl ManyDoor {
+        fn new(
+            r: &Repo,
+            ranked: &[(&'static str, &'static str, &'static str, &'static str)],
+        ) -> ManyDoor {
+            ManyDoor {
+                root: std::fs::canonicalize(r.path()).unwrap(),
+                ranked: ranked.to_vec(),
+                fails: None,
+                page_metadata: json!({}),
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn failing(r: &Repo, why: &'static str) -> ManyDoor {
+            ManyDoor {
+                fails: Some(why),
+                ..ManyDoor::new(r, &[])
+            }
+        }
+
+        fn calls(&self) -> Vec<Value> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        fn row(&self, bx: &str, file: &str, status: &str, title: &str) -> Value {
+            let abs = self.root.join(format!("docs/boxes/{bx}/{bx}/{file}.md"));
+            json!({
+                "key": format!("{bx}-{file}"),
+                "abs_path": crate::util::fs::to_forward_slash(&abs),
+                "title": title,
+                "status": status,
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DocDoor for ManyDoor {
+        async fn call(&self, input: Value) -> Result<Value> {
+            self.calls.lock().unwrap().push(input);
+            if let Some(why) = self.fails {
+                return Err(RecoverableError::with_hint(why, "Retry without `semantic`.").into());
+            }
+            let mut items = vec![self.row("a", "readme", "", "L")];
+            for (bx, file, status, title) in &self.ranked {
+                items.push(self.row(bx, file, status, title));
+            }
+            let mut page = self.page_metadata.clone();
+            page["items"] = json!(items);
+            Ok(page)
+        }
+
+        fn root(&self) -> &Path {
+            &self.root
+        }
+    }
+
+    /// Two ledgers: `a` with the entry `A one` (open) and `b` with `B one` (closed), both about a
+    /// lock wait.
+    fn two_boxes() -> Repo {
+        let r = Repo::new();
+        r.ledger("a");
+        r.ledger("b");
+        r.entry_with(
+            "a",
+            "2026-11-05-a1",
+            "A one lock",
+            "open",
+            "2026-11-05",
+            false,
+        );
+        r.entry_with(
+            "b",
+            "2026-11-06-b1",
+            "B one lock",
+            "fixed",
+            "2026-11-06",
+            false,
+        );
+        r
+    }
+
+    const TWO_RANKED: [(&str, &str, &str, &str); 2] = [
+        ("b", "2026-11-06-b1", "fixed", "B one lock"),
+        ("a", "2026-11-05-a1", "open", "A one lock"),
+    ];
+
+    async fn found_many(door: &dyn DocDoor, args: &[&str]) -> Outcome {
+        let targets = collection_targets(door.root());
+        find_many_through(door, targets, None, &strings(args), false)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn find_many_meaning_prints_box_key_status_title_and_a_scope_line() {
+        let r = two_boxes();
+        let door = ManyDoor::new(&r, &TWO_RANKED);
+
+        let out = found_many(&door, &["--meaning", "lock wait"]).await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "b  2026-11-06-b1  fixed  B one lock\n\
+             a  2026-11-05-a1  open  A one lock\n\
+             2 entries ranked for \"lock wait\" (semantic index of 2 boxes; closed entries \
+             included; archived entries not searched)\n"
+        );
+        // One page for both boxes, the folders of each as the filter.
+        let calls = door.calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0]["semantic"], "lock wait", "{calls:?}");
+        let branches = calls[0]["filter"]["or"].as_array().unwrap();
+        assert_eq!(branches.len(), 2, "{calls:?}");
+        assert_eq!(
+            branches[0]["rel_path"]["contains"], "docs/boxes/a/a/",
+            "{calls:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn find_many_meaning_json_hits_name_their_box_and_keep_the_coverage() {
+        let r = two_boxes();
+        let mut door = ManyDoor::new(&r, &TWO_RANKED);
+        door.page_metadata["semantic_coverage"] = json!({ "embedded": 3, "chunks": 3 });
+        let targets = collection_targets(r.path());
+
+        let out = find_many_through(
+            &door,
+            targets,
+            None,
+            &strings(&["--meaning", "lock wait", "--limit", "1"]),
+            true,
+        )
+        .await
+        .unwrap();
+
+        let v = parse(&out);
+        assert_eq!(v["shown"], true, "{v}");
+        assert_eq!(v["meaning"], "lock wait", "{v}");
+        assert_eq!(v["hits"].as_array().unwrap().len(), 1, "{v}");
+        assert_eq!(v["hits"][0]["box"], "b", "{v}");
+        assert_eq!(v["hits"][0]["key"], "2026-11-06-b1", "{v}");
+        assert_eq!(v["hits"][0]["status"], "fixed", "{v}");
+        assert_eq!(
+            v["has_more"], true,
+            "one entry past the limit came back: {v}"
+        );
+        assert_eq!(v["boxes_searched"], 2, "{v}");
+        assert_eq!(v["semantic_coverage"]["embedded"], 3, "{v}");
+        assert!(
+            v["scope"]
+                .as_str()
+                .unwrap()
+                .contains("more entries may match than the 1 shown"),
+            "{v}"
+        );
+    }
+
+    #[tokio::test]
+    async fn find_many_meaning_without_an_embedder_searches_the_text_of_every_box_and_says_so() {
+        let r = two_boxes();
+        let door = ManyDoor::failing(&r, NO_EMBEDDER);
+
+        let out = found_many(&door, &["--meaning", "lock wait"]).await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        // The text search leaves out closed entries unless `--all`, as it does for one box: the
+        // live entry of each box is found, and the scope says what was left out.
+        assert!(
+            out.stdout.contains("a  2026-11-05-a1  open  A one lock"),
+            "the text of the boxes is searched: {out:?}"
+        );
+        assert!(out.stdout.contains("1 terminal"), "{out:?}");
+        let note = out
+            .stdout
+            .lines()
+            .filter_map(|l| l.strip_prefix("note: "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for scope in [
+            "\"lock wait\"",
+            "searched the longest word of the query, \"lock\"",
+            "no semantic index answered",
+            NO_EMBEDDER,
+        ] {
+            assert!(note.contains(scope), "{scope:?} missing: {note}");
+        }
+    }
+
+    #[tokio::test]
+    async fn find_many_meaning_in_a_linked_worktree_searches_text_before_any_door_call() {
+        let r = two_boxes();
+        git_in(r.path(), &["add", "-A"]);
+        git_in(r.path(), &["commit", "-q", "-m", "first"]);
+        let wt = r.path().join("wt");
+        git_in(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let door = PanicDoor {
+            root: std::fs::canonicalize(&wt).unwrap(),
+        };
+
+        let out = found_many(&door, &["--meaning", "lock wait"]).await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains("a  2026-11-05-a1  open  A one lock")
+                && out.stdout.contains("of 2 boxes hold"),
+            "the text of every box is searched: {out:?}"
+        );
+        assert!(out.stdout.contains("linked worktree"), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn find_many_meaning_names_a_box_that_did_not_open_and_ranks_the_rest() {
+        let r = two_boxes();
+        let door = ManyDoor::new(&r, &TWO_RANKED);
+        let mut targets = collection_targets(r.path());
+        let ghost = crate::librarian::lifecycle::address::Address {
+            box_key: crate::librarian::identity::key::Key::parse("ghost").unwrap(),
+            collection: crate::librarian::identity::key::Key::parse("ghost").unwrap(),
+        };
+        targets.push(("ghost".to_string(), ghost));
+
+        let out = find_many_through(
+            &door,
+            targets,
+            None,
+            &strings(&["--meaning", "lock"]),
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("b  2026-11-06-b1  fixed"), "{out:?}");
+        assert!(out.stdout.contains("not searched: ghost: "), "{out:?}");
+        let last = out.stdout.lines().last().unwrap();
+        assert!(last.contains("1 box not searched: ghost"), "{last}");
+        assert!(last.contains("semantic index of 2 boxes"), "{last}");
+    }
+
+    #[tokio::test]
+    async fn find_many_meaning_of_the_collections_of_one_box_says_which_box() {
+        let r = two_boxes();
+        let door = ManyDoor::new(&r, &TWO_RANKED);
+        let targets = collection_targets(r.path());
+
+        let out = find_many_through(
+            &door,
+            targets,
+            Some("m"),
+            &strings(&["--meaning", "lock"]),
+            false,
+        )
+        .await
+        .unwrap();
+
+        let last = out.stdout.lines().last().unwrap();
+        assert!(
+            last.contains("semantic index of 2 collections of box m"),
+            "{last}"
+        );
     }
 
     /// The real `doc` tool behind the real `LibrarianDoor`, with an embedder and a derived vector

@@ -1106,15 +1106,17 @@ fn naming_the_key_holder(bx: &BoxInfo, e: anyhow::Error) -> anyhow::Error {
     )
 }
 
-/// Ranks a page of semantic box entries and returns the source page for its diagnostics.
-/// Terminal entries are included. Archived documents, nested files and box metadata are excluded.
-/// The page also has room to detect that more entries may match.
+/// Ranks a page of semantic box entries and returns the source page for its diagnostics. The page
+/// is one `doc(find)` over the folders of `boxes`: the filter is `rel_path contains <folder>/` for
+/// one box and an `or` of those for several. Each entry comes with the index in `boxes` of the box
+/// whose folder holds it. Terminal entries are included. Archived documents, nested files and box
+/// metadata are excluded. The page also has room to detect that more entries may match.
 async fn ranked_entries(
     door: &dyn DocDoor,
-    bx: &BoxInfo,
+    boxes: &[BoxInfo],
     query: &str,
     limit: usize,
-) -> Result<(Vec<Entry>, bool, Value)> {
+) -> Result<(Vec<(usize, Entry)>, bool, Value)> {
     // A semantic page holds chunk hits, up to `HITS_PER_ARTIFACT` of one artifact, and not every
     // artifact is an entry (the readme can be one). So ask for room for `limit` entries plus one
     // (to see whether more match) plus the files that are not entries, each at its most hits: then
@@ -1122,50 +1124,80 @@ async fn ranked_entries(
     // `doc(find)`'s own cap.
     let asked = rows_asked(limit);
     let room = asked.min(crate::librarian::tools::find::MAX_LIMIT);
+    let in_folder =
+        |bx: &BoxInfo| json!({ "rel_path": { "contains": format!("{}/", bx.rel_dir) } });
+    let filter = match boxes {
+        [one] => in_folder(one),
+        many => json!({ "or": many.iter().map(in_folder).collect::<Vec<_>>() }),
+    };
     let page = door
         .call(json!({
             "action": "find",
-            "filter": { "rel_path": { "contains": format!("{}/", bx.rel_dir) } },
+            "filter": filter,
             "offset": 0,
             "semantic": query,
             "limit": asked,
         }))
         .await?;
+    let named = || {
+        boxes
+            .iter()
+            .map(|bx| format!("`{}`", bx.key))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let items = page["items"]
         .as_array()
-        .ok_or_else(|| anyhow::anyhow!("doc(find) answered for box `{}` without items", bx.key))?;
+        .ok_or_else(|| anyhow::anyhow!("doc(find) answered for box {} without items", named()))?;
     let mut entries = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for item in items {
         // An item of the derived index names its file by `rel_path` (git-root relative), or by
         // `abs_path` where it has one, and its document by `key` where the key addresses it
         // (E4c-2, E5a-R6). The entry's `path` is absolute either way.
-        let (Some(id), Some(path)) = (reference_of(item), item_path(bx, item)) else {
+        let Some(id) = reference_of(item) else {
             continue;
         };
-        // A semantic page can hold two chunk hits of one artifact; the first is the better
-        // ranked, and the entry is listed once, at that rank.
-        if !seen.insert(id.clone()) {
+        // The boxes of one door share a git root, so the first resolves the path of any item.
+        let Some(path) = boxes.first().and_then(|bx| item_path(bx, item)) else {
+            continue;
+        };
+        // A semantic page can hold two chunk hits of one file; the first is the better ranked, and
+        // the entry is listed once, at that rank. The file is what counts, not its key: two boxes
+        // can hold files of one stem (a copied or imported file), and a derived item's key is the stem.
+        if !seen.insert(path.clone()) {
             continue;
         }
         let p = Path::new(&path);
-        let is_entry = p.parent() == Some(Path::new(&bx.dir))
-            && p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| !NOT_ENTRIES.contains(&n));
+        // The box of an entry is the one whose folder is its parent: the page may hold the files
+        // of a box that was not asked for, and a folder nested in a box's folder.
+        let Some(bx_index) = boxes
+            .iter()
+            .position(|bx| p.parent() == Some(Path::new(&bx.dir)))
+        else {
+            continue;
+        };
+        let bx = &boxes[bx_index];
+        let is_entry = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| !NOT_ENTRIES.contains(&n));
         if is_entry {
-            entries.push(Entry {
-                id,
-                title: item["title"].as_str().unwrap_or_default().to_string(),
-                status: item["status"].as_str().unwrap_or_default().to_string(),
-                kind: item["entry_kind"].as_str().unwrap_or_default().to_string(),
-                path,
-                live: bx
-                    .statuses
-                    .get(item["status"].as_str().unwrap_or_default())
-                    .is_none_or(|class| class != "terminal"),
-                anchor_targets: Vec::new(),
-            });
+            entries.push((
+                bx_index,
+                Entry {
+                    id,
+                    title: item["title"].as_str().unwrap_or_default().to_string(),
+                    status: item["status"].as_str().unwrap_or_default().to_string(),
+                    kind: item["entry_kind"].as_str().unwrap_or_default().to_string(),
+                    path,
+                    live: bx
+                        .statuses
+                        .get(item["status"].as_str().unwrap_or_default())
+                        .is_none_or(|class| class != "terminal"),
+                    anchor_targets: Vec::new(),
+                },
+            ));
         }
     }
     let full = page_full(&page, room);
@@ -1635,7 +1667,9 @@ pub(crate) async fn box_query(
     limit: usize,
 ) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Read).await?;
-    let (mut entries, page_full, page) = ranked_entries(door, &bx, query, limit).await?;
+    let (ranked, page_full, page) =
+        ranked_entries(door, std::slice::from_ref(&bx), query, limit).await?;
+    let mut entries: Vec<Entry> = ranked.into_iter().map(|(_, entry)| entry).collect();
     let has_more = entries.len() > limit || page_full;
     entries.truncate(limit);
     let mut answer = listing(
@@ -1652,16 +1686,82 @@ pub(crate) async fn box_query(
     if has_more {
         answer["more_hint"] = json!(more_hint(&bx.key, limit));
     }
+    add_coverage(&mut answer, &page);
+    Ok(answer)
+}
+
+/// Copies the diagnostics of a semantic `page` into `answer`: the coverage of the checkout's derived
+/// index and, for a store that lost its vectors (which needs a forced re-embed, even if some
+/// markers are missing), the one hint that says so.
+fn add_coverage(answer: &mut Value, page: &Value) {
     if let Some(coverage) = page.get("semantic_coverage") {
         answer["semantic_coverage"] = coverage.clone();
     }
-    // A store that lost its vectors needs a forced re-embed, even if some markers are missing.
     for key in ["semantic_store_empty_hint", "semantic_coverage_hint"] {
         if let Some(hint) = page["hints"].get(key) {
             answer["hints"][key] = hint.clone();
             break;
         }
     }
+}
+
+/// Searches the boxes `keys` by meaning with one `doc(find, semantic=query)` over their folders, so
+/// the rank is global: at most `limit` entries that are not archived, terminal ones included, each
+/// with its `box` (the key as given). A key that does not open is not searched: `not_searched`
+/// lists it with its reason, and the others are ranked. When no key opens, the index is not asked.
+/// The answer has `boxes` (how many opened), `count`, `entries`, `has_more` (as [`box_query`] has
+/// it), `not_searched`, and `unparsed` and `unread` summed over the boxes, with the coverage
+/// diagnostics of the page when it has them.
+pub(crate) async fn boxes_query(
+    door: &dyn DocDoor,
+    keys: &[String],
+    query: &str,
+    limit: usize,
+) -> Result<Value> {
+    let mut opened = Vec::new();
+    let mut not_searched = Vec::new();
+    for key in keys {
+        match open_box(door, key, Opening::Read).await {
+            Ok(bx) => opened.push(bx),
+            Err(e) => {
+                let reason = match e.downcast_ref::<RecoverableError>() {
+                    Some(refusal) => refusal.message.clone(),
+                    None => format!("{e:#}"),
+                };
+                not_searched.push(json!({ "key": key, "reason": reason }));
+            }
+        }
+    }
+    let mut entries: Vec<(usize, Entry)> = Vec::new();
+    let mut has_more = false;
+    let mut page = Value::Null;
+    if !opened.is_empty() {
+        let (ranked, page_full, got) = ranked_entries(door, &opened, query, limit).await?;
+        has_more = ranked.len() > limit || page_full;
+        entries = ranked;
+        entries.truncate(limit);
+        page = got;
+    }
+    let mut answer = json!({
+        "query": query,
+        "boxes": opened.len(),
+        "count": entries.len(),
+        "entries": entries
+            .iter()
+            .map(|(i, e)| json!({
+                "box": opened[*i].key, "title": e.title, "status": e.status,
+                "path": e.path, "id": e.id,
+            }))
+            .collect::<Vec<_>>(),
+        "has_more": has_more,
+        "not_searched": not_searched,
+        "unparsed": opened.iter().flat_map(|bx| bx.unparsed.iter().cloned()).collect::<Vec<_>>(),
+        "unread": opened
+            .iter()
+            .flat_map(|bx| crate::librarian::lifecycle::listing::unread_json(&bx.unread))
+            .collect::<Vec<_>>(),
+    });
+    add_coverage(&mut answer, &page);
     Ok(answer)
 }
 
@@ -3861,6 +3961,208 @@ mod tests {
 
         assert_eq!(titles(&answer), ["Alpha one", "Beta two"], "{answer}");
         assert_eq!(answer["box"], json!("notes"), "{answer}");
+    }
+
+    /// A door that records every input it is given and passes it to `inner`.
+    struct CountingDoor<'a> {
+        inner: &'a dyn DocDoor,
+        calls: std::sync::Mutex<Vec<Value>>,
+    }
+
+    impl<'a> CountingDoor<'a> {
+        fn over(inner: &'a dyn DocDoor) -> Self {
+            CountingDoor {
+                inner,
+                calls: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        /// The `doc(find, semantic=…)` inputs the door was given.
+        fn semantic_finds(&self) -> Vec<Value> {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|c| c["action"] == "find" && c.get("semantic").is_some())
+                .cloned()
+                .collect()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DocDoor for CountingDoor<'_> {
+        async fn call(&self, input: Value) -> Result<Value> {
+            self.calls.lock().unwrap().push(input.clone());
+            self.inner.call(input).await
+        }
+
+        fn root(&self) -> &Path {
+            self.inner.root()
+        }
+    }
+
+    /// The `box` of the entry of `answer` titled `title`.
+    fn box_of(answer: &Value, title: &str) -> String {
+        answer["entries"]
+            .as_array()
+            .unwrap_or_else(|| panic!("the answer has no entries: {answer}"))
+            .iter()
+            .find(|e| e["title"] == title)
+            .unwrap_or_else(|| panic!("no entry titled {title}: {answer}"))["box"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the entry names no box: {answer}"))
+            .to_string()
+    }
+
+    fn keys(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn boxes_query_ranks_two_boxes_with_one_door_call() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        make_box(&fx, "other").await;
+        make_box(&fx, "quiet").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        add(&fx, "other", "Alpha elsewhere", "alpha\n").await;
+        add(&fx, "quiet", "Alpha unasked", "alpha\n").await;
+        embed_all(&fx).await;
+        let inner = door(&fx).await;
+        let counting = CountingDoor::over(&inner);
+
+        let answer = boxes_query(&counting, &keys(&["notes", "other"]), "alpha", 10)
+            .await
+            .unwrap();
+
+        // Both boxes asked are ranked; the box that was not asked is not.
+        assert_eq!(
+            titles(&answer),
+            ["Alpha elsewhere", "Alpha one"],
+            "{answer}"
+        );
+        assert_eq!(box_of(&answer, "Alpha one"), "notes", "{answer}");
+        assert_eq!(box_of(&answer, "Alpha elsewhere"), "other", "{answer}");
+        assert_eq!(answer["boxes"], json!(2), "{answer}");
+        // One page for the two boxes: a filter of one branch per box folder.
+        let finds = counting.semantic_finds();
+        assert_eq!(finds.len(), 1, "{finds:?}");
+        let branches = finds[0]["filter"]["or"]
+            .as_array()
+            .unwrap_or_else(|| panic!("the filter has no `or`: {finds:?}"));
+        assert_eq!(branches.len(), 2, "{finds:?}");
+        assert!(
+            branches[0]["rel_path"]["contains"]
+                .as_str()
+                .is_some_and(|s| s.ends_with("docs/boxes/notes/notes/")),
+            "{finds:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn boxes_query_lists_a_box_that_does_not_open_and_ranks_the_rest() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        embed_all(&fx).await;
+
+        let answer = boxes_query(&door(&fx).await, &keys(&["notes", "nonesuch"]), "alpha", 10)
+            .await
+            .unwrap();
+
+        assert_eq!(titles(&answer), ["Alpha one"], "{answer}");
+        assert_eq!(answer["boxes"], json!(1), "{answer}");
+        assert_eq!(
+            answer["not_searched"][0]["key"],
+            json!("nonesuch"),
+            "{answer}"
+        );
+        assert!(
+            !answer["not_searched"][0]["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty(),
+            "the box that did not open says why: {answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn boxes_query_keeps_the_entries_of_two_boxes_that_share_a_file_stem() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        make_box(&fx, "other").await;
+        // `add` refuses a key a second box holds (keys are repository-wide), so the second file
+        // is copied by hand: a hand-made or imported duplicate. A derived item names its file by
+        // its key, which is the file stem, so two such files have one key.
+        let first = path_of(&add(&fx, "notes", "Alpha shared", "alpha\n").await);
+        let name = Path::new(&first)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        // The path of an answer is below the checkout: copy through the root of the fixture.
+        std::fs::write(format!("{}/{name}", box_dir(&fx, "other")), read(&first)).unwrap();
+        embed_all(&fx).await;
+
+        let answer = boxes_query(&door(&fx).await, &keys(&["notes", "other"]), "alpha", 10)
+            .await
+            .unwrap();
+
+        let mut boxes: Vec<&str> = answer["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["box"].as_str().unwrap())
+            .collect();
+        boxes.sort();
+        assert_eq!(
+            boxes,
+            ["notes", "other"],
+            "one hit per file, none dropped: {answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn boxes_query_with_no_box_that_opens_asks_the_index_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let inner = door(&fx).await;
+        let counting = CountingDoor::over(&inner);
+
+        let answer = boxes_query(&counting, &keys(&["nonesuch"]), "alpha", 10)
+            .await
+            .unwrap();
+
+        assert_eq!(answer["count"], json!(0), "{answer}");
+        assert_eq!(answer["boxes"], json!(0), "{answer}");
+        assert_eq!(
+            answer["not_searched"][0]["key"],
+            json!("nonesuch"),
+            "{answer}"
+        );
+        assert!(counting.semantic_finds().is_empty(), "no box, no page");
+    }
+
+    #[tokio::test]
+    async fn box_query_of_one_box_keeps_the_plain_filter() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        embed_all(&fx).await;
+        let inner = door(&fx).await;
+        let counting = CountingDoor::over(&inner);
+
+        box_query(&counting, "notes", "alpha", 10).await.unwrap();
+
+        let finds = counting.semantic_finds();
+        assert_eq!(finds.len(), 1, "{finds:?}");
+        assert!(finds[0]["filter"].get("or").is_none(), "{finds:?}");
+        assert!(
+            finds[0]["filter"]["rel_path"]["contains"]
+                .as_str()
+                .is_some_and(|s| s.ends_with("docs/boxes/notes/notes/")),
+            "{finds:?}"
+        );
     }
 
     #[tokio::test]

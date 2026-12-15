@@ -1064,12 +1064,11 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
 }
 /// Whether the call asks the semantic index: a box key, the verb `find` with `--meaning` among its
 /// arguments, and not a request for the help of `find` (any spelling of that is [`asks_for_help`],
-/// and searches nothing). Every other `find` reads the folder and stays in the sync [`evaluate`]. The
-/// key-less form (`root_form`) searches every box, which no semantic query does: it stays in
-/// [`evaluate`], and `find_all` refuses `--meaning` there.
+/// and searches nothing). Every other `find` reads the folder and stays in the sync [`evaluate`].
+/// The key-less form (`root_form`, which moved the call to the root ledger) asks the index over every
+/// box, and [`meaning_run`] sends it there.
 fn is_meaning(args: &BoxArgs) -> bool {
     !is_root_command(args)
-        && !args.root_form
         && args.key.is_some()
         && args.verb.as_deref() == Some("find")
         && !asks_for_help(args)
@@ -1088,20 +1087,23 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
         Ok(root) => {
             let key = args.key.as_deref().unwrap_or_default();
             let (rest, _) = read::without_json(&args.args, json);
-            // No root-form refusal here: `is_meaning` leaves out every key-less call.
-            let out = match names::aim(&root, key) {
-                names::Aim::Box { key, collections } => Ok(not_done(
-                    json,
-                    &on_box::name_one(
-                        &format!(
-                            "`find --meaning` searches one collection, and box `{key}` holds several"
-                        ),
-                        &collections.iter().collect::<Vec<_>>(),
-                        "find --meaning <text>",
-                    ),
-                )),
-                names::Aim::Collection(target) => {
-                    read::find_by_meaning(&root, &target, &rest, json).await
+            // The key-less form searches every collection; the key of a box of several searches
+            // those; the key of one collection searches it.
+            let out = if args.root_form {
+                let targets = names::collection_targets(&root);
+                read::find_many_by_meaning(&root, targets, None, &rest, json).await
+            } else {
+                match names::aim(&root, key) {
+                    names::Aim::Box { key, collections } => {
+                        let targets = collections
+                            .iter()
+                            .map(|a| (a.to_string(), a.clone()))
+                            .collect();
+                        read::find_many_by_meaning(&root, targets, Some(&key), &rest, json).await
+                    }
+                    names::Aim::Collection(target) => {
+                        read::find_by_meaning(&root, &target, &rest, json).await
+                    }
                 }
             };
             let out = out.unwrap_or_else(|e| not_shown(json, &one_line(&e)));
@@ -3046,6 +3048,19 @@ mod tests {
             &["--meaning", "q"],
             false
         )));
+        // The key-less form, which `root_form` moved to the root ledger, asks the index over every
+        // box; its help does not.
+        let keyless = |help| BoxArgs {
+            root_form: true,
+            ..args_of(Some("runtime"), Some("find"), &["--meaning", "q"], help)
+        };
+        assert!(is_meaning(&keyless(false)));
+        assert!(!is_meaning(&keyless(true)));
+        let keyless_text = BoxArgs {
+            root_form: true,
+            ..args_of(Some("runtime"), Some("find"), &["lock"], false)
+        };
+        assert!(!is_meaning(&keyless_text));
     }
 
     #[test]
