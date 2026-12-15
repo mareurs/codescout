@@ -1,0 +1,2 @@
+C0 runs 36 {'bullets': 245, 'ok': 164, 'no_quote': 19, 'unresolved': 29, 'bad': 33, 'bad_line': 13, 'no_notsearched': 0} ok%=66.9 bad%=13.5 unresolved%=11.8
+A3 runs 36 {'bullets': 228, 'ok': 138, 'no_quote': 23, 'unresolved': 44, 'bad': 23, 'bad_line': 8, 'no_notsearched': 0} ok%=60.5 bad%=10.1 unresolved%=19.3

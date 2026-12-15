@@ -1,0 +1,202 @@
+{
+ "run": "RunB",
+ "items": [
+  {
+   "id": "N1",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "`symbols(name=..., path=<a directory>)` takes five seconds, and the same name search without a path takes one second. Why, and is it fixed?",
+   "truth": "The directory branch (`search_files_restricted`, src/tools/symbol/symbols.rs) sent `documentSymbol` for every file with no test on the file's text; the project-wide branch skipped files whose text lacks the name (`name_prefilter_needle`). Fixed in 373adb062: the directory branch rules a file out by its text first; measured 5629 ms before, 114-167 ms after. Bug 2026-12-13-a-symbols-name-search-under-a-directory-path-asks (fixed).",
+   "answer_all": [
+    "prefilter|text|name_prefilter_needle",
+    "documentSymbol|search_files_restricted"
+   ],
+   "known": [
+    "2026-12-13-a-symbols-name-search-under-a-directory-path-asks"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N2",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "`symbols(name=\"Type/method\")` answers 0 matches although the impl exists with a lifetime parameter. Is this known, and which function decides the match?",
+   "truth": "`symbol_name_matches` in src/symbol/query.rs (line 642) did not reach `Type/method` inside `impl Type<'a>/method`: the segment ends in `>`. Fixed: the `Type/method` form now reaches a method of a generic impl (closed 2026-12-11). Bug 2026-12-11-symbols-answers-a-bare-0-matches-for-type-method-when-the (fixed).",
+   "answer_all": [
+    "symbol_name_matches",
+    "generic|lifetime|impl"
+   ],
+   "known": [
+    "2026-12-11-symbols-answers-a-bare-0-matches-for-type-method-when-the"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N3",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "A background `run_command` with a pipe to `tail` returns only the filtered lines. Can I still get the full output of the producer?",
+   "truth": "Yes, since the fix: a background pipe gets the foreground capture, and the job's record and jobs entry name `unfiltered_output` and `producer_exit_code` once it ends (commits 443dbd893, 478297f1b, merged as d36ca2fa9). Before, `spawn_background_command` (src/tools/run_command/inner.rs) sent stdout straight to the log, so no tee was spliced. Bug 2026-12-14-a-background-run-command-pipe-keeps-only-the-filtered-lines (fixed).",
+   "answer_all": [
+    "unfiltered_output",
+    "producer_exit_code|spawn_background_command|tee"
+   ],
+   "known": [
+    "2026-12-14-a-background-run-command-pipe-keeps-only-the-filtered-lines"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N4",
+   "tier": "hard",
+   "type": "two-source",
+   "depth": "deep",
+   "question": "`doc find` with scope umbrella is refused with 'umbrella `local` not found' for a project that declares its umbrella in its own `.codescout/workspace.toml`. Why does the server refuse, and which test pins the fix?",
+   "truth": "The server named the umbrella from the project's own workspace.toml first, but the lookup that turns the name into members (`umbrella_of`) read the global registry only. Fixed: both halves are in HEAD; the server test `a_project_local_umbrella_is_served_at_scope_umbrella` (src/tools/librarian_adapter.rs:2435) and the CLI test `cli_serves_a_project_local_umbrella_at_scope_umbrella` (tests/cli_doc.rs) pin it. Bug 2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella (fixed).",
+   "answer_all": [
+    "umbrella_of|global registry",
+    "a_project_local_umbrella_is_served_at_scope_umbrella|cli_serves_a_project_local_umbrella"
+   ],
+   "known": [
+    "2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N5",
+   "tier": "hard",
+   "type": "two-source",
+   "depth": "deep",
+   "question": "`memory(action=\"read\", query=...)` returns count 0 in a linked worktree, although the list of topics shows them. Why, and where does the one rule that fixes it live?",
+   "truth": "`semantic_project_key_at` took `config.project.name`; a worktree has no project.toml, so the name was the directory name and no point carried it. Fixed in a49d61756: src/memory/checkout.rs is the one rule (a linked worktree reads its own points and the main checkout's). Bug 2026-12-08-memory-recall-in-a-linked-worktree-returns-nothing-because (fixed).",
+   "answer_all": [
+    "semantic_project_key_at|project\\.name|directory name",
+    "checkout\\.rs"
+   ],
+   "known": [
+    "2026-12-08-memory-recall-in-a-linked-worktree-returns-nothing-because"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N6",
+   "tier": "hard",
+   "type": "two-source",
+   "depth": "deep",
+   "question": "When the language scan of a project stops at its file cap, does the activation response tell the user that the language counts are partial? Which type and which field carry that?",
+   "truth": "Yes, since the fix (4d828fbc7): `scan_languages_by_dominance` returns `LanguageScan { languages, truncated }` (src/workspace.rs:360) and `project_hints.language_scan_partial` (src/mcp_resources/project_hints.rs:23) reaches the activation response. Not covered: MAX_DEPTH still cuts silently. Bug 2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and (fixed).",
+   "answer_all": [
+    "LanguageScan|truncated",
+    "language_scan_partial"
+   ],
+   "known": [
+    "2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N7",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "A `run_command` that pipes to `head` and then chains another command with `&&` is refused by a guard. How often did this happen, and was a change proposed?",
+   "truth": "Pika audit U-53: 310 refusals in 14 days (window 2026-10-25..2026-11-08), the largest recoverable-error family, family `il3_pipe_to_trimmer`. A change is proposed: name the predicate on IL3 refusals (warn on a trimmer pipe followed by a chain). Entries 2026-11-08-il3-pipe-to-trimmer-followed-by-newline-310-refusals-in-14 (open) and 2026-11-08-name-the-predicate-on-il3-refusals-warn-on-a-trimmer-pipe (proposed). Adjacent, not counted: 2026-05-17-deny-piped-run-command-warn-first.",
+   "answer_all": [
+    "\\b310\\b",
+    "predicate|IL-?3"
+   ],
+   "known": [
+    "2026-11-08-il3-pipe-to-trimmer-followed-by-newline-310-refusals-in-14",
+    "2026-11-08-name-the-predicate-on-il3-refusals-warn-on-a-trimmer-pipe"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N8",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "How many refusals did a ranged `read_file` that overlaps a symbol body produce in the Pika audit window, and is the raw predicate a good measure?",
+   "truth": "Pika audit U-55: 181 refusals in 14 days (106 in the last 7 days; 316 lifetime); the raw IL1 predicate 'source file read' is a 98% false positive (1845 of 1875 source reads are ranged and allowed), so a scan must count `err_family`, never source reads. Entry 2026-11-08-il1-ranged-read-file-that-overlaps-a-symbol-body-181 (open); sibling proposal 2026-11-08-il1-il2-and-librarian-guard-refusals-should-carry-the (proposed). Adjacent, not counted: 2026-11-26-t-36-read-file-past-a-symbol-needs-force-true-and-agents.",
+   "answer_all": [
+    "\\b181\\b",
+    "98|false.positive|err_family"
+   ],
+   "known": [
+    "2026-11-08-il1-ranged-read-file-that-overlaps-a-symbol-body-181",
+    "2026-11-08-il1-il2-and-librarian-guard-refusals-should-carry-the"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N9",
+   "tier": "medium",
+   "type": "paraphrase filed",
+   "depth": "fast",
+   "question": "Per 100 calls, how often do subagents natively `Read` source files, compared with the main agent?",
+   "truth": "Pika audit U-52 (2026-11-02): subagents 3.47 native `Read` calls on source files per 100 calls (299 of 8,626 calls), parent sessions 0.14 per 100 (23 of 16,988). Status open; cause not established. Entry 2026-11-02-subagents-natively-read-source-files-3-47-times-per-100 (open). Adjacent, not counted: the probe 2026-11-26-what-did-agents-do-with-native-read-grep-glob-write-edit-and and the friction 2026-11-21-a-subagent-pays-14-to-31-calls-to-read-one-83-to-175-kb-text.",
+   "answer_all": [
+    "3\\.47",
+    "0\\.14"
+   ],
+   "known": [
+    "2026-11-02-subagents-natively-read-source-files-3-47-times-per-100"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N10",
+   "tier": "hard",
+   "type": "two-source",
+   "depth": "deep",
+   "question": "How often was `rm -r` or `rm -f` held for an acknowledgement, what did the holds target, and does the hold still apply by default?",
+   "truth": "T-35: 901 holds in 448,982 calls (20.1 per 10,000), 65% redeemed; 76% of the holds target a scratchpad or tmp directory (scratchpad 482, tmp 202). The holds all fall before 2026-11-22: `permissive` became the default on 2026-11-21 (7ef24477e) and then 0 `cmd-rm` holds; T-46 says the dangerous-command holds are gone by default. Entries 2026-11-26-t-35-rm-r-f-held-for-an-ack-76-of-the-holds-target-a and 2026-11-27-t-46-the-dangerous-command-holds-rm-git-are-gone-by-default (both open).",
+   "answer_all": [
+    "\\b901\\b|76 ?%",
+    "permissive|gone by default|0 holds|strict"
+   ],
+   "known": [
+    "2026-11-26-t-35-rm-r-f-held-for-an-ack-76-of-the-holds-target-a",
+    "2026-11-27-t-46-the-dangerous-command-holds-rm-git-are-gone-by-default"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N11",
+   "tier": "hard",
+   "type": "two-source",
+   "depth": "deep",
+   "question": "Two overlapping `read_file` ranges were stitched as if they were continuous. Is that a recorded pattern, which lines were duplicated, and what call is the ideal?",
+   "truth": "T-29: scripts/build-windows.sh read as (1-45) then (45-62); line 45 came back in both, so the stitched text held a duplicated `#` line that exists nowhere in the file, and the `edit_file` anchor failed with `old_string not found`. Ideal: one call over the whole span, `grep` for the anchor, or disjoint ranges (1-44, 45-62). Status open, severity low. Entry 2026-11-25-t-29-two-overlapping-read-file-ranges-stitched-as-if (open).",
+   "answer_all": [
+    "\\b45\\b",
+    "disjoint|one call|grep"
+   ],
+   "known": [
+    "2026-11-25-t-29-two-overlapping-read-file-ranges-stitched-as-if"
+   ],
+   "use": "I check the answer against the repository."
+  },
+  {
+   "id": "N12",
+   "tier": "hard",
+   "type": "two-source",
+   "depth": "deep",
+   "question": "Is there a recorded rule that a long background job should wake the agent when it ends, instead of the agent polling, and which hook does the waking?",
+   "truth": "Yes. The pattern 'a long job wakes the agent when it ends, and the agent is told not to poll' (push over poll) is recorded; `run_command` takes `run_in_background` and the companion hook wakes the session (text `codescout background job @bg_N ended: ...`). Covering entries (any one counts): 2026-12-13-a-long-job-wakes-the-agent-when-it-ends-and-the-agent-is (open); 2026-12-01-sessions-poll-background-jobs-although-a-wake-hook-exists (bug); promoting-the-background-job-wake-hook-and-how-to-measure-it (reference).",
+   "answer_all": [
+    "wake",
+    "companion|hook|run_in_background"
+   ],
+   "known": [
+    "2026-12-13-a-long-job-wakes-the-agent-when-it-ends-and-the-agent-is",
+    "2026-12-01-sessions-poll-background-jobs-although-a-wake-hook-exists",
+    "promoting-the-background-job-wake-hook-and-how-to-measure-it"
+   ],
+   "use": "I check the answer against the repository."
+  }
+ ]
+}

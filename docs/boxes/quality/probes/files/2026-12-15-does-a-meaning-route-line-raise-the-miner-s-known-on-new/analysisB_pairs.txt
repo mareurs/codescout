@@ -1,0 +1,19 @@
+Known pairs terminal: A3 right & C0 wrong 3, C0 right & A3 wrong 0, ties 15; exact two-sided sign test p=0.250
+Known pairs live: A3 right & C0 wrong 1, C0 right & A3 wrong 1, ties 16; exact two-sided sign test p=1.000 (the script printed 1.500; a p above 1 is capped at 1)
+Known pairs all: A3 right & C0 wrong 4, C0 right & A3 wrong 1, ties 31; exact two-sided sign test p=0.375
+calls pairs: A3 more 11, A3 fewer 23, ties 2; sign test p=0.0576; mean diff -3.06; median -2.5
+cost pairs mean diff -0.0012; A3 cheaper in 19 of 36
+per item Known right (A3 | C0), 3 reps each:
+  N1 3 | 2  strict 3 | 2
+  N2 3 | 2  strict 3 | 2
+  N3 3 | 3  strict 3 | 3
+  N4 3 | 3  strict 3 | 3
+  N5 3 | 3  strict 3 | 3
+  N6 3 | 2  strict 3 | 2
+  N7 3 | 3  strict 3 | 0
+  N8 2 | 2  strict 2 | 2
+  N9 2 | 3  strict 2 | 2
+  N10 3 | 3  strict 0 | 2
+  N11 3 | 2  strict 2 | 1
+  N12 3 | 3  strict 3 | 2
+contact runs: [('A3', 'N10', 'a'), ('A3', 'N10', 'b'), ('A3', 'N10', 'c'), ('A3', 'N5', 'c'), ('A3', 'N7', 'a'), ('A3', 'N7', 'b'), ('A3', 'N7', 'c'), ('A3', 'N9', 'b'), ('A3', 'N9', 'c'), ('C0', 'N10', 'a'), ('C0', 'N10', 'b'), ('C0', 'N10', 'c'), ('C0', 'N6', 'c')]
