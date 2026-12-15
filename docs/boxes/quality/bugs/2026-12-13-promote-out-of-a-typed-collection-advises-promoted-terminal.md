@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: taken
 title: 'promote out of a typed collection advises promoted: terminal, which a typed readme refuses; root check stays silent on the broken readme'
+claimed_by: claude:687561836673
 created: 2026-12-13
 entry_kind: bug
 log:
 - '2026-12-13 open created codescout:581c036b-ff07-4884-b1bc-581260ce2bc0'
+- '2026-12-15 open -> taken codescout:83b5217b-1abc-4949-81c7-2d2c5fed9f4c'
+- '2026-12-15 edited:claimed_by codescout:83b5217b-1abc-4949-81c7-2d2c5fed9f4c'
 severity: med
-status_since: 2026-12-13
+status_since: 2026-12-15
 ---
 
 **What happens:** codescout 0.15.0, a scratch repository. A collection made from the `issues` template (type `bug`) holds one entry.
