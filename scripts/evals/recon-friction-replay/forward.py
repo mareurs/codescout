@@ -75,7 +75,7 @@ def funnel(stream: Path, truth: str) -> dict:
                     out["truth_in_results"] = out["truth_in_results"] or from_search
     if final is not None:
         out.update(error=bool(final.get("is_error")), usd=final.get("total_cost_usd", 0.0),
-                   turns=final.get("num_turns", 0), reported=truth in (final.get("result") or ""))
+                   turns=final.get("num_turns", 0), reported=bool(plan_leaks(final.get("result") or "", truth)))
     else:
         out.update(searched=False, truth_in_results=False, truth_read_after=False, reported=False)
     return out

@@ -215,3 +215,10 @@ def test_run_removes_the_repository_instructions_from_the_working_copy(tmp_path)
     load().run_all(d, reps=1, cap=30.0, launch=launch)
     assert seen == {"CLAUDE.md": False, "AGENTS.md": False, ".claude": False, ".codescout/memories": False,
                     ".codescout/system-prompt.md": False, ".codescout/project.toml": True}
+
+
+def test_reported_accepts_the_basename_as_a_whole_word_and_rejects_a_longer_word(tmp_path):
+    mod = load()
+    ok = mod.funnel(stream(tmp_path, [final("the gate lives in a.rs:709")], "ok.jsonl"), TRUTH)
+    longer = mod.funnel(stream(tmp_path, [final("see data.rs and mya.rs")], "no.jsonl"), TRUTH)
+    assert ok["reported"] is True and longer["reported"] is False
