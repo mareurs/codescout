@@ -689,7 +689,6 @@ impl Tool for SemanticSearch {
                  - `query`: natural language or a code snippet.\n\
                  - `limit`: number of results (default 10). Raise to 20-30 for broad concepts.\n\
                  - `scope`: `\"project\"` (default), `\"libraries\"`, `\"all\"`, or `\"lib:<name>\"`.\n\
-                 - `include_memories=true`: also search semantic memories.\n\
                  - `archived`: `exclude` (default), `only`, or `include` for Markdown under `archive/`.\n\
                    `only` searches archived Markdown. With `include_docs=true`, `include` searches live and archived documents.\n\
                    `include_archived=true` is an alias for `include` when `archived` is omitted.\n\
@@ -703,7 +702,7 @@ impl Tool for SemanticSearch {
                  ## Output\n\
                  \n\
                  Each result has `file_path`, `start_line`, `end_line`, and `content`. `source` is\n\
-                 present only when it is not `\"project\"` (e.g. a memory hit). `score` is present only\n\
+                 present only when it is not `\"project\"`. `score` is present only\n\
                  when it measures relevance (a cross-encoder, `CODESCOUT_RERANK=1`, or a dense-only\n\
                  stack); otherwise `score_note` says why there is none. Use `symbols` or\n\
                  `read_file(start_line=N, end_line=M)` for more context\n\
@@ -747,7 +746,6 @@ impl Tool for SemanticSearch {
                 "path": { "type": "string", "description": "Search only this file or directory, relative to the selected index root (e.g. src/)." },
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
                 "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
-                "include_memories": { "type": "boolean", "default": false, "description": "Also search semantic memories." },
                 "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Filter Markdown under archive/. 'only' searches archived Markdown. 'include' includes archives when docs are enabled." },
                 "project_id": { "type": "string", "description": "Filter to a workspace project ID." },
                 "include_docs": { "type": "boolean", "default": true, "description": "Include indexed Markdown, including docs and trackers." }
