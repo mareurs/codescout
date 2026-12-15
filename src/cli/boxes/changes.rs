@@ -8,9 +8,17 @@
 // Task 4 wires these in.
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::librarian::identity::key::key_of;
+use crate::librarian::lifecycle::box_folder::collection_addresses;
+use crate::librarian::lifecycle::collection::load_collection_lenient;
+use crate::librarian::lifecycle::listing::rows;
+use crate::markdown::frontmatter;
 
 /// What a session saw of one entry: its status and a hash of its file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,6 +128,96 @@ pub(super) fn diff(
     out
 }
 
+/// What one read of the boxes under a root holds.
+#[derive(Debug, Default)]
+pub(super) struct Reading {
+    /// Every entry that was read, live and terminal, by collection address and entry key.
+    pub snapshot: Snapshot,
+    /// What is printed for each entry of `snapshot`, keyed by exactly its (address, key) pairs.
+    pub lines: BTreeMap<(String, String), Line>,
+    /// The number of entries in `snapshot`.
+    pub entries: usize,
+    /// The number of entry files that could not be read or parsed, summed over the collections:
+    /// `unreadable.len()`.
+    pub unread: usize,
+    /// (collection address, entry key) of each entry file that could not be read or parsed. Such
+    /// an entry is absent from `snapshot`: a caller that carries its old [`Seen`] over keeps it
+    /// from showing as gone or changed.
+    pub unreadable: BTreeSet<(String, String)>,
+}
+
+/// Read every box under `root` as the working tree holds it (not `HEAD`): each collection of
+/// `collection_addresses`, loaded leniently, with each entry that [`rows`] lists (live, terminal
+/// and archived). A collection that does not load is skipped and counts nothing. An entry file that
+/// cannot be read or parsed has no row: it is named in `unreadable` and counted in `unread`.
+pub(super) fn read_boxes(root: &Path) -> Reading {
+    let mut reading = Reading::default();
+    for address in collection_addresses(root) {
+        let address = address.to_string();
+        let Ok(loaded) = load_collection_lenient(root, &address) else {
+            continue;
+        };
+        let mut kept = BTreeMap::new();
+        for row in rows(&loaded) {
+            let node = row.node;
+            let key = node.key.as_str().to_string();
+            let Some(hash) = entry_hash(root, &node.rel_path, &node.meta.title) else {
+                reading.unreadable.insert((address.clone(), key));
+                continue;
+            };
+            let status = node.meta.status.clone();
+            reading.lines.insert(
+                (address.clone(), key.clone()),
+                Line {
+                    key: key.clone(),
+                    kind: node.meta.entry_kind.clone(),
+                    title: node.meta.title.clone(),
+                    status: status.clone(),
+                },
+            );
+            kept.insert(key, Seen { status, hash });
+        }
+        // `unparsed` holds `unread` too: the set holds each file once.
+        let unread = loaded.unread.iter().map(|file| file.rel_path.as_str());
+        let unparsed = loaded.node().unparsed.iter().map(String::as_str);
+        for rel_path in unread.chain(unparsed) {
+            reading
+                .unreadable
+                .insert((address.clone(), key_of_file(rel_path)));
+        }
+        reading.entries += kept.len();
+        reading.snapshot.insert(address, kept);
+    }
+    reading.unread = reading.unreadable.len();
+    reading
+}
+
+/// The entry key of the file at `rel_path`, as a [`Key`](crate::librarian::identity::key::Key)
+/// shows it: the lowercase file stem. A name that is no key keeps its lowercase stem.
+fn key_of_file(rel_path: &str) -> String {
+    key_of(rel_path).map_or_else(
+        |_| {
+            let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+            let stem = name.strip_suffix(".md").unwrap_or(name);
+            stem.to_ascii_lowercase()
+        },
+        |key| key.as_str().to_string(),
+    )
+}
+
+/// The first 16 hex characters of the SHA-256 of `title`, a NUL byte and the text of the file at
+/// `root/rel_path` after its frontmatter. `None` when the file cannot be read or its frontmatter
+/// does not parse.
+fn entry_hash(root: &Path, rel_path: &str, title: &str) -> Option<String> {
+    let file = std::fs::read_to_string(root.join(rel_path)).ok()?;
+    let (_, body) = frontmatter::parse(&file).ok()?;
+    let mut hasher = Sha256::new();
+    hasher.update(title.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(body.as_bytes());
+    Some(hex::encode(hasher.finalize())[..16].to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +229,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn snap(collections: &[(&str, &[(&str, &str, &str)])]) -> Snapshot {
         collections
             .iter()
@@ -164,6 +263,120 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    use crate::cli::boxes::tests::Repo;
+
+    fn entry_text(title: &str, status: &str, since: &str, body: &str) -> String {
+        format!(
+            "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {since}\ncreated: 2026-11-10\n---\n{body}"
+        )
+    }
+
+    /// The hash of the one entry `e` of the box `k` after writing it with these parts.
+    fn hash_of(r: &Repo, title: &str, status: &str, since: &str, body: &str) -> String {
+        r.write(
+            "docs/boxes/k/k/e.md",
+            &entry_text(title, status, since, body),
+        );
+        read_boxes(r.path()).snapshot["k/k"]["e"].hash.clone()
+    }
+
+    #[test]
+    fn read_boxes_holds_every_entry_live_and_terminal() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.entry_with("k", "one", "First", "open", "2026-11-10", false);
+        r.entry_with("k", "two", "Second", "fixed", "2026-11-11", false);
+        let got = read_boxes(r.path());
+        let kept = &got.snapshot["k/k"];
+        assert_eq!(kept.keys().collect::<Vec<_>>(), ["one", "two"]);
+        assert_eq!(kept["one"].status, "open");
+        assert_eq!(kept["two"].status, "fixed");
+        assert_eq!(got.entries, 2);
+        assert_eq!(got.unread, 0);
+        assert!(got.unreadable.is_empty());
+        assert_eq!(
+            got.lines[&("k/k".to_string(), "two".to_string())],
+            Line {
+                key: "two".into(),
+                kind: "f".into(),
+                title: "Second".into(),
+                status: "fixed".into(),
+            }
+        );
+        assert_eq!(
+            got.lines.keys().collect::<Vec<_>>().len(),
+            got.entries,
+            "lines is keyed by exactly the entries of the snapshot"
+        );
+    }
+
+    #[test]
+    fn an_empty_collection_is_in_the_snapshot_with_no_entries() {
+        let r = Repo::new();
+        r.ledger("k");
+        let got = read_boxes(r.path());
+        assert_eq!(got.snapshot.keys().collect::<Vec<_>>(), ["k/k"]);
+        assert!(got.snapshot["k/k"].is_empty());
+        assert_eq!(got.entries, 0);
+    }
+
+    #[test]
+    fn the_hash_covers_title_and_body_but_not_the_frontmatter_status() {
+        let r = Repo::new();
+        r.ledger("k");
+        let base = hash_of(&r, "T", "open", "2026-11-10", "one word\n");
+        assert_eq!(base.len(), 16);
+        assert!(base.chars().all(|c| c.is_ascii_hexdigit()), "{base}");
+        assert_eq!(
+            hash_of(&r, "T", "fixed", "2026-11-12", "one word\n"),
+            base,
+            "status and status_since are not in the hash"
+        );
+        assert_ne!(hash_of(&r, "T", "open", "2026-11-10", "two word\n"), base);
+        assert_ne!(hash_of(&r, "U", "open", "2026-11-10", "one word\n"), base);
+    }
+
+    #[test]
+    fn an_unreadable_entry_is_counted_not_fatal() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.entry_with("k", "one", "First", "open", "2026-11-10", false);
+        r.entry_with("k", "two", "Second", "open", "2026-11-11", false);
+        // Bytes that are no UTF-8: the read door refuses the file, whoever runs the test (a
+        // permission-denied file would read fine as root).
+        let mut bad = entry_text("Bad", "open", "2026-11-12", "").into_bytes();
+        bad.extend_from_slice(&[0xff, 0xfe]);
+        std::fs::write(r.path().join("docs/boxes/k/k/bad.md"), bad).unwrap();
+        let got = read_boxes(r.path());
+        assert_eq!(got.unread, 1);
+        assert_eq!(
+            got.snapshot["k/k"].keys().collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        assert_eq!(got.entries, 2);
+        assert_eq!(
+            got.unreadable,
+            BTreeSet::from([("k/k".to_string(), "bad".to_string())])
+        );
+    }
+
+    #[test]
+    fn an_unparsed_entry_is_named_in_unreadable() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.entry_with("k", "one", "First", "open", "2026-11-10", false);
+        // A frontmatter block that never closes: the file reads, and does not parse.
+        r.write("docs/boxes/k/k/broken.md", "---\ntitle: x\nentry_kind: f\n");
+        let got = read_boxes(r.path());
+        assert_eq!(got.snapshot["k/k"].keys().collect::<Vec<_>>(), ["one"]);
+        assert_eq!(
+            got.unreadable,
+            BTreeSet::from([("k/k".to_string(), "broken".to_string())])
+        );
+        assert_eq!(got.unread, 1);
+        assert_eq!(got.entries, 1);
     }
 
     #[test]
