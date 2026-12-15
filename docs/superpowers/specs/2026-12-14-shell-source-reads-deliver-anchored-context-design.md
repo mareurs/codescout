@@ -6,12 +6,12 @@ anchors:
 - src/engines/path_delivery.rs#deliver_path sha256:f3d677d070f24b5b379db5cebc4a70b4e9df3c183bdea9bdfbac156c5aee14da
 - src/engines/path_delivery.rs#path_facts sha256:72f3f95a0054ebc3c4f4665f3fe48d20ebd3bf3a6db0b1c00d61f6994f785918
 - src/engines/emitters.rs#emit_anchored_entries sha256:db3ee12379b95ed033ce915673aa4eaa92e5834759e6ee92980c78195ed0f2af
-- docs/boxes/context-engineering/composition/files/2026-12-13-iron-law-full-read-the-iron-laws-heading-and-law-1-no-full/iron-law-full-read.md sha256:aaa4b8fb500ecdd6a0d6f86038d2070255b365e633c5b05637d65eebec6c1abd
+- docs/boxes/context-engineering/composition/files/2026-12-13-iron-law-full-read-the-iron-laws-heading-and-law-1-no-full/iron-law-full-read.md sha256:1784785dbb31330e9ff9ba452f9a1a46175f89ec0cecf891bb06626053a5a128
 ---
 
 # A shell read of project source delivers what a `read_file` of it delivers, and Iron Law 1 drops "(never cat/sed/awk)"
 
-Status: implemented, 2026-12-14 (`8ba5da906`, merged in `644079b6d`; not released). The file bound of step 3 is 3 files per command (`SHELL_READ_FILES_DELIVERED`). Parser cost, measured on a debug build: 52 µs for `sed -n 1600,1629p src/tools/core/types.rs; echo ....; grep -n ... src/tools/core/types.rs`, 19 µs for `cargo test --lib -- foo 2>&1 | tail -20`. Source: hamsa A-65 (`docs/boxes/codescout/prompt-hamsa/2026-12-14-a-65-iron-law-1-carries-an-exemption-clause-that-code.md`), which holds the field counts and the code check this design rests on.
+Status: implemented, 2026-12-14 (`8ba5da906`, merged in `644079b6d`; not released). Amended 2026-12-15: audit A-68 (`b6eb9decc`) removed law 1 from the served text, so point 4 records the text of this design as it was, and the anchor above hashes the fragment as it stands now (the heading alone). The file bound of step 3 is 3 files per command (`SHELL_READ_FILES_DELIVERED`). Parser cost, measured on a debug build: 52 µs for `sed -n 1600,1629p src/tools/core/types.rs; echo ....; grep -n ... src/tools/core/types.rs`, 19 µs for `cargo test --lib -- foo 2>&1 | tail -20`. Source: hamsa A-65 (`docs/boxes/codescout/prompt-hamsa/2026-12-14-a-65-iron-law-1-carries-an-exemption-clause-that-code.md`), which holds the field counts and the code check this design rests on.
 
 ## Decision
 
