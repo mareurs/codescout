@@ -111,6 +111,8 @@ actively misleading. Judge relevance by rank order and by reading the chunk.
 `source` is omitted when it would be `"project"`, and is `"stack"` for ordinary
 hits from the retrieval stack.
 
+Search semantic memories with `memory(action="read", query=...)`.
+
 **Envelope fields:**
 
 | Field | When present | Meaning |
