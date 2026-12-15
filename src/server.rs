@@ -9987,17 +9987,13 @@ mod tests {
             None,
             "{instructions}"
         );
-        // What the arm keeps: the source-reading law (its `read_file` line even when `run_command`
+        // What the arm keeps: the markdown-read law (its `read_file` line even when `run_command`
         // is withheld), the `edit_code` quickref bullet even when `edit_file` is
         // withheld, the prohibition-only mention of `grep` on the `references` route, and no
         // empty `## Deeper guidance` heading.
         assert!(
-            instructions.contains("NEVER full-read source"),
-            "{instructions}"
-        );
-        assert!(
-            instructions.contains("read_file is right for imports/glue"),
-            "law 1's read_file line must survive withholding run_command: {instructions}"
+            instructions.contains("`read_file` on markdown → heading-addressed"),
+            "law 4's read_file line must survive withholding run_command: {instructions}"
         );
         assert!(
             instructions.contains("Structural code edit → edit_code"),
