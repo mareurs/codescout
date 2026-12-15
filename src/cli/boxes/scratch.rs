@@ -319,7 +319,7 @@ fn no_target_text(root: &Path, kind: &str) -> Option<String> {
         .and_then(|to| target_collections(root, &to));
     found.is_none().then(|| {
         format!(
-            "no target for {kind} here: promote it with --to <box>/<collection>, or set {role} = \"<box>/<collection>\" in .codescout/box/roles.toml"
+            "no target for {kind} here: promote it with --to <box>/<collection>, or set [roles] {role} = \"<box>/<collection>\" in .codescout/box/roles.toml"
         )
     })
 }
@@ -1904,7 +1904,7 @@ mod tests {
     }
 
     /// The line `add` of a friction or residual appends where the checkout has no target for it.
-    const NO_FRICTION_TARGET: &str = "no target for friction here: promote it with --to <box>/<collection>, or set frictions = \"<box>/<collection>\" in .codescout/box/roles.toml";
+    const NO_FRICTION_TARGET: &str = "no target for friction here: promote it with --to <box>/<collection>, or set [roles] frictions = \"<box>/<collection>\" in .codescout/box/roles.toml";
 
     // mutation: say it for a note, say it where the target exists, or leave it out where it does
     // not.
@@ -1925,7 +1925,7 @@ mod tests {
                 "",
             )
             .await;
-        assert!(out.stdout.contains("no target for residual here: promote it with --to <box>/<collection>, or set residuals = "), "{out:?}");
+        assert!(out.stdout.contains("no target for residual here: promote it with --to <box>/<collection>, or set [roles] residuals = "), "{out:?}");
         // A collection of the bare name is a target; so is a role.
         t.checkout.write(
             "docs/boxes/quality/frictions/readme.md",
