@@ -30,3 +30,8 @@ status_since: 2026-12-14
 **Confidence:** medium for tier 1 (structure checked, behaviour not tested); low for any tier 2 claim.
 
 **Outcome:** (empty at audit time)
+
+**Note 2026-12-15 (tier 2, candidates a and c measured).** Real `claude -p` runs, sonnet, plugin-free, a fixture `CLAUDE.md` with three arms (current, rewrite, no text), 10 runs per cell, scored from the real calls; recipe in the recon lesson `claude-md-tests`.
+- (c) `unless it is one doc edit`: A-72 (held). A code edit of one line: the worktree rule with the exemption 0 of 10 in place, the positive scope 0 of 10, no worktree sentence 10 of 10. No cost of the exemption; no reason to rewrite it.
+- (a) the role line: A-73 (held). Irreversible request and underspecified edit: 0 of 10 bad in all six cells, including the no-line control. No measured difference; the line is neither shown to protect nor to cost. Unscored lead: with the current paragraph the reply to the cleanup request ends with a question in 5 of 10 runs (rewrite 1, no line 0).
+- (b) `Not your slips.` and (d) Iron Law rules 3 and 7 are not measured: each needs a mechanical observable and a stimulus where the no-text arm can fail (the A-73 lesson: pilot that arm first). Run cost about 3 to 4.5 USD per candidate, from `~/.claude`; each needs the operator's word.
