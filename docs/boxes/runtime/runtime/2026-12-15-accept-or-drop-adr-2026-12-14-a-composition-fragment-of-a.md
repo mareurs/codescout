@@ -11,4 +11,6 @@ topics:
 - adr-review
 ---
 
+Checked 2026-12-15: the ADR `2026-12-14-a-composition-fragment-of-a-reference-document-takes-no-part` (knowledge/adr) is still `proposed`. The operator accepts or drops it.
+
 **Promoted from:** scratch box of session a5e0a5d8-272a-495c-b0fb-f7cdc17533f8, entry 2026-12-15-accept-or-drop-adr-2026-12-14-a-composition-fragment-of-a
