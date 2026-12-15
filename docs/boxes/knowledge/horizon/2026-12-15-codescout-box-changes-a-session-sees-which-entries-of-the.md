@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: 'codescout box changes: a session sees which entries of the boxes changed since it last looked, entries only'
+closed: 2026-12-15
 created: 2026-12-15
 entry_kind: idea
 log:
 - '2026-12-15 open created codescout:51591e0b-6238-49fd-9e2d-25dbbe0271a7'
+- '2026-12-15 open -> adopted codescout:51591e0b-6238-49fd-9e2d-25dbbe0271a7'
 source: operator, 2026-12-15, brainstorm in session 562585078641
 status_since: 2026-12-15
 when: next
@@ -79,3 +81,9 @@ Chosen by the operator on 2026-12-15: A.
 ## What would show it wrong
 
 No measurement yet of how often two sessions change the boxes between one session's reads. If a session seldom runs a second box call, the verb goes unused.
+
+## Closed
+
+**Promoted to:** docs/superpowers/plans/2026-12-15-box-changes.md
+
+Built as `codescout box changes` (src/cli/boxes/changes.rs); the gate was green on 2026-12-15.
