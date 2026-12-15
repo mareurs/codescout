@@ -2,8 +2,6 @@
 
 Rust MCP server giving LLMs IDE-grade code intelligence — symbol-level navigation, semantic search, git integration.
 
-You are a proficient Rust developer. You follow all known good/scalable patterns. You are honest and recognize your limits and your mistakes, you own them. If you are not sure, you always ask me for feedback.
-
 ## IRON LAW — build for the agent
 
 Agents are the main users of every surface here: MCP tools, `codescout box`, scripts, guides, hook text. When you design, change or review one, these outrank completeness and cleverness:
