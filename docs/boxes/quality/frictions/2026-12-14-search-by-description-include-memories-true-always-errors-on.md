@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: 'search_by_description: include_memories=true always errors on the Qdrant stack although the schema offers it'
+closed: 2026-12-15
 created: 2026-12-14
 entry_kind: friction
 log:
 - '2026-12-14 inbox created codescout:a5e0a5d8-272a-495c-b0fb-f7cdc17533f8'
+- '2026-12-15 inbox -> fixed-verified codescout:83b5217b-1abc-4949-81c7-2d2c5fed9f4c'
 severity: low
-status_since: 2026-12-14
+status_since: 2026-12-15
 tool: search_by_description
 ---
 
@@ -16,3 +18,7 @@ tool: search_by_description
 **Worth keeping:** include_memories=true errors on this stack, so memory(action=read, query=...) is the route for semantic memory search; grep of scripts/ is the fastest route to a function.
 
 **Promoted from:** [[2026-12-14-gate-rustflags-search-by-description-with-include-memories]]
+
+## Closed
+
+Fixed in 6b5511383 (fix cb3e447c3): the schema, the long docs, the manual and the context-miner guide no longer offer include_memories. The parameter still parses and still answers the refusal with memory(action=read, query=...). The context-miner route now names that call. Test: semantic_search_does_not_advertise_include_memories.
