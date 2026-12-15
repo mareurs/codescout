@@ -22,7 +22,8 @@ use serde_json::Value;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::schema::{
-    Lifetime, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION, KEY_TYPE, KEY_TYPES, SCHEMA_KEYS,
+    Lifetime, SchemaError, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION, KEY_TYPE, KEY_TYPES,
+    SCHEMA_KEYS,
 };
 use crate::librarian::read_door::{ReadDoor, ReadError};
 use crate::markdown::frontmatter::{self, Frontmatter};
@@ -89,55 +90,97 @@ pub struct Loaded {
     pub broken: Vec<(String, String)>,
 }
 
-/// Read one template readme from `text`; `name` is the folder name. The error is the reason, in
-/// one line. The template has no verbs: [`read_bundle`] adds them.
+/// Read one template readme from `text`; `name` is the folder name. The error joins the
+/// header diagnostics on one line. The template has no verbs: [`read_bundle`] adds them.
 pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String> {
     Key::parse(name).map_err(|e| format!("the template name {name:?} is not a key: {e}"))?;
     let (fm, body) =
         frontmatter::parse(text).map_err(|e| format!("the header does not parse: {e}"))?;
     let mut fm = fm.ok_or("a template starts with a frontmatter block; this file has none")?;
-    refuse_typed_keys(&fm)?;
+    let typed_keys = refuse_typed_keys(&fm);
     let mut extra = std::mem::take(&mut fm.extra);
-    if extra.contains_key(KEY_TEMPLATE) {
-        return Err(
+    let lifetime = take_lifetime(&extra);
+    let summary = take_summary(&mut extra);
+    let singleton = take_singleton(&mut extra);
+    let default_target = take_default_target(&mut extra);
+    let version = take_version(&mut extra);
+    let mut problems: Vec<String> = [
+        typed_keys.as_ref().err(),
+        lifetime.as_ref().err(),
+        summary.as_ref().err(),
+        singleton.as_ref().err(),
+        default_target.as_ref().err(),
+        version.as_ref().err(),
+    ]
+    .into_iter()
+    .flatten()
+    .cloned()
+    .collect();
+
+    if extra.remove(KEY_TEMPLATE).is_some() {
+        problems.push(
             "`template` is not allowed in a template; `box new` sets it on the box it makes, so delete the line"
                 .into(),
         );
     }
-    if extra.contains_key(KEY_TEMPLATE_VERSION) {
-        return Err(
+    if extra.remove(KEY_TEMPLATE_VERSION).is_some() {
+        problems.push(
             "`template_version` is not allowed in a template; write `version` instead, and `box new` sets `template_version` from it"
                 .into(),
         );
     }
-    let lifetime = take_lifetime(&extra)?;
-    let summary = take_summary(&mut extra)?;
-    let singleton = take_singleton(&mut extra)?;
-    let (default_box, default_collection) = take_default_target(&mut extra)?;
-    let (version, version_defaulted) = take_version(&mut extra)?;
-    if let Some(k) = extra.keys().find(|k| !SCHEMA_KEYS.contains(&k.as_str())) {
+    let mut unknown = Vec::new();
+    extra.retain(|key, _| {
+        if SCHEMA_KEYS.contains(&key.as_str()) {
+            true
+        } else {
+            unknown.push(format!("{key:?}"));
+            false
+        }
+    });
+    if !unknown.is_empty() {
         let schema: Vec<&str> = SCHEMA_KEYS
             .iter()
             .copied()
             .filter(|k| ![KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION].contains(k))
             .collect();
-        return Err(format!(
-            "unknown key {k:?}; a template takes lifetime, singleton, summary, box, collection, version and {}",
+        let kind = if unknown.len() == 1 { "key" } else { "keys" };
+        problems.push(format!(
+            "unknown {kind} {}; a template takes lifetime, singleton, summary, box, collection, version and {}",
+            unknown.join(", "),
             schema.join(", ")
         ));
     }
     let body = body.trim_start_matches(['\r', '\n']).to_string();
-    collection_readme("x", &extra, &body).map_err(|errs| {
-        errs.iter()
-            .map(|e| e.to_string())
-            .collect::<Vec<_>>()
-            .join(" | ")
-    })?;
+    if let Err(errors) = collection_readme("x", &extra, &body) {
+        problems.extend(
+            errors
+                .into_iter()
+                .filter(|error| {
+                    lifetime.is_ok()
+                        || !matches!(
+                            error,
+                            SchemaError::MissingKey(KEY_LIFETIME)
+                                | SchemaError::Malformed {
+                                    key: KEY_LIFETIME,
+                                    ..
+                                }
+                        )
+                })
+                .map(|error| error.to_string()),
+        );
+    }
+    if !problems.is_empty() {
+        return Err(problems.join(" | "));
+    }
+
+    let (default_box, default_collection) = default_target?;
+    let (version, version_defaulted) = version?;
     Ok(Template {
         name: name.to_string(),
-        lifetime,
-        singleton,
-        summary,
+        lifetime: lifetime?,
+        singleton: singleton?,
+        summary: summary?,
         default_box,
         default_collection,
         version,
@@ -163,12 +206,20 @@ fn refuse_typed_keys(fm: &Frontmatter) -> Result<(), String> {
         ("topic", fm.topic.is_some()),
         ("time_scope", fm.time_scope.is_some()),
     ];
-    match set.iter().find(|(_, is_set)| *is_set) {
-        Some((key, _)) => Err(format!(
-            "`{key}` is not allowed in a template: the caller gives the title, and `box new` writes `kind` and the rest"
-        )),
-        None => Ok(()),
+    let keys: Vec<String> = set
+        .into_iter()
+        .filter(|(_, is_set)| *is_set)
+        .map(|(key, _)| format!("`{key}`"))
+        .collect();
+    if keys.is_empty() {
+        return Ok(());
     }
+
+    let verb = if keys.len() == 1 { "is" } else { "are" };
+    Err(format!(
+        "{} {verb} not allowed in a template: the caller gives the title, and `box new` writes `kind` and the rest",
+        keys.join(", ")
+    ))
 }
 
 /// The template's `lifetime`. The key stays in `extra`: it is a schema key, and the readme of a
@@ -209,8 +260,8 @@ fn take_singleton(extra: &mut BTreeMap<String, Value>) -> Result<bool, String> {
 fn take_default_target(
     extra: &mut BTreeMap<String, Value>,
 ) -> Result<(Option<String>, Option<String>), String> {
-    let mut take = |name: &str| -> Result<Option<String>, String> {
-        let Some(v) = extra.remove(name) else {
+    let take = |name: &str, value: Option<Value>| -> Result<Option<String>, String> {
+        let Some(v) = value else {
             return Ok(None);
         };
         let not_a_key = || {
@@ -222,12 +273,13 @@ fn take_default_target(
         Key::parse(s).map_err(|_| not_a_key())?;
         Ok(Some(s.to_string()))
     };
-    let box_key = take("box")?;
-    let collection = take("collection")?;
-    if collection.is_some() && box_key.is_none() {
-        return Err("`collection` needs `box`: name the box too".into());
+    let box_key = take("box", extra.remove("box"));
+    let collection = take("collection", extra.remove("collection"));
+    match (box_key, collection) {
+        (Ok(None), Ok(Some(_))) => Err("`collection` needs `box`: name the box too".into()),
+        (Err(box_error), Err(collection_error)) => Err(format!("{box_error} | {collection_error}")),
+        (box_key, collection) => Ok((box_key?, collection?)),
     }
-    Ok((box_key, collection))
 }
 
 /// The version of the template and whether it is the default: a readme without `version` is
@@ -1260,6 +1312,34 @@ mod tests {
         assert!(parse("s", text, Origin::Repo)
             .unwrap_err()
             .contains("exit_when"));
+    }
+
+    #[test]
+    fn a_template_reports_metadata_and_collection_errors_together() {
+        let summary = "x".repeat(SUMMARY_MAX + 1);
+        let text = format!(
+            "---\nlifetime: stream\nsummary: {summary}\nversion: 0\nentry_kinds: [note]\n\
+         statuses: {{open: open, done: terminal}}\ninitial_status: open\nkey_style: dated\n---\n"
+        );
+
+        let error = parse("broken", &text, Origin::Path).unwrap_err();
+        for field in ["`summary`", "`version`", "`exit_when`"] {
+            assert!(error.contains(field), "missing {field}: {error}");
+        }
+    }
+
+    #[test]
+    fn template_field_errors_are_reported_without_reclassifying_them() {
+        let text = "---\nlifetime: forever\nsummary: notes\nbox: Bad\ncollection: Also-Bad\n\
+                entry_kinds: [note]\nstatuses: {open: open, done: terminal}\n\
+                initial_status: missing\n---\n";
+
+        let error = parse("broken", text, Origin::Path).unwrap_err();
+        for field in ["`lifetime`", "`box`", "`collection`", "`initial_status`"] {
+            assert!(error.contains(field), "missing {field}: {error}");
+        }
+        assert_eq!(error.matches("`lifetime`").count(), 1, "{error}");
+        assert!(!error.contains("unknown key"), "{error}");
     }
 
     #[test]
