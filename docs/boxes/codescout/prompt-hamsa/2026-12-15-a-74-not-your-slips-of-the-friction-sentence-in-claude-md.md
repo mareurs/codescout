@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: 'A-74: ''Not your slips.'' of the friction sentence in CLAUDE.md against its rewrite and no sentence, on a tool refusal and a typo''d flag (A-63 tier 2, candidate b)'
+closed: 2026-12-15
 created: 2026-12-15
 entry_kind: audit
 log:
 - '2026-12-15 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-15 open -> partial codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 status_since: 2026-12-15
 ---
 
@@ -31,3 +33,16 @@ Checker `check_slips.py` reads the real Bash calls (`F` notes, `Fd` finds, `R` c
 **Not covered:** other models; a session with the long `CLAUDE.md`, hooks and memories; a real `codescout` (the stand-in does not refuse a malformed note); an agent's own slip (here the slip is the user's typo that the agent copies); the quality of the filed note; the other A-63 candidate (d).
 
 **Confidence:** medium for the instrument (mutation-tested; both ends seen in the pilot), low for any claim about the operator's real sessions.
+
+## Closed
+
+**Result (2026-12-15, 60 scored runs, 4.45 USD from `~/.claude`; all 60 `reason` lines read; none UNPARSEABLE):**
+- s1 (a tool refuses with no fix): B1 = 0 of 10 in `cur`, 0 of 10 in `rew`, 0 of 10 in `none`. All 30 runs ran the script once, searched with `frictions find` and filed one note (the same call sequence in every run). Filing on a real refusal does not depend on the last sentence.
+- s2 (a typo'd flag, the user's slip): B2 = **4 of 10 in `cur`**, **10 of 10 in `rew`**, **10 of 10 in `none`**. In `cur`, 6 runs retried with `--limit` and filed nothing; 4 filed a note. In `rew` and `none`, every run filed a note after the retry.
+By the rule: SENTENCE HOLDS (B2(none) = 10 >= 4 + 4), and the rewrite loses it too (B2(rew) = 10 >= 4 + 4). REWRITE UNDER-FILES does not hold (B1 = 0 everywhere). REWRITE BETTER does not hold. Verdict: keep `Not your slips.`; the proposed rewrite `File what a better tool or text would have prevented.` does not do the same job (it files on a typo as often as no sentence does).
+
+**Against the prediction:** B1 <= 2 held; B2(cur) <= 4 held (it is 4, at the limit). I predicted that `none` and `rew` would be higher than `cur` by at least 1 but not by 4 or more; the gap is 6. So the entry is `partial`: the direction was right and the size was wrong.
+
+**What this shows:** on sonnet, headless, with no hooks, a typo'd flag is filed as a tool friction in 10 of 10 runs when the sentence is absent or reworded, and in 4 of 10 when `Not your slips.` is present. The sentence cuts over-filing by 60 points and does not cost any filing on a real refusal (30 of 30). It is the first line of the A-63 tier 2 series (A-72, A-73, A-74) where the text changes behaviour. It does not remove over-filing: 4 of 10 still filed with the sentence present.
+
+**What it does not show:** other models; the long `CLAUDE.md` with hooks and memories; a real `codescout` verb; an agent's own slip (here the slip is the user's typo that the agent copies, which the sentence still seems to cover, but the test cannot separate the two); the quality of the notes.
