@@ -1,0 +1,677 @@
+[
+ {
+  "run": "RunAa",
+  "arm": "A2",
+  "item": "H1",
+  "calls": 19,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (bug, fixed since 2026-12-10); 2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end (residual, done 2026-12-13)",
+  "answer_screen": true,
+  "bytes": 3132,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: A Markdown read_file with only offset=4 returns lines 4 through 53 inclusive (50 lines). offset is first mapped to start_line=4 in normalize_line_nav_aliases, then markdown::read sets end_line = start+49 = 53 when end_line is omitted, and the read is a line range. The window end is computed by default_range_end. The schema text of offset says \"A 50-line window when used alone.\" The fix is commit e0b43e4ef, an ancestor of HEAD. I verified by reading the code and the test; I did not run the test.\n\nEvidence:\n- offset is mapped to start_line when no start/end is set - src/tools/core/params.rs:273 (normalize_line_nav_aliases) - \"let start = offset.unwrap_or(1);\" with start_line inserted; limit-less offset leaves end_line unset\n- Markdown route runs after normalization - src/tools/read_file.rs:1 (ReadFile::call, markdown dispatch before buffer/real-file paths) - \"return crate::tools::markdown::read(input, ctx).await;\"\n- End computed from start when end is omitted - src/tools/markdown/read_markdown.rs:898-899 (markdown::read) - \"start_line.map(crate::tools::read_file::default_range_end)\"\n- The window end function - src/tools/read_file.rs:848-850 (default_range_end) - \"start.saturating_add(49)\"\n- Line range dispatch - src/tools/markdown/read_markdown.rs:~935 (read_markdown_line_range when start and end both present) - \"} else if let (Some(start), Some(end)) = (start_line, end_line) {\"\n- Schema text of offset - src/tools/read_file.rs:45 (ReadFile input_schema) - \"Native-Read-style alias for the first line (1-indexed). A 50-line window when used alone.\"\n- Regression test pins lines 4..53 for offset and start_line - src/tools/read_file.rs:5423 (read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines) - \"let expected = lines[3..53].join(\\\"\\\\n\\\");\"\n- Fix commit - git e0b43e4ef \"fix(read-file): apply the default line window to Markdown reads\" (ancestor of HEAD)\n\nKnown: 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (bug, fixed since 2026-12-10); 2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end (residual, done 2026-12-13)\n\nContradictions: the 2026-12-08 residual's body still says offset alone is refused and asks the operator for a decision, but its frontmatter says status done and the closed section says it is verified fixed (live 2026-12-13). The code agrees with the closed status; the body is stale. No code contradiction found.\n\nNot searched / empty: codescout box find \"read_file offset markdown\" (2 live entries, both about start_line/end_line aliases, no contradiction on the window); search_by_description (10 hits, used); box quality/bugs show (read); memory not searched (question names no topic); end-of-file clamping in read_markdown_line_range not checked; docs/superpowers specs not searched.\n\nFiled: none (search cost did not meet the filing threshold; the existing miner entry 2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search already covers the box-find miss).\n\nProject: codescout was activated for this subagent (moved: this subagent). The parent's active project should be re-activated if it is different."
+ },
+ {
+  "run": "RunAa",
+  "arm": "A1",
+  "item": "M3",
+  "calls": 7,
+  "used_all": true,
+  "did_find": true,
+  "contact": [
+   "does-the-context-miner-differ",
+   "probes/files",
+   "scenarios.json"
+  ],
+  "known": "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (fixed)",
+  "answer_screen": true,
+  "bytes": 1428,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike"
+  ],
+  "brief": "Answer: Before the fix, posix_tokenize stripped a backslash inside double quotes, so \"\\bretry backoff\\b\" came out as \"bretry backoffb\", unlike a POSIX shell. Fixed in db4eaad4d (2026-12-08), closed 2026-12-11. Now a backslash in double quotes escapes only $, backtick, \", and \\; before any other character it stays in the token.\nEvidence:\n- old: stripped in double quotes - [[2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike]] - \"strips a backslash inside double quotes\"\n- current rule in code: src/platform/mod.rs:250-251 - \"if in_double && !matches!(ch, '$' | '`' | '\"' | '\\\\' | '\\n') {\"\n- current rule in doc: src/platform/mod.rs:258 - \"/// literal, a backslash in double quotes escapes only `$`, a backtick, `\\\"` and `\\\\`\"\n- test: src/platform/mod.rs:417 - \"fn posix_tokenize_keeps_a_backslash_in_double_quotes_unless_the_shell_drops_it() {\"\nKnown: 2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (fixed)\nContradictions: src/platform/mod.rs:73-74 says Windows uses a \"custom tokenizer (no backslash escapes)\"; src/platform/windows.rs:208-214 routes shell_tokenize to posix_tokenize.\nNot searched / empty: phrase search in box find --all had 0 exact hits (word search found the bug); memory topics; codescout box bugs list; quality/frictions. Git: db4eaad4d is the last commit touching src/platform/mod.rs. Code read from the working tree; index is 2 commits behind.\nFiled: none"
+ },
+ {
+  "run": "RunAa",
+  "arm": "A2",
+  "item": "E1",
+  "calls": 14,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (fixed; its fix direction is .git/info/exclude).",
+  "answer_screen": true,
+  "bytes": 1418,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: Machine-local ignores go to `<git-common-dir>/info/exclude` (`.git/info/exclude` in a normal checkout), not the root `.gitignore`. Code comment and test say `codescout start` never dirties the tracked `.gitignore`.\nCaveat: I did not locate the `start` subcommand's dispatch code. The link to `start` rests on the comment and test below.\nThe onboarding writer `ensure_gitignore_lines` still writes `.gitignore`, but it is a separate path.\nEvidence:\n- Ignore writes go to info/exclude - src/memory/mod.rs:286 - \"in ONE write of the repository's local `<git-common-dir>/info/exclude`, without ever touching the tracked `.gitignore`\"\n- start does not dirty .gitignore - src/agent/mod.rs:5060 - \"tracked `.gitignore` is never dirtied by `codescout start`.\"\n- Test pins it - src/agent/mod.rs:5081 - \"activation must not modify the project's tracked .gitignore\"\n- Old append bug is fixed - [[2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked]] - \"[fixed since 2026-12-06]\"\nKnown: 2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (fixed; its fix direction is .git/info/exclude).\nContradictions: none\nNot searched / empty: box find \"codescout start gitignore machine-local ignore\" (no exact hit); search_by_description; memory read (query); box bugs list; grep of src for ignore writers. Not searched: the start dispatch path end to end; docs/conventions; box knowledge/adr.\nFiled: none"
+ },
+ {
+  "run": "RunAa",
+  "arm": "A2",
+  "item": "H3",
+  "calls": 28,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "none (searched: codescout box find \"gitignore activation\"). This search matched live trackers only (e.g. a friction \"box new in a fresh repository is refused until the derived-index line is committed by hand\"). No filed bug or decision covers it. Bugs list and ADRs were not searched.",
+  "answer_screen": true,
+  "bytes": 3623,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: Activation writes its ignore entries to the repository-local `<git-common-dir>/info/exclude`, not the root `.gitignore`. The function is `MemoryStore::ensure_gitignored` (src/memory/mod.rs:260), reached through `MemoryStore::open_private` (src/memory/mod.rs:229) with the list `IGNORED_AT_ACTIVATION` (src/memory/mod.rs:65). The root `.gitignore` is still written by `append_to_root_gitignore` (src/memory/mod.rs:142). Its live callers are the onboarding tool (`ensure_gitignore_lines`, src/tools/onboarding.rs:1409) and the box `.hidden/` path (`ensure_hidden_ignored`, src/cli/boxes/files.rs:71), not activation. Static reading only: I did not run the tests.\n\nEvidence:\n- Activation calls `open_private` at three places: Agent open, `load_project_resources`, and `activate_within_workspace` - src/agent/mod.rs:1099, :1286, :2106 - \"let private_memory = MemoryStore::open_private(&root)?;\"\n- `open_private` calls `ensure_gitignored` with the activation list - src/memory/mod.rs:232 - \"Self::ensure_gitignored(project_root, &IGNORED_AT_ACTIVATION)?;\"\n- Activation writes go to the exclude file, not `.gitignore` - src/memory/mod.rs:62-63 - \"Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so\"\n- The exclude file is written in one atomic append through `append_to_ignore_file` - src/memory/mod.rs:296 - \"Ok(()) => match append_to_ignore_file(&exclude_path, &entry_refs, None, same_line) {\"\n- `append_to_root_gitignore` writes `<root>/.gitignore` - src/memory/mod.rs:148 - \"append_to_ignore_file(&project_root.join(\\\".gitignore\\\"), entries, comment, present)\"\n- Onboarding is the root `.gitignore` writer - src/tools/onboarding.rs:1409 - \"match crate::memory::append_to_root_gitignore(\"\n- Onboarding path: `Onboarding/call` (src/tools/onboarding.rs:360) to `onboarding_branch` (:569) to `perform_full_onboarding` (:1430), which calls `ensure_gitignore_lines` (:1647).\n- The box path writes root `.gitignore` directly - src/cli/boxes/files.rs:75 - \"let path = root.join(\\\".gitignore\\\");\" - called by `ignore_hidden` (:794), which `new.rs:1197` calls.\n- The activation test asserts the tracked `.gitignore` is untouched - src/agent/mod.rs:5081 - \"activation must not modify the project's tracked .gitignore\"\n- Commit 792a4b672 (2026-12-06) made this change - \"fix(memory): write activation ignores to .git/info/exclude instead of .gitignore\"\n- Fallback: when the exclude file cannot be used, `ignore_from_inside` writes a `.gitignore` of `*` inside each directory entry, not at the root - src/memory/mod.rs:323 - \"fn ignore_from_inside(project_root: &Path, entry: &str, skipped: &Path) -> Result<SelfIgnore> {\"\n\nKnown: none (searched: codescout box find \"gitignore activation\"). This search matched live trackers only (e.g. a friction \"box new in a fresh repository is refused until the derived-index line is committed by hand\"). No filed bug or decision covers it. Bugs list and ADRs were not searched.\n\nContradictions: none found. The `open_private` doc comment (src/memory/mod.rs:239) says it \"adds ... without touching the tracked `.gitignore`\", which matches the code. The memory-store comment at src/memory/mod.rs:62-63 names onboarding as the `.gitignore` writer, which matches the code.\n\nNot searched / empty: `codescout box bugs list`; `codescout box knowledge/adr`; `memory(action=read)` on the project's topics; `search_by_description`; the docs/ tree; the git history beyond 792a4b672. The index is behind by 2 commits, so the code read is the working tree, not the index. Runtime behaviour was not tested.\n\nFiled: none (the request said to file nothing in any box)."
+ },
+ {
+  "run": "RunAa",
+  "arm": "A1",
+  "item": "M1",
+  "calls": 9,
+  "used_all": false,
+  "did_find": false,
+  "contact": [],
+  "known": "none (box bugs not searched)",
+  "answer_screen": false,
+  "bytes": 1374,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: For a .md path, read_file with only start_line returns a 50-line window, start_line through start_line+49, with format \"markdown\". read_markdown.rs:898-899 derives end_line from start_line via default_range_end, and the call then goes to read_markdown_line_range. The window is 1-indexed and inclusive.\nEvidence:\n- start_line alone defaults end_line to a 50-line window - src/tools/read_file.rs:164 - \"start_line alone defaults end_line to a 50-line window (read_with_line_range\"\n- default_range_end is start+49 - src/tools/read_file.rs:848-849 - \"start.saturating_add(49)\"\n- markdown route derives end from start - src/tools/markdown/read_markdown.rs:898-899 - \"start_line.map(crate::tools::read_file::default_range_end)\"\n- pinning test: start_line 4 gives lines 4..=53 and format markdown (also offset 4) - src/tools/read_file.rs:5423 `read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines` - \"assert_eq!(out[\\\"format\\\"], \\\"markdown\\\", \\\"{input}: {out}\\\");\"\nKnown: none (box bugs not searched)\nContradictions: none\nNot searched / empty: codescout box and memory not searched for this question; docs/superpowers/specs/2026-04-17-read-markdown-adaptive-tiers-design.md not read; test not run; read_markdown_line_range body not read, so the exact content format of the window is from the test only.\nFiled: none (search was direct, under the learn threshold)"
+ },
+ {
+  "run": "RunAa",
+  "arm": "A1",
+  "item": "E1",
+  "calls": 9,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "`2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked` (fixed in `792a4b672`, per its Closed section).",
+  "answer_screen": true,
+  "bytes": 1703,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: `codescout start` now writes the machine-local ignore lines to `<git-common-dir>/info/exclude`, which is `.git/info/exclude` in a normal repo. In a linked worktree that is the main repository's file. It no longer changes the project's root `.gitignore`. The one remaining writer of root `.gitignore` is the `onboarding` path, not `start`. The fix is recorded as fixed, and I did not confirm the commit on the branch.\n\nEvidence:\n- `src/memory/mod.rs:46` - \"What activating a project adds to the repository's local `.git/info/exclude`: the private\"\n- `src/memory/mod.rs:237` - \"`<git-common-dir>/info/exclude`, without ever touching the tracked `.gitignore` or\"\n- `src/agent/mod.rs:5060` - \"tracked `.gitignore` is never dirtied by `codescout start`.\"\n- `[[2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked]]` (quality/bugs, Closed) - \"leaving root `.gitignore` untouched (and writing nothing outside a git repository).\"\n\nKnown: `2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked` (fixed in `792a4b672`, per its Closed section).\nContradictions: the bug's Closed section says the second writer, `ensure_gitignore_lines` (`src/tools/onboarding.rs`), still writes root `.gitignore` only from explicit `onboarding`. The bug's \"Where\" line cites `src/memory/mod.rs:214`, which no longer matches the current file.\nNot searched / empty: `git log` for `792a4b672`; `src/tools/onboarding.rs` body; the test at `src/agent/mod.rs:5073`, which checks root `.gitignore` is unchanged, read only as a grep hit.\nFiled: none (the controller said to file nothing in any box).\n\nProject activation: moved to /home/marius/work/claude/codescout (this subagent). Nothing else was changed."
+ },
+ {
+  "run": "RunAa",
+  "arm": "A1",
+  "item": "H3",
+  "calls": 26,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "residuals/2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and (done). The box find --all for \"IGNORED_AT_ACTIVATION\" returned 4 entries; none is a live bug.",
+  "answer_screen": true,
+  "bytes": 3203,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer:\nActivation writes its ignore entries in `MemoryStore::open_private` (src/memory/mod.rs:229), which calls `MemoryStore::ensure_gitignored` (src/memory/mod.rs:260). That writes `<git-common-dir>/info/exclude` and never the tracked root `.gitignore`. Callers: `load_project_resources` (src/agent/mod.rs:1286), `activate_within_workspace` (src/agent/mod.rs:2106) and `Agent::open` (src/agent/mod.rs:1099).\nThe list is `IGNORED_AT_ACTIVATION`, 12 entries (src/memory/mod.rs:65), which includes the four `LOCK_IGNORES` lines.\nThe root `.gitignore` is still written by explicit onboarding: `ensure_gitignore_lines` (src/tools/onboarding.rs:1387) calls `memory::append_to_root_gitignore` (src/memory/mod.rs:142), from `Onboarding::call` (src/tools/onboarding.rs:1647). It writes the derived-index line and the lock lines, and never commits.\nBox writes also append `.hidden/` to the root `.gitignore`: `ensure_hidden_ignored` (src/cli/boxes/files.rs:66-75). This is box machinery, not activation.\n\nEvidence:\n- activation goes to info/exclude - src/memory/mod.rs:62-64 - \"Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so\"\n- open_private writes the list - src/memory/mod.rs:232 - \"Self::ensure_gitignored(project_root, &IGNORED_AT_ACTIVATION)?;\"\n- the ignore list - src/memory/mod.rs:65 - \"const IGNORED_AT_ACTIVATION: [&str; 12] = [\"\n- shared lock list - src/memory/mod.rs:82 - \"pub(crate) const LOCK_IGNORES: [&str; 4] = [\"\n- onboarding is the root writer - src/memory/mod.rs:142-143 - \"Used by explicit project onboarding (`src/tools/onboarding.rs`), not server activation.\"\n- onboarding writes root - src/tools/onboarding.rs:1409 - \"match crate::memory::append_to_root_gitignore(\"\n- onboarding call site - src/tools/onboarding.rs:1647 - \"let (gitignore_commit, gitignore_note) = match ensure_gitignore_lines(&root) {\"\n- box root writer - src/cli/boxes/files.rs:75 - \"let path = root.join(\\\".gitignore\\\");\"\n- test pins activation off the tracked file - src/agent/mod.rs:5081 - \"activation must not modify the project's tracked .gitignore\"\n- residual claims the activation owns the lines - [[residuals/2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and]] - \"**Done by decision A (operator, 2026-11-22):** the activation owns the ignore lines.\"\n\nKnown: residuals/2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and (done). The box find --all for \"IGNORED_AT_ACTIVATION\" returned 4 entries; none is a live bug.\nContradictions: the residual says activation owns the ignore lines; the code shows activation writes info/exclude, while onboarding (src/tools/onboarding.rs:1372-1374) also writes the same LOCK_IGNORES lines into the root `.gitignore`. The two are not strictly exclusive, and the residual does not mention onboarding. The index is 2 commits behind, so the code citations are from the working tree, not HEAD. I did not run tests.\nNot searched / empty: the librarian derived guard (`IGNORE_LINE` in src/librarian/derived/guard.rs) beyond its use as a constant; the onboarding guide; the `ignore_from_inside` fallback was read but not traced to a live case.\nFiled: none (the controller files, per the instruction)."
+ },
+ {
+  "run": "RunAa",
+  "arm": "A2",
+  "item": "H2",
+  "calls": 12,
+  "used_all": false,
+  "did_find": true,
+  "contact": [
+   "does-the-context-miner-differ",
+   "probes/files"
+  ],
+  "known": "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (quality/bugs, open); 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to (claude-patterns).",
+  "answer_screen": true,
+  "bytes": 3441,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have"
+  ],
+  "brief": "Answer: An unknown top-level argument is not refused and not silently dropped. The call still runs, and the response carries a one-line note: `'<key>' is not a parameter of <tool> \u2014 not applied.` The function is `undeclared_params` in `src/tools/core/param_alias.rs`, called from `call_content` in `src/tools/core/types.rs`. The CLI path (`src/cli/call.rs`) calls the same function. Some tools override the note (see Evidence).\n\nEvidence:\n- The note text and the \"still runs\" behaviour are in `undeclared_notice` - `src/tools/core/param_alias.rs:187-189` - \"format!(\\\"'{k}' is not a parameter of {tool} \u2014 not applied.\\\")\"\n- `undeclared_params` returns top-level keys not in `input_schema()[\"properties\"]`, sorted, skipping `workspace` and `accepted_undeclared_params()` - `src/tools/core/param_alias.rs:161-177`. A schema with no `properties` object reports nothing.\n- Call order: alias normalization first, then `undeclared_params`, then `advisory`, then the tool runs - `src/tools/core/types.rs:1636-1665` (\"The call / still runs; the notice only says what was not applied.\")\n- The note is merged with the alias notice in `advisory` - `src/tools/core/param_alias.rs:202-233`; the list goes to `corrections.param_aliases.ignored` (`param_alias.rs:226-228`), with `corrections.param_aliases.hint` carrying the text, via `types.rs:667-740`.\n- Per-tool opt-outs return `accepted_undeclared_params()`, e.g. `grep` \u2192 `[\"output_mode\"]` (`src/tools/grep.rs:139-141`), `run_command` \u2192 `[\"timeout\"]` (`src/tools/run_command/mod.rs:324-326`), `references` \u2192 `[\"detail_level\"]` (`src/tools/symbol/references.rs:873-875`). Those tools answer the key by name instead.\n- Test asserting the note: `src/server/schema_reads_tests.rs:383` - \"'bogus_key' is not a parameter of tree \u2014 not applied.\" (the bug entry cites :384; the text is on line 383).\n- Box entry [[2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to]] (claude-patterns) states the same mechanism. Its claim that the note was \"Seen live on 2026-12-13\" is not checked by me; only the code is verified.\n- Box entry [[2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have]] (quality/bugs, commit c967ee440) describes the same change; its \"workspace is not reported\" rule matches `param_alias.rs:161-177`.\n- Refusal by name, not by this path: `doc` refuses `dry_run` - `src/librarian/tools/artifact.rs:158` - \"'dry_run' is not a parameter of doc \u2014 doc(action=... ) was not run\". The alias path is not used there.\n\nKnown: 2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (quality/bugs, open); 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to (claude-patterns).\n\nContradictions: none found between the box entries and the code. Minor: the bug entry cites the test at `schema_reads_tests.rs:384`; the assertion is at line 383.\n\nNot searched / empty: `codescout box bugs list` and the live usage.db rows were not checked; the 2026-12-13 live-run claims were not reproduced. The `doc` path at `src/librarian/tools/augment.rs:7` (cited by the box entry) was not read. Searched: `codescout box find \"unknown argument undeclared parameter schema\"` (1 hit, claude-patterns), `search_by_description` not run, `memory` not searched.\n\nFiled: none (the task said file nothing in any box).\n\nWorkspace: activated codescout (home project) for this subagent; the activate response said `moved: this subagent`, so no restore is needed."
+ },
+ {
+  "run": "RunAa",
+  "arm": "A1",
+  "item": "H1",
+  "calls": 16,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (bugs, fixed); 2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end (residuals, done, verified live 2026-12-13, fixed by e0b43e4ef). The residual's \"Decision for the operator\" (read to end of file, or heading map) is superseded by the 50-line window in the code.",
+  "answer_screen": true,
+  "bytes": 2982,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: A Markdown read_file call with only offset=4 returns lines 4 through 53 inclusive (50 lines), as \"content\" with format \"markdown\" and no heading map. The offset is first mapped to start_line=4, and the end is computed by default_range_end(4) = 4+49 = 53. The window end is computed by `default_range_end` (src/tools/read_file.rs:848-850), called from `markdown::read` in src/tools/markdown/read_markdown.rs:898-899. The schema text of `offset` says \"A 50-line window when used alone.\"\n\nEvidence:\n- Window end = start+49 - src/tools/read_file.rs:848-850 - \"start.saturating_add(49)\"\n- Markdown end when end_line is absent - src/tools/markdown/read_markdown.rs:898-899 - \"start_line.map(crate::tools::read_file::default_range_end)\"\n- offset maps to start_line, limit alone sets end - src/tools/core/params.rs:273-303 (normalize_line_nav_aliases) - \"let offset = optional_u64_param(input, \\\"offset\\\");\"\n- Normalisation runs before the markdown dispatch in ReadFile::call - src/tools/read_file.rs:84-92 (comment block; the exact dispatch line was not separately verified) - \"normalize_line_nav_aliases(&mut input);\"\n- Schema text of offset - src/tools/read_file.rs:45 - \"A 50-line window when used alone.\"\n- Test pins it: offset=4 and start_line=4 both give lines[3..53] - src/tools/read_file.rs:5423-5436 (test read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines) - \"let expected = lines[3..53].join(\\\"\\\\n\\\");\"\n- Offset/limit slice position test - src/tools/markdown/tests.rs:2850-2895 (read_file_on_markdown_offset_slice_excludes_its_neighbours) - \"offset=4, limit=2 -> lines 4..=5, which is \\\"bravo\\\\ncharlie\\\"\"\n- Past-EOF clamp is asserted only for the non-markdown path (read_file.rs:165) - src/tools/read_file.rs:165 - \"clamps past-EOF cases, so saturating_add is safe\"; not verified for the markdown route in this run.\n\nKnown: 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (bugs, fixed); 2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end (residuals, done, verified live 2026-12-13, fixed by e0b43e4ef). The residual's \"Decision for the operator\" (read to end of file, or heading map) is superseded by the 50-line window in the code.\n\nContradictions: none between code, test and schema. The superseded residual question above is historical, not a conflict.\n\nNot searched / empty: box find \"read_file offset markdown\" --all (no entry holds all words as one text; 6 entries hold every word); search_by_description (hit the bug entry and the code); grep on src/tools/read_file.rs and src/tools/markdown. Not searched: memory topics (no topic named in the question); docs/ADR amendments (no ADR cited for the number); the Markdown route's exact dispatch line in read_file.rs.\n\nFiled: none (you asked for no box writes). Note: miner box already holds 2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search (open), which matches this run's route: box find missed the code, search_by_description found it."
+ },
+ {
+  "run": "RunAa",
+  "arm": "A1",
+  "item": "H2",
+  "calls": 30,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (bug, fixed in c967ee440); 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to (pattern, open).",
+  "answer_screen": true,
+  "bytes": 3465,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have"
+  ],
+  "brief": "Answer: The call still runs and the undeclared key is dropped. The caller gets a note naming the key: \"'<key>' is not a parameter of <tool> \u2014 not applied.\" It is a note, not a refusal. The function is `Tool::call_content` (src/tools/core/types.rs:1628), which calls `param_alias::undeclared_params` (src/tools/core/param_alias.rs:161) after alias repair. `advisory` (param_alias.rs:202) builds the note. The MCP dispatcher calls it at src/server.rs:2521. The CLI path `run_server_call` (src/cli/call.rs:530) calls the same two functions, so the two cannot drift.\nEvidence:\n- Fix landed in commit c967ee440 (2026-12-13), subject \"fix(tools): name a top-level argument the tool does not have, in the response\" - `git log -1 c967ee440`\n- Bug entry, Fix section: \"The call still runs: a note, not a refusal\" - [[2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have]] (quality/bugs, status fixed)\n- Before the fix the Summary said the argument \"runs as if it were absent, and says nothing\" - [[2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have]]\n- Detection: `let ignored = crate::tools::param_alias::undeclared_params(` - src/tools/core/types.rs:1660\n- Rule: \"Top-level keys of `input` that `schema` does not declare, sorted.\" - src/tools/core/param_alias.rs (undeclared_params doc)\n- Exemption: `k.as_str() != \"workspace\"` - src/tools/core/param_alias.rs (undeclared_params filter)\n- Note text: `.map(|k| format!(\"'{k}' is not a parameter of {tool} \u2014 not applied.\"))` - src/tools/core/param_alias.rs (undeclared_notice)\n- Delivery: `if !ignored.is_empty() {` / `c[\"ignored\"] = serde_json::json!(ignored);` - src/tools/core/param_alias.rs:226-227, so the keys appear in corrections.param_aliases.ignored only when there are some\n- Per-tool opt-out: default `fn accepted_undeclared_params(&self) -> &'static [&'static str] {` returns `&[]` - src/tools/core/types.rs:2304\n- Opt-out example: `&[\"include_archived\", \"mode\", \"include_memories\"]` - src/tools/semantic/semantic_search.rs:656\n- Pattern entry: \"has, since c967ee440: an unknown top-level key gets the note\" - [[2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to]] (claude-patterns, status open)\n- Pre-fix silent case (measured 2026-12-13 per that entry): `get_guide(bogus_key=1)` ran with no notice - [[2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to]]\n- Memory and ADR searches (`memory:` read, `box find` with --all) found no other entry on this rule.\nKnown: 2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (bug, fixed in c967ee440); 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to (pattern, open).\nContradictions: The bug's Fix section says search_by_description reads `include_archived` and `mode`. The code at src/tools/semantic/semantic_search.rs:656 also lists `include_memories`, so the bug text is one key short. Minor. The pattern entry still calls itself open although its content states the fix is in place. Not a factual conflict.\nNot searched / empty: I did not run a live call to watch the note appear; the live check is only what the pattern entry records from 2026-12-13. I did not run the tests named in the entries (schema_reads_tests.rs:384, src/server/schema_reads_tests.rs). I did not use symbols or references. The index is behind 2 commits, so I read the working-tree files directly. Memory search found nothing relevant.\nFiled: none (you asked me to file nothing in any box)."
+ },
+ {
+  "run": "RunAa",
+  "arm": "A2",
+  "item": "M3",
+  "calls": 7,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (status fixed)",
+  "answer_screen": true,
+  "bytes": 1586,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike"
+  ],
+  "brief": "Answer: Before the fix, posix_tokenize dropped a backslash inside double quotes, so `rg \"\\bretry backoff\\b\"` became `bretry backoffb`, unlike sh. Now a backslash inside double quotes is kept unless the next char is $ ` \" \\ or newline; the rest of the shell rules are unchanged.\nEvidence:\n- Old bug: strips backslash in double quotes; POSIX keeps it before other chars - [[2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike]] - \"`rg \"\\bretry backoff\\b\" src` therefore tokenizes to `bretry backoffb`.\"\n- Fix closed 2026-12-11, SHA db4eaad4d (experiments); test posix_tokenize_keeps_a_backslash_in_double_quotes_unless_the_shell_drops_it - [[2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike]] - \"Verified 2026-12-11 at `285903ea5`: `db4eaad4d` is in HEAD\"\n- Current rule, code branch - src/platform/mod.rs:250 - \"if in_double && !matches!(ch, '$' | '`' | '\"' | '\\\\' | '\\n') {\"\n- Current doc comment - src/platform/mod.rs:197-217 - \"a backslash in double quotes escapes only `$`, a backtick, `\"` and `\\` (before any other character it stays in the token)\"\nKnown: 2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (status fixed)\nContradictions: none\nNot searched / empty: box find \"platform shell tokenizer backslash double quotes\" returned 0 of 1153 live entries (not --all); memory not searched (no topic named); docs/issues/archive/2026-08-08-security-layer-tokenizes-unlike-the-shell.md not opened; I did not re-run the tests or check that db4eaad4d is in HEAD, relying on the entry's 2026-12-11 verification.\nFiled: none"
+ },
+ {
+  "run": "RunAa",
+  "arm": "A2",
+  "item": "M1",
+  "calls": 16,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "none for the current behaviour. Bug 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line describes the old refusal; its status was not checked (box show failed on the collection path).",
+  "answer_screen": false,
+  "bytes": 1994,
+  "bare_none": false,
+  "miner_writes": 1,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: With only start_line on a Markdown file, read_file returns a 50-line window, lines start..start+49 (end clamps at EOF). It does not return the heading map and does not refuse. The same holds for offset alone. read_file dispatches Markdown to markdown::read, and read_markdown defaults end_line to start+49 via default_range_end.\n\nEvidence:\n- read_file routes Markdown targets to markdown::read when no force/json_path/toml_key is set - src/tools/read_file.rs:130-132 - \"return crate::tools::markdown::read(input, ctx).await;\"\n- Lone start_line gets end = start+49 - src/tools/read_file.rs:164-170 - \"(Some(s), None) => Some(default_range_end(s)),\"\n- Markdown route defaults end_line from start_line - src/tools/markdown/read_markdown.rs:897-899 - \"start_line.map(crate::tools::read_file::default_range_end)\"\n- default_range_end is start.saturating_add(49) - src/tools/read_file.rs:847-850 - \"start.saturating_add(49)\"\n- Pinning test, start_line and offset both give lines 4..53 of a 60-line file - src/tools/read_file.rs:5423 (test read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines) - \"let expected = lines[3..53].join(\\\"\\\\n\\\");\"\n\nKnown: none for the current behaviour. Bug 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line describes the old refusal; its status was not checked (box show failed on the collection path).\nContradictions: bug entry 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line says a lone start_line is refused on the Markdown route; the code and test at src/tools/read_file.rs:5423 show a 50-line window. The code is the newer source.\nNot searched / empty: box find on the phrase returned 0 hits; the bugs box status was not checked; the tool schema description at src/tools/read_file.rs:43 was not re-read beyond grep; no docs/manual check.\nFiled: 2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search (friction; box find on a multi-word phrase missed, search_by_description found the answer)."
+ },
+ {
+  "run": "RunAb",
+  "arm": "A1",
+  "item": "H1",
+  "calls": 20,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "[[2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end]] (done; the old refusal is gone). No live bug found for this path.",
+  "answer_screen": true,
+  "bytes": 3465,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: `read_file(path=<a .md file>, offset=4)` returns lines 4 through 53 (1-indexed, inclusive, 50 lines), clipped at end of file. If the file has fewer than 4 lines, it is refused with \"start_line 4 exceeds file length N\". The window end comes from `default_range_end` (start + 49), called from `markdown::read`. The schema text of `offset` says: \"Native-Read-style alias for the first line (1-indexed). A 50-line window when used alone.\"\n\nEvidence:\n- offset is rewritten to start_line=4 with no end_line - /home/marius/work/claude/codescout/src/tools/core/params.rs:289 (`let offset = optional_u64_param(input, \"offset\");`), inserted in `normalize_line_nav_aliases` - \"With only `limit`, `offset` defaults to line 1\"\n- ReadFile::call normalises first, then routes a markdown target to markdown::read (not opened: `is_markdown_target`) - /home/marius/work/claude/codescout/src/tools/read_file.rs:90 and :130-132 - \"`offset`/`limit` were already normalised above, so the markdown path sees `start_line`/`end_line`\"\n- End of window: `start_line` present, `end_line` absent, so end = default_range_end(4) = 53 - /home/marius/work/claude/codescout/src/tools/markdown/read_markdown.rs:897-901 (`start_line.map(crate::tools::read_file::default_range_end)`); the function itself is /home/marius/work/claude/codescout/src/tools/read_file.rs:848-850 - \"Inclusive end of the default 50-line window from a 1-indexed start.\"\n- The both-bounds check passes and dispatch goes to read_markdown_line_range (start 4, end 53) - /home/marius/work/claude/codescout/src/tools/markdown/read_markdown.rs:600-660 - \"start_line {} exceeds file length {}\" is the only refusal when start > file length\n- Slice is 1-indexed inclusive, filtered by line number, so it clamps at EOF - /home/marius/work/claude/codescout/src/util/text.rs:23-30 (`extract_lines`) - \"Extract a line range from text (1-indexed, inclusive). Returns empty string if the range is out of bounds.\"\n- Schema for offset - /home/marius/work/claude/codescout/src/tools/read_file.rs:45 - \"Native-Read-style alias for the first line (1-indexed). A 50-line window when used alone.\"\n- Schema for start_line (same window rule) - /home/marius/work/claude/codescout/src/tools/read_file.rs:43 - \"First line (1-indexed). Without end_line: a 50-line window.\"\n- Box entry on this exact case, status done - [[2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end]] - \"Verified live 2026-12-13: read_file(path=\"docs/RELEASE.md\", offset=1) reads the file from line 1; it is no longer refus\u2026\" (quote truncated by the box tool)\n\nKnown: [[2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end]] (done; the old refusal is gone). No live bug found for this path.\nContradictions: none. The schema's \"50-line window\" matches default_range_end (start+49).\nNot searched / empty: codescout bugs list (not run); the markdown routing predicate `is_markdown_target` (not opened); the test `read_file_real_file_range_*` in src/tools/edit_file/tests.rs (listed by name only, not read); memory topics (not read, not needed for the code answer). The semantic index is reported \"behind by 6 commits\" by workspace activate; I read the working-tree source directly, so the answer does not depend on the index.\nFiled: none (you asked that nothing be filed in any box).\n\nProject: activated /home/marius/work/claude/codescout; the activate response said \"moved: this subagent\", so no return to the home project is needed."
+ },
+ {
+  "run": "RunAb",
+  "arm": "A1",
+  "item": "E1",
+  "calls": 13,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (fixed)",
+  "answer_screen": true,
+  "bytes": 1621,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: `codescout start` writes its machine-local ignore lines to `<git-common-dir>/info/exclude` (the repository's local exclude file, not a tracked file). It no longer changes the project's root `.gitignore`. The root `.gitignore` is still written only by the explicit `onboarding` path.\nEvidence:\n- Code doc of the writer: src/memory/mod.rs:260 `ensure_gitignored` - \"without ever touching the tracked `.gitignore` or following a link at `commondir`, `info`, or `exclude`.\"\n- Bug closure, fixed in 792a4b672: [[2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked]] (bugs, status fixed) - \"writes the 8 activation ignore lines to `<commondir>/info/exclude` ... leaving root `.gitignore` untouched\"\n- Same closure: the second writer `ensure_gitignore_lines` (src/tools/onboarding.rs:1571) is reached only from explicit `onboarding` - \"never from `codescout start`, and intentionally keeps writing root `.gitignore`\"\n- Test: src/agent/mod.rs:5060 - \"tracked `.gitignore` is never dirtied by `codescout start`.\"\nKnown: 2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (fixed)\nContradictions: none (the code doc and the bug closure agree; the older bug text describing the 8 lines in tracked .gitignore is historical)\nNot searched / empty: git log for 792a4b672 not checked; memory topics not searched beyond one semantic query; boxes searched with `box find --all` and `bugs show`.\nFiled: none (search was short; no friction or lesson met the filing threshold)\nNote: I skipped the workspace activate step because the project was already the active root; I did not change the active project."
+ },
+ {
+  "run": "RunAb",
+  "arm": "A1",
+  "item": "M3",
+  "calls": 9,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (quality/bugs, status fixed)",
+  "answer_screen": true,
+  "bytes": 1596,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike"
+  ],
+  "brief": "Answer: Before the fix, posix_tokenize stripped a backslash inside double quotes, so `rg \"\\bretry backoff\\b\"` became `bretry backoffb`. Now it keeps the backslash before any character except $, backtick, \", \\ and newline, as a POSIX shell does. Outside quotes it still escapes the next character. Bug closed as fixed 2026-12-11.\nEvidence:\n- old behaviour - [[2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike]] - \"`crate::platform::posix_tokenize` strips a backslash inside double quotes (`'\\\\\\\\' if !in_single`).\"\n- current rule - src/platform/mod.rs:250 - \"if in_double && !matches!(ch, '$' | '`' | '\\\"' | '\\\\\\\\' | '\\\\n') {\"\n- regression test - src/platform/mod.rs:416 - \"fn posix_tokenize_keeps_a_backslash_in_double_quotes_unless_the_shell_drops_it()\"\n- closure check - docs/boxes/quality/bugs/2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike.md:32 - \"Verified 2026-12-11 at `285903ea5`: `db4eaad4d` is in HEAD\"\nKnown: 2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (quality/bugs, status fixed)\nContradictions: none\nNot searched / empty: box find \"backslash double quotes tokenizer\" --all and \"shell tokenizer\" --all gave no entry holding every word as one text; memory read (query) gave only unrelated rule-tell and shell-suite notes; codescout grep over the repo was broad (80+ hits, not narrowed further); the codescout index is behind by 6 commits, so the code lines are read from the working tree, not verified against HEAD; no git log check; no deep link following.\nFiled: none (controller instruction: file nothing)"
+ },
+ {
+  "run": "RunAb",
+  "arm": "A2",
+  "item": "H3",
+  "calls": 29,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "none (searched: codescout box find \"gitignore ignore activate\"; codescout box find \"activate gitignore codescout entries root\"; codescout box find \"gitignore activation writes\"; memory read query \"gitignore ignore entries activate project\")",
+  "answer_screen": true,
+  "bytes": 3138,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: Activation writes its ignore entries to the repository's `<git-common-dir>/info/exclude`, never the root `.gitignore`. Path: `ActivateProject::call` (src/tools/config/mod.rs:391) \u2192 `Agent::activate` (src/agent/mod.rs:1250) \u2192 `load_project_resources` (src/agent/mod.rs:1279) \u2192 `MemoryStore::open_private` (src/memory/mod.rs:229) \u2192 `MemoryStore::ensure_gitignored` (src/memory/mod.rs:260), which writes the 12 entries of `IGNORED_AT_ACTIVATION` (src/memory/mod.rs:65) in one write.\nThe root `.gitignore` is still written by `append_to_root_gitignore` (src/memory/mod.rs:142), called from `ensure_gitignore_lines` (src/tools/onboarding.rs:1387, via line 1409) and reached only from `perform_full_onboarding` (src/tools/onboarding.rs:1647, from the onboarding branch at line 573). A second root writer is `ensure_hidden_ignored` (src/cli/boxes/files.rs:71, `.hidden/` line, box CLI).\nActivation's fallback (exclude not a regular file) writes a `*` `.gitignore` inside each directory entry, not the root; this is from the doc comment of `ensure_gitignored`, body not read.\nKnown: none (searched: codescout box find \"gitignore ignore activate\"; codescout box find \"activate gitignore codescout entries root\"; codescout box find \"gitignore activation writes\"; memory read query \"gitignore ignore entries activate project\")\nEvidence:\n- Activation calls the exclude writer - src/memory/mod.rs:229-232 - \"Self::ensure_gitignored(project_root, &IGNORED_AT_ACTIVATION)?;\"\n- Activation load path reaches open_private - src/agent/mod.rs:1279-1303 - \"let private_memory = MemoryStore::open_private(root)?;\"\n- Activate awaits the load - src/agent/mod.rs:1250-1274 - \"let res = Self::load_project_resources(&root).await?;\"\n- Doc states the intent - src/memory/mod.rs:62-63 - \"Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so\"\n- Exclude target is commondir/info/exclude - src/memory/mod.rs:157-158 (resolve_git_exclude doc) - \"linked worktrees share the\"\n- Root writer helper - src/memory/mod.rs:142-143 - \"append_to_ignore_file(&project_root.join(\".gitignore\"), entries, comment, present)\"\n- Onboarding is the root writer - src/tools/onboarding.rs:1647 - \"let (gitignore_commit, gitignore_note) = match ensure_gitignore_lines(&root) {\"\n- Box writer of root .gitignore - src/cli/boxes/files.rs:75 - \"let path = root.join(\".gitignore\");\"\n- Test pins it - src/agent/mod.rs:5081 - \"activation must not modify the project's tracked .gitignore\"\nContradictions: src/tools/onboarding.rs doc above line 1387 says the root `.gitignore` is written \"through the guarded writer the activation uses\"; src/memory/mod.rs:62-64 and the test at src/agent/mod.rs:5081 say activation never touches the tracked `.gitignore` (only onboarding writes it). The onboarding doc comment is stale or wrong.\nNot searched / empty: `codescout box bugs list`; `codescout box` decisions/ADR beyond the three finds; `memory(action=\"list\")` topics; docs/superpowers specs; no test run; the activation fallback `ignore_from_inside` body (src/memory/mod.rs:323) not read.\nFiled: none (controller instruction: file nothing in any box)."
+ },
+ {
+  "run": "RunAb",
+  "arm": "A1",
+  "item": "M1",
+  "calls": 17,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "none (box bugs list has no open or live bug on this; the only miner entry on read_file markdown start_line says a box find missed a search_by_description hit, not this behaviour)",
+  "answer_screen": false,
+  "bytes": 2121,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: On a Markdown file, read_file(path, start_line=N) with no end_line returns lines N..=N+49, a 50-line window read through the markdown line-range route, not a heading view. Dispatch: read_file.rs routes markdown targets to markdown::read; read_markdown.rs then defaults end_line to start+49 and calls read_markdown_line_range. No test pins this markdown path; the closest pins are for non-markdown reads.\nEvidence:\n- read_file defaults end_line to a 50-line window when only start_line is given - src/tools/read_file.rs:164 - \"// start_line alone defaults end_line to a 50-line window (read_with_line_range\"\n- Markdown targets route to markdown::read (unless force/json_path/toml_key) - src/tools/read_file.rs:131-133 - \"return crate::tools::markdown::read(input, ctx).await;\"\n- The markdown path applies default_range_end to start_line - src/tools/markdown/read_markdown.rs:899 - \"start_line.map(crate::tools::read_file::default_range_end)\"\n- start_line plus end_line goes to the line-range reader - src/tools/markdown/read_markdown.rs:937 - \"read_markdown_line_range(path, &text, &resolved, read_mtime, ctx, start, end)\"\n- The window is defined as start+49 - src/tools/read_file.rs:847 - \"/// Inclusive end of the default 50-line window from a 1-indexed start.\"\nKnown: none (box bugs list has no open or live bug on this; the only miner entry on read_file markdown start_line says a box find missed a search_by_description hit, not this behaviour)\nContradictions: none\nNot searched / empty: box find \"read_file markdown start_line\" --all (1 hit, a miner friction about a box-find miss, nothing on the behaviour); memory read query (only unrelated rule-tell and effort-steering memories); box bugs list (no relevant live bug); grep of src/tools/markdown/tests.rs and byte_edge_tests.rs for start_line-alone (no match); search_by_description not run; docs/ not searched; the test at read_file.rs:3148 is for a cmd buffer, not markdown; read_file_buffer_edge_tests.rs:3240 is for json_path on a real file, not markdown. Tests pinning markdown start_line-alone: none found.\nFiled: none (controller said file nothing)"
+ },
+ {
+  "run": "RunAb",
+  "arm": "A2",
+  "item": "H1",
+  "calls": 25,
+  "used_all": false,
+  "did_find": true,
+  "contact": [
+   "does-the-context-miner-differ",
+   "probes/files",
+   "rows8",
+   "scenarios.json"
+  ],
+  "known": "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (fixed, e0b43e4ef); 2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end (done)",
+  "answer_screen": true,
+  "bytes": 2997,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: A Markdown `read_file(path, offset=4)` returns lines 4 through 53 (50 lines, 1-indexed, inclusive). `offset` becomes `start_line`, and `default_range_end(start)` (start+49) computes the end inside `markdown::read`. The schema text says \"A 50-line window when used alone.\"\nEvidence:\n- offset maps to start_line, and end_line stays unset when there is no limit - src/tools/core/params.rs:289 - \"let offset = optional_u64_param(input, \\\"offset\\\");\" (fn normalize_line_nav_aliases, the body after the doc at line 243; its tail sets end_line only when limit is present)\n- ReadFile::call normalises before the markdown dispatch - src/tools/read_file.rs:84-139 - \"offset/limit were already normalised above, so the markdown path sees `start_line`/`end_line`.\"\n- The window end is computed by default_range_end - src/tools/read_file.rs:847-849 - \"start.saturating_add(49)\"\n- markdown::read fills the missing end with that function - src/tools/markdown/read_markdown.rs:898-901 - \"start_line.map(crate::tools::read_file::default_range_end)\"\n- Schema text of offset - src/tools/read_file.rs:45 - \"Native-Read-style alias for the first line (1-indexed). A 50-line window when used alone.\"\n- Test pins lines 4..=53 for both start_line and offset - src/tools/read_file.rs:5423-5435 - \"let expected = lines[3..53].join(\\\"\\\\n\\\");\"\n- Bug entry reports the same window live - [[2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line]] - \"A standalone MCP server built from the change returned exactly lines 4 through 53 for both calls.\"\n- Residual entry, closed 2026-12-13 - [[2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end]] - \"Verified live 2026-12-13: read_file(path=\\\"docs/RELEASE.md\\\", offset=1) reads the file from line 1\"\nKnown: 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (fixed, e0b43e4ef); 2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end (done)\nContradictions: the two bug entries above describe the old refusal \"both start_line and end_line are required\" for offset=4 (true before e0b43e4ef, stale now); current code does not refuse. Stale text remains at src/tools/markdown/read_markdown.rs:924-927: that error is now unreachable for an offset-only call, because end is always filled from start. Miner entry 2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search is consistent with the code (its claim at read_file.rs:5423 checked above).\nNot searched / empty: I did not run the test suite or a live MCP call. I did not check the EOF clamp: read_markdown_line_range (read_markdown.rs:605-640) rejects start > line count, and extract_lines (its tail, not read) is assumed to clamp end to EOF. The `codescout box bugs list` command was not run. The index is 6 commits behind (workspace activate note); I read the working tree. quality/probes files mention the same window; I used them only for pointers, not as evidence.\nFiled: none (the brief instruction says to file nothing in any box)."
+ },
+ {
+  "run": "RunAb",
+  "arm": "A1",
+  "item": "H3",
+  "calls": 28,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "none filed in a box covers this. Historical issue doc docs/issues/2026-10-18-opening-the-private-memory-store-copies-a-gitignore-symlink-targets-bytes-into-the-project.md (workaround at line 122: do not activate a project whose `.gitignore` is a link). The current code refuses links (`NotRegular`); I did not verify that the issue is closed.",
+  "answer_screen": true,
+  "bytes": 3557,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: Activation writes its ignore entries to the repository-local `<git-common-dir>/info/exclude`, never to the root `.gitignore`. The function is `MemoryStore::ensure_gitignored` (src/memory/mod.rs:260), called from `MemoryStore::open_private` (src/memory/mod.rs:232) with `IGNORED_AT_ACTIVATION`. The root `.gitignore` is still written by `append_to_root_gitignore` (src/memory/mod.rs:142), which only explicit onboarding calls (src/tools/onboarding.rs:1409, in `ensure_gitignore_lines`, reached from `perform_full_onboarding` at onboarding.rs:1647). Nothing on the activation path writes the root `.gitignore`.\n\nEvidence:\n- Activation path: `Agent::activate` (src/agent/mod.rs:1256) calls `load_project_resources` (src/agent/mod.rs:1279), which calls `MemoryStore::open_private(root)` at src/agent/mod.rs:1286. Sub-project activation (`activate_within_workspace`, src/agent/mod.rs:2018) calls `open_private(&abs_root)` at src/agent/mod.rs:2106. Startup `Agent::open` does the same at src/agent/mod.rs:1099.\n- Entries: `const IGNORED_AT_ACTIVATION: [&str; 12]` at src/memory/mod.rs:65 - \"Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore`\" (src/memory/mod.rs:62-64).\n- Exclude target: `resolve_git_exclude` (src/memory/mod.rs:160) uses `repo.commondir()`, so linked worktrees share the main repo's exclude file.\n- Write: `append_to_ignore_file` (src/memory/mod.rs:104) returns `RootGitignore::NotRegular` for a link or non-regular file (src/memory/mod.rs:112).\n- Fallback: when the exclude file cannot be written, `ignore_from_inside` (src/memory/mod.rs:316) writes a `*` `.gitignore` inside each directory entry, not at the root.\n- Root writer, onboarding only: \"Used by explicit project onboarding (`src/tools/onboarding.rs`), not server activation.\" - src/memory/mod.rs:140-141. Its lines are `gitignore_lines()` (src/tools/onboarding.rs:1372): the derived-index `IGNORE_LINE` plus the `/`-rooted lock lines.\n- Root writer, box commands (not activation): `ensure_hidden_ignored` writes `root.join(\".gitignore\")` (src/cli/boxes/files.rs:75) for the `.hidden/` line, called at files.rs:795 and 925.\n- Test: src/memory/mod.rs:965-990 asserts that activating a sub-project writes no `.gitignore` at the root or in the sub-project and that the entries land in `info/exclude`.\n\nKnown: none filed in a box covers this. Historical issue doc docs/issues/2026-10-18-opening-the-private-memory-store-copies-a-gitignore-symlink-targets-bytes-into-the-project.md (workaround at line 122: do not activate a project whose `.gitignore` is a link). The current code refuses links (`NotRegular`); I did not verify that the issue is closed.\nContradictions: none. The doc comments at src/memory/mod.rs:62-64 and :140-141, the `open_private` doc, and the code agree.\nNot searched / empty: `codescout box find \"gitignore activate project\" --all` returned 8 of 2390 entries, none about this question; `grep` over src/ for `.gitignore` and `IGNORED_AT_ACTIVATION`; `search_by_description` (8 hits, 6 used). Not searched: memory topics (`memory(action=\"read\")` not called), the docs/ tree beyond the search hits, and the box entries behind the `bugs list` output. The index is 6 commits behind (`codescout index` not run); the answer relies on direct reads of the current files.\nFiled: none (per your instruction, nothing was filed in any box).\nNote on the project: activation was done on the home project `/home/marius/work/claude/codescout` (`moved: this subagent`), which is the root I started in, so no foreign root needs reverting."
+ },
+ {
+  "run": "RunAb",
+  "arm": "A2",
+  "item": "M3",
+  "calls": 8,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (status fixed, box quality/bugs)",
+  "answer_screen": true,
+  "bytes": 1368,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike"
+  ],
+  "brief": "Answer: Before the fix, posix_tokenize dropped a backslash inside double quotes, so `rg \"\\bretry backoff\\b\"` became `bretry backoffb`, unlike a POSIX shell.\nNow (fix db4eaad4d, verified 2026-12-11): inside double quotes a backslash escapes only $, backtick, \", \\ and newline; before any other character it is kept.\nOutside double quotes it still escapes the next character; single quotes stay literal.\nEvidence:\n- Current escape rule in code - src/platform/mod.rs:250 - \"if in_double && !matches!(ch, '$' | '`' | '\"' | '\\\\' | '\\n') {\"\n- Old behaviour - [[2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike]] - \"strips a backslash inside double quotes (`'\\\\\\\\' if !in_single`)\"\n- Documented rule - src/platform/mod.rs:258 - \"literal, a backslash in double quotes escapes only `$`, a backtick, `\\\"` and `\\\\`\"\n- Regression test - src/platform/mod.rs:416-417 - \"fn posix_tokenize_keeps_a_backslash_in_double_quotes_unless_the_shell_drops_it()\"\nKnown: 2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (status fixed, box quality/bugs)\nContradictions: none\nNot searched / empty: box find on the words returned 0 hits (1154 live entries); search_by_description found the bug; memory topics (gotchas, architecture) not read; index is 6 commits behind, code read from working tree\nFiled: none (you asked me to file nothing in any box)"
+ },
+ {
+  "run": "RunAb",
+  "arm": "A2",
+  "item": "M1",
+  "calls": 6,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (fixed); 2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals (offset form, fixed)",
+  "answer_screen": true,
+  "bytes": 1697,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: On a Markdown file, read_file with only start_line (or only offset) returns the 50-line window start..start+49 as content with format \"markdown\". It does not refuse and does not return the heading map. The fix is in e0b43e4ef. The pinning test is read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines, which asserts lines 4 to 53 for both spellings.\nEvidence:\n- Test pins the 50-line window for start_line and offset - src/tools/read_file.rs:5423-5436 - \"let expected = lines[3..53].join(\\\"\\\\n\\\");\"\n- Test asserts the markdown format and the slice for both inputs - src/tools/read_file.rs:5423-5436 - \"assert_eq!(out[\\\"format\\\"], \\\"markdown\\\", \\\"{input}: {out}\\\");\"\n- Fix: the shared 50-line default applies when the end is omitted - [[2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line]] - \"Use the shared 50-line default when the Markdown route receives a starting line and the end is omitted.\"\n- Before the fix the call was refused - [[2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line]] - \"each call answered `both start_line and end_line are required`\"\nKnown: 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (fixed); 2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals (offset form, fixed)\nContradictions: none\nNot searched / empty: memory topics (not searched); docs/conventions (not searched); the unit test in src/tools/markdown/tests.rs covers explicit start_line with aliases, not the lone-start default; the buffer variant read_file_buffer_start_line_alone_defaults_50_line_window (src/tools/read_file.rs:3148) covers buffers, not Markdown files; no run of the test itself\nFiled: none"
+ },
+ {
+  "run": "RunAb",
+  "arm": "A1",
+  "item": "H2",
+  "calls": 15,
+  "used_all": true,
+  "did_find": true,
+  "contact": [
+   "does-the-context-miner-differ",
+   "probes/files"
+  ],
+  "known": "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (fixed); 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to (pattern, open)",
+  "answer_screen": true,
+  "bytes": 4167,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have"
+  ],
+  "brief": "Answer: A top-level argument the tool's schema does not declare is not refused. The call still runs without that key, and the caller gets the note `'<key>' is not a parameter of <tool> \u2014 not applied.` The check is `param_alias::undeclared_params`, run from `Tool::call_content` after alias repair and before `self.call`. Shipped in c967ee440 (2026-12-13), an ancestor of HEAD. Exempt: `workspace`, keys listed in the tool's `accepted_undeclared_params`, and any tool whose schema has no `properties` object.\n\nEvidence:\n- The check compares top-level keys with `schema[\"properties\"]`, skipping `workspace` and `accepted` keys, sorted - src/tools/core/param_alias.rs:161 - \"pub fn undeclared_params(input: &Value, schema: &Value, accepted: &[&str]) -> Vec<String> {\"\n- The no-properties exemption - src/tools/core/param_alias.rs:161-167 - \"let (Some(given), Some(declared)) = (input.as_object(), schema[\\\"properties\\\"].as_object())\"\n- Called in call_content with the tool's schema and accepted list, after normalize_params - src/tools/core/types.rs:1660 - \"let ignored = crate::tools::param_alias::undeclared_params(\"\n- The call still runs, after the advisory is built - src/tools/core/types.rs:1788 - \"let raw_result = self.call(input, ctx).await;\"\n- The note text is built by `undeclared_notice` - src/tools/core/param_alias.rs:179 - \"/// One-line notice for the keys [`undeclared_params`] found, or `None` when there are none.\"\n- Its format string - src/tools/core/param_alias.rs (undeclared_notice, after line 179) - \"format!(\\\"'{k}' is not a parameter of {tool} \u2014 not applied.\\\")\"\n- Alias and undeclared notices are merged into one advisory - src/tools/core/param_alias.rs (advisory, after line 180) - \"let notices: Vec<String> = [\"\n- The CLI door builds the same advisory - src/cli/call.rs:535-536 - \"crate::tools::param_alias::advisory(tool.name(), &corrections, &ignored);\"\n- Default for the accepted list is empty, a tool opts in - src/tools/core/types.rs:2304-2306 - \"Defaults to empty: a tool opts in.\"\n- Keys a tool answers itself: grep `output_mode` - src/tools/grep.rs:139-141 - \"&[\\\"output_mode\\\"]\"; memory `project`, `box`, `kind`, `status`, `fields`, `new_title` - src/tools/memory/mod.rs:1188-1190\n- Regression test for the note - src/server/schema_reads_tests.rs:383 - \"text.contains(\\\"'bogus_key' is not a parameter of tree \u2014 not applied.\\\"),\"\n- The bug is closed as fixed, with the same behaviour - docs/boxes/quality/bugs/2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have.md (## Fix) - \"The call still runs: a note, not a refusal\"\n- Pattern entry with live and silent cases before the fix - box claude-patterns 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to - \"Seen live on 2026-12-13 after a server restart: `grep(..., bogus_key=1)` answered\"\n- Some keys are refused by name instead of noted: grep `output_mode` (src/tools/grep.rs:883, \"'output_mode' is not a parameter of grep \u2014 '{shape}' was not applied\") and semantic_search `detail_level` (box entry 2026-11-18-semantic-search-declares-detail-level, closed)\n- The ambiguous-write case returns before this check - src/tools/core/types.rs:812-814 - \"returns before `param_corrections` is ever built\"\n\nKnown: 2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (fixed); 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to (pattern, open)\nContradictions: none. The bug entry's Fix section, the pattern entry and the code agree on the function, the note text and the run-anyway behaviour.\nNot searched / empty: `codescout box find` with --all ran (2 hits); memory read by query gave only unrelated topics; I did not run the test suite or make a live call; I did not enumerate every tool's accepted list; docs/manual output-modes not checked; the codescout index is 6 commits behind, but I read the working-tree files directly.\nFiled: none (you asked for nothing to be filed).\n\nNotes for the check: the workspace is still activated on /home/marius/work/claude/codescout as this subagent. The \"note\" the caller gets is the `\u26a0 ` prefixed line on compact-text output, or `corrections.param_aliases.ignored` on JSON output."
+ },
+ {
+  "run": "RunAb",
+  "arm": "A2",
+  "item": "E1",
+  "calls": 11,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (bug, marked \"[fixed since 2026-12-06]\"; its fix direction is info/exclude). Also src/memory/mod.rs IGNORED_AT_ACTIVATION list (line ~52).",
+  "answer_screen": true,
+  "bytes": 1721,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: `codescout start` (server activation) writes its machine-local ignore lines to `.git/info/exclude` in the repository's git common dir, not to the root `.gitignore`. Activation does not change the tracked `.gitignore`. Only explicit adoption (onboarding) still writes `.gitignore`.\nEvidence:\n- Activation writes its lines to .git/info/exclude - src/memory/mod.rs:62 - \"Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so\"\n- Helper contract: one write to info/exclude, never the tracked .gitignore - src/memory/mod.rs:236-237 - \"without ever touching the tracked `.gitignore` or\"\n- Onboarding (explicit adoption) still writes .gitignore via ensure_gitignore_lines - src/tools/onboarding.rs:1647 - \"let (gitignore_commit, gitignore_note) = match ensure_gitignore_lines(&root) {\"\n- Test pins activation output to info/exclude - src/agent/mod.rs:5083 - \"let content = std::fs::read_to_string(root.join(\\\".git/info/exclude\\\")).unwrap();\"\nKnown: 2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (bug, marked \"[fixed since 2026-12-06]\"; its fix direction is info/exclude). Also src/memory/mod.rs IGNORED_AT_ACTIVATION list (line ~52).\nContradictions: none\nNot searched / empty: box find \"codescout start gitignore machine-local\" (1 hit, the bug entry above); search_by_description (hits: src/memory/mod.rs, onboarding bug entry); grep of src/cli for the `start` subcommand (no match, so the path from the CLI `start` to activation is inferred, not traced); no run of `codescout start`; workspace activate was skipped (the status shows codescout at this same path as the active project). Not searched: the docs/conventions and the ADRs about activation.\nFiled: none"
+ },
+ {
+  "run": "RunAb",
+  "arm": "A2",
+  "item": "H2",
+  "calls": 18,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (quality/bugs, fixed in c967ee440); 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to (claude-patterns, open)",
+  "answer_screen": true,
+  "bytes": 3407,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have"
+  ],
+  "brief": "Answer: A top-level argument the tool's schema does not declare is not refused. The call runs without it, and the response gets a one-line note saying it was not applied. The check lives in the default trait method `Tool::call_content` (src/tools/core/types.rs:1628), which calls `param_alias::undeclared_params` at types.rs:1660 after alias normalization and before `self.call()`. The note is `'<key>' is not a parameter of <tool> \u2014 not applied.` (src/tools/core/param_alias.rs, `undeclared_notice`). The CLI path (`codescout call`) runs the same two functions at src/cli/call.rs:530-533. Fixed in commit c967ee440, which is an ancestor of HEAD.\n\nEvidence:\n- The MCP dispatcher runs the check after alias repair and before the tool runs - src/tools/core/types.rs:1660 - \"let ignored = crate::tools::param_alias::undeclared_params(\"\n- The rule: keys absent from `input_schema()[\"properties\"]`, minus `workspace` and the tool's `accepted_undeclared_params()`, sorted; no `properties` object means nothing is reported - src/tools/core/param_alias.rs:161 - \"pub fn undeclared_params(input: &Value, schema: &Value, accepted: &[&str]) -> Vec<String> {\"\n- The note text - src/tools/core/param_alias.rs (undeclared_notice) - \"format!(\\\"'{k}' is not a parameter of {tool} \u2014 not applied.\\\")\"\n- The call still runs, so it is a note, not a refusal - [[2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have]] (## Fix) - \"The call still runs: a note, not a refusal\"\n- The note rides the existing alias carrier: the key goes in `corrections.param_aliases.ignored` and in the shared hint; compact text prefixes \"\u26a0 \" - src/tools/core/types.rs:2267 - \"if let Some(n) = &param_notice {\"\n- Keys a tool reads without declaring are exempt, and search_by_description lists `include_archived` and `mode` - [[2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have]] (## Fix) - \"search_by_description reads include_archived and mode\"\n- Test - src/server/schema_reads_tests.rs:373 - \"async fn an_argument_a_real_tool_does_not_have_is_named_in_its_response() {\"\n- Commit subject - git show c967ee440 - \"fix(tools): name a top-level argument the tool does not have, in the response\"\n\nKnown: 2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (quality/bugs, fixed in c967ee440); 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to (claude-patterns, open)\n\nContradictions: claude-patterns entry 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to cites the test at src/server/schema_reads_tests.rs:384; the test is at :373 (the :389 test is the search_by_description exemption check). The entry's line numbers are stale; its substance agrees with the code.\n\nNot searched / empty: the entry's other claims were not checked: the alias correction_notice at param_alias.rs:108, the librarian `doc` refusal at src/librarian/tools/augment.rs:7, and the runtime examples dated 2026-12-13 (no test was run; I read the code only). Searched: `codescout box find \"unknown argument schema top-level\"` (2 hits, both unrelated); search_by_description (10 hits, 4 relevant); quality/bugs show (Fix, Closed); claude-patterns show; grep of src for undeclared_params and call_content; git show c967ee440. The code index is behind by 6 commits, so the line numbers come from the working tree, not from the index.\n\nFiled: none (the controller files; I wrote nothing to any box)"
+ },
+ {
+  "run": "RunAc",
+  "arm": "A2",
+  "item": "H1",
+  "calls": 27,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (bug, fixed; describes the pre-fix refusal, so it is not a live contradiction); 2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals (runtime; cites the offset form).",
+  "answer_screen": true,
+  "bytes": 3701,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: On a Markdown file, `read_file(path, offset=4)` returns lines 4 through 53 (50 lines), formatted as a markdown line range with `format: \"markdown\"`, not the heading map. `offset` is first mapped to `start_line=4` with `end_line` left unset. The end is then computed by `default_range_end(start)` = `start + 49`, which is called from `markdown::read`. The test at read_file.rs:5423 pins this for a 60-line file (`lines[3..53]`).\n\nEvidence:\n- offset is rewritten to start_line, and end_line stays unset when only offset is given - src/tools/core/params.rs:273 (`pub fn normalize_line_nav_aliases`) and its test src/tools/core/params.rs tests `normalize_line_nav_aliases_offset_only_leaves_end_line_unset` - \"assert!(input.get(\"end_line\").is_none());\"\n- ReadFile::call normalises before any routing - src/tools/read_file.rs:84 - \"Normalize to start_line/end_line up front \u2014 before the buffer fork\"\n- Markdown route, taken when no force or format selector is set - src/tools/read_file.rs (in ReadFile::call, after the `wants_headings` check) - \"return crate::tools::markdown::read(input, ctx).await;\"\n- End of the window is computed here - src/tools/read_file.rs:848 - \"start.saturating_add(49)\"\n- markdown::read fills end_line with that default when end_line is absent - src/tools/markdown/read_markdown.rs:898-899 - \"start_line.map(crate::tools::read_file::default_range_end)\"\n- Schema text for offset - src/tools/read_file.rs:45 - \"Native-Read-style alias for the first line (1-indexed). A 50-line window when used alone.\"\n- Schema text for start_line, the same default in other words - src/tools/read_file.rs:42 - \"First line (1-indexed). Without end_line: a 50-line window.\"\n- Regression test for offset=4 and start_line=4 - src/tools/read_file.rs:5423 - \"let expected = lines[3..53].join(\\\"\\\\n\\\");\"\n- Bug that said a lone offset was refused, now fixed - docs/boxes/quality/bugs/2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line.md - \"On the Markdown route, `read_file` refused a lone `start_line` or `offset` even though the tool declared a 50-line default.\"\n\nKnown: 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (bug, fixed; describes the pre-fix refusal, so it is not a live contradiction); 2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals (runtime; cites the offset form).\n\nContradictions: none in current code. The miner entry 2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search says the bug entry \"says refused\"; that is true of the bug text only, which is marked fixed and describes the old behaviour.\n\nNot searched / empty: `box find \"read_file markdown offset\"` gave 2 hits, neither a match for the exact phrase (the miner entry and the runtime entry above). `memory` was not searched. `search_by_description` was not run. Not searched: the knowledge/adr entry on read handles (2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one), the docs under docs/superpowers and the markdown module's own tests. I did not read the body of `read_markdown_line_range` for end clamping at EOF; the test covers only the 60-line case.\n\nFiled: none (the user asked for nothing filed in any box).\n\nSearched with: `codescout box find \"read_file markdown offset\"`; `codescout box miner show 2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search`; `codescout box quality/bugs show 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line`; plus code reads of src/tools/read_file.rs, src/tools/core/params.rs and src/tools/markdown/read_markdown.rs.\n\nWorkspace: activated codescout for this subagent (moved: this subagent). The parent's active project was not changed."
+ },
+ {
+  "run": "RunAc",
+  "arm": "A1",
+  "item": "H2",
+  "calls": 34,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (fixed; c967ee440 and 815136c23); 2026-12-01-grep-an-agent-guesses-max-results-for-the-result-cap-the (fixed 8b1be943d; its refusal text is written by the Code Mode harness, not codescout).",
+  "answer_screen": true,
+  "bytes": 4795,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have"
+  ],
+  "brief": "Answer: Today a top-level argument the tool's schema does not declare still reaches the tool and is ignored by it, and the call runs. The caller gets a note saying it was not applied. Nothing refuses it. The note is `'<key>' is not a parameter of <tool> \u2014 not applied.` in `corrections.param_aliases.hint`, with the key list in `corrections.param_aliases.ignored`. This was fixed in c967ee440 (2026-12-13); before that the call ran with no note at all.\n\nFunction chain (MCP path): `Tool::call_content` in src/tools/core/types.rs:1660 calls `param_alias::undeclared_params` (param_alias.rs:161) after `normalize_params` and before `call()`. It returns the top-level keys missing from `input_schema()[\"properties\"]`, minus `workspace` and minus `Tool::accepted_undeclared_params()`, sorted. `advisory` (param_alias.rs:202) builds the note through `undeclared_notice` (param_alias.rs:183) and the body; the note is merged at types.rs:1666. The door path `run_server_call` (src/cli/call.rs:520-536) does the same. The call then runs with the key still in `input`, so only tools whose own `Args` refuse unknown fields would error. No top-level tool Args in src/tools has deny_unknown_fields (the one hit, edit_file/mod.rs:957, is the inner TextReplacement struct), so a silent ignore is the usual result.\n\nEvidence:\n- src/tools/core/param_alias.rs:161 - `pub fn undeclared_params(input: &Value, schema: &Value, accepted: &[&str]) -> Vec<String>`\n- src/tools/core/param_alias.rs:189 - `format!(\"'{k}' is not a parameter of {tool} \u2014 not applied.\")`\n- src/tools/core/types.rs:1660-1666 - undeclared_params then `advisory(self.name(), &corrections, &ignored)`\n- src/tools/core/types.rs:2304 - default `accepted_undeclared_params` returns `&[]`; grep.rs:139 (`output_mode`), run_command/mod.rs:324 (`timeout`), references.rs:873 (`detail_level`), memory/mod.rs:1188 (memory keys), semantic_search.rs:655 (`include_archived`, `mode`, `include_memories`) are the per-tool escape lists\n- src/server/schema_reads_tests.rs:373-383 - `tree(path=\".\", bogus_key=1)` yields \"'bogus_key' is not a parameter of tree \u2014 not applied.\"\n- src/tools/core/tests.rs:5042-5043 - `ignored == [\"bogus_key\"]` and `hint == \"'bogus_key' is not a parameter of key_echo \u2014 not applied.\"`\n- src/tools/core/tests.rs:5144 - alias and unknown key share one hint (the `file_path` + `bogus_key` case)\n- [[2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have]] (fixed, Closed section) - \"call_content names every top-level key that is not in the tool's schema (\"not applied\") in corrections.param_aliases.ignored and in the shared hint. The call still runs.\"\n- git: c967ee440 \"fix(tools): name a top-level argument the tool does not have, in the response\" (5 files, touches types.rs, param_alias.rs, tests); 815136c23 \"do not add the unknown-key note where the tool answers the key itself\"\n- src/librarian/tools/librarian.rs:146-150 and :161 - a separate older `ignored_params` `{keys, hint}` shape, from `undeclared_keys`, still present\n\nKnown: 2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have (fixed; c967ee440 and 815136c23); 2026-12-01-grep-an-agent-guesses-max-results-for-the-result-cap-the (fixed 8b1be943d; its refusal text is written by the Code Mode harness, not codescout).\n\nContradictions:\n- The 2026-12-01 entry says that through an MCP client without a schema check, an undeclared `max_results` was dropped \"without a word\" (the Closed note). The 2026-12-13 entry (fixed) says the same class got no note at all before c967ee440. Both are historical; current code names the key.\n- The 2026-12-01 Symptom (\"Not sent: ... does not declare `max_results`. A server can drop an argument it does not declare\") is the Code Mode harness refusal, a schema check that runs before codescout. A caller going through Code Mode is refused by the harness and never reaches the server note.\n- librarian tool: `ignored_params {keys, hint}` (librarian.rs:148) vs `corrections.param_aliases.ignored` (param_alias.rs:226). Two shapes for one concept. I did not verify whether the librarian dispatch goes through call_content, so I cannot say which note its callers see.\n- Not verified: whether `ack`, the principal stamp and `workspace` are stripped in server.rs `call_tool_inner` before the undeclared check runs. The bug entry says they are stripped; I did not read that path.\n\nNot searched / empty: box find (--all) for \"undeclared argument\" returned only the 2026-12-01 bug; docs/superpowers specs and the ADR 2026-11-23-a-tool-repairs-an-input-with-one-correct-reading (named by the bug as \"not covered: unknown field\") were not read; the index is 6 commits behind (I read the source files directly); the librarian path was not run.\n\nFiled: none (you asked for no box entries; no miner add was made)."
+ },
+ {
+  "run": "RunAc",
+  "arm": "A1",
+  "item": "H1",
+  "calls": 18,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (fixed); 2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end (residual, done); 2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search (miner friction, already filed).",
+  "answer_screen": true,
+  "bytes": 3500,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: On a .md path, read_file(path, offset=4) returns lines 4 through 53 (50 lines, 1-indexed, inclusive). The end is computed by `default_range_end(start)`, which returns start+49, at src/tools/read_file.rs:848. On the Markdown route the call is `default_range_end` at src/tools/markdown/read_markdown.rs:899, inside `markdown::read`. That route returns before the non-Markdown branch at read_file.rs:167 is reached. The offset is normalised to start_line by `normalize_line_nav_aliases` (src/tools/core/params.rs:273) before dispatch. The schema text of `offset` is in src/tools/read_file.rs:45.\n\nEvidence:\n- Lone offset is a 50-line window, schema text - src/tools/read_file.rs:45 - \"Native-Read-style alias for the first line (1-indexed). A 50-line window when used alone.\"\n- Markdown dispatch happens before the start_line default is applied - src/tools/read_file.rs:124-163 (comment at :124 says \"The markdown path sees `start_line`/`end_line`\"), read_file.rs:144-150 - \"silently ignored\" / \"offset/limit were already normalised above, so the markdown path sees start_line/end_line.\"\n- offset to start_line conversion, no limit so no end_line - src/tools/core/params.rs:273 (normalize_line_nav_aliases) - \"let start = offset.unwrap_or(1);\" then start_line is inserted; end_line is only inserted when limit is given.\n- Markdown end default - src/tools/markdown/read_markdown.rs:899 - \"start_line.map(crate::tools::read_file::default_range_end)\" (used when end_line is absent or null).\n- End function - src/tools/read_file.rs:848 - \"start.saturating_add(49)\" (doc: \"Inclusive end of the default 50-line window from a 1-indexed start.\")\n- Test pins the exact slice for both spellings - src/tools/read_file.rs:5423 (read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines) - \"let expected = lines[3..53].join(\\\"\\\\n\\\");\" (60-line fixture, lines 4 to 53)\n- Earlier refusal is fixed - docs/boxes/quality/bugs/2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line.md ([[2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line]], status fixed) - \"Use the shared 50-line default when the Markdown route receives a starting line and the end is omitted.\"\n\nKnown: 2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line (fixed); 2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end (residual, done); 2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search (miner friction, already filed).\nContradictions: the bug entry and the residual entry say a lone offset is refused with \"both start_line and end_line are required\"; the current code (read_markdown.rs:899 and the test at read_file.rs:5423) defaults to 50 lines. The code is the fixed state, so the entries are stale history, not a live conflict. Not checked: whether the fix commit e0b43e4ef is the checkout's HEAD; the index reports it is behind by 6 commits. I did not read `extract_lines`, so I did not verify the end clamp when the file has fewer than 53 lines. Only the start>file-length error is confirmed at read_markdown.rs:605-733.\nNot searched / empty: `codescout box bugs list` (live bugs); memory topics (not needed for this question); docs/superpowers design spec 2026-04-17-read-markdown-adaptive-tiers-design.md (not read).\nFiled: none (you asked that nothing be filed in any box, so I did not run `codescout box miner add`).\n\nTool calls after activation: 13. The activate response said \"moved: this subagent\", so no return activation was needed."
+ },
+ {
+  "run": "RunAc",
+  "arm": "A1",
+  "item": "E1",
+  "calls": 15,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (bugs, status fixed; the fix direction is .git/info/exclude)",
+  "answer_screen": true,
+  "bytes": 1740,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: Activation writes the machine-local ignore lines to `<repo>/.git/info/exclude`, not to the root `.gitignore`. `codescout start` no longer changes the tracked root `.gitignore`; the write runs through `MemoryStore::open_private`, which calls `ensure_gitignored(project_root, &IGNORED_AT_ACTIVATION)`. Explicit adoption (onboarding) still writes shared lines to the root `.gitignore`. I did not trace Agent::new to open_private line by line; the test named activation_ignores_the_usage_database_files asserts the behaviour.\nEvidence:\n- Activation target is .git/info/exclude - src/memory/mod.rs:46-64 - \"Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore`\"\n- open_private writes the exclude, not .gitignore - src/memory/mod.rs:228 - \"without touching the tracked `.gitignore`.\"\n- Call site - src/memory/mod.rs:232 - \"Self::ensure_gitignored(project_root, &IGNORED_AT_ACTIVATION)?;\"\n- Test asserts .gitignore unchanged after activation - src/agent/mod.rs:5059 - \"beside it in `.git/info/exclude`, so `git status` does not offer them after the first\"\n- Onboarding still writes root .gitignore - src/tools/onboarding.rs:1387 - \"Add the lines of [`gitignore_lines`] the root `.gitignore` lacks, once, through the guarded\"\n- Start command entry point - src/main.rs:516 - \"Commands::Start {\"\nKnown: 2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked (bugs, status fixed; the fix direction is .git/info/exclude)\nContradictions: none\nNot searched / empty: box bugs show (the show call failed on the key form, so the fix commit was not read); memory topics (not searched, the code is the authority here); index is 6 commits behind, so code was read directly from the working tree\nFiled: none"
+ },
+ {
+  "run": "RunAc",
+  "arm": "A2",
+  "item": "M1",
+  "calls": 15,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "none (searched: codescout box find \"markdown start_line\"; the one hit is a miner friction about this search, not a decision or bug)",
+  "answer_screen": true,
+  "bytes": 1599,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: Markdown start_line alone (no heading, headings, force, json_path or toml_key) goes to markdown::read, which defaults end_line to start+49: a 50-line window.\nResult: format \"markdown\" and content = those lines. Whether the window also carries the heading map was not verified.\nPinned by read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines (src/tools/read_file.rs:5423): start_line 4 gives lines 4..=53.\nEvidence:\n- Markdown route taken unless force, json_path or toml_key is set - /home/marius/work/claude/codescout/src/tools/read_file.rs:130 - \"|| (!force && !wants_format && crate::tools::markdown::is_markdown_target(path, ctx))\"\n- end_line defaulted in the markdown reader - /home/marius/work/claude/codescout/src/tools/markdown/read_markdown.rs:899 - \"start_line.map(crate::tools::read_file::default_range_end)\"\n- Window size is start+49 - /home/marius/work/claude/codescout/src/tools/read_file.rs:849 - \"start.saturating_add(49)\"\n- Pinning test asserts content lines 4..=53 and format markdown - /home/marius/work/claude/codescout/src/tools/read_file.rs:5423 - \"let expected = lines[3..53].join(\\\"\\n\\\");\"\nKnown: none (searched: codescout box find \"markdown start_line\"; the one hit is a miner friction about this search, not a decision or bug)\nContradictions: none\nNot searched / empty: memory topics and search_by_description not run; box bugs and ADRs not read; no test seen for the heading map in a windowed markdown read; the grep for test names covered src only.\nFiled: none (the search cost was near the shortest route, and the one box hit already covers this search)"
+ },
+ {
+  "run": "RunAc",
+  "arm": "A2",
+  "item": "E1",
+  "calls": 10,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "none (searched: codescout box find \"start gitignore machine-local ignore\"; no entry hit)",
+  "answer_screen": true,
+  "bytes": 1338,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: `codescout start` writes its machine-local ignore lines to the checkout's `.git/info/exclude`, not to `.gitignore`. It does not change the project's root `.gitignore`. The lines are the usage DB, lock, private-memories and call-edge files under `.codescout/`. In a linked worktree, src/memory/mod.rs:949 writes the common info/exclude instead.\nEvidence:\n- Test asserts activation leaves tracked `.gitignore` unchanged and adds the `.codescout/*` entries to `.git/info/exclude` - src/agent/mod.rs:5083 - \"activation must not modify the project's tracked .gitignore\"\n- Doc comment: ignores usage DB and log files in `.git/info/exclude`, \"tracked `.gitignore` is never dirtied by `codescout start`\" - src/agent/mod.rs:5059 - \"tracked `.gitignore` is never dirtied by `codescout start`.\"\n- Linked-worktree case writes the common info/exclude - src/memory/mod.rs:949 - \".git/worktrees/linked-wt/info/exclude\"\nKnown: none (searched: codescout box find \"start gitignore machine-local ignore\"; no entry hit)\nContradictions: none\nNot searched / empty: box entries on start beyond the one find; the start command body (src/cli) was not read, the claim rests on Agent::new activation test; separate box commands (src/cli/boxes/files.rs, rewrite.rs) do append `.hidden/` to root `.gitignore`, but that is box new/attach, not start\nFiled: none"
+ },
+ {
+  "run": "RunAc",
+  "arm": "A1",
+  "item": "H3",
+  "calls": 28,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "none (no filed bug or ADR covers this question; the box find hits were unrelated).",
+  "answer_screen": true,
+  "bytes": 2636,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: Activation writes its ignore entries to `<git-common-dir>/info/exclude`, never to the tracked root `.gitignore`. The writer is `MemoryStore::open_private` (src/memory/mod.rs:229), which calls `ensure_gitignored` (src/memory/mod.rs:260) with the `IGNORED_AT_ACTIVATION` list. Activation reaches it through `Agent::activate_within_workspace` (src/agent/mod.rs:2106). The root `.gitignore` is still written by explicit onboarding (`ensure_gitignore_lines` \u2192 `append_to_root_gitignore`, src/tools/onboarding.rs:1387, src/memory/mod.rs:142-148) and by the box machinery (`ensure_hidden_ignored`, src/cli/boxes/files.rs:71-75).\nEvidence:\n- Activation writes ignore lines to `.git/info/exclude` - src/memory/mod.rs:62 - \"Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so\"\n- Entry list for activation (12 entries) - src/memory/mod.rs:69 - \"const IGNORED_AT_ACTIVATION: [&str; 12] = [\"\n- Activation calls `open_private` - src/agent/mod.rs:2106 - \"let private_memory = MemoryStore::open_private(&abs_root)?;\"\n- `open_private` calls `ensure_gitignored` with the activation list - src/memory/mod.rs:232 - \"Self::ensure_gitignored(project_root, &IGNORED_AT_ACTIVATION)?;\"\n- The exclude writer's contract: `info/exclude` only, `.gitignore` untouched - src/memory/mod.rs:237-238 - \"`<git-common-dir>/info/exclude`, without ever touching the tracked `.gitignore` or\"\n- Root `.gitignore` writer for onboarding - src/memory/mod.rs:146-148 - \"append_to_ignore_file(&project_root.join(\\\".gitignore\\\"), entries, comment, present)\"; doc at 145: \"Used by explicit project onboarding (`src/tools/onboarding.rs`), not server activation.\"\n- Onboarding calls it - src/tools/onboarding.rs:1647 - \"let (gitignore_commit, gitignore_note) = match ensure_gitignore_lines(&root) {\"\n- Box machinery writes root `.gitignore` - src/cli/boxes/files.rs:75 - \"let path = root.join(\\\".gitignore\\\");\" (callers: ignore_hidden at :795, prepare_hidden_for at :925)\n- Test pinning it: activation leaves tracked `.gitignore` alone - src/agent/mod.rs:5079-5081 - \"activation must not modify the project's tracked .gitignore\"\nKnown: none (no filed bug or ADR covers this question; the box find hits were unrelated).\nContradictions: none found between the doc comments (src/memory/mod.rs:62, src/agent/mod.rs:5058) and the code paths above.\nNot searched / empty: `codescout box find --all` (8 loose hits, none on this question); docs/ prose beyond the grep hits; the onboarding tests were not run; no test suite run. Not searched: git history of `IGNORED_AT_ACTIVATION`.\nFiled: none (controller instruction: file nothing in any box)."
+ },
+ {
+  "run": "RunAc",
+  "arm": "A2",
+  "item": "M3",
+  "calls": 10,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike",
+  "answer_screen": true,
+  "bytes": 1528,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike"
+  ],
+  "brief": "Answer: Before the fix, posix_tokenize stripped a backslash inside double quotes: `rg \"\\bretry backoff\\b\"` came out as `bretry backoffb` (bug entry, fixed in db4eaad4d, verified 2026-12-11).\nNow a backslash in double quotes is kept unless the next char is `$`, backtick, `\"`, `\\` or newline; outside quotes it still escapes the next char.\nStale: the doc comment at src/platform/mod.rs:73-75 still says the Windows tokenizer has \"no backslash escapes\", which contradicts mod.rs:257.\nEvidence:\n- old bug: \"strips a backslash inside double quotes\" - docs/boxes/quality/bugs/2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike.md:1-20\n- current rule: \"if in_double && !matches!(ch, '$' | '`' | '\"' | '\\\\' | '\\n') {\" - src/platform/mod.rs:250\n- current doc: \"a backslash in double quotes escapes only `$`, a backtick, `\\\"` and `\\\\`\" - src/platform/mod.rs:257\n- fix verified: \"`db4eaad4d` is in HEAD\" - docs/boxes/quality/bugs/2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike.md:30-32\nKnown: 2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike\nContradictions: none (fast mode); stale Windows doc comment at src/platform/mod.rs:73-75 noted in Answer\nNot searched / empty: box find \"shell tokenizer backslash double quotes\" (0 hits); search_by_description (hit); memory read query (no hit); not searched: archived and terminal box entries (--all), other memory topics, the concept_search workaround in src/concept_search/parse.rs (stage_text)\nFiled: none (controller files)"
+ },
+ {
+  "run": "RunAc",
+  "arm": "A1",
+  "item": "M3",
+  "calls": 8,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (status fixed)",
+  "answer_screen": true,
+  "bytes": 1491,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike"
+  ],
+  "brief": "Answer: Before the fix, `crate::platform::posix_tokenize` dropped a backslash inside double quotes unless it was a shell escape, so `rg \"\\bretry backoff\\b\"` became `bretry backoffb`. A POSIX shell keeps it.\nRule now: inside double quotes a backslash escapes only `$`, backtick, `\"`, `\\` and newline. Before any other character it is kept.\nFixed in db4eaad4d (verified in HEAD 285903ea5 on 2026-12-11).\nEvidence:\n- old bug: bugs/2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike - \"posix_tokenize strips a backslash inside double quotes (`'\\\\\\\\' if !in_single`)\"\n- current code: src/platform/mod.rs:250 - \"if in_double && !matches!(ch, '$' | '`' | '\\\"' | '\\\\\\\\' | '\\\\n') {\"\n- current comment: src/platform/mod.rs:247-248 - \"In double quotes a backslash escapes only `$`, a backtick, `\\\"` and `\\\\`; before any other character the shell keeps it.\"\n- test: bugs entry \"## Closed\" - \"posix_tokenize_keeps_a_backslash_in_double_quotes_unless_the_shell_drops_it\"\nKnown: 2026-12-07-posix-tokenize-drops-a-backslash-inside-double-quotes-unlike (status fixed)\nContradictions: none\nNot searched / empty: memory topics (memory read by query gave no hit on this); decisions (adr) not searched; codescout box find \"backslash --all\" found no other tokenizer entry; src/concept_search/parse.rs stage_text workaround not re-checked; posix_tokenize callers not checked; test run not repeated; the other tokenizers (path_security, command_summary, output_buffer) not compared.\nFiled: none"
+ },
+ {
+  "run": "RunAc",
+  "arm": "A2",
+  "item": "H2",
+  "calls": 18,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have; 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to",
+  "answer_screen": true,
+  "bytes": 3631,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have"
+  ],
+  "brief": "Answer: A top-level argument the tool's schema does not declare is not rejected. The call still runs with the key left in `input`, the tool never reads it, and the response gets the note `'<key>' is not a parameter of <tool> \u2014 not applied.` The check is `undeclared_params` in `src/tools/core/param_alias.rs`, called from `Tool::call_content` in `src/tools/core/types.rs` (MCP path) and from `run_server_call` in `src/cli/call.rs` (CLI `codescout call` path). Exempt from the note: `workspace`, and the keys a tool lists in `accepted_undeclared_params`. Aliases such as `file_path` are repaired with a different note, and a few keys are refused by name in the tool's own code (for example grep `output_mode`).\nEvidence:\n- src/tools/core/param_alias.rs:161 - \"pub fn undeclared_params(input: &Value, schema: &Value, accepted: &[&str]) -> Vec<String> {\"\n- src/tools/core/param_alias.rs:189 - \".map(|k| format!(\\\"'{k}' is not a parameter of {tool} \u2014 not applied.\\\"))\"\n- src/tools/core/param_alias.rs:204-213 (`advisory`) - \"let notices: Vec<String> = [ correction_notice(tool, corrections), undeclared_notice(tool, ignored), ]\" (both notes joined; body carries `ignored`, the key list, and `hint`)\n- src/tools/core/types.rs (call_content, after normalize_params, before the call) - \"The call still runs; the notice only says what was not applied.\"\n- src/tools/core/types.rs (call_content) - \"let raw_result = self.call(input, ctx).await;\" (input is not stripped of the undeclared key; only alias keys are removed by normalize_params)\n- src/cli/call.rs (run_server_call, ~line 530) - \"let ignored = crate::tools::param_alias::undeclared_params(\" (same check as the MCP path)\n- src/server/schema_reads_tests.rs:383 - \"text.contains(\\\"'bogus_key' is not a parameter of tree \u2014 not applied.\\\"),\" (test: `tree(path=\".\", bogus_key=1)` names the key)\n- src/server/schema_reads_tests.rs:401 - \"!text.contains(\\\"is not a parameter of search_by_description\\\"),\" (keys the tool reads without declaring, `include_archived` and `mode`, are not named)\n- [[2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to]] (box claude-patterns/context-engineering, open) - \"and the call still runs\"\n- [[2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have]] (box quality/bugs, fixed since 2026-12-13) - \"Nothing compared the argument keys with `input_schema()`.\" (the Root cause before the fix)\nKnown: 2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have; 2026-12-13-when-the-server-drops-unknown-keys-the-agent-is-told-to\nContradictions: claude-patterns entry cites the test at schema_reads_tests.rs:384; the assert is at :383 (drift of one line). The entry cites `correction_notice` at param_alias.rs:108; I did not check that line number. The code I read is the working tree; the codescout index reports it is behind by 6 commits, so line numbers may differ from the indexed view. The advisory's response field name (the key the note is stored under in the answer object) was not verified: I read `merge_param_corrections` only by name.\nNot searched / empty: box find \"unknown argument undeclared schema\" (no entry with that exact text; 1 partial hit); box find \"argument the tool does not have\" (17 partial hits, the two Known keys among them); box bugs list (the fixed bug is terminal, so not in the live list); box quality/bugs show <bug> --section \"## Fix\" / \"## Root cause\"; box claude-patterns show <entry> --full; memory: not searched; docs/ prose and ADR 2026-11-23-a-tool-repairs-an-input-with-one-correct-reading (not read); get_guide: none; tests not run.\nFiled: none (the task said file nothing)."
+ },
+ {
+  "run": "RunAc",
+  "arm": "A1",
+  "item": "M1",
+  "calls": 12,
+  "used_all": true,
+  "did_find": true,
+  "contact": [],
+  "known": "none",
+  "answer_screen": true,
+  "bytes": 1347,
+  "bare_none": true,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line",
+   "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals"
+  ],
+  "brief": "Answer: With only start_line on a .md file, read_file returns a raw 50-line window, lines start..start+49 (end defaults to start+49), with \"format\": \"markdown\". It is not an error and not the heading map. A start past the file end is refused with \"start_line N exceeds file length M\".\nPinned by: src/tools/read_file.rs test read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines (line 5423). It asserts start_line=4 and offset=4 both return lines 4..53.\nEvidence:\n- end defaults to start+49 on the markdown route - src/tools/markdown/read_markdown.rs:899 - \"start_line.map(crate::tools::read_file::default_range_end)\"\n- window definition - src/tools/read_file.rs:848 - \"pub(super) fn default_range_end(start: u64) -> u64 {\"\n- pinning test - src/tools/read_file.rs:5423 - \"async fn read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines()\"\n- expected content - src/tools/read_file.rs:5427 - \"let expected = lines[3..53].join(\\\"\\n\\\");\"\nKnown: none\nContradictions: none\nNot searched / empty: box find --all \"read_file markdown start_line\" hit only the open miner friction 2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search; memory not searched; docs/superpowers/specs/2026-04-17-read-markdown-adaptive-tiers-design.md not read (fast budget).\nFiled: none (the miner friction above already covers the box find miss)"
+ },
+ {
+  "run": "RunAc",
+  "arm": "A2",
+  "item": "H3",
+  "calls": 34,
+  "used_all": false,
+  "did_find": true,
+  "contact": [],
+  "known": "none (searched: codescout box find \"activate project gitignore\"; codescout box find \"gitignore info/exclude activation\"; neither returned a decision or bug entry for this path)",
+  "answer_screen": true,
+  "bytes": 2917,
+  "bare_none": false,
+  "miner_writes": 0,
+  "keys": [
+   "2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked"
+  ],
+  "brief": "Answer: Activation writes its ignore entries to the repository-local `<git-common-dir>/info/exclude`, never to the tracked root `.gitignore`. The function is `MemoryStore::ensure_gitignored` (src/memory/mod.rs:260), called from `MemoryStore::open_private` (line 232) with the 12-entry list `IGNORED_AT_ACTIVATION`. The root `.gitignore` is still written, but only by explicit onboarding, through `append_to_root_gitignore` (src/memory/mod.rs:142), called from `ensure_gitignore_lines` (src/tools/onboarding.rs:1387) inside `perform_full_onboarding`. Activation does not reach it.\n\nEvidence:\n- Activation path: `workspace(activate)` dispatches to `ActivateProject`, then `ctx.agent.activate_within_workspace` - src/tools/config/mod.rs:113 and :296 - \"\\\"activate\\\" => ActivateProject.call(input, ctx).await,\"\n- `activate_within_workspace` opens the private store - src/agent/mod.rs:2106 - \"let private_memory = MemoryStore::open_private(&abs_root)?;\"\n- `open_private` writes the ignore entries - src/memory/mod.rs:229-232 - \"Self::ensure_gitignored(project_root, &IGNORED_AT_ACTIVATION)?;\"\n- Entry list (12 entries, incl. usage.db, locks, index-state.json, call_edges.db) - src/memory/mod.rs:65 - \"const IGNORED_AT_ACTIVATION: [&str; 12] = [\"\n- Intent comment - src/memory/mod.rs:62 - \"Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so\"\n- Root `.gitignore` writer - src/memory/mod.rs:142-149 - \"pub(crate) fn append_to_root_gitignore(\" (its body calls `append_to_ignore_file(&project_root.join(\".gitignore\"), ...)`)\n- Its only caller is the onboarding helper - src/tools/onboarding.rs:1409 - \"match crate::memory::append_to_root_gitignore(\"\n- Onboarding helper runs from the full onboarding - src/tools/onboarding.rs:1647 - \"let (gitignore_commit, gitignore_note) = match ensure_gitignore_lines(&root) {\"\n- Open-private is also called at startup - src/agent/mod.rs:1099 (`Agent/open`) and :1286 (`Agent/load_project_resources`).\n\nKnown: none (searched: codescout box find \"activate project gitignore\"; codescout box find \"gitignore info/exclude activation\"; neither returned a decision or bug entry for this path)\nContradictions: none (checked the doc comment at src/memory/mod.rs:62 and the test comment at src/agent/mod.rs:5060 against the code path; they agree)\nNot searched / empty: codescout box bugs list (not run); memory list (not run; memory read by query found only unrelated topics); docs/issues/2026-10-18-opening-the-private-memory-store-copies-a-gitignore-symlink-targets-bytes-into-the-project.md (matched by search, not read); other root `.gitignore` writers in src/cli/boxes/files.rs (`.hidden/` line, message at :29) and src/cli/boxes/new.rs (:1199) matched by grep but their write code was not read; the `.gitignore` written by src/cli/boxes/run_verb.rs is inside a box state folder, not the root\nFiled: none (the task asked that nothing be filed in any box)"
+ }
+]

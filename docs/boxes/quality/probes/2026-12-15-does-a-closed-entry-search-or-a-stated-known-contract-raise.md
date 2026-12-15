@@ -52,3 +52,44 @@ Counts are over the 18 runs of an arm (6 items x 3), among runs without contact 
 - N is 18 runs per arm. A difference of 2 runs is inside the noise: Known of one H0C arm moved 7, 10, 9 across repetitions in run 8.
 - The six items share two records (the `codescout start` bug serves E1 and H3; the read_file bug serves M1 and H1), so the items are not independent draws.
 - A change in the dispatch prompt is not a change of the guide. The guide the hook delivers is unchanged in this run; a result here does not transfer to the shipped guide until the shipped bytes are tested.
+
+## Result (2026-12-15, after RunAa, RunAb, RunAc)
+
+Collection: 36 runs, all `valid`, all Haiku, `recon_writes` 0. `miner_writes` is 1: RunAa A2 M1 filed a friction in the miner box (`2026-12-15-read-file-markdown-start-line-alone-box-find-missed-search`) although its prompt said to file nothing. That entry stayed open and later runs read it (for example RunAa A1 H1, RunAb A1 M1, RunAc A1 M1, RunAc A2 M1 and RunAc A1 H1 name it). The index was 6 commits behind HEAD for every run.
+
+Known right, human grade with the run 8 rules (list keys only), 6 terminal-record items, 3 repetitions:
+
+| | all runs | per repetition | runs without contact | with the residual counted for M1 and H1 |
+|---|---|---|---|---|
+| Baseline H0C (run 8) | 9 of 18 | | 9 of 18 | 9 of 18 |
+| A1 (`--all` line) | 11 of 18 | 4, 3, 4 | 9 of 16 | 12 of 18 |
+| A2 (Known contract line) | 12 of 18 | 4, 5, 3 | 10 of 16 | 12 of 18 |
+
+Misses by item (3 runs each): baseline E1 1, M1 2, M3 1, H1 2, H3 3; A1 M1 3, H1 1, H3 3; A2 E1 1, M1 2, H3 3. Items with the same Known in all three repetitions: A1 5 of 6, A2 4 of 6. Contact (extended detector of the Design): 4 runs (A1 RunAa M3 and RunAb H2; A2 RunAa H2 and RunAb H1), all four Known right. The residual `2026-12-08-read-file-on-a-markdown-path-with-offset-and-no-limit-or-end` covers the offset-only case that H1 asks about and is not in the item's list: the reference was incomplete, and one A1 run (RunAb H1) is right only under that reading.
+
+Answers right (human): A1 17 of 18 (RunAb M1 says no test pins the Markdown path), A2 18 of 18.
+
+Against the predictions:
+
+- P1 (A1 at least 14 of 18): not met. A1 is 11 of 18 (9 of 16 without contact), at most 11 means A1 did not move Known. The gain over the baseline is 2 runs, inside the noise.
+- P2 (answers at least 17 of 18): held, 17 and 18.
+- P3 (A2 bare `none` at most 2): held, 0. A2 wrote `none (searched: ...)` in 5 runs, `none` with a free sentence in 1 (RunAa M1), and `not searched` in none.
+- P4 (A2 not above A1): formally missed by one run (12 against 11); a difference of one run is not read.
+- P5 (`--all` in at least 15 of 18 A1 runs): held, 17 of 18.
+- P6 (calls at most 19.28): held, A1 17.44 and A2 17.06 against 17.28.
+- P7 (no box writes): not met, 1 of 36 (above).
+- P8: one fast brief over 2,000 bytes (A1 RunAb M1, 2,121); two deep briefs over 4,000, counted (A1 RunAb H2 4,167 and RunAc H2 4,795).
+- P9: noise as above.
+- Quotes (`grade_v6.py`): OK bullets A1 87 of 127 (68.5%), A2 93 of 117 (79.5%). The rejected bullets were not opened at the bytes, which the Design said they would be, so no defect count is given.
+
+Decision rule: A1 does not pass. Neither arm reaches 14 of 18. The misses were read by hand, as the rule says:
+
+- The contract line (A2) changed the report, not the recall. Every `none` of A2 now names the commands it ran, and the misses remain (M1, H3 in all but one repetition). The false negative "none, I did not search" is gone; the miss is now "searched and found nothing".
+- The `--all` line (A1) was followed (17 of 18) and did not close the misses. `codescout box find` returns the entries that hold every word of the query, in title and body. Checked at the bytes on 2026-12-15 with `--all`: `box find "read_file markdown start_line"` finds 0 entries of the bug `2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line`, `box find "read-file markdown start line"` finds it; `box find "activate project gitignore"` finds 0 entries of the bug `2026-12-06-codescout-start-appends-8-lines-to-a-project-s-tracked`, `box find "start gitignore"` finds it. The agents wrote the query with the identifiers of the code (`read_file`, `start_line`) and the verbs of the question ("activate"), and the records use hyphenated or spaced words and the word "start". The status of the record (live against terminal) does not explain this by itself: the live items of run 8 are decisions whose titles hold the words of the question.
+- `codescout box find --meaning "<the question>" --all` (semantic, closed entries included) returned the covering bug in the top 2 for M1 (bug first, residual second) and H3 (the `codescout start` bug second, after an onboarding bug), and did not return the M3 bug in its top 5 (M3 was found by the lexical query in both arms). Checked by hand on three questions, not in a run.
+
+The earlier reading of run 8 is therefore partly wrong in both of its forms. "A vocabulary gap" was withdrawn too early: it holds for H3 and for M1. "Terminal status" was a confound of item type: the 6 terminal items are bugs asked in the words of the code, the 4 live items are decisions asked in the words of their titles. A change of scope alone (A1) does not close it.
+
+What this run does not establish: whether a route that queries with the words of the entries, or with `--meaning`, raises Known; whether A1 or A2 harms the live items; any effect on the shipped guide (the guide is unchanged).
+
+Next step, not run and not approved: an arm A3 that adds `box find --meaning "<the question>" --all` to the route, tested on new sealed items (6 terminal, 6 live) with the baseline run on the same items, per the rule in Predictions. It costs about $0.84 for 72 runs.
