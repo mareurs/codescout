@@ -53,12 +53,15 @@ pub(super) struct CollectionChange {
     pub address: String,
     /// `Some(entry count)` when the collection is absent from the baseline; `changes` is then empty.
     pub new_collection: Option<usize>,
-    /// The entry changes, in key order.
+    /// The added, edited and moved entries in key order, then the gone entries in key order.
     pub changes: Vec<Change>,
 }
 
 /// Compare the baseline `old` with `now`. `lines` maps (address, key) of the current entries to
-/// what is printed for them. Only collections with a change are returned, sorted by address.
+/// what is printed for them, and must be keyed by exactly the (address, key) pairs of `now`; the
+/// status of a printed line is always the one `now` holds, so the snapshot is the one source of
+/// status. A key that `lines` lacks prints with an empty kind and title. Only collections with a
+/// change are returned, sorted by address.
 ///
 /// A collection absent from the baseline is one [`CollectionChange`] with its entry count and no
 /// entry changes. A collection absent now is not reported: a vanished collection is a `box mv`,
@@ -81,15 +84,17 @@ pub(super) fn diff(
         let mut changes = Vec::new();
         for (key, seen) in entries {
             let line = || {
-                lines
+                let mut line = lines
                     .get(&(address.clone(), key.clone()))
                     .cloned()
                     .unwrap_or_else(|| Line {
                         key: key.clone(),
                         kind: String::new(),
                         title: String::new(),
-                        status: seen.status.clone(),
-                    })
+                        status: String::new(),
+                    });
+                line.status = seen.status.clone();
+                line
             };
             match before.get(key) {
                 None => changes.push(Change::Added(line())),
@@ -181,8 +186,14 @@ mod tests {
         let old = snap(&[("q/bugs", &[("a", "open", "h1"), ("b", "open", "h2")])]);
         let now = snap(&[("q/bugs", &[("a", "open", "h1")])]);
         let got = diff(&old, &now, &lines_of(&now));
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].changes, vec![Change::Gone("b".into())]);
+        assert_eq!(
+            got,
+            vec![CollectionChange {
+                address: "q/bugs".into(),
+                new_collection: None,
+                changes: vec![Change::Gone("b".into())],
+            }]
+        );
     }
 
     #[test]
@@ -247,6 +258,124 @@ mod tests {
         ]);
         let now = snap(&[("q/bugs", &[("a", "open", "h1")])]);
         assert!(diff(&old, &now, &lines_of(&now)).is_empty());
+    }
+
+    #[test]
+    fn two_empty_snapshots_give_nothing() {
+        let empty = Snapshot::new();
+        assert!(diff(&empty, &empty, &BTreeMap::new()).is_empty());
+    }
+
+    #[test]
+    fn an_empty_baseline_makes_every_collection_new() {
+        let now = snap(&[
+            ("q/bugs", &[("a", "open", "h1")]),
+            ("k/adr", &[("x", "accepted", "h3"), ("y", "accepted", "h4")]),
+        ]);
+        let got = diff(&Snapshot::new(), &now, &lines_of(&now));
+        assert_eq!(
+            got,
+            vec![
+                CollectionChange {
+                    address: "k/adr".into(),
+                    new_collection: Some(2),
+                    changes: Vec::new(),
+                },
+                CollectionChange {
+                    address: "q/bugs".into(),
+                    new_collection: Some(1),
+                    changes: Vec::new(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_collection_with_no_entries_is_reported_with_zero() {
+        let old = snap(&[("q/bugs", &[("a", "open", "h1")])]);
+        let now = snap(&[("q/bugs", &[("a", "open", "h1")]), ("k/adr", &[])]);
+        assert_eq!(
+            diff(&old, &now, &lines_of(&now)),
+            vec![CollectionChange {
+                address: "k/adr".into(),
+                new_collection: Some(0),
+                changes: Vec::new(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_collection_with_no_entries_in_both_snapshots_gives_nothing() {
+        let both = snap(&[("k/adr", &[])]);
+        assert!(diff(&both, &both.clone(), &lines_of(&both)).is_empty());
+    }
+
+    #[test]
+    fn the_changes_of_one_collection_come_added_edited_moved_in_key_order_then_gone() {
+        let old = snap(&[(
+            "q/bugs",
+            &[
+                ("a-gone", "open", "h0"),
+                ("b", "open", "h1"),
+                ("c", "open", "h1"),
+            ],
+        )]);
+        let now = snap(&[(
+            "q/bugs",
+            &[
+                ("b", "open", "h2"),
+                ("c", "fixed", "h1"),
+                ("d", "open", "h1"),
+            ],
+        )]);
+        let got = diff(&old, &now, &lines_of(&now));
+        assert_eq!(
+            got,
+            vec![CollectionChange {
+                address: "q/bugs".into(),
+                new_collection: None,
+                changes: vec![
+                    Change::Edited(line("b", "open")),
+                    Change::Moved {
+                        line: line("c", "fixed"),
+                        from: "open".into(),
+                    },
+                    Change::Added(line("d", "open")),
+                    Change::Gone("a-gone".into()),
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn a_missing_line_falls_back_to_the_key_status_and_empty_kind_and_title() {
+        let old = snap(&[("q/bugs", &[("a", "open", "h1")])]);
+        let now = snap(&[("q/bugs", &[("a", "open", "h1"), ("b", "fixed", "h2")])]);
+        let got = diff(&old, &now, &BTreeMap::new());
+        assert_eq!(
+            got[0].changes,
+            vec![Change::Added(Line {
+                key: "b".into(),
+                kind: String::new(),
+                title: String::new(),
+                status: "fixed".into(),
+            })]
+        );
+    }
+
+    #[test]
+    fn the_printed_status_is_the_snapshot_status_not_the_one_of_the_line() {
+        let old = snap(&[("q/bugs", &[("a", "open", "h1")])]);
+        let now = snap(&[("q/bugs", &[("a", "fixed", "h1")])]);
+        let stale = BTreeMap::from([(("q/bugs".to_string(), "a".to_string()), line("a", "open"))]);
+        let got = diff(&old, &now, &stale);
+        assert_eq!(
+            got[0].changes,
+            vec![Change::Moved {
+                line: line("a", "fixed"),
+                from: "open".into(),
+            }]
+        );
     }
 
     #[test]
