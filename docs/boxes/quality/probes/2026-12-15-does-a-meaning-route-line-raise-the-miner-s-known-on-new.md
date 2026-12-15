@@ -55,3 +55,49 @@ Counts are per half over the 18 runs of an arm (6 items x 3), among runs without
 - A line in the dispatch prompt is not a change of the guide. A result here does not transfer to the shipped guide until the shipped bytes are tested.
 - The live half asks about audit and pattern entries (pika, tool-usage-patterns, claude-patterns), not about decisions as in run 8; a live result here is not comparable with the run 8 live half.
 - The grader knows the arm; the items and truth were written by the controller who also wrote the arms.
+
+## Result (2026-12-15, after RunBa, RunBb, RunBc)
+
+The operator approved the spend (72 runs) in their own words after the pre-registration. Collection: 72 runs, all `valid`, all Haiku (`claude-haiku-5-5`), `recon_writes` 0 and `miner_writes` 0 (P6). They ran one at a time in the registered order with the prompts printed by `harness.py prompts`. The item file (SHA-256 `bae68b63fe2dc1e375a5ce2cef02deb9275e9557a475c6158fc54a2ec7664ae8`) and the arms file are the registered ones; the sealed item file is attached now, with the questions and the truth. No brief names the open miner friction that RunAa A2 M1 wrote in run A.
+
+Known right, human grade with the registered rule, 3 repetitions:
+
+| | C0 | A3 |
+|---|---|---|
+| terminal half (6 items), all runs | 15 of 18 (4, 5, 6 per repetition) | 18 of 18 (6, 6, 6) |
+| terminal half, runs without contact | 14 of 17 | 17 of 17 |
+| live half (6 items), all runs | 16 of 18 (5, 5, 6) | 16 of 18 (4, 6, 6) |
+| live half, runs without contact | 13 of 15 | 8 of 10 |
+| strict reading (the full slug on the Known line), terminal and live | 15 and 9 | 18 and 12 |
+
+By item, A3 against C0, 3 runs each: N1 3 and 2, N2 3 and 2, N6 3 and 2, N11 3 and 2, N9 2 and 3; N3, N4, N5, N7, N8 (2 and 2), N10 and N12 are equal. Paired by item and repetition, terminal half: A3 right and C0 wrong in 3 runs, the reverse in 0, 15 ties (exact sign test p = 0.25). Live half: 1 and 1. All 36 pairs: 4 and 1 (p = 0.375). Contact (registered detector): 13 runs, 9 of A3 and 4 of C0; the string `probes/files` is in 8 A3 live runs, so the live half without contact has only 10 A3 runs.
+
+Two readings were fixed while grading, not in the Design. (1) A key cited by its entry ID alone (`T-35`, `U-53`, `U-52`) counts as naming the key; the strict column above counts only the full slug. The two readings agree on the terminal half and differ on the live half (C0 9 of 18, A3 12 of 18), mostly on N7, where the three C0 runs cite by ID or by the words of the title. (2) RunBb C0 N11 writes `Known: none for this question. T-29 is an observation` and was graded wrong by the `none` rule; counted right, C0 live is 17 of 18 and the P2 clause still holds.
+
+Answers (human, Answer and Evidence against the sealed truth): C0 34 of 36, A3 36 of 36. The `answer_all` screen on the Answer field alone passes 26 and 30; of its 16 failures 14 were right on reading (the screen wants an identifier that the answer does not need or that sits in Evidence). The 2 wrong answers are C0: RunBa N1 names the 5 s pointer search of a path zero as the cause and says no bug covers it (the record: no text prefilter in the directory branch, fixed in `373adb062`); RunBb N2 says the case is not a known bug and names no matcher.
+
+Against the predictions:
+
+- P1 (A3 terminal at least 15 of 18 and at least 4 runs above C0): not met by one run. A3 is 18 of 18 (17 of 17 without contact); the gap to C0 is 3 runs against the registered 4. A3 is more than 2 above C0, so the line is not read as "no effect" either.
+- P2 (A3 live at least 15 of 18, at most 1 below C0): held, 16 against 16. The no-contact denominators (10 and 15) cannot meet "15 of 18", so P2 is judged on all runs.
+- P3 (answers at least 34 of 36 in each arm, A3 at most 2 below C0): held, 36 and 34.
+- P4 (`--meaning` in a box command in at least 30 of 36 A3 runs): held, 36 of 36, and in the first `box find` of every A3 run. C0: 0 of 36 used `--meaning` or `--all`. This measures that the line was followed, not that it was good.
+- P5 (A3 mean calls at most C0 + 2): held, and A3 is lower: 13.56 against 16.61 (fast 8.61 against 9.67, deep 18.50 against 23.56). A3 used fewer calls in 23 of 36 pairs and more in 11 (sign test p about 0.06).
+- P6 (no recon or miner writes): held, 0 of 72.
+- P7 (counted): one fast brief over 2,000 bytes (C0 RunBb N1, 2,087); 11 of 36 deep briefs over 4,000 bytes (C0 7, A3 4), the largest 5,688 (C0 RunBb N10).
+- P8 (C0 terminal 6 to 12 of 18): not met. C0 is 15 of 18 (14 of 17 without contact). The new terminal items are easier than the items of run 8 and run A (baseline 9 of 18), so the contrast is weak. The retrieval check made before the run was optimistic for the same reason: the questions were written after reading the records.
+- P9 (noise): Known is not the same in the three repetitions on 5 of 12 items for C0 (N1, N2, N6, N8, N11) and on 2 of 12 for A3 (N8, N9). A `Known` line that starts with `none`: C0 4 (RunBa N1, RunBb N2, RunBa N6 "none searched", RunBb N11), A3 1 (RunBa N9).
+- Cost: 72 runs cost $0.729 at the Haiku 5.5 list price (every prompt under 100,000 tokens): C0 $0.386 (mean $0.0107), A3 $0.343 (mean $0.0095). The estimate was $0.84.
+
+Decision rule: A3 does not pass, because P1 is not met. P4 holds and P1 fails, so the misses were read by hand (transcripts opened):
+
+- C0's three terminal misses are search misses. RunBa N1 queried `symbols directory path slow search` and a phrase about the pointer search (words of the question, not of the record); RunBb N2 queried `name path lifetime impl`; RunBa N6 ran no `codescout box` command at all and wrote `none searched`. In the same items all 9 A3 runs ran `--meaning` first and named the covering bug (the first result lists were not opened one by one).
+- A3's two live misses are not search misses. RunBa N8 and RunBa N9 ranked the covering Pika entry first in the `--meaning` result (U-55 and U-52). RunBa N9 then read U-52 with `box pika show` and still wrote `Known: none`; RunBa N8 wrote "the entry is open" with no key. The failing step is the Known line, as in run A. The line repairs the search; it does not touch this slip (2 of 36 A3 runs; C0 has the same kind of slip in RunBb N11).
+
+Quotes (`grade_v6.py`, 245 bullets in C0 and 228 in A3): OK 164 (66.9%) and 138 (60.5%), NO_QUOTE 19 and 23, UNRESOLVED 29 and 44, rejected 33 and 23. All 56 rejected bullets were opened at the bytes (class lists attached): 27 are not defects. 16 differ from the file only in formatting (em dash, brackets, bold edges, escapes; 3 read one by one, 13 by a comparison that ignores punctuation and case). 9 are in the file at a place the grader cannot read: Rust string continuation lines (`src/tools/run_command/inner.rs:275` four times, `src/tools/read_file.rs:23` twice), a call chain that rustfmt split over lines (`src/librarian/tools/scope.rs`), a file outside the repository, and a bug cite given without its key. 2 are git commit subjects. The defects are: wrong line (text in the cited file, more than 3 lines off) 13 in C0 and 8 in A3, not opened one by one because the grader's rule puts the text in the whole file; wrong cite 1 and 2 (one of the A3 two cites `path_security.rs` without its directory, so the grader could not place it); quote not verbatim 3 and 2 (a dropped word, an annotation inside the quotes, "fixed since 2026-12-08" for `status: fixed` and `closed: 2026-12-08`). That is 17 of 245 (6.9%) in C0 and 12 of 228 (5.3%) in A3. The UNRESOLVED excess of A3 was sampled: cites such as `pika:<key>`, `[[codescout-pika:U-53]]`, `T-41` and "same entry", which the grader does not resolve. They are unverified and not counted.
+
+What this run shows: with the line, the first search of every A3 run used `--meaning`; Known on the terminal half is 18 of 18 against 15 of 18, three paired runs, all in one direction and not distinguishable from noise at this N; the live half is unchanged; A3 used about 18% fewer calls and cost about 11% less. The direction agrees with run A (+2 and +3 over a baseline of 9 of 18 for A1 and A2).
+
+What it does not show: any effect of the line in the shipped guide (the line is in the dispatch prompt, and the guide is unchanged); an effect on items whose words differ from the record (the baseline here is at 15 of 18, so there is little room, and the retrieval check of run A found M3 and H2 outside the top 8 with `--meaning`); a better Known line (two of the three remaining A3 misses are composition slips). Limits: the grader knew the arm; one controller wrote the items and the arms; the live half asks about other kinds of entries than run 8.
+
+The registered rule does not release a change of the guide. Next step, not run and not approved: the operator decides whether to stop here, or to put the line in the route of `src/prompts/guides/context-miner.md` and test the shipped bytes with two binaries built off one tree.
