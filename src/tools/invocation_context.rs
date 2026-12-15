@@ -162,6 +162,42 @@ pub(crate) async fn scope<F: Future>(identity: NativeInvocation, future: F) -> F
     INVOCATION.scope(identity, future).await
 }
 
+tokio::task_local! {
+    static CLAUDE_SESSION: String;
+}
+
+/// The conversation id a spawned shell must see in `CLAUDE_CODE_SESSION_ID`, or `None` to leave
+/// the inherited value alone.
+///
+/// The server process keeps the id it was spawned with. `/clear` mints a new conversation id and
+/// keeps the process, so a child that inherits the process environment names the conversation
+/// that ended: `codescout box scratch` then looks for a box that the start hook never made, and
+/// the commit hooks stamp the old `Session-Id`. `serving` is the principal that makes this call:
+/// the conversation id, or `<conversation>/<agent>` for a subagent, which shares its root's box.
+///
+/// Only a server that Claude Code spawned (`process_id` set) corrects its children. An id that
+/// the box CLI would not accept as an owner leaves the inherited value in place.
+pub(crate) fn claude_conversation_env(
+    process_id: Option<&str>,
+    serving: Option<&str>,
+) -> Option<String> {
+    process_id.filter(|id| !id.is_empty())?;
+    let root = serving?.split('/').next()?;
+    crate::cli::boxes::core::Session::valid_owner_id(root).then(|| root.to_string())
+}
+
+/// Run `future` so that every shell it spawns carries `session` as `CLAUDE_CODE_SESSION_ID`.
+/// With `None` the future runs unchanged.
+pub(crate) async fn scope_claude_session<F: Future>(
+    session: Option<String>,
+    future: F,
+) -> F::Output {
+    match session {
+        Some(session) => CLAUDE_SESSION.scope(session, future).await,
+        None => future.await,
+    }
+}
+
 /// Apply only to this command. Background commands capture their environment
 /// before their supervisor task is spawned; the request scope is never shared.
 ///
@@ -171,6 +207,7 @@ pub(crate) fn apply_to_shell(command: &mut tokio::process::Command) -> anyhow::R
     INVOCATION
         .try_with(|identity| identity.apply(command))
         .unwrap_or(Ok(()))?;
+    let _ = CLAUDE_SESSION.try_with(|session| command.env("CLAUDE_CODE_SESSION_ID", session));
     put_on_path(command, super::self_path::link_dir());
     super::provenance_fence_context::apply_to_shell(command)
 }
@@ -236,6 +273,70 @@ mod tests {
         );
         assert_eq!(environment[OsStr::new("CODEX_THREAD_ID")], None);
         assert_eq!(environment[OsStr::new("CODEX_VERSION")], None);
+    }
+
+    fn session_env(command: &tokio::process::Command) -> Option<Option<String>> {
+        command
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new("CLAUDE_CODE_SESSION_ID"))
+            .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    /// `/clear` mints a new conversation id and keeps the server process, so a child that
+    /// inherits the process environment names the conversation that ended.
+    #[tokio::test]
+    async fn a_shell_gets_the_serving_conversation_not_the_spawn_id() {
+        let mut command = tokio::process::Command::new("unused");
+        let id = claude_conversation_env(Some("spawn-id"), Some("new-conv"));
+        scope_claude_session(id, async { apply_to_shell(&mut command).unwrap() }).await;
+        assert_eq!(
+            session_env(&command),
+            Some(Some("new-conv".to_string())),
+            "the child must carry the serving conversation"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_subagent_shell_gets_its_root_conversation() {
+        let mut command = tokio::process::Command::new("unused");
+        let id = claude_conversation_env(Some("spawn-id"), Some("conv-9/agent-3"));
+        scope_claude_session(id, async { apply_to_shell(&mut command).unwrap() }).await;
+        assert_eq!(session_env(&command), Some(Some("conv-9".to_string())));
+    }
+
+    #[tokio::test]
+    async fn outside_a_scope_the_shell_keeps_the_inherited_environment() {
+        let mut command = tokio::process::Command::new("unused");
+        apply_to_shell(&mut command).unwrap();
+        assert_eq!(
+            session_env(&command),
+            None,
+            "nothing is set outside a scope"
+        );
+    }
+
+    #[test]
+    fn only_a_claude_server_with_a_valid_conversation_overrides() {
+        // No Claude id in the process: Codex, a script, or a test. Nothing to correct.
+        assert_eq!(claude_conversation_env(None, Some("conv")), None);
+        assert_eq!(claude_conversation_env(Some(""), Some("conv")), None);
+        // Nobody identifies the caller.
+        assert_eq!(claude_conversation_env(Some("spawn"), None), None);
+        // An id the box CLI would not accept as an owner: leave the inherited one.
+        for bad in [
+            "", "/agent", "-lead", "a b", "a;b", "_codex-x", "a\nb", "../x",
+        ] {
+            assert_eq!(
+                claude_conversation_env(Some("spawn"), Some(bad)),
+                None,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            claude_conversation_env(Some("spawn"), Some("0a1b-2c")),
+            Some("0a1b-2c".to_string())
+        );
     }
 
     #[test]

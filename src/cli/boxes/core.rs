@@ -272,7 +272,7 @@ impl Session {
         owner.strip_prefix(Self::CODEX_BATCH_PREFIX)
     }
 
-    pub(super) fn valid_owner_id(id: &str) -> bool {
+    pub(crate) fn valid_owner_id(id: &str) -> bool {
         !id.is_empty()
             && !id.starts_with('-')
             && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')

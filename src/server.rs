@@ -285,6 +285,11 @@ pub struct CodeScoutServer {
     /// — exactly the case the env var exists to disambiguate.
     /// docs/issues/archive/2026-08-16-usage-db-attributes-calls-to-a-shared-session-id-file.md
     cc_session_id: String,
+    /// `CLAUDE_CODE_SESSION_ID` as this process started with it: the value every child inherits.
+    /// `None` when Claude Code did not spawn this server. A shell that a tool call starts gets
+    /// the serving conversation instead, but only when this is set
+    /// (`invocation_context::claude_conversation_env`).
+    spawn_session_id: Option<String>,
     /// Resolved conversation identity for the guide ledger. Distinct from
     /// `cc_session_id`, which is usage-correlation only.
     ///
@@ -577,8 +582,10 @@ impl CodeScoutServer {
                 (!idle_ttl.is_zero()).then_some(idle_ttl),
             ),
         };
-        // `codescout box` runs under this id for the life of the process: a `/clear` changes the
-        // ledger's key, not the environment of the commands this server starts.
+        // A `/clear` changes the ledger's key, not this process's environment. A command that
+        // `run_command` starts gets the serving conversation in `CLAUDE_CODE_SESSION_ID`
+        // (`invocation_context::scope_claude_session`), so `codescout box` runs under the
+        // spawn id only for a shell that did not come through a tool call.
         guide_ledger.set_cli_session(env.cc_session_id.clone());
         let guide_hints_emitted = Arc::new(parking_lot::Mutex::new(guide_ledger));
         // A non-empty ledger at construction means a prior server already served
@@ -640,6 +647,7 @@ impl CodeScoutServer {
             #[cfg(target_os = "linux")]
             observation_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             cc_session_id,
+            spawn_session_id: env.cc_session_id.clone(),
             session_key,
             rendezvous,
             guide_rearm,
@@ -2447,7 +2455,9 @@ impl CodeScoutServer {
                 .ok()
         };
 
-        let recorded_session = serving_session.unwrap_or_else(|| self.cc_session_id.clone());
+        let recorded_session = serving_session
+            .clone()
+            .unwrap_or_else(|| self.cc_session_id.clone());
         let recorder = UsageRecorder::new(
             self.agent.clone(),
             self.debug,
@@ -2527,6 +2537,15 @@ impl CodeScoutServer {
 
         let tool_call_fut = crate::tools::invocation_context::scope(native, tool_call_fut);
 
+        // A spawned shell inherits the id this server started with, and `/clear` changes the
+        // conversation without respawning it. `serving_session` is the one this call serves.
+        let tool_call_fut = crate::tools::invocation_context::scope_claude_session(
+            crate::tools::invocation_context::claude_conversation_env(
+                self.spawn_session_id.as_deref(),
+                serving_session.as_deref(),
+            ),
+            tool_call_fut,
+        );
         let mut result_meta = None;
         let tool_call_fut = crate::tools::provenance_fence_context::scope(
             &ctx,
@@ -16484,6 +16503,50 @@ mod guide_hint_tests {
         assert!(
             !server.live_ledger().lock().contains("librarian"),
             "a tool call must poll the rendezvous and re-arm for the new conversation"
+        );
+    }
+
+    /// The wiring: a shell that a tool call starts after a `/clear` carries the conversation the
+    /// rendezvous names, not the id this server was spawned with. `apply_to_shell` is covered by its
+    /// own tests; this one fails when `call_tool_inner` stops scoping the id.
+    #[tokio::test]
+    async fn a_shell_started_after_a_clear_carries_the_new_conversation_id() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let servers = tempfile::tempdir().unwrap();
+        let env = ServerEnv {
+            session_id_explicit: Some("conv-A".to_string()),
+            cc_session_id: Some("spawn-old".to_string()),
+            servers_dir: Some(servers.path().to_path_buf()),
+            librarian: crate::server::test_support::librarian_env(dir.path()),
+            ..test_env(dir.path())
+        };
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let server =
+            CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
+
+        let slot = servers.path().join(format!("{}.json", std::process::id()));
+        let mut entry: crate::tools::rendezvous::Entry =
+            serde_json::from_str(&std::fs::read_to_string(&slot).unwrap()).unwrap();
+        entry.session = Some("convB0".to_string());
+        entry.hook_at = Some(chrono::Utc::now());
+        std::fs::write(&slot, serde_json::to_string(&entry).unwrap()).unwrap();
+        filetime::set_file_mtime(&slot, filetime::FileTime::from_unix_time(2_000_000_000, 0))
+            .unwrap();
+
+        let result = server
+            .call_tool_by_name(
+                "run_command",
+                json!({ "command": "printf 'sid=[%s]' \"$CLAUDE_CODE_SESSION_ID\"" }),
+            )
+            .await
+            .expect("dispatch ok");
+        let text = all_text(&result);
+        assert!(
+            text.contains("sid=[convB0]"),
+            "the shell must carry the conversation after the /clear: {text}"
         );
     }
 

@@ -133,10 +133,10 @@ pub struct GuideLedger {
     /// something the model was taught. Read by `engines::emitters::emit_session_opener`,
     /// which ships a subagent the short bootstrap body.
     caller_is_subagent: bool,
-    /// The session id under which `codescout box` runs for this conversation: the one the server was
-    /// spawned with, which a command run from the server reads in `CLAUDE_CODE_SESSION_ID` and which a
-    /// `/clear` does not change (it mints a new conversation id and keeps the process). The box CLI
-    /// keeps its own ledger `box-<id>` under it. `None` when the server has none.
+    /// The session id this server was spawned with. Before a `/clear`, `codescout box` runs under
+    /// it; a command that `run_command` starts after a `/clear` carries the new conversation id
+    /// (`invocation_context::scope_claude_session`), so the box ledgers of both ids are re-armed.
+    /// The box CLI keeps its own ledger `box-<id>` under it. `None` when the server has none.
     cli_session: Option<String>,
     /// Set once, when a server starts against a ledger that a prior server already
     /// filled: the model holds the bootstrap guide from before the restart, so the
