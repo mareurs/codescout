@@ -104,13 +104,7 @@ pub fn resident_repo_root_under(start: &Path, root: &Path) -> Result<PathBuf, St
             start.display()
         )
     })?);
-    let common = PathBuf::from(
-        git(
-            start,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )
-        .map_err(|_| "git cannot name the common directory; use git 2.31 or newer".to_string())?,
-    );
+    let common = common_dir(start)?;
     let main = if common.file_name().is_some_and(|n| n == ".git") {
         common.parent().unwrap_or(&common).to_path_buf()
     } else {
@@ -138,6 +132,24 @@ pub fn resident_repo_root_under(start: &Path, root: &Path) -> Result<PathBuf, St
         }
     }
     Ok(resolved_root.join(repo))
+}
+
+/// The absolute git common directory of the checkout that holds `start`: the one value the main
+/// checkout and its linked worktrees share.
+fn common_dir(start: &Path) -> Result<PathBuf, String> {
+    git(
+        start,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .map(PathBuf::from)
+    .map_err(|_| "git cannot name the common directory; use git 2.31 or newer".to_string())
+}
+
+/// Which repository the checkout that holds `start` belongs to: its git common directory, resolved
+/// as the resident root resolves paths. The scratch folder is keyed by the checkout's folder name,
+/// so two repositories of one name share it; this value tells their boxes apart.
+pub fn checkout_id(start: &Path) -> Result<String, String> {
+    Ok(resolve(&common_dir(start)?).display().to_string())
 }
 
 /// `realpath -m`: canonicalise the longest existing prefix, then join the rest, resolving `.` and

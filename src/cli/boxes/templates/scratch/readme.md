@@ -32,4 +32,4 @@ Notes of one agent session, outside git. Nothing here is committed. While the se
 - `friction`: a call cost you a turn or a codescout surface misled you; `promote` files it in `frictions`.
 - `residual`: work you leave undone; `promote` files it in `residuals`.
 
-A `friction` or `residual` that is open when the session is gone is promoted by the next `codescout box`.
+A `friction` or `residual` open when the session is gone is promoted by the next `codescout box` in the main checkout, an hour after the last write, where the repository has a `frictions`/`residuals` target.

@@ -55,6 +55,11 @@ const PROMOTED: &str = "promoted";
 /// The kind of an entry added without `--kind`.
 const DEFAULT_KIND: &str = "note";
 
+/// The file in a box folder, beside `docs/`, that holds [`resident::checkout_id`] of the checkout
+/// that made the box. The box folder is shared by every repository of one folder name; the promote
+/// step of the root view moves only a box whose record is its own.
+const CHECKOUT_RECORD: &str = "checkout";
+
 // cap-class: NOT_A_CAP — bounds the attempts to find a free key for one add; when every suffix is
 // taken the add is refused by name, and nothing is cut short
 const MAX_KEY_SUFFIX: u32 = 100;
@@ -200,7 +205,7 @@ async fn run_in(
         return scratch.missing(verb == "list");
     }
     let done = match verb {
-        "add" => scratch.add(rest, stdin),
+        "add" => scratch.add(rest, stdin, Some(place.root)),
         "list" => read::list_in(&dir, SCRATCH, rest, json, false),
         "show" => read::show_named(&dir, SCRATCH, &scratch.named(), rest, json),
         "close" => scratch.close(rest, stdin),
@@ -304,6 +309,21 @@ fn target_of(root: &Path, kind: &str, to: Option<&str>) -> Result<String, String
         .unwrap_or_else(|| named.to_string()))
 }
 
+/// Why the checkout `root` has no default target for `kind`, in one line: `Some` only for a kind
+/// of [`PROMOTE_TARGETS`] whose target ([`target_of`] with no `--to`) names no collection that loads.
+/// It says what to do: promote with `--to`, or set the role.
+fn no_target_text(root: &Path, kind: &str) -> Option<String> {
+    let (_, role) = PROMOTE_TARGETS.iter().find(|(k, _)| *k == kind)?;
+    let found = target_of(root, kind, None)
+        .ok()
+        .and_then(|to| target_collections(root, &to));
+    found.is_none().then(|| {
+        format!(
+            "no target for {kind} here: promote it with --to <box>/<collection>, or set {role} = \"<box>/<collection>\" in .codescout/box/roles.toml"
+        )
+    })
+}
+
 /// Whether a declared field of type `ty` takes `value`: a free scalar or list does, an enum when it
 /// lists the value or `add` reads the value as one it lists (`med` as `medium`); any other type is
 /// left to the caller to name.
@@ -391,8 +411,11 @@ impl Scratch<'_> {
     }
 
     /// Make the box from the template `scratch` when it has no readme; whether this call made it.
-    /// A readme another call wrote first is kept.
-    fn ensure(&self) -> Result<bool, String> {
+    /// A readme another call wrote first is kept. With `root` (the checkout the box belongs to), the
+    /// repository it belongs to is recorded in [`CHECKOUT_RECORD`] after the readme: the folder is
+    /// shared by every repository of that folder name, and the promote step of the root view moves
+    /// only the boxes of its own.
+    fn ensure(&self, root: Option<&Path>) -> Result<bool, String> {
         let readme = self.readme();
         if readme.is_file() {
             return Ok(false);
@@ -414,7 +437,13 @@ impl Scratch<'_> {
                 .join(" | ")
         })?;
         match write_new_utf8(&readme, &text) {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                // A box with no record is never promoted; it expires as before.
+                if let Some(id) = root.and_then(|r| resident::checkout_id(r).ok()) {
+                    let _ = atomic_write(&self.dir.join(CHECKOUT_RECORD), &format!("{id}\n"));
+                }
+                Ok(true)
+            }
             Err(e)
                 if e.kind() == std::io::ErrorKind::AlreadyExists
                     && readme.symlink_metadata().is_ok() =>
@@ -428,8 +457,15 @@ impl Scratch<'_> {
         }
     }
 
-    /// `add --title T [--kind K] [--text body SOURCE]`: one entry, under the first free key.
-    fn add(&self, args: &[String], stdin: &mut dyn Read) -> Result<Outcome, anyhow::Error> {
+    /// `add --title T [--kind K] [--text body SOURCE]`: one entry, under the first free key. `root` is
+    /// the checkout of the call: the box records it when this add makes the box ([`Scratch::ensure`]),
+    /// and a friction or residual is answered with a line when that checkout has no target for it.
+    fn add(
+        &self,
+        args: &[String],
+        stdin: &mut dyn Read,
+        root: Option<&Path>,
+    ) -> Result<Outcome, anyhow::Error> {
         let (mut title, mut kind, mut body) = (None, None, None);
         let mut notes = Vec::new();
         let mut i = 0;
@@ -472,7 +508,7 @@ impl Scratch<'_> {
                 "add needs a title; codescout box scratch add --title <t>",
             ));
         };
-        let made = match self.ensure() {
+        let made = match self.ensure(root) {
             Ok(made) => made,
             Err(why) => return Ok(not_done(self.json, &why)),
         };
@@ -519,6 +555,9 @@ impl Scratch<'_> {
                 self.id,
                 self.dir.display()
             ));
+        }
+        if let Some(line) = root.and_then(|r| no_target_text(r, &kind)) {
+            notes.push(line);
         }
         let stdout = if self.json {
             format!(
@@ -776,6 +815,11 @@ impl Scratch<'_> {
                     found.key, found.status
                 ),
             ));
+        }
+        if to.is_none() {
+            if let Some(why) = no_target_text(place.root, &found.kind) {
+                return Ok(not_done(self.json, &why));
+            }
         }
         let to = match target_of(place.root, &found.kind, to.as_deref()) {
             Ok(to) => to,
@@ -1251,6 +1295,9 @@ const BUDGET_SPENT: &str = "time budget spent";
 /// The cause of an entry left open because another writer held the project write lock.
 const LOCK_BUSY: &str = "write lock busy";
 
+/// The cause of an entry left open because the derived index of the checkout is not built.
+const INDEX_COLD: &str = "index cold";
+
 /// What the promote step of the root view did with one scratch box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Promoted {
@@ -1263,9 +1310,10 @@ pub(super) struct Promoted {
 
 impl Promoted {
     fn line(&self) -> String {
+        let id8: String = self.session.chars().take(8).collect();
         let mut line = format!(
-            "scratch: {}: promoted {}, left open {}",
-            self.session, self.promoted, self.left
+            "scratch: {id8}: promoted {}, left open {}",
+            self.promoted, self.left
         );
         if let Some(cause) = &self.cause {
             let _ = write!(line, " ({cause})");
@@ -1321,6 +1369,7 @@ pub(super) async fn promote_dead_in(
         lock_root: crate::cli::write_lock::lock_root_for(root, root),
         mover: Mover::RootView { caller: own },
         halt: None,
+        checkout: resident::checkout_id(root).ok(),
     };
     let mut all = Vec::new();
     for id in session_box_ids(boxes_dir, own) {
@@ -1332,20 +1381,24 @@ pub(super) async fn promote_dead_in(
 }
 
 /// One run of the promote step: where it files, until when it may run, which lock it must find
-/// free, who it says moved the entries, and the cause that stopped it, once one did.
+/// free, who it says moved the entries, the cause that stopped it, once one did, and which
+/// repository it files for ([`resident::checkout_id`]; `None` when git cannot say, and then no box
+/// is its own).
 struct PromoteStep<'a> {
     place: &'a Place<'a>,
     deadline: Instant,
     lock_root: PathBuf,
     mover: Mover<'a>,
     halt: Option<&'static str>,
+    checkout: Option<String>,
 }
 
 impl PromoteStep<'_> {
     /// The box of `id`: what was done, or `None` when it was left alone or held no open entry to
     /// promote. A live session's box, a box with a file changed less than
     /// [`SCRATCH_FRESH_GUARD_SECS`] ago and a box that cannot be read are left alone (the sweep of
-    /// the view reports the last).
+    /// the view reports the last), as is a box that does not record this checkout's repository
+    /// ([`CHECKOUT_RECORD`]).
     async fn promote_box(
         &mut self,
         boxes_dir: &Path,
@@ -1357,6 +1410,13 @@ impl PromoteStep<'_> {
             return None;
         }
         let dir = boxes_dir.join(id);
+        // The folder is shared by every repository of one folder name: a box another repository
+        // made, and one that records no repository (an older binary made it), is not this step's.
+        let recorded = std::fs::read_to_string(dir.join(CHECKOUT_RECORD)).ok();
+        match (&self.checkout, recorded) {
+            (Some(own), Some(recorded)) if recorded.trim_end() == own => {}
+            _ => return None,
+        }
         // A clock that puts a file in the future makes it fresh, as in `sweep_one`.
         let newest = newest_mtime(&dir).ok()??;
         if now.duration_since(newest).unwrap_or_default().as_secs() < SCRATCH_FRESH_GUARD_SECS {
@@ -1435,6 +1495,12 @@ impl PromoteStep<'_> {
                 .mark_promoted(loaded, &found, &to, &target_key)
                 .map_err(|_| "cannot mark the scratch entry".to_string());
         }
+        // A cold derived index is built by the add below, on a thread that a spent budget cannot
+        // cancel: the root view would then outlast the 3000 ms the hook gives it. A later write
+        // builds it, and a later root view promotes.
+        if !crate::librarian::derived::reader::is_built(root) {
+            return Err(self.stop(INDEX_COLD));
+        }
         // Try the lock once: a free one is taken and dropped, a held one stops the step. The `add`
         // below takes it again, with its own wait, bounded by what is left of the budget.
         match crate::cli::write_lock::take_at(
@@ -1453,24 +1519,46 @@ impl PromoteStep<'_> {
             Ok(Err(_)) => return Err(format!("error writing {to}")),
             Ok(Ok(out)) => out,
         };
-        if out
-            .stdout
-            .contains(&format!("scratch entry {}: promoted", found.key))
-        {
-            Ok(())
-        } else if out.stdout.contains("a live entry already has this title") {
-            Err(format!("{to} holds a live entry with this title"))
-        } else if out.code != 2 && target_key_of(&out.stdout, false).is_some() {
-            Err("filed, and the scratch entry is not marked".to_string())
-        } else {
-            Err(format!("{to} refused it"))
-        }
+        settled(root, scratch, loaded, &found, &to, &out)
     }
 
     /// Stop the step for `cause`: every entry after this one stays open with it.
     fn stop(&mut self, cause: &'static str) -> String {
         self.halt = Some(cause);
         cause.to_string()
+    }
+}
+
+/// What the answer `out` of the target's `add` for the entry `found` means for the step: filed and
+/// marked, or the short cause the entry stays open. A refusal for a live entry with this title may
+/// be the twin another root view filed a moment ago (its `**Promoted from:**` line is this entry's):
+/// the target is read again, and that entry marks the source.
+fn settled(
+    root: &Path,
+    scratch: &Scratch<'_>,
+    loaded: &LoadedCollection,
+    found: &Found,
+    to: &str,
+    out: &Outcome,
+) -> Result<(), String> {
+    if out
+        .stdout
+        .contains(&format!("scratch entry {}: promoted", found.key))
+    {
+        Ok(())
+    } else if out.stdout.contains("a live entry already has this title") {
+        match target_collections(root, to)
+            .and_then(|targets| filed_before(root, &targets, found, scratch.id))
+        {
+            Some(target_key) => scratch
+                .mark_promoted(loaded, found, to, &target_key)
+                .map_err(|_| "cannot mark the scratch entry".to_string()),
+            None => Err(format!("{to} holds a live entry with this title")),
+        }
+    } else if out.code != 2 && target_key_of(&out.stdout, false).is_some() {
+        Err("filed, and the scratch entry is not marked".to_string())
+    } else {
+        Err(format!("{to} refused it"))
     }
 }
 
@@ -1704,7 +1792,7 @@ pub(super) fn add_for_test(dir: &Path, id: &str, title: &str) {
         today: Utc::now().date_naive(),
     };
     let args = ["--title".to_string(), title.to_string()];
-    let out = scratch.add(&args, &mut "".as_bytes()).unwrap();
+    let out = scratch.add(&args, &mut "".as_bytes(), None).unwrap();
     assert_eq!(out.code, 0, "{out:?}");
 }
 
@@ -1813,6 +1901,61 @@ mod tests {
         let node = loaded.node();
         let entry = node.entries.iter().find(|e| e.key.as_str() == key).unwrap();
         entry.meta.status.clone()
+    }
+
+    /// The line `add` of a friction or residual appends where the checkout has no target for it.
+    const NO_FRICTION_TARGET: &str = "no target for friction here: promote it with --to <box>/<collection>, or set frictions = \"<box>/<collection>\" in .codescout/box/roles.toml";
+
+    // mutation: say it for a note, say it where the target exists, or leave it out where it does
+    // not.
+    #[tokio::test]
+    async fn add_of_a_friction_says_when_the_checkout_has_no_target_for_it() {
+        let t = T::new();
+        let note = t.call(&session("s-1"), &["add", "--title", "N"], "").await;
+        assert!(!note.stdout.contains("no target"), "{note:?}");
+        let args = ["add", "--kind", "friction", "--title", "F"];
+        let out = t.call(&session("s-1"), &args, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains(NO_FRICTION_TARGET), "{out:?}");
+        // A residual names its own role.
+        let out = t
+            .call(
+                &session("s-1"),
+                &["add", "--kind", "residual", "--title", "R"],
+                "",
+            )
+            .await;
+        assert!(out.stdout.contains("no target for residual here: promote it with --to <box>/<collection>, or set residuals = "), "{out:?}");
+        // A collection of the bare name is a target; so is a role.
+        t.checkout.write(
+            "docs/boxes/quality/frictions/readme.md",
+            "---\ntitle: C\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+        );
+        let out = t.call(&session("s-2"), &args, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!out.stdout.contains("no target"), "{out:?}");
+    }
+
+    // mutation: refuse in `add`'s unknown-box words, which name neither the role file nor `--to`.
+    #[tokio::test]
+    async fn promote_with_no_target_names_the_role_file_and_the_to_form() {
+        let t = T::new();
+        let key = t
+            .call(
+                &session("s-1"),
+                &["add", "--kind", "friction", "--title", "F"],
+                "",
+            )
+            .await
+            .stdout
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains(NO_FRICTION_TARGET), "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &key), "open");
     }
 
     // mutation: write the entry under the checkout root instead of the resident folder.
@@ -3342,7 +3485,8 @@ mod promote_dead_tests {
             );
         }
 
-        /// An opted-in checkout, every file committed.
+        /// An opted-in checkout, every file committed, and its derived index built: the state of a
+        /// checkout that has been written before (a cold index stops the promote step).
         fn commit_all(&self) {
             self.checkout
                 .write(".gitignore", "/.codescout/derived.db*\n");
@@ -3351,6 +3495,7 @@ mod promote_dead_tests {
             self.git(&["config", "user.email", "t@example.com"]);
             self.git(&["add", "-A"]);
             self.git(&["commit", "-q", "-m", "fixture"]);
+            crate::librarian::derived::reader::open_fresh(self.checkout.path()).unwrap();
         }
 
         fn git(&self, args: &[&str]) -> String {
@@ -3611,6 +3756,68 @@ mod promote_dead_tests {
         assert!(p.filed("runtime/residuals").is_empty());
     }
 
+    // mutation: promote a box whatever repository made it. The scratch folder is keyed by the folder
+    // name of the main checkout, so two repositories of one name share it; the second repository
+    // here is given the folder of the first as such.
+    #[tokio::test]
+    async fn a_box_another_repository_made_is_promoted_only_by_its_own() {
+        let x = P::new();
+        x.collection(
+            "quality/frictions",
+            "friction",
+            &format!("commit: batched\n{SEVERITY}"),
+        );
+        x.commit_all();
+        let key = x.add("gone-1", "friction", "Private to x").await;
+        let recorded = std::fs::read_to_string(x.boxes().join("gone-1").join(CHECKOUT_RECORD))
+            .expect("the add that made the box recorded its repository");
+        assert_eq!(
+            recorded.trim_end(),
+            resident::checkout_id(x.checkout.path()).unwrap()
+        );
+        let y = P::new();
+        y.collection(
+            "quality/frictions",
+            "friction",
+            &format!("commit: batched\n{SEVERITY}"),
+        );
+        y.commit_all();
+        let rec = Recorder::new(Some("caller-1".to_string()), None);
+        let seen_by_y = promote_dead_in(
+            y.checkout.path(),
+            &x.boxes(),
+            Some("caller-1"),
+            &dead,
+            &rec,
+            x.now,
+            SCRATCH_PROMOTE_BUDGET,
+        )
+        .await;
+        assert!(seen_by_y.is_empty(), "{seen_by_y:?}");
+        assert_eq!(x.status("gone-1", &key), "open");
+        assert!(y.filed("quality/frictions").is_empty());
+        // The repository that made it promotes it.
+        let lines = x.promote(Some("caller-1"), &dead, &rec).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(x.status("gone-1", &key), "promoted");
+        assert_eq!(x.filed("quality/frictions").len(), 1);
+        assert!(y.filed("quality/frictions").is_empty());
+    }
+
+    // mutation: promote a box that records no repository (an older binary made it).
+    #[tokio::test]
+    async fn a_box_with_no_repository_record_is_not_promoted() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Older binary").await;
+        std::fs::remove_file(p.boxes().join("gone-1").join(CHECKOUT_RECORD)).unwrap();
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(p.status("gone-1", &key), "open");
+        assert!(p.filed("runtime/residuals").is_empty());
+    }
+
     // mutation: abort the sweep at the first refusal, or let the error of one box drop the line of
     // the next.
     #[tokio::test]
@@ -3743,6 +3950,81 @@ mod promote_dead_tests {
         assert_eq!(std::fs::read(&target).unwrap(), filed);
     }
 
+    // mutation: the root view that meets the twin its rival filed a moment ago says the target holds
+    // a foreign entry with this title, and leaves the source open.
+    #[tokio::test]
+    async fn a_twin_with_this_entrys_provenance_is_the_entry_promoted_not_a_foreign_one() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let dir = p.boxes().join("gone-1");
+        let scratch = Scratch {
+            dir: &dir,
+            id: "gone-1",
+            own: false,
+            json: false,
+            today: Utc::now().date_naive(),
+        };
+        let loaded = scratch.load().unwrap();
+        let found = scratch.entry(&loaded, &key).unwrap();
+        // The refusal our add got, because the rival's entry was filed between our check and our add.
+        let refused = Outcome {
+            code: 2,
+            stdout: "NOT DONE: a live entry already has this title\n".to_string(),
+        };
+        let root = p.checkout.path();
+        assert_eq!(
+            settled(
+                root,
+                &scratch,
+                &loaded,
+                &found,
+                "runtime/residuals",
+                &refused
+            ),
+            Err("runtime/residuals holds a live entry with this title".to_string()),
+            "no twin of this entry yet"
+        );
+        file_residual(
+            &p,
+            "Left over",
+            &format!(
+                "What happened.\n\n**Promoted from:** scratch box of session gone-1, entry {key} (moved by the root view of session rival)\n"
+            ),
+        )
+        .await;
+        assert_eq!(
+            settled(
+                root,
+                &scratch,
+                &loaded,
+                &found,
+                "runtime/residuals",
+                &refused
+            ),
+            Ok(())
+        );
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        assert_eq!(p.filed_names("runtime/residuals").len(), 1);
+    }
+
+    // mutation: print the whole session id in the line of the promote step.
+    #[tokio::test]
+    async fn the_promote_line_names_the_session_by_its_first_eight_characters() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        p.add(
+            "0a1b2c3d-1111-2222-3333-444455556666",
+            "residual",
+            "Left over",
+        )
+        .await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: 0a1b2c3d: promoted 1, left open 0"]);
+    }
+
     // mutation: mark the source on any duplicate title, without the provenance line of this entry.
     #[tokio::test]
     async fn a_duplicate_title_without_this_entrys_provenance_leaves_the_source_open() {
@@ -3772,6 +4054,44 @@ mod promote_dead_tests {
         assert_eq!(std::fs::read(p.entry_path("gone-1", &key)).unwrap(), source);
         assert_eq!(p.filed_names("runtime/residuals"), [name]);
         assert_eq!(std::fs::read(&target).unwrap(), filed);
+    }
+
+    // mutation: skip the probe; the add then builds the index on a thread that the budget cannot
+    // cancel, and the root view outlasts the hook's 3000 ms.
+    #[tokio::test]
+    async fn a_cold_derived_index_leaves_the_entries_open_and_builds_nothing() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let codescout = p.checkout.path().join(".codescout");
+        for file in std::fs::read_dir(&codescout).unwrap() {
+            let file = file.unwrap().path();
+            if file
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("derived.db")
+            {
+                std::fs::remove_file(file).unwrap();
+            }
+        }
+        let started = Instant::now();
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines,
+            ["scratch: gone-1: promoted 0, left open 1 (index cold)"]
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the step returns at once"
+        );
+        assert_eq!(p.status("gone-1", &key), "open");
+        assert!(p.filed("runtime/residuals").is_empty());
+        assert!(
+            !crate::librarian::derived::schema::derived_catalog_in(p.checkout.path()).exists(),
+            "nothing built the index"
+        );
     }
 
     // mutation: wait on the write lock, or drop the probe; the step then blocks for the holder's

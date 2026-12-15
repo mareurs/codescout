@@ -4,6 +4,14 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Added — `codescout box scratch` takes `plan`, `friction` and `residual`; the root view promotes a dead session's frictions and residuals
+
+- **Kinds.** A scratch box takes `plan` beside `note`, `todo`, `question` and `ruling`, and `friction` and `residual`. A scratch box that already exists keeps its four kinds until its session ends.
+- **Default targets.** `scratch promote <entry>` with no `--to` files a `friction` in `frictions` and a `residual` in `residuals`: a role of `.codescout/box/roles.toml`, or a collection of that bare name. `--to` also takes a role. Where the repository has no such target, `scratch add --kind friction|residual` says so in one line, and `promote` names the `--to` form and the role file.
+- **The bare root view promotes.** `codescout box` files the open `friction` and `residual` entries of the scratch boxes of sessions that are gone, one hour after the box's last write. It runs only in the main checkout, only where a target exists and only for boxes this checkout made (the box records its git common directory), within 1500 ms, and it files nothing twice. Each box gets one line.
+- **Known limit.** A scratch box made by an earlier binary has no checkout record: it is not promoted and expires as before.
+- **Release order.** Install the binary before the `codescout-companion` plugin that tells sessions about these kinds.
+
 ### Removed — the migration source (breaking)
 
 - `codescout cutover`, `codescout derive-shadow` and `doctor fix=export_augmentations` are gone. `doctor` with a `fix` argument (or `--fix`) refuses in one line and writes nothing. `trackers apply` no longer reads an old catalog; it accepts and ignores `--no-old-catalog` and `--old-root`.

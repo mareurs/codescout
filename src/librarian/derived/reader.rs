@@ -113,6 +113,34 @@ pub(crate) async fn warm(git_root: &Path) {
     }
 }
 
+/// Whether the derived index of the checkout at `git_root` is built, or none is wanted. A cold index
+/// (no file, or one whose build never finished: `history_meta` holds no row of this build's parse
+/// version) costs a full build of 12 to 26 s on a repository of 9,000 files, and a build on a
+/// blocking thread cannot be cancelled: a caller that needs to answer within seconds asks first
+/// and skips what would build it. An index that is built but behind `HEAD`, or the working tree,
+/// counts as built: [`open_fresh`] brings it forward in about 0.4 s.
+///
+/// A read-only probe: it takes no lock, writes nothing and builds nothing. A checkout that has not
+/// opted in has no index to build (as [`warm`]), and counts as built; so does one whose opt-in git
+/// cannot read, which [`warm`] leaves to the write's own read.
+pub(crate) fn is_built(git_root: &Path) -> bool {
+    if !super::guard::opted_in(git_root).unwrap_or(false) {
+        return true;
+    }
+    Connection::open_with_flags(
+        derived_catalog_in(git_root),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .and_then(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM history_meta WHERE parser_version = ?1",
+            [PARSER_VERSION],
+            |row| row.get::<_, i64>(0),
+        )
+    })
+    .is_ok_and(|rows| rows > 0)
+}
+
 /// [`open_fresh`] with the seeding of a new linked worktree's index switched on or off: a test
 /// builds the oracle of a worktree with it off.
 #[cfg(test)]
@@ -464,6 +492,39 @@ mod tests {
             !exists(&fx.root.join(".codescout")),
             "and nothing else is created either"
         );
+    }
+
+    // mutation: count a missing file, a catalog with no history row, or a catalog of another parse
+    // version as built; or let the probe build, or refuse a checkout that has not opted in.
+    #[test]
+    fn is_built_reads_the_catalog_and_builds_nothing() {
+        let fx = checkout_of(&two_commits());
+        assert!(!is_built(&fx.root), "no file: cold");
+        assert!(!exists(&index_file(&fx.root)), "the probe built nothing");
+        open_fresh(&fx.root).unwrap();
+        assert!(is_built(&fx.root), "a built index");
+        // A commit that leaves the index behind does not make it cold: a refresh brings it forward.
+        write(&fx.root, "docs/b.md", A_V1);
+        commit_all(&fx.root, "more");
+        assert!(is_built(&fx.root), "behind HEAD still counts as built");
+        let conn = Connection::open(index_file(&fx.root)).unwrap();
+        conn.execute("UPDATE history_meta SET parser_version = 'older'", [])
+            .unwrap();
+        assert!(
+            !is_built(&fx.root),
+            "another parse version is rebuilt: cold"
+        );
+        conn.execute("DELETE FROM history_meta", []).unwrap();
+        assert!(!is_built(&fx.root), "a build that never finished: cold");
+    }
+
+    // mutation: refuse a checkout that has not opted in; nothing builds it, so nothing waits.
+    #[test]
+    fn is_built_is_true_where_nothing_would_be_built() {
+        let fx = checkout_of(&[vec![("docs/a.md", A_V1)]]);
+        write(&fx.root, ".git/info/exclude", "/.codescout/derived.db*\n");
+        assert!(is_built(&fx.root), "not opted in");
+        assert!(is_built(&fx.root.join("nowhere")), "not a checkout");
     }
 
     // mutation: let `warm` panic on the refusal of the open, or of the opt-in check.

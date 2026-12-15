@@ -54,7 +54,10 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 
 - It runs only in the main checkout. A linked worktree promotes nothing, so a discarded branch cannot swallow an entry.
 - A box last written less than `SCRATCH_FRESH_GUARD_SECS` (an hour) ago waits, so a thread that still runs is not emptied.
+- It moves only the boxes of its own repository. The scratch folder is keyed by the folder name of the main checkout, so two repositories of one name share it. The box that `add` makes records the git common directory of its checkout in a file `checkout` beside `docs/`; the step skips a box whose record differs from the caller's or is missing, without a line.
+- It promotes only where a target exists: a role of `.codescout/box/roles.toml` or a collection of the bare name `frictions`/`residuals`. Where none does, `scratch add --kind friction|residual` says so in one line, and `promote` with no `--to` refuses with the `--to` form and the role file.
 - It is bounded: it tries the project write lock once without waiting, and `SCRATCH_PROMOTE_BUDGET` (1500 ms) covers the whole step. What is left stays open for a later root view.
+- It never starts a build of the derived index: a cold index costs 12 to 26 s on a large repository, on a thread that the budget cannot cancel, and the hook kills the root view at 3000 ms. When `reader::is_built` says the index is not built, each entry stays open with the cause `index cold`; a later write builds the index, and a later root view promotes. Measured on a clone of 9,758 files (release build): the root view took 5.0 to 5.2 s with a cold index and a dead friction before this guard, 1.4 s after, against 1.5 s with no dead box.
 - It converges: when the target already holds a duplicate whose text carries this entry's `**Promoted from:**` line, the source is marked promoted and no second entry is filed.
 - Refusal lines are capped at 3 per root view and name a short cause.
 - The moved entry carries `**Promoted from:** scratch box of session <id>, entry <key> (moved by the root view of session <caller>)`, so a reader sees it was moved by the root view. An agent's own `promote` keeps the plain line.
@@ -96,3 +99,5 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 ## Known limit
 
 The kinds of a scratch box are validated against the readme copy the box was created with. A box that exists keeps its four kinds until its session ends; the refusal names the kinds it allows.
+
+A box made by a binary before the `checkout` record has no record: the root view does not promote it, and it expires as before (14 days, each open entry named in `expired.log`). Sessions open at rollout lose their promotion.
