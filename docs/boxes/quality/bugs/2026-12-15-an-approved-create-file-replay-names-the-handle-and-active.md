@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: open
+status: landed
 title: An approved create_file replay names the handle and active checkout instead of the written file
+anchors:
+- src/tools/create_file.rs sha256:169e2f404f57bd810f6a62fa63fb88074c96359f03d0b3b5095857a162b9f241
 created: 2026-12-15
 entry_kind: bug
 log:
 - '2026-12-15 open created codescout:anonymous'
+- '2026-12-15 open -> landed codescout:anonymous'
 severity: low
 status_since: 2026-12-15
-anchors:
-- src/tools/create_file.rs sha256:169e2f404f57bd810f6a62fa63fb88074c96359f03d0b3b5095857a162b9f241
 ---
 
 ## Summary
@@ -25,3 +26,8 @@ On `96594fdda`, `tools::core::tests::create_file_ack_replay_names_the_file_it_wr
 `create_file` now returns the resolved destination after a successful replay. The response annotators preserve a tool-supplied path and omit the checkout annotation for an explicitly external destination. The regression checks the written bytes, `abs_path`, and the absence of the two misleading fields. The targeted library run passed 174 tests. Integration verification is pending.
 
 Source friction: `quality/frictions/2026-12-14-create-file-path-ack-answers-wrote-to-project-root-and-rel`.
+
+## Fix provenance
+
+- **SHA:** `c37ce02c9bb32571d9ac1787718797e6b9b7ab81` (`fix/create-file-ack-destination`)
+- **patch-id:** `b2d90beeb5141591eb30f7184e4dc1c1f45e0a6c`
