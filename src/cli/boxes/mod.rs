@@ -3764,10 +3764,7 @@ mod tests {
             chg::store(
                 r.path(),
                 "sess-c2j",
-                &chg::Stored {
-                    taken: "2026-12-15T06:12:03Z".into(),
-                    collections: old,
-                },
+                &chg::Stored::new("2026-12-15T06:12:03Z".into(), old),
             )
             .unwrap();
             r.entry_with("k", "three", "Third", "open", "2026-11-12", false);
@@ -3816,7 +3813,7 @@ mod tests {
         }
 
         #[test]
-        fn changes_moves_the_baseline_only_for_the_collections_it_printed() {
+        fn changes_since_a_date_moves_no_baseline_and_a_plain_changes_shows_the_entry_once() {
             let r = repo();
             let hints = tempfile::tempdir().unwrap();
             let s = session("sess-c3", hints.path());
@@ -3838,6 +3835,207 @@ mod tests {
             );
             let again = ask(&r, &s, &[], false);
             assert!(again.stdout.starts_with("no changes since "), "{again:?}");
+        }
+
+        /// The changed collections an answer lists by their address line (a whole collection, a counts
+        /// line or a new-collection line), in order.
+        fn listed(stdout: &str) -> Vec<String> {
+            stdout
+                .lines()
+                .filter(|l| {
+                    !l.starts_with(' ') && l.contains('/') && !l.starts_with("changes since")
+                })
+                .map(|l| l.split_whitespace().next().unwrap().to_string())
+                .collect()
+        }
+
+        /// `n` new collections `c000/c000`, ... with one entry each.
+        fn many_collections(r: &Repo, n: usize) -> Vec<String> {
+            (0..n)
+                .map(|i| {
+                    let key = format!("c{i:03}");
+                    r.ledger(&key);
+                    r.entry_with(
+                        &key,
+                        "a",
+                        "An entry of the new collection",
+                        "open",
+                        "2026-11-10",
+                        false,
+                    );
+                    format!("{key}/{key}")
+                })
+                .collect()
+        }
+
+        // mutation: store the whole new snapshot after a cut answer, or drop the cut.
+        #[test]
+        fn changes_moves_the_baseline_only_for_the_collections_it_printed() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-cap1", hints.path());
+            first_call(&r, &s);
+            let all = many_collections(&r, 120);
+            let first = ask(&r, &s, &[], false);
+            assert_eq!(first.code, 0, "{first:?}");
+            let (body, trailer) = first.stdout.trim_end().rsplit_once('\n').unwrap();
+            assert!(
+                body.len() <= chg::CHANGES_CAP,
+                "{} bytes: the cap holds the text before the trailer",
+                body.len()
+            );
+            let printed = listed(body);
+            let (left, entries) = {
+                let words: Vec<&str> = trailer.split_whitespace().collect();
+                assert_eq!(&words[1..3], ["more", "collections"], "{trailer}");
+                assert!(trailer.ends_with("): run changes again"), "{trailer}");
+                (
+                    words[0].parse::<usize>().unwrap(),
+                    words[4].trim_start_matches('(').parse::<usize>().unwrap(),
+                )
+            };
+            assert!(left > 0 && !printed.is_empty(), "{first:?}");
+            assert_eq!(printed.len() + left, all.len(), "{first:?}");
+            assert_eq!(
+                entries, left,
+                "a new collection counts its entries: one each"
+            );
+            assert_eq!(printed, all[..printed.len()], "address order");
+            // What was left out is still unseen: the next call shows it, and not what was printed.
+            let mut seen = printed;
+            for _ in 0..10 {
+                let next = ask(&r, &s, &[], false);
+                if next.stdout.starts_with("no changes since ") {
+                    break;
+                }
+                let page = listed(&next.stdout);
+                assert!(
+                    page.iter().all(|a| !seen.contains(a)),
+                    "a printed collection shows once: {next:?}"
+                );
+                seen.extend(page);
+            }
+            assert_eq!(seen, all, "every collection shows once, in address order");
+        }
+
+        // mutation: leave the collection that shows by its counts out of the stored baseline.
+        #[test]
+        fn a_collection_over_the_cap_shows_its_counts_and_takes_its_new_baseline() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-cap2", hints.path());
+            first_call(&r, &s);
+            for i in 0..200 {
+                r.entry_with(
+                    "k",
+                    &format!("e{i:03}"),
+                    &format!("Title number {i:03}"),
+                    "open",
+                    "2026-11-12",
+                    false,
+                );
+            }
+            r.entry_with("k", "one", "First, reworded", "open", "2026-11-10", false);
+            let out = ask(&r, &s, &[], false);
+            assert!(
+                out.stdout
+                    .contains("\nk/k  +200 ~1  codescout box k/k list\n"),
+                "{out:?}"
+            );
+            assert!(!out.stdout.contains("e001"), "no entry line: {out:?}");
+            assert!(!out.stdout.contains("more collections"), "{out:?}");
+            assert!(out.stdout.len() <= chg::CHANGES_CAP, "{}", out.stdout.len());
+            let next = ask(&r, &s, &[], false);
+            assert!(next.stdout.starts_with("no changes since "), "{next:?}");
+        }
+
+        // mutation: apply the cap to `changes` only, not to `--since`.
+        #[test]
+        fn since_caps_its_answer_and_stores_nothing() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-cap3", hints.path());
+            first_call(&r, &s);
+            many_collections(&r, 120);
+            let before = std::fs::read(chg::seen_path(r.path(), "sess-cap3").unwrap()).unwrap();
+            let out = ask(&r, &s, &["--since", "2026-11-01"], false);
+            assert_eq!(out.code, 0, "{out:?}");
+            let lines: Vec<&str> = out.stdout.lines().collect();
+            let trailer = lines[lines.len() - 2];
+            assert!(
+                trailer.contains(" more collections changed (")
+                    && trailer.ends_with("): narrow the date"),
+                "{out:?}"
+            );
+            assert!(
+                lines[lines.len() - 1].starts_with("note: --since"),
+                "the note stays last: {out:?}"
+            );
+            let body_len: usize = lines[..lines.len() - 2].iter().map(|l| l.len() + 1).sum();
+            assert!(body_len <= chg::CHANGES_CAP, "{body_len}");
+            let after = std::fs::read(chg::seen_path(r.path(), "sess-cap3").unwrap()).unwrap();
+            assert_eq!(before, after, "--since stores nothing");
+        }
+
+        // mutation: leave `more` out of the JSON answer, or cap the JSON separately.
+        #[test]
+        fn the_json_answer_applies_the_same_cap_and_says_what_it_left_out() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-cap4", hints.path());
+            first_call(&r, &s);
+            let all = many_collections(&r, 120);
+            let v = parse(&ask(&r, &s, &[], true));
+            let shown = v["changed"].as_array().unwrap().len();
+            let more = &v["more"];
+            assert!(
+                shown > 0 && more["collections"].as_u64().unwrap() > 0,
+                "{v}"
+            );
+            assert_eq!(shown as u64 + more["collections"].as_u64().unwrap(), 120);
+            assert_eq!(more["entries"], more["collections"], "one entry each");
+            assert_eq!(v["changed"][0]["address"], all[0].as_str());
+            // The rest of the collections come next, and nothing is left out then.
+            let next = parse(&ask(&r, &s, &[], true));
+            assert_eq!(
+                next["changed"].as_array().unwrap().len(),
+                120 - shown,
+                "{next}"
+            );
+            assert!(next.get("more").is_none(), "{next}");
+            assert_eq!(next["changed"][0]["address"], all[shown].as_str());
+            let quiet = parse(&ask(&r, &s, &["--since", "2027-01-01"], true));
+            assert!(quiet.get("more").is_none(), "{quiet}");
+        }
+
+        // mutation: a collection over the cap prints no counts in JSON.
+        #[test]
+        fn a_collection_over_the_cap_has_counts_in_json() {
+            let r = repo();
+            let hints = tempfile::tempdir().unwrap();
+            let s = session("sess-cap5", hints.path());
+            first_call(&r, &s);
+            for i in 0..200 {
+                r.entry_with(
+                    "k",
+                    &format!("e{i:03}"),
+                    &format!("Title number {i:03}"),
+                    "open",
+                    "2026-11-12",
+                    false,
+                );
+            }
+            let v = parse(&ask(&r, &s, &[], true));
+            assert_eq!(
+                v["changed"],
+                json!([{
+                    "address": "k/k",
+                    "new_collection": false,
+                    "counts": {"added": 200, "edited": 0, "moved": 0, "gone": 0}
+                }]),
+                "{v}"
+            );
+            assert!(v.get("more").is_none(), "{v}");
         }
 
         #[test]
@@ -3946,10 +4144,10 @@ mod tests {
             chg::store(
                 r.path(),
                 "sess-c6",
-                &chg::Stored {
-                    taken: "2026-12-15T06:12:03Z".into(),
-                    collections: chg::read_boxes(r.path()).snapshot,
-                },
+                &chg::Stored::new(
+                    "2026-12-15T06:12:03Z".into(),
+                    chg::read_boxes(r.path()).snapshot,
+                ),
             )
             .unwrap();
             let out = ask(&r, &s, &[], false);
@@ -4151,10 +4349,7 @@ mod tests {
             first_call(&r, &s);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "garbage");
             // A valid file is left alone too: only `changes` moves it.
-            let kept = chg::Stored {
-                taken: "2026-01-01T00:00:00Z".into(),
-                collections: chg::Snapshot::new(),
-            };
+            let kept = chg::Stored::new("2026-01-01T00:00:00Z".into(), chg::Snapshot::new());
             chg::store(r.path(), "sess-c12", &kept).unwrap();
             first_call(&r, &s);
             assert_eq!(chg::load(r.path(), "sess-c12"), Some(kept));

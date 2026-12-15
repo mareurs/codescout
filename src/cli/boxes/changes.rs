@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 
 use super::batch::valid_session_name;
 use super::core::Session;
+use super::liveness::{liveness_from, Liveness};
 use super::read;
 use super::run_verb::make_state_dir;
 use super::BoxArgs;
@@ -233,15 +234,65 @@ fn key_of_file(rel_path: &str) -> String {
     )
 }
 
-/// The first 16 hex characters of the SHA-256 of `title`, a NUL byte and the text of the file at
-/// `root/rel_path` after its frontmatter, with each CRLF of the body read as an LF, so a checkout
-/// that converts line endings does not show every entry as edited. `None` when the file cannot be
-/// read or its frontmatter does not parse.
+/// The frontmatter keys that a move to another status writes (and that a `log` item names): the
+/// hash leaves them out, so the status alone says an entry moved. The title is hashed apart.
+const MOVE_KEYS: &[&str] = &["title", "status", "status_since", "closed", "log"];
+
+/// `value` as compact JSON with the keys of every object sorted, so two frontmatters that differ
+/// only in key order, quoting or layout give one text.
+fn canonical(value: &serde_json::Value, out: &mut String) {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            for key in keys {
+                out.push_str(&Value::String(key.clone()).to_string());
+                out.push(':');
+                canonical(&map[key], out);
+                out.push(',');
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for item in items {
+                canonical(item, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
+    }
+}
+
+/// The first 16 hex characters of the SHA-256 of `title`, the frontmatter of the file at
+/// `root/rel_path` and its body, each followed by a NUL byte. The frontmatter is the parsed one,
+/// canonicalised (keys sorted, so quoting, layout and key order do not matter), without
+/// [`MOVE_KEYS`]: a tag, a severity, a `when` or any other field that changes is an edit, and a
+/// move is not. Each CRLF of the body counts as an LF, so a checkout that converts line endings
+/// does not show every entry as edited. `None` when the file cannot be read or its frontmatter does
+/// not parse.
 fn entry_hash(root: &Path, rel_path: &str, title: &str) -> Option<String> {
     let file = std::fs::read_to_string(root.join(rel_path)).ok()?;
-    let (_, body) = frontmatter::parse(&file).ok()?;
+    let (frontmatter, body) = frontmatter::parse(&file).ok()?;
+    let mut fields = match frontmatter {
+        Some(frontmatter) => match serde_json::to_value(frontmatter).ok()? {
+            serde_json::Value::Object(fields) => fields,
+            _ => return None,
+        },
+        None => serde_json::Map::new(),
+    };
+    for key in MOVE_KEYS {
+        fields.remove(*key);
+    }
+    let mut fields_text = String::new();
+    canonical(&serde_json::Value::Object(fields), &mut fields_text);
     let mut hasher = Sha256::new();
     hasher.update(title.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(fields_text.as_bytes());
     hasher.update([0u8]);
     hasher.update(body.replace("\r\n", "\n").as_bytes());
     Some(hex::encode(hasher.finalize())[..16].to_string())
@@ -254,17 +305,39 @@ fn entry_hash(root: &Path, rel_path: &str, title: &str) -> Option<String> {
 /// the `.gitignore` of `*` that [`store`] makes inside.
 pub(super) const SEEN_DIR: &str = ".codescout/box/seen";
 
-/// A baseline file that has not been written for this long belongs to a session that is over;
-/// [`store`] removes it.
+/// A baseline file of a session that is over (the session registry says so) is removed by
+/// [`store`] once it has not been written for this long.
+const SEEN_IDLE: Duration = Duration::from_secs(60 * 60);
+
+/// A baseline file of a session that the registry does not know is removed by [`store`] once it
+/// has not been written for this long.
 const SEEN_KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// The layout of the state file. [`load`] reads no other: a baseline of another layout is no
+/// baseline, and `changes` takes a new one.
+const VERSION: u32 = 1;
 
 /// What a session saw when it last ran `changes`: when, and every collection it was shown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Stored {
+    /// The layout of the file: [`VERSION`]. A file without it is of the layout 0.
+    #[serde(default)]
+    pub version: u32,
     /// When the baseline was taken, RFC 3339 in UTC (`2026-12-15T09:30:00Z`).
     pub taken: String,
     /// The snapshot the session saw, by collection address.
     pub collections: Snapshot,
+}
+
+impl Stored {
+    /// A baseline of the current layout.
+    pub(super) fn new(taken: String, collections: Snapshot) -> Self {
+        Self {
+            version: VERSION,
+            taken,
+            collections,
+        }
+    }
 }
 
 /// The baseline file of `session` under `root`: `<root>/.codescout/box/seen/<session>.json`.
@@ -275,16 +348,18 @@ pub(super) fn seen_path(root: &Path, session: &str) -> Result<PathBuf> {
 }
 
 /// The baseline of `session`. `None` when there is none: the file is absent, cannot be read, does
-/// not parse as a [`Stored`], or the session is no usable file name. A caller treats all of them
-/// alike, as no baseline, and writes a new one with [`store`].
+/// not parse as a [`Stored`], is of another [`VERSION`], or the session is no usable file name. A
+/// caller treats all of them alike, as no baseline, and writes a new one with [`store`].
 pub(super) fn load(root: &Path, session: &str) -> Option<Stored> {
     let text = std::fs::read_to_string(seen_path(root, session).ok()?).ok()?;
-    serde_json::from_str(&text).ok()
+    serde_json::from_str::<Stored>(&text)
+        .ok()
+        .filter(|stored| stored.version == VERSION)
 }
 
 /// Write `stored` as the baseline of `session`, atomically, making the folder (with a
-/// `.gitignore` of `*`) on first use. Then remove the baselines in the folder that are older than
-/// 14 days; a file that cannot be removed is left for the next call.
+/// `.gitignore` of `*`) on first use. Then remove the baselines of sessions that are over, see
+/// [`remove_stale`]; a file that cannot be removed is left for the next call.
 pub(super) fn store(root: &Path, session: &str, stored: &Stored) -> Result<()> {
     let path = seen_path(root, session)?;
     let dir = root.join(SEEN_DIR);
@@ -292,16 +367,17 @@ pub(super) fn store(root: &Path, session: &str, stored: &Stored) -> Result<()> {
     let text = serde_json::to_string(stored).context("cannot serialise the baseline")?;
     crate::util::fs::atomic_write(&path, &format!("{text}\n"))
         .with_context(|| format!("cannot write {}", path.display()))?;
-    remove_stale(&dir);
+    let liveness = liveness_from(crate::platform::home_dir());
+    remove_stale(&dir, SystemTime::now(), &*liveness);
     Ok(())
 }
 
-/// Remove each `*.json` file of `dir` last written more than [`SEEN_KEEP`] ago. The `.gitignore`
-/// and anything that is not a regular `.json` file stay.
-fn remove_stale(dir: &Path) {
-    let Some(cutoff) = SystemTime::now().checked_sub(SEEN_KEEP) else {
-        return;
-    };
+/// Remove each baseline of `dir` whose session is over. A `*.json` file that was written less
+/// than [`SEEN_IDLE`] before `now` stays, whatever `liveness` says of its session (the file name
+/// without `.json`). An older one goes when its session is dead, and when the registry does not
+/// know the session and the file is older than [`SEEN_KEEP`]; a live session keeps it. The
+/// `.gitignore` and anything that is not a regular `.json` file stay.
+fn remove_stale(dir: &Path, now: SystemTime, liveness: &dyn Fn(&str) -> Liveness) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
     };
@@ -310,13 +386,24 @@ fn remove_stale(dir: &Path) {
         if !matches!(path.extension(), Some(ext) if ext == "json") {
             continue;
         }
-        let stale = entry
+        let Some(session) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let age = entry
             .metadata()
             .ok()
             .filter(|meta| meta.is_file())
             .and_then(|meta| meta.modified().ok())
-            .is_some_and(|written| written < cutoff);
-        if stale {
+            .map(|written| now.duration_since(written).unwrap_or_default());
+        let Some(age) = age.filter(|age| *age >= SEEN_IDLE) else {
+            continue;
+        };
+        let over = match liveness(session) {
+            Liveness::Live { .. } => false,
+            Liveness::Dead => true,
+            Liveness::Unknown => age > SEEN_KEEP,
+        };
+        if over {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -327,11 +414,15 @@ pub(super) const USAGE: &str = concat!(
     "codescout box changes [--since YYYY-MM-DD] [--json]\n",
     "  The entries that were added (+), edited (~), moved to another status (>) or removed (-)\n",
     "  since this session last ran changes: key, kind, status and title, never a body.\n",
+    "  edited: the title, a field, a tag or the body changed.\n",
     "  The first box call of a session takes the baseline and only changes moves it, so each\n",
     "  change shows once. A new collection is one line with its entry count.\n",
+    "  The answer holds about 4,000 bytes: a large collection shows its counts and the command that\n",
+    "  lists it, and the collections that do not fit wait: run changes again for them.\n",
     "  --since YYYY-MM-DD  the entries created or moved to their status on or after the date.\n",
     "                      It needs no session, moves no baseline and cannot see a body edit.\n",
     "Without a session id changes refuses (exit 2); --since still works.\n",
+    "A subagent shares the session id of its parent: its changes moves the parent's baseline.\n",
 );
 
 /// The refusal of `changes` when the call has no session id to keep a baseline for.
@@ -402,10 +493,7 @@ pub(super) fn ensure_baseline(args: &BoxArgs, root: &Path, session: &Session) {
     if !absent {
         return;
     }
-    let stored = Stored {
-        taken: stamp(),
-        collections: read_boxes(root).snapshot,
-    };
+    let stored = Stored::new(stamp(), read_boxes(root).snapshot);
     let _ = store(root, id, &stored);
 }
 
@@ -499,24 +587,170 @@ fn change_line(change: &Change) -> String {
     }
 }
 
-/// The text answer: `head` (or `empty` when nothing changed), the scope, then each changed
-/// collection and its lines.
-fn render_text(head: &str, empty: &str, reading: &Reading, changed: &[CollectionChange]) -> String {
-    let first = if changed.is_empty() { empty } else { head };
-    let mut out = format!("{first} ({})\n", scope(reading, changed.is_empty()));
+/// The most bytes of collection lines an answer of `changes` holds, beside its first line and the
+/// one last line that counts what was left out. It is the size of the root view
+/// (`ROOT_VIEW_CAP`): what does not fit waits for the next call.
+pub(super) const CHANGES_CAP: usize = 4_000;
+
+/// How one changed collection is shown.
+enum Shown<'a> {
+    /// Each change on its own line.
+    Whole(&'a CollectionChange),
+    /// One line with the counts of the changes and the command that lists the collection.
+    Counts(&'a CollectionChange),
+}
+
+/// What [`CHANGES_CAP`] lets one answer show: the collections in address order, shown whole or by
+/// their counts, and the collections left out.
+struct Picked<'a> {
+    shown: Vec<Shown<'a>>,
+    cut: Vec<&'a CollectionChange>,
+}
+
+impl Picked<'_> {
+    /// Whether no collection changed at all.
+    fn is_empty(&self) -> bool {
+        self.shown.is_empty() && self.cut.is_empty()
+    }
+
+    /// The collections and the entries (changed, or the entry count of a new collection) that were
+    /// left out.
+    fn left_out(&self) -> (usize, usize) {
+        (self.cut.len(), self.cut.iter().map(|c| entries_of(c)).sum())
+    }
+
+    /// The last line of a text answer that left collections out, ending in `advice`.
+    fn trailer(&self, advice: &str) -> Option<String> {
+        if self.cut.is_empty() {
+            return None;
+        }
+        let (collections, entries) = self.left_out();
+        Some(format!(
+            "{collections} more {} changed ({}): {advice}\n",
+            if collections == 1 {
+                "collection"
+            } else {
+                "collections"
+            },
+            count(entries, "entry", "entries")
+        ))
+    }
+}
+
+/// The entries a collection counts for the trailer: its changes, or its entry count when new.
+fn entries_of(collection: &CollectionChange) -> usize {
+    collection
+        .new_collection
+        .unwrap_or(collection.changes.len())
+}
+
+/// The text of one collection with each of its changes.
+fn whole_block(collection: &CollectionChange) -> String {
+    if let Some(n) = collection.new_collection {
+        return format!(
+            "{}  + collection ({})\n",
+            collection.address,
+            count(n, "entry", "entries")
+        );
+    }
+    let mut out = format!("{}\n", collection.address);
+    for change in &collection.changes {
+        out.push_str(&format!("  {}\n", change_line(change)));
+    }
+    out
+}
+
+/// How many entries of a collection were added, edited, moved and removed.
+fn tally(collection: &CollectionChange) -> [usize; 4] {
+    let mut counts = [0; 4];
+    for change in &collection.changes {
+        let slot = match change {
+            Change::Added(_) => 0,
+            Change::Edited(_) => 1,
+            Change::Moved { .. } => 2,
+            Change::Gone(_) => 3,
+        };
+        counts[slot] += 1;
+    }
+    counts
+}
+
+/// The one line of a collection by its counts (`k/k  +120 ~3  codescout box k/k list`). A new
+/// collection is one line anyway.
+fn counts_block(collection: &CollectionChange) -> String {
+    if collection.new_collection.is_some() {
+        return whole_block(collection);
+    }
+    let parts: Vec<String> = ["+", "~", ">", "-"]
+        .iter()
+        .zip(tally(collection))
+        .filter(|(_, n)| *n > 0)
+        .map(|(sign, n)| format!("{sign}{n}"))
+        .collect();
+    format!(
+        "{}  {}  codescout box {} list\n",
+        collection.address,
+        parts.join(" "),
+        collection.address
+    )
+}
+
+/// Choose what an answer shows, within `budget` bytes of collection lines, in address order: a
+/// collection whole while it fits, else by its counts when that line fits, else it is left out and
+/// so is every collection after it that does not fit by its counts. The first collection always
+/// shows, so every call makes progress.
+fn pick(changed: &[CollectionChange], budget: usize) -> Picked<'_> {
+    let mut picked = Picked {
+        shown: Vec::new(),
+        cut: Vec::new(),
+    };
+    let mut left = budget;
+    let mut full = false;
     for collection in changed {
-        if let Some(n) = collection.new_collection {
-            out.push_str(&format!(
-                "{}  + collection ({})\n",
-                collection.address,
-                count(n, "entry", "entries")
-            ));
-            continue;
+        if !full {
+            let whole = whole_block(collection).len();
+            if whole <= left {
+                left -= whole;
+                picked.shown.push(Shown::Whole(collection));
+                continue;
+            }
+            let counts = counts_block(collection).len();
+            if counts <= left || picked.shown.is_empty() {
+                left = left.saturating_sub(counts);
+                picked.shown.push(Shown::Counts(collection));
+                continue;
+            }
+            full = true;
         }
-        out.push_str(&format!("{}\n", collection.address));
-        for change in &collection.changes {
-            out.push_str(&format!("  {}\n", change_line(change)));
+        picked.cut.push(collection);
+    }
+    picked
+}
+
+/// The bytes of [`CHANGES_CAP`] that the first line of a text answer leaves for collections.
+fn text_budget(head: &str, reading: &Reading) -> usize {
+    CHANGES_CAP.saturating_sub(head.len() + scope(reading, false).len() + 4)
+}
+
+/// The text answer: `head` (or `empty` when nothing changed), the scope, then each picked
+/// collection, then the line that counts what was left out, ending in `advice`.
+fn render_text(
+    head: &str,
+    empty: &str,
+    reading: &Reading,
+    picked: &Picked,
+    advice: &str,
+) -> String {
+    let first = if picked.is_empty() { empty } else { head };
+    let mut out = format!("{first} ({})\n", scope(reading, picked.is_empty()));
+    for shown in &picked.shown {
+        match shown {
+            Shown::Whole(collection) => out.push_str(&whole_block(collection)),
+            Shown::Counts(collection) => out.push_str(&counts_block(collection)),
         }
+    }
+    if let Some(trailer) = picked.trailer(advice) {
+        out.push_str(&trailer);
     }
     out
 }
@@ -545,21 +779,38 @@ fn change_json(change: &Change) -> serde_json::Value {
     }
 }
 
-/// The JSON answer: the scope and the changed collections, and `extra` keys beside them.
+/// The JSON answer: the scope and the picked collections, `more` (what was left out) when there
+/// is some, and `extra` keys beside them. A collection shown by its counts has `counts` and no
+/// `changes`.
 fn render_json(
     since: &str,
     reading: &Reading,
-    changed: &[CollectionChange],
+    picked: &Picked,
     extra: &[(&str, serde_json::Value)],
 ) -> String {
-    let changed: Vec<serde_json::Value> = changed
+    let changed: Vec<serde_json::Value> = picked
+        .shown
         .iter()
-        .map(|collection| {
+        .map(|shown| {
+            let (collection, whole) = match shown {
+                Shown::Whole(collection) => (collection, true),
+                Shown::Counts(collection) => (collection, false),
+            };
             let mut value = json!({
                 "address": collection.address,
                 "new_collection": collection.new_collection.is_some(),
-                "changes": collection.changes.iter().map(change_json).collect::<Vec<_>>(),
             });
+            if whole || collection.new_collection.is_some() {
+                value["changes"] = json!(collection
+                    .changes
+                    .iter()
+                    .map(change_json)
+                    .collect::<Vec<_>>());
+            } else {
+                let [added, edited, moved, gone] = tally(collection);
+                value["counts"] =
+                    json!({"added": added, "edited": edited, "moved": moved, "gone": gone});
+            }
             if let Some(n) = collection.new_collection {
                 value["entries"] = json!(n);
             }
@@ -579,6 +830,10 @@ fn render_json(
         "unloaded": unloaded,
         "changed": changed,
     });
+    if !picked.cut.is_empty() {
+        let (collections, entries) = picked.left_out();
+        value["more"] = json!({"collections": collections, "entries": entries});
+    }
     for (key, extra) in extra {
         value[*key] = extra.clone();
     }
@@ -631,8 +886,10 @@ fn since_changes(reading: &Reading, date: NaiveDate) -> Vec<CollectionChange> {
 
 /// `codescout box changes [--since YYYY-MM-DD]`: `args` are the words after the key. It shows the
 /// entries that differ from what `session` saw when it last ran `changes`, then stores the new
-/// baseline; `--since` shows entries by date and stores nothing. A refusal is a `NOT DONE`
-/// outcome; the error is a failed read of the state folder that no outcome can describe.
+/// baseline for the collections it showed (the others keep what the session saw of them, so the
+/// next call shows them); `--since` shows entries by date and stores nothing. Both cap their text
+/// at [`CHANGES_CAP`]. A refusal is a `NOT DONE` outcome; the error is a failed read of the state
+/// folder that no outcome can describe.
 pub(super) fn run(root: &Path, args: &[String], json: bool, session: &Session) -> Result<Outcome> {
     let (args, json) = read::without_json(args, json);
     let since = match parse_since(&args) {
@@ -643,14 +900,18 @@ pub(super) fn run(root: &Path, args: &[String], json: bool, session: &Session) -
         let reading = read_boxes(root);
         let changed = since_changes(&reading, date);
         let label = date.format("%Y-%m-%d").to_string();
+        let head = format!("since {label}");
         let stdout = if json {
-            render_json(&label, &reading, &changed, &[("note", json!(SINCE_NOTE))])
+            let picked = pick(&changed, CHANGES_CAP);
+            render_json(&label, &reading, &picked, &[("note", json!(SINCE_NOTE))])
         } else {
+            let picked = pick(&changed, text_budget(&head, &reading));
             let mut text = render_text(
-                &format!("since {label}"),
+                &head,
                 &format!("no entries created or moved since {label}"),
                 &reading,
-                &changed,
+                &picked,
+                "narrow the date",
             );
             text.push_str(SINCE_NOTE);
             text.push('\n');
@@ -668,11 +929,11 @@ pub(super) fn run(root: &Path, args: &[String], json: bool, session: &Session) -
     let existed = path.symlink_metadata().is_ok();
     let reading = read_boxes(root);
     let taken = stamp();
-    let (since, changed, first, now) = match load(root, id) {
+    let (since, changed, first, now, before) = match load(root, id) {
         Some(old) => {
             let now = carried(&old.collections, &reading);
             let changed = diff(&old.collections, &now, &reading.lines);
-            (old.taken, changed, None, now)
+            (old.taken, changed, None, now, Some(old.collections))
         }
         None => {
             let first = if existed { RESTARTED } else { TAKEN };
@@ -681,22 +942,31 @@ pub(super) fn run(root: &Path, args: &[String], json: bool, session: &Session) -
                 Vec::new(),
                 Some(first),
                 reading.snapshot.clone(),
+                None,
             )
         }
     };
-    let stored = store(
-        root,
-        id,
-        &Stored {
-            taken,
-            collections: now,
-        },
-    );
+    let head = format!("changes since {since}");
+    let budget = if json {
+        CHANGES_CAP
+    } else {
+        text_budget(&head, &reading)
+    };
+    let picked = pick(&changed, budget);
+    // A collection that was left out keeps what the session saw of it, so the next call shows it.
+    let mut kept = now;
+    for collection in &picked.cut {
+        match before.as_ref().and_then(|old| old.get(&collection.address)) {
+            Some(rows) => kept.insert(collection.address.clone(), rows.clone()),
+            None => kept.remove(&collection.address),
+        };
+    }
+    let stored = store(root, id, &Stored::new(taken, kept));
     let stdout = match first {
         Some(_) if json => render_json(
             &since,
             &reading,
-            &changed,
+            &picked,
             &[(
                 "baseline",
                 json!(if existed { "restarted" } else { "taken" }),
@@ -706,12 +976,13 @@ pub(super) fn run(root: &Path, args: &[String], json: bool, session: &Session) -
             "{first}\nbaseline now {since} ({})\n",
             scope(&reading, true)
         ),
-        None if json => render_json(&since, &reading, &changed, &[]),
+        None if json => render_json(&since, &reading, &picked, &[]),
         None => render_text(
-            &format!("changes since {since}"),
+            &head,
             &format!("no changes since {since}"),
             &reading,
-            &changed,
+            &picked,
+            "run changes again",
         ),
     };
     let out = Outcome { code: 0, stdout };
@@ -918,18 +1189,73 @@ mod tests {
         assert_ne!(hash_of(&r, "U", "open", "2026-11-10", "one word\n"), base);
     }
 
+    /// The hash of the one entry `e` of the box `k` after writing `text` as its file.
+    fn hash_of_text(r: &Repo, text: &str) -> String {
+        r.write("docs/boxes/k/k/e.md", text);
+        read_boxes(r.path()).snapshot["k/k"]["e"].hash.clone()
+    }
+
+    /// An entry file with the frontmatter lines `extra` after the fixed ones.
+    fn with_fields(extra: &str) -> String {
+        format!(
+            "---\nentry_kind: f\ntitle: T\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{extra}---\none word\n"
+        )
+    }
+
+    // mutation: drop the frontmatter from `entry_hash` again.
     #[test]
-    fn the_hash_does_not_depend_on_other_frontmatter_keys() {
+    fn a_severity_a_tag_and_a_when_each_change_the_hash() {
         let r = Repo::new();
         r.ledger("k");
-        let base = hash_of(&r, "T", "open", "2026-11-10", "one word\n");
-        // `created` changes and a field that `entry_text` never writes is added: the frontmatter
-        // beside the title is not in the hash.
-        r.write(
-            "docs/boxes/k/k/e.md",
-            "---\nentry_kind: f\ntitle: T\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-01-01\nseverity: high\n---\none word\n",
+        let base = hash_of_text(
+            &r,
+            &with_fields("severity: low\ntags: [a]\nwhen: later\nmeta:\n  a: 1\n"),
         );
-        assert_eq!(read_boxes(r.path()).snapshot["k/k"]["e"].hash, base);
+        for (what, extra) in [
+            (
+                "severity",
+                "severity: critical\ntags: [a]\nwhen: later\nmeta:\n  a: 1\n",
+            ),
+            (
+                "tag",
+                "severity: low\ntags: [a, b]\nwhen: later\nmeta:\n  a: 1\n",
+            ),
+            (
+                "when",
+                "severity: low\ntags: [a]\nwhen: now\nmeta:\n  a: 1\n",
+            ),
+            (
+                "nested value",
+                "severity: low\ntags: [a]\nwhen: later\nmeta:\n  a: 2\n",
+            ),
+            ("removed key", "severity: low\ntags: [a]\nmeta:\n  a: 1\n"),
+        ] {
+            assert_ne!(
+                hash_of_text(&r, &with_fields(extra)),
+                base,
+                "a changed {what} is an edit"
+            );
+        }
+    }
+
+    // mutation: leave `closed` or `log` out of `MOVE_KEYS`.
+    #[test]
+    fn a_status_move_does_not_change_the_hash() {
+        let r = Repo::new();
+        r.ledger("k");
+        let open = "---\nentry_kind: f\ntitle: T\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n  - \"2026-11-10 open created me\"\n---\none word\n";
+        let fixed = "---\nentry_kind: f\ntitle: T\nstatus: fixed\nstatus_since: 2026-11-12\nclosed: 2026-11-12\ncreated: 2026-11-10\nlog:\n  - \"2026-11-10 open created me\"\n  - \"2026-11-12 open -> fixed me\"\n---\none word\n";
+        assert_eq!(hash_of_text(&r, open), hash_of_text(&r, fixed));
+    }
+
+    // mutation: hash the frontmatter as text, or in source key order.
+    #[test]
+    fn the_order_and_the_quoting_of_the_keys_do_not_change_the_hash() {
+        let r = Repo::new();
+        r.ledger("k");
+        let one = "---\nentry_kind: f\ntitle: T\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nseverity: high\nmeta:\n  a: 1\nmeta: {a: 1, b: 2}\n---\none word\n";
+        let other = "---\nmeta:\n  b: 2\n  a: 1\nseverity: 'high'\ncreated: \"2026-11-10\"\nstatus_since: 2026-11-10\nstatus: open\ntitle: \"T\"\nentry_kind: f\n---\none word\n";
+        assert_eq!(hash_of_text(&r, one), hash_of_text(&r, other));
     }
 
     #[test]
@@ -1206,21 +1532,20 @@ mod tests {
     }
 
     fn stored(taken: &str) -> Stored {
-        Stored {
-            taken: taken.into(),
-            collections: snap(&[
+        Stored::new(
+            taken.into(),
+            snap(&[
                 ("k/k", &[("one", "open", "aaaa"), ("two", "fixed", "bbbb")]),
                 ("m/m", &[]),
             ]),
-        }
+        )
     }
 
-    /// Set the mtime of the baseline of `session` to `days` days ago.
-    fn age(root: &Path, session: &str, days: u64) {
-        let when = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+    /// Set the mtime of the baseline of `session` to `age` ago.
+    fn age(root: &Path, session: &str, age: Duration) {
         filetime::set_file_mtime(
             seen_path(root, session).unwrap(),
-            filetime::FileTime::from_system_time(when),
+            filetime::FileTime::from_system_time(SystemTime::now() - age),
         )
         .unwrap();
     }
@@ -1256,6 +1581,7 @@ mod tests {
         assert_eq!(
             got,
             serde_json::json!({
+                "version": 1,
                 "taken": "2026-12-15T09:30:00Z",
                 "collections": {
                     "k/k": {
@@ -1359,28 +1685,158 @@ mod tests {
         );
     }
 
-    #[test]
-    fn store_removes_files_older_than_14_days_and_keeps_newer_ones() {
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    /// A registry that holds `dead` sessions as dead, `live` as live and every other as unknown.
+    fn registry<'a>(live: &'a [&'a str], dead: &'a [&'a str]) -> impl Fn(&str) -> Liveness + 'a {
+        move |sid: &str| {
+            if live.contains(&sid) {
+                Liveness::Live { pid: 1 }
+            } else if dead.contains(&sid) {
+                Liveness::Dead
+            } else {
+                Liveness::Unknown
+            }
+        }
+    }
+
+    /// Write the baselines of `sessions` in a new folder, then age each by the given duration (the
+    /// sweep of `store` runs on every write, so aging comes last).
+    fn aged_folder(sessions: &[(&str, Duration)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let s = stored("2026-12-15T09:30:00Z");
-        for session in ["old", "fresh", "ancient"] {
+        for (session, _) in sessions {
             store(dir.path(), session, &s).unwrap();
         }
-        age(dir.path(), "old", 15);
-        age(dir.path(), "fresh", 13);
-        age(dir.path(), "ancient", 40);
-        // A file of the folder that is no baseline stays, however old.
-        let keep = dir.path().join(SEEN_DIR).join("notes.txt");
-        std::fs::write(&keep, "x").unwrap();
-        filetime::set_file_mtime(&keep, filetime::FileTime::from_unix_time(1000, 0)).unwrap();
-        let gitignore = dir.path().join(SEEN_DIR).join(".gitignore");
-        filetime::set_file_mtime(&gitignore, filetime::FileTime::from_unix_time(1000, 0)).unwrap();
-        store(dir.path(), "now", &s).unwrap();
-        assert_eq!(load(dir.path(), "old"), None, "15 days old is removed");
-        assert_eq!(load(dir.path(), "ancient"), None, "40 days old is removed");
-        assert_eq!(load(dir.path(), "fresh"), Some(s.clone()), "13 days stays");
-        assert_eq!(load(dir.path(), "now"), Some(s));
-        assert!(keep.is_file(), "a file that is no baseline stays");
-        assert!(gitignore.is_file(), "the .gitignore stays");
+        for (session, by) in sessions {
+            age(dir.path(), session, *by);
+        }
+        dir
+    }
+
+    fn kept(dir: &tempfile::TempDir, session: &str) -> bool {
+        seen_path(dir.path(), session).unwrap().exists()
+    }
+
+    // mutation: drop the `Dead` arm of `remove_stale`, or its one-hour floor.
+    #[test]
+    fn the_baseline_of_a_dead_session_goes_after_an_hour_and_not_before() {
+        let dir = aged_folder(&[("old", HOUR * 2), ("young", HOUR / 2), ("edge", HOUR * 3)]);
+        let liveness = registry(&[], &["old", "young", "edge"]);
+        remove_stale(&dir.path().join(SEEN_DIR), SystemTime::now(), &liveness);
+        assert!(!kept(&dir, "old"), "dead for two hours: removed");
+        assert!(!kept(&dir, "edge"), "dead for three hours: removed");
+        assert!(kept(&dir, "young"), "dead for half an hour: kept");
+    }
+
+    // mutation: let `Live` fall through to the unknown rule or the dead rule.
+    #[test]
+    fn the_baseline_of_a_live_session_is_never_removed() {
+        let dir = aged_folder(&[("quiet", DAY * 60), ("also", HOUR * 2)]);
+        let liveness = registry(&["quiet", "also"], &[]);
+        remove_stale(&dir.path().join(SEEN_DIR), SystemTime::now(), &liveness);
+        assert!(kept(&dir, "quiet"), "live and silent for 60 days: kept");
+        assert!(kept(&dir, "also"));
+    }
+
+    // mutation: remove an unknown session's file before 14 days, or keep it after.
+    #[test]
+    fn the_baseline_of_an_unknown_session_goes_after_14_days() {
+        let dir = aged_folder(&[
+            ("ancient", DAY * 40),
+            ("old", DAY * 15),
+            ("fresh", DAY * 13),
+            ("hours", HOUR * 5),
+        ]);
+        remove_stale(
+            &dir.path().join(SEEN_DIR),
+            SystemTime::now(),
+            &registry(&[], &[]),
+        );
+        assert!(!kept(&dir, "ancient"), "40 days: removed");
+        assert!(!kept(&dir, "old"), "15 days: removed");
+        assert!(kept(&dir, "fresh"), "13 days: kept");
+        assert!(kept(&dir, "hours"), "5 hours: kept");
+    }
+
+    // mutation: sweep a name that is no `.json` file, or a folder named like one.
+    #[test]
+    fn the_sweep_leaves_what_is_no_baseline_file() {
+        let dir = aged_folder(&[("gone", DAY * 40)]);
+        let folder = dir.path().join(SEEN_DIR);
+        let notes = folder.join("notes.txt");
+        std::fs::write(&notes, "x").unwrap();
+        let nested = folder.join("x.json");
+        std::fs::create_dir(&nested).unwrap();
+        for path in [&notes, &nested, &folder.join(".gitignore")] {
+            filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(1000, 0)).unwrap();
+        }
+        remove_stale(&folder, SystemTime::now(), &registry(&[], &["x", "notes"]));
+        assert!(!kept(&dir, "gone"));
+        assert!(notes.is_file(), "a file that is no baseline stays");
+        assert!(nested.is_dir(), "a folder named x.json stays");
+        assert!(folder.join(".gitignore").is_file(), "the .gitignore stays");
+    }
+
+    // mutation: ask the registry for a file younger than an hour.
+    #[test]
+    fn the_registry_is_not_asked_about_a_recent_file() {
+        let dir = aged_folder(&[("young", HOUR / 2)]);
+        let asked = std::cell::Cell::new(0);
+        let liveness = |_: &str| {
+            asked.set(asked.get() + 1);
+            Liveness::Dead
+        };
+        remove_stale(&dir.path().join(SEEN_DIR), SystemTime::now(), &liveness);
+        assert_eq!(asked.get(), 0);
+        assert!(kept(&dir, "young"));
+    }
+
+    // mutation: store without the sweep.
+    #[test]
+    fn store_sweeps_with_the_registry_of_the_machine() {
+        // The session `zz-never-registered` is unknown to any registry: 40 days old, it goes.
+        let dir = aged_folder(&[("zz-never-registered", DAY * 40)]);
+        store(dir.path(), "now", &stored("2026-12-15T09:30:00Z")).unwrap();
+        assert!(!kept(&dir, "zz-never-registered"));
+        assert!(kept(&dir, "now"));
+    }
+
+    // mutation: accept a file of another version, or of none.
+    #[test]
+    fn a_state_file_without_a_version_loads_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = seen_path(dir.path(), "s1").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"taken":"2026-12-15T09:30:00Z","collections":{"k/k":{"one":{"status":"open","hash":"aaaa"}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(load(dir.path(), "s1"), None);
+    }
+
+    #[test]
+    fn a_state_file_of_another_version_loads_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = seen_path(dir.path(), "s1").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for version in [0, 2, 99] {
+            std::fs::write(
+                &path,
+                format!(
+                    r#"{{"version":{version},"taken":"2026-12-15T09:30:00Z","collections":{{}}}}"#
+                ),
+            )
+            .unwrap();
+            assert_eq!(load(dir.path(), "s1"), None, "version {version}");
+        }
+        std::fs::write(
+            &path,
+            r#"{"version":1,"taken":"2026-12-15T09:30:00Z","collections":{}}"#,
+        )
+        .unwrap();
+        assert!(load(dir.path(), "s1").is_some(), "version 1 loads");
     }
 }
