@@ -119,6 +119,8 @@ struct RewriteArgs {
     entry: Option<String>,
     /// The status that follows the entry (`close`).
     status: Option<String>,
+    /// `--title` (`edit`), as `add` takes it: the same as `{"title": …}`.
+    title: Option<String>,
     old: Option<String>,
     new: Option<String>,
     texts: Vec<TextArg>,
@@ -154,10 +156,11 @@ fn rewrite_flags(
     while i < args.len() {
         let arg = args[i].as_str();
         match arg {
-            "--old" | "--new" | "--status" if verb.takes_old_and_new() => {
+            "--old" | "--new" | "--status" | "--title" if verb.takes_old_and_new() => {
                 let slot = match arg {
                     "--old" => &mut a.old,
                     "--new" => &mut a.new,
+                    "--title" => &mut a.title,
                     _ => &mut a.status,
                 };
                 match args.get(i + 1) {
@@ -464,6 +467,7 @@ pub(super) fn rewrite_args(
                 Flag::new("--old", "old", None, &a.old),
                 Flag::new("--new", "new", None, &a.new),
                 Flag::new("--status", "status", None, &a.status),
+                Flag::new("--title", "title", None, &a.title),
             ],
             "no change was given: pass --old T --new T, or one JSON object {\"old\": …, \"new\": …} \
              (the body) or {\"title\": …, \"fields\": {…}, \"status\": …} (the frontmatter; --status S \
