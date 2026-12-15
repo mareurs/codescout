@@ -37,6 +37,10 @@ status_since: 2026-11-23
 
 **Also built:** `promote` of an entry filed the same day takes the title of the source, so its key collides with the source; `steps` in `src/cli/boxes/promote.rs` files the target again once, titled by the source title and `(from <box>)`, and says so (b70a06a51). A `--title` that was given is never changed. `help` of a verb that does not exist answers with the verbs the box has, exit 0 (64c0b3234): it is a read that finds nothing. **Refused on purpose:** the unknown verb of a box that is to run (`box k adds`). The refusal names the verbs the box has, and a prefix or a case match would guess a name an agent got wrong, which costs more than the one line that lists them.
 
+## Amendments
+
+2026-12-15: `take_last` no longer reads a repeated `--old` or `--new` of `edit`: each is a further pair of the body edit, applied in order, all or none, as the `edits[]` of `edit_file` are (a39c731c8). A different number of `--old` and `--new` is refused: the pairing has two readings. Every other flag given twice keeps its last value.
+
 ## Reaffirmed
 
 2026-11-23: The decision is built in three phases and now rests on the code: `with_notes` carries the notes, `lift_project` reads a `--project` after the key, `take_last` keeps the last of a flag given twice. Anchors added at the end of phase 3 (88121c512).
