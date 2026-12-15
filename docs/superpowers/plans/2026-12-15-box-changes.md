@@ -4,7 +4,7 @@
 
 **Goal:** A session runs `codescout box changes` and sees which box entries were added, edited, moved to another status or removed since it last ran `changes`: entries only, no bodies.
 
-**Architecture:** A new module `src/cli/boxes/changes.rs` holds the pure diff, the reader of the boxes and the per-session state file `.codescout/box/state/seen/<session>.json`. `changes` is a reserved root key beside `flush` and `mv`, not a core verb, so the core stays at fifteen verbs. The first `codescout box` call of a session writes the baseline in `run()`; only `changes` moves it.
+**Architecture:** A new module `src/cli/boxes/changes.rs` holds the pure diff, the reader of the boxes and the per-session state file `.codescout/box/seen/<session>.json`. `changes` is a reserved root key beside `flush` and `mv`, not a core verb, so the core stays at fifteen verbs. The first `codescout box` call of a session writes the baseline in `run()`; only `changes` moves it.
 
 **Tech Stack:** Rust, `serde_json`, `sha2`, `chrono`, `util::fs::atomic_write`; the lifecycle loaders of `src/librarian/lifecycle`.
 
@@ -14,7 +14,7 @@
 
 - Output carries the entry key, kind, status and title only, never a body. Each line is clipped with `read::clipped`.
 - The core stays at fifteen verbs: `changes` is not added to `core::CORE`, so `harness.md` and the `fifteen` tests do not change.
-- Only `changes` moves the baseline, and only for the collections it printed. No other verb moves it.
+- Only `changes` moves the baseline, and then for every collection it read (an unread entry and a collection that did not load keep their old rows). No other verb moves it.
 - A box read compares the working tree, not `HEAD`.
 - A negative answer names the scope it examined: the number of collections and entries and the time of the baseline (`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`).
 - Write all text in English. A prompt surface that names the verb states the present only (`src/prompts/README.md`).
@@ -83,7 +83,7 @@
 - Modify: `src/cli/boxes/changes.rs`, `src/cli/boxes/batch.rs` (move the validity check of `session_file_name` into `pub(super) fn valid_session_name(session: &str) -> Result<()>`; `session_file_name` calls it, so one rule names a usable session)
 
 **Interfaces:**
-- Produces: `pub(super) struct Stored { pub taken: String, pub collections: Snapshot }` (`taken` is RFC 3339 UTC); `pub(super) fn seen_path(root: &Path, session: &str) -> Result<PathBuf>` (`<root>/.codescout/box/state/seen/<session>.json`); `pub(super) fn load(root: &Path, session: &str) -> Option<Stored>` (`None` when the file is absent or cannot be parsed); `pub(super) fn store(root: &Path, session: &str, stored: &Stored) -> Result<()>` (atomic, creates the folder, then removes files of that folder older than 14 days).
+- Produces: `pub(super) struct Stored { pub taken: String, pub collections: Snapshot }` (`taken` is RFC 3339 UTC); `pub(super) fn seen_path(root: &Path, session: &str) -> Result<PathBuf>` (`<root>/.codescout/box/seen/<session>.json`); `pub(super) fn load(root: &Path, session: &str) -> Option<Stored>` (`None` when the file is absent or cannot be parsed); `pub(super) fn store(root: &Path, session: &str, stored: &Stored) -> Result<()>` (atomic, creates the folder, then removes files of that folder older than 14 days).
 
 - [ ] **Step 1: Write the failing tests:** `store_then_load_round_trips`; `a_corrupt_file_loads_as_none`; `a_session_name_with_a_slash_is_refused`; `store_removes_files_older_than_14_days_and_keeps_newer_ones` (set mtimes with `filetime` if the crate has it, else with `File::set_modified`).
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test -p codescout changes::tests::store` — Expected: FAIL.
@@ -124,7 +124,7 @@ With no change: `no changes since 2026-12-15T06:12:03Z (48 collections, 1140 ent
   - `the_deciders_of_one_call_agree_on_help_and_json_for_every_typed_form` gets rows for `changes`, `changes --help` and `changes --json`
   - `an_empty_answer_names_its_scope`
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test -p codescout boxes::tests::changes` — Expected: FAIL.
-- [ ] **Step 3: Implement** `ensure_baseline` and `run`. `run` reads the boxes, diffs with the stored baseline, prints, then stores a baseline in which the printed collections take the new snapshot and the other collections keep the old one. Only a printed collection moves, so a collection with an unread entry keeps its old rows for that entry.
+- [ ] **Step 3: Implement** `ensure_baseline` and `run`. `run` reads the boxes, diffs with the stored baseline, prints, then stores the new snapshot as the baseline, with carry-overs: an entry that could not be read keeps its old row, and a collection that did not load keeps its whole old baseline, so neither is gone or changed. `--since` stores nothing.
 - [ ] **Step 4: Run** `scripts/with-slot.sh cargo test -p codescout boxes::` — Expected: PASS, with no change in the count tests of `core.rs`.
 - [ ] **Step 5: Commit** `feat(box): codescout box changes`.
 
