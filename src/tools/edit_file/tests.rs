@@ -6338,15 +6338,16 @@ async fn a_batch_miss_names_the_file_and_the_nearest_content() {
     let path = dir.path().join("m.txt");
     std::fs::write(&path, "fn a() {\n    let x = 1;\n}\n").unwrap();
 
-    // Exact `matches` fails: the indentation of the middle line differs.
+    // Exact `matches` fails: the middle line names `y`, the file names `x`. (A difference in
+    // indentation alone is recovered in batch mode now: see the `a_batch_edit_applies_…` tests.)
     let err = EditFile
         .call(
             json!({"path": path.to_str().unwrap(),
-                   "edits": [{"old_string": "fn a() {\nlet x = 1;\n}", "new_string": "z"}]}),
+                   "edits": [{"old_string": "fn a() {\n    let y = 1;\n}", "new_string": "z"}]}),
             &ctx,
         )
         .await
-        .expect_err("an indentation difference is a miss in batch mode");
+        .expect_err("text that is not in the file is a miss in batch mode");
 
     let msg = format!("{err:#}");
     assert!(
@@ -8342,4 +8343,174 @@ fn the_three_content_writers_ask_for_the_write_answers_guide() {
     );
     assert_eq!(EditCode.relevant_guide_topic(&none), Some("write-answers"));
     assert!(crate::prompts::topic_body("write-answers").is_some());
+}
+
+// ── EditFile: batch edits[] runs the same recovery ladder as a single edit ──
+// Bug 2026-12-16-edit-file-batch-edits-matches-exactly-only-none-of-the: the batch loop matched
+// byte for byte only, and batches failed 3.5 times as often as single edits.
+
+#[tokio::test]
+async fn a_batch_edit_applies_an_indentation_only_miss_on_a_rust_file() {
+    let (dir, ctx) = project_ctx().await;
+    let f = dir.path().join("a.rs");
+    std::fs::write(&f, "fn a() {\n\t\tlet x = 1;\n\t\tlet y = 2;\n}\n").unwrap();
+    let result = EditFile
+        .call(
+            json!({"path": f.to_str().unwrap(),
+                   "edits": [{"old_string": "let y = 2;", "new_string": "let y = 3;"},
+                             {"old_string": "    let x = 1;", "new_string": "    let x = 42;"}]}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&f).unwrap(),
+        "fn a() {\n\t\tlet x = 42;\n\t\tlet y = 3;\n}\n"
+    );
+    assert_eq!(result["status"], "ok", "{result}");
+    assert_eq!(result["recovered"][0]["edit"], 1, "{result}");
+    assert_eq!(
+        result["recovered"][0]["applied_via"], "whitespace-normalized match",
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn a_batch_edit_leaves_an_exact_batch_answer_unchanged() {
+    let (dir, ctx) = project_ctx().await;
+    let f = dir.path().join("a.txt");
+    std::fs::write(&f, "one\ntwo\n").unwrap();
+    let result = EditFile
+        .call(
+            json!({"path": f.to_str().unwrap(),
+                   "edits": [{"old_string": "one", "new_string": "1"}]}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert!(result.get("recovered").is_none(), "{result}");
+}
+
+#[tokio::test]
+async fn a_batch_indentation_miss_is_still_a_miss_on_a_python_file() {
+    // Indentation is semantic in Python: the single path refuses the whitespace-normalized
+    // match there, and a batch must refuse it too, with nothing written.
+    let (dir, ctx) = project_ctx().await;
+    let f = dir.path().join("a.py");
+    let original = "def f():\n    if x:\n        y = 1\n";
+    std::fs::write(&f, original).unwrap();
+    let err = EditFile
+        .call(
+            json!({"path": f.to_str().unwrap(),
+                   "edits": [{"old_string": "          y = 1", "new_string": "          y = 2"}]}),
+            &ctx,
+        )
+        .await
+        .expect_err("a Python indentation miss is refused in batch mode");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("edit[0]: old_string not found in"), "{msg}");
+    assert!(msg.contains("Batch aborted"), "{msg}");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
+}
+
+#[tokio::test]
+async fn a_batch_edit_that_matches_two_windows_after_normalization_writes_nothing() {
+    let (dir, ctx) = project_ctx().await;
+    let f = dir.path().join("a.rs");
+    let original = "fn a() {\n\t\tlet x = 1;\n}\nfn b() {\n\t\tlet x = 1;\n}\n";
+    std::fs::write(&f, original).unwrap();
+    let err = EditFile
+        .call(
+            json!({"path": f.to_str().unwrap(),
+                   "edits": [{"old_string": "    let x = 1;", "new_string": "    let x = 2;"}]}),
+            &ctx,
+        )
+        .await
+        .expect_err("two normalized windows are ambiguous");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("edit[0]: old_string matches 2 regions after whitespace normalization"),
+        "{msg}"
+    );
+    assert!(msg.contains("Batch aborted"), "{msg}");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
+}
+
+#[tokio::test]
+async fn a_batch_recovered_edit_that_breaks_the_parse_writes_nothing() {
+    let (dir, ctx) = project_ctx().await;
+    let f = dir.path().join("a.rs");
+    let original = "fn a() {\n\t\tlet x = 1;\n}\n";
+    std::fs::write(&f, original).unwrap();
+    let err = EditFile
+        .call(
+            json!({"path": f.to_str().unwrap(),
+                   "edits": [{"old_string": "    let x = 1;", "new_string": "    let x = 1; }}"}]}),
+            &ctx,
+        )
+        .await
+        .expect_err("a recovered edit that introduces a parse error is not written");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("edit[0]"), "{msg}");
+    assert!(msg.contains("syntax"), "{msg}");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
+}
+
+/// Each tier of the ladder gives the same file from a single edit and from a one-item batch.
+/// The batch has its own copy of the ladder order, so a tier added to one path and not the other
+/// fails here.
+#[tokio::test]
+async fn a_batch_and_a_single_edit_recover_each_tier_to_the_same_file() {
+    let cases: [(&str, &str, &str, &str, &str); 3] = [
+        (
+            "a.rs",
+            "fn a() {\n\t\tlet x = 1;\n}\n",
+            "    let x = 1;",
+            "    let x = 42;",
+            "whitespace-normalized match",
+        ),
+        (
+            "b.rs",
+            "fn a() {\n    let x = 1;\n}\n",
+            "    let x = 1;\\n}",
+            "    let x = 2;\\n}",
+            "escape-decoded match",
+        ),
+        (
+            "c.py",
+            "def f():\r\n    x = 1\r\n    return x\r\n",
+            "    x = 1\n    return x",
+            "    x = 42\n    return x",
+            "crlf-tolerant match",
+        ),
+    ];
+    for (name, content, old, new, via) in cases {
+        let (dir, ctx) = project_ctx().await;
+        let single = dir.path().join(format!("single-{name}"));
+        let batch = dir.path().join(format!("batch-{name}"));
+        std::fs::write(&single, content).unwrap();
+        std::fs::write(&batch, content).unwrap();
+        let s = EditFile
+            .call(
+                json!({"path": single.to_str().unwrap(), "old_string": old, "new_string": new}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(s["applied_via"], via, "single {name}: {s}");
+        let b = EditFile
+            .call(
+                json!({"path": batch.to_str().unwrap(),
+                       "edits": [{"old_string": old, "new_string": new}]}),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("batch {name} must recover like a single edit: {e:#}"));
+        assert_eq!(b["recovered"][0]["applied_via"], via, "batch {name}: {b}");
+        assert_eq!(
+            std::fs::read_to_string(&batch).unwrap(),
+            std::fs::read_to_string(&single).unwrap(),
+            "{name}: the batch and the single edit must write the same file"
+        );
+    }
 }

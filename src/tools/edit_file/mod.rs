@@ -269,6 +269,135 @@ fn indentation_significant(path: &str) -> bool {
     )
 }
 
+/// Rewrite the window a CRLF-tolerant match found. The replacement takes the line endings of the
+/// region it replaces, so the edit leaves no mixed CRLF/LF block behind. The single path and the
+/// batch path both call it.
+fn splice_crlf_window(content: &str, w: &NormWindow, new_string: &str) -> String {
+    let matched = &content[w.start_byte..w.end_byte];
+    // The matched span excludes the last line's newline (content[w.end_byte..] supplies it).
+    let replacement_src = new_string.strip_suffix('\n').unwrap_or(new_string);
+    let adapted = if matched.contains("\r\n") {
+        replacement_src.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        replacement_src.replace("\r\n", "\n")
+    };
+    let mut out = String::with_capacity(content.len());
+    out.push_str(&content[..w.start_byte]);
+    out.push_str(&adapted);
+    out.push_str(&content[w.end_byte..]);
+    out
+}
+
+/// Rewrite the window a whitespace-normalized match found. The replacement is re-indented from
+/// the indentation of `old_string` to the indentation of the file. The single path and the batch
+/// path both call it.
+fn splice_normalized_window(
+    content: &str,
+    w: &NormWindow,
+    old_string: &str,
+    new_string: &str,
+) -> String {
+    let matched = &content[w.start_byte..w.end_byte];
+    let first_file_line = matched.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let file_base = leading_ws(first_file_line).to_string();
+    let agent_base = split_old_lines(old_string)
+        .into_iter()
+        .find(|l| !l.trim().is_empty())
+        .map(|l| leading_ws(l).to_string())
+        .unwrap_or_default();
+    // Strip one trailing newline: the matched span excludes the last line's newline
+    // (content[w.end_byte..] supplies it), so the replacement must not re-emit one or we
+    // double the newline.
+    let replacement_src = new_string.strip_suffix('\n').unwrap_or(new_string);
+    let reindented = reindent_block(replacement_src, &agent_base, &file_base);
+    let mut out = String::with_capacity(content.len());
+    out.push_str(&content[..w.start_byte]);
+    out.push_str(&reindented);
+    out.push_str(&content[w.end_byte..]);
+    out
+}
+
+/// A decoder of literal escape sequences: `None` when the text holds nothing to decode.
+type EscapeDecoder = fn(&str) -> Option<String>;
+
+/// One edit of a batch that matched nothing byte for byte, resolved by the ladder.
+struct BatchRecovery {
+    new_content: String,
+    applied_via: &'static str,
+    replaced: usize,
+}
+
+/// Why the ladder could not resolve an edit of a batch.
+enum BatchMiss {
+    NoMatch,
+    Ambiguous { count: usize, ranges: String },
+}
+
+/// The recovery ladder of [`perform_edit`] for one edit of a batch: literal escapes, escaped
+/// quotes, CRLF, then whitespace-normalized (off for indentation-significant languages). Every
+/// tier needs a unique match, as on the single path.
+///
+/// There is no syntax check per edit here: a later edit of the batch may repair what this one
+/// leaves, so `call` checks the batch once, after the last edit. The ladder order is a copy of
+/// the single path's; `a_batch_and_a_single_edit_recover_each_tier_to_the_same_file` fails when
+/// one path gains a tier the other lacks.
+fn recover_batch_edit(
+    path: &str,
+    content: &str,
+    old_string: &str,
+    new_string: &str,
+    replace_all: bool,
+) -> Result<BatchRecovery, BatchMiss> {
+    let decoders: [(EscapeDecoder, &'static str); 2] = [
+        (decode_literal_escapes, "escape-decoded match"),
+        (
+            decode_literal_escapes_incl_quotes,
+            "escape-decoded match (quotes)",
+        ),
+    ];
+    for (decode, applied_via) in decoders {
+        if let Some(decoded_old) = decode(old_string) {
+            let dcount = content.matches(decoded_old.as_str()).count();
+            if dcount == 1 || (replace_all && dcount >= 1) {
+                let decoded_new = decode(new_string).unwrap_or_else(|| new_string.to_string());
+                return Ok(BatchRecovery {
+                    new_content: content.replace(decoded_old.as_str(), &decoded_new),
+                    applied_via,
+                    replaced: dcount,
+                });
+            }
+        }
+    }
+    let crlf_windows = find_crlf_tolerant_windows(content, old_string);
+    if crlf_windows.len() == 1 {
+        return Ok(BatchRecovery {
+            new_content: splice_crlf_window(content, &crlf_windows[0], new_string),
+            applied_via: "crlf-tolerant match",
+            replaced: 1,
+        });
+    }
+    if indentation_significant(path) {
+        return Err(BatchMiss::NoMatch);
+    }
+    let windows = find_normalized_windows(content, old_string);
+    match windows.len() {
+        0 => Err(BatchMiss::NoMatch),
+        1 => Ok(BatchRecovery {
+            new_content: splice_normalized_window(content, &windows[0], old_string, new_string),
+            applied_via: "whitespace-normalized match",
+            replaced: 1,
+        }),
+        count => Err(BatchMiss::Ambiguous {
+            count,
+            ranges: windows
+                .iter()
+                .map(|w| format!("{}-{}", w.start_line, w.end_line))
+                .collect::<Vec<_>>()
+                .join(", "),
+        }),
+    }
+}
+
 /// Shared "not found — here is the nearest content" message used by both no-match
 /// paths (the indentation-significant guard and the zero-window arm).
 fn not_found_msg(content: &str, old_string: &str, path: &str) -> String {
@@ -652,6 +781,8 @@ impl Tool for EditFile {
 
             let mut replaced_counts: Vec<usize> = Vec::with_capacity(edits_arr.len());
             let mut any_replace_all = false;
+            // The edits of this batch that matched only after the ladder relaxed their old_string.
+            let mut recovered: Vec<(usize, &'static str)> = Vec::new();
             for (i, edit) in edits_arr.iter().enumerate() {
                 let old_s = edit["old_string"].as_str().ok_or_else(|| {
                     crate::error::RecoverableError::new(format!(
@@ -671,15 +802,36 @@ impl Tool for EditFile {
 
                 let match_count = content.matches(old_s).count();
                 if match_count == 0 {
-                    return Err(crate::error::RecoverableError::with_hint(
-                        format!("edit[{i}]: {}", not_found_msg(&content, old_s, path)),
-                        format!(
-                            "Batch aborted — no changes written. Copy the actual bytes shown \
-                             (or from read_file) and retry.{}",
-                            batch_lines_note(i)
-                        ),
-                    )
-                    .into());
+                    match recover_batch_edit(path, &content, old_s, new_s, replace_all_edit) {
+                        Ok(rec) => {
+                            content = rec.new_content;
+                            replaced_counts.push(rec.replaced);
+                            any_replace_all |= replace_all_edit;
+                            recovered.push((i, rec.applied_via));
+                            continue;
+                        }
+                        Err(BatchMiss::Ambiguous { count, ranges }) => {
+                            return Err(crate::error::RecoverableError::with_hint(
+                                format!("edit[{i}]: old_string matches {count} regions after whitespace normalization (lines {ranges})"),
+                                format!(
+                                    "Ambiguous — add surrounding context so exactly one region matches, or fix whitespace to match one exactly. Batch aborted — no changes written.{}",
+                                    batch_lines_note(i)
+                                ),
+                            )
+                            .into());
+                        }
+                        Err(BatchMiss::NoMatch) => {
+                            return Err(crate::error::RecoverableError::with_hint(
+                                format!("edit[{i}]: {}", not_found_msg(&content, old_s, path)),
+                                format!(
+                                    "Batch aborted — no changes written. Copy the actual bytes shown \
+                                     (or from read_file) and retry.{}",
+                                    batch_lines_note(i)
+                                ),
+                            )
+                            .into());
+                        }
+                    }
                 }
                 if match_count > 1 && !replace_all_edit {
                     return Err(crate::error::RecoverableError::with_hint(
@@ -731,6 +883,20 @@ impl Tool for EditFile {
                     .into());
                 }
             }
+            // A relaxed match must not leave a parse error the file did not have. The single path
+            // checks each recovered edit; a batch checks once, after the last edit, because a
+            // later edit may repair what an earlier one leaves.
+            if let Some(&(first_idx, applied_via)) = recovered.first() {
+                if parse_error_introduced(path, &original, &content) {
+                    return Err(crate::error::RecoverableError::with_hint(
+                        format!(
+                            "edit[{first_idx}]: the {applied_via} would leave syntax errors the file did not have — nothing written"
+                        ),
+                        "Verify the target with read_file and retry the batch with the exact text.",
+                    )
+                    .into());
+                }
+            }
             let broke_syntax = edit_broke_syntax(path, &original, &content);
             crate::util::fs::atomic_write(&resolved, &content)?;
             ctx.agent
@@ -744,7 +910,7 @@ impl Tool for EditFile {
                 // A replace_all edit reports how many sites it replaced, so a caller who
                 // meant two sites can see three (docs/issues/2026-11-02-edit-file-replace-all-…).
                 json!({ "status": "ok", "replaced": replaced_counts })
-            } else if broke_syntax || repaired_line_feeds {
+            } else if broke_syntax || repaired_line_feeds || !recovered.is_empty() {
                 json!({ "status": "ok" })
             } else {
                 json!("ok")
@@ -756,6 +922,15 @@ impl Tool for EditFile {
                 answer["corrections"] = json!({
                     "edits": "Repaired collapsed separators and preserved literal line breaks in the edit text."
                 });
+            }
+            if !recovered.is_empty() {
+                answer["recovered"] = json!(recovered
+                    .iter()
+                    .map(|(i, via)| json!({ "edit": i, "applied_via": via }))
+                    .collect::<Vec<_>>());
+                answer["note"] = json!(
+                    "A recovered edit matched after the tool relaxed its old_string; verify the result."
+                );
             }
             let checked = if broke_syntax {
                 Vec::new()
@@ -1126,19 +1301,7 @@ async fn perform_edit(
         let crlf_windows = find_crlf_tolerant_windows(&content, old_string);
         if crlf_windows.len() == 1 {
             let w = &crlf_windows[0];
-            let matched = &content[w.start_byte..w.end_byte];
-            let replacement_src = new_string.strip_suffix('\n').unwrap_or(new_string);
-            // Adapt the replacement's line endings to match this region's convention so
-            // the edit doesn't leave a mixed CRLF/LF block behind.
-            let adapted = if matched.contains("\r\n") {
-                replacement_src.replace("\r\n", "\n").replace('\n', "\r\n")
-            } else {
-                replacement_src.replace("\r\n", "\n")
-            };
-            let mut new_content = String::with_capacity(content.len());
-            new_content.push_str(&content[..w.start_byte]);
-            new_content.push_str(&adapted);
-            new_content.push_str(&content[w.end_byte..]);
+            let new_content = splice_crlf_window(&content, w, new_string);
 
             if let Some(lang) = crate::ast::detect_language(std::path::Path::new(path)) {
                 // `syntax_regressed` is tree-sitter plus, for Python, the indentation scanner:
@@ -1193,23 +1356,7 @@ async fn perform_edit(
         match windows.len() {
             1 => {
                 let w = &windows[0];
-                let matched = &content[w.start_byte..w.end_byte];
-                let first_file_line = matched.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-                let file_base = leading_ws(first_file_line).to_string();
-                let agent_base = split_old_lines(old_string)
-                    .into_iter()
-                    .find(|l| !l.trim().is_empty())
-                    .map(|l| leading_ws(l).to_string())
-                    .unwrap_or_default();
-                // Strip one trailing newline: the matched span excludes the last line's
-                // newline (content[w.end_byte..] supplies it), so the replacement must not
-                // re-emit one or we double the newline.
-                let replacement_src = new_string.strip_suffix('\n').unwrap_or(new_string);
-                let reindented = reindent_block(replacement_src, &agent_base, &file_base);
-                let mut new_content = String::with_capacity(content.len());
-                new_content.push_str(&content[..w.start_byte]);
-                new_content.push_str(&reindented);
-                new_content.push_str(&content[w.end_byte..]);
+                let new_content = splice_normalized_window(&content, w, old_string, new_string);
 
                 if let Some(lang) = crate::ast::detect_language(std::path::Path::new(path)) {
                     let before = crate::ast::has_syntax_errors(&content, lang);
