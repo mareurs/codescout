@@ -23,3 +23,13 @@ tool: codescout box
 **Suggested fix (not decided):** a box skill, loaded by the companion hook or named in the SessionStart banner. Possibly also the `adr` template as a built-in.
 
 **Recovery sample:** this one session only (2026-11-28). It is an observation, not a measurement. It stays in `inbox` until a measurement exists.
+
+**Measured 2026-12-16, this repository, last 14 days (Claude Code transcripts of four profiles and `usage.db`):**
+
+- Use is not low. Interactive sessions with 20 or more tool calls (n=68): a `codescout box` call in 93%, `find` 78%, index view opened 74%, `get_guide("box")` 13%.
+- The operator typed "box" in 58 of 81 interactive sessions. In the other 23 (short ones), 26% made a box call other than scratch.
+- Subagents (n=1456): 56% call a box, 3% open the index view.
+- No surface read (server Project map, SessionStart block, `get_guide("box")`, CLAUDE.md) lists every box with what it takes. The index view did, but dropped whole boxes at its byte cap: [[2026-12-16-codescout-box-the-index-view-drops-whole-boxes-at-its-4000]].
+- Not measured: whether agents pick the right box, Codex and agy sessions, the subagent start text.
+
+A skill is not supported by this: the guide an agent can already load was asked for in 9 of 81 sessions.
