@@ -19,6 +19,8 @@ On this machine `rust-analyzer` is not on PATH: there is no `~/.cargo/bin/rust-a
 The hint names another mux, the lock-file directory and orphaned LSPs. None of these is the cause, and it names no way to make the edit.
 Workaround: text edit with `edit_file`.
 
+Same day, same cause: `./scripts/gate.sh` went red with 8 tests (lean and default lanes) that start a real Rust language server (`tools::symbol::tests::symbols_path_type_*` and others): `Failed to start LSP server: rust-analyzer: No such file or directory`. Cargo here is `/usr/bin/cargo`; rust-analyzer exists only in the rustup toolchain folder. A symlink to it at the front of PATH is the workaround.
+
 
 ## Evidence (auto)
 
