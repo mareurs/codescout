@@ -36,7 +36,8 @@ HEAD `aedbab9dd`, binary of the `experiments` checkout. Two git repos `a` and `b
 ## Root cause
 
 - `src/librarian/lifecycle/anchor/mod.rs` `parse_target`: refuses an absolute path and any `..` component. No syntax names a file of another repository. `PrepareError::Outside` (`anchor/prepare.rs`) says "anchor a file inside the repository".
-- `src/librarian/tools/link_scan/extract.rs` (`cross_repo_re` doc comment): "edges cannot span workspaces, so these become report-only findings". The regex there is `<qualifier>:<TOKEN>` (for example `codescout:A-11`). The form `[[repo/key]]`, which `## Citing` of the composition box documents, produced no finding in the repro above. I did not trace whether another reader resolves it.
+- The form is parsed and recorded. The grammar parses `[[repo/key]]` and `[[repo/key:TOKEN]]` (`src/librarian/identity/grammar.rs`). The derived index writes a `cross_repo` edge for it (`src/librarian/derived/build.rs`, `edge_kind`), and `doctor` reads the indexes of the members of an umbrella. The old scanner `src/librarian/tools/link_scan/extract.rs` (`cross_repo_re`) handles only `<qualifier>:<TOKEN>` (for example `codescout:A-11`), so the repro above showed no finding.
+- The gap: `box check` read no `[[repo/key]]` citation, and no repository was found by its declared name (`.codescout/repo.toml`), so a broken citation of another repository was neither resolved nor reported.
 
 ## Not verified
 
@@ -49,6 +50,7 @@ HEAD `aedbab9dd`, binary of the `experiments` checkout. Two git repos `a` and `b
 - `[[repo/key]]` and `[[repo/key:TOKEN]]` resolve in the named repository and write an edge; `box check` reports a citation whose repository, document or entry does not exist. The operator wants entries, collections and boxes reachable: an entry by its key, a collection by its readme key (the path joined by `-`, nested ones included), a box by its folder key.
 - A repository name (`.codescout/repo.toml`) resolves along the librarian's scope ladder: the members of the current umbrella first, then any checkout the scan (`identity/checkouts.rs`) finds by name. A linked worktree of the same repository resolves to its main checkout (today `../overseer` and `../overseer-oracle` both declare `overseer`). `overseer` is not a member of `codescout-ecosystem`.
 - Read-only: a box verb never writes into another repository (the write-outside-root hold, T-45).
+- Design of `docs/superpowers/specs/2026-12-15-cross-repo-citations-design.md`: `box check` opens the derived index of the other repository `immutable=1` (read-only: no file, lock, refresh or build there); it finds the repository by the `name` of its `.codescout/repo.toml` (umbrella members first, then the scan of the folders around the citing repository); a token resolves as at home (the document that holds the key, or any document whose `owner_key` is that key); a repository that is not served, or whose index is older than its `HEAD`, is a note and never changes the exit code, and only a missing or ambiguous answer is a finding.
 - Deferred: option (a), anchors on a file of another repository, and a CLI form to read another repository's boxes (`--repo <name>`, the `gh --repo` pattern).
 - Starts after `2026-12-15-a-box-cannot-hold-a-folder-of-collections-an-address-has-one`, which fixes the key of a nested collection.
 

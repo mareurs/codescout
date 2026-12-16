@@ -45,11 +45,11 @@ Alternative to resolving at check time: store the resolution in the index at bui
 **Finding the repository.** A repository is named by the `name` of its `.codescout/repo.toml` (`repo_name::read`). A repository with no committed `repo.toml` is named `repo` by the index (`repo_name_of`), so it cannot be cited. For a name `R`, in order:
 1. the members of the umbrella of this checkout (`current_project::resolve` gives the umbrella name; `WorkspaceConfig.umbrellas` gives its members) whose name is `R`;
 2. any other checkout named `R` under the scan folders (`scan_roots_for`: the folder that holds this repository, each `[[roots]]` path, the folder that holds each umbrella member), through a new `checkouts::find_named`. `checkouts::scan` is not used: it compares root commits with this repository and finds clones of it.
-A linked worktree maps to its main checkout (`current_project::linked_checkout`). The first candidate whose index is served answers; with none served, the answer is `NotServed` for the first candidate.
+A checkout is found when it holds `.codescout/project.toml` or is a git root with a committed `.codescout/repo.toml`. A linked worktree maps to its main checkout (`current_project::linked_checkout`), and a citing linked worktree scans from its main checkout. The first candidate whose index is served answers; with none served, the answer is `NotServed` for the first candidate. A scan that was bounded only by the depth limit and found nothing is exhaustive (`NoRepo`); a scan stopped by its directory limit or its deadline with nothing found is a `NotServed` note.
 
-**`foreign::lookup(index, key, token)`** returns `Found`, `NoKey`, `AmbiguousKey` (the `problem` table holds a `key_collision` for the key, or two `document` rows carry it), `NoToken`. It reads `document."key"` and, for a token, `entry(rel_path, token)`. A box, a collection and an entry are each a `document` with a key.
+**`foreign::lookup(index, key, token)`** returns `Found`, `NoKey`, `AmbiguousKey` (the `problem` table holds a `duplicate_key` for the key, or two `document` rows carry it), `NoToken`, `AmbiguousToken`. It reads `document."key"` and, for a token, `entry(rel_path, token)`. A token `[[repo/key:TOKEN]]` resolves as at home: the document that holds the key, or any document whose `owner_key` is that key; two or more candidates are `AmbiguousToken`. A box, a collection and an entry are each a `document` with a key.
 
-**Freshness.** An index older than the repository can miss a key made since. `NoKey` and `NoToken` are a finding only when `checkout.commit_sha` equals the `HEAD` of that checkout (a read of the ref, no write). Otherwise they are a note that names both commits. A key of a file the other repository has written and not committed is not seen; the finding says "at commit <sha>".
+**Freshness.** An index older than the repository can miss a key made since. `NoKey` and `NoToken` are a finding only when `checkout.commit_sha` equals the `HEAD` of that checkout (a read of the ref, no write; `Verdict` carries `head`). Otherwise they are a note that names both commits. A missing or ambiguous answer is confirmed by a second read. A key of a file the other repository has written and not committed is not seen; the finding says "at commit <sha>".
 
 **In `box check`** (`cli/boxes/check.rs`): a new `Findings.cross_repo: Vec<String>` (a finding, in `is_empty`, in the text and in both JSON objects, as `layout`). Notes go to `Findings.notes` and do not change the exit code.
 - finding: the repository named in no umbrella member and no scan folder (`NoRepo`); a key or token that the index at `HEAD` does not hold; a key that two documents hold. One line: `<entry path>:<line>: [[repo/key]] <what>`.
@@ -60,13 +60,12 @@ A linked worktree maps to its main checkout (`current_project::linked_checkout`)
 ## Constraints
 
 - Agent-facing text states the current behaviour only, with no history.
-- One `foreign::open` call per repository per check, not per citation.
+- One resolve and one `foreign::open` per repository per check, not per citation, plus a second read for each missing or ambiguous answer.
 - `box check` makes no network call and takes no lock outside this repository.
 
 ## Left to the builder (verify before use)
 
 - Test fixtures: `derived/testkit.rs` `opted_in` makes a committed, opted-in checkout; `reader::open_fresh` builds its index. Two such checkouts and a `workspace.toml` give an umbrella.
-- Update the bug 2026-12-14: its claim that a `[[repo/key]]` citation "writes no edge" is wrong (the index writes a `cross_repo` edge); the gap is that `box check` reads none, and the repository by name was not found.
 - Prompt surfaces that describe `box check` change in the same commit as the behaviour (`src/prompts/README.md`).
 
 ## Costs against the iron law
