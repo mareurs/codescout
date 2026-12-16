@@ -213,6 +213,52 @@ pub fn core_line() -> String {
     format!("core: {} (codescout box help)\n", core_names())
 }
 
+/// What the agy variables say about the session of this shell.
+///
+/// agy exports `ANTIGRAVITY_AGENT=1` and `ANTIGRAVITY_CONVERSATION_ID` to the shell of its agent,
+/// and it leaves a `CLAUDE_CODE_SESSION_ID` inherited from the shell that started it. The flag
+/// is what lets the agy id win over that inherited value: a leftover conversation id without it
+/// says nothing. The shell of an agy subagent has its own conversation id and names the root in
+/// the JSON of `ANTIGRAVITY_SOURCE_METADATA` (`rootConversationId`), so the subagent shares the
+/// box of its root, as a Claude Code subagent does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Agy {
+    /// Not an agy shell: the Claude and Codex ids decide.
+    Absent,
+    /// The root conversation of this agy shell.
+    Root(String),
+    /// An agy shell whose root cannot be read; a subagent read as its own root would write into a
+    /// box that its root does not own, so there is no session.
+    Unreadable,
+}
+
+impl Agy {
+    pub(super) fn from_vars(
+        agent: Option<String>,
+        conversation: Option<String>,
+        metadata: Option<String>,
+    ) -> Agy {
+        if agent.as_deref() != Some("1") {
+            return Agy::Absent;
+        }
+        let Some(conversation) = conversation.filter(|id| !id.is_empty()) else {
+            return Agy::Absent;
+        };
+        let Some(metadata) = metadata.filter(|raw| !raw.is_empty()) else {
+            return Agy::Root(conversation);
+        };
+        let root = serde_json::from_str::<serde_json::Value>(&metadata)
+            .ok()
+            .and_then(|meta| {
+                meta.get("rootConversationId")?
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+            });
+        root.map_or(Agy::Unreadable, Agy::Root)
+    }
+}
+
 /// The native session a `codescout box` call runs in, and where its ledgers live.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Session {
@@ -237,14 +283,37 @@ impl Session {
     }
 
     /// Resolve the native root once. A Codex child uses its root session, and two
-    /// simultaneous native roots leave no unambiguous owner.
+    /// simultaneous native roots leave no unambiguous owner. A shell that agy runs
+    /// (`ANTIGRAVITY_AGENT=1`) belongs to its agy conversation, even when it inherited a Claude
+    /// or Codex id from the shell that started agy (see [`Agy`]).
     pub fn from_env() -> Session {
         let native = |name| std::env::var(name).ok();
-        Session::from_ids(
+        Session::from_native(
             native("CLAUDE_CODE_SESSION_ID"),
             native("CODEX_SESSION_ID"),
+            Agy::from_vars(
+                native("ANTIGRAVITY_AGENT"),
+                native("ANTIGRAVITY_CONVERSATION_ID"),
+                native("ANTIGRAVITY_SOURCE_METADATA"),
+            ),
             crate::cli::call::guide_hints_dir(),
         )
+    }
+
+    /// [`Session::from_ids`] plus what the agy variables say. An agy answer decides alone: a
+    /// readable root is the session, an unreadable one is no session, and the Claude and Codex
+    /// ids are not consulted either way.
+    pub(super) fn from_native(
+        claude: Option<String>,
+        codex: Option<String>,
+        agy: Agy,
+        hints_dir: Option<PathBuf>,
+    ) -> Session {
+        match agy {
+            Agy::Absent => Session::from_ids(claude, codex, hints_dir),
+            Agy::Root(id) => Session::new(Self::valid_owner_id(&id).then_some(id), hints_dir),
+            Agy::Unreadable => Session::new(None, hints_dir),
+        }
     }
 
     /// [`Session::from_env`] with the values of `CLAUDE_CODE_SESSION_ID` and `CODEX_SESSION_ID`
@@ -509,6 +578,99 @@ mod tests {
         );
         assert_eq!(Session::from_ids(None, Some("-bad".into()), None).id, None);
         assert_eq!(Session::from_ids(None, None, None).id, None);
+    }
+
+    fn agy(agent: &str, conversation: &str, metadata: Option<&str>) -> Agy {
+        Agy::from_vars(
+            Some(agent.into()),
+            Some(conversation.into()),
+            metadata.map(Into::into),
+        )
+    }
+
+    // mutation: read only the Claude and Codex variables, as before.
+    #[test]
+    fn an_agy_conversation_is_the_session_when_nothing_else_is_set() {
+        let s = Session::from_native(None, None, agy("1", "a0672dc2-1cbe", None), None);
+        assert_eq!(s.id.as_deref(), Some("a0672dc2-1cbe"));
+    }
+
+    // mutation: let the inherited Claude id win, or count the pair as a conflict. The bug: agy
+    // started from a Claude Code shell inherits `CLAUDE_CODE_SESSION_ID`, and its start hook
+    // seeded the scratch box under the agy conversation id.
+    #[test]
+    fn an_agy_session_outranks_an_inherited_claude_or_codex_id() {
+        let claude = Session::from_native(Some("c-1".into()), None, agy("1", "agy-1", None), None);
+        assert_eq!(claude.id.as_deref(), Some("agy-1"));
+        let both = Session::from_native(
+            Some("c-1".into()),
+            Some("x-2".into()),
+            agy("1", "agy-1", None),
+            None,
+        );
+        assert_eq!(both.id.as_deref(), Some("agy-1"));
+    }
+
+    // mutation: treat `ANTIGRAVITY_CONVERSATION_ID` alone as an agy session. Without
+    // `ANTIGRAVITY_AGENT=1` the variable can be a leftover in a Claude Code shell.
+    #[test]
+    fn an_agy_conversation_without_the_agent_flag_is_ignored() {
+        for agent in ["", "0", "true"] {
+            let s = Session::from_native(Some("c-1".into()), None, agy(agent, "agy-1", None), None);
+            assert_eq!(s.id.as_deref(), Some("c-1"), "ANTIGRAVITY_AGENT={agent:?}");
+        }
+        let missing = Agy::from_vars(None, Some("agy-1".into()), None);
+        assert_eq!(Session::from_native(None, None, missing, None).id, None);
+        let no_conversation = Agy::from_vars(Some("1".into()), None, None);
+        let s = Session::from_native(Some("c-1".into()), None, no_conversation, None);
+        assert_eq!(s.id.as_deref(), Some("c-1"));
+    }
+
+    // mutation: use the subagent's own conversation id. A subagent shares its root's box, as a
+    // Claude Code subagent does.
+    #[test]
+    fn an_agy_subagent_uses_the_root_conversation() {
+        let meta = r#"{"rootConversationId":"root-1","other":2}"#;
+        let s = Session::from_native(None, None, agy("1", "sub-9", Some(meta)), None);
+        assert_eq!(s.id.as_deref(), Some("root-1"));
+        // Empty metadata is no metadata: the conversation is the root.
+        let s = Session::from_native(None, None, agy("1", "agy-1", Some("")), None);
+        assert_eq!(s.id.as_deref(), Some("agy-1"));
+    }
+
+    // mutation: fall back to the conversation id, or to the Claude id, when the root is unreadable.
+    // A subagent read as its own root would write into a box its root does not own.
+    #[test]
+    fn unreadable_agy_metadata_gives_no_session_and_never_falls_back() {
+        for meta in [
+            "not json",
+            "[]",
+            "{}",
+            r#"{"rootConversationId":""}"#,
+            r#"{"rootConversationId":7}"#,
+        ] {
+            let s = Session::from_native(
+                Some("c-1".into()),
+                None,
+                agy("1", "sub-9", Some(meta)),
+                None,
+            );
+            assert_eq!(s.id, None, "{meta}");
+        }
+    }
+
+    // mutation: accept an id that is not one path component; the id names a directory.
+    #[test]
+    fn an_agy_id_that_is_not_a_valid_owner_gives_no_session() {
+        for id in ["../x", "-bad", "a/b", "a b"] {
+            let s = Session::from_native(None, None, agy("1", id, None), None);
+            assert_eq!(s.id, None, "{id:?}");
+        }
+        let meta = r#"{"rootConversationId":"../x"}"#;
+        assert_eq!(
+            Session::from_native(None, None, agy("1", "sub-9", Some(meta)), None).id,
+            None
+        );
     }
 
     #[test]
