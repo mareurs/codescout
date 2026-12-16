@@ -352,6 +352,13 @@ runtime (box) 3 collections  The root ledger and the logs of the work in progres
   recon (stream) 1 hot
 ```
 
+Amended 2026-12-16: every box keeps its line. When the lines pass the 4,000-byte cap, the
+collections give way first: a box names them on one line, then names fewer of them
+(`a, b, and 4 more`), then none, and the view adds `all collections of a box: codescout box <box>`.
+A box line is dropped only when one line per box does not fit (`… N more boxes`). Before this, the
+view dropped whole boxes from the end of the address order, so on this repository `quality` and
+`runtime` were not listed.
+
 ### `box new`
 
 `codescout box new <template> <box>/<collection>`, or `codescout box new <template> <name>`:

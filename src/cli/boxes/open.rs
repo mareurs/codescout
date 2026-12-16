@@ -46,7 +46,9 @@ pub const ROOT_INDEX: &str = ".codescout/harness.md";
 const MEMORIES_DIR: &str = ".codescout/memories";
 
 /// The most bytes the text view of the root box holds, the core card left out. When the box lines
-/// pass it, the view drops them from the end and says how many it dropped (`… N more boxes`).
+/// pass it, the collections of each box give way first ([`COLLECTION_FORMS`]). Only when one line
+/// per box does not fit either does the view drop box lines from the end, and says how many it
+/// dropped (`… N more boxes`).
 // cap-class: RESULT_CAP box_root.view_bytes — probed
 pub const ROOT_VIEW_CAP: usize = 4_000;
 /// The most hot entries of the root ledger the text view lists; its first line says how many are hot.
@@ -1094,24 +1096,74 @@ fn collection_text(
     )
 }
 
-/// The lines of a box of several live collections in the root view, or of one that has a summary:
-/// `{box} (box) {n} collections {summary}` (`1 collection` for one), then one indented line per
-/// collection, as one item of the box list, and whether a line of it is a warning.
-fn box_group(box_key: &str, summary: &str, group: &[&CollectionLine]) -> (String, bool) {
+/// One box of the root view's box list: its line, its collections, and whether a line of it is a
+/// warning.
+struct BoxItem {
+    head: String,
+    /// `(name, line, warning)` per live collection; empty for a box shown as one line.
+    collections: Vec<(String, String, bool)>,
+    warning: bool,
+}
+
+impl BoxItem {
+    /// The item with one line per collection (`names` is `None`), or with its collections named on
+    /// one line, the first `names` of them. A warning line always stands whole.
+    fn text(&self, names: Option<usize>) -> String {
+        let mut text = self.head.clone();
+        let mut named = Vec::new();
+        for (name, line, warning) in &self.collections {
+            if names.is_none() || *warning {
+                text.push_str(line);
+            } else {
+                named.push(name.as_str());
+            }
+        }
+        if let Some(shown) = names.filter(|n| *n > 0 && !named.is_empty()) {
+            text.push_str(&names_line(&named, shown));
+        }
+        text
+    }
+}
+
+/// One line naming the first `shown` collections of a box, fewer when that passes
+/// [`BOX_LINE_BYTES`], then how many more there are. A name is not clipped as [`names_with_more`]
+/// clips it: it is the address of the collection.
+fn names_line(names: &[&str], shown: usize) -> String {
+    let mut shown = shown.min(names.len());
+    loop {
+        let mut line = format!("    {}", names[..shown].join(", "));
+        if let Some(more) = names.len().checked_sub(shown).filter(|n| *n > 0) {
+            let _ = write!(line, ", and {more} more");
+        }
+        if line.len() <= BOX_LINE_BYTES || shown <= 1 {
+            return format!("{}\n", clip_bytes(&line, BOX_LINE_BYTES));
+        }
+        shown -= 1;
+    }
+}
+
+/// The item of a box of several live collections in the root view, or of one that has a summary:
+/// `{box} (box) {n} collections {summary}` (`1 collection` for one), then its collections.
+fn box_group(box_key: &str, summary: &str, group: &[&CollectionLine]) -> BoxItem {
     let n = group.len();
     let noun = if n == 1 { "collection" } else { "collections" };
     let mut line = format!("  {box_key} (box) {n} {noun}");
     if !summary.is_empty() {
         let _ = write!(line, "  {}", one_line_bytes(summary, SUMMARY_BYTES));
     }
-    let mut text = format!("{}\n", clip_bytes(&line, BOX_LINE_BYTES));
-    let mut warning = false;
-    for c in group {
-        let (child, warn) = collection_text(c, "    ", &c.address.collection.to_string(), false);
-        text.push_str(&child);
-        warning |= warn;
+    let collections: Vec<(String, String, bool)> = group
+        .iter()
+        .map(|c| {
+            let name = c.address.collection.to_string();
+            let (child, warn) = collection_text(c, "    ", &name, false);
+            (name, child, warn)
+        })
+        .collect();
+    BoxItem {
+        head: format!("{}\n", clip_bytes(&line, BOX_LINE_BYTES)),
+        warning: collections.iter().any(|(_, _, warn)| *warn),
+        collections,
     }
-    (text, warning)
 }
 
 /// The readme of the box `box_key`, parsed, or why it cannot be: it has none, it cannot be read,
@@ -1136,7 +1188,7 @@ fn box_readme(root: &Path, box_key: &str) -> std::result::Result<BoxReadme, Stri
 /// group ([`box_group`]); a box of one collection is one line ([`box_line`]; the root ledger is left
 /// out, the head shows it), unless its readme has a summary: that box is a group too, so that the
 /// filing rule of the box is not lost while the box holds one collection.
-fn box_list(root: &Path, cols: &[CollectionLine]) -> Vec<(String, bool)> {
+fn box_list(root: &Path, cols: &[CollectionLine]) -> Vec<BoxItem> {
     let ledger = root_ledger_address();
     let mut lines = Vec::new();
     let mut rest = cols;
@@ -1154,7 +1206,14 @@ fn box_list(root: &Path, cols: &[CollectionLine]) -> Vec<(String, bool)> {
             .unwrap_or_default();
         match group.as_slice() {
             [one] if one.address == ledger => {}
-            [one] if summary.is_empty() => lines.push(box_line(one)),
+            [one] if summary.is_empty() => {
+                let (head, warning) = box_line(one);
+                lines.push(BoxItem {
+                    head,
+                    collections: Vec::new(),
+                    warning,
+                });
+            }
             many => lines.push(box_group(box_key.as_str(), &summary, many)),
         }
     }
@@ -1261,6 +1320,9 @@ const TEMPLATES_SHOWN: usize = 10;
 const WARNINGS_SHOWN: usize = 3;
 /// The longest line of the box list, in bytes.
 const BOX_LINE_BYTES: usize = 240;
+/// How the root view shows the collections of its boxes, most detail first: one line each, then
+/// their names on one line per box (all, the first 6, the first 3), then none.
+const COLLECTION_FORMS: [Option<usize>; 5] = [None, Some(usize::MAX), Some(6), Some(3), Some(0)];
 /// The longest hot line of the root ledger, in bytes.
 const HOT_LINE_BYTES: usize = 140;
 /// The longest entry kind a hot line shows, in bytes.
@@ -1633,10 +1695,11 @@ fn root_tail(f: &RootFacts, root: &Path) -> String {
 fn root_text(f: &RootFacts, root: &Path) -> String {
     let head_text = root_head(f);
     // The box lines, then the folders without a box.
-    let lines: Vec<(String, bool)> = box_list(root, &f.cols);
+    let lines = box_list(root, &f.cols);
     let warnings = missing_lines(&f.missing);
     let tail = root_tail(f, root);
-    let droppable = lines.iter().filter(|(_, warning)| !warning).count();
+    let droppable = lines.iter().filter(|item| !item.warning).count();
+    let grouped = lines.iter().any(|item| !item.collections.is_empty());
     // The batched paths that wait: the bounded lines, or, when they do not fit, one line.
     // The streams that can end or stall come first in that part; they give way the same way.
     let can_end = f.can_end();
@@ -1657,8 +1720,9 @@ fn root_text(f: &RootFacts, root: &Path) -> String {
         scratch_lines,
         f.pend.root_summary()
     );
-    // The text with the first `kept` droppable box lines; a warning is always kept.
-    let render = |kept: usize, pending: &str| -> String {
+    // The text with the first `kept` droppable box lines, the collections in `form`; a warning is
+    // always kept.
+    let render = |form: Option<usize>, kept: usize, pending: &str| -> String {
         let mut t = head_text.clone();
         if lines.is_empty() {
             let _ = writeln!(
@@ -1670,15 +1734,15 @@ fn root_text(f: &RootFacts, root: &Path) -> String {
         }
         let mut seen = 0;
         let mut warned = 0;
-        for (line, warning) in &lines {
-            if *warning {
+        for item in &lines {
+            if item.warning {
                 if warned < WARNINGS_SHOWN {
-                    t.push_str(line);
+                    t.push_str(&item.text(form));
                 }
                 warned += 1;
             } else if seen < kept {
                 seen += 1;
-                t.push_str(line);
+                t.push_str(&item.text(form));
             }
         }
         if let Some(more) = warned.checked_sub(WARNINGS_SHOWN).filter(|n| *n > 0) {
@@ -1694,20 +1758,28 @@ fn root_text(f: &RootFacts, root: &Path) -> String {
                 droppable - kept
             );
         }
+        if form.is_some() && grouped {
+            t.push_str("all collections of a box: codescout box <box>\n");
+        }
         t.push_str(&warnings);
         t.push_str(&tail);
         t.push_str(pending);
         t
     };
-    // The most box lines the cap leaves room for. Box lines drop first; when not even none fits
-    // beside the full pending lines, those give way to their one-line summary. The text is cut
-    // to the cap at the end when even the bare view passes it.
-    let text = [pending_full.as_str(), pending_one.as_str()]
-        .iter()
-        .flat_map(|pending| (0..=droppable).rev().map(move |kept| (kept, *pending)))
-        .map(|(kept, pending)| render(kept, pending))
+    // Every box first: the collections give way, then the pending lines shrink to their one-line
+    // summary. Box lines drop only when not even one line per box fits beside that. The text is
+    // cut to the cap at the end when even the bare view passes it.
+    let every_box = [pending_full.as_str(), pending_one.as_str()]
+        .into_iter()
+        .flat_map(|pending| COLLECTION_FORMS.map(|form| (form, droppable, pending)));
+    let fewer_boxes = (0..droppable)
+        .rev()
+        .map(|kept| (Some(0), kept, pending_one.as_str()));
+    let text = every_box
+        .chain(fewer_boxes)
+        .map(|(form, kept, pending)| render(form, kept, pending))
         .find(|t| t.len() <= ROOT_VIEW_CAP)
-        .unwrap_or_else(|| render(0, &pending_one));
+        .unwrap_or_else(|| render(Some(0), 0, &pending_one));
     fit_to_cap(text, ROOT_VIEW_CAP)
 }
 
@@ -2919,6 +2991,83 @@ mod tests {
         assert!(text.contains("root scripts: s1, s2, s3"), "{text}");
         // A box with no sentence is still one line of the view, when the cap leaves room for it.
         assert!(text.contains("  b00 (stream)"), "{text}");
+    }
+
+    /// Eight boxes `x0` to `x7`, each with a summary and `n` collections named `name(j)`, beside a
+    /// full root ledger: the box lines of the root view do not fit with one line per collection.
+    fn wide_tree(n: usize, name: impl Fn(usize) -> String) -> tempfile::TempDir {
+        let mut files: Vec<(String, Vec<u8>)> = vec![
+            (
+                ".codescout/harness.md".to_string(),
+                format!("# The harness\n\n{}\n", "word ".repeat(100)).into_bytes(),
+            ),
+            (
+                "docs/boxes/runtime/runtime/readme.md".to_string(),
+                RUNTIME_README.as_bytes().to_vec(),
+            ),
+        ];
+        for b in 0..8 {
+            files.push((
+                format!("docs/boxes/x{b}/readme.md"),
+                format!("---\nkind: box\ntitle: X{b}\nsummary: Box x{b} takes things.\n---\n")
+                    .into_bytes(),
+            ));
+            for j in 0..n {
+                files.push((
+                    format!("docs/boxes/x{b}/{}/readme.md", name(j)),
+                    box_readme("A collection.").into_bytes(),
+                ));
+            }
+        }
+        files.extend(runtime_entries(30));
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_slice()))
+            .collect();
+        checkout(&refs)
+    }
+
+    // mutation: render every box with one line per collection and drop from the end again.
+    #[test]
+    fn the_root_view_names_the_collections_on_one_line_when_their_lines_pass_the_cap() {
+        let text = root_text(&wide_tree(12, |j| format!("c{j:02}")));
+        assert!(text.len() <= ROOT_VIEW_CAP, "{} bytes: {text}", text.len());
+        for b in 0..8 {
+            let head = format!("  x{b} (box) 12 collections  Box x{b} takes things.\n");
+            assert!(text.contains(&head), "{head:?} is missing: {text}");
+        }
+        let names = "    c00, c01, c02, c03, c04, c05, c06, c07, c08, c09, c10, c11\n";
+        assert_eq!(text.matches(names).count(), 8, "{text}");
+        assert!(!text.contains("more boxes"), "{text}");
+        assert!(
+            text.contains("all collections of a box: codescout box <box>\n"),
+            "{text}"
+        );
+    }
+
+    // mutation: let a box line be dropped before the collection names are cut.
+    #[test]
+    fn the_root_view_cuts_collection_names_before_it_drops_a_box() {
+        let text = root_text(&wide_tree(10, |j| {
+            format!("collection-{j:02}-with-a-name-as-long-as-a-session-log")
+        }));
+        assert!(text.len() <= ROOT_VIEW_CAP, "{} bytes: {text}", text.len());
+        for b in 0..8 {
+            let head = format!("  x{b} (box) 10 collections  Box x{b} takes things.\n");
+            assert!(text.contains(&head), "{head:?} is missing: {text}");
+        }
+        assert!(!text.contains("more boxes"), "{text}");
+        // A names line holds whole names, each one an address, and counts the rest.
+        let cut: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("    collection-00-with-a-name-as-long-as-a-session-log, "))
+            .collect();
+        assert_eq!(cut.len(), 8, "{text}");
+        for line in cut {
+            assert!(line.len() <= BOX_LINE_BYTES, "{line}");
+            assert!(line.ends_with(" more"), "{line}");
+            assert!(!line.contains('…'), "{line}");
+        }
     }
 
     #[test]
