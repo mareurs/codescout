@@ -15723,7 +15723,7 @@ fn listing(
 // mutation: open the other repository's index `mode=ro` instead of `immutable=1` (it writes a
 // `-shm` file, so the listing changes); cite the missing key no more (the exit code becomes 0);
 // empty the `members` of the umbrella (`target` is then in no scan folder: the finding becomes
-// "names no checkout called target").
+// "reads as repository target, key kept: no umbrella member or checkout near the scan folders ...").
 #[test]
 fn a_citation_of_another_repository_is_checked_through_the_binary() {
     let fx = fixture();
@@ -15739,7 +15739,7 @@ fn a_citation_of_another_repository_is_checked_through_the_binary() {
     );
     commit_all(&fx);
 
-    // The other repository `target`, beside it: opted in, with a document `kept`.
+    // The other repository `target`: opted in, with a document `kept`.
     // It lives in a temp folder of its own, not beside `citer`, so the scan folders around `citer`
     // do not reach it: only the umbrella of the workspace file names it.
     let elsewhere = tempfile::tempdir().unwrap();
@@ -15792,8 +15792,7 @@ fn a_citation_of_another_repository_is_checked_through_the_binary() {
     assert_eq!(out.status.code(), Some(1), "{stdout}{}", text(&out.stderr));
     assert_eq!(stdout.matches("zzz").count(), 2, "{stdout}");
     assert!(
-        stdout
-            .contains("note.md:11: [[target/zzz]] holds no document with the key zzz (target at "),
+        stdout.contains("note.md:11: [[target/zzz]] names no document zzz of target (at "),
         "{stdout}"
     );
     assert!(!stdout.contains("kept"), "{stdout}");
@@ -15820,7 +15819,7 @@ fn a_citation_of_another_repository_is_checked_through_the_binary() {
         stdout.contains("2 citations of target not checked: no derived index"),
         "{stdout}"
     );
-    assert!(!stdout.contains("holds no document"), "{stdout}");
+    assert!(!stdout.contains("names no document"), "{stdout}");
     assert!(
         !target.join(".codescout/derived.db").exists(),
         "the check built no index in the other repository"

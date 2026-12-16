@@ -1127,6 +1127,9 @@ mod tests {
         assert_eq!(r.found, vec![one, plain, two], "{r:?}");
     }
 
+    // `found.dedup()` alone makes a repeated git root come out once; the `judged` set only spares the
+    // second read of its `repo.toml` (the walk follows no symlink, so no second spelling of a path
+    // reaches it), so this test does not pin `judged`.
     #[test]
     fn find_named_returns_a_git_root_once_for_several_projects_and_overlapping_roots() {
         let tmp = tempfile::tempdir().unwrap();

@@ -146,6 +146,13 @@ pub(crate) fn machine_paths(
 }
 
 impl LibrarianEnv {
+    /// The path `LIBRARIAN_WORKSPACE` names, exactly as set: an empty value is the empty path,
+    /// which no file answers (the load fails; it never falls back to the default file). The one
+    /// reader of this variable, for the server and for `codescout box check`.
+    pub fn workspace_from_env() -> Option<std::path::PathBuf> {
+        std::env::var_os("LIBRARIAN_WORKSPACE").map(std::path::PathBuf::from)
+    }
+
     /// Read the real process environment. The production entry point.
     ///
     /// The `CODESCOUT_EMBEDDING_*` reads go through [`crate::config::embedding_env::read`],
@@ -155,7 +162,7 @@ impl LibrarianEnv {
         use crate::config::embedding_env as envs;
         use std::path::PathBuf;
         Self {
-            workspace: std::env::var_os("LIBRARIAN_WORKSPACE").map(PathBuf::from),
+            workspace: Self::workspace_from_env(),
             db: std::env::var_os("LIBRARIAN_DB").map(PathBuf::from),
             embed_model: librarian_embed_field(
                 std::env::var("LIBRARIAN_EMBED_MODEL").ok(),

@@ -37,7 +37,6 @@ use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
 use crate::librarian::derived::foreign::{judge, resolve_repo, Resolved, Verdict};
-use crate::librarian::identity::checkouts::ScanLimits;
 use crate::librarian::identity::grammar::{self, Reference};
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::repo_name::{self, RepoName};
@@ -56,6 +55,7 @@ use crate::librarian::lifecycle::timeline::load::hash_in_worktree;
 use crate::librarian::lifecycle::timeline::{anchor_reasons, Reason};
 use crate::librarian::tools::create_lifecycle::collection_above;
 use crate::librarian::workspace::{self, WorkspaceConfig};
+use crate::librarian::LibrarianEnv;
 
 /// The status `promote` writes, and the label of the line that names where the entry went.
 const PROMOTED: &str = "promoted";
@@ -141,7 +141,8 @@ pub struct Findings {
     pub layout: Vec<String>,
     /// The citations of another repository in the live entries (see [`cross_repo_findings`]) that
     /// name a repository no checkout declares, a key or a token that the index of that repository
-    /// does not hold at its `HEAD`, or a key or a token that two documents hold, one line each:
+    /// does not hold at its `HEAD`, or a key or a token that two documents hold in an index at its
+    /// `HEAD`, one line each:
     /// `<entry path>:<line>: [[<repo>/<key>]] <what>`. A citation that could not be checked is a
     /// note, one per repository and reason.
     pub cross_repo: Vec<String>,
@@ -705,24 +706,32 @@ fn cross_repo_findings(
     (findings, ws_note.into_iter().chain(notes).collect())
 }
 
-/// The workspace configuration the server reads: the file `LIBRARIAN_WORKSPACE` names when it is
-/// set and not empty, else the default one ([`load_workspace_for_check`]).
+/// The workspace configuration the server reads: the file `LIBRARIAN_WORKSPACE` names
+/// ([`LibrarianEnv::workspace_from_env`], an empty value included), else the default one
+/// ([`load_workspace_for_check`]).
 fn workspace_from_env() -> (WorkspaceConfig, Option<String>) {
     load_workspace_for_check(
-        std::env::var_os("LIBRARIAN_WORKSPACE")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from),
+        LibrarianEnv::workspace_from_env(),
+        workspace::default_config_path,
     )
 }
 
-/// The workspace file at `env_path`, else at [`workspace::default_config_path`], read with
-/// [`workspace::load`] and never created. A file that is absent or cannot be read gives the empty
-/// configuration and one note.
-fn load_workspace_for_check(env_path: Option<PathBuf>) -> (WorkspaceConfig, Option<String>) {
-    let read = env_path
-        .map_or_else(workspace::default_config_path, Ok)
-        .and_then(|path| workspace::load(&path));
-    match read {
+/// The workspace file at `explicit`, else at `default`, read with [`workspace::load`] and never
+/// created. A file that cannot be read gives the empty configuration and one note, and so does an
+/// explicit path with no file. A default file that is absent (or a platform with no default) is
+/// no note: a machine with no umbrella is normal.
+fn load_workspace_for_check(
+    explicit: Option<PathBuf>,
+    default: impl FnOnce() -> anyhow::Result<PathBuf>,
+) -> (WorkspaceConfig, Option<String>) {
+    let path = match explicit {
+        Some(path) => path,
+        None => match default() {
+            Ok(path) if !is_absent(&path) => path,
+            _ => return (WorkspaceConfig::default(), None),
+        },
+    };
+    match workspace::load(&path) {
         Ok(ws) => (ws, None),
         Err(e) => (
             WorkspaceConfig::default(),
@@ -732,6 +741,11 @@ fn load_workspace_for_check(env_path: Option<PathBuf>) -> (WorkspaceConfig, Opti
             )),
         ),
     }
+}
+
+/// Whether nothing exists at `path`.
+fn is_absent(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// The citations of another repository in the live entries of `loaded` (not archived, status class
@@ -805,47 +819,61 @@ fn judge_citations(
         let reason = match judge(&resolved[slot].1, &c.key, c.token.as_deref()) {
             Verdict::Ok => continue,
             Verdict::NoRepo => {
-                findings.push(format!(
-                    "{place} names no checkout called {repo} (looked in the umbrella, then in the scan folders to depth {})",
-                    ScanLimits::default().max_depth
-                ));
+                push_once(
+                    &mut findings,
+                    format!(
+                        "{place} reads as repository {repo}, key {}: no umbrella member or checkout near the scan folders declares the name {repo}",
+                        c.key
+                    ),
+                );
                 continue;
             }
             Verdict::NoKey {
                 at, current: true, ..
             } => {
-                findings.push(format!(
-                    "{place} holds no document with the key {} ({repo} at {})",
-                    c.key,
-                    short_sha(&at)
-                ));
+                push_once(
+                    &mut findings,
+                    format!(
+                        "{place} names no document {} of {repo} (at {})",
+                        c.key,
+                        short_sha(&at)
+                    ),
+                );
                 continue;
             }
             Verdict::NoToken {
                 at, current: true, ..
             } => {
-                findings.push(format!(
-                    "{place} holds no entry {} in {} ({repo} at {})",
-                    c.token.as_deref().unwrap_or_default(),
-                    c.key,
-                    short_sha(&at)
-                ));
+                push_once(
+                    &mut findings,
+                    format!(
+                        "{place} names no entry {} in {} of {repo} (at {})",
+                        c.token.as_deref().unwrap_or_default(),
+                        c.key,
+                        short_sha(&at)
+                    ),
+                );
                 continue;
             }
-            Verdict::AmbiguousKey => {
-                findings.push(format!(
-                    "{place} names a key that two documents of {repo} hold"
-                ));
+            Verdict::AmbiguousKey { current: true, .. } => {
+                push_once(
+                    &mut findings,
+                    format!("{place} names a key that two documents of {repo} hold"),
+                );
                 continue;
             }
-            Verdict::AmbiguousToken => {
-                findings.push(format!(
-                    "{place} names an entry that two documents of {repo} define"
-                ));
+            Verdict::AmbiguousToken { current: true, .. } => {
+                push_once(
+                    &mut findings,
+                    format!("{place} names an entry that two documents of {repo} define"),
+                );
                 continue;
             }
             Verdict::NotServed(reason) => reason,
-            Verdict::NoKey { at, head, .. } | Verdict::NoToken { at, head, .. } => format!(
+            Verdict::NoKey { at, head, .. }
+            | Verdict::NoToken { at, head, .. }
+            | Verdict::AmbiguousKey { at, head, .. }
+            | Verdict::AmbiguousToken { at, head, .. } => format!(
                 "its index is at {}, HEAD is {}",
                 short_sha(&at),
                 head.as_deref().map_or("unreadable", short_sha)
@@ -872,6 +900,14 @@ fn judge_citations(
 /// The first seven characters of a commit id.
 fn short_sha(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
+}
+
+/// Add `line` to `findings` unless the same line is there: one citation written twice on a line
+/// is one finding.
+fn push_once(findings: &mut Vec<String>, line: String) {
+    if !findings.contains(&line) {
+        findings.push(line);
+    }
 }
 
 /// What the root check adds to the findings of the ledger `runtime`: more lists of findings, notes
@@ -3057,6 +3093,25 @@ mod cross_repo_tests {
         fn head7(&self) -> String {
             testkit::git(&self.there, &["rev-parse", "HEAD"])[..7].to_owned()
         }
+
+        /// One more commit in the target, so its index is older than its `HEAD`.
+        fn commit_later(&self) {
+            std::fs::write(self.there.join("docs/later.md"), "# Later\n").unwrap();
+            testkit::git(&self.there, &["add", "-A"]);
+            testkit::git(
+                &self.there,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@example.invalid",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    "later",
+                ],
+            );
+        }
     }
 
     fn no_workspace() -> (WorkspaceConfig, Option<String>) {
@@ -3077,7 +3132,7 @@ mod cross_repo_tests {
         assert_eq!(
             f.cross_repo,
             [format!(
-                "docs/boxes/l/l/a.md:8: [[target/zzz]] holds no document with the key zzz (target at {})",
+                "docs/boxes/l/l/a.md:8: [[target/zzz]] names no document zzz of target (at {})",
                 m.head7()
             )]
         );
@@ -3092,7 +3147,7 @@ mod cross_repo_tests {
         assert_eq!(
             m.findings().cross_repo,
             [format!(
-                "docs/boxes/l/l/a.md:10: [[target/a:F-9]] holds no entry F-9 in a (target at {})",
+                "docs/boxes/l/l/a.md:10: [[target/a:F-9]] names no entry F-9 in a of target (at {})",
                 m.head7()
             )]
         );
@@ -3137,18 +3192,18 @@ mod cross_repo_tests {
         assert!(f.cross_repo.is_empty(), "{:?}", f.cross_repo);
     }
 
-    // mutation: name another depth, or report an unknown repository as a note.
+    // mutation: print the scan depth again, name another text, or report an unknown repository as
+    // a note.
     #[test]
-    fn a_citation_of_an_unknown_repository_is_a_finding_that_names_the_scan_depth() {
-        assert_eq!(ScanLimits::default().max_depth, 3, "precondition");
+    fn a_citation_of_an_unknown_repository_is_a_finding_that_says_how_it_was_read() {
         let m = machine(&[("docs/a.md", "# A\n")], true);
         m.entry("a", "open", "[[nowhere/a]]\n[[nowhere/a:F-1]]\n");
         let f = m.findings();
         assert_eq!(
             f.cross_repo,
             [
-                "docs/boxes/l/l/a.md:8: [[nowhere/a]] names no checkout called nowhere (looked in the umbrella, then in the scan folders to depth 3)",
-                "docs/boxes/l/l/a.md:9: [[nowhere/a:F-1]] names no checkout called nowhere (looked in the umbrella, then in the scan folders to depth 3)",
+                "docs/boxes/l/l/a.md:8: [[nowhere/a]] reads as repository nowhere, key a: no umbrella member or checkout near the scan folders declares the name nowhere",
+                "docs/boxes/l/l/a.md:9: [[nowhere/a:F-1]] reads as repository nowhere, key a: no umbrella member or checkout near the scan folders declares the name nowhere",
             ]
         );
         assert!(!f.is_empty());
@@ -3304,7 +3359,7 @@ mod cross_repo_tests {
         let malformed = tmp.path().join("malformed.toml");
         std::fs::write(&malformed, "roots = [unclosed\n").unwrap();
         for path in [missing, malformed] {
-            let (ws, note) = load_workspace_for_check(Some(path.clone()));
+            let (ws, note) = load_workspace_for_check(Some(path.clone()), no_default);
             assert!(ws.umbrellas.is_empty() && ws.roots.is_empty());
             let note = note.expect("a note");
             assert!(
@@ -3316,7 +3371,7 @@ mod cross_repo_tests {
             let m = machine(&[("docs/a.md", "# A\n")], true);
             m.entry("a", "open", "[[target/zzz]]\n");
             let f = findings_with(&m.home, "l", || {
-                load_workspace_for_check(Some(path.clone()))
+                load_workspace_for_check(Some(path.clone()), no_default)
             })
             .unwrap();
             assert_eq!(f.notes, [note]);
@@ -3324,8 +3379,163 @@ mod cross_repo_tests {
         }
         let empty = tmp.path().join("empty.toml");
         std::fs::write(&empty, "").unwrap();
-        let (_, note) = load_workspace_for_check(Some(empty));
+        let (_, note) = load_workspace_for_check(Some(empty), no_default);
         assert_eq!(note, None, "a readable file is no note");
+    }
+
+    /// The default path, which no test with an explicit path asks for.
+    fn no_default() -> anyhow::Result<PathBuf> {
+        panic!("the default path was asked for although a path was given")
+    }
+
+    // mutation: a note for an absent default file, or none for a malformed default file.
+    #[test]
+    fn an_absent_default_workspace_file_is_no_note_and_a_malformed_one_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let absent = tmp.path().join("absent.toml");
+        let (ws, note) = load_workspace_for_check(None, || Ok(absent.clone()));
+        assert!(ws.umbrellas.is_empty() && ws.roots.is_empty());
+        assert_eq!(note, None, "a machine with no umbrella is normal");
+        let (_, note) =
+            load_workspace_for_check(None, || Err(anyhow!("this platform has no config dir")));
+        assert_eq!(note, None, "no default location is no umbrella");
+        let malformed = tmp.path().join("malformed.toml");
+        std::fs::write(&malformed, "roots = [unclosed\n").unwrap();
+        let (_, note) = load_workspace_for_check(None, || Ok(malformed.clone()));
+        assert!(
+            note.is_some_and(|n| n.starts_with("workspace.toml not read: ")),
+            "a default file that exists and cannot be read is a note"
+        );
+        // The same citation with an absent default file: the findings are as before, no note.
+        let m = machine(&[("docs/a.md", "# A\n")], true);
+        m.entry("a", "open", "[[target/zzz]]\n");
+        let f = findings_with(&m.home, "l", || {
+            load_workspace_for_check(None, || Ok(absent.clone()))
+        })
+        .unwrap();
+        assert!(f.notes.is_empty(), "{:?}", f.notes);
+        assert_eq!(f.cross_repo.len(), 1, "{:?}", f.cross_repo);
+    }
+
+    // The server reads an empty `LIBRARIAN_WORKSPACE` as the empty path (`LibrarianEnv::from_env`)
+    // and fails to load it; the check reads it the same way: a note, never the default file.
+    // mutation: filter an empty value out again (the default file answers, no note).
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_librarian_workspace_is_the_empty_path_as_the_server_reads_it() {
+        crate::platform::test_child::run(
+            module_path!(),
+            "an_empty_librarian_workspace_is_the_empty_path_as_the_server_reads_it",
+            &[("LIBRARIAN_WORKSPACE", Some(""))],
+            || {
+                assert_eq!(
+                    LibrarianEnv::from_env().workspace,
+                    Some(PathBuf::new()),
+                    "the server keeps the empty value"
+                );
+                let (ws, note) = workspace_from_env();
+                assert!(ws.umbrellas.is_empty() && ws.roots.is_empty());
+                assert!(
+                    note.is_some_and(|n| n.starts_with("workspace.toml not read: ")),
+                    "an empty path is an explicit path that no file answers"
+                );
+            },
+        );
+    }
+
+    // mutation: dedupe nothing, or dedupe across lines.
+    #[test]
+    fn a_citation_written_twice_on_one_line_is_one_finding() {
+        let m = machine(&[("docs/a.md", "# A\n")], true);
+        m.entry(
+            "a",
+            "open",
+            "[[target/zzz]] and again [[target/zzz]]\n[[target/zzz]]\n",
+        );
+        let head = m.head7();
+        assert_eq!(
+            m.findings().cross_repo,
+            [
+                format!("docs/boxes/l/l/a.md:8: [[target/zzz]] names no document zzz of target (at {head})"),
+                format!("docs/boxes/l/l/a.md:9: [[target/zzz]] names no document zzz of target (at {head})"),
+            ],
+            "one line for line 8, one for line 9"
+        );
+    }
+
+    // mutation: read an ambiguous answer of an older index as a finding.
+    #[test]
+    fn an_ambiguous_answer_in_an_older_index_is_a_note_and_in_a_current_one_a_finding() {
+        let m = machine(
+            &[
+                ("docs/alpha.md", "# Alpha\n"),
+                ("docs/x/alpha.md", "# Alpha two\n"),
+                ("docs/logs/README.md", "# Logs\n"),
+                ("docs/logs/a-log.md", "## F-1 — a\n"),
+                ("docs/logs/b-log.md", "## F-1 — b\n"),
+            ],
+            true,
+        );
+        m.entry("a", "open", "[[target/alpha]]\n[[target/logs:F-1]]\n");
+        let current = m.findings();
+        assert_eq!(current.cross_repo.len(), 2, "{:?}", current.cross_repo);
+        assert!(!current.is_empty());
+        let old = m.head7();
+        m.commit_later();
+        let new = m.head7();
+        let f = m.findings();
+        assert!(f.cross_repo.is_empty(), "{:?}", f.cross_repo);
+        assert_eq!(
+            f.notes,
+            [format!(
+                "2 citations of target not checked: its index is at {old}, HEAD is {new}"
+            )]
+        );
+        assert!(f.is_empty(), "a note leaves the exit code at 0");
+    }
+
+    // mutation: print the commit that was read, or panic on a head that cannot be read.
+    #[test]
+    fn a_head_that_cannot_be_read_is_named_in_the_note() {
+        let m = machine(&[("docs/a.md", "# A\n")], true);
+        m.entry("a", "open", "[[target/zzz]]\n");
+        let old = m.head7();
+        let loaded = load_collection_lenient(&m.home, "l").unwrap();
+        let citations = foreign_citations(&m.home, &loaded);
+        let mut resolved = Some(resolve_repo(
+            &m.home,
+            &WorkspaceConfig::default(),
+            &RepoName::parse("target").unwrap(),
+        ));
+        assert!(
+            matches!(resolved, Some(Resolved::Served { .. })),
+            "precondition"
+        );
+        // The repository of the target is gone: its `HEAD` cannot be read, its index still can.
+        std::fs::rename(m.there.join(".git"), m.there.join(".git-moved")).unwrap();
+        let (findings, notes) = judge_citations(&citations, &mut |_| resolved.take().unwrap());
+        assert!(findings.is_empty(), "{findings:?}");
+        assert_eq!(
+            notes,
+            [format!(
+                "1 citation of target not checked: its index is at {old}, HEAD is unreadable"
+            )]
+        );
+    }
+
+    // mutation: unwrap the name of the citing repository.
+    #[test]
+    fn a_citing_repository_with_no_repo_toml_treats_every_named_citation_as_foreign() {
+        let m = machine(&[("docs/a.md", "# A\n")], true);
+        std::fs::remove_file(m.home.join(".codescout/repo.toml")).unwrap();
+        m.entry("a", "open", "[[home/zzz]] [[target/a]]\n");
+        let f = m.findings();
+        assert_eq!(
+            f.cross_repo,
+            ["docs/boxes/l/l/a.md:8: [[home/zzz]] reads as repository home, key zzz: no umbrella member or checkout near the scan folders declares the name home"],
+            "{:?}",
+            f.cross_repo
+        );
     }
 
     // mutation: leave `cross_repo` out of `is_empty`, the text or either JSON object.
@@ -3342,7 +3552,7 @@ mod cross_repo_tests {
                 let m = machine(&[("docs/a.md", "# A\n")], true);
                 m.entry("a", "open", "[[target/zzz]]\n");
                 let finding = format!(
-                    "docs/boxes/l/l/a.md:8: [[target/zzz]] holds no document with the key zzz (target at {})",
+                    "docs/boxes/l/l/a.md:8: [[target/zzz]] names no document zzz of target (at {})",
                     m.head7()
                 );
                 let mut out = Vec::new();
