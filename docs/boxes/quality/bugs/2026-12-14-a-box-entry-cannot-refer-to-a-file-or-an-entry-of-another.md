@@ -1,15 +1,18 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'A box entry cannot refer to a file or an entry of another repository: an anchor outside the root is refused and a [[repo/key]] citation writes no edge'
+anchors:
+- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:aec46e39786ca2dcd7f699d02fd746f1b16041f934bd242483246e759962324f
+closed: 2026-12-16
 created: 2026-12-14
 entry_kind: bug
 log:
 - '2026-12-14 open created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-16 open -> landed codescout:d1d6f030-29df-4658-823a-f71cf4cd57ee'
+- '2026-12-16 landed -> fixed codescout:d1d6f030-29df-4658-823a-f71cf4cd57ee'
 severity: med
-status_since: 2026-12-14
-anchors:
-- src/librarian/lifecycle/anchor/mod.rs#parse_target sha256:aec46e39786ca2dcd7f699d02fd746f1b16041f934bd242483246e759962324f
+status_since: 2026-12-16
 ---
 
 ## Summary
@@ -59,3 +62,34 @@ Options as filed: (a) an anchor form `<repo>:<path>` that resolves against a sib
 ## Why it matters
 
 The plan to see every skill of `claude-plugins` next to the prompt text (one graph, one drift check) cannot start: a skill file cannot be anchored and a skill entry cannot be cited. The workaround is to copy the skills into this repository, which gives two sources of truth.
+
+## Fix provenance
+
+- **SHA:** `e2ac48dd83df23319b3878dff3aea185a41144fc` (`experiments`)
+- **patch-id:** `facf80e57d90178deda8f33e4b0258783297e123`
+- **SHA:** `2681b0a35d2aa7975ae65fb65a4f2229134ea76b` (`experiments`)
+- **patch-id:** `265b344c0abf9b3ccd5493652ab7e6aa7e93d748`
+- **SHA:** `e30fe58b13317bc6fe11bf70db45e5a636a17464` (`experiments`)
+- **patch-id:** `ac6796207970a358a98ac42095266ba1cb41f5b8`
+- **SHA:** `37e3a080d39fef4ffbbbbabafce73d1f48e5ce67` (`experiments`)
+- **patch-id:** `1c898a22379cc2e2d3771806f0ab59bb6f807806`
+- **SHA:** `6026c45d26684520a5627bb87eade6698baad9a4` (`experiments`)
+- **patch-id:** `c9d093f85bbfd6c3a79201afad285dbdbe15e765`
+- **SHA:** `da8d9b046cb96783045af8a5bf64845cef71a189` (`experiments`)
+- **patch-id:** `5ca61a425b0203532213700ab8f2cf0409495e77`
+- **SHA:** `351d511907ea24f87f57d3308b0f6e94f296dc35` (`experiments`)
+- **patch-id:** `f4ce586412d826f6bb9101b0234e352322d2c879`
+- **SHA:** `188a5a641ee3cf02877ed6b12d6baeba0aa83015` (`experiments`)
+- **patch-id:** `8d3718166c81a52dfdc8e7058e6dc1481ea9668e`
+- **SHA:** `8f53e6d6f994ada4b49e2c64c4bb631591f892ad` (`experiments`)
+- **patch-id:** `499081fb490f7ee6c9dd7c3b886d2364a153324b`
+- **SHA:** `0d93abd37230e666191ac97e3b8f717dc68075d7` (`experiments`)
+- **patch-id:** `ae1b1662587e1b6c018af02e36854621e4bd3f9c`
+- **SHA:** `fd928639c07ab24f58ed8bdcbc8db0d9b3ce1892` (`experiments`)
+- **patch-id:** `27afeecbdf21ca0b2f40c72302468a490127708b`
+- **SHA:** `6dab729647f3e510a9a84de3005227a3fb014e61` (`experiments`)
+- **patch-id:** `18bb7f7302b0c620ad193b4158e95abdb5e043f7`
+
+## Closed
+
+Fixed and verified. `codescout box <collection> check` now resolves `[[repo/key]]` and `[[repo/key:TOKEN]]` citations of live entries against the derived index of the named repository, read-only (`immutable=1`: nothing is created, locked or refreshed there). The repository is found through the umbrella first, then by the name its `.codescout/repo.toml` declares. Regression tests: `a_citation_of_another_repository_is_checked_through_the_binary` (tests/cli_box.rs) and the `foreign` and `cross_repo_tests` modules. Gate green on a7e188307 (14362 lean, 14475 default). Left open on purpose: an anchor on a file of another repository, and a `--repo` CLI form (spec non-goals).
