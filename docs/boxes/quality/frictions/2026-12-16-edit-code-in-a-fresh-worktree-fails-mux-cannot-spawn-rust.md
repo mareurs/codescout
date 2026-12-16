@@ -1,0 +1,25 @@
+---
+kind: entry
+status: inbox
+title: 'edit_code in a fresh worktree fails: mux cannot spawn rust-analyzer (ENOENT), and the hint talks about locks and orphaned LSPs'
+created: 2026-12-16
+entry_kind: friction
+friction_kind: other
+log:
+- '2026-12-16 inbox created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+session: 28c74d07-82b2-4a16-82e4-2beddb82a7ad
+severity: med
+status_since: 2026-12-16
+tool: edit_code
+---
+
+`edit_code` with `workspace` set to a new linked worktree answered `mux startup failed for rust ... failed to spawn LSP server: rust-analyzer ... No such file or directory`.
+
+On this machine `rust-analyzer` is not on PATH: there is no `~/.cargo/bin/rust-analyzer`; `rustup which rust-analyzer` finds it under the toolchain folder.
+The hint names another mux, the lock-file directory and orphaned LSPs. None of these is the cause, and it names no way to make the edit.
+Workaround: text edit with `edit_file`.
+
+
+## Evidence (auto)
+
+- row 621477 · edit_code · mux_startup_fail · 2026-12-16 17:40:51.304 · mux startup failed for rust: mux process failed to start: Error: failed to spawn LSP server: rust-analyzer Caused by: No such file or directory (os error 2) — hint: Check that another codescout mux is
