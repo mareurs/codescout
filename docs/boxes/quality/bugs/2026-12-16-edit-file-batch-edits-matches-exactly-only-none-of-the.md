@@ -1,16 +1,19 @@
 ---
 kind: entry
-status: open
+status: taken
 title: 'edit_file batch edits[] matches exactly only: none of the single-edit recovery tiers run, and batches fail 3.5 times as often (3.9% against 1.1%)'
+anchors:
+- src/tools/edit_file/mod.rs sha256:177c6ce8301856f5248b0acbe3bc3827450e57f80f17cc8e34a62167f3ac80c2
+claimed_by: 45436b46-5cf4-42a6-a1e6-8f339fab7786
 created: 2026-12-16
 entry_kind: bug
 log:
 - '2026-12-16 open created codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-16 open -> taken codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-16 edited:claimed_by codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 severity: low
 status_since: 2026-12-16
 unverified: that the single-path whitespace fallback would apply the 43 indentation-only batch failures (uniqueness of the trimmed window not checked); no test was run
-anchors:
-- src/tools/edit_file/mod.rs sha256:177c6ce8301856f5248b0acbe3bc3827450e57f80f17cc8e34a62167f3ac80c2
 ---
 
 ## Summary
