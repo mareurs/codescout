@@ -28,8 +28,6 @@ use crate::librarian::workspace::WorkspaceConfig;
 pub(crate) struct Foreign {
     /// The read-only connection. Its view is the main index file, as of the last checkpoint.
     pub conn: Connection,
-    /// The name the index holds for the checkout (`repo_name` of its `checkout` row).
-    pub repo_name: String,
     /// The commit the index was built at (`commit_sha` of its `checkout` row).
     pub commit_sha: String,
 }
@@ -76,16 +74,12 @@ pub(crate) fn open(git_root: &Path) -> Result<Foreign, NotServed> {
     if version != SCHEMA_VERSION {
         return Err(not_served(OTHER_SCHEMA));
     }
-    let (repo_name, commit_sha) = conn
-        .query_row("SELECT repo_name, commit_sha FROM checkout", [], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    let commit_sha = conn
+        .query_row("SELECT commit_sha FROM checkout", [], |r| {
+            r.get::<_, String>(0)
         })
         .map_err(|_| not_served(UNREADABLE))?;
-    Ok(Foreign {
-        conn,
-        repo_name,
-        commit_sha,
-    })
+    Ok(Foreign { conn, commit_sha })
 }
 
 /// The index file at `path` as a read-only, immutable connection.
@@ -584,7 +578,10 @@ mod tests {
         let cwd = std::env::current_dir().unwrap();
         let rel = pathdiff_relative(&cwd, &root);
         assert!(rel.is_relative(), "precondition: {rel:?}");
-        assert_eq!(open(&rel).unwrap().repo_name, "target");
+        assert_eq!(
+            open(&rel).unwrap().commit_sha,
+            super::head_sha(&root).unwrap()
+        );
     }
 
     /// `to` as a path relative to `from`, both absolute.
@@ -603,10 +600,9 @@ mod tests {
     }
 
     #[test]
-    fn open_names_the_repository_and_the_commit() {
+    fn open_names_the_commit() {
         let (_tmp, root) = target();
         let foreign = open(&root).unwrap();
-        assert_eq!(foreign.repo_name, "target");
         assert_eq!(foreign.commit_sha.len(), 40);
         assert_eq!(foreign.commit_sha, super::head_sha(&root).unwrap());
     }
@@ -717,7 +713,10 @@ mod tests {
             odd.join(".codescout/derived.db"),
         )
         .unwrap();
-        assert_eq!(open(&odd).unwrap().repo_name, "target");
+        assert_eq!(
+            open(&odd).unwrap().commit_sha,
+            super::head_sha(&root).unwrap()
+        );
     }
 
     // --- From a repository name to a verdict -------------------------------------------------
@@ -859,7 +858,7 @@ mod tests {
         match resolve_repo(&home, &ws, &name("target")) {
             Resolved::Served { root, index } => {
                 assert_eq!(root, target);
-                assert_eq!(index.repo_name, "target");
+                assert_eq!(index.commit_sha, super::head_sha(&target).unwrap());
             }
             _ => panic!("not served"),
         }
