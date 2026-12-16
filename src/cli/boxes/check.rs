@@ -9,7 +9,9 @@
 //! `check.py` code when it is not `0`; `2` not shown (no such box) or not done (`check.py` could
 //! not start). A `check.py` that exits 1 or 2 cannot be told apart from "findings" or from a
 //! refusal. The scope is the whole collection folder, `archive/` included: an archived entry whose
-//! log disagrees with its status is reported. An entry file that cannot be read does not stop the
+//! log disagrees with its status is reported. Beyond the folder, the check reads the documents of
+//! other repositories that the live entries cite (`[[repo/key]]`, `[[repo/key:TOKEN]]`), read-only:
+//! it writes nothing there. An entry file that cannot be read does not stop the
 //! check: the rest of the box is checked, and each unread file is a finding (exit 1). A readme body
 //! above 2,000 bytes is a finding too. So is a box keyed `help`, `new`, `decisions`, `timeline` or
 //! `scratch`, but only `findings()` and `check_box()` show it: the binary answers `codescout box
@@ -572,7 +574,7 @@ fn findings_with(
     Ok(Findings {
         address: loaded.address.clone(),
         scope: format!(
-            "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders.",
+            "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders, and the documents of other repositories that its live entries cite, read-only.",
             loaded.dir
         ),
         problems,
@@ -1831,7 +1833,7 @@ mod tests {
         let (text, _) = r.check(false);
         assert_eq!(
             text.lines().next().unwrap(),
-            "check: l (docs/boxes/l/l). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders."
+            "check: l (docs/boxes/l/l). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders, and the documents of other repositories that its live entries cite, read-only."
         );
     }
 
