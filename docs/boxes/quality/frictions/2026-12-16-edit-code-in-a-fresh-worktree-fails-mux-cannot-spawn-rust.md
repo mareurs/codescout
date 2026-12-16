@@ -21,6 +21,8 @@ Workaround: text edit with `edit_file`.
 
 Same day, same cause: `./scripts/gate.sh` went red with 8 tests (lean and default lanes) that start a real Rust language server (`tools::symbol::tests::symbols_path_type_*` and others): `Failed to start LSP server: rust-analyzer: No such file or directory`. Cargo here is `/usr/bin/cargo`; rust-analyzer exists only in the rustup toolchain folder. A symlink to it at the front of PATH is the workaround.
 
+**Cause removed on this machine, 2026-12-16:** `~/.cargo/bin/rust-analyzer -> /usr/bin/rustup`. Still open: the error hint names locks and orphaned LSPs when the binary is missing.
+
 
 ## Evidence (auto)
 
