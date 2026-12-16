@@ -59,4 +59,4 @@ The resume must run in B's cwd and under B's profile, because the transcript liv
 - `session-bridge` writes `~/.claude/sessions/active.json`, the folder that Claude Code now uses for
   its own registry (`<pid>.json`), and `sb_instance` does not know the `stef` profile.
 
-Related: [[research/session-notice-relevance-spike-20261115]], [[research/cross-harness-session-messaging]].
+Related: `research/session-notice-relevance-spike-20261115`, `research/cross-harness-session-messaging` (memory topics).

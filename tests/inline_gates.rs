@@ -716,6 +716,10 @@ fn tracked_src_files_lists_production_files_and_excludes_test_only_ones() {
 /// worktree. It opens the main checkout's index read-only and writes only the worktree's own
 /// index, so the reader remains the only entry point.
 ///
+/// `derived/foreign.rs` is the read-only opener of another checkout's index for `box check`
+/// (`open`, `immutable=1`, never a refresh). It creates, locks and changes nothing; the reader
+/// stays the only code that builds or refreshes an index.
+///
 /// Blind spots: a test-only file whose name lacks `tests` (`derived/testkit.rs`, which names
 /// neither), a path built from the literal text, and a path received as an argument or function
 /// value from an allowlisted file (`derived/seed.rs` above).
@@ -734,6 +738,7 @@ fn only_the_reader_uses_the_checkouts_catalog_path() {
         }
     }
     let want: std::collections::BTreeSet<String> = [
+        "src/librarian/derived/foreign.rs",
         "src/librarian/derived/guard.rs",
         "src/librarian/derived/reader.rs",
         "src/librarian/derived/schema.rs",

@@ -8,6 +8,7 @@ mod build_lock;
 mod changes;
 pub mod chunk;
 pub mod fanout;
+pub(crate) mod foreign;
 pub mod guard;
 mod history;
 pub mod incremental;

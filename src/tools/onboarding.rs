@@ -684,35 +684,6 @@ fn scrub_home(text: &str, home: Option<&std::path::Path>) -> String {
     out
 }
 
-/// The folders to look in for other checkouts: the folder that holds this repository, each
-/// `[[roots]]` path of the librarian's workspace config, and the folder that holds each umbrella
-/// member (a member is itself a checkout, so its siblings are the candidates).
-fn scan_roots_for(
-    repo_root: &std::path::Path,
-    workspace: Option<&crate::librarian::workspace::WorkspaceConfig>,
-) -> Vec<std::path::PathBuf> {
-    let mut roots: Vec<std::path::PathBuf> = Vec::new();
-    let mut add = |p: &std::path::Path| {
-        if !roots.iter().any(|r| r == p) {
-            roots.push(p.to_path_buf());
-        }
-    };
-    if let Some(parent) = repo_root.parent() {
-        add(parent);
-    }
-    if let Some(ws) = workspace {
-        for root in &ws.roots {
-            add(&root.path);
-        }
-        for member in ws.umbrellas.iter().flat_map(|u| &u.members) {
-            if let Some(parent) = member.parent() {
-                add(parent);
-            }
-        }
-    }
-    roots
-}
-
 /// Where the librarian's global workspace config lives: the file `LIBRARIAN_WORKSPACE` names, or
 /// the default location. The environment is read once, by the caller, into `env`.
 fn machine_workspace_path(env: &crate::librarian::LibrarianEnv) -> Option<std::path::PathBuf> {
@@ -748,7 +719,9 @@ fn name_edge(
     let project_toml = project_root.join(PROJECT_TOML_REL);
     NameEdge {
         declined: read_decline_marker(&project_toml),
-        scan_roots: scan.then(|| scan_roots_for(repo_root, workspace().as_ref())),
+        scan_roots: scan.then(|| {
+            crate::librarian::identity::checkouts::scan_roots_for(repo_root, workspace().as_ref())
+        }),
         project_toml,
         home,
     }

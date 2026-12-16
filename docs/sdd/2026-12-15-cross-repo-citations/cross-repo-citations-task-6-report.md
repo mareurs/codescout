@@ -1,0 +1,80 @@
+# Task 6 report: end to end, prompt text, the bug
+
+Status: DONE_WITH_CONCERNS (concerns at the end). Commits: `8f53e6d6f` feat(box): checked citations of another repository, end to end; `3adfc60c4` docs(box): cross-repo citations: correct the bug evidence, record the decisions, fix the spec.
+
+## What I did
+
+1. `tests/cli_box.rs`: new test `a_citation_of_another_repository_is_checked_through_the_binary`; helper `listing`; `door` split into `door` + `door_in(fx, root, input)` (same body, root as parameter) so the target's index is built by a real `call doc get` of the binary.
+   - citer = the fixture checkout (opted in, `.codescout/repo.toml` name `citer`, box `l/l`, one live entry citing `[[target/kept]]` (line 10) and `[[target/zzz]]` (line 11)); target = sibling git checkout (committed `.gitignore` opt-in line, `repo.toml` name `target`, `docs/kept.md`), index built by the door read. An `umbrella.toml` with both as members is set through `LIBRARIAN_WORKSPACE` on the child only (`boxed_at_with` extra env).
+   - Asserts: exit 1; the `zzz` finding line `note.md:11: [[target/zzz]] holds no document with the key zzz (target at ` present and `zzz` appears exactly twice (the citation and the key); `kept` absent from stdout; listing of `target/.codescout/` (names, sizes, mtimes, and the folder's own mtime) identical before and after. Then all `derived.db*` files of the target removed: exit 0, `2 citations of target not checked: no derived index`, no `holds no document`, and no `derived.db` recreated.
+2. Scope text: module doc of `src/cli/boxes/check.rs` gains a sentence; the `scope:` string gains `, and the documents of other repositories that its live entries cite, read-only.`; the one test that asserts the old scope text (`the_scope_line_comes_first`, check.rs ~1834) updated. Grep over the repo: the old text remains only in historic reports (`docs/sdd/...task-5-report.md`), not edited.
+3. Bug `docs/boxes/quality/bugs/2026-12-14-...`: `## Root cause` second bullet replaced (grammar parses, index writes `cross_repo` edge in `derived/build.rs` `edge_kind`, `doctor` reads umbrella members' indexes; the gap = `box check` read no citation and no repo was found by declared name). `## Suggested fix` gains one bullet with the spec decisions (immutable open, find by `repo.toml` name umbrella-first then scan, token as at home through the owner key, note not finding when not served or index older than HEAD); anchors on a foreign file and `--repo` stay deferred. Status untouched (`open`), frontmatter untouched, heading edits only. There is no `## Evidence` heading; `## Root cause` holds the evidence.
+4. Spec corrections (sentence edits, no history section): `duplicate_key`; token resolves as at home (document of the key or any document whose `owner_key` is the key), 2+ candidates `AmbiguousToken` (added to the Lookup list); missing/ambiguous answer confirmed by a second read and the one-open constraint reworded; scan bounded only by depth = `NoRepo`, stopped by directory limit or deadline with nothing found = `NotServed` note; a citing linked worktree scans from its main checkout; a checkout is found by `project.toml` or a git root with a committed `repo.toml`; `Verdict` carries `head`. I also removed the "Left to the builder" bullet that told the builder to update the bug (done now).
+5. Prompt surfaces: none changed. I looked at `src/cli/boxes/core.rs` (`check` summary: "the findings of the box, then the box's check.py when it has one; exit 1 on findings"), `.codescout/harness.md` (line 27, no list of findings), `src/tools/guide.rs`/`get_guide("box")` (card + `## Citing` grammar, one line `[[repo/key]] ... cite across repos`, whose source is a composition-box fragment), `src/prompts/guides/*`, `.codescout/system-prompt.md`. No surface lists what `box check` reports, so per the note I added nothing. (The `## Citing` line would be the natural home if the operator wants one; it is a prompt-text-to-box segment, so editing it is a separate step.)
+
+## TDD / mutation evidence
+
+- The test passed at once (Tasks 1-5 are in the worktree), as predicted; first run failed once on my own wrong assertion (`"ok":true` is not in a `doc get` answer; fixed to `"key":"kept"`).
+- Mutation 1: `foreign::open_immutable` query `immutable=1` -> `mode=ro`: test FAILED at "the check wrote nothing in the other repository" (listing gained `derived.db-shm`, `derived.db-wal`, and the folder mtime changed). Reverted (file restored byte for byte from a copy; `git diff --stat -- src` empty before the next step).
+- Mutation 2: removed the `[[target/zzz]]` line from the entry: test FAILED with exit `Some(0)` where `Some(1)` expected. Restored from a copy.
+- Runs (all from the worktree via `scripts/with-slot.sh`): `cargo test --test cli_box a_citation_of_another_repository` 1 passed; `cargo test --lib cli::boxes::check` 98 passed; `cargo test --test cli_box` 375 passed. `rustfmt` run on `tests/cli_box.rs` (diff stayed +134/-1); the pre-commit rustfmt check passed. Gate not run (controller).
+
+## Real-world run (note 2)
+
+Binary: `/var/cache/codescout-gate-ram/pool/slot-0/debug/codescout` (built from this worktree, 07:53), run with `cd /home/marius/work/claude/codescout` and the real `~/.config/librarian/workspace.toml`. The grep lists 9 files in 7 collections (plus 2 readme files outside collections); I ran all 7. Main checkout `git status --short` afterwards: only the two untracked frictions files.
+
+| collection | exit | cross-repo lines |
+|---|---|---|
+| knowledge/reference | 1 | 2 findings |
+| runtime/work-streams | 1 | 3 findings |
+| quality/bugs | 0 | none |
+| quality/codex | 0 | none |
+| context-engineering/composition | 1 (suspect decisions, unrelated) | none |
+| runtime/residuals | 1 (suspect decision, unrelated) | none |
+| runtime/context-migration | 0 | none |
+
+Findings (every cross-repo line):
+- `knowledge/reference/spike-ask-a-live-session-through-a-fork-of-it-2026-11-15.md:62: [[research/session-notice-relevance-spike-20261115]] names no checkout called research (looked in the umbrella, then in the scan folders to depth 3)`
+- same file `:62: [[research/cross-harness-session-messaging]]` same text
+- `runtime/work-streams/2026-11-20-session-channel.md:61: [[research/session-ask-fork-spike-20261115]]`, `:61: [[research/session-notice-relevance-spike-20261115]]`, `:62: [[research/session-bridge-git-hooks-generalization-20261117]]`, all `names no checkout called research ...`.
+- No `cross-repo` note line appeared in any of the seven.
+
+Assessment: not a false finding of the tool. `research/...` is an old memory-topic path form (the file exists only as `.codescout/memories/.history/research/session-notice-relevance-spike-20261115.md`; `docs/research/` holds no such document), written as `[[research/x]]`, which the grammar reads as repository `research`; no checkout of that name exists in the umbrella or scan. So these are real broken citations under the current grammar, with a real cause that is not a missing umbrella: the author meant a memory topic. The other citing files from the grep (quality/bugs, codex, composition, context-migration, residuals) hold `[[a/b` text that is in code fences, labels or this repository's own name, and are clean. I edited none of these documents.
+
+## Files changed
+
+`tests/cli_box.rs`, `src/cli/boxes/check.rs`, `docs/boxes/quality/bugs/2026-12-14-a-box-entry-cannot-refer-to-a-file-or-an-entry-of-another.md`, `docs/superpowers/specs/2026-12-15-cross-repo-citations-design.md`. No other file; this report is in `.superpowers/` (untracked, not committed).
+
+## Concerns
+
+- The five `[[research/...]]` findings above are real under the grammar but are legacy memory-topic spellings; the operator may want those entries rewritten (or a rule that names `research/` as a memory topic). Not touched.
+- The test's `immutable=1` proof depends on the door read leaving no `-wal`/`-shm` in the target before the check; it held in 3 runs (listing snapshot is taken after the build).
+- No prompt surface lists what `box check` reports; the one-line addition was not made.
+
+## Fix round 1
+
+- Bug Summary: "writes no edge and no finding" replaced by "is recorded as an edge, but `box check` neither resolves nor reports it" (status and frontmatter untouched). Bug decisions bullet: notes = missing key/token in an index older than the target's HEAD, and a target not served; findings = missing key/token at HEAD, ambiguous key/token, repository in no umbrella member and no scan folder.
+- Spec: dropped "committed" before `.codescout/repo.toml`; removed the whole "Left to the builder" section (both bullets done).
+- `.codescout/harness.md` line 58 (the `check` / `refs` paragraph): one sentence added on the citation check of another repository (read-only, derived index, not served or older than HEAD is a note).
+- Test (covering test `a_citation_of_another_repository_is_checked_through_the_binary`): `target` now lives in its own `tempfile::tempdir()` (not beside `citer`), so only the umbrella of the workspace file reaches it.
+- Mutation: the umbrella's second member `target.display()` replaced by `fx.root.display()` (target no longer a member). Result: FAILED, stdout `note.md:10: [[target/kept]] names no checkout called target (looked in the umbrella, then in the scan folders to depth 3)` and the same for `zzz` (left: 1, right: 2 on the `zzz` count). Reverted from a saved copy.
+- Commands: `scripts/with-slot.sh cargo test --test cli_box a_citation_of_another_repository` -> 1 passed; `scripts/with-slot.sh cargo test --test cli_box` -> 375 passed, 0 failed.
+- Main checkout `git status --short`: only the two untracked frictions files.
+
+## Final fix wave
+
+Commits: `fd928639c` (A), `6dab72964` (B-F code and tests), `a7e188307` (docs G, H, spec).
+
+- A. `tests/inline_gates.rs`: `src/librarian/derived/foreign.rs` added to the `want` set plus a doc paragraph. `cargo test --test inline_gates`: 19 passed. The test still asserts exact equality, so any other file that names `derived_catalog_in` fails it.
+- B. Texts now `names no document <key> of <repo> (at <sha7>)`, `names no entry <TOKEN> in <key> of <repo> (at <sha7>)`, and `reads as repository <repo>, key <key>: no umbrella member or checkout near the scan folders declares the name <repo>` (no depth; `ScanLimits` import removed). `push_once` dedupes identical lines. Tests: `a_citation_of_a_missing_key...`, `a_citation_of_a_missing_token...`, `a_citation_of_an_unknown_repository_is_a_finding_that_says_how_it_was_read`, `a_citation_written_twice_on_one_line_is_one_finding` (two on line 8 give one line, line 9 stays separate), the e2e `tests/cli_box.rs`.
+- C. `Verdict::AmbiguousKey/AmbiguousToken { at, head, current }`; finding only when current, else the note `its index is at <sha7>, HEAD is <sha7|unreadable>`. Tests: `an_ambiguous_token_and_an_ambiguous_key_are_told_apart` (current), `an_ambiguous_answer_in_an_older_index_is_not_current` (foreign.rs), `an_ambiguous_answer_in_an_older_index_is_a_note_and_in_a_current_one_a_finding` (check.rs, exit stays 0). Spec Freshness updated.
+- D. `resolve_with(..., scan)`: umbrella candidates first, `find_named` only when none is served; `locate_within` is now a `#[cfg(test)]` composition of `umbrella_candidates` and `scan_candidates`. Tests: `the_scan_does_not_run_when_an_umbrella_member_is_served` (counter 0), `the_scan_runs_when_the_umbrella_member_is_not_served_and_a_served_clone_answers` (counter 1, clone answers).
+- E. One reader: `LibrarianEnv::workspace_from_env()` (src/librarian/mod.rs), used by `from_env` and by `box check`; the empty-value filter and the second reader are gone. What the server does with an empty `LIBRARIAN_WORKSPACE`: `from_env` keeps `Some("")` and `load_workspace_config` then fails to load the empty path (an error, never the default file). The check reads it the same way: an explicit path no file answers, so the note `workspace.toml not read: ...; checked without an umbrella`. `load_workspace_for_check(explicit, default)`: absent default file (or a platform with no default location) = no note; existing unreadable/malformed file, or explicit missing path = note. Tests: `an_absent_default_workspace_file_is_no_note_and_a_malformed_one_is`, `an_unreadable_workspace_file_is_a_note_and_the_check_runs` (explicit missing + malformed), `an_empty_librarian_workspace_is_the_empty_path_as_the_server_reads_it` (child process, pins `LibrarianEnv::from_env().workspace == Some("")` and the note).
+- F. (1) `a_head_that_cannot_be_read_is_named_in_the_note`; (2) `a_citing_repository_with_no_repo_toml_treats_every_named_citation_as_foreign`; (3) `a_token_defined_twice_in_one_owned_document_is_found` (foreign.rs); (4) the T3 test is in `checkouts.rs` (`find_named_returns_a_git_root_once_for_several_projects_and_overlapping_roots`). I tried a symlinked-root test; it did not fail without `judged` (the walk follows no symlink), so I removed it and put the honest comment on the test: `found.dedup()` alone makes it pass and the test does not pin `judged`. The name keeps its (true) claim.
+- G. (1) e2e comment "beside it" dropped; (2) harness.md sentence tightened as given; (3) foreign.rs module doc states the guarantees (nothing created, locked or refreshed; second read confirms a missing or ambiguous answer; a crash-cut checkpoint can leave a file that an immutable read sees as torn until its owner opens it again); (4) bug Suggested fix first bullet corrected (the index already writes the edge; `box check` resolves it read-only); status open, frontmatter untouched. Spec also updated for lazy scan, workspace rule, finding texts.
+- H. Findings were 2 in knowledge/reference (one entry, `spike-ask-a-live-session-through-a-fork-of-it-2026-11-15`, line 62) and 3 in runtime/work-streams (`2026-11-20-session-channel`, lines 61-62). No citation form exists for a memory topic (the `## Citing` segment names none; other entries write `memory \`topic\``, and those topics are gone from the store, only `.history` remains), so I replaced the double brackets by code spans through `codescout box <collection> edit <entry> --old ... --new ...` (built binary, from the worktree). Written: `` `research/session-notice-relevance-spike-20261115`, `research/cross-harness-session-messaging` (memory topics). `` ; `` `research/session-ask-fork-spike-20261115`, `research/session-notice-relevance-spike-20261115`, `` and `` `research/session-bridge-git-hooks-generalization-20261117` (memory topics), [[lifecycle-session-state]]. `` Afterwards `box knowledge/reference check` (exit 1, only the pre-existing suspect decisions) and `box runtime/work-streams check` (exit 0) have no cross-repo line. Three other `[[research/...]]` remain in `dropped` (terminal) entries; `check` does not read them; left.
+
+Mutations proved (one build, each failed the named test): scan always run -> the two D tests; `GROUP BY d.rel_path` removed -> `a_token_defined_twice_in_one_owned_document_is_found`; `push_once` always pushes -> `a_citation_written_twice_on_one_line_is_one_finding`; ambiguous findings regardless of `current` -> `an_ambiguous_answer_in_an_older_index_is_a_note_and_in_a_current_one_a_finding`; empty `LIBRARIAN_WORKSPACE` filtered out -> `an_empty_librarian_workspace_is_the_empty_path_as_the_server_reads_it`; `"unreadable"` -> `""` -> `a_head_that_cannot_be_read_is_named_in_the_note`; `repo_name::read(root).unwrap().unwrap()` for the citing name -> 29 tests of check.rs panic (the no-repo.toml test among them; this mutation was run alongside the others, then reverted separately); `judged` removed -> no test failed (see F4). All reverted from saved copies.
+
+Commands and results: `cargo test --lib -- cli::boxes::check` 104 passed; `derived::` 524 passed (6 ignored); `identity::` 165 passed; `librarian::tests` 25 passed; `--test cli_box` 375 passed; `--test inline_gates` 19 passed; `cargo clippy --lib --tests --no-default-features -- -D warnings` clean; `./bundled/fmt-mine.sh --check` clean. Gate not run.
+Main checkout `git status --short`: only the two untracked frictions files.

@@ -5751,9 +5751,14 @@ fn a_make_leaves_one_call_box_row_and_the_doors_own_call_doc_row() {
 
 /// `codescout call doc <input> --project <root>` in the fixture, with the state of `boxed`.
 fn door(fx: &Fixture, input: &serde_json::Value) -> Output {
+    door_in(fx, &fx.root, input)
+}
+
+/// [`door`] against the checkout `root`, with the fixture's state.
+fn door_in(fx: &Fixture, root: &std::path::Path, input: &serde_json::Value) -> Output {
     Command::new(env!("CARGO_BIN_EXE_codescout"))
         .args(["call", "doc", &input.to_string(), "--project"])
-        .arg(&fx.root)
+        .arg(root)
         .env("XDG_STATE_HOME", fx.state.path())
         .env("HOME", fx.state.path())
         .env(
@@ -15687,4 +15692,136 @@ fn a_box_script_named_like_a_verb_of_the_one_typed_collection_never_runs() {
     let (code, stdout) = work(&["fix"]);
     assert_eq!(code, Some(0), "{stdout}");
     assert!(stdout.contains("RAN box fix"), "{stdout}");
+}
+
+// ---- a citation of another repository ------------------------------------------------------------
+
+/// Every entry of `dir` with its size and modification time, sorted by name, and the folder's own
+/// modification time.
+fn listing(
+    dir: &std::path::Path,
+) -> (
+    Vec<(String, u64, std::time::SystemTime)>,
+    std::time::SystemTime,
+) {
+    let mut rows: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            let meta = e.metadata().unwrap();
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                meta.len(),
+                meta.modified().unwrap(),
+            )
+        })
+        .collect();
+    rows.sort();
+    (rows, std::fs::metadata(dir).unwrap().modified().unwrap())
+}
+
+// mutation: open the other repository's index `mode=ro` instead of `immutable=1` (it writes a
+// `-shm` file, so the listing changes); cite the missing key no more (the exit code becomes 0);
+// empty the `members` of the umbrella (`target` is then in no scan folder: the finding becomes
+// "reads as repository target, key kept: no umbrella member or checkout near the scan folders ...").
+#[test]
+fn a_citation_of_another_repository_is_checked_through_the_binary() {
+    let fx = fixture();
+    // The checked repository `citer`: a box `l/l` with one live entry that cites a key `kept` that
+    // the target holds and a key `zzz` that it does not.
+    opt_in(&fx);
+    put(&fx, ".codescout/repo.toml", "name = \"citer\"\n");
+    put(&fx, "docs/boxes/l/l/readme.md", LEDGER);
+    put(
+        &fx,
+        "docs/boxes/l/l/note.md",
+        "---\nentry_kind: f\ntitle: Cites\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:a\n---\nThe first is [[target/kept]].\nThe second is [[target/zzz]].\n",
+    );
+    commit_all(&fx);
+
+    // The other repository `target`: opted in, with a document `kept`.
+    // It lives in a temp folder of its own, not beside `citer`, so the scan folders around `citer`
+    // do not reach it: only the umbrella of the workspace file names it.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("target");
+    std::fs::create_dir_all(target.join(".codescout")).unwrap();
+    git(&target, &["init", "-q"]);
+    std::fs::write(target.join(".codescout/repo.toml"), "name = \"target\"\n").unwrap();
+    std::fs::write(target.join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    std::fs::create_dir_all(target.join("docs")).unwrap();
+    std::fs::write(target.join("docs/kept.md"), "# Kept\n").unwrap();
+    git(&target, &["add", "-A"]);
+    git(&target, &["commit", "-q", "-m", "target"]);
+    // A read of the target builds its derived index.
+    let built = door_in(
+        &fx,
+        &target,
+        &serde_json::json!({"action": "get", "id": "kept"}),
+    );
+    let said = format!("{}{}", text(&built.stdout), text(&built.stderr));
+    assert!(
+        said.contains("\"key\":\"kept\""),
+        "the target is served: {said}"
+    );
+    assert!(target.join(".codescout/derived.db").is_file());
+
+    // One umbrella holds both; the file reaches the child process only.
+    let workspace = fx.state.path().join("umbrella.toml");
+    std::fs::write(
+        &workspace,
+        format!(
+            "[[umbrella]]\nname = \"both\"\nmembers = [{:?}, {:?}]\n",
+            fx.root.display().to_string(),
+            target.display().to_string()
+        ),
+    )
+    .unwrap();
+    let check = || {
+        boxed_at_with(
+            &fx,
+            &fx.root,
+            None,
+            &["l/l", "check"],
+            &[("LIBRARIAN_WORKSPACE", workspace.as_path())],
+        )
+    };
+
+    let before = listing(&target.join(".codescout"));
+    let out = check();
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.matches("zzz").count(), 2, "{stdout}");
+    assert!(
+        stdout.contains("note.md:11: [[target/zzz]] names no document zzz of target (at "),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("kept"), "{stdout}");
+    assert_eq!(
+        listing(&target.join(".codescout")),
+        before,
+        "the check wrote nothing in the other repository"
+    );
+
+    // No derived index: the citations are not checked, which is a note and no finding.
+    for file in std::fs::read_dir(target.join(".codescout")).unwrap() {
+        let path = file.unwrap().path();
+        if path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("derived.db"))
+        {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    let out = check();
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("2 citations of target not checked: no derived index"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("names no document"), "{stdout}");
+    assert!(
+        !target.join(".codescout/derived.db").exists(),
+        "the check built no index in the other repository"
+    );
 }
