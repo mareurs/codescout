@@ -58,8 +58,8 @@ The binary is `~/.cargo/bin/session-bridge`; a running MCP server keeps its old 
   integration branch and worktree; next merge of integration into `experiments` needs the gate and the
   E4-E8 guard.
 
-Related: [[research/session-ask-fork-spike-20261115]], [[research/session-notice-relevance-spike-20261115]],
-[[research/session-bridge-git-hooks-generalization-20261117]], [[lifecycle-session-state]].
+Related: `research/session-ask-fork-spike-20261115`, `research/session-notice-relevance-spike-20261115`,
+`research/session-bridge-git-hooks-generalization-20261117` (memory topics), [[lifecycle-session-state]].
 
 ## Now
 
