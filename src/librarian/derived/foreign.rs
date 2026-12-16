@@ -19,11 +19,10 @@ use rusqlite::{Connection, OpenFlags};
 
 use super::schema::{derived_catalog_in, SCHEMA_VERSION};
 use crate::librarian::current_project::{self, linked_checkout, lookup_git_root};
-use crate::librarian::identity::checkouts::{find_named, ScanLimits};
+use crate::librarian::identity::checkouts::{find_named, scan_roots_for, Bound, ScanLimits};
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::repo_name::{self, RepoName};
 use crate::librarian::workspace::WorkspaceConfig;
-use crate::tools::onboarding::scan_roots_for;
 
 /// The derived index of another checkout, opened for reading only.
 pub(crate) struct Foreign {
@@ -167,16 +166,12 @@ pub(crate) fn head_sha(git_root: &Path) -> Option<String> {
     Some(id.to_string())
 }
 
-/// The main-checkout roots whose `.codescout/repo.toml` declares `name`: first the members of the
-/// umbrella of the checkout at `this_root` (in `workspace.toml` order), then the checkouts the
-/// scan finds under [`scan_roots_for`](crate::tools::onboarding::scan_roots_for) (sorted). A
-/// linked worktree is replaced by its main checkout and each root appears once. The checkout at
-/// `this_root` and its main checkout are never returned.
-pub(crate) fn locate(this_root: &Path, ws: &WorkspaceConfig, name: &RepoName) -> Vec<PathBuf> {
-    locate_within(this_root, ws, name, &ScanLimits::default()).0
-}
-
-/// [`locate`] under `limits`, and whether the scan examined everything under its roots.
+/// The main-checkout roots whose `.codescout/repo.toml` declares `name`, found from the checkout at
+/// `this_root` under `limits`: first the members of its umbrella (in `workspace.toml` order), then
+/// the checkouts the scan finds under [`scan_roots_for`] (sorted). A linked worktree is replaced by
+/// its main checkout and each root appears once. The checkout at `this_root` and its main checkout
+/// are never returned. The flag is true when the scan examined every folder to its depth limit:
+/// only a directory limit or a deadline makes it false.
 fn locate_within(
     this_root: &Path,
     ws: &WorkspaceConfig,
@@ -211,7 +206,8 @@ fn locate_within(
     for root in report.found {
         add(main_checkout(&canonical(&root)));
     }
-    (found, report.bounded_by.is_none())
+    let exhaustive = !matches!(report.bounded_by, Some(Bound::Dirs | Bound::Deadline));
+    (found, exhaustive)
 }
 
 /// The members of the umbrella the checkout at `this_root` belongs to in `ws`; none when it
@@ -238,18 +234,19 @@ pub(crate) enum Resolved {
     /// The first checkout that declares the name and whose index [`open`] serves. `index` is the
     /// one connection to that repository for the whole check.
     Served { root: PathBuf, index: Foreign },
-    /// A checkout declares the name and its index is not served, or the scan stopped at a limit
-    /// before it found one. A fixed text that names no path.
+    /// A checkout declares the name and its index is not served, or a directory limit or the
+    /// deadline stopped the scan before it found one. A fixed text that names no path.
     NotServed(String),
-    /// No checkout declares the name, and the scan examined everything under its roots.
+    /// No checkout declares the name, and the scan examined every folder to its depth limit.
     NoRepo,
 }
 
 const SCAN_BOUNDED: &str = "the scan for the repository stopped at its limit and did not find it";
 
-/// Resolve `name` from the checkout at `this_root`: the first candidate of [`locate`] that
+/// Resolve `name` from the checkout at `this_root`: the first candidate of [`locate_within`] that
 /// [`open`] serves; else `NotServed` with the reason of the first candidate; else `NoRepo` when
-/// the scan was exhaustive, `NotServed` when a bound stopped it.
+/// the scan examined every folder to its depth limit, `NotServed` when a directory limit or the
+/// deadline stopped it.
 pub(crate) fn resolve_repo(this_root: &Path, ws: &WorkspaceConfig, name: &RepoName) -> Resolved {
     resolve_within(this_root, ws, name, &ScanLimits::default())
 }
@@ -287,12 +284,20 @@ pub(crate) enum Verdict {
     NoRepo,
     /// The index of the repository is not served, or it changed while it was read.
     NotServed(String),
-    /// No document holds the key in the index built at commit `at`; `current` when `at` is the
-    /// checkout's `HEAD`.
-    NoKey { at: String, current: bool },
-    /// The document of the key defines no such token in the index built at commit `at`;
-    /// `current` when `at` is the checkout's `HEAD`.
-    NoToken { at: String, current: bool },
+    /// No document holds the key in the index built at commit `at`. `head` is the checkout's
+    /// `HEAD` (`None` when it cannot be read); `current` when `head` is `at`.
+    NoKey {
+        at: String,
+        head: Option<String>,
+        current: bool,
+    },
+    /// The document of the key defines no such token in the index built at commit `at`. `head`
+    /// and `current` as for `NoKey`.
+    NoToken {
+        at: String,
+        head: Option<String>,
+        current: bool,
+    },
     /// More than one document holds the key.
     AmbiguousKey,
     /// More than one document that the key names or owns defines the token.
@@ -323,21 +328,30 @@ fn judge_with(
     let Ok(first) = lookup(&index.conn, key, token) else {
         return Verdict::NotServed(UNREADABLE.to_owned());
     };
-    if first == Lookup::Found {
-        return Verdict::Ok;
+    if first != Lookup::Found {
+        let second = reopen(root)
+            .ok()
+            .and_then(|again| lookup(&again.conn, key, token).ok());
+        if second != Some(first) {
+            return Verdict::NotServed(CHANGED.to_owned());
+        }
     }
-    let second = reopen(root)
-        .ok()
-        .and_then(|again| lookup(&again.conn, key, token).ok());
-    if second != Some(first) {
-        return Verdict::NotServed(CHANGED.to_owned());
-    }
-    let at = index.commit_sha.clone();
-    let current = head_sha(root).as_deref() == Some(at.as_str());
+    let position = || {
+        let at = index.commit_sha.clone();
+        let head = head_sha(root);
+        let current = head.as_deref() == Some(at.as_str());
+        (at, head, current)
+    };
     match first {
         Lookup::Found => Verdict::Ok,
-        Lookup::NoKey => Verdict::NoKey { at, current },
-        Lookup::NoToken => Verdict::NoToken { at, current },
+        Lookup::NoKey => {
+            let (at, head, current) = position();
+            Verdict::NoKey { at, head, current }
+        }
+        Lookup::NoToken => {
+            let (at, head, current) = position();
+            Verdict::NoToken { at, head, current }
+        }
         Lookup::AmbiguousKey => Verdict::AmbiguousKey,
         Lookup::AmbiguousToken => Verdict::AmbiguousToken,
     }
@@ -769,6 +783,11 @@ mod tests {
         }
     }
 
+    /// The checkouts [`locate_within`] finds under the default limits.
+    fn located(this_root: &Path, ws: &WorkspaceConfig, name: &RepoName) -> Vec<PathBuf> {
+        locate_within(this_root, ws, name, &ScanLimits::default()).0
+    }
+
     #[test]
     fn an_umbrella_member_is_found_by_its_declared_name() {
         let (_tmp, base) = machine();
@@ -786,7 +805,7 @@ mod tests {
         let other = checkout(&base, "other", Some("other"), false);
         let target = checkout(&base, "there", Some("target"), false);
         let ws = umbrella(&[&home, &other]);
-        assert_eq!(locate(&home, &ws, &name("target")), vec![target]);
+        assert_eq!(located(&home, &ws, &name("target")), vec![target]);
     }
 
     #[test]
@@ -800,7 +819,7 @@ mod tests {
             scanned < member,
             "precondition: the scan alone sorts the member last"
         );
-        assert_eq!(locate(&home, &ws, &name("target")), vec![member, scanned]);
+        assert_eq!(located(&home, &ws, &name("target")), vec![member, scanned]);
     }
 
     #[test]
@@ -812,7 +831,7 @@ mod tests {
         let (_tmp2, base) = machine();
         let home = checkout(&base, "home", Some("home"), false);
         let ws = umbrella(&[&home, &wt]);
-        assert_eq!(locate(&home, &ws, &name("target")), vec![main.clone()]);
+        assert_eq!(located(&home, &ws, &name("target")), vec![main.clone()]);
         let (found, _) = locate_within(&home, &ws, &name("target"), &roots_only());
         assert_eq!(found, vec![main], "the umbrella member alone");
     }
@@ -823,7 +842,7 @@ mod tests {
         let home = checkout(&base, "home", Some("home"), false);
         let unnamed = checkout(&base, "there", None, true);
         let ws = umbrella(&[&home, &unnamed]);
-        assert!(locate(&home, &ws, &name("target")).is_empty());
+        assert!(located(&home, &ws, &name("target")).is_empty());
         assert!(matches!(
             resolve_repo(&home, &ws, &name("target")),
             Resolved::NoRepo
@@ -836,7 +855,7 @@ mod tests {
         let home = checkout(&base, "home", Some("home"), false);
         let target = checkout(&base, "there", Some("target"), true);
         let ws = WorkspaceConfig::default();
-        assert_eq!(locate(&home, &ws, &name("target")), vec![target.clone()]);
+        assert_eq!(located(&home, &ws, &name("target")), vec![target.clone()]);
         match resolve_repo(&home, &ws, &name("target")) {
             Resolved::Served { root, index } => {
                 assert_eq!(root, target);
@@ -852,7 +871,7 @@ mod tests {
         let home = checkout(&base, "home", Some("home"), false);
         let copy = checkout(&base, "home-copy", Some("home"), false);
         let ws = umbrella(&[&home]);
-        assert_eq!(locate(&home, &ws, &name("home")), vec![copy]);
+        assert_eq!(located(&home, &ws, &name("home")), vec![copy]);
     }
 
     #[test]
@@ -863,9 +882,9 @@ mod tests {
         ]);
         let ws = umbrella(&[&main]);
         assert!(
-            locate(&wt, &ws, &name("home")).is_empty(),
+            located(&wt, &ws, &name("home")).is_empty(),
             "{:?}",
-            locate(&wt, &ws, &name("home"))
+            located(&wt, &ws, &name("home"))
         );
     }
 
@@ -878,7 +897,7 @@ mod tests {
         let base = main.parent().unwrap();
         let target = checkout(base, "there", Some("target"), false);
         let ws = WorkspaceConfig::default();
-        assert_eq!(locate(&wt, &ws, &name("target")), vec![target]);
+        assert_eq!(located(&wt, &ws, &name("target")), vec![target]);
     }
 
     #[test]
@@ -923,6 +942,37 @@ mod tests {
             resolve_within(&home, &ws, &name("target"), &ScanLimits::default()),
             Resolved::NoRepo
         ));
+    }
+
+    #[test]
+    fn a_scan_stopped_only_by_the_depth_limit_counts_as_exhaustive() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        checkout(&base, "other", Some("other"), false);
+        let ws = WorkspaceConfig::default();
+        let shallow = ScanLimits {
+            max_depth: 1,
+            ..ScanLimits::default()
+        };
+        let report = find_named(&name("target"), &scan_roots_for(&home, Some(&ws)), &shallow);
+        assert_eq!(
+            report.bounded_by,
+            Some(Bound::Depth),
+            "precondition: `docs/` lies below the depth limit"
+        );
+        assert!(matches!(
+            resolve_within(&home, &ws, &name("target"), &shallow),
+            Resolved::NoRepo
+        ));
+    }
+
+    #[test]
+    fn no_repo_is_judged_no_repo() {
+        assert_eq!(judge(&Resolved::NoRepo, &key("a"), None), Verdict::NoRepo);
+        assert_eq!(
+            judge(&Resolved::NoRepo, &key("a"), Some("F-1")),
+            Verdict::NoRepo
+        );
     }
 
     #[test]
@@ -974,13 +1024,15 @@ mod tests {
             judge(&resolved, &key("zzz"), None),
             Verdict::NoKey {
                 at: head.clone(),
+                head: Some(head.clone()),
                 current: true
             }
         );
         assert_eq!(
             judge(&resolved, &key("a"), Some("F-9")),
             Verdict::NoToken {
-                at: head,
+                at: head.clone(),
+                head: Some(head),
                 current: true
             }
         );
@@ -1010,6 +1062,7 @@ mod tests {
             judge(&resolved, &key("b"), None),
             Verdict::NoKey {
                 at: old,
+                head: super::head_sha(&target),
                 current: false
             }
         );
@@ -1017,18 +1070,63 @@ mod tests {
 
     #[test]
     fn an_ambiguous_token_and_an_ambiguous_key_are_told_apart() {
-        let (_tmp, _target, resolved) = served(&[
-            ("docs/alpha.md", "# Alpha\n"),
-            ("docs/x/alpha.md", "# Alpha two\n"),
-            ("docs/logs/README.md", "# Logs\n"),
-            ("docs/logs/a-log.md", "## F-1 — a\n"),
-            ("docs/logs/b-log.md", "## F-1 — b\n"),
-        ]);
+        let (_tmp, _target, resolved) = ambiguous();
         assert_eq!(
             judge(&resolved, &key("logs"), Some("F-1")),
             Verdict::AmbiguousToken
         );
         assert_eq!(judge(&resolved, &key("alpha"), None), Verdict::AmbiguousKey);
+    }
+
+    /// A target whose `alpha` is held by two documents and whose `logs` owns two definitions of
+    /// `F-1`.
+    fn ambiguous() -> (tempfile::TempDir, PathBuf, Resolved) {
+        served(&[
+            ("docs/alpha.md", "# Alpha\n"),
+            ("docs/x/alpha.md", "# Alpha two\n"),
+            ("docs/logs/README.md", "# Logs\n"),
+            ("docs/logs/a-log.md", "## F-1 — a\n"),
+            ("docs/logs/b-log.md", "## F-1 — b\n"),
+        ])
+    }
+
+    #[test]
+    fn an_ambiguous_answer_that_a_second_read_confirms_stays() {
+        let (_tmp, target, resolved) = ambiguous();
+        let reads = std::cell::Cell::new(0);
+        let reopen = |root: &Path| {
+            reads.set(reads.get() + 1);
+            assert_eq!(root, target.as_path());
+            open(root)
+        };
+        assert_eq!(
+            judge_with(&resolved, &key("alpha"), None, &reopen),
+            Verdict::AmbiguousKey
+        );
+        assert_eq!(
+            judge_with(&resolved, &key("logs"), Some("F-1"), &reopen),
+            Verdict::AmbiguousToken
+        );
+        assert_eq!(reads.get(), 2, "one second read per citation");
+    }
+
+    #[test]
+    fn an_ambiguous_answer_that_a_second_read_does_not_confirm_is_not_served() {
+        let (_tmp, _target, resolved) = ambiguous();
+        let (_tmp2, other, _) = served(&[
+            ("docs/alpha.md", "# Alpha\n"),
+            ("docs/logs/README.md", "# Logs\n"),
+            ("docs/logs/a-log.md", "## F-1 — a\n"),
+        ]);
+        let changed = Verdict::NotServed("index changed while it was read".to_owned());
+        assert_eq!(
+            judge_with(&resolved, &key("alpha"), None, &|_| open(&other)),
+            changed
+        );
+        assert_eq!(
+            judge_with(&resolved, &key("logs"), Some("F-1"), &|_| open(&other)),
+            changed
+        );
     }
 
     #[test]

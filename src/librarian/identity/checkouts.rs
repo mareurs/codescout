@@ -527,6 +527,35 @@ pub fn find_named(name: &RepoName, roots: &[PathBuf], limits: &ScanLimits) -> Na
     }
 }
 
+/// The folders to look in for other checkouts: the folder that holds this repository, each
+/// `[[roots]]` path of the librarian's workspace config, and the folder that holds each umbrella
+/// member (a member is itself a checkout, so its siblings are the candidates).
+pub(crate) fn scan_roots_for(
+    repo_root: &Path,
+    workspace: Option<&crate::librarian::workspace::WorkspaceConfig>,
+) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut add = |p: &Path| {
+        if !roots.iter().any(|r| r == p) {
+            roots.push(p.to_path_buf());
+        }
+    };
+    if let Some(parent) = repo_root.parent() {
+        add(parent);
+    }
+    if let Some(ws) = workspace {
+        for root in &ws.roots {
+            add(&root.path);
+        }
+        for member in ws.umbrellas.iter().flat_map(|u| &u.members) {
+            if let Some(parent) = member.parent() {
+                add(parent);
+            }
+        }
+    }
+    roots
+}
+
 /// One line naming the roots, the directories visited and any bound hit, so that a result of
 /// "nothing found" says what was examined.
 pub fn render_scope(report: &ScanReport) -> String {
