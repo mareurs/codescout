@@ -687,7 +687,7 @@ fn scrub_home(text: &str, home: Option<&std::path::Path>) -> String {
 /// The folders to look in for other checkouts: the folder that holds this repository, each
 /// `[[roots]]` path of the librarian's workspace config, and the folder that holds each umbrella
 /// member (a member is itself a checkout, so its siblings are the candidates).
-fn scan_roots_for(
+pub(crate) fn scan_roots_for(
     repo_root: &std::path::Path,
     workspace: Option<&crate::librarian::workspace::WorkspaceConfig>,
 ) -> Vec<std::path::PathBuf> {

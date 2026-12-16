@@ -5,17 +5,25 @@
 //! user cannot write to and leaves every file of that checkout as it was. The price is that rows
 //! still in the write-ahead log are not seen: the view is the last checkpointed commit. While the
 //! owner of the index checkpoints, an immutable reader can read a torn file and SQLite may then
-//! return wrong rows without an error, so a caller treats a missing answer as uncertain and
-//! confirms it by a second read.
+//! return wrong rows without an error, so [`judge`] treats a missing or ambiguous answer as
+//! uncertain and confirms it by a second read.
 //! [`schema::open`] is never called here, because it creates the file, switches it to WAL and may
 //! empty an index of an older schema.
+//!
+//! [`resolve_repo`] turns a repository name into the checkout that declares it and its index, and
+//! [`judge`] turns one citation into a [`Verdict`] against that index.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
 
 use super::schema::{derived_catalog_in, SCHEMA_VERSION};
+use crate::librarian::current_project::{self, linked_checkout, lookup_git_root};
+use crate::librarian::identity::checkouts::{find_named, ScanLimits};
 use crate::librarian::identity::key::Key;
+use crate::librarian::identity::repo_name::{self, RepoName};
+use crate::librarian::workspace::WorkspaceConfig;
+use crate::tools::onboarding::scan_roots_for;
 
 /// The derived index of another checkout, opened for reading only.
 pub(crate) struct Foreign {
@@ -157,6 +165,182 @@ pub(crate) fn head_sha(git_root: &Path) -> Option<String> {
     let repo = git2::Repository::open(git_root).ok()?;
     let id = repo.head().ok()?.peel_to_commit().ok()?.id();
     Some(id.to_string())
+}
+
+/// The main-checkout roots whose `.codescout/repo.toml` declares `name`: first the members of the
+/// umbrella of the checkout at `this_root` (in `workspace.toml` order), then the checkouts the
+/// scan finds under [`scan_roots_for`](crate::tools::onboarding::scan_roots_for) (sorted). A
+/// linked worktree is replaced by its main checkout and each root appears once. The checkout at
+/// `this_root` and its main checkout are never returned.
+pub(crate) fn locate(this_root: &Path, ws: &WorkspaceConfig, name: &RepoName) -> Vec<PathBuf> {
+    locate_within(this_root, ws, name, &ScanLimits::default()).0
+}
+
+/// [`locate`] under `limits`, and whether the scan examined everything under its roots.
+fn locate_within(
+    this_root: &Path,
+    ws: &WorkspaceConfig,
+    name: &RepoName,
+    limits: &ScanLimits,
+) -> (Vec<PathBuf>, bool) {
+    let this = canonical(this_root);
+    let this_main = linked_checkout(&this).map(|(_, main)| main);
+    let own: Vec<PathBuf> = std::iter::once(this.clone())
+        .chain(this_main.clone())
+        .collect();
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut add = |root: PathBuf| {
+        if !own.contains(&root) && !found.contains(&root) {
+            found.push(root);
+        }
+    };
+    for member in umbrella_members(&this, ws) {
+        let Ok(member) = std::fs::canonicalize(member) else {
+            continue;
+        };
+        let Some(git_root) = lookup_git_root(&member) else {
+            continue;
+        };
+        let root = main_checkout(&git_root);
+        if matches!(repo_name::read(&root), Ok(Some(declared)) if &declared == name) {
+            add(root);
+        }
+    }
+    let scan_from = this_main.as_deref().unwrap_or(&this);
+    let report = find_named(name, &scan_roots_for(scan_from, Some(ws)), limits);
+    for root in report.found {
+        add(main_checkout(&canonical(&root)));
+    }
+    (found, report.bounded_by.is_none())
+}
+
+/// The members of the umbrella the checkout at `this_root` belongs to in `ws`; none when it
+/// belongs to no umbrella.
+fn umbrella_members<'a>(this_root: &Path, ws: &'a WorkspaceConfig) -> &'a [PathBuf] {
+    let umbrella = current_project::resolve(this_root, ws).and_then(|cp| cp.umbrella);
+    umbrella
+        .and_then(|u| ws.umbrellas.iter().find(|w| w.name == u))
+        .map_or(&[], |u| u.members.as_slice())
+}
+
+/// `git_root` itself, or the main checkout when it is a linked worktree.
+fn main_checkout(git_root: &Path) -> PathBuf {
+    linked_checkout(git_root).map_or_else(|| git_root.to_path_buf(), |(_, main)| main)
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Where a repository name leads: the derived index of a checkout that declares it, the reason
+/// no such index is served, or no checkout that declares it.
+pub(crate) enum Resolved {
+    /// The first checkout that declares the name and whose index [`open`] serves. `index` is the
+    /// one connection to that repository for the whole check.
+    Served { root: PathBuf, index: Foreign },
+    /// A checkout declares the name and its index is not served, or the scan stopped at a limit
+    /// before it found one. A fixed text that names no path.
+    NotServed(String),
+    /// No checkout declares the name, and the scan examined everything under its roots.
+    NoRepo,
+}
+
+const SCAN_BOUNDED: &str = "the scan for the repository stopped at its limit and did not find it";
+
+/// Resolve `name` from the checkout at `this_root`: the first candidate of [`locate`] that
+/// [`open`] serves; else `NotServed` with the reason of the first candidate; else `NoRepo` when
+/// the scan was exhaustive, `NotServed` when a bound stopped it.
+pub(crate) fn resolve_repo(this_root: &Path, ws: &WorkspaceConfig, name: &RepoName) -> Resolved {
+    resolve_within(this_root, ws, name, &ScanLimits::default())
+}
+
+/// [`resolve_repo`] under `limits`.
+fn resolve_within(
+    this_root: &Path,
+    ws: &WorkspaceConfig,
+    name: &RepoName,
+    limits: &ScanLimits,
+) -> Resolved {
+    let (candidates, exhaustive) = locate_within(this_root, ws, name, limits);
+    let mut first_reason: Option<NotServed> = None;
+    for root in candidates {
+        match open(&root) {
+            Ok(index) => return Resolved::Served { root, index },
+            Err(reason) => {
+                first_reason.get_or_insert(reason);
+            }
+        }
+    }
+    match first_reason {
+        Some(reason) => Resolved::NotServed(reason.0),
+        None if exhaustive => Resolved::NoRepo,
+        None => Resolved::NotServed(SCAN_BOUNDED.to_owned()),
+    }
+}
+
+/// What one citation of another repository comes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// The key (and the token, when one is cited) names exactly one thing.
+    Ok,
+    /// No checkout declares the repository name.
+    NoRepo,
+    /// The index of the repository is not served, or it changed while it was read.
+    NotServed(String),
+    /// No document holds the key in the index built at commit `at`; `current` when `at` is the
+    /// checkout's `HEAD`.
+    NoKey { at: String, current: bool },
+    /// The document of the key defines no such token in the index built at commit `at`;
+    /// `current` when `at` is the checkout's `HEAD`.
+    NoToken { at: String, current: bool },
+    /// More than one document holds the key.
+    AmbiguousKey,
+    /// More than one document that the key names or owns defines the token.
+    AmbiguousToken,
+}
+
+const CHANGED: &str = "index changed while it was read";
+
+/// Judge one citation of `key` (and `token`) against `resolved`. A missing or ambiguous answer is
+/// confirmed by a second read of the index before it is returned.
+pub(crate) fn judge(resolved: &Resolved, key: &Key, token: Option<&str>) -> Verdict {
+    judge_with(resolved, key, token, &open)
+}
+
+/// [`judge`] with the second read done by `reopen`. A second answer that differs from the first,
+/// or a second open that fails, is `NotServed(CHANGED)`.
+fn judge_with(
+    resolved: &Resolved,
+    key: &Key,
+    token: Option<&str>,
+    reopen: &dyn Fn(&Path) -> Result<Foreign, NotServed>,
+) -> Verdict {
+    let (root, index) = match resolved {
+        Resolved::NoRepo => return Verdict::NoRepo,
+        Resolved::NotServed(reason) => return Verdict::NotServed(reason.clone()),
+        Resolved::Served { root, index } => (root, index),
+    };
+    let Ok(first) = lookup(&index.conn, key, token) else {
+        return Verdict::NotServed(UNREADABLE.to_owned());
+    };
+    if first == Lookup::Found {
+        return Verdict::Ok;
+    }
+    let second = reopen(root)
+        .ok()
+        .and_then(|again| lookup(&again.conn, key, token).ok());
+    if second != Some(first) {
+        return Verdict::NotServed(CHANGED.to_owned());
+    }
+    let at = index.commit_sha.clone();
+    let current = head_sha(root).as_deref() == Some(at.as_str());
+    match first {
+        Lookup::Found => Verdict::Ok,
+        Lookup::NoKey => Verdict::NoKey { at, current },
+        Lookup::NoToken => Verdict::NoToken { at, current },
+        Lookup::AmbiguousKey => Verdict::AmbiguousKey,
+        Lookup::AmbiguousToken => Verdict::AmbiguousToken,
+    }
 }
 
 /// A file SQLite reads as no database is "not a derived index"; any other failure is unreadable.
@@ -520,5 +704,371 @@ mod tests {
         )
         .unwrap();
         assert_eq!(open(&odd).unwrap().repo_name, "target");
+    }
+
+    // --- From a repository name to a verdict -------------------------------------------------
+
+    use crate::librarian::workspace::Umbrella;
+
+    /// A temp folder that holds the checkouts of one test, canonical.
+    fn machine() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        (tmp, base)
+    }
+
+    /// A checkout at `<base>/<rel>` that has opted in, named `name` when one is given, holding
+    /// `docs/a.md`; its derived index is built when `index`. The scan never enters a folder named
+    /// `target` or `node_modules`, so no fixture folder is named so.
+    fn checkout(base: &Path, rel: &str, name: Option<&str>, index: bool) -> PathBuf {
+        checkout_with(base, rel, name, &[("docs/a.md", "# A\n")], index)
+    }
+
+    /// [`checkout`] holding `files`.
+    fn checkout_with(
+        base: &Path,
+        rel: &str,
+        name: Option<&str>,
+        files: &[(&str, &str)],
+        index: bool,
+    ) -> PathBuf {
+        let root = base.join(rel);
+        let ignore = format!("{}\n", super::super::guard::IGNORE_LINE);
+        let toml = name.map(|n| format!("name = \"{n}\"\n"));
+        let mut all: Vec<(&str, &str)> = vec![(".gitignore", ignore.as_str())];
+        if let Some(t) = &toml {
+            all.push((".codescout/repo.toml", t.as_str()));
+        }
+        all.extend_from_slice(files);
+        testkit::committed_checkout(&root, &all);
+        if index {
+            drop(reader::open_fresh(&root).unwrap());
+        }
+        root
+    }
+
+    fn name(s: &str) -> RepoName {
+        RepoName::parse(s).unwrap()
+    }
+
+    fn umbrella(members: &[&Path]) -> WorkspaceConfig {
+        WorkspaceConfig {
+            umbrellas: vec![Umbrella {
+                name: "u".to_owned(),
+                members: members.iter().map(|m| m.to_path_buf()).collect(),
+            }],
+            ..WorkspaceConfig::default()
+        }
+    }
+
+    /// Limits under which the scan visits its roots only and so finds no checkout below them.
+    fn roots_only() -> ScanLimits {
+        ScanLimits {
+            max_depth: 0,
+            ..ScanLimits::default()
+        }
+    }
+
+    #[test]
+    fn an_umbrella_member_is_found_by_its_declared_name() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let member = checkout(&base, "far/away/target", Some("target"), false);
+        let ws = umbrella(&[&home, &member]);
+        let (found, _) = locate_within(&home, &ws, &name("target"), &roots_only());
+        assert_eq!(found, vec![member], "found without a scan");
+    }
+
+    #[test]
+    fn a_name_found_in_a_scan_folder_but_in_no_umbrella_is_found() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let other = checkout(&base, "other", Some("other"), false);
+        let target = checkout(&base, "there", Some("target"), false);
+        let ws = umbrella(&[&home, &other]);
+        assert_eq!(locate(&home, &ws, &name("target")), vec![target]);
+    }
+
+    #[test]
+    fn an_umbrella_member_comes_before_a_scan_folder_checkout_of_the_same_name() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let scanned = checkout(&base, "b-target", Some("target"), false);
+        let member = checkout(&base, "z/target", Some("target"), false);
+        let ws = umbrella(&[&home, &member]);
+        assert!(
+            scanned < member,
+            "precondition: the scan alone sorts the member last"
+        );
+        assert_eq!(locate(&home, &ws, &name("target")), vec![member, scanned]);
+    }
+
+    #[test]
+    fn a_linked_worktree_of_the_target_resolves_to_its_main_checkout() {
+        let (_tmp, main, wt, _) = testkit::linked_worktree(&[
+            (".codescout/repo.toml", "name = \"target\"\n"),
+            ("docs/a.md", "# A\n"),
+        ]);
+        let (_tmp2, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let ws = umbrella(&[&home, &wt]);
+        assert_eq!(locate(&home, &ws, &name("target")), vec![main.clone()]);
+        let (found, _) = locate_within(&home, &ws, &name("target"), &roots_only());
+        assert_eq!(found, vec![main], "the umbrella member alone");
+    }
+
+    #[test]
+    fn a_repository_with_no_declared_name_is_no_repo() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let unnamed = checkout(&base, "there", None, true);
+        let ws = umbrella(&[&home, &unnamed]);
+        assert!(locate(&home, &ws, &name("target")).is_empty());
+        assert!(matches!(
+            resolve_repo(&home, &ws, &name("target")),
+            Resolved::NoRepo
+        ));
+    }
+
+    #[test]
+    fn no_workspace_still_finds_a_sibling_checkout() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let target = checkout(&base, "there", Some("target"), true);
+        let ws = WorkspaceConfig::default();
+        assert_eq!(locate(&home, &ws, &name("target")), vec![target.clone()]);
+        match resolve_repo(&home, &ws, &name("target")) {
+            Resolved::Served { root, index } => {
+                assert_eq!(root, target);
+                assert_eq!(index.repo_name, "target");
+            }
+            _ => panic!("not served"),
+        }
+    }
+
+    #[test]
+    fn a_copy_of_the_citing_repository_is_found_but_the_citing_checkout_is_not() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let copy = checkout(&base, "home-copy", Some("home"), false);
+        let ws = umbrella(&[&home]);
+        assert_eq!(locate(&home, &ws, &name("home")), vec![copy]);
+    }
+
+    #[test]
+    fn a_citing_linked_worktree_never_finds_itself_or_its_main_checkout() {
+        let (_tmp, main, wt, _) = testkit::linked_worktree(&[
+            (".codescout/repo.toml", "name = \"home\"\n"),
+            ("docs/a.md", "# A\n"),
+        ]);
+        let ws = umbrella(&[&main]);
+        assert!(
+            locate(&wt, &ws, &name("home")).is_empty(),
+            "{:?}",
+            locate(&wt, &ws, &name("home"))
+        );
+    }
+
+    #[test]
+    fn a_citing_linked_worktree_finds_a_sibling_of_its_main_checkout() {
+        let (_tmp, main, wt, _) = testkit::linked_worktree(&[
+            (".codescout/repo.toml", "name = \"home\"\n"),
+            ("docs/a.md", "# A\n"),
+        ]);
+        let base = main.parent().unwrap();
+        let target = checkout(base, "there", Some("target"), false);
+        let ws = WorkspaceConfig::default();
+        assert_eq!(locate(&wt, &ws, &name("target")), vec![target]);
+    }
+
+    #[test]
+    fn a_member_that_does_not_exist_or_cannot_be_named_is_skipped() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let gone = base.join("gone");
+        let broken = checkout_with(
+            &base,
+            "broken",
+            None,
+            &[(".codescout/repo.toml", "name = [unclosed\n")],
+            false,
+        );
+        let plain = base.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let target = checkout(&base, "there", Some("target"), false);
+        let ws = umbrella(&[&home, &gone, &broken, &plain, &target]);
+        let (found, _) = locate_within(&home, &ws, &name("target"), &roots_only());
+        assert_eq!(found, vec![target]);
+    }
+
+    #[test]
+    fn a_bounded_scan_that_finds_nothing_is_not_served_and_an_exhaustive_one_is_no_repo() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        checkout(&base, "other", Some("other"), false);
+        let ws = WorkspaceConfig::default();
+        let bounded = ScanLimits {
+            max_dirs: 1,
+            ..ScanLimits::default()
+        };
+        match resolve_within(&home, &ws, &name("target"), &bounded) {
+            Resolved::NotServed(reason) => {
+                assert!(reason.contains("limit"), "{reason}");
+                assert!(!reason.contains(base.to_str().unwrap()), "{reason}");
+            }
+            Resolved::NoRepo => panic!("a bounded scan is no proof of absence"),
+            Resolved::Served { .. } => panic!("served"),
+        }
+        assert!(matches!(
+            resolve_within(&home, &ws, &name("target"), &ScanLimits::default()),
+            Resolved::NoRepo
+        ));
+    }
+
+    #[test]
+    fn a_target_that_has_not_opted_in_or_has_no_index_is_not_served() {
+        let (_tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let target = base.join("there");
+        testkit::committed_checkout(
+            &target,
+            &[
+                (".codescout/repo.toml", "name = \"target\"\n"),
+                ("docs/a.md", "# A\n"),
+            ],
+        );
+        let ws = WorkspaceConfig::default();
+        let resolved = resolve_repo(&home, &ws, &name("target"));
+        match &resolved {
+            Resolved::NotServed(reason) => assert_eq!(reason, NO_INDEX),
+            _ => panic!("served or no repo"),
+        }
+        assert_eq!(
+            judge(&resolved, &key("a"), None),
+            Verdict::NotServed(NO_INDEX.to_owned())
+        );
+    }
+
+    /// The home checkout and a sibling `target` (holding `files`, its index built), resolved.
+    fn served(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, Resolved) {
+        let (tmp, base) = machine();
+        let home = checkout(&base, "home", Some("home"), false);
+        let target = checkout_with(&base, "there", Some("target"), files, true);
+        let resolved = resolve_repo(&home, &WorkspaceConfig::default(), &name("target"));
+        assert!(matches!(resolved, Resolved::Served { .. }), "precondition");
+        (tmp, target, resolved)
+    }
+
+    #[test]
+    fn a_known_key_is_ok() {
+        let (_tmp, _target, resolved) = served(&[("docs/a.md", "## F-1 — one\n")]);
+        assert_eq!(judge(&resolved, &key("a"), None), Verdict::Ok);
+        assert_eq!(judge(&resolved, &key("a"), Some("F-1")), Verdict::Ok);
+    }
+
+    #[test]
+    fn an_unknown_key_at_head_is_a_current_no_key() {
+        let (_tmp, target, resolved) = served(&[("docs/a.md", "## F-1 — one\n")]);
+        let head = super::head_sha(&target).unwrap();
+        assert_eq!(
+            judge(&resolved, &key("zzz"), None),
+            Verdict::NoKey {
+                at: head.clone(),
+                current: true
+            }
+        );
+        assert_eq!(
+            judge(&resolved, &key("a"), Some("F-9")),
+            Verdict::NoToken {
+                at: head,
+                current: true
+            }
+        );
+    }
+
+    #[test]
+    fn an_unknown_key_in_an_older_index_is_a_not_current_no_key() {
+        let (_tmp, target, resolved) = served(&[("docs/a.md", "# A\n")]);
+        let old = super::head_sha(&target).unwrap();
+        std::fs::write(target.join("docs/b.md"), "# B\n").unwrap();
+        testkit::git(&target, &["add", "-A"]);
+        testkit::git(
+            &target,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "--quiet",
+                "-m",
+                "later",
+            ],
+        );
+        assert_ne!(super::head_sha(&target).unwrap(), old, "precondition");
+        assert_eq!(
+            judge(&resolved, &key("b"), None),
+            Verdict::NoKey {
+                at: old,
+                current: false
+            }
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_token_and_an_ambiguous_key_are_told_apart() {
+        let (_tmp, _target, resolved) = served(&[
+            ("docs/alpha.md", "# Alpha\n"),
+            ("docs/x/alpha.md", "# Alpha two\n"),
+            ("docs/logs/README.md", "# Logs\n"),
+            ("docs/logs/a-log.md", "## F-1 — a\n"),
+            ("docs/logs/b-log.md", "## F-1 — b\n"),
+        ]);
+        assert_eq!(
+            judge(&resolved, &key("logs"), Some("F-1")),
+            Verdict::AmbiguousToken
+        );
+        assert_eq!(judge(&resolved, &key("alpha"), None), Verdict::AmbiguousKey);
+    }
+
+    #[test]
+    fn a_missing_answer_that_a_second_read_does_not_confirm_is_not_served() {
+        let (_tmp, _target, resolved) = served(&[("docs/a.md", "# A\n")]);
+        let (_tmp2, other, _) = served(&[("docs/zzz.md", "# Z\n")]);
+        let changed = judge_with(&resolved, &key("zzz"), None, &|_| open(&other));
+        assert_eq!(
+            changed,
+            Verdict::NotServed("index changed while it was read".to_owned())
+        );
+        let failed = judge_with(&resolved, &key("zzz"), None, &|_| {
+            Err(not_served(UNREADABLE))
+        });
+        assert_eq!(
+            failed,
+            Verdict::NotServed("index changed while it was read".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_missing_answer_that_a_second_read_confirms_stays() {
+        let (_tmp, target, resolved) = served(&[("docs/a.md", "# A\n")]);
+        let reads = std::cell::Cell::new(0);
+        let verdict = judge_with(&resolved, &key("zzz"), None, &|root| {
+            reads.set(reads.get() + 1);
+            assert_eq!(root, target.as_path());
+            open(root)
+        });
+        assert!(
+            matches!(verdict, Verdict::NoKey { current: true, .. }),
+            "{verdict:?}"
+        );
+        assert_eq!(reads.get(), 1, "one second read");
+    }
+
+    #[test]
+    fn a_found_answer_needs_no_second_read() {
+        let (_tmp, _target, resolved) = served(&[("docs/a.md", "# A\n")]);
+        let verdict = judge_with(&resolved, &key("a"), None, &|_| panic!("a second read"));
+        assert_eq!(verdict, Verdict::Ok);
     }
 }
