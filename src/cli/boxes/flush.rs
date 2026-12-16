@@ -456,7 +456,7 @@ pub const FLUSH_USAGE: &str = concat!(
     "codescout box flush [--project <root>] [--session <id>] [--json]\n",
     "  commit the entries this session wrote in batched boxes in one commit, and the entries of\n",
     "  sessions that are gone in another\n",
-    "  the root is CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID; --session may repeat it\n",
+    "  the root is CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID (the last with ANTIGRAVITY_AGENT=1); --session may repeat it\n",
     "  flush Codex records from their owning session\n",
     "  --project <root> goes before --session <id>: the words after --session belong to flush\n",
     "  the lines of the sweep of gone sessions start with `sweep: `\n",
@@ -525,7 +525,7 @@ pub(super) fn parse_words(words: &[String]) -> Result<Ask, String> {
 /// repeat that root but cannot stand in for it or select a different owner.
 pub(super) fn session_for(flag: Option<&str>, env_id: Option<&str>) -> Result<String, String> {
     let Some(owner) = env_id else {
-        let why = "no unambiguous root session from CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID";
+        let why = "no unambiguous root session from CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID";
         return Err(match flag {
             Some(flag) => {
                 format!("flush needs a session id; {why}; --session {flag} cannot stand in for it")
@@ -537,7 +537,7 @@ pub(super) fn session_for(flag: Option<&str>, env_id: Option<&str>) -> Result<St
     if let Some(flag) = flag.filter(|flag| *flag != root) {
         return Err(format!(
             "flush needs a session id; --session {flag} differs from the native root {root}; \
-             commit hooks stamp Session-Id from CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID"
+             commit hooks stamp Session-Id from CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID"
         ));
     }
     Ok(owner.to_string())

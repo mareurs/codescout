@@ -65,7 +65,7 @@ const CHECKOUT_RECORD: &str = "checkout";
 const MAX_KEY_SUFFIX: u32 = 100;
 
 /// The refusal of a call with no session id.
-const NO_SESSION: &str = "no session id (CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>";
+const NO_SESSION: &str = "no session id (CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>";
 
 /// The target of a kind when `promote` is given no `--to`: a bare collection name, or the role of
 /// that name in `.codescout/box/roles.toml`.
@@ -2109,7 +2109,7 @@ mod tests {
             assert_eq!(out.code, 2, "{out:?}");
             assert_eq!(
                 out.stdout,
-                "NOT DONE — no session id (CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>\n",
+                "NOT DONE — no session id (CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>\n",
                 "{words:?}"
             );
         }

@@ -427,7 +427,7 @@ pub(super) const USAGE: &str = concat!(
 
 /// The refusal of `changes` when the call has no session id to keep a baseline for.
 const NO_SESSION: &str =
-    "no session id: changes compares with what this session last saw, and this call has none";
+    "no session id (CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID): changes compares with what this session last saw, and this call has none";
 
 /// The first line of the answer when the state file of the session could not be read.
 const RESTARTED: &str = "baseline restarted: the state file could not be read";

@@ -105,6 +105,11 @@ _NATIVE_ROOTS = (("claude-code", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_SES
 
 def _native_context(workspace: Path, environ: Mapping[str, str]) -> ContextResolution:
     present = [(h, k, environ[k]) for h, k in _NATIVE_ROOTS if environ.get(k)]
+    # agy exports ANTIGRAVITY_AGENT=1 to the shell of its agent and leaves a CLAUDE_CODE_SESSION_ID
+    # or CODEX_SESSION_ID inherited from the shell that started it. The flag makes the agy id
+    # win over that leftover, as Session::from_env does in codescout. Without the flag, two ids conflict.
+    if environ.get("ANTIGRAVITY_AGENT") == "1" and environ.get("ANTIGRAVITY_CONVERSATION_ID"):
+        present = [p for p in present if p[0] == "agy"]
     if len(present) > 1:
         names = [k for _, k, _ in present]
         joined = " and ".join(names) if len(names) == 2 else ", ".join(names[:-1]) + " and " + names[-1]

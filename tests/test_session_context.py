@@ -110,6 +110,24 @@ def test_agy_native_root_and_subagent(ctx, root, env, session, agent):
     assert result.context.harness_version == "cli-1.5.0"
 
 
+# mutation: drop the ANTIGRAVITY_AGENT precedence, so an inherited id conflicts with the agy one.
+# The bug: agy started from a Claude Code or Codex shell inherits that shell's id.
+@pytest.mark.parametrize("inherited", [{"CLAUDE_CODE_SESSION_ID": "cc-1"}, {"CODEX_SESSION_ID": "cx-1"},
+                                       {"CLAUDE_CODE_SESSION_ID": "cc-1", "CODEX_SESSION_ID": "cx-1"}])
+def test_agy_flag_makes_the_agy_id_win_over_an_inherited_native_id(ctx, root, inherited):
+    env = inherited | {"ANTIGRAVITY_AGENT": "1", "ANTIGRAVITY_CONVERSATION_ID": "agy-1"}
+    result = ctx.resolve_context(root, env)
+    assert result.state == "available"
+    assert result.context.harness == "agy"
+    assert result.context.session_id == "agy-1"
+
+
+def test_agy_flag_without_a_conversation_id_leaves_the_claude_id(ctx, root):
+    result = ctx.resolve_context(root, {"ANTIGRAVITY_AGENT": "1", "CLAUDE_CODE_SESSION_ID": "cc-1"})
+    assert result.context.harness == "claude-code"
+    assert result.context.session_id == "cc-1"
+
+
 @pytest.mark.parametrize("meta", ["{", "[]", agy_meta("child", ""), agy_meta("child", 7),
                                   json.dumps({"conversationId": "child", "root": "root"})])
 def test_agy_metadata_without_a_readable_root_fails_closed(ctx, root, meta):

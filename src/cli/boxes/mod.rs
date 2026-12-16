@@ -4345,7 +4345,7 @@ mod tests {
         #[test]
         fn a_call_without_a_session_id_refuses_in_one_line() {
             let r = repo();
-            let reason = "no session id: changes compares with what this session last saw, and this call has none";
+            let reason = "no session id (CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID): changes compares with what this session last saw, and this call has none";
             let hints = tempfile::tempdir().unwrap();
             let none = Session {
                 id: None,
