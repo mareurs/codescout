@@ -1,0 +1,68 @@
+---
+kind: entry
+status: open
+title: 'missing_required_param names one symptom for three causes: a 62-call json_path loop, a start_line string read as no start_line, a mangled edits argument read as no path'
+created: 2026-12-16
+entry_kind: bug
+log:
+- '2026-12-16 open created codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+severity: med
+status_since: 2026-12-16
+unverified: why the session of 2026-12-01 sent 62 read_file calls without path; the other 61 inputs of that session were not read
+anchors:
+- src/tools/read_file.rs sha256:ba58d85759f4486ac28d8dcd4d3356f547abd5f194ab12cfcd07e8ac64592c18
+- src/fs/mod.rs sha256:4ce3f0897df7eb816a0b1ab3f043ef049b6accc8aef85c3b356a1f9e757d671a
+---
+
+## Summary
+
+`missing_required_param` is the family of `scripts/friction-probe.py` with the worst recovery cost among the families it lists: 164 MCP rows in the 30-day window, an immediate-repeat rate of 38.4% (63 of 164), and 13 rows (7.9%) that never recover. The family has 176 rows in all (12 more are `codescout doc` door rows). It gives one message ("a parameter is missing") for several causes, and one loop dominates the `read_file` count. Three causes are visible in `input_json`.
+
+## Symptom
+
+```
+missing required parameter 'path' — hint: read_file(path="src/x.rs") — or read a buffer: read_file(path="@tool_abc").
+end_line provided without start_line — hint: Pass start_line (end_line defaults to start_line+49), or pass both for an explicit range.
+missing 'path' parameter — hint: edit_file(path="src/x.rs", old_string="...", new_string="...").
+```
+
+## Reproduction
+
+Measured, not reproduced. `git rev-parse HEAD` at filing: `3ea16e23dc26078210642118f0225ee23fd643ae`.
+
+```sh
+sqlite3 .codescout/usage.db "SELECT tool_name, date(called_at), substr(input_json,1,160) FROM tool_calls WHERE err_family='missing_required_param' ORDER BY called_at DESC;"
+```
+
+All 176 matching rows carry `input_json`.
+
+## Root cause
+
+Three causes, each read from the stored input. Cause 1 drives the repeat rate; causes 2 and 3 are still live.
+
+1. **One loop (read_file, 62 rows).** Session `39257661-652d-40e2-8e09-5b3542c6a39e`, 2026-12-01 11:59 to 12:22. The smallest stored input is `{"json_path":"$.symbols[0]","workspace":"…"}`: a `json_path` with no `path` and no buffer handle. The error text offers a buffer read, but the session sent 62 such calls in 23 minutes. This session alone is 62 of the 64 `read_file` rows whose message names `path`. I did not read the other 61 inputs.
+2. **A numeric string with trailing text (read_file, `end_line` message).** 2026-12-15: input `{"start_line":"140. ","end_line":160,"path":"src/cli/boxes/changes.rs",…}`. The value `"140. "` does not parse as a line number. The refusal then reads `end_line provided without start_line`, which is false: the agent sent a `start_line`. Tests pin the refusal of an invalid start (`src/tools/read_file.rs:5238`, `src/tools/read_file_buffer_edge_tests.rs:1919`), so the refusal is intended; the message is wrong. The 18 earlier rows of this message (2026-11-17 to 2026-11-28) are a different cause: `end_line` sent alone. The test name at `read_file_buffer_edge_tests.rs:1919` says `end_line` alone now reads from line 1; I did not verify that.
+3. **A mangled `edits` argument (edit_file, `path` message, 16 rows).** 2026-12-15: input `{"edits":"[{\"new_string\">\"", "old_string":""}`. The `edits` value is a string that holds broken JSON, and `path` is absent. The error reads `missing 'path' parameter` (`src/fs/mod.rs:515`, `get_path_param`) and does not say that `edits` was unreadable. I read 6 of the 16 inputs: 2026-12-15 (2), 2026-12-13, 2026-12-12, 2026-12-08 (2). Some show doubled escapes (`\\\\n`).
+
+By tool (176 rows): `read_file` 83, `edit_file` 50, `call:doc` 12, `doc` 11, `workspace` 6, `edit_code` 5, `references` 4, `memory` 4, `create_file` 1. By client: `claude-code` 163, no client 7, `door` 5, `vscode-agent-host` 1.
+
+## Evidence
+
+`edit_file` rows by message kind: `heading` 20 (last 2026-11-28), `path` 16 (10 since 2026-12-01), other 12, `body` 2. `read_file` rows: `path` 64 (63 since 2026-12-01), `end_line` alone 19 (1 since 2026-12-01).
+
+The accepted ADR `2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and` says a tool repairs an input that has one correct reading and notes the correction. Causes 2 and 3 are inputs with one visible reading that the tool refuses.
+
+## Fix
+
+Not started. Candidates, in order of cost:
+- Cause 2: read `"140. "` as 140 and say so in one line, or name the unreadable `start_line` in the refusal.
+- Cause 3: when `edits` is a string that is not valid JSON, name `edits` and say that it did not parse, instead of `missing 'path'`.
+- Cause 1: a call with `json_path` and no `path` could name the last buffer handle of the session, or say that no `path` came with `json_path`.
+
+## Tests added
+
+None.
+
+## Resume
+
+Check cause 1 first: find why the session of 2026-12-01 sent 62 calls without `path`, and whether the error text offered a call that the agent could copy. Then pick the cause-2 message fix, which is one string in `src/tools/read_file.rs`.
