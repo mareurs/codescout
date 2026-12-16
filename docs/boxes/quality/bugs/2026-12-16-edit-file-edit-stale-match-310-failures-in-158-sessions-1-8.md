@@ -9,14 +9,18 @@ entry_kind: bug
 log:
 - '2026-12-16 open created codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 - '2026-12-16 edited:unverified codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-16 edited:related codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-16 edited:unverified codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+related:
+- '2026-12-16-edit-file-batch-edits-matches-exactly-only-none-of-the'
 severity: low
 status_since: 2026-12-16
-unverified: whether the old_string of the 130 own_write_after_read rows overlaps the lines the earlier write changed; what the 52 read_nothing_detected rows without a run_command had wrong (a mis-copy is assumed, not shown)
+unverified: what changed the file in the 46 rows where the identical old_string succeeded on the very next call with no codescout write in between (an external writer is the candidate; native writes are not recorded); whether the 73 different-text retries copied text that was never in the file
 ---
 
 ## Summary
 
-`edit_file` fails with `edit_stale_match` (`old_string not found`) 310 times in the 30-day window of `.codescout/usage.db`. That is 1.8% of 16,886 `edit_file` calls, across 158 sessions. It is the largest `edit_file` error family that the tool still emits (the next, `il2_structural_edit` with 471 rows, last appeared on 2026-11-26). The rate falls. A join of each failure to the earlier calls on the same file (below) splits the 310 rows into four classes. 130 of them (41.9%) follow an earlier successful write of the same file by the same session, after its last read.
+`edit_file` fails with `edit_stale_match` (`old_string not found`) 310 times in the 30-day window of `.codescout/usage.db`. That is 1.8% of 16,886 `edit_file` calls, across 158 sessions. It is the largest `edit_file` error family that the tool still emits (the next, `il2_structural_edit` with 471 rows, last appeared on 2026-11-26). The rate falls. A join of each failure to the earlier calls on the same file splits the 310 rows into four classes (below). Four follow-up tests then rule out a race and rule out most of the own-write reading. They isolate one cause: batch `edits[]` calls have no whitespace-normalized fallback (filed apart). 76 retries of the identical `old_string` succeeded with no recorded write in between, and that cause is open.
 
 ## Symptom
 
@@ -56,9 +60,23 @@ What the join rules out or weakens:
 - **Doubled escapes.** 23 of 310 rows (7.4%) hold a literal backslash followed by `n` in an `old_string`. 24 hold a literal backslash and a quote.
 
 What the join does not settle:
-- **`own_write_after_read` (130).** The session changed the file after it read it, then wrote an `old_string` from the older text. The rows do not say whether the changed lines are the lines of the new `old_string`.
+- **`own_write_after_read` (130).** The session wrote the file after its last read. The follow-up test (below) finds that the failing `old_string` quotes text from that write in at most 13 of the 104 testable rows. The class mostly reflects how often sessions edit a file twice.
 - **`read_nothing_detected` (104).** The failure comes a median of 32 s after the read. In 52 rows a `run_command` ran in between, which may have reformatted or rewritten the file. In 52 rows none ran, so the likely reading is a mis-copy of the bytes (the `old_string` has edge whitespace in 78 of the 104 rows). I did not compare the `old_string` with the file text.
 - **`never_read_never_written` and `own_write_no_read` (76 rows, 24.5%).** An upper bound for "never read": a read by native `Read`, `cat` or a `grep` context is not in the data.
+
+## Follow-up tests of 2026-12-16
+
+Four more scripts ran on the same window. They narrow the cause. Scripts attached: `stale_overlap.py`, `stale_race.py`, `stale_retry.py`, `stale_deep.py`.
+
+**1. Does the failing `old_string` quote text that the session's own earlier edit removed?** (`stale_overlap.py`, the 130 `own_write_after_read` rows.) Of the 104 rows whose earlier write was an `edit_file`, 4 quote removed text, 9 quote added text, 89 share no line of 8 or more characters with that write, and 2 have no such line. 26 rows have an earlier `edit_code` or `create_file` write that the script cannot test. The class is mostly a base-rate effect: sessions edit a file many times after they read it. The weaker reading from the first join ("the agent edited from stale text") holds for at most 13 rows.
+
+**2. Is it a race with a write that just ended?** (`stale_race.py`.) No. The gap between a failing call and the latest earlier write of the same file, any session, matches the gap of the 15,649 successful `edit_file` calls: 0.1 to 2 s 5.8% against 12.2%, 2 to 60 s 31.3% against 29.0%, over 60 s 43.2% against 41.4%, no earlier write 19.7% against 17.4%. No failing call overlaps a write in time.
+
+**3. How do agents recover?** (`stale_retry.py`.) 275 of 310 rows (88.7%) are followed by a successful edit of the same file within 10 minutes; in 238 of those no `read_file` came first. Against the failing `old_string`, the retry is identical in 73 rows, similar in 69, different only in whitespace in 52, a different edit in 39, a shorter piece in 22, a longer one in 4, an `edit_code` call in 13, not comparable in 3.
+
+**4. Two groups stand out.** (`stale_deep.py`.)
+- *Whitespace only (53 rows).* 47 differ in leading indentation, 5 in line count, 1 in spacing inside a line. 43 of the 47 are batch `edits[]` calls and 42 are `.rs` files. The batch path has no whitespace-normalized fallback: see `2026-12-16-edit-file-batch-edits-matches-exactly-only-none-of-the`. Batch calls fail in 3.91% of calls (167 of 4,267) and single calls in 1.13% (143 of 12,615).
+- *The same `old_string` succeeds on the next try (76 rows).* Same `path` and `workspace` argument in all 76. The gap from failure to success has a median of 8 s (p90 17 s). In 46 the next call of the session is the retry. In 30 other calls came between: 22 only reads, greps or other files, 7 with a `run_command`, 3 with an own write of the same file (flags overlap). `edit_file` reads the file from disk on every call (`read_edit_target`, `src/tools/edit_file/mod.rs:871`), so there is no cache to blame. The bytes of the file changed, or something else differed, and usage.db records no codescout write that did it. An external writer (a native `Edit` or `Write`, an editor, a formatter, `git`) is the open candidate. Native writes are not in the data.
 
 ## Evidence
 
@@ -72,7 +90,9 @@ Related and already filed: `2026-12-13-box-edit-and-box-reaffirm-leave-no-write-
 
 ## Fix
 
-None yet. The largest class (`own_write_after_read`) suggests the remedy belongs in what the agent knows after its own edit. The refusal could name the session's own earlier edit of the file: "this session edited the file at <time> after reading it; read it again". That costs a lookup of the session's write log per refusal. Decide after the check under Resume.
+Two parts, after the follow-up tests:
+- The whitespace group has its own bug and fix (batch `edits[]` gets the recovery tiers of the single path): `2026-12-16-edit-file-batch-edits-matches-exactly-only-none-of-the`.
+- The first join suggested that the refusal could name the session's own earlier edit. The overlap test does not support it (at most 13 of 130 rows). Do not build it.
 
 ## Tests added
 
@@ -80,4 +100,6 @@ None.
 
 ## Resume
 
-Compare the `old_string` of the 130 `own_write_after_read` rows with the file text at the time of the failure. For a committed file, `git show <sha>:<path>` at the nearest commit gives it. Count the rows where the `old_string` overlaps the lines that the earlier write changed. If most overlap, the agent edits from stale text and the refusal message should say so. If few overlap, look at whitespace and escapes instead.
+1. Find what changed the file in the 46 rows where the same call succeeded on the next try and the session made no call in between. Start with the time of each failure against `git reflog`, the editor and hook logs, and native `Edit` or `Write` rows from the `codescout box at` hook (20 native rows exist). If another writer is the cause, the refusal cannot fix it; a note in the hint may help.
+2. For the 73 `different text` and `similar` retries, compare the failing `old_string` with the file text at that moment (`git show <sha>:<path>`) to see whether the agent copied text that was never there.
+3. Re-run the four scripts after the batch fix lands. The expected result is a batch rate near the single rate (about 1%).
