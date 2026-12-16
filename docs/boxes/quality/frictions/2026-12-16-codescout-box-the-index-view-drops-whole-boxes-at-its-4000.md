@@ -1,0 +1,23 @@
+---
+kind: entry
+status: inbox
+title: 'codescout box: the index view drops whole boxes at its 4000-byte cap, so quality and runtime are not listed'
+created: 2026-12-16
+entry_kind: friction
+friction_kind: other
+log:
+- '2026-12-16 inbox created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+session: 28c74d07-82b2-4a16-82e4-2beddb82a7ad
+severity: med
+status_since: 2026-12-16
+tool: box
+---
+
+Seen 2026-12-16 on experiments at 9f3ffd0d3.
+
+`codescout box` lists 4 of 8 boxes (codescout, context-engineering, knowledge, knowledge-log) and ends with
+`… 4 more boxes (codescout box --json)`. The hidden boxes are measures, quality, runtime and system.
+Cause: `ROOT_VIEW_CAP` = 4000 bytes in `src/cli/boxes/open.rs`; box lines are dropped from the end (alphabetical order).
+
+Effect: `quality` (bugs, frictions) is the box that interactive sessions touch most (56 of 81 in 14 days, from transcripts),
+and the index does not show it. The named way to see it, `codescout box --json`, answered 45526 bytes.
