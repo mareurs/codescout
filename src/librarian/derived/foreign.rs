@@ -98,17 +98,20 @@ fn open_immutable(path: &Path) -> Result<Connection, NotServed> {
 /// What a key (and a token) names in an index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lookup {
-    /// One document holds the key, and, when a token was asked, defines it.
+    /// One document holds the key, and, when a token was asked, exactly one document defines it.
     Found,
     /// No document holds the key.
     NoKey,
     /// More than one document holds the key, or the index records a `duplicate_key` for it.
     AmbiguousKey,
-    /// One document holds the key and does not define the token.
+    /// One document holds the key and neither it nor a document the key owns defines the token.
     NoToken,
+    /// More than one document that the key names or owns defines the token.
+    AmbiguousToken,
 }
 
-/// Look `key` up in the index of `conn`, and `token` in the document that holds it.
+/// Look `key` up in the index of `conn`, and `token` as the home resolver does: the token is
+/// defined by the document that holds the key or by a document the key owns (`owner_key`).
 ///
 /// Reads `document`, `problem` and `entry` only.
 pub(crate) fn lookup(
@@ -134,15 +137,18 @@ pub(crate) fn lookup(
     let Some(token) = token else {
         return Ok(Lookup::Found);
     };
-    let defined: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM entry WHERE rel_path = ?1 AND token = ?2)",
-        [rel_path.as_str(), token],
+    let defined: i64 = conn.query_row(
+        "SELECT count(*) FROM (\
+           SELECT d.rel_path FROM document d JOIN entry e ON e.rel_path = d.rel_path \
+             WHERE e.token = ?2 AND (d.rel_path = ?1 OR d.owner_key = ?3) \
+           GROUP BY d.rel_path)",
+        rusqlite::params![rel_path, token, key.as_str()],
         |r| r.get(0),
     )?;
-    Ok(if defined {
-        Lookup::Found
-    } else {
-        Lookup::NoToken
+    Ok(match defined {
+        0 => Lookup::NoToken,
+        1 => Lookup::Found,
+        _ => Lookup::AmbiguousToken,
     })
 }
 
@@ -179,12 +185,6 @@ mod tests {
         ]);
         drop(reader::open_fresh(&root).unwrap());
         (tmp, root)
-    }
-
-    fn head_sha(root: &Path) -> String {
-        let repo = git2::Repository::open(root).unwrap();
-        let id = repo.head().unwrap().peel_to_commit().unwrap().id();
-        id.to_string()
     }
 
     /// `(name, len, mtime)` of every entry of `<root>/.codescout/`, sorted.
@@ -284,6 +284,74 @@ mod tests {
         );
     }
 
+    /// A folder index `frictions` that defines `FR-1`, two entry documents it owns and a second
+    /// folder index `other` that owns one document.
+    fn owned() -> testkit::Built {
+        testkit::build_files(&[
+            ("docs/frictions/README.md", "# Frictions\n\n## FR-1 — one\n"),
+            ("docs/frictions/2026-10-01-fr-three.md", "## FR-3 — three\n"),
+            ("docs/frictions/2026-11-11-fr-two.md", "## FR-2 — two\n"),
+            ("docs/other/README.md", "# Other\n"),
+            ("docs/other/2026-01-01-o.md", "## O-1 — o\n"),
+        ])
+    }
+
+    #[test]
+    fn a_token_defined_only_in_an_owned_document_is_found() {
+        let b = owned();
+        assert_eq!(
+            lookup(&b.conn, &key("frictions"), Some("FR-3")).unwrap(),
+            Lookup::Found
+        );
+        assert_eq!(
+            lookup(&b.conn, &key("frictions"), Some("FR-2")).unwrap(),
+            Lookup::Found
+        );
+        assert_eq!(
+            lookup(&b.conn, &key("frictions"), Some("FR-1")).unwrap(),
+            Lookup::Found,
+            "the keyed document itself"
+        );
+    }
+
+    #[test]
+    fn a_token_in_two_owned_documents_is_ambiguous() {
+        let b = testkit::build_files(&[
+            ("docs/logs/README.md", "# Logs\n"),
+            ("docs/logs/a-log.md", "## F-1 — a\n"),
+            ("docs/logs/b-log.md", "## F-1 — b\n"),
+        ]);
+        assert_eq!(
+            lookup(&b.conn, &key("logs"), Some("F-1")).unwrap(),
+            Lookup::AmbiguousToken
+        );
+    }
+
+    #[test]
+    fn a_token_in_the_keyed_document_and_an_owned_one_is_ambiguous() {
+        let b = testkit::build_files(&[
+            ("docs/logs/README.md", "# Logs\n\n## F-1 — index\n"),
+            ("docs/logs/a-log.md", "## F-1 — a\n"),
+        ]);
+        assert_eq!(
+            lookup(&b.conn, &key("logs"), Some("F-1")).unwrap(),
+            Lookup::AmbiguousToken
+        );
+    }
+
+    #[test]
+    fn a_token_of_a_document_owned_by_another_key_is_no_token() {
+        let b = owned();
+        assert_eq!(
+            lookup(&b.conn, &key("other"), Some("FR-2")).unwrap(),
+            Lookup::NoToken
+        );
+        assert_eq!(
+            lookup(&b.conn, &key("frictions"), Some("O-1")).unwrap(),
+            Lookup::NoToken
+        );
+    }
+
     #[test]
     fn a_collision_problem_row_alone_makes_the_key_ambiguous() {
         let b = two_documents();
@@ -309,7 +377,10 @@ mod tests {
         assert_eq!(super::head_sha(plain.path()), None);
     }
 
+    /// `#[serial]`: reads the process cwd, which `agent::tests::new_with_relative_path_canonicalizes_home_root`
+    /// changes.
     #[test]
+    #[serial_test::serial]
     fn a_relative_git_root_is_served() {
         let (_tmp, root) = target();
         let cwd = std::env::current_dir().unwrap();
@@ -339,7 +410,7 @@ mod tests {
         let foreign = open(&root).unwrap();
         assert_eq!(foreign.repo_name, "target");
         assert_eq!(foreign.commit_sha.len(), 40);
-        assert_eq!(foreign.commit_sha, head_sha(&root));
+        assert_eq!(foreign.commit_sha, super::head_sha(&root).unwrap());
     }
 
     #[test]
@@ -424,7 +495,7 @@ mod tests {
     #[test]
     fn rows_still_in_the_wal_are_not_seen() {
         let (_tmp, root) = target();
-        let old = head_sha(&root);
+        let old = super::head_sha(&root).unwrap();
         let writer = Connection::open(root.join(".codescout/derived.db")).unwrap();
         writer.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
         let changed = writer
