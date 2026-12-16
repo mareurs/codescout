@@ -21,3 +21,5 @@ Cause: `ROOT_VIEW_CAP` = 4000 bytes in `src/cli/boxes/open.rs`; box lines are dr
 
 Effect: `quality` (bugs, frictions) is the box that interactive sessions touch most (56 of 81 in 14 days, from transcripts),
 and the index does not show it. The named way to see it, `codescout box --json`, answered 45526 bytes.
+
+**Fix on `experiments`, 2026-12-16:** `ae73cdd29`, patch-id `73625d9324a86095ff128efaef09a98bd2f246dc`. Collections give way before boxes; a debug build of the branch listed 8 of 8 boxes on this repository. Not yet read from the installed binary (needs `./scripts/rb.sh`), so the entry stays unclosed.
