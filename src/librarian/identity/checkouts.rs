@@ -314,6 +314,18 @@ fn project_git_root(dir: &Path, top: &Path) -> Result<Option<PathBuf>, (PathBuf,
     ))
 }
 
+/// The git root that [`find_named`] reads the declared name of, for the directory `dir`: the git
+/// root of a project (see [`project_git_root`]), or `dir` itself when it is a git root that holds
+/// `.codescout/repo.toml` without a project file (a fresh clone or a linked worktree has none, as
+/// `project.toml` is not committed). `None` when `dir` is neither.
+fn named_candidate_root(dir: &Path, top: &Path) -> Option<PathBuf> {
+    if let Ok(Some(git_root)) = project_git_root(dir, top) {
+        return Some(git_root);
+    }
+    let declares = std::fs::metadata(dir.join(".codescout/repo.toml")).is_ok_and(|m| m.is_file());
+    (declares && dir.join(".git").exists()).then(|| dir.to_path_buf())
+}
+
 /// [`scan`] with the clock injected: `expired()` is asked once per directory and every few
 /// hundred commits of a root-commit walk. A test drives it by call count instead of by sleeping.
 fn scan_with(
@@ -482,8 +494,9 @@ pub struct NamedReport {
 /// Find the checkouts under `roots` whose `.codescout/repo.toml` declares `name`.
 ///
 /// The walk is the one of [`scan`]. No history is read and no repository is compared with
-/// another: the declared name is the only test. A project whose `repo.toml` cannot be read is
-/// skipped.
+/// another: the declared name is the only test. A candidate is a directory that holds
+/// `.codescout/project.toml`, or that is a git root (`.git`, file or directory) holding
+/// `.codescout/repo.toml`. A candidate whose `repo.toml` cannot be read is skipped.
 pub fn find_named(name: &RepoName, roots: &[PathBuf], limits: &ScanLimits) -> NamedReport {
     let started = Instant::now();
     let mut judged: BTreeSet<PathBuf> = BTreeSet::new();
@@ -493,7 +506,7 @@ pub fn find_named(name: &RepoName, roots: &[PathBuf], limits: &ScanLimits) -> Na
         limits,
         &|| started.elapsed() >= limits.deadline,
         &mut |dir, top| {
-            let Ok(Some(git_root)) = project_git_root(dir, top) else {
+            let Some(git_root) = named_candidate_root(dir, top) else {
                 return;
             };
             if !judged.insert(canonical(&git_root)) {
@@ -1111,16 +1124,60 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_root_is_listed_as_unreadable_and_the_other_roots_are_still_scanned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let this = tmp.path().join("this");
+        make_repo(&this, Some("alpha"), "a");
+        let other = tmp.path().join("work/other");
+        make_repo(&other, Some("alpha"), "b");
+        let missing = tmp.path().join("no-such-root");
+        let r = scan_default("alpha", &this, &[&missing, &tmp.path().join("work")]);
+        assert_eq!(r.unreadable.len(), 1, "{r:?}");
+        assert_eq!(r.unreadable[0].0, missing, "{r:?}");
+        assert_eq!(r.collisions, vec![other], "{r:?}");
+    }
+
+    #[test]
+    fn find_named_finds_a_git_root_that_declares_the_name_without_a_project_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        // A fresh clone: `.git` and a committed `repo.toml`, no `project.toml`.
+        let fresh = work.join("fresh");
+        std::fs::create_dir_all(fresh.join(".codescout")).unwrap();
+        git(&fresh, &["init", "-q", "-b", "main"]);
+        std::fs::write(fresh.join(".codescout/repo.toml"), "name = \"alpha\"\n").unwrap();
+        commit_file(&fresh, "marker.txt", "1");
+        // A linked worktree: `.git` is a file there.
+        let linked = work.join("linked");
+        git(&fresh, &["worktree", "add", "-q", linked.to_str().unwrap()]);
+        assert!(linked.join(".git").is_file());
+        assert!(linked.join(".codescout/repo.toml").is_file());
+        // A `repo.toml` with neither `.git` nor `project.toml` is not a checkout.
+        let loose = work.join("loose");
+        std::fs::create_dir_all(loose.join(".codescout")).unwrap();
+        std::fs::write(loose.join(".codescout/repo.toml"), "name = \"alpha\"\n").unwrap();
+
+        let r = find("alpha", &[&work], &ScanLimits::default());
+        assert_eq!(r.found, vec![fresh.clone(), linked], "{r:?}");
+
+        // `scan` keeps requiring `project.toml`: none of these is judged.
+        let this = tmp.path().join("this");
+        make_repo(&this, Some("alpha"), "t");
+        let s = scan_default("alpha", &this, &[&work]);
+        assert!(
+            s.same_repo.is_empty() && s.collisions.is_empty() && s.unverified.is_empty(),
+            "{s:?}"
+        );
+    }
+
+    #[test]
     fn find_named_respects_depth_and_deadline_bounds() {
         let tmp = tempfile::tempdir().unwrap();
         let deep = tmp.path().join("scan/a/b/c/other");
         make_repo(&deep, Some("alpha"), "1");
         let roots = [tmp.path().join("scan")];
-        let shallow = ScanLimits {
-            max_depth: 2,
-            ..ScanLimits::default()
-        };
-        let r = find("alpha", &[&roots[0]], &shallow);
+        // The default depth (3) reaches `c`; `other` is one level further.
+        let r = find("alpha", &[&roots[0]], &ScanLimits::default());
         assert!(r.found.is_empty(), "{r:?}");
         assert_eq!(r.bounded_by, Some(Bound::Depth), "{r:?}");
         let roomy = ScanLimits {
