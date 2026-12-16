@@ -56,17 +56,34 @@ Retries that show the cause. Of the 310 `edit_stale_match` rows, 275 were follow
 
 Tests that pin the single-path tiers: not looked up.
 
+## Design record
+
+The gap is a known, deferred follow-up, not a new finding. `docs/superpowers/specs/2026-06-04-edit-file-whitespace-normalized-fallback-design.md` ("Scope: line-aligned, single-edit only for v1. … The batch path … is deferred to a follow-up") and `docs/superpowers/specs/2026-06-16-edit-file-escaped-quote-recovery-design.md` ("Batch mode (`edits[]`) has no recovery ladder at all … not yet observed biting `edit_file` in the data … best fixed by factoring the single-path resolver into a shared helper") name it. The 30-day data of 2026-12-16 is the observation the second spec waited for. `box find` did not surface either spec at filing: the search covered boxes, not `docs/superpowers/specs/`.
+
 ## Fix
 
-Not started. Run the same recovery chain for each edit of a batch, in order, on the content as the earlier edits left it. Keep the all-or-nothing rule: a batch that still cannot match writes nothing. Name the tier that applied, as the single path does with `applied_via`. Extract the chain from `perform_edit` into one function that both paths call, so a fifth tier lands in both.
+In `src/tools/edit_file/mod.rs` (branch `fix/edit-file-batch-recovery`):
+- `recover_batch_edit` runs the ladder of `perform_edit` for one edit of a batch that matched nothing byte for byte: literal escapes, escaped quotes, CRLF, then whitespace-normalized (off for `.py`, `.pyi`, `.hs`, `.yaml`, `.yml`). Every tier needs a unique match. A non-unique normalized match refuses the batch with `edit[i]: old_string matches N regions after whitespace normalization`. Nothing is written.
+- `splice_crlf_window` and `splice_normalized_window` are the two splice steps, moved out of `perform_edit`. Both paths call them, so the delicate line-ending and re-indent code exists once.
+- A batch with a recovered edit is checked once, after the last edit: if it leaves a parse error that the file did not have, the batch is refused and nothing is written (`edit[i]: the <tier> would leave syntax errors …`). The single path checks each recovered edit; a batch cannot, because a later edit may repair what an earlier one leaves.
+- The answer of a batch that recovered an edit is `{"status":"ok","recovered":[{"edit":i,"applied_via":"…"}],"note":"…"}`. An exact batch answers as before.
+
+Not done: the single path still has its own copy of the ladder order, with its per-edit syntax gates. The parity test `a_batch_and_a_single_edit_recover_each_tier_to_the_same_file` fails when one path gains a tier that the other lacks. The escape tiers in a batch do not run `finalize_edit_content` (the repair that decodes over-escaped new text); a single edit does.
 
 ## Tests added
 
-None.
+In `src/tools/edit_file/tests.rs`:
+- `a_batch_edit_applies_an_indentation_only_miss_on_a_rust_file`
+- `a_batch_edit_leaves_an_exact_batch_answer_unchanged`
+- `a_batch_indentation_miss_is_still_a_miss_on_a_python_file`
+- `a_batch_edit_that_matches_two_windows_after_normalization_writes_nothing`
+- `a_batch_recovered_edit_that_breaks_the_parse_writes_nothing`
+- `a_batch_and_a_single_edit_recover_each_tier_to_the_same_file` (three tiers, single against batch)
+
+Changed: `a_batch_miss_names_the_file_and_the_nearest_content` used an indentation difference to cause a miss. It now uses text that is not in the file, because an indentation difference is recovered.
+
+Four of the six new tests failed before the change, each because the batch reported a miss: the Rust indentation test, the two-windows test, the parse test and the parity test. The Python test and the exact-answer test pin behaviour that stays, so they pass on both sides (the Python test first failed on a bad fixture: a 2-space `old_string` is a substring of an 8-space line; it now uses 10 spaces). `cargo test --lib -- tools::edit_file`: 319 passed, 0 failed, 1 ignored.
 
 ## Resume
 
-1. Extract the match-or-recover chain from `perform_edit` into a function that takes the content, `old_string`, `new_string` and the path, and returns the new content and the tier used.
-2. Call it from the batch loop.
-3. Add a test: a batch whose second `old_string` has the wrong indentation, on a `.rs` file (applies) and on a `.py` file (refuses, as the single path does).
-4. Check the uniqueness case: two trimmed windows in a batch must refuse with the `matches N regions` message and write nothing.
+Run the gate once at integration (`./scripts/gate.sh`), merge `fix/edit-file-batch-recovery`, then `codescout box bugs provenance <entry> <sha>` and close this entry `fixed` once the batch rate falls toward the single rate. Re-run `stale_deep.py` and `stale_retry.py` (attached) on a window that starts after the release.
