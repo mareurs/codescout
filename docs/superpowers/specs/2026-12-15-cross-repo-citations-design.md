@@ -45,7 +45,7 @@ Alternative to resolving at check time: store the resolution in the index at bui
 **Finding the repository.** A repository is named by the `name` of its `.codescout/repo.toml` (`repo_name::read`). A repository with no committed `repo.toml` is named `repo` by the index (`repo_name_of`), so it cannot be cited. For a name `R`, in order:
 1. the members of the umbrella of this checkout (`current_project::resolve` gives the umbrella name; `WorkspaceConfig.umbrellas` gives its members) whose name is `R`;
 2. any other checkout named `R` under the scan folders (`scan_roots_for`: the folder that holds this repository, each `[[roots]]` path, the folder that holds each umbrella member), through a new `checkouts::find_named`. `checkouts::scan` is not used: it compares root commits with this repository and finds clones of it.
-A checkout is found when it holds `.codescout/project.toml` or is a git root with a committed `.codescout/repo.toml`. A linked worktree maps to its main checkout (`current_project::linked_checkout`), and a citing linked worktree scans from its main checkout. The first candidate whose index is served answers; with none served, the answer is `NotServed` for the first candidate. A scan that was bounded only by the depth limit and found nothing is exhaustive (`NoRepo`); a scan stopped by its directory limit or its deadline with nothing found is a `NotServed` note.
+A checkout is found when it holds `.codescout/project.toml` or is a git root with a `.codescout/repo.toml`. A linked worktree maps to its main checkout (`current_project::linked_checkout`), and a citing linked worktree scans from its main checkout. The first candidate whose index is served answers; with none served, the answer is `NotServed` for the first candidate. A scan that was bounded only by the depth limit and found nothing is exhaustive (`NoRepo`); a scan stopped by its directory limit or its deadline with nothing found is a `NotServed` note.
 
 **`foreign::lookup(index, key, token)`** returns `Found`, `NoKey`, `AmbiguousKey` (the `problem` table holds a `duplicate_key` for the key, or two `document` rows carry it), `NoToken`, `AmbiguousToken`. It reads `document."key"` and, for a token, `entry(rel_path, token)`. A token `[[repo/key:TOKEN]]` resolves as at home: the document that holds the key, or any document whose `owner_key` is that key; two or more candidates are `AmbiguousToken`. A box, a collection and an entry are each a `document` with a key.
 
@@ -62,11 +62,6 @@ A checkout is found when it holds `.codescout/project.toml` or is a git root wit
 - Agent-facing text states the current behaviour only, with no history.
 - One resolve and one `foreign::open` per repository per check, not per citation, plus a second read for each missing or ambiguous answer.
 - `box check` makes no network call and takes no lock outside this repository.
-
-## Left to the builder (verify before use)
-
-- Test fixtures: `derived/testkit.rs` `opted_in` makes a committed, opted-in checkout; `reader::open_fresh` builds its index. Two such checkouts and a `workspace.toml` give an umbrella.
-- Prompt surfaces that describe `box check` change in the same commit as the behaviour (`src/prompts/README.md`).
 
 ## Costs against the iron law
 

@@ -14,7 +14,7 @@ anchors:
 
 ## Summary
 
-A box entry cannot refer to a file or an entry of another repository. An anchor refuses any path outside the repository root. A cross-repo citation `[[repo/key]]` writes no edge and no finding. Both walls block one plan: bring the skills of `claude-plugins` into this repository's `context-engineering/composition` box, so that a fragment is anchored at a skill file and a `Part of` line names its surface.
+A box entry cannot refer to a file or an entry of another repository. An anchor refuses any path outside the repository root. A cross-repo citation `[[repo/key]]` is recorded as an edge, but `box check` neither resolves nor reports it. Both walls block one plan: bring the skills of `claude-plugins` into this repository's `context-engineering/composition` box, so that a fragment is anchored at a skill file and a `Part of` line names its surface.
 
 ## Symptom
 
@@ -50,7 +50,7 @@ HEAD `aedbab9dd`, binary of the `experiments` checkout. Two git repos `a` and `b
 - `[[repo/key]]` and `[[repo/key:TOKEN]]` resolve in the named repository and write an edge; `box check` reports a citation whose repository, document or entry does not exist. The operator wants entries, collections and boxes reachable: an entry by its key, a collection by its readme key (the path joined by `-`, nested ones included), a box by its folder key.
 - A repository name (`.codescout/repo.toml`) resolves along the librarian's scope ladder: the members of the current umbrella first, then any checkout the scan (`identity/checkouts.rs`) finds by name. A linked worktree of the same repository resolves to its main checkout (today `../overseer` and `../overseer-oracle` both declare `overseer`). `overseer` is not a member of `codescout-ecosystem`.
 - Read-only: a box verb never writes into another repository (the write-outside-root hold, T-45).
-- Design of `docs/superpowers/specs/2026-12-15-cross-repo-citations-design.md`: `box check` opens the derived index of the other repository `immutable=1` (read-only: no file, lock, refresh or build there); it finds the repository by the `name` of its `.codescout/repo.toml` (umbrella members first, then the scan of the folders around the citing repository); a token resolves as at home (the document that holds the key, or any document whose `owner_key` is that key); a repository that is not served, or whose index is older than its `HEAD`, is a note and never changes the exit code, and only a missing or ambiguous answer is a finding.
+- Design of `docs/superpowers/specs/2026-12-15-cross-repo-citations-design.md`: `box check` opens the derived index of the other repository `immutable=1` (read-only: no file, lock, refresh or build there); it finds the repository by the `name` of its `.codescout/repo.toml` (umbrella members first, then the scan of the folders around the citing repository); a token resolves as at home (the document that holds the key, or any document whose `owner_key` is that key); a missing key or token in an index older than the target's `HEAD`, and a target that is not served, are notes (a note never changes the exit code); a missing key or token in an index at `HEAD`, an ambiguous key or token, and a repository found in no umbrella member and no scan folder are findings.
 - Deferred: option (a), anchors on a file of another repository, and a CLI form to read another repository's boxes (`--repo <name>`, the `gh --repo` pattern).
 - Starts after `2026-12-15-a-box-cannot-hold-a-folder-of-collections-an-address-has-one`, which fixes the key of a nested collection.
 

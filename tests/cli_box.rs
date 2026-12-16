@@ -15721,7 +15721,9 @@ fn listing(
 }
 
 // mutation: open the other repository's index `mode=ro` instead of `immutable=1` (it writes a
-// `-shm` file, so the listing changes); cite the missing key no more (the exit code becomes 0).
+// `-shm` file, so the listing changes); cite the missing key no more (the exit code becomes 0);
+// empty the `members` of the umbrella (`target` is then in no scan folder: the finding becomes
+// "names no checkout called target").
 #[test]
 fn a_citation_of_another_repository_is_checked_through_the_binary() {
     let fx = fixture();
@@ -15738,7 +15740,10 @@ fn a_citation_of_another_repository_is_checked_through_the_binary() {
     commit_all(&fx);
 
     // The other repository `target`, beside it: opted in, with a document `kept`.
-    let target = fx._project.path().join("target");
+    // It lives in a temp folder of its own, not beside `citer`, so the scan folders around `citer`
+    // do not reach it: only the umbrella of the workspace file names it.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("target");
     std::fs::create_dir_all(target.join(".codescout")).unwrap();
     git(&target, &["init", "-q"]);
     std::fs::write(target.join(".codescout/repo.toml"), "name = \"target\"\n").unwrap();
