@@ -1573,6 +1573,55 @@ async fn run_command_runs_a_doc_verb_with_a_quoted_heredoc_past_the_gate() {
     );
 }
 
+/// A `codescout box` call with double-quoted JSON gets the `box` form in the hint, not the `call
+/// doc` one: the agent ran `box <key> edit`, and a hint about another door costs a turn.
+/// `docs/boxes/quality/frictions/2026-12-14-box-edit-sets-fields-on-one-entry-per-call-a-backfill-of-one.md`
+#[tokio::test]
+async fn run_command_teaches_the_box_form_when_a_box_call_has_double_quoted_json() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout box context-map edit e1 \"{\\\"fields\\\":{\\\"ships\\\":\\\"$v\\\"}}\"";
+    let err = RunCommand
+        .call(json!({"command": cmd}), &ctx)
+        .await
+        .expect_err("double-quoted JSON on a box call must be refused");
+    assert!(
+        err.to_string()
+            .contains("JSON argument is in double quotes"),
+        "got: {err}"
+    );
+    let hint = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .and_then(|e| e.hint())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        hint.contains("codescout box <key> edit <entry> '{"),
+        "the hint shows the single-quoted box edit form: {hint}"
+    );
+    assert!(
+        !hint.contains("codescout call doc"),
+        "a box refusal does not teach the call form: {hint}"
+    );
+}
+
+/// A `codescout call doc` refusal keeps the `call doc` form.
+#[tokio::test]
+async fn run_command_keeps_the_call_form_when_a_call_has_double_quoted_json() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd =
+        "./no-such-dir/codescout call doc \"{\\\"action\\\":\\\"find\\\",\\\"q\\\":\\\"$v\\\"}\"";
+    let err = RunCommand
+        .call(json!({"command": cmd}), &ctx)
+        .await
+        .expect_err("double-quoted JSON on a call must be refused");
+    let hint = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .and_then(|e| e.hint())
+        .unwrap_or_default()
+        .to_string();
+    assert!(hint.contains("codescout call doc"), "hint: {hint}");
+}
+
 /// FR-14: the wait-loop gate refuses before anything is spawned, names the pid route, and
 /// keeps `acknowledge_risk` as the escape. Both calls are inert: `false &&` stops the loop
 /// from ever running, while the shape is still what the gate reads.

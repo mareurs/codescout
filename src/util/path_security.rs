@@ -1986,6 +1986,10 @@ fn is_quoted_at(s: &str, pos: usize) -> bool {
 pub struct DoorInvocations {
     /// `codescout call …` or `codescout box …`.
     pub call_or_box: bool,
+    /// `codescout box …`.
+    pub box_verb: bool,
+    /// `codescout call …`.
+    pub call_verb: bool,
     /// `codescout doc create …` or `codescout doc update …`.
     pub doc_verb: bool,
 }
@@ -1994,11 +1998,15 @@ pub struct DoorInvocations {
 fn door_invocations_in(s: &str) -> DoorInvocations {
     static DOOR_INVOCATION: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let invocation = DOOR_INVOCATION.get_or_init(|| {
-        Regex::new(r"(?:^|[\s;&|(])((?:\S*/)?codescout)\s+(?:call|box|(doc\s+(?:create|update)))\b")
-            .expect("DOOR_INVOCATION regex compiles")
+        Regex::new(
+            r"(?:^|[\s;&|(])((?:\S*/)?codescout)\s+(?:(call)|(box)|(doc\s+(?:create|update)))\b",
+        )
+        .expect("DOOR_INVOCATION regex compiles")
     });
     let mut found = DoorInvocations {
         call_or_box: false,
+        box_verb: false,
+        call_verb: false,
         doc_verb: false,
     };
     for cap in invocation.captures_iter(s) {
@@ -2006,10 +2014,12 @@ fn door_invocations_in(s: &str) -> DoorInvocations {
         if is_quoted_at(s, word.start()) {
             continue;
         }
-        if cap.get(2).is_some() {
+        if cap.get(4).is_some() {
             found.doc_verb = true;
         } else {
             found.call_or_box = true;
+            found.call_verb |= cap.get(2).is_some();
+            found.box_verb |= cap.get(3).is_some();
         }
     }
     found

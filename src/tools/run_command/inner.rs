@@ -868,8 +868,17 @@ pub(crate) async fn run_command_inner(
                  codescout doc update <id> --body - <<'EOF'\n  \
                  <markdown>\n  EOF\n  \
                  codescout doc create --kind … --title … --rel-path docs/… --body - <<'EOF'\n";
+            // A `codescout box` call teaches the `box` form: another door's examples cost a turn.
+            let box_hint = "Keep the JSON in single quotes, and put a long body after it on stdin with a \
+                 quoted delimiter:\n  \
+                 codescout box <key> edit <entry> '{\"fields\":{\"name\":\"value\"}}'\n  \
+                 codescout box <key> add '{\"title\":\"…\",\"kind\":\"…\"}' --text body - <<'EOF'\n  \
+                 <markdown>\n  EOF\n";
+            let box_only = invoked.box_verb && !invoked.call_verb && !invoked.doc_verb;
             let hint = if doc_only {
                 format!("{doc_hint}Pass acknowledge_risk=true if the expansion is intended.")
+            } else if box_only {
+                format!("{box_hint}Pass acknowledge_risk=true if the expansion is intended.")
             } else if invoked.doc_verb {
                 format!(
                     "{call_hint}{doc_hint}Pass acknowledge_risk=true if the expansion is intended."
