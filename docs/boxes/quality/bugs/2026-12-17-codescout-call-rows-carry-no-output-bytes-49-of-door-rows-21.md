@@ -1,11 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'codescout call rows carry no output_bytes: 49% of door rows, 21,212 of them call:doc, cannot say what the agent saw'
+closed: 2026-12-17
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-17 open -> landed codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-17 landed -> fixed codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 severity: med
 status_since: 2026-12-17
 ---
@@ -21,3 +24,12 @@ status_since: 2026-12-17
 **Not examined.** Whether the 3,297 NULL rows of `call:box` are errors or a path that skips `with_output_bytes`; the cost of the extra `len()` is none, since the string exists.
 
 **Relates to:** [[2026-11-10-usage-db-cannot-show-what-the-agent-saw]] (FR-3).
+
+## Fix provenance
+
+- **SHA:** `1f842f9bbab0c88710832f0c4782e94bf0867945` (`experiments`)
+- **patch-id:** `598400b9e21cc45cdd22f9beefe9a1013f8afc79`
+
+## Closed
+
+Fixed in 1f842f9bb: `record_call` takes `output_bytes` as an argument, `codescout call` passes the length of the answer it prints (guide and teach lines included), and an error records none. Three unit tests and two mutations (no measurement; row written before the guide) cover it; the gate was green on the rebased branch. Not yet seen on a live row: the installed binary predates the fix, so new door rows carry output_bytes only after `./scripts/rb.sh` and `/mcp`.
