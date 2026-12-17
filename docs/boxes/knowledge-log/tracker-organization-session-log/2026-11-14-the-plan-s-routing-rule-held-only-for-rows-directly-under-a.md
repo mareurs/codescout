@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'The plan''s routing rule held only for rows directly under a managed root: a nested-worktree entry skipped the lifecycle route'
+closed: 2026-12-17
 created: 2026-11-14
 entry_kind: friction
-status_since: 2026-11-14
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-5 — The plan's routing rule held only for rows directly under a managed root: a nested-worktree entry skipped the lifecycle route
@@ -22,3 +25,7 @@ status_since: 2026-11-14
 **Fix:** done for the Unix case. The Windows case is parked in the parked-items memory `tracker-lifecycle-parked-items` (§ Parked from tools part 1).
 
 **Index row:** | F-5 | 2026-11-14 | med | stale-claim | mitigated | **The routing rule "place(rel_path) gives Role::Entry" held only for rows directly under a managed root** — a nested-worktree row skipped the lifecycle route silently; fixed for Unix, Windows parked |
+
+## Closed
+
+Swept 2026-12-17 (D16). src/librarian/tools/mod.rs:468-480 narrows the root with door_root (5bfeeee11). The Windows remainder is the open bug 2026-11-22-the-nested-worktree-routing-fix-for-entry-update-and-readme.

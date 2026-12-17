@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Ten per-task reviews were green and the gate was red: a test that only the full gate runs caught a write-only OpenOptions'
+closed: 2026-12-17
 created: 2026-11-14
 entry_kind: friction
-status_since: 2026-11-14
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-4 — Ten per-task reviews were green and the gate was red: a test that only the full gate runs caught a write-only OpenOptions
@@ -22,3 +25,7 @@ status_since: 2026-11-14
 **Fix:** an implementer who adds an `OpenOptions`, `fs::read` or `File::open` call under `src/librarian/` should run the read-door test alone at the task, not at the gate. `scripts/with-slot.sh cargo test --lib no_librarian_production_read_bypasses_the_read_door` takes about two seconds. Not yet written into the implementer brief template.
 
 **Index row:** | F-4 | 2026-11-14 | med | process-gap | open | **Ten green task reviews, red gate** — the read-door scanner flags a write-only `OpenOptions` and runs only in the full gate |
+
+## Closed
+
+Swept 2026-12-17 (D16). src/librarian/tools/create.rs holds no OpenOptions and the read-door test is at src/librarian/read_door.rs:1356. The brief-template gap is held by the same 2026-12-15 friction.

@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: I claimed frictions/ is one file per entry; its 16 FR-N are defined in index.md
+closed: 2026-12-17
 created: 2026-11-11
 entry_kind: friction
-status_since: 2026-11-11
+log:
+- '2026-12-17 open -> dropped codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-1 — I claimed frictions/ is one file per entry; its 16 FR-N are defined in index.md
@@ -33,3 +36,7 @@ match reality.
 16 definitions out of `index.md` into the entry files.
 
 **Index row:** | F-1 | 2026-11-11 | med | stale-claim | open | **frictions/ is not one-file-per-entry** — FR-N are defined in index.md; only issue-clusters/ has the shape |
+
+## Closed
+
+Swept 2026-12-17 (D16). docs/trackers/frictions/index.md is gone; quality/frictions has one file per entry.

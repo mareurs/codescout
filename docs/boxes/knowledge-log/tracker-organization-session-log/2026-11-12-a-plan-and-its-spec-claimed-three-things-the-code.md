@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: A plan and its spec claimed three things the code contradicts
+closed: 2026-12-17
 created: 2026-11-12
 entry_kind: friction
-status_since: 2026-11-12
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-2 — A plan and its spec claimed three things the code contradicts
@@ -24,3 +27,7 @@ status_since: 2026-11-12
 **Cause:** I described what `build` does for the usual case (a good first readme) and did not trace the broken-first path I had already read.
 
 **Index row:** | F-2 | 2026-11-12 | med | stale-claim | mitigated | **A plan and its spec claimed three things the code contradicts** — "as it does today", a one-finding expectation, and "cannot be shown failing" |
+
+## Closed
+
+Swept 2026-12-17 (D16). Commit a8475d2a9 (spec and plan) is in HEAD.

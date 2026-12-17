@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: 'The note "L-B2 is blocked until identity Plan C exists" named the wrong plan: the key-addressed tools need Plan E'
+closed: 2026-12-17
 created: 2026-11-14
 entry_kind: friction
-status_since: 2026-11-14
+log:
+- '2026-12-17 open -> dropped codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-3 — The note "L-B2 is blocked until identity Plan C exists" named the wrong plan: the key-addressed tools need Plan E
@@ -31,3 +34,7 @@ status_since: 2026-11-14
 **Follow-up 2 (2026-11-14):** tools part 1 is built on the id-addressed `doc` tools (spec `afc72d5722d1d601`, plan `67870a11f0ed7a0e`, landed on `integration/identity-lifecycle-20261114` at `18e0ad3c2`, not on `experiments`): `doc(create)` for an entry and a collection, `doc(update)` on an entry, `doc(get)` table on a readme. The key-addressed form and `doc(move)` as a key rename still wait on Plan E. See [[knowledge-log-tracker-organization-session-log:F-4]], [[knowledge-log-tracker-organization-session-log:F-5]] and [[knowledge-log-tracker-organization-session-log:W-5]] for what the build taught.
 
 **Index row:** | F-3 | 2026-11-14 | med | stale-claim | open | **"L-B2 is blocked until identity Plan C exists" named the wrong plan** — the key-addressed tools need the Plan E flip; every doc action still takes a 16-hex id |
+
+## Closed
+
+Swept 2026-12-17 (D16). The plan layout it names (catalog, 16-hex id) is gone; doc get takes a key now, and the memory it says to correct no longer exists.
