@@ -3,6 +3,15 @@ use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
 
 pub fn open_db(project_root: &Path) -> Result<Connection> {
+    open_db_waiting(project_root, std::time::Duration::from_secs(5))
+}
+
+/// [`open_db`] with the longest wait for a lock chosen by the caller: the server waits 5 s, the
+/// door (`usage::door`, repairing a file that is behind its build) a shorter time.
+pub(crate) fn open_db_waiting(
+    project_root: &Path,
+    wait: std::time::Duration,
+) -> Result<Connection> {
     let path = project_root.join(".codescout").join("usage.db");
     // Create `.codescout/` ONLY, never the root above it: `create_dir_all` over a root that was
     // deleted under a running call re-created the project (and a pinned one with it). A missing
@@ -17,8 +26,8 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
         }
     }
     let conn = Connection::open(&path)?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    crate::sqlite_wal::switch_to_wal(&conn, std::time::Duration::from_secs(5))?;
+    conn.busy_timeout(wait)?;
+    crate::sqlite_wal::switch_to_wal(&conn, wait)?;
     // Three tables are created here, and the analyze-usage skill's clear step is
     // pinned to that set (`analyze_usage_clear_step_names_exactly_the_tables_open_db_creates`).
     // `call_edges` is deliberately not one of them: a `usage.db` created by an earlier
@@ -795,10 +804,20 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
     Ok(())
 }
 
+/// Whether `error` is SQLite saying that [`insert_record`]'s statement names a column the table
+/// does not have: the file was last opened by a server of an older build. It is the one failure
+/// of the door that opening the file with [`open_db`] cures; a lock, a full disk or a missing
+/// table are not.
+pub(crate) fn is_old_schema_error(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains(" has no column named ")
+}
+
 /// A lean connection for the door (`usage::door::record_call`): the database the server already
 /// created, opened to write one row. It runs no schema work: no directory, no `CREATE`, no
 /// column probe, no `ALTER`, no index, no backfill, no `journal_mode`, because the server's
-/// [`open_db`] owns the schema and the door never migrates it. It never creates the file: the
+/// [`open_db`] owns the schema. The door migrates in one case only: its INSERT fails with
+/// [`is_old_schema_error`], and `usage::door` then opens the file with [`open_db_waiting`] once and
+/// retries. It never creates the file: the
 /// open fails when `<root>/.codescout/usage.db` is missing.
 ///
 /// Four settings, and nothing else:
@@ -840,7 +859,8 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
 ///   matter, and `PRAGMA synchronous` cannot change inside a transaction, so the door does not
 ///   re-check after the wait: this residual risk is accepted;
 /// - a database whose schema is older than [`insert_record`]'s statement (never opened by a
-///   current server) takes no row, and the insert returns an error.
+///   current server) fails the first INSERT with [`is_old_schema_error`]; the door repairs the
+///   file once and retries (see above), so the row is written unless a lock outlasts the repair.
 pub fn open_db_door(project_root: &Path) -> Result<Connection> {
     use rusqlite::OpenFlags;
     let path = project_root.join(".codescout").join("usage.db");
@@ -3640,6 +3660,32 @@ mod tests {
         let wal = dir.path().join(".codescout").join("usage.db-wal");
         let len = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
         assert!(len > 0, "{} is missing or empty", wal.display());
+    }
+
+    /// The door repairs a file for one reason only: SQLite said the INSERT names a column the table
+    /// lacks. The test makes that error with the real database, and three that must not repair.
+    // mutation: match on `locked`, or on every `SQL logic error`, or on any error.
+    #[test]
+    fn only_a_missing_column_is_an_old_schema_error() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (a INTEGER);").unwrap();
+        let missing = anyhow::Error::from(
+            conn.execute("INSERT INTO t (a, b) VALUES (1, 2)", [])
+                .unwrap_err(),
+        );
+        assert!(is_old_schema_error(&missing), "{missing:#}");
+        // As the door's `?` chain holds it: the same error under a context line.
+        let wrapped = missing.context("the usage row was not written");
+        assert!(is_old_schema_error(&wrapped), "{wrapped:#}");
+        // A missing table is also `SQL logic error`: a repair would not cure the INSERT's column.
+        let no_table = anyhow::Error::from(
+            conn.execute("INSERT INTO nope (a) VALUES (1)", [])
+                .unwrap_err(),
+        );
+        assert!(!is_old_schema_error(&no_table), "{no_table:#}");
+        let locked = anyhow::anyhow!("database is locked: Error code 5: database is locked");
+        assert!(!is_old_schema_error(&locked));
+        assert!(!is_old_schema_error(&anyhow::anyhow!("disk I/O error")));
     }
 
     /// `insert_record` (and so the door) leaves a row older than the retention window alone;

@@ -115,8 +115,10 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
 ///   when only doors run (no server); that checkpoint never waits for a reader or a writer;
 /// - a call that finds the write lock held for more than 250 ms returns an `Err` and drops its
 ///   row (the caller's answer does not change);
-/// - a database whose schema is older than the INSERT (never opened by a current server) takes no
-///   row, and the call returns an `Err`.
+/// - a database whose schema is older than the INSERT (never opened by a current server) fails the
+///   first INSERT; the door then opens the file once with [`db::open_db_waiting`] (the server's own
+///   migration, at most [`REPAIR_WAIT`] for a lock) and writes the row. A file that stays locked
+///   past that wait drops the row, as a lock does.
 ///
 /// A database still in rollback-journal mode (an old file no server has opened since) does not
 /// follow the settings above as described; every server open of `open_db` sets WAL again.
@@ -135,7 +137,7 @@ pub fn record_call(
         return Ok(false);
     }
     let waited = std::time::Instant::now();
-    let wrote = (|| -> anyhow::Result<bool> {
+    let wrote = with_schema_repair(db_root, || -> anyhow::Result<bool> {
         let conn = db::open_db_door(db_root)?;
 
         let (outcome, error_msg) = match result {
@@ -216,7 +218,7 @@ pub fn record_call(
             .unwrap_or_else(|| db_root.join(".codescout").join("usage.db-wal"));
         db::door_checkpoint_if_wal_large(&conn, &wal, db::DOOR_WAL_CHECKPOINT_BYTES);
         Ok(true)
-    })();
+    });
     // The row is lost: leave the line the server's recorder leaves, so a probe that counts the log
     // sees door drops too. The caller still gets the `Err`.
     if let Err(e) = &wrote {
@@ -241,6 +243,30 @@ const ARG_COUNT_CAP: usize = 64;
 /// The longest reason a failed run's row keeps, in characters.
 // cap-class: NOT_A_CAP — bounds the one-line reason stored in a usage row; the run's own output reaches the caller whole, so no result is shortened
 const REASON_CAP: usize = 400;
+
+/// The longest the door waits for a lock while it brings a file to its build ([`with_schema_repair`]).
+/// A door call that finds the file current waits 250 ms at most, as before.
+// cap-class: NOT_A_CAP — a wait for another process; no row, listing or result is shortened
+const REPAIR_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Run `write`. When it fails because `usage.db` is behind this build (no server of this build has
+/// opened the file since a column was added to [`db::insert_record`]), open the file once through
+/// [`db::open_db_waiting`], which migrates it, and run `write` once more. On 2026-12-04 a rebuilt
+/// release binary found such a file and every door row of every session was lost for 81 minutes.
+/// Any other failure goes back unchanged. A repair that fails (a lock held longer than
+/// [`REPAIR_WAIT`]) is not reported: the second `write` names what is still wrong.
+fn with_schema_repair<T>(
+    db_root: &Path,
+    write: impl Fn() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    match write() {
+        Err(first) if db::is_old_schema_error(&first) => {
+            drop(db::open_db_waiting(db_root, REPAIR_WAIT));
+            write()
+        }
+        done => done,
+    }
+}
 
 /// Append one line to `<db_root>/.codescout/usage-dropped-rows.log` for a door or native row (its
 /// `tool_calls.tool_name` is `row_tool`) that was not written. Best effort, and never creating a
@@ -369,7 +395,7 @@ pub(crate) fn record_native(
     }
     let tool_name = format!("{NATIVE_PREFIX}{tool}");
     let waited = std::time::Instant::now();
-    let wrote = (|| -> anyhow::Result<bool> {
+    let wrote = with_schema_repair(&db_root, || -> anyhow::Result<bool> {
         let conn = db::open_db_door(&db_root)?;
         let input_json = serde_json::to_string(&serde_json::json!({ "path": rel_path })).ok();
         let deliveries_json = super::deliveries::to_column(&Some(deliveries.to_vec()));
@@ -406,7 +432,7 @@ pub(crate) fn record_native(
             .unwrap_or_else(|| db_root.join(".codescout").join("usage.db-wal"));
         db::door_checkpoint_if_wal_large(&conn, &wal, db::DOOR_WAL_CHECKPOINT_BYTES);
         Ok(true)
-    })();
+    });
     if let Err(e) = &wrote {
         note_dropped_door_row(&db_root, &tool_name, started_at, e, waited.elapsed());
     }
@@ -1114,10 +1140,13 @@ mod tests {
         .unwrap()
     }
 
-    /// A database the INSERT does not fit (a column it names is missing) is an `Err` and takes no
-    /// row. The door does not add the column back: that is the server's `open_db`.
+    /// A database the INSERT does not fit (a column it names is missing, here one that is not the
+    /// newest) is repaired by the door once, through the server's `open_db`, and the row is
+    /// written. Before 2026-12-04 the door returned the error and wrote nothing: that cost 81
+    /// minutes of door rows when a rebuilt binary met a file no server of its build had opened.
+    // mutation: leave the repair out of `with_schema_repair`; repair only the newest column.
     #[test]
-    fn an_older_schema_is_returned_as_an_error_and_writes_nothing() {
+    fn an_older_schema_is_repaired_and_the_row_is_written() {
         let dir = fixture();
         let path = dir.path().join(".codescout").join("usage.db");
         let conn = Connection::open(&path).unwrap();
@@ -1134,19 +1163,19 @@ mod tests {
             None,
             &Ok(json!({})),
         );
-        let err = out.expect_err("the INSERT names a column the table lacks");
-        assert!(
-            format!("{err:#}").contains("client_name"),
-            "the error names the missing column: {err:#}"
-        );
+        assert!(matches!(out, Ok(true)), "{out:?}");
 
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        assert_eq!(count_rows(dir.path()), 0, "no row");
+        assert_eq!(count_rows(dir.path()), 1, "the row is written");
         assert!(
             conn.prepare("SELECT client_name FROM tool_calls LIMIT 0")
-                .is_err(),
-            "the door added the column back"
+                .is_ok(),
+            "the repair added the column back"
         );
+        let client: Option<String> = conn
+            .query_row("SELECT client_name FROM tool_calls", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(client.as_deref(), Some("door"));
     }
 
     /// A writer that holds the lock longer than the door's 250 ms busy timeout makes the door
@@ -1249,6 +1278,108 @@ mod tests {
         let text = log(&dir);
         assert_eq!(text.lines().count(), 1, "{text}");
         assert!(text.contains("\tcall:box\t"), "{text}");
+    }
+
+    /// The file as a server of the build before `completeness_cause` left it: the table has every
+    /// column but the newest one.
+    fn one_column_behind(dir: &tempfile::TempDir) {
+        Connection::open(dir.path().join(".codescout").join("usage.db"))
+            .unwrap()
+            .execute_batch("ALTER TABLE tool_calls DROP COLUMN completeness_cause;")
+            .unwrap();
+    }
+
+    fn has_completeness_cause(dir: &tempfile::TempDir) -> bool {
+        Connection::open_with_flags(
+            dir.path().join(".codescout").join("usage.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap()
+        .prepare("SELECT completeness_cause FROM tool_calls LIMIT 0")
+        .is_ok()
+    }
+
+    fn dropped_rows_log(dir: &tempfile::TempDir) -> String {
+        std::fs::read_to_string(dir.path().join(".codescout").join("usage-dropped-rows.log"))
+            .unwrap_or_default()
+    }
+
+    /// The first door call after a rebuild of the release binary reaches a file that no server of
+    /// the new build has opened: on 2026-12-04 every door row of every session was lost for 81
+    /// minutes. The call brings the file to its build once, through `open_db`, and writes its row.
+    // mutation: leave the repair out of `record_call`; repair without the retry; retry without the
+    // repair.
+    #[test]
+    fn a_door_call_on_a_database_one_column_behind_repairs_it_and_writes_its_row() {
+        let dir = fixture();
+        one_column_behind(&dir);
+        assert!(!has_completeness_cause(&dir), "the fixture is behind");
+        let wrote = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-12-04 12:23:36.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        assert!(matches!(wrote, Ok(true)), "{wrote:?}");
+        assert_eq!(count_rows(dir.path()), 1);
+        assert!(has_completeness_cause(&dir), "the column is back");
+        assert_eq!(dropped_rows_log(&dir), "", "no row was dropped");
+    }
+
+    /// The native rows (`codescout box at`) write through the same lean connection and meet the
+    /// same file.
+    // mutation: leave the repair out of `record_native`.
+    #[test]
+    fn a_native_row_on_a_database_one_column_behind_repairs_it_and_writes_its_row() {
+        let dir = fixture();
+        one_column_behind(&dir);
+        let wrote = record_native(
+            dir.path(),
+            "Read",
+            "src/a.rs",
+            "2026-12-04 12:23:36.000",
+            1,
+            "s1",
+            None,
+            &[],
+        );
+        assert!(matches!(wrote, Ok(true)), "{wrote:?}");
+        assert_eq!(count_rows(dir.path()), 1);
+        assert!(has_completeness_cause(&dir));
+        assert_eq!(dropped_rows_log(&dir), "");
+    }
+
+    /// A file that is behind and locked: the repair waits a short, fixed time, not the server's 5 s,
+    /// then the row is dropped with one line, as a lock drop is. The line names the error of the
+    /// last attempt.
+    // mutation: repair with `open_db` (it waits 5 s for the lock).
+    #[test]
+    fn a_database_behind_and_locked_drops_the_row_after_a_short_wait() {
+        let dir = fixture();
+        one_column_behind(&dir);
+        let holder = Connection::open(dir.path().join(".codescout").join("usage.db")).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let started = std::time::Instant::now();
+        let wrote = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-12-04 12:23:37.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        let took = started.elapsed();
+        holder.execute_batch("ROLLBACK;").unwrap();
+        drop(holder);
+        assert!(wrote.is_err(), "{wrote:?}");
+        assert!(took < std::time::Duration::from_secs(4), "waited {took:?}");
+        let text = dropped_rows_log(&dir);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert_eq!(count_rows(dir.path()), 0);
     }
 
     /// The door does not run the retention sweep: a row older than 30 days is still there after
