@@ -1,9 +1,10 @@
 ---
 kind: entry
-status: open
+status: taken
 title: cli_box two_skeleton_calls_at_once_leave_one_valid_skeleton failed once under full-suite load
 anchors:
 - tests/cli_box.rs sha256:56e63684031a4085af9b72f1b058e1cf52f2708dc06d4ac45d76665a802880bb
+claimed_by: claude-session-2026-12-17-triage
 created: 2026-11-26
 entry_kind: bug
 last_observed: 2026-12-14
@@ -11,8 +12,10 @@ log:
 - '2026-11-26 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
 - '2026-12-14 edited:last_observed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-17 open -> taken codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 edited:claimed_by codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
-status_since: 2026-11-26
+status_since: 2026-12-17
 ---
 
 ## Summary
