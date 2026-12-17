@@ -56,7 +56,7 @@ Ignored paths: when `git check-ignore` says a made path is ignored, a line names
 
 The built-in index is short, about 2 KB: what the harness is, what is committed and what is regenerable, how to make a box (`codescout box new`), where a verb and its test go, and a pointer to `codescout box help` for the verbs. The long reference stays in the card.
 
-Two calls at once: the second finds the file or the ledger already made (`create_new` and `check_box_is_free` refuse) and says nothing.
+Two calls at once: the second finds the file or the ledger already made (`create_new` and `check_box_is_free` refuse) and says nothing. When the write lock of the first call refuses the second one's make of the ledger, the second waits up to `LEDGER_WAIT` (10 s) for the ledger to appear and then says nothing; if none appears it prints the refusal line.
 
 ## Costs against the IRON LAW
 
