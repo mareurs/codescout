@@ -1,21 +1,24 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'box show: agents write <collection>/<entry> show, show <collection> <entry>, read/get adr <entry>, and the refusal names no corrected call'
 created: 2026-12-15
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-15 inbox created codescout:a5e0a5d8-272a-495c-b0fb-f7cdc17533f8'
+- '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: a5e0a5d8-272a-495c-b0fb-f7cdc17533f8
 severity: low
-status_since: 2026-12-15
+status_since: 2026-12-17
 tool: box
 ---
 
 **What happened (2026-12-15):** In the 547 subagent transcripts of one session (the context-miner on Haiku), 71 of 1,380 `codescout box` commands were refused (5.1%), and 49 runs had at least one refusal. 24 of the 71 say `no collection "<x>" has a readme`, where `<x>` is an entry address or a guessed collection: `box pika/<entry-key> show`, `box tool-usage-patterns/<entry-key> show`, `box miner/miner show <entry>`, `box read adr <entry>`, `box get knowledge/adr <entry>`. Others: `box show miner <entry>` (`miner` fits four collections), `box knowledge/adr <entry>` (the entry read as a verb), `box bugs/<entry> show` (`name an entry to show`).
 
 **What I did:** Nothing in the box tool; the miner retried with `box find` or a second address form, one to three calls each. Counted with a script over `~/.claude-stef/projects/*/<session>/subagents/agent-*.jsonl`, `tool_result` text holding `NOT DONE` or `NOT SHOWN`.
+
+**Fixed 2026-12-17:** branch `fix/friction-wave-2`, commit b3899899b, merged into experiments at d52441f3f. `show <collection> <entry>`, `show <collection>/<entry>` and `<collection>/<entry> show` show the entry and say how the call was read (`root::show_aim`). Not covered: `box miner <entry>` and `box read adr <entry>` (a verb or a collection guessed wrong). Test: `show_reads_the_collection_and_entry_forms_an_agent_writes`. Not yet re-measured with scripts/friction-probe.py.
 
 **Worth keeping:** The right call is one an agent would guess (Iron Law B and F). When `<x>` is not a collection but `<collection>/<entry>` resolves to one collection and one live entry, show it and say in one line what was understood. When it cannot, the refusal should print the one corrected call (`codescout box <box>/<collection> show <entry>`), not only the rule.
 

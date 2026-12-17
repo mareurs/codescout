@@ -13,4 +13,4 @@ status_since: 2026-12-16
 tool: box add
 ---
 
-No detail given.
+**Triage 2026-12-17 (verified):** `codescout box add --title probe` on the root ledger answers `NOT DONE — no entry kind was given, and box runtime/runtime declares 8 entry kinds: note, question, idea, lesson, residual, script, decision, measurement`. The refusal names the kinds. No tracked file outside docs says `box add --title` without `--kind` (`git grep`), so the rule the entry cites is not found. Needs the text of that rule and the two retries; or a ruling that a kind-less add on a ledger takes a default kind.
