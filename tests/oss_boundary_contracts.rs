@@ -290,7 +290,7 @@ fn list_show_and_gitignored_collection_now_close_json() {
     .unwrap();
     std::fs::write(
         col_dir.join("readme.md"),
-        "---\nkind: collection\nstatus: active\ntitle: Live sessions\nlifetime: ledger\nentry_kinds: [picture]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\nfields: {session: {type: scalar}}\n---\n\n# Live sessions\n",
+        "---\nkind: collection\nstatus: active\ntitle: Live sessions\nlifetime: ledger\nentry_kinds: [picture]\nstatuses: {open: open, blocked: blocked, done: terminal}\ninitial_status: open\nkey_style: dated\nfields: {session: {type: scalar}}\n---\n\n# Live sessions\n",
     )
     .unwrap();
 
@@ -518,6 +518,479 @@ fn box_umbrella_json_handles_main_checkout_worktree_and_outside_repo() {
     assert_eq!(v3["main_checkout"], out_canon.to_str().unwrap());
     assert!(v3["umbrella"].is_null(), "{v3}");
     assert!(!outside.join(".codescout").exists());
+}
+
+#[test]
+fn gitignored_collection_list_all_reopen_and_edit_frontmatter_json() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    std::fs::write(
+        dir.path().join(".gitignore"),
+        "/.codescout/derived.db*\ndocs/boxes/live/sessions/\n",
+    )
+    .unwrap();
+    git(dir.path(), &["add", ".gitignore"]);
+    git(dir.path(), &["commit", "-q", "-m", "ignore live/sessions"]);
+
+    let col_dir = dir.path().join("docs/boxes/live/sessions");
+    std::fs::create_dir_all(&col_dir).unwrap();
+    std::fs::write(
+        dir.path().join("docs/boxes/live/readme.md"),
+        "---\nkind: box\nstatus: active\ntitle: Live\n---\n\n# Live\n",
+    )
+    .unwrap();
+    std::fs::write(
+        col_dir.join("readme.md"),
+        "---\nkind: collection\nstatus: active\ntitle: Live sessions\nlifetime: ledger\nentry_kinds: [picture]\nstatuses: {open: open, blocked: blocked, done: terminal}\ninitial_status: open\nkey_style: dated\nfields: {session: {type: scalar}}\n---\n\n# Live sessions\n",
+    )
+    .unwrap();
+
+    // 1. Add entry.
+    let added = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "add",
+            "--kind",
+            "picture",
+            "--title",
+            "Picture: demo",
+            r#"{"fields":{"session":"sess-1"},"body":"Summary line.\n\n## Now\n\nInitial\n"}"#,
+        ],
+        &[],
+        None,
+    );
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&added.stdout),
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let av = parse_json(&added);
+    let key = av["key"].as_str().unwrap().to_string();
+    let entry_path = dir.path().join(av["path"].as_str().unwrap());
+
+    // 2. Update `now`.
+    let now1 = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "now",
+            &key,
+            "--text",
+            "body",
+            "-",
+        ],
+        &[],
+        Some(b"Before close\n"),
+    );
+    assert_eq!(
+        now1.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&now1.stdout),
+        String::from_utf8_lossy(&now1.stderr)
+    );
+
+    // 3. Close entry (with CODESCOUT_SESSION_ID to verify actor attribution matches doc(update)).
+    let actor_env = [("CODESCOUT_SESSION_ID", "test-session")];
+    let closed = run_cs(
+        dir.path(),
+        &["box", "--json", "live/sessions", "close", &key, "done"],
+        &actor_env,
+        None,
+    );
+    assert_eq!(
+        closed.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&closed.stdout),
+        String::from_utf8_lossy(&closed.stderr)
+    );
+    let closed_text = std::fs::read_to_string(&entry_path).unwrap();
+    assert!(closed_text.contains("status: done"), "{closed_text}");
+    assert!(closed_text.contains("closed:"), "{closed_text}");
+    assert!(
+        closed_text.contains("open -> done codescout:test-session"),
+        "{closed_text}"
+    );
+
+    // 4. `list --json` hides closed entry; `list --all --json` returns it.
+    let live_list = run_cs(
+        dir.path(),
+        &["box", "live/sessions", "list", "--json"],
+        &[],
+        None,
+    );
+    assert_eq!(live_list.status.code(), Some(0));
+    let llv = parse_json(&live_list);
+    assert_eq!(llv["schema_version"], 1, "{llv}");
+    assert!(llv["entries"].as_array().unwrap().is_empty(), "{llv}");
+    assert_eq!(llv["hidden"]["terminal"], 1, "{llv}");
+
+    let all_list = run_cs(
+        dir.path(),
+        &["box", "live/sessions", "list", "--all", "--json"],
+        &[],
+        None,
+    );
+    assert_eq!(all_list.status.code(), Some(0));
+    let alv = parse_json(&all_list);
+    assert_eq!(alv["schema_version"], 1, "{alv}");
+    assert_eq!(alv["shown"], true, "{alv}");
+    assert_eq!(alv["hidden"]["terminal"], 0, "{alv}");
+    let rows = alv["entries"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{alv}");
+    assert_eq!(rows[0]["key"], key, "{alv}");
+    assert_eq!(rows[0]["status"], "done", "{alv}");
+    assert_eq!(rows[0]["archived"], false, "{alv}");
+    assert_eq!(rows[0]["fields"]["session"], "sess-1", "{alv}");
+
+    // 5. Invalid status on git-ignored entry is refused (exit 2, writes nothing).
+    let before_invalid = std::fs::read_to_string(&entry_path).unwrap();
+    let bad = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            "--status",
+            "bogus",
+        ],
+        &[],
+        None,
+    );
+    assert_eq!(
+        bad.status.code(),
+        Some(2),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&bad.stdout),
+        String::from_utf8_lossy(&bad.stderr)
+    );
+    let bv = parse_json(&bad);
+    assert_eq!(bv["done"], false, "{bv}");
+    assert!(bv["not_done"].as_str().unwrap().contains("bogus"), "{bv}");
+    assert_eq!(
+        std::fs::read_to_string(&entry_path).unwrap(),
+        before_invalid,
+        "refused edit must write nothing"
+    );
+
+    // Terminal status passed to `edit --status` is also refused (exit 2, writes nothing).
+    let bad_term = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            "--status",
+            "done",
+        ],
+        &[],
+        None,
+    );
+    assert_eq!(bad_term.status.code(), Some(2));
+    assert_eq!(
+        std::fs::read_to_string(&entry_path).unwrap(),
+        before_invalid,
+        "refused terminal edit must write nothing"
+    );
+
+    // Moving to a `blocked` status without `revisit_by` is refused (exit 2, writes nothing).
+    let bad_blocked = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            "--status",
+            "blocked",
+        ],
+        &actor_env,
+        None,
+    );
+    assert_eq!(
+        bad_blocked.status.code(),
+        Some(2),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&bad_blocked.stdout),
+        String::from_utf8_lossy(&bad_blocked.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&entry_path).unwrap(),
+        before_invalid,
+        "refused blocked edit without revisit_by must write nothing"
+    );
+
+    // Moving to `blocked` WITH `revisit_by` succeeds and sets `revisit_by`.
+    let blocked = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            "--status",
+            "blocked",
+            r#"{"fields":{"revisit_by":"2099-01-01"}}"#,
+        ],
+        &actor_env,
+        None,
+    );
+    assert_eq!(
+        blocked.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&blocked.stdout),
+        String::from_utf8_lossy(&blocked.stderr)
+    );
+    let blocked_text = std::fs::read_to_string(&entry_path).unwrap();
+    assert!(blocked_text.contains("status: blocked"), "{blocked_text}");
+    assert!(
+        blocked_text.contains("revisit_by: 2099-01-01"),
+        "{blocked_text}"
+    );
+    assert!(
+        !blocked_text.contains("\nclosed:"),
+        "reopening into blocked must remove closed date: {blocked_text}"
+    );
+
+    // Re-close so step 6 directly tests reopening from a terminal status into `open`.
+    let reclosed = run_cs(
+        dir.path(),
+        &["box", "--json", "live/sessions", "close", &key, "done"],
+        &actor_env,
+        None,
+    );
+    assert_eq!(reclosed.status.code(), Some(0));
+
+    // 6. Reopen with `edit <key> --status open --json`.
+    let reopened = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            "--status",
+            "open",
+        ],
+        &actor_env,
+        None,
+    );
+    assert_eq!(
+        reopened.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&reopened.stdout),
+        String::from_utf8_lossy(&reopened.stderr)
+    );
+    let rv = parse_json(&reopened);
+    assert_eq!(rv["schema_version"], 1, "{rv}");
+    assert_eq!(rv["done"], true, "{rv}");
+    assert_eq!(rv["box"], "live/sessions", "{rv}");
+    assert_eq!(rv["key"], key, "{rv}");
+    assert_eq!(rv["status"], "open", "{rv}");
+
+    let reopened_text = std::fs::read_to_string(&entry_path).unwrap();
+    assert!(reopened_text.contains("status: open"), "{reopened_text}");
+    assert!(
+        !reopened_text.contains("\nclosed:"),
+        "reopening must remove closed date: {reopened_text}"
+    );
+    assert!(
+        !reopened_text.contains("\nrevisit_by:"),
+        "reopening into open must clear revisit_by: {reopened_text}"
+    );
+    assert!(reopened_text.contains("status_since:"), "{reopened_text}");
+    assert!(
+        reopened_text.contains("open -> done codescout:test-session"),
+        "{reopened_text}"
+    );
+    assert!(
+        reopened_text.contains("done -> open codescout:test-session"),
+        "{reopened_text}"
+    );
+
+    // 7. Reopened entry appears in live `list --json` and accepts `now` + title/fields edits.
+    let live_after = run_cs(
+        dir.path(),
+        &["box", "live/sessions", "list", "--json"],
+        &[],
+        None,
+    );
+    assert_eq!(live_after.status.code(), Some(0));
+    let lav = parse_json(&live_after);
+    assert_eq!(lav["entries"].as_array().unwrap().len(), 1, "{lav}");
+    assert_eq!(lav["entries"][0]["status"], "open", "{lav}");
+
+    let now2 = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "now",
+            &key,
+            "--text",
+            "body",
+            "-",
+        ],
+        &[],
+        Some(b"Reopened live state\n"),
+    );
+    assert_eq!(
+        now2.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&now2.stdout),
+        String::from_utf8_lossy(&now2.stderr)
+    );
+    let n2v = parse_json(&now2);
+    assert_eq!(n2v["schema_version"], 1, "{n2v}");
+    assert_eq!(n2v["done"], true, "{n2v}");
+
+    let field_edit = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            "--title",
+            "Picture: demo v2",
+            r#"{"fields":{"session":"sess-2"}}"#,
+        ],
+        &[],
+        None,
+    );
+    assert_eq!(
+        field_edit.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&field_edit.stdout),
+        String::from_utf8_lossy(&field_edit.stderr)
+    );
+    let fev = parse_json(&field_edit);
+    assert_eq!(fev["schema_version"], 1, "{fev}");
+    assert_eq!(fev["done"], true, "{fev}");
+
+    // Undeclared field on git-ignored entry is refused (exit 2, writes nothing).
+    let before_undeclared = std::fs::read_to_string(&entry_path).unwrap();
+    let bad_field = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            r#"{"fields":{"undeclared":"x"}}"#,
+        ],
+        &actor_env,
+        None,
+    );
+    assert_eq!(bad_field.status.code(), Some(2));
+    assert_eq!(
+        std::fs::read_to_string(&entry_path).unwrap(),
+        before_undeclared,
+        "refused undeclared field must write nothing"
+    );
+
+    // Tags (`--tag` / `--untag`) and body `--old`/`--new` edits work on git-ignored entries.
+    let tagged = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            "--tag",
+            "active",
+            "--tag",
+            "urgent",
+        ],
+        &actor_env,
+        None,
+    );
+    assert_eq!(tagged.status.code(), Some(0));
+
+    let untagged = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            "--untag",
+            "urgent",
+            r#"{"fields":{"session":null}}"#,
+        ],
+        &actor_env,
+        None,
+    );
+    assert_eq!(untagged.status.code(), Some(0));
+
+    let body_edit = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "live/sessions",
+            "edit",
+            &key,
+            "--old",
+            "Reopened live state",
+            "--new",
+            "Edited body state",
+        ],
+        &actor_env,
+        None,
+    );
+    assert_eq!(body_edit.status.code(), Some(0));
+
+    let shown = run_cs(
+        dir.path(),
+        &["box", "live/sessions", "show", &key, "--json"],
+        &[],
+        None,
+    );
+    assert_eq!(shown.status.code(), Some(0));
+    let sv = parse_json(&shown);
+    assert_eq!(sv["status"], "open", "{sv}");
+    assert_eq!(sv["title"], "Picture: demo v2", "{sv}");
+    assert!(sv["fields"].get("session").is_none(), "{sv}");
+    assert_eq!(sv["now"], "Edited body state", "{sv}");
+
+    let final_list = run_cs(
+        dir.path(),
+        &["box", "live/sessions", "list", "--json"],
+        &[],
+        None,
+    );
+    assert_eq!(final_list.status.code(), Some(0));
+    let flv = parse_json(&final_list);
+    assert_eq!(
+        flv["entries"][0]["tags"],
+        serde_json::json!(["active"]),
+        "{flv}"
+    );
 }
 
 #[test]

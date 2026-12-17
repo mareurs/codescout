@@ -1337,6 +1337,7 @@ pub(crate) async fn box_set_with_tags(
     }
     let bx = open_box(door, box_key, Opening::Write).await?;
     let entry = find_entry(&bx, subject)?;
+    let gitignored = is_gitignored_regular_file(door.root(), Path::new(&entry.path));
     if let Some(status) = status {
         let key = Path::new(&entry.path)
             .file_stem()
@@ -1368,6 +1369,7 @@ pub(crate) async fn box_set_with_tags(
             .statuses
             .get(entry.status.as_str())
             .is_some_and(|c| c == "terminal")
+            && !gitignored
         {
             return Err(refuse(
                 format!(
@@ -1412,10 +1414,27 @@ pub(crate) async fn box_set_with_tags(
     if let Some(tags) = tags {
         patch["tags"] = json!(tags);
     }
-    let updated = door
+    let updated = match door
         .call(json!({ "action": "update", "id": entry.id, "patch": patch }))
         .await
-        .map_err(|e| naming_the_declared(&bx, e))?;
+    {
+        Ok(updated) => updated,
+        Err(err) => {
+            if gitignored {
+                set_gitignored_entry(
+                    door.root(),
+                    Path::new(&entry.path),
+                    title,
+                    fields,
+                    status,
+                    tags,
+                )
+                .map_err(|e| naming_the_declared(&bx, e))?
+            } else {
+                return Err(naming_the_declared(&bx, err));
+            }
+        }
+    };
     let mut answer = written(&bx, &entry, None);
     if let Some(status) = status {
         answer["status"] = json!(status);
@@ -2026,8 +2045,63 @@ fn is_gitignored_regular_file(root: &Path, path: &Path) -> bool {
     cmd.status().is_ok_and(|s| s.success())
 }
 
+/// Atomically write `content` to `path` via a temp file in the same directory.
+fn write_entry_atomically(path: &Path, content: &str) -> Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("entry path has no parent directory: {}", path.display()))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::Write::write_all(&mut tmp, content.as_bytes())?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// Atomically update frontmatter fields of a git-ignored entry file on disk when the derived
+/// index skips it, using the same lifecycle validation and rendering rules as `doc(update)`.
+fn set_gitignored_entry(
+    root: &Path,
+    path: &Path,
+    title: Option<&str>,
+    fields: &serde_json::Map<String, Value>,
+    status: Option<&str>,
+    tags: Option<&[String]>,
+) -> Result<Value> {
+    let rel = path
+        .strip_prefix(root)
+        .map(crate::util::fs::to_forward_slash)
+        .map_err(|_| anyhow::anyhow!("entry path is outside project root: {}", path.display()))?;
+    let raw = std::fs::read_to_string(path)?;
+    let extra: Option<BTreeMap<String, Value>> =
+        (!fields.is_empty()).then(|| fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+    let today = chrono::Utc::now().date_naive();
+    let actor = crate::session_key::resolve_actor();
+    let updated = crate::librarian::tools::lifecycle_update::update_entry_frontmatter(
+        root,
+        &rel,
+        &raw,
+        title,
+        extra.as_ref(),
+        status,
+        tags,
+        today,
+        &actor,
+    )?;
+    let Some(updated) = updated else {
+        return Err(anyhow::anyhow!(
+            "entry `{rel}` did not resolve as a lifecycle entry for frontmatter update"
+        ));
+    };
+    write_entry_atomically(path, &updated.text)?;
+    let mut answer = json!({});
+    if !updated.understood.is_empty() {
+        answer["understood"] = json!(updated.understood);
+    }
+    Ok(answer)
+}
+
 /// Atomically rewrite a git-ignored entry file on disk when the derived index skips it.
 fn rewrite_gitignored_entry(
+    root: &Path,
     path: &Path,
     box_key: &str,
     status: Option<&str>,
@@ -2054,32 +2128,55 @@ fn rewrite_gitignored_entry(
             ));
         }
     }
-    let rendered = match (status, fm_opt) {
-        (Some(next_status), Some(mut fm)) => {
-            let today = chrono::Utc::now()
-                .date_naive()
-                .format("%Y-%m-%d")
-                .to_string();
-            let prev = fm.status.as_deref().unwrap_or("open").to_string();
-            fm.status = Some(next_status.to_string());
-            fm.extra.insert("status_since".to_string(), json!(today));
-            let line = format!("{today} {prev} -> {next_status} codescout:cli");
-            match fm.extra.get_mut("log") {
-                Some(Value::Array(items)) => items.push(json!(line)),
-                _ => {
-                    fm.extra.insert("log".to_string(), json!([line]));
-                }
+    let with_body = crate::markdown::frontmatter::replace_body(&raw, &new_body).unwrap_or(new_body);
+    let rendered = match status {
+        Some(next_status) => {
+            let rel = path
+                .strip_prefix(root)
+                .map(crate::util::fs::to_forward_slash)
+                .ok();
+            let today = chrono::Utc::now().date_naive();
+            let actor = crate::session_key::resolve_actor();
+            match rel.as_deref().map(|rel| {
+                crate::librarian::tools::lifecycle_update::update_entry_frontmatter(
+                    root,
+                    rel,
+                    &with_body,
+                    None,
+                    None,
+                    Some(next_status),
+                    None,
+                    today,
+                    &actor,
+                )
+            }) {
+                Some(Ok(Some(updated))) => updated.text,
+                Some(Err(err)) => return Err(err),
+                _ => match fm_opt {
+                    Some(mut fm) => {
+                        let today_str = today.format("%Y-%m-%d").to_string();
+                        let prev = fm.status.as_deref().unwrap_or("open").to_string();
+                        fm.status = Some(next_status.to_string());
+                        fm.extra
+                            .insert("status_since".to_string(), json!(today_str));
+                        let line = format!("{today_str} {prev} -> {next_status} {actor}");
+                        match fm.extra.get_mut("log") {
+                            Some(Value::Array(items)) => items.push(json!(line)),
+                            _ => {
+                                fm.extra.insert("log".to_string(), json!([line]));
+                            }
+                        }
+                        let (_, body_after) =
+                            crate::markdown::frontmatter::parse(&with_body).unwrap_or((None, ""));
+                        crate::markdown::frontmatter::write(&fm, body_after)
+                    }
+                    None => with_body,
+                },
             }
-            crate::markdown::frontmatter::write(&fm, &new_body)
         }
-        _ => crate::markdown::frontmatter::replace_body(&raw, &new_body).unwrap_or(new_body),
+        None => with_body,
     };
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("entry path has no parent directory: {}", path.display()))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    std::io::Write::write_all(&mut tmp, rendered.as_bytes())?;
-    tmp.persist(path).map_err(|e| e.error)?;
+    write_entry_atomically(path, &rendered)?;
     Ok(new_len)
 }
 
@@ -2100,7 +2197,7 @@ pub(super) async fn rewrite_entry(
         Err(err) => {
             let p = Path::new(path);
             if is_gitignored_regular_file(door.root(), p) {
-                return rewrite_gitignored_entry(p, box_key, status, cap, change);
+                return rewrite_gitignored_entry(door.root(), p, box_key, status, cap, change);
             }
             return Err(err);
         }
