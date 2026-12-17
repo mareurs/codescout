@@ -36,3 +36,7 @@ Plus a fourth form the same rounds turned up piecemeal: `EngineDecl::emit_post`'
 **Rests on:** `observer-blindness:OB-1` § *the third position* — a check that runs when nobody is worried, rather than a resolution to be careful.
 
 **Index row:** | F-49 | One fact had four representations, and three review rounds each fixed the one named — a grep over the known phrasings cannot find the form nobody has described yet | open |
+
+## Now
+
+Re-checked 2026-12-17: `EngineDecl.writes_at`, the data representation that the remedy proposed to derive, was removed from `src/` (commit 6cb45681e), and `grep -rn writes_at src` finds nothing. The instance is gone. The rule "count the representations of a fact before repairing one" is a general lesson and is not written in any CLAUDE.md or convention file that I found.

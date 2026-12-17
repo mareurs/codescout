@@ -51,3 +51,7 @@ a count is only evidence once you know its denominator.
 **Status:** mitigated
 
 **Index row:** | F-13 | A bare `pytest` in prompt-engineering collects zero scenario tests | mitigated |
+
+## Now
+
+Re-checked 2026-12-17: `testpaths = ["tests"]` is unchanged in prompt-engineering `pyproject.toml`, and `addopts` now adds `--import-mode=importlib`. The condition "testpaths stops excluding scenarios/" is not met, so the entry stays valid. See F-19 for the combined-run failure.

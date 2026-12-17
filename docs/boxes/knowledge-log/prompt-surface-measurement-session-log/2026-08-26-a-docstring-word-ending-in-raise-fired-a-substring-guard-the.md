@@ -59,3 +59,7 @@ a substring test and the pools are not word-boundary clean — even if the behav
 A false safety claim is the part that propagates.
 
 **Index row:** | F-22 | A docstring word ending in "raise" fired a substring guard the docstring called safe | open |
+
+## Now
+
+Re-checked 2026-12-17 in prompt-engineering `scenarios/blast-radius/gen_fixture.py`: `"appraise"` is still in `SHAPE_VERBS["ratio"]` (line 134). A comment at lines 600-615 now documents the collision and why the pool guard leaves `SHAPE_VERBS` out. The docstring of `_dilute_raise_pair_no_params` still says "safe because ... never inside a string literal" (line 1057), so the false safety claim is still there. The generated tree is unchanged, as the entry asked.

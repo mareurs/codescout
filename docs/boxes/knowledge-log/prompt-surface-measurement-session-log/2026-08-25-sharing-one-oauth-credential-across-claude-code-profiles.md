@@ -65,3 +65,7 @@ separate credential per profile, or an API key.
 **Rests on:** [[reconnaissance-patterns-archived-entries:R-30]] in `.superpowers/sdd/2026-08-23-hidden-information-eval/progress.md`.
 
 **Index row:** | F-11 | Sharing one OAuth credential across Claude Code profiles broke three of them mid-pilot | mitigated |
+
+## Now
+
+Re-checked 2026-12-17: `scenarios/hidden-info/run_pilot.sh` now carries a hardened credential section (a hardcoded shared `.credentials.json` stood there until 2026-08-31; comments at lines 38-79 describe the symlink behaviour of Claude Code). The structural fix named here, one credential per profile or an API key, is not recorded as done, so the status stays mitigated.
