@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'box add then edit_file on the same entry: flush refuses with ''stuck'' and the entry needs a hand commit'
 created: 2026-12-14
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-14 inbox created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 5096a360-12a5-4ffd-b225-3ed00704000f
 severity: low
-status_since: 2026-12-14
+status_since: 2026-12-17
 tool: edit_file
 ---
 
@@ -18,6 +19,8 @@ tool: edit_file
 **Cost:** 5 calls to settle it: `flush` (stuck), `git add`, `git diff --cached` (name and stat), `git commit -- <path>`, a second `flush` (`dropped the records of 1 paths the working tree already matches`).
 
 **Why it is a trap:** the `add` answer promises a commit at the end of the turn and gives no sign that an edit to the new file breaks that promise. The agent that edits its own new entry is the normal case: it re-reads the text and corrects it.
+
+**Fixed 2026-12-17 (the message half):** branch `fix/friction-wave-5`, commit aca44f756, merged into experiments at 7dbc762b4. The stuck reason prints the one line that settles it (`git add -- <path> && git commit -m ... -- <path>`), so the way out is one call. flush still refuses to adopt the edit, because it cannot tell a same-session write from a peer's. Test: `an_unrecorded_edit_prints_the_line_that_commits_it`. Not yet re-measured with scripts/friction-probe.py.
 
 **Possible fixes (not tried):** `flush` could commit a file whose only change since the record is a write by the same session; or the `add` answer could say "edit before flush with `codescout box <key> edit`", the verb the box already has.
 
