@@ -1,8 +1,8 @@
 ---
 anchors:
-- src/cli/boxes/skeleton.rs#is_bare_view sha256:7c6d9cdcfc033e84929fbb75b03d6b3558b53ac9a4db35c5875127dd0a741c20
+- src/cli/boxes/skeleton.rs#is_bare_view sha256:9bc1f194c8c8dbd44f3622fac66ad6610143ba5e13274c048dcea2c0bb706742
 - src/cli/boxes/skeleton.rs#make_index sha256:a97244a1cddf8e678ebc752d94d0eb21fa1b8f99e0214c9c85d54be82ad2ed53
-- src/cli/boxes/skeleton.rs#ensure_with sha256:42a292034cb8e563b57418f125795aa9f001e5f3c7ec2b8c9b24ae68076b7ee1
+- src/cli/boxes/skeleton.rs#ensure_with sha256:ebe9bf0517e95f7f285bef64143eb5ca351fa6bedde2967c3910c8960e010fd5
 ---
 
 # The box skeleton is made by the first `codescout box` call
@@ -56,7 +56,7 @@ Ignored paths: when `git check-ignore` says a made path is ignored, a line names
 
 The built-in index is short, about 2 KB: what the harness is, what is committed and what is regenerable, how to make a box (`codescout box new`), where a verb and its test go, and a pointer to `codescout box help` for the verbs. The long reference stays in the card.
 
-Two calls at once: the second finds the file or the ledger already made (`create_new` and `check_box_is_free` refuse) and says nothing.
+Two calls at once: the second finds the file or the ledger already made (`create_new` and `check_box_is_free` refuse) and says nothing. When the write lock of the first call refuses the second one's make of the ledger, the second waits up to `LEDGER_WAIT` (10 s) for the ledger to appear and then says nothing; if none appears it prints the refusal line.
 
 ## Costs against the IRON LAW
 

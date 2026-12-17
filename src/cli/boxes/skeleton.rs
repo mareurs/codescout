@@ -4,6 +4,7 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::new::{
     commit_commands, is_at_root, make_box, on_one_line, quoted_root, Made, Refusal, KEY_SPACE_HINT,
@@ -119,6 +120,48 @@ where
     F: FnOnce(BoxArgs, PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<Made, Refusal>>,
 {
+    ensure_waiting(args, cwd, make, LEDGER_WAIT).await
+}
+
+/// How long a call whose make was refused by the write lock waits for the other call to end its
+/// ledger. A time bound that only lets a step finish: nothing is shortened by it.
+// cap-class: NOT_A_CAP — a wait for another call; no listing or result is shortened
+const LEDGER_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether `reason` is one of the four texts that `agent::write_guard` gives for a write it would
+/// not wait for any longer: another call holds the project's write lock.
+fn is_write_lock_refusal(reason: &str) -> bool {
+    [
+        "timed out waiting for in-process write lock",
+        "timed out before checking cross-process write lock",
+        "write lock held by ",
+        "another codescout instance is writing to this project",
+    ]
+    .iter()
+    .any(|prefix| reason.starts_with(prefix))
+}
+
+/// Whether the root ledger exists now or appears within `budget`: the other call of two at once is
+/// making it, and its write lock is what refused this call's make.
+async fn ledger_appears_within(root: &Path, budget: Duration) -> bool {
+    let deadline = std::time::Instant::now() + budget;
+    loop {
+        if !root_ledger_is_missing(root) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// [`ensure_with`] with the time to wait for the other call given: a test passes a short one.
+async fn ensure_waiting<F, Fut>(args: &BoxArgs, cwd: &Path, make: F, wait: Duration) -> Vec<String>
+where
+    F: FnOnce(BoxArgs, PathBuf) -> Fut,
+    Fut: std::future::Future<Output = Result<Made, Refusal>>,
+{
     if !is_bare_view(args) {
         return Vec::new();
     }
@@ -184,6 +227,15 @@ where
             // Two calls at once: the other one made it, and the view shows it. What this make wrote
             // before its refusal (the box readme, when it won that one) is this call's to commit.
             Err(refusal) if !root_ledger_is_missing(&root) => made.extend(refusal.wrote),
+            // The same, a moment later: the other call holds the write lock while it makes the
+            // ledger, and that lock is what refused this make. Wait for the ledger before saying
+            // that none was made.
+            Err(refusal)
+                if is_write_lock_refusal(&refusal.reason)
+                    && ledger_appears_within(&root, wait).await =>
+            {
+                made.extend(refusal.wrote)
+            }
             Err(refusal) => {
                 let mut line = format!(
                     "skeleton: the root ledger was not made: {}",
@@ -491,6 +543,97 @@ mod tests {
         })
         .await;
         assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    /// Two calls at once, the slow way round: this make is refused by the write lock that the other
+    /// call holds while it makes the ledger, and the ledger shows up a moment later. "Was not made"
+    /// would be false by then, so this call waits for the ledger and says nothing.
+    // mutation: drop `ledger_appears_within` from the arm of a refusal by the write lock.
+    #[tokio::test]
+    async fn ensure_waits_for_the_ledger_when_its_make_is_refused_by_the_write_lock() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        t.write(ROOT_INDEX, "mine\n");
+        let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
+        let root = cwd.clone();
+        let lines = ensure_with(&args(None, None, false), &cwd, move |_, _| async move {
+            // The other call ends its ledger a little after this refusal.
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                write_ledger(&root);
+            });
+            Err(Refusal::from(
+                "write lock held by codescout-cli call doc.create",
+            ))
+        })
+        .await;
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    /// The holder of the lock is not making the ledger (a long write of another kind): after the
+    /// wait the line says what the make said.
+    // mutation: print nothing for a refusal by the write lock.
+    #[tokio::test]
+    async fn ensure_says_the_lock_refusal_when_the_ledger_does_not_appear_in_the_wait() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        t.write(ROOT_INDEX, "mine\n");
+        let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
+        let lines = ensure_waiting(
+            &args(None, None, false),
+            &cwd,
+            |_, _| async {
+                Err(Refusal::from(
+                    "write lock held by codescout:sid-a edit_file",
+                ))
+            },
+            Duration::from_millis(150),
+        )
+        .await;
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("skeleton: the root ledger was not made: write lock held by codescout:sid-a edit_file")
+        );
+    }
+
+    // mutation: look once and return, or return true at once.
+    #[tokio::test]
+    async fn ledger_appears_within_sees_a_ledger_written_during_the_wait() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        let root = std::fs::canonicalize(t.repo.path()).unwrap();
+        let writer = root.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            write_ledger(&writer);
+        });
+        // The budget is a ceiling: the call returns as soon as the ledger is there.
+        assert!(ledger_appears_within(&root, Duration::from_secs(60)).await);
+    }
+
+    #[tokio::test]
+    async fn ledger_appears_within_gives_up_when_no_ledger_is_written() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        let root = std::fs::canonicalize(t.repo.path()).unwrap();
+        assert!(!ledger_appears_within(&root, Duration::from_millis(120)).await);
+    }
+
+    // mutation: widen the test to every refusal, or leave one of the four texts out.
+    #[test]
+    fn only_the_four_texts_of_the_write_guard_are_lock_refusals() {
+        for yes in [
+            "write lock held by codescout-cli call doc.create",
+            "timed out waiting for in-process write lock",
+            "timed out before checking cross-process write lock",
+            "another codescout instance is writing to this project",
+        ] {
+            assert!(is_write_lock_refusal(yes), "{yes}");
+        }
+        for no in [
+            "the folder holds\na file",
+            "the box runtime exists",
+            "the write lock is a file",
+            "",
+        ] {
+            assert!(!is_write_lock_refusal(no), "{no}");
+        }
     }
 
     /// Two calls at once, in the one order that leaves a file to this call: this make wrote the box
