@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: open
-title: 'missing_required_param names one symptom for three causes: a 62-call json_path loop, a start_line string read as no start_line, a mangled edits argument read as no path'
+status: landed
+title: 'missing_required_param names one symptom for three causes: an undefined path in agent script code, a start_line string read as no start_line, a mangled edits argument read as no path'
+anchors:
+- src/tools/read_file.rs sha256:ba58d85759f4486ac28d8dcd4d3356f547abd5f194ab12cfcd07e8ac64592c18
+- src/fs/mod.rs sha256:4ce3f0897df7eb816a0b1ab3f043ef049b6accc8aef85c3b356a1f9e757d671a
 created: 2026-12-16
 entry_kind: bug
 log:
 - '2026-12-16 open created codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-17 open -> landed codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-17 edited:unverified codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-17 edited:title codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 severity: med
-status_since: 2026-12-16
-unverified: why the session of 2026-12-01 sent 62 read_file calls without path; the other 61 inputs of that session were not read
-anchors:
-- src/tools/read_file.rs sha256:ba58d85759f4486ac28d8dcd4d3356f547abd5f194ab12cfcd07e8ac64592c18
-- src/fs/mod.rs sha256:4ce3f0897df7eb816a0b1ab3f043ef049b6accc8aef85c3b356a1f9e757d671a
+status_since: 2026-12-17
 ---
 
 ## Summary
@@ -40,7 +42,10 @@ All 176 matching rows carry `input_json`.
 
 Three causes, each read from the stored input. Cause 1 drives the repeat rate; causes 2 and 3 are still live.
 
-1. **One loop (read_file, 62 rows).** Session `39257661-652d-40e2-8e09-5b3542c6a39e`, 2026-12-01 11:59 to 12:22. The smallest stored input is `{"json_path":"$.symbols[0]","workspace":"…"}`: a `json_path` with no `path` and no buffer handle. The error text offers a buffer read, but the session sent 62 such calls in 23 minutes. This session alone is 62 of the 64 `read_file` rows whose message names `path`. I did not read the other 61 inputs.
+1. **One agent script, not a loop (read_file, 62 rows). Not a codescout fault.** Session `39257661-652d-40e2-8e09-5b3542c6a39e` is a Claude Code session (`f86f7e50-b848-4a75-b974-11862c9f400e`) whose subagents ran a `REPL` tool: JavaScript that calls `cs("read_file", {...})`. The 62 rows are two events, read from the subagent transcripts under `~/.claude/projects/-home-marius-work-claude-claude-plugins/f86f7e50-…/subagents/`:
+   - 60 rows, 12:22:34 to 12:22:49 (15 s, not 23 minutes), subagent `agent-adab55d0e07d5aace`. The code was `const fnBuf = fnr.output_id;` then `for (let k = 0; k < 60; k++) { await cs("read_file", {path: fnBuf, json_path: `$.symbols[${k}]`}) … }`. `fnr` was a string, so `fnBuf` was `undefined` (the script logged ` string`). `JSON.stringify` drops an `undefined` value, so every call reached codescout with `json_path` and no `path`. The loop stopped only on `'out of bounds'`, not on the `missing required parameter 'path'` answer, so it ran its 60 steps, parsed each error object as a symbol, and ended with `fnAll.length === 60` and no `Function` entries.
+   - 2 rows, 11:59:53 to 11:59:56 (`{"workspace":…}` only), subagent `agent-a50afbaca6588482a`, also a `REPL` call that returned the same error. I did not read the variable that was undefined there.
+   Codescout's answer was right and carried the buffer form. A guess of the last handle is not one correct reading, and here it would have returned the wrong data silently. The 60 consecutive same-tool rows very likely make up most of the 63 immediate repeats in the family; I did not recompute the rate without them.
 2. **A numeric string with trailing text (read_file, `end_line` message).** 2026-12-15: input `{"start_line":"140. ","end_line":160,"path":"src/cli/boxes/changes.rs",…}`. The value `"140. "` does not parse as a line number. The refusal then reads `end_line provided without start_line`, which is false: the agent sent a `start_line`. Tests pin the refusal of an invalid start (`src/tools/read_file.rs:5238`, `src/tools/read_file_buffer_edge_tests.rs:1919`), so the refusal is intended; the message is wrong. The 18 earlier rows of this message (2026-11-17 to 2026-11-28) are a different cause: `end_line` sent alone. The test name at `read_file_buffer_edge_tests.rs:1919` says `end_line` alone now reads from line 1; I did not verify that.
 3. **A mangled `edits` argument (edit_file, `path` message, 16 rows).** 2026-12-15: input `{"edits":"[{\"new_string\">\"", "old_string":""}`. The `edits` value is a string that holds broken JSON, and `path` is absent. The error reads `missing 'path' parameter` (`src/fs/mod.rs:515`, `get_path_param`) and does not say that `edits` was unreadable. I read 6 of the 16 inputs: 2026-12-15 (2), 2026-12-13, 2026-12-12, 2026-12-08 (2). Some show doubled escapes (`\\\\n`).
 
@@ -59,7 +64,7 @@ Causes 2 and 3 are fixed on branch `fix/missing-required-param-messages`. Cause 
 - **Cause 2.** `optional_u64_param` (`src/tools/core/params.rs`) drops sentence punctuation (`.` `,` `;` `:`) after the digits, so `"140. "` reads as 140 for every tool that takes a count. When a `start_line` still has no reading (`"two"`, `-1`) beside an `end_line`, `read_file` now says `start_line "two" is not a line number` instead of the false `end_line provided without start_line` (`end_without_start` in `src/tools/read_file.rs`, used by the real-file and the buffer path).
 - **Cause 3.** `edit_file` checks for an unreadable `edits` before it reports a missing `path`. The refusal names `edits` first and adds that the call has no `path` either (`unreadable_edits(given, path_missing)`).
 - **Family.** Both new refusals map to `invalid_param_shape` in `normalize_err_family` (`src/usage/db.rs`). The old `read_file` text mapped to `missing_required_param`, so the family count of this bug falls by design: read it with that in mind.
-- **Cause 1 (not started).** A `json_path` call with no `path`. The 62-call loop is one session; its other 61 inputs are unread.
+- **Cause 1 (no codescout change).** The inputs are read: an `undefined` path in agent JavaScript, dropped by `JSON.stringify`. The refusal already named the missing `path` and gave the buffer form. Not inferring a handle is deliberate (see Root cause).
 
 ## Tests added
 
@@ -73,4 +78,4 @@ RED run: 5 of the 7 targeted tests failed before the change (the other two are g
 
 ## Resume
 
-Cause 1 is the open part. Read the other 61 inputs of session `39257661-652d-40e2-8e09-5b3542c6a39e` and find why the agent kept sending `json_path` with no `path`, and whether the error text gave a call it could copy. Then decide whether a `json_path` call with no `path` should name the last buffer handle of the session. After the next release, re-run the family count by `tool_name` and message: it must show cause 2 and 3 rows gone from `missing_required_param` and new ones under `invalid_param_shape`.
+All three causes are read. Causes 2 and 3 are fixed in `29e766b53`; cause 1 needs no codescout change. After the next release, count `read_file` and `edit_file` rows by message and family: rows of causes 2 and 3 should leave `missing_required_param` and appear under `invalid_param_shape`. Count the remaining `read_file` `path` rows outside session `39257661-…`: before the fix there were 2. Then set this bug `fixed` (run `codescout box bugs provenance <entry> 29e766b53` first). The repeat rate of 38.4% and the 7.9% that never recover were measured with the 60-row burst inside; read them with that in mind.
