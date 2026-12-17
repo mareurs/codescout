@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: edit_file markdown replace with a body that is only a same-level heading silently deletes the section body
+closed: 2026-12-17
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-17 open -> fixed codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 severity: med
 status_since: 2026-12-17
 ---
@@ -29,3 +31,7 @@ Fixed on branch `fix/replace-heading-only` (worktree `.worktrees/fix-replace-hea
 ## Source
 
 Friction F-10 of knowledge-log/embedder-stack-ops-session-log (2026-09-17, a 34-line plan section lost, recovered only from git). Verified still live by the D16 sweep of 2026-12-17.
+
+## Closed
+
+Fixed by 2c72c6df0 on experiments. plan_section_edit refuses a same-level heading-only body over a non-empty section, names the line count, gives the rename call and accepts force=true. Gate green on the rebased tip (14518 Rust tests, 3465 Python).
