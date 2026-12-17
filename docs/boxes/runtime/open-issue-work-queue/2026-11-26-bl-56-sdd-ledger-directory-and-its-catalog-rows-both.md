@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: zombie
+status: dropped
 title: 'BL-56: SDD ledger directory and its catalog rows both vanished between sessions'
+closed: 2026-12-17
 created: 2026-11-26
 entry_kind: task
 log:
 - '2026-11-26 zombie created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-26
+- '2026-12-17 zombie -> dropped codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 **Old id:** BL-56
@@ -57,3 +59,7 @@ incident is undiagnosed because the evidence was never captured, not because the
 stopped early, and a recurrence would be exactly as opaque. If it recurs, propose a write
 audit trail *first*; re-running the hypothesis list would repeat a search whose outcome is
 already known.
+
+### Closed
+
+Swept 2026-12-17. The linked bug 2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows is wontfix, closed by the operator on 2026-12-13: a one-off event that has not recurred.

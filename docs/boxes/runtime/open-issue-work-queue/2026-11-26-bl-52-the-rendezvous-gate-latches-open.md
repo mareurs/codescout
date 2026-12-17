@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: blocked
+status: done
 title: 'BL-52: The rendezvous gate latches open'
+closed: 2026-12-17
 created: 2026-11-26
 entry_kind: task
 log:
 - '2026-11-26 blocked created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-26
+- '2026-12-17 blocked -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 **Old id:** BL-52
@@ -46,3 +48,7 @@ in the bug file and none of them visible from its title:
 
 So the actionable item here is a longer-window frequency join, which is in-repo and cheap. Held
 for the operator: it is a measurement to commission, not a defect to repair.
+
+### Closed
+
+Swept 2026-12-17. The bug 2026-08-19-rendezvous-gate-latches-open-when-the-hook-goes-quiet is fixed: commit 2ccea49e (2026-09-19) derives staleness at read time in is_active(), so a quiet hook expires the gate. The refuted window fix in this entry was replaced by that design.
