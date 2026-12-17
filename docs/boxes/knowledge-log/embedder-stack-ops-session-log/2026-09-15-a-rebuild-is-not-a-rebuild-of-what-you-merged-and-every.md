@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: A rebuild is not a rebuild of what you merged, and every signal except behaviour says it is
+closed: 2026-12-17
 created: 2026-09-15
 entry_kind: friction
-status_since: 2026-09-15
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-6 — A rebuild is not a rebuild of what you merged, and every signal except behaviour says it is
@@ -64,3 +67,7 @@ A session trusting mtime gets a false negative in the first row and a false posi
 **Status:** open.
 
 **Index row:** | F-6 | 2026-09-15 | high | build-provenance | open | A rebuild is not a rebuild of what you merged — `cargo rb` on a tree behind origin exits 0, updates mtime, and ships the old binary |
+
+## Closed
+
+Swept 2026-12-17 (D16). scripts/rb.sh fetches, refuses when behind origin and warns on uncommitted Rust (tests/rb-guard.sh); the strings bug b3020ef780a456ee is fixed.

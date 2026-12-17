@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: Merging a PR that touches a ledger leaves the local id allocator stale, and it mints a colliding id
+closed: 2026-12-17
 created: 2026-09-15
 entry_kind: friction
-status_since: 2026-09-15
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-5 — Merging a PR that touches a ledger leaves the local id allocator stale, and it mints a colliding id
@@ -33,3 +36,7 @@ The local checkout was 5 commits behind origin (`8c217e1a..17c9a338`, derived at
 **Status:** open. The `W` entry this scout was written for is deliberately **unwritten** and held until the local checkout is reconciled — reconciling a shared tree carrying peers' live edits is not a call this session should make unilaterally.
 
 **Index row:** | F-5 | 2026-09-15 | high | ledger-integrity | open | Merging a ledger-touching PR leaves the local id allocator stale, so the next append mints a colliding id rather than erroring |
+
+## Closed
+
+Swept 2026-12-17 (D16). The pre-push guard (scripts/pre-push-foreign-session-guard.sh:395-430) names duplicate ## PREFIX-N headings. The allocator is still file-local (src/librarian/entry_alloc.rs:1-12); the rest stays tracked in the archived bug that is mitigated.

@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A value that is CORRECT about a question you were not asked — and re-verifying it returns the same correct value
+closed: 2026-12-17
 created: 2026-09-16
 entry_kind: friction
-status_since: 2026-09-16
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-7 — A value that is CORRECT about a question you were not asked — and re-verifying it returns the same correct value
@@ -134,3 +137,7 @@ all directions. None of them is a number, and each becomes a claim about a situa
 when someone supplies the situation from context.
 
 **Index row:** | F-7 | 2026-09-16 | high | claim-scope | open | A value that is CORRECT about a question you were not asked — re-verification returns the same correct value, so "verify harder" is a no-op |
+
+## Closed
+
+**Promoted to:** docs/trackers/issue-clusters/IC-24-value-correct-in-a-frame-its-name-does-not-state.md

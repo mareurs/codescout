@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: '`/code-review` given a PR number reviewed the local working tree instead'
+closed: 2026-12-17
 created: 2026-09-15
 entry_kind: friction
-status_since: 2026-09-15
+log:
+- '2026-12-17 open -> dropped codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-3 — `/code-review` given a PR number reviewed the local working tree instead
@@ -22,3 +25,7 @@ status_since: 2026-09-15
 **Status:** open. `/code-review` is a Claude Code built-in, not a project surface, so the repair is upstream and not ours to make. Recorded here so the next session reviewing a PR does not spend a full pass rediscovering it — and, if using it on a PR, reads the findings' file paths against the PR's own file list before drawing any conclusion.
 
 **Index row:** | F-3 | 2026-09-15 | high | tooling | open | `/code-review` given a PR number reviewed the local working tree instead, returning 14 findings about peers' uncommitted code and none about the PR |
+
+## Closed
+
+Swept 2026-12-17 (D16). The /code-review skill now accepts a PR number, branch or path target. Behaviour not run.
