@@ -26,6 +26,8 @@ status_since: 2026-11-24
 
 **Fix:** A pre-commit advisory, not a refusal, that names staged files whose last writer per `bundled/file-provenance.py` is another session. Not built. The parent file lists it under Candidate remedies.
 
+**Measured 2026-12-17 on 0fb7ddf6d:** `python3 bundled/file-provenance.py <one path>` takes 32 s wall time (27 s user) and answers UNKNOWN for a file with no recorded write, because the scan reads the transcripts of every profile. A pre-commit advisory that calls it on every commit costs that on each commit, so the Fix above is not viable as written. A viable route needs a cached or incremental provenance index, or a cheap commit-time signal that does not read transcripts. Not built, not prototyped.
+
 **Tests added:** none.
 
 **Resume:** Read Candidate remedies in the parent file, then prototype the advisory in `scripts/pre-commit-run.sh` on top of `bundled/file-provenance.py`.
