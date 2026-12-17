@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Anchored specs: a spec or plan names the code it rests on'
+closed: 2026-12-17
 created: 2026-11-29
 entry_kind: stream
 log:
 - '2026-11-29 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
-status_since: 2026-11-29
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## Now
@@ -28,3 +30,7 @@ The spec holds them: `docs/superpowers/specs/2026-11-29-anchored-specs-design.md
 ## Why
 
 [[2026-11-29-a-spec-s-mechanism-paragraph-named-lifecycle-temp-and]]. Related stream: [[2026-11-29-session-scratch-box-build-step-3-of-the-box-lifetimes-spec]], whose spec Task 5 anchors.
+
+## Closed
+
+Swept 2026-12-17. Its Now says nothing is owed on this stream, and codescout anchors exists. A reader who finds a stale spec amends it and runs codescout anchors <doc> --reaffirm.

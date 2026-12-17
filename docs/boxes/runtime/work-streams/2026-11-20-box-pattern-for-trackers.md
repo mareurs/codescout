@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: Box pattern for trackers
+closed: 2026-12-17
 created: 2026-11-20
 entry_kind: stream
 log:
 - '2026-11-20 open created codescout:192a36bd-1582-434b-88c5-98465a03a015'
-status_since: 2026-11-20
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 Written by session `9ba5c9a4-0aa8-42a4-9b85-cb26912f6230` (`codescout-e9`, account `.claude`). Nothing is pushed.
@@ -86,3 +88,7 @@ Fast-forward `49b1620b0..21c24d741`, branch `feat/minors3-20261120`, plan `docs/
 Moved from the memory topic `box-pattern-state` on 2026-11-20. The sections above are that topic as of commit `73792cdc8`, unchanged.
 
 Latest merged work (read from `git log` on 2026-11-20): the minors wave 4 landed on `experiments` at `7458e74ce`, and the `scan.rs` env fix (bug `e6a96ef62e634334`) at `970e47d47`. The shared `GIT_*` builder stays an operator decision. The sections `## Residuals: do these next` and `## Open after the merge` above hold the open items; some of them are older than this paragraph.
+
+## Closed
+
+Swept 2026-12-17. The box pattern shipped and is in daily use. The residuals of this handoff are marked DONE in its own text, and the entry-log status change it waited for has happened (a bug log shows a zombie -> wontfix line). The parts not re-read in full are in the entry text, which stays findable with box find.

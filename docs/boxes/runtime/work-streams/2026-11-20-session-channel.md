@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: Session channel
+closed: 2026-12-17
 created: 2026-11-20
 entry_kind: stream
 log:
 - '2026-11-20 open created codescout:192a36bd-1582-434b-88c5-98465a03a015'
-status_since: 2026-11-20
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 Written by the lifecycle-line fork 4bbde027. Nothing here was pushed by that session.
@@ -66,3 +68,7 @@ Related: `research/session-ask-fork-spike-20261115`, `research/session-notice-re
 Verified 2026-12-09. The companion repository records the `session-bridge` 0.8.1 bump in `claude-plugins:d5dc4ad3`. On 2026-12-08 UTC, a live Codex-to-Claude `ask_session` returned the Box v2 coordination answer. The current routing instructions are in the `coordinating-sessions` skill.
 
 The figures in the interim measurements section describe November. If the pruning gap recurs, check the current store and delivery logs.
+
+## Closed
+
+Swept 2026-12-17. The finding that Store::prune has no caller is out of date: claude-plugins session-bridge store.rs calls prune_in at lines 238, 251 and 396. Routing instructions live in the coordinating-sessions skill. The branch feat/hot-view-plan-20261115 no longer exists.

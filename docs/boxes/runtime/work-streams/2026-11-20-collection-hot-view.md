@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: Collection hot view
+closed: 2026-12-17
 created: 2026-11-20
 entry_kind: stream
 log:
 - '2026-11-20 open created codescout:192a36bd-1582-434b-88c5-98465a03a015'
-status_since: 2026-11-20
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 Built by the lifecycle line: a fork (`4bbde027-1431-49b4-b1f0-30a54064c53c`, account `.claude-stef`, later also copied into `.claude-kat`) of the lifecycle session `codescout-51` (`31731474-…`), on the operator's word of 2026-11-15 ("lets do the work then, since it cannot find codescout-51"). The operator's five decisions and the design note live OUTSIDE this repository: `/home/marius/work/claude/plugins/notes/2026-11-15-memory-system-for-ledgers-design-note.md` (not committed; the plan copies what an executor needs).
@@ -52,3 +54,7 @@ Exit 0 = the view is on stdout and stderr is empty. Exit 2 with `NOT SHOWN — <
 Verified 2026-12-09. `experiments` includes the hot-view implementation through `5d655bfef`. `codescout hot-view runtime/work-streams` returned the live collection view. The companion SessionStart integration lives in `codescout-companion/hooks/hot-view.mjs`. The latest local commit to that file is `claude-plugins:1bd45dae`.
 
 The proposals in `## Parked (deferred on purpose)` are the original handoff. Check the current CLI and companion hook before reviving one.
+
+## Closed
+
+Swept 2026-12-17. The hot view is implemented (codescout hot-view) and the companion hook runs it at session start. The parked items are minor and stay readable in this entry.

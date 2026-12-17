@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Session scratch box: build step 3 of the box lifetimes spec'
+closed: 2026-12-17
 created: 2026-11-29
 entry_kind: stream
 log:
 - '2026-11-29 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
-status_since: 2026-11-29
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## Now
@@ -39,3 +41,7 @@ Measured 2026-11-29 by eight mining agents (reports in the claude-plugins sessio
 - An expiry with no listing before it and no `expired.log` line after it.
 - One retention rule for scratch notes and for resident evidence.
 - A second template system beside `codescout box new`.
+
+## Closed
+
+Swept 2026-12-17. The scratch box is merged and in use. The retention bug for the resident scratch root (2026-11-29-resident-scratch-root-has-no-retention-cache-codescout) is wontfix, closed 2026-12-13.
