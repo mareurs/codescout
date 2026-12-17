@@ -2881,7 +2881,14 @@ mod tests {
     async fn add_reads_text_dash_alone_as_the_body_on_stdin() {
         let r = box_k(&["finding"], false);
         let door = FakeDoor::new(&r);
-        let args = ["--title", "Cache policy", "--kind", "finding", "--text", "-"];
+        let args = [
+            "--title",
+            "Cache policy",
+            "--kind",
+            "finding",
+            "--text",
+            "-",
+        ];
         let (out, _) = add_through(&door, &args, "b\n", false).await;
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(
