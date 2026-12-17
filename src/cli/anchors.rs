@@ -240,6 +240,7 @@ fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome
             doc.unread.join("; ")
         ));
     }
+    let held: Vec<String> = doc.anchors.iter().map(|a| a.target.to_string()).collect();
     let anchors = if args.drop_targets.is_empty() {
         let raw: Vec<String> = if args.reaffirm {
             if doc.anchors.is_empty() {
@@ -259,6 +260,25 @@ fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome
     } else {
         anchors_after_drop(rel, doc.anchors, &args.drop_targets)?
     };
+    // `--anchor` replaces the whole list. Name what it leaves out, so an agent that gave only the
+    // anchor it wants to add sees the loss before it commits.
+    let dropped: Vec<String> = if args.drop_targets.is_empty() {
+        held.iter()
+            .filter(|held| !anchors.iter().any(|a| a.target.to_string() == **held))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !dropped.is_empty() {
+        notes.push(format!(
+            "dropped {} of the {} anchors held: {}; `--anchor` replaces the list, so give every \
+             anchor again to keep one",
+            dropped.len(),
+            held.len(),
+            dropped.join(", ")
+        ));
+    }
     let new = set_document_anchors(text, &anchors).map_err(|p| {
         format!("cannot write the anchors of {rel}: {p:?}; fix the frontmatter by hand")
     })?;
@@ -272,7 +292,7 @@ fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome
         let targets: Vec<String> = anchors.iter().map(|a| a.target.to_string()).collect();
         format!(
             "{}\n",
-            json!({"doc": rel, "wrote": targets, "notes": notes, "commit": commit})
+            json!({"doc": rel, "wrote": targets, "dropped": dropped, "notes": notes, "commit": commit})
         )
     } else {
         let mut s = String::new();
