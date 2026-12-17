@@ -529,6 +529,13 @@ refuse_blockers() {
     {
         echo "worktree-remove: --stop refused; these holders are not stoppable (nothing was signalled):"
         printf '%s\n' "$1"
+        # A parent or an ancestor of this script is the session that runs it: a session that entered
+        # the worktree holds it with its own process, and no signal from here may end it.
+        case $1 in
+            *"(the parent of this script)"* | *"(an ancestor of this script)"*)
+                echo "  A holder marked as the parent or an ancestor of this script is the session that runs it:"
+                echo "  leave the worktree first (ExitWorktree action=keep, or cd out of it), then run this script again." ;;
+        esac
     } >&2
 }
 
