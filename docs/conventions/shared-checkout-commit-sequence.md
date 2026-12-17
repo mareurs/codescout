@@ -145,6 +145,13 @@ Three separate traps, each measured:
 identical to one that succeeded. Check the post-condition — `git diff --name-only -- <paths>`
 empty, `git show --stat HEAD` after — rather than the command's return.
 
+**A rename hides a path.** When a file is copied verbatim and its source is deleted in one
+commit, git pairs the two as a rename, and `git diff --cached --name-only` prints only the new
+path. A pathspec list built from that output misses the deletion, and the source stays in `HEAD`
+until a second commit (measured on a 905-line move: 6 names, not 7). Build the list with
+`git diff --cached --name-only --no-renames`, and after the commit check that
+`git ls-tree HEAD <old path>` is empty.
+
 Check **after**, not only before: the index moves between your check and your commit.
 
 **And when it has already moved, an empty `git diff --cached` pins the ORDERING after the
