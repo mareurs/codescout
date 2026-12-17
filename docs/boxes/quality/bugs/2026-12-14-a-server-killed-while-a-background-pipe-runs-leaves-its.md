@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: taken
 title: A server killed while a background pipe runs leaves its codescout-unfiltered-* and codescout-producer-status-* files in the temp dir
+claimed_by: claude-session-2026-12-17-triage
 created: 2026-12-14
 entry_kind: bug
 log:
 - '2026-12-14 open created codescout:83f69e80-d732-4bda-b086-0ade997e270e'
+- '2026-12-17 open -> taken codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 edited:claimed_by codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
-status_since: 2026-12-14
+status_since: 2026-12-17
 ---
 
 **Summary:** since `443dbd893` a background `cmd | filter` splices the capture. Its capture file (`codescout-unfiltered-*`), producer-status file (`codescout-producer-status-*`) and, from the stop-tee fix on, `tee`'s pid file (`codescout-tee-pid-*`) are `TmpfileGuard`s held by the supervisor task, and only their drop removes them. A server that is killed (SIGKILL, OOM, a crash) before the job ends runs no drop, and no sweep removes them: `sweep_loose_logs` (`src/tools/job_record.rs:514`) takes only names that start with `codescout-bg-` and end with `.log`.
