@@ -36,4 +36,11 @@ FAILED tests/test_box_verbs_write_only_through_the_door.py::test_no_verb_opens_a
 
 **Tests added:** none; this entry records the conflict.
 
-**Resume:** the owner of the box runner chooses (a) or (b). For (a), check first that no verb outside `docs/boxes` (for example under `.codescout/box/scripts/`) reads `state_dir()`.
+**Resume:** the owner of the box runner chooses (a) or (b). For (a), see the measurement below: it is larger than the three removals named under Fix.
+
+**Measured 2026-12-17 (git grep at 57558aaa8):** no verb under `.codescout/scripts/` or `docs/boxes/*/scripts/` reads `state_dir()` or `CODESCOUT_BOX_STATE`; the only hit is `delenv` in `docs/boxes/context-engineering/claude-patterns/scripts/tests/test_snapshot.py:53`. But the per-collection state folder is part of the box lifecycle, and `run_in_box` is the only code that makes it:
+- `box end` removes it (`release_folders`, `src/cli/boxes/end.rs:415`), prints a `released:` line, and `docs/conventions/sprint-box.md:17,53` tells agents so.
+- The root view prints `box missing:` for a state folder with no box (`src/cli/boxes/open.rs:1622`, comments at `:1834` and `:1848`).
+- Tests that use the folder as intended: `tests/cli_box.rs:1137` (`state_written_by_a_verb_leaves_git_status_clean`), `:405-416`, `:571`, `:9930` (`end_leaves_the_scripts_folder_and_removes_the_state`), `src/cli/boxes/mod.rs:2580`, `tests/test_py_helper_module.py:361-370,501`.
+- Not affected: `.codescout/box/state/batched/` and the `changes` baselines call `make_state_dir` themselves (`batch.rs:228,279`, `changes.rs:366`).
+So (a) also changes `box end`, the `box missing` line and about 8 tests. (b) leaves all of them as they are: `save_state` lives in `src/cli/py/codescout.py`, which the guard does not scan as a verb, so the guard needs no change. Cost of (b): one helper and its test, for a use no verb has today.
