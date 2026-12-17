@@ -505,6 +505,59 @@ def test_box_without_its_variable_says_to_use_codescout_box(module, monkeypatch,
     assert "codescout" in str(caught.value)
 
 
+# mutation: write to the current folder, or write nothing, or return the name instead of the path.
+def test_save_state_writes_the_text_in_the_state_folder(module, monkeypatch, tmp_path):
+    monkeypatch.setenv("CODESCOUT_BOX_STATE", str(tmp_path))
+    path = module.box.save_state("cursor", "5\n")
+    assert path == str(tmp_path / "cursor")
+    assert (tmp_path / "cursor").read_text(encoding="utf-8") == "5\n"
+
+
+# mutation: leave the temporary file behind (skip the rename).
+def test_save_state_replaces_the_file_and_leaves_no_other_file(module, monkeypatch, tmp_path):
+    monkeypatch.setenv("CODESCOUT_BOX_STATE", str(tmp_path))
+    module.box.save_state("seen.json", '{"a": 1}')
+    module.box.save_state("seen.json", "{}")
+    assert (tmp_path / "seen.json").read_text(encoding="utf-8") == "{}"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["seen.json"]
+
+
+# mutation: drop the check of the name, or let `.gitignore` through.
+@pytest.mark.parametrize("bad", ["", ".", "..", "a/b", "a\\b", "../up", ".gitignore"])
+def test_save_state_refuses_a_name_that_is_not_a_plain_file_name(module, monkeypatch, tmp_path, bad):
+    monkeypatch.setenv("CODESCOUT_BOX_STATE", str(tmp_path))
+    (tmp_path / ".gitignore").write_text("*\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        module.box.save_state(bad, "x")
+    assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert [p.name for p in tmp_path.iterdir()] == [".gitignore"]
+    assert not (tmp_path.parent / "up").exists()
+
+
+# mutation: make the folder when it is missing: it would have no `.gitignore`, and git would show it.
+def test_save_state_does_not_make_a_state_folder_that_is_missing(module, monkeypatch, tmp_path):
+    missing = tmp_path / "state"
+    monkeypatch.setenv("CODESCOUT_BOX_STATE", str(missing))
+    with pytest.raises(module.CodescoutError) as caught:
+        module.box.save_state("cursor", "5")
+    assert str(missing) in str(caught.value)
+    assert not missing.exists()
+
+
+def test_save_state_without_its_variable_says_to_use_codescout_box(module, monkeypatch):
+    monkeypatch.delenv("CODESCOUT_BOX_STATE", raising=False)
+    with pytest.raises(module.CodescoutError) as caught:
+        module.box.save_state("cursor", "5")
+    assert "CODESCOUT_BOX_STATE" in str(caught.value)
+
+
+def test_save_state_takes_text_and_not_bytes(module, monkeypatch, tmp_path):
+    monkeypatch.setenv("CODESCOUT_BOX_STATE", str(tmp_path))
+    with pytest.raises(TypeError):
+        module.box.save_state("cursor", b"5")
+    assert list(tmp_path.iterdir()) == []
+
+
 def _created(path):
     return {"stdout": json.dumps({"abs_path": str(path), "id": "x", "key": "k"})}
 

@@ -629,8 +629,44 @@ class _Box:
         return _environment("CODESCOUT_BOX_DIR")
 
     def state_dir(self):
-        """The absolute folder the box keeps its state in; git ignores it."""
+        """The absolute folder the box keeps its state in; git ignores it. Write there with `save_state`; read with `open`."""
         return _environment("CODESCOUT_BOX_STATE")
+
+    def save_state(self, name, text):
+        """Write `text` to the file `name` in `state_dir()`, replacing it; return the absolute path.
+
+        This is the one way a verb writes there: the door guard (`tests/test_box_verbs_write_only_through_the_door.py`)
+        refuses `open(..., "w")` in a verb. Read the file back with a plain `open(path)`. `name` is a plain file
+        name: no `/` or `\\`, not `.`, `..` or `.gitignore` (the folder's own rule that keeps git out of it).
+        The file is written to a temporary name and renamed, so a reader never sees half of it.
+        Raises `ValueError` for a bad `name`, `TypeError` for a `text` that is not `str`, and
+        `CodescoutError` when the state folder is missing (`codescout box` makes it before it runs a verb;
+        this method does not, because a folder without its `.gitignore` shows in `git status`).
+        """
+        if not isinstance(name, str) or name in ("", ".", "..", ".gitignore") or "/" in name or "\\" in name:
+            raise ValueError(f"the name of a state file is a plain file name, not {name!r}")
+        if not isinstance(text, str):
+            raise TypeError(f"the text of a state file is a str, not {type(text).__name__}")
+        folder = self.state_dir()
+        if not os.path.isdir(folder):
+            raise CodescoutError(
+                f"the state folder {folder} does not exist; run the verb with `codescout box <key> <verb>`, which makes it",
+                exit_code=-1,
+            )
+        path = os.path.join(folder, name)
+        temporary = f"{path}.{os.getpid()}.tmp"
+        try:
+            with open(temporary, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+            os.replace(temporary, path)
+        except OSError as e:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise CodescoutError(f"cannot write {path}: {e}", exit_code=-1) from e
+        return path
+
 
     def add(self, *, collection=None, **fields):
         """File a new entry in this box; return its key.

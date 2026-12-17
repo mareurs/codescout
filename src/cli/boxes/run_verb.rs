@@ -12,7 +12,7 @@
 //! |---|---|
 //! | `CODESCOUT_BOX_KEY` | the address `<box>/<collection>`; for a verb of a whole box, the box key `<box>` |
 //! | `CODESCOUT_BOX_DIR` | the collection folder, repo-relative; for a verb of a whole box, `docs/boxes/<box>` |
-//! | `CODESCOUT_BOX_STATE` | the absolute state folder `.codescout/box/state/<box>/<collection>` (a whole box: `.codescout/box/state/<box>/.box`), created with a self-ignoring `.gitignore` |
+//! | `CODESCOUT_BOX_STATE` | the absolute state folder `.codescout/box/state/<box>/<collection>` (a whole box: `.codescout/box/state/<box>/.box`), created with a self-ignoring `.gitignore`; a verb writes there with `codescout.box.save_state(name, text)` |
 //! | `CODESCOUT_BOX_CREATED` | a temporary file outside the repository; `doc.create` in the helper appends the repo-relative path of each file it creates, one per line |
 //!
 //! Stdin is the caller's. Stdout and stderr go to the caller's streams through a [`Tee`], byte for
