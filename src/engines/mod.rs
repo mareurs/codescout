@@ -29,6 +29,10 @@
 //! | `engines::emitters::emit_stale_anchors` | `stale-anchors:<doc>\|<target>,<target>…` | `stale-anchors` |
 //! | `engines::emitters::emit_anchor_teach` | `anchor-teach:<doc>` | `anchor-teach` |
 //!
+//! This table is the one list of write sites. The compiler checks only the post-phase
+//! half of it: [`EngineDecl::emit_post`] points at the engine's writer, so moving that
+//! function cannot leave a stale row.
+//!
 //! `session-opener` writes a **bare topic name**, which `guide-sections` also
 //! owns. That overlap is deliberate: keying the opener finer would desync the
 //! trigger from what `GuideLedger::re_arm` re-arms, and no delivery assertion
@@ -145,21 +149,6 @@ pub struct EngineDecl {
     pub key: RetrievalKey,
     pub corpus: Corpus,
     pub mode: Mode,
-    /// Module paths that write this engine's keys into the shared ledger.
-    /// Empty for [`Mode::Unmanaged`]. Documentation for a reader tracing a
-    /// stamp back to its author; not consulted at run time.
-    ///
-    /// **Nothing enforces this field**, and it has already been wrong: the
-    /// opener and rule rows named `tools::core::types` until Plan 3 moved
-    /// both writes into `engines::emitters`, and the review that caught it
-    /// found the prose table above had been repaired in the same commit that
-    /// left these two rows stale. The only read is
-    /// `tests::an_unmanaged_engine_is_registered_and_owns_nothing`'s
-    /// `assert!(e.writes_at.is_empty())`, which exercises the one row that
-    /// cannot be stale — `craft-skills`, whose list is empty by definition.
-    /// So when you move a `ledger.insert` call, this field is the thing no
-    /// compiler and no test will remind you about.
-    pub writes_at: &'static [&'static str],
     /// Whether a ledger key belongs to this engine.
     ///
     /// A function pointer rather than a prefix string because two of the four
@@ -228,7 +217,6 @@ pub static ENGINES: &[EngineDecl] = &[
         key: RetrievalKey::SessionPhase,
         corpus: Corpus::CompiledGuides,
         mode: Mode::Push,
-        writes_at: &["engines::emitters"],
         owns_key: owns_session_opener_key,
         emit_post: Some(crate::engines::emitters::emit_session_opener),
     },
@@ -237,7 +225,6 @@ pub static ENGINES: &[EngineDecl] = &[
         key: RetrievalKey::CallShape,
         corpus: Corpus::CompiledGuides,
         mode: Mode::Both,
-        writes_at: &["tools::core::guide_emit", "tools::guide"],
         owns_key: owns_guide_key,
         emit_post: Some(crate::engines::emitters::emit_guide_sections),
     },
@@ -246,7 +233,6 @@ pub static ENGINES: &[EngineDecl] = &[
         key: RetrievalKey::Operator,
         corpus: Corpus::OperatorLedger,
         mode: Mode::Push,
-        writes_at: &["engines::emitters"],
         owns_key: owns_operator_key,
         emit_post: Some(crate::engines::emitters::emit_operator_rules),
     },
@@ -255,7 +241,6 @@ pub static ENGINES: &[EngineDecl] = &[
         key: RetrievalKey::Path,
         corpus: Corpus::BoxEntries,
         mode: Mode::Push,
-        writes_at: &["engines::emitters"],
         owns_key: owns_anchored_key,
         emit_post: Some(crate::engines::emitters::emit_anchored_entries),
     },
@@ -264,7 +249,6 @@ pub static ENGINES: &[EngineDecl] = &[
         key: RetrievalKey::Path,
         corpus: Corpus::DocumentAnchors,
         mode: Mode::Push,
-        writes_at: &["engines::emitters"],
         owns_key: owns_stale_anchors_key,
         emit_post: Some(crate::engines::emitters::emit_stale_anchors),
     },
@@ -273,7 +257,6 @@ pub static ENGINES: &[EngineDecl] = &[
         key: RetrievalKey::Path,
         corpus: Corpus::DocumentAnchors,
         mode: Mode::Push,
-        writes_at: &["engines::emitters"],
         owns_key: owns_anchor_teach_key,
         emit_post: Some(crate::engines::emitters::emit_anchor_teach),
     },
@@ -282,7 +265,6 @@ pub static ENGINES: &[EngineDecl] = &[
         key: RetrievalKey::TaskIntent,
         corpus: Corpus::SkillFiles,
         mode: Mode::Unmanaged,
-        writes_at: &[],
         owns_key: owns_nothing,
         emit_post: None,
     },
@@ -509,11 +491,24 @@ mod tests {
             .find(|e| e.id == "craft-skills")
             .expect("craft-skills must stay registered while it remains uncoordinated");
         assert!(!e.is_ledger_participant());
-        assert!(e.writes_at.is_empty());
+        assert!(e.emit_post.is_none());
         assert!(
             !(e.owns_key)(SESSION_OPENING_GUIDE),
             "an Unmanaged engine must own no key, or it would shadow a real owner"
         );
+    }
+
+    /// A ledger participant names the function that writes its keys. A function pointer
+    /// cannot go stale the way a list of module names can.
+    #[test]
+    fn every_ledger_participant_names_its_post_phase_writer() {
+        for e in ENGINES.iter().filter(|e| e.is_ledger_participant()) {
+            assert!(
+                e.emit_post.is_some(),
+                "engine {} writes the shared ledger but names no emit_post",
+                e.id
+            );
+        }
     }
     // ---- Gate 5: the family table has one home -------------------------------
 

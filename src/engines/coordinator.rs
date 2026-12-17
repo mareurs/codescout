@@ -232,7 +232,6 @@ mod tests {
             key: RetrievalKey::CallShape,
             corpus,
             mode: Mode::Push,
-            writes_at: &[],
             owns_key: owns_nothing,
             emit_post: Some(emit),
         }
