@@ -20,9 +20,9 @@ status_since: 2026-12-17
 
 **Evidence, 2026-12-17:**
 - `runtime/work-streams`: 10 live entries, STALE for 18 to 27 days. `exit_when` is prose that a person judges. `box check`: no findings.
-- `runtime/context-migration`: 72 live, 57 hot, 43 of them flagged. It is the working record of a migration. `box check`: no findings.
-- `runtime/open-issue-work-queue`: 77 live, last commit 2026-11-30, and `exit_when` is empty. It sequences the bugs of the box `bugs`.
-- `runtime/system-retrospective-improvements`: 17 live, last commit 2026-11-28, tasks of the retrospective of 2026-09-01.
+- `runtime/context-migration`: 57 live of 72 entries, 43 of them flagged. It is the working record of a migration. `box check`: no findings.
+- `runtime/open-issue-work-queue`: 6 live of 77 entries (71 already terminal), last commit 2026-11-30, and `exit_when` is empty. It sequences the bugs of the box `bugs`.
+- `runtime/system-retrospective-improvements`: 7 live of 17 entries, last commit 2026-11-28, tasks of the retrospective of 2026-09-01.
 - `quality/copilot` and `quality/opencode`: 0 live entries. They are ledgers, so "unused box" does not apply.
 - `knowledge/provenance-subsystem` (68 live), `quality/review-catches` (56) and `quality/windows` (37): no commit under their folder for 17 to 19 days.
 

@@ -20,3 +20,5 @@ status_since: 2026-12-17
 ## Closed
 
 Swept 2026-12-17. Carried into claude-plugins buddy/skills/prompt-hamsa/box/readme.md and references/migration.md:10 (box new <skill dir>/box); box new <path> is documented in its help.
+
+**Promoted to:** `buddy/skills/prompt-hamsa/box/readme.md` in the claude-plugins repository

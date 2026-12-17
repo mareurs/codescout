@@ -19,3 +19,5 @@ status_since: 2026-12-17
 ## Closed
 
 Swept 2026-12-17. Carried into code: src/librarian/tracker_migration/records.rs partition_problems makes the partition the proof (every line owned once), design v2 8e8730071.
+
+**Promoted to:** `src/librarian/tracker_migration/records.rs` (`partition_problems`)

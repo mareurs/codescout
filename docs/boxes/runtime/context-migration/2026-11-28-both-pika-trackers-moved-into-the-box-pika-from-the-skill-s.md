@@ -22,3 +22,5 @@ status_since: 2026-12-17
 ## Closed
 
 Swept 2026-12-17. Carried into claude-plugins buddy/skills/codescout-pika/references/migration.md; both pika trackers are gone from docs/trackers and the box codescout/pika exists.
+
+**Promoted to:** `buddy/skills/codescout-pika/references/migration.md` in the claude-plugins repository

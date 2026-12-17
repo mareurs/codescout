@@ -17,3 +17,5 @@ Why it matters for the migration: the skill's step 8 commits a whole collection.
 ## Closed
 
 Swept 2026-12-17. Carried into the migrating-trackers skill (claude-plugins codescout-companion/skills/migrating-trackers/SKILL.md lines 41-46 and 71): stage with --pathspec-from-file, never by directory. The skill is temporary.
+
+**Promoted to:** `codescout-companion/skills/migrating-trackers/SKILL.md` in the claude-plugins repository (temporary skill)
