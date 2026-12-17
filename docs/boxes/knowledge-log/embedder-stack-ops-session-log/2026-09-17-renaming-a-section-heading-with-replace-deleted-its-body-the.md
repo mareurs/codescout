@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: Renaming a section heading with `replace` deleted its body; the shrink guard is whole-file and cannot see a single-section wipe
+closed: 2026-12-17
 created: 2026-09-17
 entry_kind: friction
-status_since: 2026-09-17
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-10 — Renaming a section heading with `replace` deleted its body; the shrink guard is whole-file and cannot see a single-section wipe
@@ -45,3 +48,7 @@ is not optional and nothing in the tool's surface says so.
 documented in `get_guide("librarian")` § *The shrink guard*.
 
 **Index row:** | F-10 | 2026-09-17 | high | data-loss | open | A heading-only `replace` silently wipes the section body — the shrink guard is whole-file, so a single-section wipe is 7.7% and invisible |
+
+## Closed
+
+Fixed in commit 2c72c6df0: a `replace` whose body is only a same-level heading now refuses to drop a non-empty section body unless `force` is set. The test `replace_with_only_a_same_level_heading_refuses_when_it_would_drop_a_body` names this entry. The installed binary refuses it (probed 2026-12-17).

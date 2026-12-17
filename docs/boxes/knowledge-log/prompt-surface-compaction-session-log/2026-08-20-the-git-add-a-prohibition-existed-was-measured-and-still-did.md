@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: The `git add -A` prohibition existed, was measured, and still did not reach the moment of committing
+closed: 2026-12-17
 created: 2026-08-20
 entry_kind: friction
-status_since: 2026-08-20
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-8 — The `git add -A` prohibition existed, was measured, and still did not reach the moment of committing
@@ -67,3 +70,7 @@ appetite for building checks was spent at n=1 on the promotion audit
 Recorded here so a second instance has something to join.
 
 **Index row:** | F-8 | 2026-08-20 | high | process | mitigated | The `git add -A` prohibition existed, was measured, and still did not reach the moment of committing — and the mitigation I switched to is itself the documented anti-pattern one rung up |
+
+## Closed
+
+The fix idea asked for a trigger at the moment of the act. Pre-commit guards now refuse a pathspec commit that carries unstaged content and an index commit that carries another session's staged paths (`scripts/pre-commit-foreign-index.sh`, `scripts/pre-commit-run.sh`). The commit sequence is in `docs/conventions/shared-checkout-commit-sequence.md`.

@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: a positive control validates the instrument, never the query
+closed: 2026-12-17
 created: 2026-09-14
 entry_kind: friction
-status_since: 2026-09-14
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-8 — a positive control validates the instrument, never the query
@@ -154,3 +157,7 @@ stop using `grep` to count at all.
 **Valid:** dated 2026-09-14
 
 **Index row:** | F-8 | 2026-09-14 | med | tooling | mitigated | A positive control validates the instrument, never the query |
+
+## Closed
+
+**Promoted to:** [[a-positive-control-validates-the-instrument-never-the-query]]

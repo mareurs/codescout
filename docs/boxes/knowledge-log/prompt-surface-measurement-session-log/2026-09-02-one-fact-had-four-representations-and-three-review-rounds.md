@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: One fact had four representations, and three review rounds each fixed the one named — a grep over the known phrasings cannot find the form nobody has described yet
+closed: 2026-12-17
 created: 2026-09-02
 entry_kind: friction
-status_since: 2026-09-02
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-49 — One fact had four representations, and three review rounds each fixed the one named — a grep over the known phrasings cannot find the form nobody has described yet
@@ -40,3 +43,7 @@ Plus a fourth form the same rounds turned up piecemeal: `EngineDecl::emit_post`'
 ## Now
 
 Re-checked 2026-12-17: `EngineDecl.writes_at`, the data representation that the remedy proposed to derive, was removed from `src/` (commit 6cb45681e), and `grep -rn writes_at src` finds nothing. The instance is gone. The rule "count the representations of a fact before repairing one" is a general lesson and is not written in any CLAUDE.md or convention file that I found.
+
+## Closed
+
+**Promoted to:** [[one-fact-had-four-representations-and-three-review-rounds]]

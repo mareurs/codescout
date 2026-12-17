@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: the verify-before-asserting habit was scoped to my own artifacts, so a claim about a peer's code bypassed it entirely
+closed: 2026-12-17
 created: 2026-09-11
 entry_kind: friction
-status_since: 2026-09-11
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-7 — the verify-before-asserting habit was scoped to my own artifacts, so a claim about a peer's code bypassed it entirely
@@ -69,3 +72,7 @@ presence; `observer-blindness:OB-1` for the *knowing the class prevents nothing*
 of which this is a same-session n=3.
 
 **Index row:** | F-7 | 2026-09-11 | med | self-friction | open | the verify-before-asserting habit was scoped to my own artifacts, so a claim about a peer's code bypassed it entirely |
+
+## Closed
+
+**Promoted to:** [[the-verify-before-asserting-habit-was-scoped-to-my-own]]

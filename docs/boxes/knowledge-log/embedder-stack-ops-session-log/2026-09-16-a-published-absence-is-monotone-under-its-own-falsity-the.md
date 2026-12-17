@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A published absence is monotone under its own falsity — the first testing law, pointed at claims
+closed: 2026-12-17
 created: 2026-09-16
 entry_kind: friction
-status_since: 2026-09-16
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-9 — A published absence is monotone under its own falsity — the first testing law, pointed at claims
@@ -145,3 +148,7 @@ whose subject is *a true value published under an under-specified name* was itse
 published under one.
 
 **Index row:** | F-9 | 2026-09-16 | high | claim-scope | open | Every wrong claim in a five-instance day asserted an ABSENCE — the first testing law (monotone-under-removal) applied to claims, not tests |
+
+## Closed
+
+**Promoted to:** [[a-published-absence-is-monotone-under-its-own-falsity-the]]

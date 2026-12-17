@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A harness-rendered CLAUDE.md strips HTML comments, so the controller read "no markers" and designed a ruling around it
+closed: 2026-12-17
 created: 2026-09-28
 entry_kind: friction
-status_since: 2026-09-28
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-18 — A harness-rendered CLAUDE.md strips HTML comments, so the controller read "no markers" and designed a ruling around it
@@ -22,3 +25,7 @@ status_since: 2026-09-28
 **Lesson:** The copy of an instruction file shown in context is a RENDERING, not the file. Comments, markers, and anything else the harness strips are invisible there. Before a claim about an instruction file's structure becomes a ruling, a test fixture or a doc, check it against the bytes (`grep -c` on the path, or `sha256sum` across copies). This is the context-injection instance of reconnaissance's "read the actual shape, not docs".
 
 **Index row:** | F-18 | 2026-09-28 | med | context-rendering | mitigated | A harness-rendered CLAUDE.md strips HTML comments, so the controller read "no markers" and designed a ruling around it |
+
+## Closed
+
+**Promoted to:** [[a-harness-rendered-claude-md-strips-html-comments-so-the]]

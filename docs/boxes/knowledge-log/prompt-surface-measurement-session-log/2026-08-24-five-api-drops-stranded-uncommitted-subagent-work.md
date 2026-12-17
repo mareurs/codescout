@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: Five API drops stranded uncommitted subagent work; incremental commits and one-line tasks are the fix
+closed: 2026-12-17
 created: 2026-08-24
 entry_kind: friction
-status_since: 2026-08-24
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-9 — Five API drops stranded uncommitted subagent work; incremental commits and one-line tasks are the fix
@@ -52,3 +55,7 @@ verification round.
 standing text rather than adding it after the first drop.
 
 **Index row:** | F-9 | Five API drops stranded uncommitted subagent work | mitigated |
+
+## Closed
+
+**Promoted to:** [[five-api-drops-stranded-uncommitted-subagent-work]]

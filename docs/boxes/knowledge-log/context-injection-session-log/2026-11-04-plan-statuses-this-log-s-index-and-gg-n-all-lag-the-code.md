@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: Plan statuses, this log's Index and GG-N all lag the code — unbuilt steps are indistinguishable from shipped ones
+closed: 2026-12-17
 created: 2026-11-04
 entry_kind: friction
-status_since: 2026-11-04
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-19 — Plan statuses, this log's Index and GG-N all lag the code — unbuilt steps are indistinguishable from shipped ones
@@ -26,3 +29,7 @@ status_since: 2026-11-04
 **Status:** mitigated (2026-11-04, same session) — the hygiene pass landed in `3addb3e7d` ([[knowledge-log-context-injection-session-log:F-1]]/5/6/11/12/13, GG-1/9, ten plans, two ADRs, both deep-agent trackers closed with their review), the [[operator-rules:OP-4]] defect in `a80c8eaec`, and the never-built gates 1 (post half) and 5 in `4516d674c`. The unmeasured rules were measured (`prompt-hamsa-audit-log:A-44`, `:A-45`, `:A-46`). Still open, and the operator's call rather than work: build or decline retrieval steps 2b/3/2c/4 and section-grain Phase 3, so they stop reading as pending.
 
 **Index row:** | F-19 | 2026-11-04 | med | plan-prose | mitigated | Plan statuses, this log's Index and GG-N all lag the code — unbuilt steps are indistinguishable from shipped ones |
+
+## Closed
+
+The entry's own status was mitigated on 2026-11-04: the hygiene pass (commit 3addb3e7d), the OP-4 fix (a80c8eaec) and the missing gates (4516d674c) landed. The fix idea, reconcile statuses and record a decision for each unbuilt step, was carried out.

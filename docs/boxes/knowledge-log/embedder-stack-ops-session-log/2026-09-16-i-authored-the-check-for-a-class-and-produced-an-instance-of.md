@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: I authored the check for a class and produced an instance of it 3h 25m later
+closed: 2026-12-17
 created: 2026-09-16
 entry_kind: friction
-status_since: 2026-09-16
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-8 — I authored the check for a class and produced an instance of it 3h 25m later
@@ -75,3 +78,7 @@ claim subsumes the other:**
   mine says the error is not excused by its direction.**
 
 **Index row:** | F-8 | 2026-09-16 | med | observer-blindness | open | Authored a class's tell and tripped it 3h 25m later — no instrument ran, so there was nothing to re-derive and no control to fire |
+
+## Closed
+
+**Promoted to:** [[i-authored-the-check-for-a-class-and-produced-an-instance-of]]

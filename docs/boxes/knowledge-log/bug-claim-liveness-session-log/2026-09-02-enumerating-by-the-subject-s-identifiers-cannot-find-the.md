@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: enumerating by the subject's identifiers cannot find the surfaces that omit them
+closed: 2026-12-17
 created: 2026-09-02
 entry_kind: friction
-status_since: 2026-09-02
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-2 — enumerating by the subject's identifiers cannot find the surfaces that omit them
@@ -77,3 +80,7 @@ sweep entirely.
 `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 **Index row:** | F-2 | 2026-09-02 | med | measurement-method drift | open | enumerating by the subject's identifiers cannot find the surfaces that omit them |
+
+## Closed
+
+**Promoted to:** [[enumerating-by-the-subject-s-identifiers-cannot-find-the]]

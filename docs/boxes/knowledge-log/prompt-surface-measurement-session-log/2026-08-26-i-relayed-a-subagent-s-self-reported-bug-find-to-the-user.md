@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: I relayed a subagent's self-reported bug find to the user without verifying it; the bug did not exist
+closed: 2026-12-17
 created: 2026-08-26
 entry_kind: friction
-status_since: 2026-08-26
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-23 — I relayed a subagent's self-reported bug find to the user without verifying it; the bug did not exist
@@ -58,3 +61,7 @@ before relay, exactly as `get_guide("untrusted-content")` prescribes for file bo
 further out.
 
 **Index row:** | F-23 | I relayed a subagent's self-reported bug find to the user without verifying it; the bug did not exist | open |
+
+## Closed
+
+**Promoted to:** [[i-relayed-a-subagent-s-self-reported-bug-find-to-the-user]]
