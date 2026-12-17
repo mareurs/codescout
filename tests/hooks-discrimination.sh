@@ -2672,6 +2672,54 @@ orph
 eq "a self-mentioning file is not its own citer" "$(printf '%s' "$OUT" | wc -c)" "0"
 rm -rf "$T"
 
+# A moved ENTRY keeps its key, and a box cites an entry by `[[key]]`: the citation resolves after the
+# move, so it is not stranded. Matching on the bare stem listed every such citer (55 KB for one
+# `box mv`). A PATH citation of the same file (`<stem>.md`) is still stranded and still speaks.
+# docs/boxes/quality/frictions/2026-12-13-the-moved-path-pre-commit-warning-counts-key-citations-and.md
+new_repo
+mkdir -p docs/boxes/knowledge/debug docs/boxes/system/debug docs/boxes/knowledge/adr
+echo '# x' > docs/boxes/knowledge/debug/2026-11-22-build-path.md
+printf 'The gate builds at one path, see [[2026-11-22-build-path]].\n' > docs/boxes/knowledge/adr/a.md
+printf 'Also docs/boxes/knowledge/debug/2026-11-22-build-path.md by path.\n' > docs/boxes/knowledge/adr/b.md
+git add -A > /dev/null 2>&1
+git commit -qm base
+git mv docs/boxes/knowledge/debug/2026-11-22-build-path.md docs/boxes/system/debug/2026-11-22-build-path.md
+orph
+has "a path citation of a moved entry still speaks"        "$OUT" "docs/boxes/knowledge/adr/b.md"
+if [[ "$OUT" == *"docs/boxes/knowledge/adr/a.md"* ]]; then no "a [[key]] citation of a moved entry is not stranded" "a.md listed"; else ok "a [[key]] citation of a moved entry is not stranded"; fi
+rm -rf "$T"
+
+# A moved `readme.md` has no stem of its own: `readme` is every collection's. It is cited by the
+# folder it lives in (`debug/readme.md`), and a citer that only says `readme.md` of something else
+# is not stranded.
+new_repo
+mkdir -p docs/boxes/knowledge/debug docs/boxes/system docs/guides
+echo '# debug' > docs/boxes/knowledge/debug/readme.md
+printf 'Every box has a readme.md at its top.\n' > docs/guides/g.md
+printf 'See docs/boxes/knowledge/debug/readme.md for the debug box.\n' > docs/guides/h.md
+git add -A > /dev/null 2>&1
+git commit -qm base
+git mv docs/boxes/knowledge/debug docs/boxes/system/debug
+orph
+has "a path citation of a moved readme.md still speaks"     "$OUT" "docs/guides/h.md"
+if [[ "$OUT" == *"docs/guides/g.md"* ]]; then no "a bare readme.md mention is not a citer" "g.md listed"; else ok "a bare readme.md mention is not a citer"; fi
+rm -rf "$T"
+
+# The listing is capped: a move that strands many citers names the first twenty and counts the rest,
+# so the output stays bounded whatever the repository holds.
+new_repo
+mkdir -p docs/issues/archive docs/trackers
+echo '# foo' > docs/issues/2026-09-13-foo.md
+for i in $(seq 1 25); do printf 'See ../issues/2026-09-13-foo.md\n' > "docs/trackers/t$i.md"; done
+git add -A > /dev/null 2>&1
+git commit -qm base
+git mv docs/issues/2026-09-13-foo.md docs/issues/archive/2026-09-13-foo.md
+orph
+eq  "many stranded citers exit 0"                          "$RC" "0"
+eq  "only twenty citers are listed"                        "$(printf '%s\n' "$OUT" | grep -c 'still cited by:')" "20"
+has "the rest are counted"                                 "$OUT" "and 5 more"
+rm -rf "$T"
+
 # ---------------------------------------------------------------------------
 # 13. A PAIR YOU STAGED THAT A PEER TOOK OUT OF THE INDEX
 #

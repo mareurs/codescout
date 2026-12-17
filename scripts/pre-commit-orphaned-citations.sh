@@ -72,17 +72,28 @@ sources="$(git diff --cached --name-status -M 2>/dev/null |
 [ -n "$sources" ] || exit 0
 
 found=0
+listed=0
+LIMIT=20
 {
     while IFS= read -r src; do
         [ -n "$src" ] || continue
         stem="$(basename -- "$src")"
         stem="${stem%.md}"
         [ -n "$stem" ] || continue
+        # What a citer must contain to be stranded. A box entry keeps its key when it moves and a box
+        # cites it as `[[key]]`, which still resolves, so only a path (`<key>.md`) can strand. A
+        # `readme.md` has no stem of its own (`readme` is every collection's), so it is matched by its
+        # folder. Any other file keeps the bare stem: its relative citations drop the extension too.
+        needle="$stem"
+        case "$src" in
+            */readme.md) needle="$(basename -- "$(dirname -- "$src")")/readme.md" ;;
+            docs/boxes/*) needle="$stem.md" ;;
+        esac
 
         # `git grep ... HEAD` reads the COMMITTED tree, which is the population this check
         # is about: what a reader of the repo sees after this commit lands. The worktree is
         # the wrong subject — a peer's uncommitted edit is not a broken citation.
-        citers="$(git grep -l -F -e "$stem" HEAD -- '*.md' 2>/dev/null |
+        citers="$(git grep -l -F -e "$needle" HEAD -- '*.md' 2>/dev/null |
             sed 's/^HEAD://')" || continue
 
         while IFS= read -r citer; do
@@ -100,7 +111,12 @@ found=0
                 echo "note: this commit MOVES a path that files it is not committing still cite."
                 echo
             fi
-            printf '  %s\n      still cited by: %s\n' "$src" "$citer"
+            # A move that strands many citers names the first LIMIT and counts the rest, so the output
+            # stays bounded whatever the repository holds (one `box mv` once printed 55 KB).
+            listed=$((listed + 1))
+            if [ "$listed" -le "$LIMIT" ]; then
+                printf '  %s\n      still cited by: %s\n' "$src" "$citer"
+            fi
         done <<EOF
 $citers
 EOF
@@ -109,6 +125,7 @@ $sources
 EOF
 
     if ((found)); then
+        [ "$listed" -le "$LIMIT" ] || printf '  ... and %s more\n' "$((listed - LIMIT))"
         echo
         echo "Not a refusal. The citer may be a peer's in-flight file, a deliberate mention in"
         echo "an archived doc, or a stem this scan over-reports — none of which this check can"
