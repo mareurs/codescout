@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: L2 reads only tool ARGS, so it measures "files the agent had to name" — an inverse proxy for navigation-tool effectiveness
+closed: 2026-12-17
 created: 2026-08-26
 entry_kind: friction
-status_since: 2026-08-26
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-26 — L2 reads only tool ARGS, so it measures "files the agent had to name" — an inverse proxy for navigation-tool effectiveness
@@ -137,3 +140,7 @@ no `_deps_in_results` key and their L2 values are args-only. This is exactly the
 staging was designed to buy, at $1.02.
 
 **Index row:** | F-26 | L2 reads only tool ARGS, so it measures "files the agent had to name" — an inverse proxy for navigation-tool effectiveness | fixed-verified |
+
+## Closed
+
+Swept 2026-12-17 (D16). Fixed in the prompt-engineering repository by commit 3ce3bb2 (L2 reads tool results, not only args). Read by commit subject; the live re-run was not checked.

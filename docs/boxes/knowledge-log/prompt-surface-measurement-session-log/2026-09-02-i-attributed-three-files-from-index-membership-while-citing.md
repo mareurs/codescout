@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: I attributed three files from index membership while citing the Session-Id trailer as the right channel in the same message — and the true author was a third session
+closed: 2026-12-17
 created: 2026-09-02
 entry_kind: friction
-status_since: 2026-09-02
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-50 — I attributed three files from index membership while citing the Session-Id trailer as the right channel in the same message — and the true author was a third session
@@ -31,3 +34,7 @@ status_since: 2026-09-02
 **Rests on:** `reconnaissance-patterns:R-19`; `observer-blindness:OB-1`.
 
 **Index row:** | F-50 | I attributed three files from index membership while citing the Session-Id trailer as the right channel in the same message — and the true author was a third session | open |
+
+## Closed
+
+**Promoted to:** docs/conventions/shared-checkout-commit-sequence.md

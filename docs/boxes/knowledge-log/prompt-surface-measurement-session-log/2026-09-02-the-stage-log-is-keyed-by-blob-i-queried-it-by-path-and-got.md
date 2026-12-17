@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: The stage log is keyed by blob; I queried it by path and got a confident wrong owner from a `retained` pre-image row
+closed: 2026-12-17
 created: 2026-09-02
 entry_kind: friction
-status_since: 2026-09-02
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-51 — The stage log is keyed by blob; I queried it by path and got a confident wrong owner from a `retained` pre-image row
@@ -47,3 +50,7 @@ done | sort | uniq -c
 **Rests on:** `prompt-surface-measurement-session-log:F-50`; `issue-clusters:IC-6`.
 
 **Index row:** | F-51 | The stage log is keyed by blob; I queried it by path and got a confident wrong owner from a `retained` pre-image row | open |
+
+## Closed
+
+**Promoted to:** scripts/post-index-change-stage-log.sh

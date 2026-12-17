@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: I described a budget from its module name — SIZE_CEILING counts rules, at compile time, on the set that is never delivered
+closed: 2026-12-17
 created: 2026-09-02
 entry_kind: friction
-status_since: 2026-09-02
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-46 — I described a budget from its module name — SIZE_CEILING counts rules, at compile time, on the set that is never delivered
@@ -83,3 +86,7 @@ passes, and is cited later as proof the budgets are unified.
 `a_p50_session_stays_under_the_committed_guide_byte_ceiling`'s `shape_total`.
 
 **Index row:** | F-46 | I described a budget from its module name — `SIZE_CEILING` counts rules, at compile time, on the set that is never delivered | fixed-verified |
+
+## Closed
+
+Swept 2026-12-17 (D16). The false two-budgets premise is corrected in docs/superpowers/specs/2026-09-02-retrieval-engine-coordination-design.md:156-158 and 2026-08-27-get-guide-section-grain-design.md:51. SIZE_CEILING = 10 is a rule count (src/operator_rules/budget.rs:11).

@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: My promotion plan skipped two gates the skill documents — and named the weaker of two destinations for this rule's failure class
+closed: 2026-12-17
 created: 2026-08-27
 entry_kind: friction
-status_since: 2026-08-27
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-43 — My promotion plan skipped two gates the skill documents — and named the weaker of two destinations for this rule's failure class
@@ -88,3 +91,7 @@ same shape as the verify-before-assert arm the skill cites as precedent (0% bare
 shipped over 35 runs, codescout `5917e37e`).
 
 **Index row:** | F-43 | My promotion plan skipped two gates the skill documents — and named the weaker of two destinations for this rule's failure class | open |
+
+## Closed
+
+**Promoted to:** docs/boxes/knowledge/reference/reconnaissance-rules-kept-a-companion-fix-waits-for-a.md
