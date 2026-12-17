@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: blocked
 title: 'Design input: one slim verb for a tracker move, one for a ledger migration'
 created: 2026-11-25
 entry_kind: lesson
 log:
 - '2026-11-25 open created codescout:166477e8-bb8f-48f9-9305-fb2060dc9977'
-status_since: 2026-11-25
+- '2026-12-17 open -> blocked codescout:post-release-d16'
+revisit_by: 2027-01-15
+status_since: 2026-12-17
 ---
 
 **What this is:** the design input from the 2026-11-26 run that moved the flat trackers of `docs/trackers/`. It follows the iron law of `CLAUDE.md` (simplicity, few turns, lenient, known by name). Each point rests on one friction of this stream.
@@ -26,3 +28,7 @@ status_since: 2026-11-25
 - A rule for the tracker with no records. See [[2026-11-25-a-tracker-that-holds-no-records-has-no-documented-way-to]].
 
 **Measured in this run:** 47 flat files; 13 hold no record; 11 have a sidecar; 7 moved with `doc(move)` in about 30 calls, 4 of them only after the helper existed. The record-bearing migrations did not start, because `apply` exits 2 on the old catalog.
+
+## Now
+
+Waits on the operator: `trackers move`, a first-word status map and `sidecar carry` do not exist (`codescout trackers --help` lists inventory, apply and check). The class on inbound citations is filed as a friction in `quality/frictions`. Checked 2026-12-17.

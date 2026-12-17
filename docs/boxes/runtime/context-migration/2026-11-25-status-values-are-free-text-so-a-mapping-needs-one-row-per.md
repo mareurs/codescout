@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: blocked
 title: Status values are free text, so a mapping needs one row per raw string
 created: 2026-11-25
 entry_kind: friction
 log:
 - '2026-11-25 open created codescout:166477e8-bb8f-48f9-9305-fb2060dc9977'
-status_since: 2026-11-25
+- '2026-12-17 open -> blocked codescout:post-release-d16'
+revisit_by: 2027-01-15
+status_since: 2026-12-17
 ---
 
 **What happened:** the 30 record-bearing trackers carry free-text statuses, for example `fixed-verified.`, `mitigated for e4a…`, `open · severity`, `open. /code-review`, `proposed · opened`, `done 2026-08-31`. `status_map` must list each raw string. The mapping for one tracker needs a class decision for each string, and the same word recurs with different suffixes.
@@ -14,3 +16,7 @@ status_since: 2026-11-25
 **Evidence:** the inventories of `architecture-boundary-session-log`, `artifact-identity-session-log`, `embedder-stack-ops-session-log` and `open-issue-work-queue` report 4 to 10 distinct raw strings for 2 to 4 real statuses. My generator (`gen.py`, attached to the design lesson) classes them by their first word.
 
 **Wanted:** `status_map` keys that match by first word or by prefix, with the full strings listed in the review.
+
+## Now
+
+Waits on the operator: whether `status_map` should match by first word or prefix. `status_of` in `plan.rs` looks up the whole normalised string, and `normalise_status` in `index_rows.rs` cuts only at a few separators; `references/mapping.md` still says every word. Checked 2026-12-17.

@@ -1,12 +1,15 @@
 ---
 kind: entry
-status: open
-title: '`trackers apply` writes `closed` as the day of the run and `created` as the earliest date in the text, and `check` does not show either'
+status: blocked
+title: '`trackers apply` derives `closed` from git blame and `created` from the earliest stated date, and `check` shows neither value'
 created: 2026-11-27
 entry_kind: friction
 log:
 - '2026-11-27 open created codescout:dfa4dc75-9d90-4fe6-8335-ab8f20db6a07'
-status_since: 2026-11-27
+- '2026-12-17 open -> blocked codescout:post-release-d16'
+- '2026-12-17 edited:title codescout:post-release-d16'
+revisit_by: 2027-01-15
+status_since: 2026-12-17
 ---
 
 **What happened:** I migrated a 16-record tracker (`sp-opened-questions-registry`, MRV-poc, no index rows) with `codescout trackers apply`. It exited 0 and `check` said `clean: true`. When I read the frontmatter of the new entries, two date fields were wrong, and nothing in the output said so.
@@ -31,3 +34,7 @@ The entries of the two earlier migrations were already committed, and no verb ca
 **Worth keeping:** After `apply`, compare `created`, `closed` and `status_since` of every terminal entry with its text before you commit. `derived_dates` is a list of names, not values. A better tool would print each derived value with its source (text, blame, or day of the run), or would read a date that sits in the status label before it falls back to today. This is the same class as [[2026-11-24-codescout-box-bugs-add-stamps-today-on-the-key-created-and]], which is `box add`; here it is `trackers apply`.
 
 Two asks for the tool. First, a mapping key that reads a date from a frontmatter key, for example `closed_from = "status_note"`, or at least a `review` line that says which `dropped` keys hold a date. Second, a verb that sets `closed` on an entry that is already closed, so a wrong date does not need a hand edit of managed frontmatter.
+
+## Now
+
+Narrowed 2026-12-17: `closed` comes from a `**Closed:**` or `**Fixed:**` line, else from the newest `git blame` date of the record (`dates.rs`), not from the day of the run; a date in the status label is not read. `created` is the earliest stated date. `review.derived_dates` still lists names without values (`plan.rs`). The skill now says to compare and override (`SKILL.md` Step 3). Waits on the operator: whether `check` should print the value and its source.

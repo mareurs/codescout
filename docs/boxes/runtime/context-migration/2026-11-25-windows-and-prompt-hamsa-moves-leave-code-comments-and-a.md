@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: blocked
 title: windows and prompt-hamsa moves leave code comments and a memory anchor that cite the old ledger names
 created: 2026-11-25
 entry_kind: residual
 log:
 - '2026-11-25 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-25
+- '2026-12-17 open -> blocked codescout:post-release-d16'
+revisit_by: 2027-01-15
+status_since: 2026-12-17
 ---
 
 **What is left (2026-11-25, after the moves of `windows-platform-support` and `prompt-hamsa-audit-log`):**
@@ -17,3 +19,7 @@ status_since: 2026-11-25
 **Not done on purpose:** a blind repoint turns history into false statements (see the entry on `box repoint`). Each comment names an audit that is now an entry titled `A-N: …` of the box `prompt-hamsa`, so a grep for `A-25` still finds it.
 
 **Done when:** the next edit of a commented file fixes its comment, or E8 sweeps the rest.
+
+## Now
+
+Narrowed 2026-12-17: the anchors file is gone (`39daa4a8c`) and `augmentation.rs` does not exist. 12 mentions of `prompt-hamsa-audit-log` remain in 9 files under `src/`, as evidence trails. Waits on the next edit of each commented file, or on the E8 sweep.
