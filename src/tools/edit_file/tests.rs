@@ -6398,6 +6398,101 @@ async fn a_batch_miss_names_the_file_and_the_nearest_content() {
     );
 }
 
+/// A refusal whose nearest window is a few characters off names the characters, with a few
+/// characters of their neighbours, so the retry needs no `read_file`.
+/// `docs/boxes/quality/bugs/2026-12-16-edit-file-edit-stale-match-310-failures-in-158-sessions-1-8.md`
+#[test]
+fn differing_characters_line_names_the_slip_with_its_neighbours() {
+    let line = differing_characters_line(
+        "fn a() {\n    let y = 1;\n}",
+        10,
+        "fn a() {\n    let x = 1;\n}",
+    )
+    .unwrap();
+    assert_eq!(
+        line,
+        "Differs at line 11: the file has \"let x = 1\" where old_string has \"let y = 1\""
+    );
+}
+
+#[test]
+fn differing_characters_line_names_a_character_the_agent_dropped() {
+    let line = differing_characters_line("see `foo` now", 3, "see (`foo` now").unwrap();
+    assert_eq!(
+        line,
+        "Differs at line 3: the file has \"see (`foo\" where old_string has \"see `foo\""
+    );
+}
+
+#[test]
+fn differing_characters_line_names_two_lines_and_counts_the_rest() {
+    let old = "aaaaaaaaaaaaaaaaaaaa1\nbbbbbbbbbbbbbbbbbbbb2\ncccccccccccccccccccc3\ndddddddddddddddddddd4";
+    let win = "aaaaaaaaaaaaaaaaaaaa9\nbbbbbbbbbbbbbbbbbbbb9\ncccccccccccccccccccc9\ndddddddddddddddddddd4";
+    let line = differing_characters_line(old, 5, win).unwrap();
+    assert!(line.starts_with("Differs at line 5: "), "got: {line}");
+    assert!(line.contains("; line 6: "), "got: {line}");
+    assert!(line.ends_with("(1 more line differs)"), "got: {line}");
+}
+
+#[test]
+fn differing_characters_line_is_silent_when_the_text_is_not_a_near_miss() {
+    assert_eq!(
+        differing_characters_line("let x = 1;", 1, "something else entirely"),
+        None
+    );
+    // another line count: not one window of the same shape
+    assert_eq!(differing_characters_line("a\nb", 1, "a"), None);
+    // equal text: nothing differs
+    assert_eq!(differing_characters_line("same", 1, "same"), None);
+}
+
+/// The single-edit and the batch refusal both end with the line that names the characters.
+#[tokio::test]
+async fn a_near_miss_refusal_names_the_differing_characters_single_and_batch() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("m.txt");
+    std::fs::write(&path, "fn a() {\n    let x = 1;\n}\n").unwrap();
+    let p = path.to_str().unwrap();
+    let want = "Differs at line 2: the file has \"let x = 1\" where old_string has \"let y = 1\"";
+
+    let single = EditFile
+        .call(
+            json!({"path": p, "old_string": "fn a() {\n    let y = 1;\n}", "new_string": "z"}),
+            &ctx,
+        )
+        .await
+        .expect_err("text that is not in the file is a miss");
+    let msg = format!("{single:#}");
+    assert!(msg.contains(want), "single path, got: {msg}");
+
+    let batch = EditFile
+        .call(
+            json!({"path": p,
+                   "edits": [{"old_string": "fn a() {\n    let y = 1;\n}", "new_string": "z"}]}),
+            &ctx,
+        )
+        .await
+        .expect_err("text that is not in the file is a miss in batch mode");
+    let msg = format!("{batch:#}");
+    assert!(msg.contains(want), "batch path, got: {msg}");
+
+    // A miss with no near window keeps the refusal as it was.
+    let far = EditFile
+        .call(
+            json!({"path": p, "old_string": "nothing like it", "new_string": "z"}),
+            &ctx,
+        )
+        .await
+        .expect_err("a far miss");
+    let msg = format!("{far:#}");
+    assert!(!msg.contains("Differs at"), "far miss, got: {msg}");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "fn a() {\n    let x = 1;\n}\n",
+        "a refusal writes nothing"
+    );
+}
+
 /// An ambiguous batch edit must list the lines it matched, as the single-edit path does.
 #[tokio::test]
 async fn a_batch_ambiguity_lists_the_match_lines() {

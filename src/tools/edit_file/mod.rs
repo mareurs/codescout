@@ -399,14 +399,109 @@ fn recover_batch_edit(
 }
 
 /// Shared "not found — here is the nearest content" message used by both no-match
-/// paths (the indentation-significant guard and the zero-window arm).
+/// paths (the indentation-significant guard and the zero-window arm). When the nearest
+/// window is a few characters off, a last line names them (`differing_characters_line`).
 fn not_found_msg(content: &str, old_string: &str, path: &str) -> String {
     match nearest_window_hint(content, old_string) {
         Some((s, e, text)) => {
-            format!("old_string not found in {path}. Nearest content at lines {s}-{e}:\n{text}")
+            let mut msg = format!(
+                "old_string not found in {path}. Nearest content at lines {s}-{e}:\n{text}"
+            );
+            if let Some(line) = differing_characters_line(old_string, s, &text) {
+                msg.push('\n');
+                msg.push_str(&line);
+            }
+            msg
         }
         None => format!("old_string not found in {path}"),
     }
+}
+
+/// The ratio (`strsim::normalized_levenshtein`) from which the nearest window counts as a near
+/// miss of `old_string`: a few characters differ, so naming them saves the retry a `read_file`.
+const NEAR_MISS_RATIO: f64 = 0.9;
+/// Characters of the common text kept on each side of a differing span, so the agent can find it.
+const NEAR_MISS_CONTEXT: usize = 4;
+/// Lines named in the answer; further differing lines are only counted.
+const NEAR_MISS_LINES_NAMED: usize = 2;
+/// Longest piece of text quoted for one side of one line.
+// cap-class: NOT_A_CAP — clips one quoted side of a hint line and marks the cut with `…`; the whole window is in the `Nearest content` block of the same refusal, so no caller receives a clipped result as complete
+const NEAR_MISS_QUOTE_MAX: usize = 60;
+
+/// One line that names the characters of `window` (the nearest content, whose first line is
+/// `start_line` of the file) that differ from `old_string`, each with a few characters of its
+/// neighbours: `Differs at line 14: the file has "see (`foo" where old_string has "see `foo"`.
+/// `None` when the window is not a near miss (ratio below `NEAR_MISS_RATIO`, another line
+/// count) or when nothing differs line by line. Writes nothing and decides nothing: it only
+/// shortens the retry.
+fn differing_characters_line(old_string: &str, start_line: usize, window: &str) -> Option<String> {
+    let old_lines = split_old_lines(old_string);
+    let win_lines: Vec<&str> = window.split('\n').collect();
+    if old_lines.len() != win_lines.len()
+        || strsim::normalized_levenshtein(&old_lines.join("\n"), window) < NEAR_MISS_RATIO
+    {
+        return None;
+    }
+    let mut named: Vec<String> = Vec::new();
+    let mut more = 0usize;
+    for (j, (old_line, file_line)) in old_lines.iter().zip(&win_lines).enumerate() {
+        if old_line == file_line {
+            continue;
+        }
+        if named.len() == NEAR_MISS_LINES_NAMED {
+            more += 1;
+            continue;
+        }
+        let (file_span, old_span) = differing_span(file_line, old_line);
+        let at = start_line + j;
+        named.push(if named.is_empty() {
+            format!(
+                "Differs at line {at}: the file has {file_span} where old_string has {old_span}"
+            )
+        } else {
+            format!("line {at}: the file has {file_span} where old_string has {old_span}")
+        });
+    }
+    if named.is_empty() {
+        return None;
+    }
+    let mut out = named.join("; ");
+    if more > 0 {
+        let (lines, verb) = if more == 1 {
+            ("line", "differs")
+        } else {
+            ("lines", "differ")
+        };
+        out.push_str(&format!(" ({more} more {lines} {verb})"));
+    }
+    Some(out)
+}
+
+/// The text of `file` and of `old` between their common prefix and common suffix, each with
+/// `NEAR_MISS_CONTEXT` characters of the common text around it, quoted (a tab shows as `\t`).
+fn differing_span(file: &str, old: &str) -> (String, String) {
+    let f: Vec<char> = file.chars().collect();
+    let o: Vec<char> = old.chars().collect();
+    let prefix = f.iter().zip(&o).take_while(|(a, b)| a == b).count();
+    let max_suffix = f.len().min(o.len()) - prefix;
+    let suffix = f
+        .iter()
+        .rev()
+        .zip(o.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let from = prefix.saturating_sub(NEAR_MISS_CONTEXT);
+    let tail = suffix.min(NEAR_MISS_CONTEXT);
+    let quote = |c: &[char], end: usize| -> String {
+        let piece: String = c[from..end + tail].iter().collect();
+        let mut shown: String = piece.chars().take(NEAR_MISS_QUOTE_MAX).collect();
+        if piece.chars().count() > NEAR_MISS_QUOTE_MAX {
+            shown.push('…');
+        }
+        format!("\"{}\"", shown.replace('\t', "\\t"))
+    };
+    (quote(&f, f.len() - suffix), quote(&o, o.len() - suffix))
 }
 
 /// The 1-based line of every exact occurrence of `old_string` in `content`, joined with `, `.
