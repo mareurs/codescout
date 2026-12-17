@@ -2383,6 +2383,76 @@ fn replace_refuses_when_surface_markers_would_be_dropped() {
     );
 }
 
+// A `replace` whose body is only a same-level heading line is read as a new heading with no
+// body, so it deleted the whole section body and answered ok (friction F-10 of
+// embedder-stack-ops-session-log: a 34-line plan section, no guard fired because the shrink
+// guard looks at whole-file totals). The call is refused unless `force` says the wipe is meant.
+#[test]
+fn replace_with_only_a_same_level_heading_refuses_when_it_would_drop_a_body() {
+    let content = "# T\n\n## Old\n\nline one\nline two\nline three\n\n## Next\n\nkeep\n";
+    let err = perform_section_edit_ext(content, "## Old", "replace", Some("## New"), None, false)
+        .expect_err("a heading-only body over a non-empty section must be refused");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("3 line(s)"),
+        "the refusal should name how many body lines would go, got: {msg}"
+    );
+    let hint = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .and_then(|r| r.hint())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        hint.contains("force=true") && hint.contains("followed by"),
+        "the hint should give the rename call and the wipe escape, got: {hint}"
+    );
+}
+
+#[test]
+fn replace_with_only_a_same_level_heading_wipes_the_body_under_force() {
+    let content = "# T\n\n## Old\n\nline one\nline two\n\n## Next\n\nkeep\n";
+    let result =
+        perform_section_edit_ext(content, "## Old", "replace", Some("## New"), None, true).unwrap();
+    assert!(result.contains("## New"), "got:\n{result}");
+    assert!(
+        !result.contains("line one"),
+        "force wipes the body, got:\n{result}"
+    );
+    assert!(
+        result.contains("## Next\n\nkeep"),
+        "the next section stays, got:\n{result}"
+    );
+}
+
+#[test]
+fn replace_with_a_heading_and_a_body_renames_without_a_refusal() {
+    let content = "# T\n\n## Old\n\nline one\n\n## Next\n\nkeep\n";
+    let result = perform_section_edit_ext(
+        content,
+        "## Old",
+        "replace",
+        Some("## New\n\nline one\n"),
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(result.contains("## New\n\nline one"), "got:\n{result}");
+    assert!(
+        !result.contains("## Old"),
+        "the old heading is replaced, got:\n{result}"
+    );
+}
+
+#[test]
+fn replace_with_only_a_same_level_heading_renames_an_empty_section() {
+    let content = "# T\n\n## Old\n\n## Next\n\nkeep\n";
+    let result =
+        perform_section_edit_ext(content, "## Old", "replace", Some("## New"), None, false)
+            .unwrap();
+    assert!(result.contains("## New"), "got:\n{result}");
+    assert!(!result.contains("## Old"), "got:\n{result}");
+}
+
 #[test]
 fn replace_keeps_the_next_sections_seg_marker() {
     // A `@seg` line sits just before the heading it opens a segment for, so it belongs to

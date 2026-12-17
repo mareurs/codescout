@@ -228,6 +228,31 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::markdown::headings::HeadingQu
                 }
             };
 
+            // A body that is only a same-level heading line is read as the new heading with no
+            // body, so over a non-empty section it deleted the whole body and answered ok. The
+            // whole-file shrink guard cannot see a single-section wipe (a 34-line loss in a
+            // 442-line file is 7.7%). Refuse it; `force` says the wipe is meant.
+            if replace_heading && !force {
+                let only_a_heading = new.lines().skip(1).all(|l| l.trim().is_empty());
+                let dropped = lines[body_start..replace_end_idx]
+                    .iter()
+                    .filter(|l| !l.trim().is_empty())
+                    .count();
+                if only_a_heading && dropped > 0 {
+                    return Err(RecoverableError::with_hint(
+                        format!(
+                            "replace on section {heading_query:?}: the body is only a heading \
+                             line, which replaces the heading and leaves no body, so it would \
+                             drop {dropped} line(s) of the current body"
+                        ),
+                        "To rename the heading and keep the body, send the new heading line \
+                         followed by the full current body. To delete the body on purpose, pass \
+                         force=true.",
+                    )
+                    .into());
+                }
+            }
+
             let span = off.line_start(heading_idx)..off.line_start(replace_end_idx);
             let replacement = if replace_heading {
                 ensure_trailing_newline(new)
