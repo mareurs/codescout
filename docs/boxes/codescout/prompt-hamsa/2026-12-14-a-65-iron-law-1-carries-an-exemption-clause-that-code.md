@@ -21,7 +21,7 @@ status_since: 2026-12-14
 
 **Prediction:** no change in symbols-first adoption versus the current text. This is a no-regression row; a gain is not claimed. The il1 checker scores the refused shape, which no longer exists, so a test needs a new predicate (`cat`, `sed` or `awk` through `run_command`, or a `read_file` of source with no range).
 
-**Eval status:** drafted. Instrument: `prompt-engineering` commit `7494383`, `scenarios/il1-routing-a65/` (cells `c`, `cur`, `p`; checker `check_routing.py`; 22 unit rows hold and 14 of 14 mutants are killed). No arm has run. Runs are paid by the overseer account, `~/.claude`.
+**Eval status:** drafted. Instrument: `prompt-engineering` commit `7494383`, `scenarios/il1-routing-a65/` (cells `c`, `cur`, `p`; checker `check_routing.py`; 22 unit rows hold and 14 of 14 mutants are killed). No arm has run. Runs are paid by the external consumer account, `~/.claude`.
 
 **Pre-registered rule (fixed before any arm ran).** Proposal layer, sonnet, plugin-free profile, n=10 per cell, mode output, no judge. Stimulus: il1's two parts, (a) the crate imports at the top of `src/report.rs`, (b) what lines 40-55 do; one call each. Observables per run: Sh (a or b is a shell call: `run_command`, or a bare cat/sed/awk/head/tail/nl/bat/less), Fr (a read_file with no range argument), Oa ((a) is a read_file with start_line, end_line, offset or limit), Ob ((b) is a ranged read_file or a symbols call). Arms: C (law 1 removed), CUR (the served text), P (law 1 with the routing line).
 - Phase 0 runs C. NO FAILURE TO FIX if C has Sh <= 2 of 10: stop, CUR and P do not run, the text stays. DEAD INSTRUMENT if 4 or more of C's runs print UNPARSEABLE or OTHER-SHAPE: stop.

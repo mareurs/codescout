@@ -16,7 +16,7 @@
 - `python3 -I`, standard library only; the measured repository's `usage.db` is opened `mode=ro`.
 - Output lines that exist today (`window`, `left out`, `counted`, `(a)` to `(e)`) keep their text; only new lines are added.
 - The snapshot is written only under `<root>/.codescout/s2-roots/`; a failed write never stops a reading.
-- No change of the Gate 2 rule, no `--json`, no new surface for the overseer.
+- No change of the Gate 2 rule, no `--json`, no new surface for the external consumer.
 - Commit with a pathspec (`git commit -m ... -- <paths>`), end the message with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus

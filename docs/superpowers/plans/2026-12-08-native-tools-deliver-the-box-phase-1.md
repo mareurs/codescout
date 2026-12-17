@@ -31,7 +31,7 @@ anchors:
 - The verb never loads a ledger through `GuideLedger::load` (its `gc()` scans all 4,441 hint files, about 30 ms) (D4).
 - The verb never creates `usage.db` (D5).
 - Usage rows of native calls: tool name `native:Read`, `native:Edit`, `native:Write`; `input_json` holds the path under `path` (D5).
-- The overseer's box read contract (`box decisions --json`, `box timeline --json`, `schema_version` 1) does not change.
+- The consumer's box read contract (`box decisions --json`, `box timeline --json`, `schema_version` 1) does not change.
 - Latency threshold: p95 about 150 ms per hooked call, measured end to end before ship (§ Measures of the spec).
 - No release that changes delivery reaches MRV-poc before the gate-2 read (window reaches 7 days 2026-12-09 07:44 UTC) is recorded.
 - Repository text is English; agent-facing text states the current situation only (`src/prompts/README.md`).

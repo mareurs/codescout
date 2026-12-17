@@ -6,7 +6,7 @@ summary: 'The memory of codescout as a running system: the scripts that read its
 
 # System
 
-The memory of codescout as a running system: what its stores, servers and sessions say, the scripts that read that state, and how to debug and measure it. It is kept apart from the development of this repository, which lives in the five default boxes. The model is the box of the same name in the overseer repository ([[overseer/2026-12-12-a-system-box-the-memory-of-the-overseer-itself-how-it-works]]).
+The memory of codescout as a running system: what its stores, servers and sessions say, the scripts that read that state, and how to debug and measure it. It is kept apart from the development of this repository, which lives in the five default boxes.
 
 ## What goes where
 

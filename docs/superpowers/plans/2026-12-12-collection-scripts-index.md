@@ -133,4 +133,4 @@ git commit -m "feat(box): the rules of a collection scripts index (which files a
 
 - [ ] **Step 6: Commit** `docs(box): the rule for a collection scripts index; the spec follows the code`.
 
-- [ ] **Step 7: Notice.** After the commit, send `post_notice` to the `overseer` session: `scripts/index.md` is supported; fill it for `fury/measures` (11 scripts: the readme `## Scripts` list becomes the index; the two `.py` pilots stay verbs and are not listed) and close the idea entry.
+- [ ] **Step 7: Notice.** After the commit, send `post_notice` to the `consumer` session: `scripts/index.md` is supported; fill it for `fury/measures` (11 scripts: the readme `## Scripts` list becomes the index; the two `.py` pilots stay verbs and are not listed) and close the idea entry.

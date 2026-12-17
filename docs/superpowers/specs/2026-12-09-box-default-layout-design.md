@@ -15,17 +15,17 @@ The operator wants a correct default layout for the boxes of a project, so that:
 
 1. An agent that opens any project knows where a record goes and where to read it, without a survey.
 2. Everything that only codescout work produces (recon, hygiene, pika, prompt audits) sits in one box named `codescout`, and each collection of it keeps its own affairs.
-3. A skill, a hook or another project (the overseer) can write or read a fixed address and be right in every project.
+3. A skill, a hook or another project (the external consumer) can write or read a fixed address and be right in every project.
 
 Operator words, 2026-12-09: "a `knowledge` box for knowledge, bugs and the like in a work box", then "B, but keep `quality`, with bugs and frictions in it instead of in `runtime`".
 
 ## Evidence (measured 2026-12-09; every number was read from files or `usage.db`)
 
-- **Four projects, four shapes.** codescout: 9 boxes, 41 collections, grouped by role (`knowledge`, `quality`, `runtime`). MRV-poc: 21 boxes by subject or work stream, 10 of them one collection that repeats the box name (`bugs/bugs`, `adr/adr`). claude-plugins: 8 boxes by subject. overseer: 7 boxes by subject.
+- **Four projects, four shapes.** codescout: 9 boxes, 41 collections, grouped by role (`knowledge`, `quality`, `runtime`). MRV-poc: 21 boxes by subject or work stream, 10 of them one collection that repeats the box name (`bugs/bugs`, `adr/adr`). claude-plugins: 8 boxes by subject. external consumer: 7 boxes by subject.
 - **Agents address a collection by its bare name.** 11,761 agent calls of `box` since 2026-11-26: the key `bugs` 1,382 times, `quality/bugs` 688 times. 282 calls failed (2.4%). 0 failed for an ambiguous name. The box level is not how an agent finds a record.
 - **The box level is for three other jobs:** the short root view, the owner of a write (skills file at fixed addresses), and the scope of an export to the maintainers.
-- **A fixed address is hard-coded in many places.** claude-plugins: about 60 address lines in four skills, 3 hook sites, about 110 lines of tests and fixtures. overseer: `docs/boxes/runtime/work-streams` (`src/sources/projects.ts:36`) and `overseer/rulings` (`src/deviations/rulings.ts:17`); it reads the history of supervised projects through `box decisions --json` and `box timeline --json`, which do not depend on addresses.
-- **The binary supports two levels.** `place()` in `src/librarian/lifecycle/layout.rs` accepts exactly three segments below `docs/boxes/` (box, collection, file). A fourth is `OutsideCollection`. The overseer scan reads two folder levels (`src/sources/projects.ts:255-261`).
+- **A fixed address is hard-coded in many places.** claude-plugins: about 60 address lines in four skills, 3 hook sites, about 110 lines of tests and fixtures. external consumer: `docs/boxes/runtime/work-streams` (`src/sources/projects.ts:36`) and `knowledge/mining/rulings` (`src/deviations/rulings.ts:17`); it reads the history of supervised projects through `box decisions --json` and `box timeline --json`, which do not depend on addresses.
+- **The binary supports two levels.** `place()` in `src/librarian/lifecycle/layout.rs` accepts exactly three segments below `docs/boxes/` (box, collection, file). A fourth is `OutsideCollection`. The external consumer scan reads two folder levels (`src/sources/projects.ts:255-261`).
 - **A bare name shared by two collections goes to the holder in the box `runtime`** (`DEFAULT_BOX`, `src/librarian/lifecycle/collection.rs:121`); without a holder there, the address is required.
 - **`roles.toml` exists and no skill uses it.** `src/cli/boxes/roles.rs` maps a bare role to an address per project; this repository has no such file, and claude-plugins uses full `codescout/<name>` addresses.
 - **`codescout box mv` exists** (dry run by default): it moves a collection and rewrites the path, the address and the `[[box-collection]]` citation in tracked markdown. It does not rewrite skills, hooks or code.
@@ -37,7 +37,7 @@ Operator words, 2026-12-09: "a `knowledge` box for knowledge, bugs and the like 
 **Goals**
 - One layout of five boxes, defined once, valid for every project.
 - A one-line filing rule per box that an agent guesses without reading the readme.
-- Fixed addresses for the collections that skills, hooks and the overseer use.
+- Fixed addresses for the collections that skills, hooks and the external consumer use.
 - A mechanism that makes the default come out of `box new` without a flag.
 
 **Non-goals**
@@ -65,11 +65,11 @@ Rules that hold for all five:
 - The name of a collection says its kind or, for a stream, its subject (`bugs`, `adr`, `recon`). A collection never repeats its box name, except the root ledger `runtime/runtime`, which the binary fixes.
 - An area is a tag on the entry, not a folder. A collection named for an area is allowed only for a work stream.
 - Probes live in the box of their domain (horizon entry `2026-11-26-probes-live-in-their-box-as-script-and-entry-so-docs-probes`). Three collections named `probes` are by design; the bare name goes to `runtime/probes`.
-- **Fixed addresses (the contract for skills, hooks and the overseer):** `codescout/recon`, `codescout/hygiene`, `codescout/pika`, `codescout/prompt-hamsa`, `quality/bugs`, `quality/frictions`, `knowledge/adr`, `knowledge/laws`, `runtime/runtime`, `runtime/residuals`, `runtime/work-streams`.
+- **Fixed addresses (the contract for skills, hooks and the external consumer):** `codescout/recon`, `codescout/hygiene`, `codescout/pika`, `codescout/prompt-hamsa`, `quality/bugs`, `quality/frictions`, `knowledge/adr`, `knowledge/laws`, `runtime/runtime`, `runtime/residuals`, `runtime/work-streams`.
 
 ### Extra boxes
 
-A project may keep a box for a subject that is not a record of the project itself: raw captures, notes about supervised projects (the overseer's `raw` and `project-notes`). It does not make a box for a work stream or an area: that is a collection of `knowledge-log` or a tag. *(My call; see "Left to the builder".)*
+A project may keep a box for a subject that is not a record of the project itself: raw captures, notes about supervised projects (the consumer's `raw` and `project-notes`). It does not make a box for a work stream or an area: that is a collection of `knowledge-log` or a tag. *(My call; see "Left to the builder".)*
 
 ## The codescout repository under this layout (41 collections stay 41, 9 boxes become 5)
 
@@ -106,19 +106,19 @@ Folds are not part of this layout. `windows` (37 entries, all kind `bug`) could 
 |---|---|---|
 | A | Roles only: `knowledge`, `runtime`, `log` | Tool-owned collections split over two boxes; the skills' addresses (`codescout/*`, already landed in claude-plugins and moved in this repository) change again; no clean scope for an export. |
 | **B** | **Owner and role: `codescout`, `quality`, `knowledge`, `runtime`, `knowledge-log`** | **Chosen by the operator.** It keeps the landed skill addresses; one rule per box; the same five names everywhere. |
-| C | Boxes by subject (today in MRV-poc, claude-plugins, overseer) | No two projects agree; fixed addresses are impossible; MRV-poc has 21 boxes. |
+| C | Boxes by subject (today in MRV-poc, claude-plugins, external consumer) | No two projects agree; fixed addresses are impossible; MRV-poc has 21 boxes. |
 | D | One box with all collections | 41 collections in one box; passes the revisit line of the collections spec (about ten); the root view says nothing. |
-| E | A box of boxes (third level) | `place()` rejects a fourth segment; overseer's scan misses it; it adds a second grouping model (Iron Law 1). |
+| E | A box of boxes (third level) | `place()` rejects a fourth segment; consumer's scan misses it; it adds a second grouping model (Iron Law 1). |
 
 ## Decision record
 
 **Decision:** Every project uses five boxes with fixed names (`codescout`, `quality`, `knowledge`, `runtime`, `knowledge-log`), each defined by a one-line filing rule; a collection is named by its kind, an area is a tag, and a template names its default box.
-**Context:** Four projects grew four layouts. Agents address collections by bare name, so the box level serves the root view, the owner of a write and the scope of an export. Skills and the overseer need fixed addresses.
+**Context:** Four projects grew four layouts. Agents address collections by bare name, so the box level serves the root view, the owner of a write and the scope of an export. Skills and the external consumer need fixed addresses.
 **Alternatives considered:** A, C, D and E above, each with its reason.
 **Consequences:**
-- now easier: a skill, a hook or the overseer writes one address that is right in every project; an agent learns the layout once; an export covers `codescout` and `quality` by box.
-- now harder: a migration of four repositories (about 60 address lines in claude-plugins skills, 3 hook sites, about 110 lines of tests and fixtures; 2 addresses in overseer); five placements need a human judgement; a subject box of an existing project (MRV-poc's `retrieval-lanes`, `uat-feedback`) becomes a collection of `knowledge-log` or `quality` with a tag, and its area is carried by the collection name or the tag.
-**Change scenarios absorbed:** a new skill files into a fixed address in any project; the overseer reads a new project without a mapping; a collection changes box with one `box mv`; a project adopts codescout and gets the layout from `box new`.
+- now easier: a skill, a hook or the external consumer writes one address that is right in every project; an agent learns the layout once; an export covers `codescout` and `quality` by box.
+- now harder: a migration of four repositories (about 60 address lines in claude-plugins skills, 3 hook sites, about 110 lines of tests and fixtures; 2 addresses in external consumer); five placements need a human judgement; a subject box of an existing project (MRV-poc's `retrieval-lanes`, `uat-feedback`) becomes a collection of `knowledge-log` or `quality` with a tag, and its area is carried by the collection name or the tag.
+**Change scenarios absorbed:** a new skill files into a fixed address in any project; the external consumer reads a new project without a mapping; a collection changes box with one `box mv`; a project adopts codescout and gets the layout from `box new`.
 **Revisit-when:** a box passes about ten collections in a real project (`knowledge-log` has 11 today); more than a tenth of entries need a `knowledge`/`runtime` move in a quarter; the agent files into the wrong box more than a few times in a month (call recorder: refused or re-filed writes).
 **Confidence:** medium. The two-level model and the fixed names are sound. The five border placements and the effect on MRV-poc's subject boxes are not measured.
 
@@ -134,10 +134,10 @@ Folds are not part of this layout. `windows` (37 entries, all kind `bug`) could 
 
 ## Left to the builder
 
-- The per-repository migration plans (codescout first, then claude-plugins, then MRV-poc, then overseer), each with its `box mv` list and the text changes that `box mv` does not make.
+- The per-repository migration plans (codescout first, then claude-plugins, then MRV-poc, then external consumer), each with its `box mv` list and the text changes that `box mv` does not make.
 - The name `knowledge-log` (the peer chose it) against `log`.
 - Whether and when `windows` and the three client collections fold (optional, see above).
-- The home of the overseer's `overseer/rulings` and `project-notes` (a subject of the overseer, a change in its repository).
+- The home of the consumer's `knowledge/mining/rulings` and `project-notes` (a subject of the external consumer, a change in its repository).
 - The template default-box field in the template readme, and the text of the new `check` findings.
 
 ## Not verified

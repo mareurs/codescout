@@ -42,7 +42,7 @@ two places for good. This design moves everything, in steps, and ends with one p
   gaseste in sources.md"). It runs in the gate.
 - **The collection is `context-engineering/composition`**, made from the template `context-composition`
   (moved and renamed the same day: 751805b5c, ece10d4d6).
-- **Tool descriptions stay out of the project** (Broca, S1, earlier in the same session). This design
+- **Tool descriptions stay out of the project** (operator, S1, earlier in the same session). This design
   does not touch them.
 
 ## Goals
@@ -83,7 +83,7 @@ two places for good. This design moves everything, in steps, and ends with one p
 - Prompt text held in Rust string constants (`src/prompts/builders.rs` and others). It has no segments.
 - Removing the source files at the end. When every segment is `@box`, the files still give the order of
   the segments and the surfaces; whether that order moves into the box is a later decision.
-- The overseer repository.
+- The external consumer repository.
 
 ## Anti-goals
 
@@ -280,5 +280,5 @@ attach the text.
 - A step cannot stay byte-neutral (a text file would need different bytes than the segment): stop and
   ask; it is a prompt change.
 - Every segment is `@box`: decide whether the order of the segments moves into the box too.
-- The overseer wants its prompts in its own box the same way: the template carries the `compose` change,
+- The external consumer wants its prompts in its own box the same way: the template carries the `compose` change,
   the build side is per repository.

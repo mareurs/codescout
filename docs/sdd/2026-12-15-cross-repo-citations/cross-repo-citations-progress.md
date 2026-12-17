@@ -1,7 +1,7 @@
 # SDD ledger — plan: docs/superpowers/plans/2026-12-15-cross-repo-citations.md
 
 Worktree: .worktrees/cross-repo-citations, branch feat/cross-repo-citations, from experiments e4007bfac.
-Spec: docs/superpowers/specs/2026-12-15-cross-repo-citations-design.md (77c95f4f7). Decisions by the operator via Broca (code b4c360c8): option (b) read-only, note not error when the target is not served.
+Spec: docs/superpowers/specs/2026-12-15-cross-repo-citations-design.md (77c95f4f7). Decisions by the operator (code b4c360c8): option (b) read-only, note not error when the target is not served.
 
 ## Pre-flight table
 

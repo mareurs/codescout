@@ -13,13 +13,13 @@ status_since: 2026-12-13
 tool: box mv
 ---
 
-**What happened (2026-12-13):** `codescout box mv context-engineering/architecture context-engineering/composition` listed `docs/boxes/quality/bugs/2026-12-13-design-question-check-judges-an-anchor-against-the-working.md` (2 citations) and `docs/superpowers/specs/2026-12-13-context-map-box-design.md` (1 citation) as rewrites. Both name `context-engineering/architecture` of the overseer repository ("overseer repository", "The overseer repository solved this with a box, `context-engineering/architecture`"), not the collection of this repository. `--apply` rewrote them; I restored both from HEAD by hand and committed without them (ece10d4d6).
+**What happened (2026-12-13):** `codescout box mv context-engineering/architecture context-engineering/composition` listed `docs/boxes/quality/bugs/2026-12-13-design-question-check-judges-an-anchor-against-the-working.md` (2 citations) and `docs/superpowers/specs/2026-12-13-context-map-box-design.md` (1 citation) as rewrites. Both name `context-engineering/architecture` of the external consumer repository ("external consumer repository", "The external consumer repository solved this with a box, `context-engineering/architecture`"), not the collection of this repository. `--apply` rewrote them; I restored both from HEAD by hand and committed without them (ece10d4d6).
 
 **Why it matters:** the dry run showed it only as a count per file. An agent that trusts the printed commit line commits wrong citations into another repository's history.
 
 **Triage 2026-12-17 (not fixed):** the rewrite of an address lives in `rewrite_body` and `Rewriter` in src/librarian/lifecycle/relayout.rs, shared with other callers. A signal that a line names another repository (a `<repo>:` prefix, or the word repository near the address) is a text heuristic. A wrong guess leaves a real citation unrewritten, so the choice of signal is a design decision for the owner. A cheaper first step is to print the line a dry run would rewrite.
 
-**What would help:** a rewrite that names a place outside this repository is listed `by hand`, not rewritten. A qualified citation (`overseer:` or a sentence that names the overseer repository) is the signal; at least the dry run could print the line it would rewrite, so the agent sees the context.
+**What would help:** a rewrite that names a place outside this repository is listed `by hand`, not rewritten. A qualified citation (`external consumer:` or a sentence that names the external consumer repository) is the signal; at least the dry run could print the line it would rewrite, so the agent sees the context.
 
 
 ## Evidence (auto)

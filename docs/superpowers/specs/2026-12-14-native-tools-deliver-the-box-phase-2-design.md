@@ -4,7 +4,7 @@ Status: draft, 2026-12-14. Phase 2 of [`2026-12-08-native-tools-deliver-the-box-
 
 ## Intent
 
-Let an agent use native `Read`, `Edit` and `Write` on project files without a refusal or a redirect, and still receive the box entries anchored to the file. This follows the 2026-12-08 direction: the MCP tool surface shrinks, and the box (decisions, overseer) stays.
+Let an agent use native `Read`, `Edit` and `Write` on project files without a refusal or a redirect, and still receive the box entries anchored to the file. This follows the 2026-12-08 direction: the MCP tool surface shrinks, and the box (decisions, external consumer) stays.
 
 ## Goals
 
@@ -69,7 +69,7 @@ The plan built from this design covers Release A in full. Release B is one stub 
 
 | Approach | Trade-off | Verdict |
 |---|---|---|
-| Per-project key, flip later (this design) | Costs one temporary mode, against the Iron Law "one method". Touches no project in the window. | Chosen (operator's overseer, 2026-12-14, after a check that the window is open). |
+| Per-project key, flip later (this design) | Costs one temporary mode, against the Iron Law "one method". Touches no project in the window. | Chosen (operator's external consumer, 2026-12-14, after a check that the window is open). |
 | Global switch in one release | Simplest. Breaks precondition (ii) while the window is open. | Rejected now; it is Release B. |
 | Wait 8 days, then build | No temporary mode. Delays testing of the removal in production by a week. | Rejected: Release A can be built and tested outside the window. |
 | Reuse `block_reads: false` | No new key. Removes all six refusals and the Codex guard, and ignores the main-agent and subagent split. | Rejected: too wide. |

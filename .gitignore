@@ -74,6 +74,7 @@ crates/*/.codescout/native-provenance-v1.lock
 crates/*/.codescout/peer-audit.jsonl
 crates/*/.codescout/peers.toml
 crates/*/.codescout/private-memories/
+crates/*/.codescout/private-tokens.txt
 crates/*/.codescout/project.toml
 crates/*/.codescout/resident-private/
 crates/*/.codescout/tantivy/
@@ -103,6 +104,7 @@ tests/fixtures/*/.codescout/
 /scripts/node_modules/
 /scripts/package-lock.json
 .codescout/private-memories/
+/.codescout/private-tokens.txt
 /temp-docs/
 /.env
 /.claude/*

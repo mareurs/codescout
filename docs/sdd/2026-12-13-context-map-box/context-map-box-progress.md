@@ -1,6 +1,6 @@
 # SDD ledger — plan: /home/marius/work/claude/codescout/docs/superpowers/plans/2026-12-13-context-map-box.md
 Spec: docs/superpowers/specs/2026-12-13-context-map-box-design.md (reachable)
-Operator go: Broca (code e4d4ba71) chose Native execution on 2026-12-13.
+Operator go (code e4d4ba71) chose Native execution on 2026-12-13.
 Pre-flight: Task 1 produces the template and the Rust-const rule; Task 2 consumes the template; Tasks 3-5 consume the collection and the rule. No conflicts.
 Ruling: run in the shared checkout on branch `experiments` (not a worktree) — `box add` commits to the current branch and attachments are not committed in a linked worktree; CLAUDE.md prescribes path-only commits here — cost if wrong: commits sit among peers' commits.
 Ruling: no Rust production code in this plan, so the plan's scratch-repo commands and `codescout box ... check` runs are the tests; each is run for RED (refusal or flag) and GREEN — cost if wrong: none for code, a weaker proof for entries.

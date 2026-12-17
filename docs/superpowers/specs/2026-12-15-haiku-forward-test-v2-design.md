@@ -1,6 +1,6 @@
 # Haiku forward test, v2: plans without code literals
 
-Date: 2026-12-15. Status: approved to start by the operator's proxy (Broca) after the v1 result.
+Date: 2026-12-15. Status: approved to start by the operator's proxy after the v1 result.
 Extends [the v1 design](2026-12-14-haiku-forward-test-design.md); everything not stated here is as in v1.
 
 ## Why

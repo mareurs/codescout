@@ -18,6 +18,6 @@ tool: box
 
 No warning at filing time. Seen 2026-12-14: the owner of an s1-8 sheet filed it with no `units`, saw `hasUnits:false` in the API and read it as "no segment view". The readme did not say more, and the terminal then refused every row ("the repo of this item is unknown").
 
-State after the overseer commit e66a06d: the terminal no longer refuses a row of unknown repo, so this is low. A sheet with no `units` still has no timeline, and a row whose first cell is not a session id (for example `dev#11`) has no known repo for the private check.
+State after the external consumer commit e66a06d: the terminal no longer refuses a row of unknown repo, so this is low. A sheet with no `units` still has no timeline, and a row whose first cell is not a session id (for example `dev#11`) has no known repo for the private check.
 
 Wanted: `codescout box ... add --kind labeling-job` with no `units` prints one line saying what the page then lacks.

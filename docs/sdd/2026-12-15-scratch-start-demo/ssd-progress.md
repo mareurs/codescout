@@ -1,6 +1,6 @@
 # SDD ledger — plan: docs/superpowers/plans/2026-12-15-scratch-start-demo.md
 
-Spec: docs/superpowers/specs/2026-12-15-scratch-start-demo-design.md (approved 2026-12-15, approach B). Operator (Broca) approved the plan and execution method (subagent-driven) 2026-12-15.
+Spec: docs/superpowers/specs/2026-12-15-scratch-start-demo-design.md (approved 2026-12-15, approach B). Operator approved the plan and execution method (subagent-driven) 2026-12-15.
 Branches: codescout `feat/scratch-start-demo` (worktree `.worktrees/scratch-demo`, base ed33e80b8); claude-plugins `feat/scratch-start-demo-text` (worktree `/home/marius/work/claude/claude-plugins-scratch-demo`, base fa5ad12a of `main`).
 No push, no release, no merge without the operator's word.
 

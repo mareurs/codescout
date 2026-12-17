@@ -6,7 +6,7 @@ Status: draft, waits for approval. Date: 2026-12-13.
 
 An agent in a codescout session reads many texts: the server instructions, the tool descriptions, the guides, the status block, the hint after a tool call, a refusal message, `CLAUDE.md`, a box readme. Today nothing says for one of them who reads it, when it arrives, what feeds it and what it must not hold. `src/prompts/README.md` § Surfaces lists some of them as prose with no anchors. A text can change and no check notices.
 
-The overseer repository solved this with a box, `context-engineering/architecture`: one entry for each text, anchored at the file or symbol that holds it. `check` names an entry when its text changes. This design takes that idea into codescout with the mechanism codescout already has.
+The external consumer repository solved this with a box, `context-engineering/architecture`: one entry for each text, anchored at the file or symbol that holds it. `check` names an entry when its text changes. This design takes that idea into codescout with the mechanism codescout already has.
 
 ## Goals
 
@@ -30,13 +30,13 @@ The overseer repository solved this with a box, `context-engineering/architectur
 - An anchor is a path inside the repository, `path`, `path#symbol` or `path.md#heading`. `codescout box <key> add --anchor ../x` fails with ``has a `..` component``, and an absolute path fails with `is absolute`. A symlink that leaves the root fails with `Outside` (`src/librarian/lifecycle/anchor/prepare.rs`). Run on a scratch repository: both spellings refused, `f.md` accepted.
 - The anchored file must be tracked, not ignored, and equal to `HEAD`. The files in the first batch are tracked (`git ls-files`), among them `.codescout/system-prompt.md` and `CLAUDE.md`.
 - The hook texts (`[cs-hint]`, `[cs-verified]`) live in `../claude-plugins/codescout-companion/hooks/`. That is another repository, so no anchor can name them. That repository has its own `docs/boxes/`.
-- The overseer repository records this lesson: anchor each const that holds text, and the function that joins them, not the whole file. A whole-file anchor flags the entry for any change of the file. A function anchor misses a change of a const it reads.
+- The external consumer repository records this lesson: anchor each const that holds text, and the function that joins them, not the whole file. A whole-file anchor flags the entry for any change of the file. A function anchor misses a change of a const it reads.
 
 ## Approaches
 
 **A. One new collection `context-engineering/context-map`, one kind `surface` (picked).** A repository template `context-map`, copied from `adr` and `laws`. Decisions stay in `knowledge/adr`. Cost: a new surface for agents to learn, which the Iron Law asks us to name. It buys the one question "who reads this text" a place. It replaces the prose list in `src/prompts/README.md` § Surfaces, which then points to the box.
 
-**B. Copy the overseer box whole: `architecture` with `surface` and `decision`, plus a `lessons` collection.** Two collections and a second place for decisions. `lessons` overlaps `codescout/prompt-hamsa`, `codescout/tool-usage-patterns` and `knowledge/laws`. Rejected: it adds a second way to do two jobs that have a way.
+**B. Copy the external consumer box whole: `architecture` with `surface` and `decision`, plus a `lessons` collection.** Two collections and a second place for decisions. `lessons` overlaps `codescout/prompt-hamsa`, `codescout/tool-usage-patterns` and `knowledge/laws`. Rejected: it adds a second way to do two jobs that have a way.
 
 **C. Only extend `src/prompts/README.md` § Surfaces and add a test.** Cheap, but a test can check that a name exists, not that a meaning is unchanged. The anchor already does the second. Rejected.
 
@@ -90,7 +90,7 @@ The hook texts of the companion plugin come as a second step, as unanchored entr
 
 ## Left to the builder
 
-- The exact anchors and headings of the first batch, and whether a Rust `const` anchor works as the TypeScript one did in the overseer. Test one before the batch.
+- The exact anchors and headings of the first batch, and whether a Rust `const` anchor works as the TypeScript one did in the external consumer. Test one before the batch.
 - The wording of the template readme.
 - The one-line pointer in `src/prompts/README.md` § Surfaces, and the line in `CLAUDE.md` § Prompt Surface Consistency, in the same commit (that section requires it).
 
@@ -99,7 +99,7 @@ The hook texts of the companion plugin come as a second step, as unanchored entr
 1. `decision` kind left out: `knowledge/adr` exists.
 2. Collection under `knowledge`, not a new top box: it answers "what is true", like `laws` and `adr`.
 3. The first batch covers codescout only: no anchor can reach the plugin repository.
-4. The `Check:` line and the operator-only `validated` gate of the overseer are not in this design. They are later, separate steps.
+4. The `Check:` line and the operator-only `validated` gate of the external consumer are not in this design. They are later, separate steps.
 
 ## What this costs, by the Iron Law
 

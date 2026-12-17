@@ -16,7 +16,7 @@ when: later
 **The idea:** pick the collections of the block from what the session does, or from how the boxes are used, and not from a fixed rule. The operator named three inputs:
 - the work of the session: its first prompt or its task;
 - the use of the boxes: which collections sessions touched lately;
-- the oracle (`overseer oracle`, a primed agent that answers what exists and was decided here) could decide the pick at the start of a session, or again in the middle of one.
+- the oracle (`external consumer oracle`, a primed agent that answers what exists and was decided here) could decide the pick at the start of a session, or again in the middle of one.
 
 **What is missing:**
 - The hook runs once, at `SessionStart`, and not on `resume` or `compact`. A mid-session pick needs another trigger (a hook on the prompt or on a first box call). Not checked: which events a hook may use in each harness.

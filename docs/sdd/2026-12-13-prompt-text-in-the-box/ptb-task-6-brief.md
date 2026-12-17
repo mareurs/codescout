@@ -19,7 +19,7 @@
 - The box text folder is `docs/boxes/context-engineering/composition/files` (`BOX_TEXT_DIR`); a text file is any `*.md` in a folder directly under it.
 - The marker is the line `<!-- @box -->` (`BOX_MARKER`), legal only as the whole body of a segment.
 - A step is byte-neutral: every shipped surface after it equals the surface before it, byte for byte. A step that cannot be byte-neutral stops and asks the operator.
-- No prompt text changes. Tool descriptions are out of scope (Broca, S1).
+- No prompt text changes. Tool descriptions are out of scope (operator, S1).
 - `iron-laws-detail.md`, `librarian-runtime.md` and `scripting.md` are assembled like the others but are not migrated.
 - Every repository text is English. Commit each task by explicit path (`git commit -m ... -- <paths>`); the checkout is shared. Run `./scripts/gate.sh` before the plan is called done.
 - Template and collection copies of `scripts/` stay byte-identical (`tests/test_context_composition_copies.py`).

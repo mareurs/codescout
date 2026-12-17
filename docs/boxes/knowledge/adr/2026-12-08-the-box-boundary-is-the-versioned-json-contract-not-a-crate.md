@@ -14,15 +14,15 @@ status_since: 2026-12-08
 - Every Box v2 surface (`box context`, `ready --claim`, composite templates, `freeze`) is read through the `--json` read contract and its pinned key sets ([[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]]).
 - A separate `cs-box` crate waits until a repository other than codescout uses the box.
 
-**Context:** The overseer is the first outside reader, and both repositories now test the contract: codescout pins the key sets (`37ce43b24`), and the overseer asserts the keys and `schema_version` against the live binary (`overseer:6ec84e2`, `overseer:8802ce1`). Inside codescout, `cli` imports `librarian` 253 times and `tools` imports it 14 times, so a crate today is a large cut with no outside consumer to serve.
+**Context:** The external consumer is the first outside reader, and both repositories now test the contract: codescout pins the key sets (`37ce43b24`), and the external consumer asserts the keys and `schema_version` against the live binary (`consumer:6ec84e2`, `consumer:8802ce1`). Inside codescout, `cli` imports `librarian` 253 times and `tools` imports it 14 times, so a crate today is a large cut with no outside consumer to serve.
 
 **Alternatives considered:**
 - A `cs-box` crate now (blueprint §7.1). Rejected: no consumer needs it, and the product decision may change its edges.
-- No contract; outside readers parse what they find. Rejected: until 2026-12-05 the overseer's History test read captured fixtures (`tests/history-source.test.ts`), which cannot fail when the real output drifts.
+- No contract; outside readers parse what they find. Rejected: until 2026-12-05 the consumer's History test read captured fixtures (`tests/history-source.test.ts`), which cannot fail when the real output drifts.
 
 **Consequences:** Easier: the box's inside can change while the contract holds. Harder: the box keeps the code-intel dependencies in its build, and every new read surface must extend the pinned key sets.
 
-**Change scenario absorbed:** a box JSON change that would break the overseer is caught by the pinned-key test before release.
+**Change scenario absorbed:** a box JSON change that would break the external consumer is caught by the pinned-key test before release.
 
 **Revisit when:** the outside-repository box run shows real use ([[2026-12-04-validation-backlog-stage-4b-hard-task-eval-non-codescout-box]]), or a second outside reader appears.
 

@@ -527,8 +527,8 @@ mod tests {
     }
 
     // Collections with entries: the `N more` row names the largest. Tree f: topics
-    // `development-commands`, `gotchas`; collections with their entry counts `overseer/design`
-    // (43), `overseer/residuals` (29), `project-notes/ideas` (0), `quality/frictions` (7),
+    // `development-commands`, `gotchas`; collections with their entry counts `product/design`
+    // (43), `product/residuals` (29), `project-notes/ideas` (0), `quality/frictions` (7),
     // `raw/notes` (5), `raw/reports` (12), `runtime/runtime` (60).
     // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree f>
     #[test]
@@ -536,8 +536,8 @@ mod tests {
         let src = MapSources {
             memories: mem(&["development-commands", "gotchas"]),
             boxes: vec![
-                n("overseer/design", 43),
-                n("overseer/residuals", 29),
+                n("product/design", 43),
+                n("product/residuals", 29),
                 n("project-notes/ideas", 0),
                 n("quality/frictions", 7),
                 n("raw/notes", 5),
@@ -551,7 +551,7 @@ mod tests {
 - commands: memory development-commands\n\
 - traps: memory gotchas\n\
 - frictions: codescout box quality/frictions\n\
-- 6 more: overseer/design, overseer/residuals, raw/reports (codescout box)\n\
+- 6 more: product/design, product/residuals, raw/reports (codescout box)\n\
 - anything else to record: codescout box add";
         assert_eq!(render(&src), golden);
     }

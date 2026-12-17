@@ -13,4 +13,4 @@ status_since: 2026-12-17
 tool: box
 ---
 
-In overseer/residuals (statuses open, waiting, fixed, accepted, dropped, superseded): box add --revisit_by 2026-12-24 printed ignored --revisit_by; edit with JSON fields.revisit_by refused: status open takes no revisit_by date, remove revisit_by; the same for status waiting. The refusal does not say which status takes the field or how a collection declares one. Workaround: the date went into the body.
+In consumer/residuals (statuses open, waiting, fixed, accepted, dropped, superseded): box add --revisit_by 2026-12-24 printed ignored --revisit_by; edit with JSON fields.revisit_by refused: status open takes no revisit_by date, remove revisit_by; the same for status waiting. The refusal does not say which status takes the field or how a collection declares one. Workaround: the date went into the body.

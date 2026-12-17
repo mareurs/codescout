@@ -1,6 +1,6 @@
 # `codescout call` runs server tools: a second registry, first name `search_by_description`
 
-Date: 2026-12-14. Status: approved by the operator (through Broca, code af5a4ea1) on 2026-12-14. Branch `feat/call-server-tools`.
+Date: 2026-12-14. Status: approved by the operator (code af5a4ea1) on 2026-12-14. Branch `feat/call-server-tools`.
 
 ## Intent and why
 
