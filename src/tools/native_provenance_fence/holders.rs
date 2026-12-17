@@ -452,6 +452,12 @@ not a lock line at all
     /// The cited test of the `provenance_fence.holders_listed` probe row. More processes hold the
     /// file open than the message lists, so the text `describe` returns must say the list was cut:
     /// a short list that reads as the whole set would send the reader after the wrong holder.
+    ///
+    /// The 400 ms scan limit also sets the cut flag. On a loaded machine it can cut the search
+    /// before the first holder is found, and the text then says `stopped early and found none`
+    /// (pinned by `render_says_a_search_that_was_cut_and_found_nothing_stopped_early`). That text
+    /// says the list is not the whole set, so it is accepted; a text with neither phrase is the
+    /// missing flag this test exists to catch.
     #[test]
     fn describe_says_and_more_when_more_processes_hold_the_file_than_it_lists() {
         use std::process::{Command, Stdio};
@@ -475,7 +481,7 @@ not a lock line at all
             let _ = child.wait();
         }
         assert!(
-            text.contains("and more"),
+            text.contains("and more") || text.contains("stopped early and found none"),
             "the list was cut and the text must say so: {text}"
         );
     }

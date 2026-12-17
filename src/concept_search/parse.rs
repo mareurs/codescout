@@ -869,13 +869,31 @@ mod tests {
         let out: String = (0..200_000)
             .map(|i| format!("src/dir/file_{}.rs:{}:fn x() {{}}\n", i % 20_000, i))
             .collect();
+        // A linear pass over the same text, timed in this run. The load of the machine scales it and
+        // the call under test alike, so the bound below holds on a loaded gate lane; an absolute
+        // bound measured the load (7 to 10 s against 2 s on two cores shared with 128 busy loops).
+        // Measured 2026-12-17: the call takes 1.0 to 1.4 times the pass, loaded or not; a scan of the
+        // files per line takes 111 times (12.9 s against 116 ms). The bound sits between them.
+        let reference_start = std::time::Instant::now();
+        let distinct = out
+            .lines()
+            .map(|l| l.split(':').next().unwrap_or(l))
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        let reference = reference_start
+            .elapsed()
+            .max(std::time::Duration::from_millis(1));
+        assert_eq!(distinct, 20_000);
         let start = std::time::Instant::now();
         let h = hits_from_command_output(Some(&out), Some(0), false).unwrap();
         let took = start.elapsed();
         assert_eq!((h.lines, h.files.len()), (200_000, 20_000));
         assert_eq!(h.files[0], "src/dir/file_0.rs");
         assert_eq!(h.files[1], "src/dir/file_1.rs");
-        assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
+        assert!(
+            took < reference * 20,
+            "took {took:?} against a linear pass of {reference:?}"
+        );
     }
 
     #[test]
