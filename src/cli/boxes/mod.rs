@@ -429,6 +429,26 @@ fn run_a_verb(
     if asks_for_help(args) {
         return help(json, root, Some(key), Some(verb));
     }
+    // `box list <collection>`: the key slot held the verb, so `root_form` moved the call to the root
+    // ledger and the word after `list` came along as an argument. A word that names a box or a
+    // collection says which one to list; read it so, and say so. Any other word stays an ignored
+    // argument, as `list_args` notes.
+    if args.root_form && verb == "list" {
+        if let Some(target) = args.args.first().filter(|w| root::names_a_target(root, w)) {
+            let aimed = BoxArgs {
+                key: Some(target.clone()),
+                args: args.args[1..].to_vec(),
+                root_form: false,
+                ..args.clone()
+            };
+            let out = run_a_verb(&aimed, root, target, verb, exe, json, reason, session)?;
+            return Ok(read::with_notes(
+                out,
+                &[format!("read `list {target}` as `box {target} list`")],
+                json,
+            ));
+        }
+    }
     // At a box key the verb of the whole box (`docs/boxes/<box>/scripts/<verb>.py`) comes first,
     // before a box of one collection is sent to it and before the collections are asked for the
     // verb. A core name is never a box verb, and neither is a natural verb of the one collection.
@@ -1793,6 +1813,65 @@ mod tests {
         assert_eq!(out.code, 0, "find after the move: {}", out.stdout);
         assert!(out.stdout.contains("okapi-sighting-note"), "{}", out.stdout);
         assert!(out.stdout.contains("harness/evals/old"), "{}", out.stdout);
+    }
+
+    /// `box list <collection>` is what an agent types after `git branch list` or `ls <dir>`. The word
+    /// after `list` names a collection, so the call lists that collection and says how it read it;
+    /// before, the word was ignored and the root ledger came back, with a note at the very end.
+    /// docs/boxes/quality/frictions/2026-12-17-box-list-with-the-collection-after-the-verb-prints-an-empty.md
+    #[tokio::test]
+    async fn list_with_the_collection_after_the_verb_lists_that_collection() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        for leaf in ["cm", "recon"] {
+            let out = drive(
+                &root,
+                "new",
+                "worklog",
+                &[&format!("harness/evals/{leaf}"), "--title", leaf],
+            )
+            .await;
+            assert_eq!(out.code, 0, "new {leaf}: {}", out.stdout);
+        }
+        let out = drive(
+            &root,
+            "cm",
+            "add",
+            &["--kind", "friction", "--title", "Zebra crossing note"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "add to cm: {}", out.stdout);
+        let out = drive(
+            &root,
+            "recon",
+            "add",
+            &["--kind", "friction", "--title", "Giraffe census note"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "add to recon: {}", out.stdout);
+
+        for typed in ["harness/evals/recon", "recon"] {
+            let out = drive(&root, "list", typed, &[]).await;
+            assert_eq!(out.code, 0, "list {typed}: {}", out.stdout);
+            assert!(
+                out.stdout.contains("giraffe-census-note"),
+                "`list {typed}` must list that collection:\n{}",
+                out.stdout
+            );
+            assert!(
+                !out.stdout.contains("zebra-crossing-note"),
+                "`list {typed}` must not list another collection:\n{}",
+                out.stdout
+            );
+            assert!(
+                out.stdout
+                    .contains(&format!("read `list {typed}` as `box {typed} list`")),
+                "the answer must say how the call was read:\n{}",
+                out.stdout
+            );
+        }
+        // A filter after the collection still filters that collection.
+        let out = drive(&root, "list", "recon", &["--status", "open"]).await;
+        assert!(out.stdout.contains("giraffe-census-note"), "{}", out.stdout);
     }
 
     /// A checkout (a `.git` folder is enough) with one collection of the old layout.
