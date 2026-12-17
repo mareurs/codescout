@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: The census I built to validate the ADR cannot see the population the ADR is about
+closed: 2026-12-17
 created: 2026-09-21
 entry_kind: friction
-status_since: 2026-09-21
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-6 — The census I built to validate the ADR cannot see the population the ADR is about
@@ -45,3 +48,7 @@ Two classification claims fell with it. *"8 unmeasurable, all params-backed"* is
 **The remedy is the probe, not a corrected number.** Figures are deliberately given as approximations above; run `python3 scripts/probe-ledger-entry-loss.py` and read the classification, which states its own counting rule and refuses to let an all-zero result read as "nothing was lost".
 
 And one premise of that work was wrong: the original census harness did **not** die in a scratchpad. It survived, was re-run at `96e4498d` beside the new probe, and is what made the three-way disagreement visible instead of a silent divergence.
+
+## Closed
+
+Swept 2026-12-17 (D16). The probe the entry asked for exists: docs/boxes/runtime/probes/files/2026-11-26-did-a-ledger-lose-entries-ids-allocated-against-entries/probe-ledger-entry-loss.py (509864199, f318bc2ab). Its probe entry states its blindness to params-backed ledgers.
