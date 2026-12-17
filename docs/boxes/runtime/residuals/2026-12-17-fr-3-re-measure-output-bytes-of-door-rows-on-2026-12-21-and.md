@@ -26,3 +26,7 @@ sqlite3 -readonly ./.codescout/usage.db "select tool_name, count(*), sum(output_
 - NULL on a success row: file one bug that names the tool and the path, and keep FR-3 `open`.
 
 **Also open:** the 3,297 `call:box` rows with NULL from 2026-11-26 to 2026-12-17 were not examined. Check whether they are errors or a path that skips `with_output_bytes` in `src/cli/boxes/mod.rs`.
+
+## Now
+
+Early reading, 2026-12-17 17:30 UTC, after the server restart (server build `51135b3b1`, which contains `1f842f9bb`): from 17:00 UTC the door rows hold `call:box` success 1,293 with 0 NULL, `call:doc` success 23 with 0 NULL, `call:box` error 5 with 5 NULL (exit code 2 refusals, NULL by design). The server rows (`claude-code`) hold 51 with 0 NULL. No `call:search_by_description` or `call:librarian` row yet, so those two paths are not seen on a live row. The 2026-12-21 re-measure still stands: it needs those two tools and a few days of mixed use.
