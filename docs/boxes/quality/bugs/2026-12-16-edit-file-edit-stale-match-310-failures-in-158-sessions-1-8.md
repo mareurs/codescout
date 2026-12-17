@@ -11,11 +11,12 @@ log:
 - '2026-12-16 edited:unverified codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 - '2026-12-16 edited:related codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 - '2026-12-16 edited:unverified codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-17 edited:unverified codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 related:
 - '2026-12-16-edit-file-batch-edits-matches-exactly-only-none-of-the'
 severity: low
 status_since: 2026-12-16
-unverified: what changed the file in the 46 rows where the identical old_string succeeded on the very next call with no codescout write in between (an external writer is the candidate; native writes are not recorded); whether the 73 different-text retries copied text that was never in the file
+unverified: whether the 73 different-text retries copied text that was never in the file; the other 28 of the 76 identical-first-old_string rows (calls came between) were not re-tested with the failing-edit comparison; stale_retry.py compares first old_strings only
 ---
 
 ## Summary
@@ -72,11 +73,11 @@ Four more scripts ran on the same window. They narrow the cause. Scripts attache
 
 **2. Is it a race with a write that just ended?** (`stale_race.py`.) No. The gap between a failing call and the latest earlier write of the same file, any session, matches the gap of the 15,649 successful `edit_file` calls: 0.1 to 2 s 5.8% against 12.2%, 2 to 60 s 31.3% against 29.0%, over 60 s 43.2% against 41.4%, no earlier write 19.7% against 17.4%. No failing call overlaps a write in time.
 
-**3. How do agents recover?** (`stale_retry.py`.) 275 of 310 rows (88.7%) are followed by a successful edit of the same file within 10 minutes; in 238 of those no `read_file` came first. Against the failing `old_string`, the retry is identical in 73 rows, similar in 69, different only in whitespace in 52, a different edit in 39, a shorter piece in 22, a longer one in 4, an `edit_code` call in 13, not comparable in 3.
+**3. How do agents recover?** (`stale_retry.py`.) 275 of 310 rows (88.7%) are followed by a successful edit of the same file within 10 minutes; in 238 of those no `read_file` came first. Against the failing `old_string`, the retry is identical in 73 rows, similar in 69, different only in whitespace in 52, a different edit in 39, a shorter piece in 22, a longer one in 4, an `edit_code` call in 13, not comparable in 3. **Caveat (2026-12-17):** `stale_retry.py` compares only the first `old_string` of each call (`fo[0]` against `so[0]`), so for a batch whose failing edit is not the first, "identical" and "similar" describe an edit that passed. Read this breakdown as a count of first edits, not of failing edits, until it is re-run with the failing index (`cause46_failing_edit.py` shows how).
 
 **4. Two groups stand out.** (`stale_deep.py`.)
 - *Whitespace only (53 rows).* 47 differ in leading indentation, 5 in line count, 1 in spacing inside a line. 43 of the 47 are batch `edits[]` calls and 42 are `.rs` files. The batch path has no whitespace-normalized fallback: see `2026-12-16-edit-file-batch-edits-matches-exactly-only-none-of-the`. Batch calls fail in 3.91% of calls (167 of 4,267) and single calls in 1.13% (143 of 12,615).
-- *The same `old_string` succeeds on the next try (76 rows).* Same `path` and `workspace` argument in all 76. The gap from failure to success has a median of 8 s (p90 17 s). In 46 the next call of the session is the retry. In 30 other calls came between: 22 only reads, greps or other files, 7 with a `run_command`, 3 with an own write of the same file (flags overlap). `edit_file` reads the file from disk on every call (`read_edit_target`, `src/tools/edit_file/mod.rs:871`), so there is no cache to blame. The bytes of the file changed, or something else differed, and usage.db records no codescout write that did it. An external writer (a native `Edit` or `Write`, an editor, a formatter, `git`) is the open candidate. Native writes are not in the data.
+- *The same `old_string` succeeds on the next try: an artifact of the comparison (corrected 2026-12-17).* `stale_deep.py` compared only the FIRST `old_string` of each call. A batch aborts on the one edit that misses (`edit[5]: old_string not found … Batch aborted`), so the first edit of the retry is identical even when the edit that failed was changed. `cause46_failing_edit.py` compares the edit the error names. Of the 48 pairs where the next call of the session is a successful retry of the same file with the same first `old_string` (the 46 of 2026-12-16 plus two new rows), 46 failed at an index above 0 and 2 at index 0. The failing edit was changed in 18, differed by whitespace only in 29, and in 1 the `old_string` was kept while the `heading` changed (a markdown `edits[0]` with heading `"^"`, retried with the real title). So every one of the 48 retries changed something. All 48 are batch calls, with no write between and no external writer needed. The 29 whitespace-only rows are the group that the batch recovery of `6c372e063` now handles. The other 28 of the original 76 (calls came between) used the same first-`old_string` comparison and were not re-tested.
 
 ## Evidence
 
@@ -100,6 +101,6 @@ None.
 
 ## Resume
 
-1. Find what changed the file in the 46 rows where the same call succeeded on the next try and the session made no call in between. Start with the time of each failure against `git reflog`, the editor and hook logs, and native `Edit` or `Write` rows from the `codescout box at` hook (20 native rows exist). If another writer is the cause, the refusal cannot fix it; a note in the hint may help.
-2. For the 73 `different text` and `similar` retries, compare the failing `old_string` with the file text at that moment (`git show <sha>:<path>`) to see whether the agent copied text that was never there.
+1. Closed 2026-12-17: the 46 identical-`old_string` retries are not identical (see the corrected bullet above). No external writer is needed. Do not search the reflog or hook logs for them.
+2. For the 73 `different text` and `similar` retries, compare the failing `old_string` with the file text at that moment (`git show <sha>:<path>`) to see whether the agent copied text that was never there. Re-test the 28 other `identical` rows with the failing-edit comparison (`cause46_failing_edit.py`, adapted to drop the next-call filter).
 3. Re-run the four scripts after the batch fix lands. The expected result is a batch rate near the single rate (about 1%).
