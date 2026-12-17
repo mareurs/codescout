@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: trackers check reports earlier entries that a second tracker's apply touched in an existing collection
+closed: 2026-12-17
 created: 2026-11-28
 entry_kind: friction
 log:
 - '2026-11-28 open created codescout:9d8e9cfc-218b-433f-bfe5-3d547c06d7c4'
-status_since: 2026-11-28
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 **Seen:** 2026-11-28, moving the second Pika tracker (`codescout-usage-hookify`, 16 records) into the collection `codescout/pika` that already held the first tracker's 29 entries (`codescout-usage-frictions`, committed).
@@ -18,3 +20,7 @@ status_since: 2026-11-28
 **Do now:** read the 3 files' diff (`git diff -U0`): only citation lines changed. Treat the 3 lines as known, say so in the review, commit.
 
 **Fix wanted in core:** `check` should skip a file in the collection whose entry key is not in the plan when the only change `apply` made is a citation rewrite.
+
+## Closed
+
+Swept 2026-12-17. Fixed in d17625de5 (same_entry).

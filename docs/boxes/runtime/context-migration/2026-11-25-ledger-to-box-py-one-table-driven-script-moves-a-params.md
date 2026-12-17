@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'ledger-to-box.py: one table-driven script moves a params ledger into a box (E7b-3)'
+closed: 2026-12-17
 created: 2026-11-25
 entry_kind: script
 log:
 - '2026-11-25 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-25
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 **Where:** `docs/research/data/2026-11-26-e7b3-ledger-to-box.py` (plan `docs/superpowers/plans/2026-11-26-artifact-identity-plan-e7b3-params-ledgers-into-boxes.md`). Run from the repository root: `python3 -I <script> <ledger>|all <mode>`.
@@ -20,3 +22,7 @@ status_since: 2026-11-25
 **Why this and not `trackers apply`:** `trackers apply` moves the text and drops the typed fields and the status of the params row (see the lesson on `claim-decay`). `verify` is the evidence that nothing was lost.
 
 **Limit:** a 16-hex id in an entry that nothing resolves is refused by the commit guard `dead-artifact-ids`; list it in the ledger's `dead` map and the script fences it.
+
+## Closed
+
+Swept 2026-12-17. The script exists (docs/research/data/2026-11-26-e7b3-ledger-to-box.py), its target boxes exist, and the source ledgers are gone from docs/trackers.

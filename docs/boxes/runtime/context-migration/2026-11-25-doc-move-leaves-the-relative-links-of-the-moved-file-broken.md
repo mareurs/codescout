@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: doc(move) leaves the relative links of the moved file broken and rewrites no relative citation
+closed: 2026-12-17
 created: 2026-11-25
 entry_kind: friction
 log:
 - '2026-11-25 open created codescout:166477e8-bb8f-48f9-9305-fb2060dc9977'
-status_since: 2026-11-25
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 **What happened:** `doc(move)` of a flat tracker from `docs/trackers/` to `docs/research/` mints a new id and rewrites key citations only (`key_citations_rewritten: []` in every move). It does not rewrite the relative markdown links inside the moved file, and it does not rewrite relative or path citations in other files. It only lists them in `inbound_path_citations`.
@@ -16,3 +18,7 @@ status_since: 2026-11-25
 **Cost:** a helper script (`mv.py`, attached to the design lesson of this box) that rewrites inbound citations in three spellings (full path, relative path, id) and the outbound links. Without it, each move needs the operator to repair links by hand.
 
 **Wanted:** one move verb that does the whole job and checks that every relative link of the moved file and of each citing file still resolves.
+
+## Closed
+
+**Promoted to:** [[2026-12-17-doc-move-leaves-the-relative-links-of-the-moved-file-broken]]
