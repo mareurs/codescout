@@ -29,7 +29,7 @@ topics:
 | id | class | question | truth |
 |---|---|---|---|
 | Q1 | filed | Is there a filed decision on whether the box boundary is a crate or a JSON contract, and what does it say? | `[[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]]`: the boundary is the versioned `--json` contract, not a crate |
-| Q2 | filed | Where do decisions and tasks live, in overseer.db or in boxes, and is that decided? | `[[2026-12-08-codescout-boxes-are-the-one-record-of-decisions-and-tasks]]`: boxes are the one record; overseer.db keeps only operational state |
+| Q2 | filed | Where do decisions and tasks live, in consumer.db or in boxes, and is that decided? | `[[2026-12-08-codescout-boxes-are-the-one-record-of-decisions-and-tasks]]`: boxes are the one record; consumer.db keeps only operational state |
 | Q3 | filed | When a box verb gets input that is slightly wrong, does it refuse or do what the agent meant, and is that decided? | `[[2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it]]`: it does what the agent meant and says what it understood |
 | Q4 | filed | Is there a filed bug about a commit of a shared tracker file that carries another session's uncommitted edits, and what is its status? | `[[2026-11-24-a-commit-of-a-shared-tracker-file-carries-another-session-s]]`, status open on 2026-12-14 |
 | Q5 | filed | Is there a filed bug about a Codex subagent that gets its own codescout server process, and what is its status? | `[[2026-12-02-codex-a-subagent-gets-its-own-codescout-server-process-and]]`, status open on 2026-12-14 |

@@ -246,6 +246,12 @@ jobs:
       # committer identity, python3 + git only). 39 assertions, one per production change; it is also
       # what `--no-verify` cannot skip, because CI runs it on every push.
       - run: bash tests/pre-commit-ledger-growth.sh
+      # Private-token leak-guard over tracked contents and `git ls-files` paths.
+      # No private tokens are hardcoded in this repository; CI supplies them via secret if set.
+      - name: Private-token leak-guard (tracked contents and paths)
+        env:
+          CODESCOUT_PRIVATE_TOKENS: ${{ secrets.CODESCOUT_PRIVATE_TOKENS }}
+        run: python3 scripts/pre-commit-private-tokens.py --all
 
   # ITS OWN JOB, same reason as `push-guard-tests` above: `shell-tests` is a known-
   # flaky lane, and this suite's assertions are verdicts about ATTRIBUTION -- the one
@@ -564,6 +570,10 @@ jobs:
       - run: cargo nextest run --features server-stack --no-fail-fast
       - if: ${{ !cancelled() }}
         run: cargo test --doc --features server-stack
+      - name: Umbrella-free box check and OSS boundary leak-guard
+        env:
+          CODESCOUT_PRIVATE_TOKENS: ${{ secrets.CODESCOUT_PRIVATE_TOKENS }}
+        run: python3 scripts/pre-commit-private-tokens.py --all --box-check --codescout-bin target/debug/codescout
 
   # Build lanes for the opt-in features nothing else builds.
   #

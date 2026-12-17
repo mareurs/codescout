@@ -15,7 +15,7 @@ anchors:
 
 ## Intent
 
-The operator is shrinking codescout's MCP tool surface and the harness around it, slowly, because their weight now costs more than it returns. The native tools `Read`, `Edit` and `Write` will come back into use. Three things must survive the shrink: the box, the decision lifecycle and the overseer.
+The operator is shrinking codescout's MCP tool surface and the harness around it, slowly, because their weight now costs more than it returns. The native tools `Read`, `Edit` and `Write` will come back into use. Three things must survive the shrink: the box, the decision lifecycle and the external consumer.
 
 Today a box entry anchored at a file reaches the agent only inside the response of a codescout MCP call that names the file. When an agent reads or edits that file with a native tool, nothing arrives. This design moves the delivery to a place that every call can reach: one Rust function, a `codescout box` CLI verb over it, and the companion mod's existing post-call path.
 
@@ -48,7 +48,7 @@ This design is a sibling of `docs/superpowers/plans/2026-12-08-four-mcp-tools-le
 - A route for the three call-triggered engines (`session-opener`, `guide-sections`, `operator-rules`). A native call does not carry them. This is a known gap; it matters only if the MCP surface shrinks to zero. Record it, do not solve it here.
 - A Codex hook. The verb is harness-neutral, so a Codex hook can call it later.
 - A daemon, a socket or a persistent anchored index across processes. The index cached on disk, keyed by the existing `fingerprint`, is the named next step if the Phase 1 p95 is over the threshold; it is not built in Phase 1.
-- Any change to the box read contract (`box decisions --json`, `box timeline --json`, `schema_version` 1) that the overseer depends on.
+- Any change to the box read contract (`box decisions --json`, `box timeline --json`, `schema_version` 1) that the external consumer depends on.
 
 ## Anti-goals (a failure even if it works)
 
@@ -84,7 +84,7 @@ This design is a sibling of `docs/superpowers/plans/2026-12-08-four-mcp-tools-le
 
 - The gate-2 window on MRV-poc reaches 7 days at 2026-12-09 07:44 UTC (the scratch entry rounds it to 08:00); its read is judged by the rule fixed in `cd26f6f20`. No release that changes delivery reaches MRV-poc before that read is recorded, so the exact minute does not matter.
 - `s2_live_measure.py` drops rows from a dirty or pre-engine build by `codescout_sha` and `codescout_dirty`. A native row must carry both, as an MCP row does.
-- The overseer reads only the box CLI's JSON contract. Nothing here changes it.
+- The external consumer reads only the box CLI's JSON contract. Nothing here changes it.
 - In Phase 1, `s2_live_measure.py` reads the `deliveries_json` of every row but its `EDIT` set has no `native:Edit` or `native:Write`. Where a native Edit is allowed, a pair's deliveries can be followed by edits S2 does not count, so the measure reads low. The pre-registered rule is unchanged; Phase 2 adds the native names (D7).
 - Repository text is English. Agent-facing text states the current situation only.
 

@@ -6,7 +6,7 @@ summary: 'Learn how a harness builds the context of its agents, and map how code
 
 # Context engineering
 
-A learning sphere: one unit that learns how a harness builds the context of its agents, and turns what it learns into rules for codescout. The model is the box of the same name in the overseer repository ([[overseer/2026-12-12-a-learning-sphere-one-self-managed-box-that-captures-live]]).
+A learning sphere: one unit that learns how a harness builds the context of its agents, and turns what it learns into rules for codescout.
 
 ## The loop
 

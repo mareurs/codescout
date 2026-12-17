@@ -27,7 +27,7 @@ status_since: 2026-12-13
 
 ## Now
 
-Measured 2026-12-11 (read-only), `~/.cache/codescout-resident/codescout`: 135 directories, 107.6 GiB of disk blocks. Classes, first match wins; "cited" = the directory name appears in a tracked file of codescout, claude-plugins, overseer, researcher or llm-proxy, or in a memory; "sealed" = a seal or manifest file in the top two levels.
+Measured 2026-12-11 (read-only), `~/.cache/codescout-resident/codescout`: 135 directories, 107.6 GiB of disk blocks. Classes, first match wins; "cited" = the directory name appears in a tracked file of codescout, claude-plugins, external consumer, researcher or llm-proxy, or in a memory; "sealed" = a seal or manifest file in the top two levels.
 
 | class | dirs | GiB |
 |---|---|---|

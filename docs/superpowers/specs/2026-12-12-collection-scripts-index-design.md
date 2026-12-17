@@ -2,7 +2,7 @@
 
 Status: approved by the operator in conversation, 2026-12-12.
 Source: idea entry `2026-12-12-codescout-a-collection-may-hold-scripts-with-a-scripts-index`, in the
-`overseer` repository (`docs/boxes/overseer/horizon/`). Overseer asked; this repository builds it.
+`consumer` repository (`docs/boxes/consumer/horizon/`). External consumer asked; this repository builds it.
 
 ## Intent
 
@@ -91,5 +91,5 @@ Built-in templates ship no scripts.
 - The exact grammar of the readme line that names the index.
 - The wording of the three findings, and the prompt surfaces and `.codescout/harness.md` text that
   the change must update in the same commit (`src/prompts/README.md`).
-- After the build, a notice to the `overseer` session, so that it fills `scripts/index.md` for
+- After the build, a notice to the `consumer` session, so that it fills `scripts/index.md` for
   `fury/measures` and closes its idea entry.

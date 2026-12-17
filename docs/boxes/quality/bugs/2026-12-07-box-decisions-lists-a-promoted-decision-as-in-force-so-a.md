@@ -15,7 +15,7 @@ severity: med
 status_since: 2026-12-07
 ---
 
-**Summary:** `codescout box decisions` treats only `superseded` and `dropped` as ending a decision's force. A sprint box ends a decision as `promoted` (its readme: "It ends `promoted` to `adr`"), so a promoted decision is listed as in force in the sprint box and again in the box it went to. A decision promoted to a residual (taken out of force on purpose) also stays listed as in force. Readers affected: an agent reading `decisions`, and the overseer, which reads `box decisions --json` as "what is in force".
+**Summary:** `codescout box decisions` treats only `superseded` and `dropped` as ending a decision's force. A sprint box ends a decision as `promoted` (its readme: "It ends `promoted` to `adr`"), so a promoted decision is listed as in force in the sprint box and again in the box it went to. A decision promoted to a residual (taken out of force on purpose) also stays listed as in force. Readers affected: an agent reading `decisions`, and the external consumer, which reads `box decisions --json` as "what is in force".
 
 **Symptom:** after promoting two decisions on 2026-12-07:
 ```
@@ -35,7 +35,7 @@ The first one is also `accepted` in `knowledge/adr` as `2026-12-07-codescout-pub
 
 **Tests added:** none.
 
-**Resume:** decide the reading; then a failing test in `src/librarian/lifecycle/timeline/tests.rs` with a `promoted` decision, and tell the overseer if its History view counts change.
+**Resume:** decide the reading; then a failing test in `src/librarian/lifecycle/timeline/tests.rs` with a `promoted` decision, and tell the external consumer if its History view counts change.
 
 ## Fix provenance
 
@@ -44,4 +44,4 @@ The first one is also `accepted` in `knowledge/adr` as `2026-12-07-codescout-pub
 
 ## Closed
 
-Fixed in 711fdc489: `promoted` is a third ending (in_force, left_force_on), and a citer of a promoted decision is suspect with Ended::PromotedTo naming the `**Promoted to:**` target. Regression test: src/librarian/lifecycle/timeline/tests.rs a_promoted_decision_leaves_force_and_names_where_it_went (red on `assertion failed: !in_force(b)` before the fix). Verified with a binary built from the fix: carbon-migration 7 -> 5 in force; after repointing three citations, 0 suspect. `done` stays in force (pinned by an existing test). The overseer skips timeline rows whose status is not superseded or dropped (../overseer/src/sources/history.ts:225), so a promoted decision shows only at its target there.
+Fixed in 711fdc489: `promoted` is a third ending (in_force, left_force_on), and a citer of a promoted decision is suspect with Ended::PromotedTo naming the `**Promoted to:**` target. Regression test: src/librarian/lifecycle/timeline/tests.rs a_promoted_decision_leaves_force_and_names_where_it_went (red on `assertion failed: !in_force(b)` before the fix). Verified with a binary built from the fix: carbon-migration 7 -> 5 in force; after repointing three citations, 0 suspect. `done` stays in force (pinned by an existing test). The external consumer skips timeline rows whose status is not superseded or dropped (../consumer/src/sources/history.ts:225), so a promoted decision shows only at its target there.

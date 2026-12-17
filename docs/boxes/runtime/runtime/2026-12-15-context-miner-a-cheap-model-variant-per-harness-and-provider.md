@@ -20,6 +20,6 @@ topics:
 - For each: the agent-definition format, the model id of the cheap tier, and how guide + lessons reach the miner when the harness has no SubagentStart hook (the `codescout guide context-miner` CLI from Task 2 is the neutral source).
 - Whether the eval (Task 6 Step 4) runs once per model tier.
 - The operator answered on 2026-12-14: Luna is OpenAI and Hydrogen is Gemini; the work is parked until the operator takes it up. The model ids are not mapped yet.
-- Freehand (overseer harness/architecture) found that presets help weaker models: a cheap tier may need more structure than a frontier one, so measure each tier.
+- Freehand (external consumer harness/architecture) found that presets help weaker models: a cheap tier may need more structure than a frontier one, so measure each tier.
 
 **Promoted from:** scratch box of session a5e0a5d8-272a-495c-b0fb-f7cdc17533f8, entry 2026-12-13-context-miner-a-cheap-model-variant-per-harness-and-provider

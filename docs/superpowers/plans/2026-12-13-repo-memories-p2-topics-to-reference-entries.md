@@ -20,7 +20,7 @@
 
 - Move by group, never all at once (ADR alternative B, the rewrite trap).
 - Do not push. Commit by pathspec in this shared checkout.
-- Keep `codescout box` and its `--json` read contract stable: the overseer reads `box decisions --json` and `box timeline --json`.
+- Keep `codescout box` and its `--json` read contract stable: the external consumer reads `box decisions --json` and `box timeline --json`.
 - An entry is at most 8192 B (`entry_cap`). A body over it is cut at `## ` headings; a body with none is refused.
 - No topic moves before the inventory lists who cites it, and the inventory is re-run first.
 - Pass for a moved topic (S3): no read of it ends without a route to its entry.
@@ -28,7 +28,7 @@
 ## Review Focus
 
 - **The map names six topics.** `MEMORY_ROWS` in `src/map/mod.rs` renders `development-commands`, `gotchas`, `architecture`, `conventions`, `domain-glossary` and `project-overview` as `memory <topic>` rows. A moved topic must still resolve there, or the map must change in the same commit.
-- **Other repositories use the same tool.** `/home/marius/work/claude/overseer/.codescout/memories/` holds topics (`architecture`, `conventions`, `onboarding`). Removing `memory(topic=…)` breaks them. P2 therefore does not remove the tool.
+- **Other repositories use the same tool.** `/home/marius/work/claude/consumer/.codescout/memories/` holds topics (`architecture`, `conventions`, `onboarding`). Removing `memory(topic=…)` breaks them. P2 therefore does not remove the tool.
 - **Private and member topics have no box.** `.codescout/private-memories/` (4 entries) and `.codescout/projects/<id>/memories` still use `memory` and `SemanticMemoryStore`. They wait for the horizon entry `2026-11-22-a-local-box-the-box-structure-outside-git-with-a-local-git`.
 - **A stub still earns reads.** `gotchas` is a stub since 2026-11-23 and still had 19 reads in 12 sessions on 2026-12-13.
 - **`onboarding` is written by a flow.** The onboarding prompt and `src/tools/run_command/tests.rs` expect the file; it stays.
@@ -111,7 +111,7 @@ Groups follow S3 and the inventory (counts as of 2026-12-13):
 
 ### Task 4 progress
 
-**Group 0 (small, safe) done 2026-12-14**, on the operator's go (Broca, "start with the 12 `research/` topics with no read, one with a sidecar"): the pilot and 11 more, all `research/` topics with 0 reads in 30 days and no citer (`cs-verified-product-path-20261106` has the sidecar). Entries in `knowledge/reference`; commits `d008d633f` (stubs) and `7334f2f1c` (verb fix, child titles). Each topic became a stub first; on the operator's word ("poti sterge", 2026-12-14) the 12 stubs were then deleted (`ad1d02948`, 25 files with their sidecars; checked on disk, because `memory(action="delete")` answers `ok` also when it fails). The text lives in the entries, and git keeps the topics. The first line of each entry, `Moved from the topic ...`, now names a topic that is gone. 31 `research/` topics remain, then `*-state`, reference, stays and the one delete.
+**Group 0 (small, safe) done 2026-12-14**, on the operator's go (operator, "start with the 12 `research/` topics with no read, one with a sidecar"): the pilot and 11 more, all `research/` topics with 0 reads in 30 days and no citer (`cs-verified-product-path-20261106` has the sidecar). Entries in `knowledge/reference`; commits `d008d633f` (stubs) and `7334f2f1c` (verb fix, child titles). Each topic became a stub first; on the operator's word ("poti sterge", 2026-12-14) the 12 stubs were then deleted (`ad1d02948`, 25 files with their sidecars; checked on disk, because `memory(action="delete")` answers `ok` also when it fails). The text lives in the entries, and git keeps the topics. The first line of each entry, `Moved from the topic ...`, now names a topic that is gone. 31 `research/` topics remain, then `*-state`, reference, stays and the one delete.
 
 What the group showed, for the next groups:
 - **`codescout anchors` does not take a box entry.** The verb prints `codescout box knowledge/reference reaffirm <key> --anchor <p> …` instead; run on `cs-verified-product-path`, it stored the hash of the path. A topic write also re-hashes the sidecar of the stub (`…anchors.toml` shows as modified); it is committed with the stub.
@@ -195,7 +195,7 @@ Left in Task 4: nothing. Groups 0 to 2, the `reference` triage, the delete of `z
 
 ## Not in this plan
 
-- Removing `memory(topic=…)`, `SemanticMemoryStore` and the sidecars. They stay while private topics, member topics and other repositories (the overseer) use them. This is a P2b that waits for the local box (horizon) and a notice to those repositories.
+- Removing `memory(topic=…)`, `SemanticMemoryStore` and the sidecars. They stay while private topics, member topics and other repositories (the external consumer) use them. This is a P2b that waits for the local box (horizon) and a notice to those repositories.
 - The hook line (ruling B) and the five plugin profiles.
 - P3 to P5.
 
@@ -209,5 +209,5 @@ Left in Task 4: nothing. Groups 0 to 2, the `reference` triage, the delete of `z
 ## Self-review
 
 - Spec coverage: S3 (state topics, research) is Task 4 groups 1–2; S5 as far as it is safe is Task 5; the move of the six map names is the last group.
-- Confidence: medium for Tasks 1–3 (the verbs exist); low for the order of groups 3–5 and for the claim that no other repository depends on a topic (only the overseer was looked at).
+- Confidence: medium for Tasks 1–3 (the verbs exist); low for the order of groups 3–5 and for the claim that no other repository depends on a topic (only the external consumer was looked at).
 - Not verified: how a new collection is created; whether `promote` and `add` accept `--anchor` for a path in a moved topic's sidecar; whether each `*-state` topic has a live stream box.

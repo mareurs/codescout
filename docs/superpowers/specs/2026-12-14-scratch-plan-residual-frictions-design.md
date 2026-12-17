@@ -43,7 +43,7 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 
 **Where frictions live.** (1) A `friction` kind in the scratch box; (2) a new `frictions` template, a permanent ledger; (3) only the existing `quality/frictions`. The operator first picked 2, then replaced it: the collection stays in the scratch box as a kind, and the system promotes it (this design). The objection to (1), that a friction dies after 14 days, no longer holds because Goal 3 moves it.
 
-**Who moves it when the agent did not.** (A) a new `SessionEnd` hook: runs in the session's own checkout, but exists for Claude Code only and misses a killed session; (B) the sweep promotes before it removes: works for every client and after a crash, but the command that writes into git-tracked files is the root view, and it writes into the checkout of the session that runs it; (C) both. **B picked** (operator answer via Broca, 2026-12-14).
+**Who moves it when the agent did not.** (A) a new `SessionEnd` hook: runs in the session's own checkout, but exists for Claude Code only and misses a killed session; (B) the sweep promotes before it removes: works for every client and after a crash, but the command that writes into git-tracked files is the root view, and it writes into the checkout of the session that runs it; (C) both. **B picked** (operator answer, 2026-12-14).
 
 ## Decisions
 

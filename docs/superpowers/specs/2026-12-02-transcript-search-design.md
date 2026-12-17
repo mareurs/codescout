@@ -6,7 +6,7 @@ Date: 2026-12-02. Status: revised after the operator chose variant D (materializ
 
 The operator wants to ask "where did we decide X, and did we later reverse it?" and get the answer from the transcripts of past sessions, in the operator's own words and the agent's.
 
-Today the answer lives only in raw `.jsonl` files. `grep` over them is noisy: tool output repeats the same words, pasted content and system reminders fill the files, and `grep` has no ranking. The first user is the overseer (`/home/marius/work/claude/overseer`, `src/deviations/context.ts`), which must decide for each operator quote whether the decision was written down, applied, and later confirmed or reversed. Only a later turn of a session can answer the last step.
+Today the answer lives only in raw `.jsonl` files. `grep` over them is noisy: tool output repeats the same words, pasted content and system reminders fill the files, and `grep` has no ranking. The first user is the external consumer (`/home/marius/work/claude/consumer`, `src/deviations/context.ts`), which must decide for each operator quote whether the decision was written down, applied, and later confirmed or reversed. Only a later turn of a session can answer the last step.
 
 The operator chose: the whole conversation, the operator's turns and the agent's turns. Claude Code first, other harnesses kept in mind. Every hit carries its session id and its profile, always, with no parameter to ask for them.
 
@@ -87,7 +87,7 @@ The spike code lives in the scratchpad and is not part of the repository.
 **Alternatives considered:**
 - A, a new collection: rejected, because it needs new store code and filters in two backends for what a markdown file already carries.
 - B, a script with its own database: rejected, because it adds a second embedding stack.
-- An MCP tool in v1: deferred, because every tool costs tool-surface budget. The CLI is enough for the overseer.
+- An MCP tool in v1: deferred, because every tool costs tool-surface budget. The CLI is enough for the external consumer.
 
 **Layout.** The directory is `~/.local/share/codescout/transcripts/` (`dirs::data_local_dir()`), mode 0700, with its own `.codescout/project.toml` (`name = "transcripts"`, the embedder model, `.meta/**` ignored).
 
@@ -105,7 +105,7 @@ The spike code lives in the scratchpad and is not part of the repository.
 - Environment: `CODESCOUT_TRANSCRIPTS_DIR` overrides the output directory (default `<data dir>/codescout/transcripts`); `CODESCOUT_TRANSCRIPTS_ROOTS` is a path list of `projects` directories that overrides the default roots (every `~/.claude` and `~/.claude-*` that has a `projects` directory).
 
 **Consequences:**
-- Now easier: the overseer's question "was this confirmed or reversed after turn T" is one call with a time filter.
+- Now easier: the consumer's question "was this confirmed or reversed after turn T" is one call with a time filter.
 - Now harder: a text copy of private conversation on disk (same sensitivity as the originals); a first index that took 34 minutes on the real data and runs as a background job.
 
 **Change scenarios absorbed:**
@@ -127,7 +127,7 @@ The spike code lives in the scratchpad and is not part of the repository.
 
 - The directory is mode 0700. Excerpts are data; no code path executes or follows them. `sync` and `search` always use the sqlite-vec store inside the directory, whatever `CODESCOUT_VECTOR_BACKEND` selects for other projects (`RetrievalClient::from_env_on` with `VectorBackend::SqliteVec`). With `CODESCOUT_SQLITE_DIR` set, chunk text is stored there instead.
 - `sync` never removes segments, so a transcript that Claude Code later deletes stays in the copy.
-- A hit returns the project, the profile and the cwd, so the caller can apply its own private-repository switch (the overseer's `summary.privatePrefixes`). The tool does not filter by privacy in v1.
+- A hit returns the project, the profile and the cwd, so the caller can apply its own private-repository switch (the consumer's `summary.privatePrefixes`). The tool does not filter by privacy in v1.
 
 ## Left to the builder
 

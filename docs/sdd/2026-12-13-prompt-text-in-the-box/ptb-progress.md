@@ -2,7 +2,7 @@
 
 Worktree: /home/marius/work/claude/codescout/.worktrees/prompt-text-in-the-box (branch `prompt-text-in-the-box`, from 412cb7179 on `experiments`)
 Spec: docs/superpowers/specs/2026-12-13-prompt-text-in-the-box-design.md
-Plan chosen by: operator via Broca ("Subagent-driven, mergi înainte"), 2026-12-13
+Plan chosen by: operator ("Subagent-driven, mergi înainte"), 2026-12-13
 
 ## Pre-flight scan
 

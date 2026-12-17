@@ -15,11 +15,11 @@ when: next
 
 **Valid:** dated 2026-11-29
 
-**Work moved (2026-11-29):** the operator widened this idea into the overseer: a web front with Claude Code behind it that watches, answers and gates every session. Its design, decisions and progress live in the box `overseer` of the repository `../overseer` (`codescout box --project ../overseer overseer`); design entry `2026-11-29-overseer-one-web-front-with-claude-code-behind-it-that`. This watcher is its piece 4.
+**Work moved (2026-11-29):** the operator widened this idea into the external consumer: a web front with Claude Code behind it that watches, answers and gates every session. Its design, decisions and progress live in the box `consumer` of the repository `../consumer` (`codescout box --project ../consumer external consumer`); design entry `2026-11-29-consumer-one-web-front-with-claude-code-behind-it-that`. This watcher is its piece 4.
 
 **Scope note:** this ledger holds the box and ledger system. The watcher reads session-bridge (claude-plugins) and git state, and it reports through boxes. Promote the session-bridge part to claude-plugins when it becomes a spec.
 
-This idea is the sensor half of [[2026-11-29-an-overseer-session-coordinates-worker-sessions-and-feeds]]. The overseer dispatches work to workers. The watcher only reads. It edits nothing, starts nothing and sends no instruction. It can run without an overseer, and an overseer can use its output.
+This idea is the sensor half of [[2026-11-29-a-supervisor-session-coordinates-worker-sessions-and-feeds]]. The external consumer dispatches work to workers. The watcher only reads. It edits nothing, starts nothing and sends no instruction. It can run without a supervisor, and a supervisor can use its output.
 
 ## What exists today
 
@@ -41,7 +41,7 @@ Each signal must be checked against real data before it earns a rule.
 - **Stall:** a session `busy` for longer than N minutes with no commit, no tool call and no notice.
 - **Collision:** two sessions with the same file in their uncommitted changes, or one staged index with another session's files in it.
 - **Orphan:** a linked worktree with no live session, or a gate slot leased by a dead session.
-- **Silent channel:** a notice not delivered, or an `ask_session` to a profile that fails (the `albert` case in the overseer entry).
+- **Silent channel:** a notice not delivered, or an `ask_session` to a profile that fails (the `albert` case in the external consumer entry).
 - **Unpushed work:** a session that goes idle with uncommitted changes.
 - **Cost:** tool calls or tokens per profile per day against a bound the operator sets.
 

@@ -26,7 +26,7 @@ status_since: 2026-12-17
 
 ## Closed
 
-Fixed by `0d01c6d49` (merged `12487fc25`, not pushed). Decision (a), given by the operator through Broca: the contract of `42e127958` holds, a `--json` call is read-only.
+Fixed by `0d01c6d49` (merged `12487fc25`, not pushed). Decision (a), given by the operator: the contract of `42e127958` holds, a `--json` call is read-only.
 
 **Correction of the root cause above.** The mechanism is not `skip_side_effects`: that flag is true only when `.codescout` is missing, and the test fixture has it. Verified at the bytes: `42e127958` added `&& !super::wants_json(args)` to `skeleton::is_bare_view` (`src/cli/boxes/skeleton.rs:26`), so `scratch::promote_dead` returns no line under `--json` in every repository, initialized or not. The sibling test in `tests/cli_box.rs` (`the_json_skeleton_view_carries_the_lines_in_one_object`) already says "`--json` read calls are strictly side-effect-free"; only the scratch test was left behind.
 

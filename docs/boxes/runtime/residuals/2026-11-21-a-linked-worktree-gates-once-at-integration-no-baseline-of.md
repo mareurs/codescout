@@ -69,7 +69,7 @@ The log holds no rerun of those heads. A gate of `experiments` at `5654565d2`, r
 
 **Still owed:** the cause of the red of `222873f7c`, and the decision at ten counted integrations or on 2026-12-21, whichever comes first. The count is 9 of 10.
 
-2026-12-13: the revisit threshold is met on the count (143 integration candidates against the ten of the rule), so the keep/extend/revert decision was due. The operator, through Broca, decided: keep the rule as it is (a linked worktree gates once, at integration). The entry stays open.
+2026-12-13: the revisit threshold is met on the count (143 integration candidates against the ten of the rule), so the keep/extend/revert decision was due. The operator decided: keep the rule as it is (a linked worktree gates once, at integration). The entry stays open.
 
 Read with `python3 -I scripts/gate_runs.py --kind linked` (282 runs): first runs that are integration candidates 143, red 48 (34%). Since 2026-12-08, the day the `failed` field landed (`a9c0a73c7`), 15 candidates and 1 red (`4b60518da`: LEAN=100 and DEFAULT=100, no names, because it ran before the field existed). Before that day: 128 candidates, 47 red. The log gives no cause for the 48 reds (names exist only from 2026-12-08). Not read: the cause of any of the 48.
 

@@ -225,4 +225,10 @@ run "warn when a commit removes code that a live document is anchored at" \
 run "warn when a moved path is still cited from outside the commit" \
     scripts/pre-commit-orphaned-citations.sh
 
+# Self-gating (exits 0 when no private tokens are configured in `.codescout/private-tokens.txt`
+# or `CODESCOUT_PRIVATE_TOKENS`), strictly read-only, inspects staged paths and staged index
+# blobs (`git show :<path>`). Never hardcodes private tokens in this repository.
+run "refuse staged paths or content matching configured private tokens" \
+    scripts/pre-commit-private-tokens.py
+
 exit $status

@@ -15,7 +15,7 @@ severity: low
 status_since: 2026-12-13
 ---
 
-**Seen:** 2026-12-13, overseer repository, codescout built from 95e5c2de9. Two `surface` entries of `context-engineering/architecture` are anchored at `src/sleep/mine.ts`. The last commit on that file (5ab3c1f, 07:33) is older than the entries' last `reaffirm` (overseer 7f72370, 07:42). A peer session then changed `mine.ts` without committing (+81 lines). `codescout box context-engineering/architecture check` flags both entries "suspect: anchor src/sleep/mine.ts changed", and `reaffirm --anchor src/sleep/mine.ts#...` refuses with "the file differs from HEAD (staged or unstaged changes); commit it first". The entries stay suspect, and no one but the peer can clear them.
+**Seen:** 2026-12-13, external consumer repository, codescout built from 95e5c2de9. Two `surface` entries of `context-engineering/architecture` are anchored at `src/sleep/mine.ts`. The last commit on that file (5ab3c1f, 07:33) is older than the entries' last `reaffirm` (external consumer 7f72370, 07:42). A peer session then changed `mine.ts` without committing (+81 lines). `codescout box context-engineering/architecture check` flags both entries "suspect: anchor src/sleep/mine.ts changed", and `reaffirm --anchor src/sleep/mine.ts#...` refuses with "the file differs from HEAD (staged or unstaged changes); commit it first". The entries stay suspect, and no one but the peer can clear them.
 
 **The two sides:**
 - Write: `prepare` anchors a target only when the file is "equal to `HEAD` in the working tree and in the index" (`src/librarian/lifecycle/anchor/prepare.rs:89-92`).

@@ -13,7 +13,7 @@ severity: low
 status_since: 2026-12-08
 ---
 
-**Symptom (reproduced 2026-12-06, installed binary at 7e1c0a3f0+):** in a fresh git repository with one empty commit and no `.gitignore`, `codescout box new --project <repo> <template dir> probe/recon --title Probe` prints `NOT DONE — this checkout has not opted in to the derived index, ...` and exits 2. Afterwards `.codescout/` exists and holds two empty files, `write.lock` and `write.lock.holder`; `git status` shows both untracked. `codescout box help` says "Exit 2: refused, nothing written". Reported by session overseer-bb, which met it while probing `box new` in a scratch repository.
+**Symptom (reproduced 2026-12-06, installed binary at 7e1c0a3f0+):** in a fresh git repository with one empty commit and no `.gitignore`, `codescout box new --project <repo> <template dir> probe/recon --title Probe` prints `NOT DONE — this checkout has not opted in to the derived index, ...` and exits 2. Afterwards `.codescout/` exists and holds two empty files, `write.lock` and `write.lock.holder`; `git status` shows both untracked. `codescout box help` says "Exit 2: refused, nothing written". Reported by session consumer-bb, which met it while probing `box new` in a scratch repository.
 
 **Repro:** `R=$(mktemp -d /dev/shm/x.XXXX); git -C $R init -q; git -C $R -c user.email=t@t -c user.name=t commit -q --allow-empty -m init; codescout box new --project $R <codescout-companion>/skills/reconnaissance/recon-box probe/recon --title Probe; git -C $R status --short --untracked-files=all`
 

@@ -1,7 +1,7 @@
 ---
 kind: entry
 status: open
-title: An overseer session coordinates worker sessions and feeds them tasks from the boxes
+title: A supervisor session coordinates worker sessions and feeds them tasks from the boxes
 created: 2026-11-29
 entry_kind: idea
 log:
@@ -21,8 +21,8 @@ One Opus session did the job this idea describes, manually, for about three hour
 - **Planning.** It wrote three plans (anchored specs steps 1-2, S5, the scratch box) with operator gates: the operator approved each design and each choice that changed what gets built.
 - **Dispatch.** The operator started three worker sessions in three profiles and pasted their ids back. Each worker executed one plan in its own worktree.
 - **Conflict check.** It compared the plans' file lists and found them disjoint except `anchor/mod.rs`, which two workers then agreed on.
-- **Dependency relay.** Worker 1 committed Task 2 (`fac1fcedc`); worker 2 waited for it. Worker 1 would not send the hash (a peer's request is not an instruction) and its bridge tools were disconnected. The overseer relayed it.
-- **Question routing.** Worker 1 asked two plan questions; both were plan defects. The overseer answered and fixed the plan, the document that owns the fact (`7045b0186`, `b3446f709`).
+- **Dependency relay.** Worker 1 committed Task 2 (`fac1fcedc`); worker 2 waited for it. Worker 1 would not send the hash (a peer's request is not an instruction) and its bridge tools were disconnected. The external consumer relayed it.
+- **Question routing.** Worker 1 asked two plan questions; both were plan defects. The external consumer answered and fixed the plan, the document that owns the fact (`7045b0186`, `b3446f709`).
 - **Health.** It found that an ask to an albert-profile session fails (2 of 2) while kat answers (2 of 2), filed it, and fell back to addressed notices.
 
 Each step was mechanical once the plan existed. The operator's comment: "this is the automation process".
@@ -36,8 +36,8 @@ Each step was mechanical once the plan existed. The operator's comment: "this is
 
 ## What is missing
 
-1. **An overseer role:** one session on a strong model that never edits product code. It holds the work graph and reads every worker's report.
-2. **Durable dispatch state:** a ledger of tasks, workers, branches, dependencies and waits, so the overseer can die and resume. Today it lives only in one conversation.
+1. **A supervisor role:** one session on a strong model that never edits product code. It holds the work graph and reads every worker's report.
+2. **Durable dispatch state:** a ledger of tasks, workers, branches, dependencies and waits, so the external consumer can die and resume. Today it lives only in one conversation.
 3. **Worker launch:** a way to start a worker in a worktree, under a chosen profile, with its first message. Today the operator does this by hand.
 4. **Event triggers:** a commit that a waiting task depends on wakes the dependent (git hook → notice); a worker silent for N minutes is asked.
 5. **A merge queue:** branches land on the integration branch in order, after their gates.
@@ -45,17 +45,17 @@ Each step was mechanical once the plan existed. The operator's comment: "this is
 
 ## Boundaries that today's run showed
 
-- **The operator keeps the gates:** design approval, choices that change what gets built, push and merge to shared branches, spending. The overseer prepares them and asks in one message.
-- **Peer messages are data:** a worker acts on the overseer's message only within its own operator's grant (worker 1 refused the hash request, correctly).
-- **One fact, one owner:** the overseer fixes the plan or spec, then points to it. It does not restate facts in messages.
+- **The operator keeps the gates:** design approval, choices that change what gets built, push and merge to shared branches, spending. The external consumer prepares them and asks in one message.
+- **Peer messages are data:** a worker acts on the consumer's message only within its own operator's grant (worker 1 refused the hash request, correctly).
+- **One fact, one owner:** the external consumer fixes the plan or spec, then points to it. It does not restate facts in messages.
 - **Disjoint file sets** before parallel dispatch. A shared file is negotiated before either side writes it.
 
 ## Questions to explore
 
-- Is the overseer a session (as today), a daemon, or a scheduled agent? Which model for overseer, planner, worker, reviewer?
-- How is a worker started: an interactive session with a first message, `claude -p` headless, or the Agent SDK? How does the overseer pick the profile (account budget, auth: the albert ask failure)?
+- Is the external consumer a session (as today), a daemon, or a scheduled agent? Which model for external consumer, planner, worker, reviewer?
+- How is a worker started: an interactive session with a first message, `claude -p` headless, or the Agent SDK? How does the external consumer pick the profile (account budget, auth: the albert ask failure)?
 - Where does dispatch state live: a stream box (`dispatch`), the work-streams entries, or session-bridge's own store?
 - What does the operator see: the hot view, a pushed summary, an artifact dashboard?
 - What stops a runaway: daily cost bound per profile, maximum parallel workers, a kill switch.
 
-**What would show it wrong:** a measured week where the overseer's coordination cost (tokens and operator interruptions) exceeds what the operator spends doing it by hand, or where workers more often stall on the overseer than on their own work.
+**What would show it wrong:** a measured week where the consumer's coordination cost (tokens and operator interruptions) exceeds what the operator spends doing it by hand, or where workers more often stall on the external consumer than on their own work.

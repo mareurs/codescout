@@ -16,13 +16,13 @@ severity: low
 status_since: 2026-12-15
 ---
 
-**Symptom (2026-12-15):** In overseer I made a box `harness` whose evals are split by topic. The operator asked for one folder `evals` holding a collection per topic. `codescout box new harness-evals harness/evals/context-miner --title "..."` refused (run in a throwaway repo, codescout of 2026-12-15):
+**Symptom (2026-12-15):** In external consumer I made a box `harness` whose evals are split by topic. The operator asked for one folder `evals` holding a collection per topic. `codescout box new harness-evals harness/evals/context-miner --title "..."` refused (run in a throwaway repo, codescout of 2026-12-15):
 
 ```
 NOT DONE — "harness/evals/context-miner" is not a key or an address <box>/<collection>; give lowercase letters, digits and single hyphens, as in notes or work/notes
 ```
 
-So the topics became flat sibling collections `harness/evals-context-miner` and `harness/evals-classifier` (overseer commit 63a931dd), each with its own readme; the group "evals" exists only as a name prefix.
+So the topics became flat sibling collections `harness/evals-context-miner` and `harness/evals-classifier` (external consumer commit 63a931dd), each with its own readme; the group "evals" exists only as a name prefix.
 
 **Cause:** `parse_target` in `src/librarian/lifecycle/address.rs` reads one `/` as `<box>/<collection>` and refuses a second: `"has more than one '/'"`. `Address` holds exactly `box_key` and `collection`; `Address::dir` is `docs/boxes/<box>/<collection>` and `Address::readme_key` is `<box>-<collection>`. `address_of` in `src/cli/boxes/new.rs` turns that refusal into the message above. There is no level between a box and a collection.
 
@@ -47,7 +47,7 @@ So the topics became flat sibling collections `harness/evals-context-miner` and 
 
 **Impact (measured 2026-12-15):** a newtype for `Address::collection` gave 59 compile errors in 27 files (`cargo check --workspace --all-targets`). The compiler does not see the string layer: `place` (`below.len() != 3`), `key_of` / `collection_readme_parts` (a nested readme would get its folder name as key), `collection_addresses`, `entry_files_of`, `in_scripts_folder`, `names::target_name`. Outside Rust: `COLLECTION_README` in claude-plugins `box-layout/layout_changes.py`, `grown_boxes` in `docs/boxes/scripts/measure.py`, `<box>/<collection>` in `src/prompts/mod.rs` and `src/prompts/guides/context-miner.md`, and decision i of `docs/superpowers/specs/2026-11-24-box-collections-design.md`. Depth-agnostic already: `derived/scan.rs`, `commit.rs`, the `files/` moves of `promote.rs`, the verb tests' `parent.parent`.
 
-**Workaround:** sibling collections with a shared prefix (`evals-<topic>`) and one template (`harness-evals` in overseer `.codescout/box/templates/`).
+**Workaround:** sibling collections with a shared prefix (`evals-<topic>`) and one template (`harness-evals` in external consumer `.codescout/box/templates/`).
 
 **Related:** knowledge/horizon `2026-11-24-one-box-holds-several-ledgers-and-streams-runtime-takes` (adopted: one box holds several collections); `docs/superpowers/specs/2026-11-24-box-collections-design.md`.
 

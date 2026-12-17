@@ -44,7 +44,7 @@ This design changes what a box *is*, not where it is stored. Today one collectio
 - Delivery of anchored entries at a native `Read`/`Edit`: `docs/superpowers/specs/2026-12-08-native-tools-deliver-the-box-design.md`. This design changes which entries are anchored (a type trait), not how they are delivered.
 - Leaf and composite boxes, `freeze`, relational projections in `derived.db`, a `cs-box` crate (blueprint §5.2 pillars 2 and 3; `runtime/residuals` entry `2026-12-07-box-v2-is-deferred-...`). `box mv` exists; the root view already shows a one-collection box by its collection.
 - A recycling system: when a staging box ends, its entries may be distilled or recycled (several notes condensed into one lesson, a temporary decision kept as the rule it taught), not only closed or promoted one by one (operator, 2026-12-08). Recorded as a `knowledge/horizon` idea; this design keeps `promote` and `end` as they are and must not block it.
-- Any break of the box read contract (`box decisions --json`, `box timeline --json`, `schema_version` 1) that the overseer reads. New keys may be added; none is renamed or removed.
+- Any break of the box read contract (`box decisions --json`, `box timeline --json`, `schema_version` 1) that the external consumer reads. New keys may be added; none is renamed or removed.
 
 ## Anti-goals (a failure even if it works)
 

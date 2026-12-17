@@ -21,7 +21,7 @@ The paths of the template below keep their old name.
 
 The operator wants every prompt of the project held in a box called `prompt-engineering` and
 decomposed into a graph, so that a new prompt can be composed from verified pieces by the features
-it needs, the way the overseer composes personas. The pain it removes: a rule copied by hand from
+it needs, the way the external consumer composes personas. The pain it removes: a rule copied by hand from
 one prompt into another, and no way to see which prompts carry which rule.
 
 The graph is stored in the box and read with traversal verbs. The prompt decomposition is the first
@@ -71,7 +71,7 @@ the trigger for moving them into Rust (see Approaches).
 - Assembling prompts at run time from the box (step "A").
 - Any change in Rust beyond project 1. No new core verb, no change to `doc graph` (depth 1–3,
   outgoing only, stays).
-- The collection in the overseer repository. The template makes it possible; making it is a
+- The collection in the external consumer repository. The template makes it possible; making it is a
   separate step in that repository.
 - The decisions-and-ADR graph. The generic verbs (`graph`, `neighbors`, `path`) will work on it, but
   no ADR edges are written in this work.
@@ -92,7 +92,7 @@ the trigger for moving them into Rust (see Approaches).
 - **Anchors are local to one repository.** `parse_target` refuses an absolute path and a `..`
   component (`src/librarian/lifecycle/anchor/mod.rs:144`); `prepare` requires a committed file in the
   same checkout (`src/librarian/lifecycle/anchor/prepare.rs:99`). So a codescout box can anchor only
-  codescout prompts, and overseer prompts need the collection in the overseer repository.
+  codescout prompts, and external consumer prompts need the collection in the external consumer repository.
 - **`doc graph` walks outgoing edges only, to depth 1–3** (`derived_graph`,
   `src/librarian/tools/graph.rs:67`). **`doc get` with `include_links=true, links_direction="in"|"out"|"both"`
   gives one document's edges in either direction, at depth 1** (checked on

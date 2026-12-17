@@ -2,7 +2,7 @@
 
 Worktree: .worktrees/nested-collections, branch feat/nested-collections, BASE 2deac19ff.
 Spec: the bug 2026-12-15-a-box-cannot-hold-a-folder-of-collections-an-address-has-one (decisions A1-A4), reachable.
-Execution: operator (via Broca b4c360c8) chose subagent-driven.
+Execution: operator (b4c360c8) chose subagent-driven.
 Commit trailer: Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## Pre-flight table

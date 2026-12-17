@@ -17,7 +17,7 @@ status_since: 2026-12-17
 
 ## Summary
 
-The single-file overview can show `uses=0` for a symbol while the language server is building its reference index. In the live repro, the overview of `overseer/src/radar/boxes.ts` showed zero for `readOpenWork`. The dedicated `references` call returned seven locations including the declaration, and a later overview showed six uses. The live repro did not capture the first raw LSP payload.
+The single-file overview can show `uses=0` for a symbol while the language server is building its reference index. In the live repro, the overview of `consumer/src/radar/boxes.ts` showed zero for `readOpenWork`. The dedicated `references` call returned seven locations including the declaration, and a later overview showed six uses. The live repro did not capture the first raw LSP payload.
 
 ## Reproduction and cause
 

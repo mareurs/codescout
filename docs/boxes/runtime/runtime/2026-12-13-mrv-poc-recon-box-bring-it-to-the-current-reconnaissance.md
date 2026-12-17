@@ -21,7 +21,7 @@ topics:
 - Its `readme.md` declares the kinds `friction`, `win` and `residual`. It has no kind `lesson`, and the box has no `scripts/` folder.
 - `codescout box --project <MRV-poc> recon lessons` answers `NOT DONE — box codescout/recon has no verb "lessons"; its verbs: none`.
 - 97 of the 116 entries have the old shape: the lesson is the title, and the body has no `**Worth keeping:**` line.
-- The current template is `claude-plugins/codescout-companion/skills/reconnaissance/recon-box/` (`readme.md`, `scripts/check.py`, `scripts/lessons.py`). The recon boxes of codescout, overseer and claude-plugins have it.
+- The current template is `claude-plugins/codescout-companion/skills/reconnaissance/recon-box/` (`readme.md`, `scripts/check.py`, `scripts/lessons.py`). The recon boxes of codescout, external consumer and claude-plugins have it.
 - One MRV-poc friction of 2026-12-12 records the cost: the lessons were not read before a dispatch, because the verb was refused.
 
 **To do, in MRV-poc (another repository: it needs the operator's go in a session of that repository):**

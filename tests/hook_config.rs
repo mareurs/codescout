@@ -209,6 +209,10 @@ fn every_refusing_hook_emits_the_shared_tail() {
         // script to put it in. Its replacement refuses commits, so it owes the same route
         // out, and this list is the only thing that notices if that call is dropped.
         ("scripts/pre-commit-cargo-fmt.sh", "cat \"$_tail\""),
+        (
+            "scripts/pre-commit-private-tokens.py",
+            "\n            _emit_sequence_tail(root)",
+        ),
     ] {
         let text = std::fs::read_to_string(repo_root().join(script))
             .unwrap_or_else(|e| panic!("cannot read {script}: {e}"));

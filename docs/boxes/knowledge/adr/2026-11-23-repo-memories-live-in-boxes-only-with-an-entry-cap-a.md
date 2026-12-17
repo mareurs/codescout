@@ -155,7 +155,7 @@ So the field converged on files, a small index with descriptions, and reads on d
 2. **Type and place:** as [[2026-12-08-box-v2-partition-a-core-set-of-entry-types-is-named-once]] decides.
 3. **Index:** `derived.db`, tantivy, vectors. Regenerable; never a source.
 4. **Delivery:** the index at session start, a line at an anchored file, and pull. `GuideLedger` holds what each principal already got.
-5. **Policy:** who consolidates and who forgets (the hygiene sweep, the overseer, the agent). Outside the binary; it reads the `--json` contract.
+5. **Policy:** who consolidates and who forgets (the hygiene sweep, the external consumer, the agent). Outside the binary; it reads the `--json` contract.
 
 The steps, ordered by gain against risk:
 - **P1. One index, with the description a record already has.** Corrected on 2026-12-13 after reconnaissance ([[2026-12-13-memory-architecture-the-2026-12-13-adr-amendment-proposed-as]]): the first text of P1 asked for an index rendered once by the binary with a byte budget, and that exists. `src/map/mod.rs` renders the project map (at most 8 rows and 500 characters) into the server instructions since 2026-12-01 (`docs/superpowers/specs/2026-12-01-onboarding-generated-map-design.md`). Two things are left. (a) A second list: the SessionStart hook line `codescout MEMORIES:` (`claude-plugins/codescout-companion/hooks/session-start.mjs:244`), built by the JS reader of F-2. (b) `memory(action="list")` prints bare names, although 69 of 73 topics start with an H1 title (4,646 characters in all). A box `list` already prints the title of each entry, so P2 gives (b) with no new code. Pass for (a): one list at session start, and the share of main sessions that read a memory (63.8% in F-3) does not fall.

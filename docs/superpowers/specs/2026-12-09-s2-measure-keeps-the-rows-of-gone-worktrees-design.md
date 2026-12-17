@@ -33,7 +33,7 @@ Record of the reading: `runtime/residuals`, entry `2026-12-08-validation-backlog
 ## Non-goals
 
 - The script does not decide. It prints classes and counts. It does not print "no ruling" on a threshold of its own.
-- No new read surface for the overseer (a `--json` for probes). Machine-readable gate fields wait for the Box v2
+- No new read surface for the external consumer (a `--json` for probes). Machine-readable gate fields wait for the Box v2
   entry types, and are defined once there (see Approaches).
 - No change of the Gate 2 rule in `carbon-migration/2026-12-07-gate-2-on-mrv-poc-the-rule-is-fixed-before-its-data-is-read`.
 
@@ -55,9 +55,9 @@ Record of the reading: `runtime/residuals`, entry `2026-12-08-validation-backlog
 ## Approaches
 
 - **A. Fix the instrument and keep each reading (chosen).** Snapshot plus the three-class line plus the record.
-  Gives up: the overseer gets nothing new. Change scenario absorbed: a worktree is removed between two readings.
+  Gives up: the external consumer gets nothing new. Change scenario absorbed: a worktree is removed between two readings.
 - **B. Machine-readable gate fields on the entry.** Value, threshold and next read date as fields, read through
-  `box decisions --json`. The overseer session `overseer-1e` prefers B with A as the interim step (self-report,
+  `box decisions --json`. The external consumer session `consumer-1e` prefers B with A as the interim step (self-report,
   2026-12-09). Gives up now: it overlaps the typed ledgers of Box v2, which another codescout session builds, and
   would give one gate two models. Taken later, once, inside Box v2.
 - **C. A new `--json` read surface for probes.** A second contract beside `READ_SCHEMA_VERSION` 1. The read-contract

@@ -6,7 +6,7 @@ created: 2026-12-11
 entry_kind: idea
 log:
 - '2026-12-11 open created codescout:bae29d7a-5d6a-4879-93b6-f30d3076c860'
-source: operator, 2026-12-11, via the overseer reply analysis
+source: operator, 2026-12-11, via the external consumer reply analysis
 status_since: 2026-12-11
 when: next
 ---
@@ -17,6 +17,6 @@ when: next
 
 **What is missing:** a step that reads the user's transcripts for this project (local files only, private projects left out), mines the preferences their replies show, groups them into rules with a scope (this project or global) and a weight, and turns the confirmed ones into memories or laws. A project with no history skips the step.
 
-**Evidence (2026-12-11, the overseer repository):** the overseer's reply analysis judged 800 of the operator's replies across 13 projects and grouped the preferences into 55 rules with two or more supporting replies; 7 are about codescout alone (local merge into `experiments` ff-only and no PRs; no release unless asked; targeted tests and one full gate at the end; box readmes kept under the byte budget; internal patterns in `tool-usage-patterns`, not in agent prompts; no workarounds for mechanisms a migration removes; measure usage before removing a tool). Today these rules live in the operator's head and come back as corrections. Cost: about 0.02 USD per judged reply with claude-opus-5-5, plus one grouping call; a hand-read pilot of about 20 replies comes first. The scripts and results live in the overseer repository, box `fury/measures` (entries `2026-12-11-reply-analysis-v1-55-of-the-operator-s-replies-are` and `2026-12-11-reply-analysis-v1-the-55-mined-preference-rules-proposals`), and the onboarding direction in `overseer/horizon` (`2026-12-11-self-mining-as-smart-onboarding-mine-a-user-s-own`).
+**Evidence (2026-12-11, the external consumer repository):** the consumer's reply analysis judged 800 of the operator's replies across 13 projects and grouped the preferences into 55 rules with two or more supporting replies; 7 are about codescout alone (local merge into `experiments` ff-only and no PRs; no release unless asked; targeted tests and one full gate at the end; box readmes kept under the byte budget; internal patterns in `tool-usage-patterns`, not in agent prompts; no workarounds for mechanisms a migration removes; measure usage before removing a tool). Today these rules live in the operator's head and come back as corrections. Cost: about 0.02 USD per judged reply with claude-opus-5-5, plus one grouping call; a hand-read pilot of about 20 replies comes first. The scripts and results live in the external consumer repository, box `fury/measures` (entries `2026-12-11-reply-analysis-v1-55-of-the-operator-s-replies-are` and `2026-12-11-reply-analysis-v1-the-55-mined-preference-rules-proposals`), and the onboarding direction in `consumer/horizon` (`2026-12-11-self-mining-as-smart-onboarding-mine-a-user-s-own`).
 
 **What would show it wrong:** users reject most proposed rules at the confirmation step, or a project's rules change faster than a re-run can follow.

@@ -13,7 +13,7 @@ status_since: 2026-11-29
 tool: box
 ---
 
-2026-11-29, a fresh `git init` repository (`../overseer`), `codescout box new --project ../overseer <template> overseer/design`:
+2026-11-29, a fresh `git init` repository (`../consumer`), `codescout box new --project ../consumer <template> consumer/design`:
 
 1. First call: `NOT DONE — this checkout has not opted in to the derived index … commit the line /.codescout/derived.db* in its root .gitignore, then repeat the call`. One refused call and a manual `.gitignore` commit.
 2. The second call succeeded and added `.hidden/` to `.gitignore` by itself, so the verb can edit `.gitignore`; it did not add the derived-index line it had just required.
