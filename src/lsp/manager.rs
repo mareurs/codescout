@@ -285,6 +285,19 @@ pub(super) fn mux_lost_the_lock_race(stderr_tail: &[String]) -> bool {
         .any(|line| line.contains("another mux instance holds the lock"))
 }
 
+/// The language server binary the mux child could not start because it is not there, from the
+/// child's own `failed to spawn LSP server: <binary>` followed by `No such file or directory`.
+/// `None` for any other failure, including a spawn that failed for another reason.
+#[cfg(unix)]
+pub(super) fn mux_failure_missing_binary(detail: &str) -> Option<&str> {
+    const SPAWN: &str = "failed to spawn LSP server: ";
+    if !detail.contains("No such file or directory") {
+        return None;
+    }
+    let after = &detail[detail.find(SPAWN)? + SPAWN.len()..];
+    after.split_whitespace().next()
+}
+
 /// Build a `(message, hint)` describing a mux startup failure from the (possibly
 /// empty) stdout "ready" line and the tail of the mux child's captured stderr.
 /// Pure so the classification is unit-tested; `get_or_start_via_mux` only formats.
@@ -309,6 +322,11 @@ pub(super) fn mux_failure_report(stdout_line: &str, stderr_tail: &[String]) -> (
             .to_string()
     } else if mux_failure_is_expired_build(&evidence) {
         EXPIRED_BUILD_HINT.to_string()
+    } else if let Some(binary) = mux_failure_missing_binary(&evidence) {
+        format!(
+            "The language server `{binary}` was not found on PATH. Install it, or put its \
+             folder on PATH, then retry."
+        )
     } else {
         "Check that another codescout mux isn't already running for this workspace and that \
          the lock-file directory is writable; the detail above is the mux child's own stderr."
@@ -3025,6 +3043,35 @@ sys.exit(1)
         let err = crate::error::RecoverableError::with_hint(message, hint);
         assert!(mux_failure_is_expired_build(&err.to_string()), "{err}");
         assert!(!mux_failure_is_index_contention(&err.to_string()), "{err}");
+    }
+
+    /// A mux whose language-server binary is not on `PATH` fails with `No such file or directory`
+    /// (rustup installs `rust-analyzer` outside `~/.cargo/bin` on some machines). The hint named
+    /// another mux and the lock-file directory, neither of which was the cause, and no way to go on.
+    /// docs/boxes/quality/frictions/2026-12-16-edit-code-in-a-fresh-worktree-fails-mux-cannot-spawn-rust.md
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_server_binary_report_names_the_binary_and_not_the_lock() {
+        use super::mux_failure_report;
+        let tail = vec![
+            "Error: failed to spawn LSP server: rust-analyzer".to_string(),
+            String::new(),
+            "Caused by:".to_string(),
+            "    No such file or directory (os error 2)".to_string(),
+        ];
+        let (message, hint) = mux_failure_report("", &tail);
+        assert!(
+            message.contains("No such file or directory"),
+            "the child's own words stay in the message: {message}"
+        );
+        assert!(
+            hint.contains("`rust-analyzer`") && hint.contains("PATH"),
+            "the hint names the binary and where it must be: {hint}"
+        );
+        assert!(
+            !hint.contains("lock-file directory") && !hint.contains("another codescout mux"),
+            "the lock hint is for a held lock, not a binary that is not there: {hint}"
+        );
     }
 
     /// A mux whose server build has expired ends the call with the cause and does not fall
