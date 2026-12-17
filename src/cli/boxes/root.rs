@@ -58,6 +58,43 @@ pub(super) fn names_a_target(root: &Path, word: &str) -> bool {
             || crate::librarian::lifecycle::collection::resolve(root, word).is_ok())
 }
 
+/// The collection and the entry that `word` names when it is `<collection>/<entry>`: `word` is no
+/// target itself, and what stands before its last `/` is one ([`names_a_target`]). Whether the entry
+/// exists is for `show` to say, with its own refusal.
+fn split_entry_address(root: &Path, word: &str) -> Option<(String, String)> {
+    if names_a_target(root, word) {
+        return None;
+    }
+    let (head, tail) = word.rsplit_once('/')?;
+    (!tail.is_empty() && names_a_target(root, head)).then(|| (head.to_string(), tail.to_string()))
+}
+
+/// The collection a `show` is aimed at, and the arguments `show` gets there, when the call writes
+/// the entry after or inside the collection: `show <collection> <entry>` and `show
+/// <collection>/<entry>` (a call moved to the root ledger, `root_form`; `args` are its arguments), and
+/// `<collection>/<entry> show` (the key slot holds the address). `None` for any other call, which
+/// keeps its meaning.
+pub(super) fn show_aim(
+    root: &Path,
+    root_form: bool,
+    key: &str,
+    args: &[String],
+) -> Option<(String, Vec<String>)> {
+    let with_entry = |entry: String, rest: &[String]| -> Vec<String> {
+        std::iter::once(entry).chain(rest.iter().cloned()).collect()
+    };
+    if !root_form {
+        let (collection, entry) = split_entry_address(root, key)?;
+        return Some((collection, with_entry(entry, args)));
+    }
+    let first = args.first()?;
+    if names_a_target(root, first) {
+        return (args.len() >= 2).then(|| (first.clone(), args[1..].to_vec()));
+    }
+    let (collection, entry) = split_entry_address(root, first)?;
+    Some((collection, with_entry(entry, &args[1..])))
+}
+
 /// `args` moved one place when its key is a core verb other than `help` (which stays `codescout box
 /// help`). A root script stem is never moved here: it runs as a root verb, with no ledger.
 /// The moved call has `key` [`ROOT_LEDGER`], `verb` the word, `args` the old verb (when there was
@@ -122,7 +159,9 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
     let searches_every_box = args.verb.as_deref() == Some("find")
         || (args.verb.as_deref() == Some("list") && super::read::asks_a_filter(&args.args))
         || (args.verb.as_deref() == Some("list")
-            && args.args.first().is_some_and(|w| names_a_target(root, w)));
+            && args.args.first().is_some_and(|w| names_a_target(root, w)))
+        || (args.verb.as_deref() == Some("show")
+            && show_aim(root, true, ROOT_LEDGER, &args.args).is_some());
     let needs_ledger = !asks_for_help && !searches_every_box;
     (needs_ledger && !is_live_collection(root, ROOT_LEDGER)).then(|| {
         let mut reason = format!(
