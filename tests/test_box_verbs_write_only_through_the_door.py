@@ -183,6 +183,11 @@ READ_FORMS = {
     "read_text": "text = p.read_text()",
     "str.replace": "name = s.replace('a', 'b')",
     "from os import path": "from os import path",
+    "state saved through the helper, read back with open": (
+        "from codescout import box\n"
+        "box.save_state('cursor', '5')\n"
+        "text = open(os.path.join(box.state_dir(), 'cursor'), encoding='utf-8').read()"
+    ),
     "comment": "# p.write_text('x') is what a verb must not do\n",
 }
 

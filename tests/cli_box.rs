@@ -1145,6 +1145,28 @@ fn state_written_by_a_verb_leaves_git_status_clean() {
     assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
 }
 
+// mutation: let `save_state` skip the rename, or write in the folder of the verb and not the state folder.
+#[test]
+fn a_verb_saves_state_through_the_helper_and_git_status_stays_clean() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "mark",
+        "from codescout import box\nbox.save_state('cursor', '5')\nbox.save_state('cursor', '6')\n",
+    );
+    let out = boxed(&fx, &["l", "mark"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let state = fx.root.join(".codescout/box/state/l/l");
+    assert_eq!(std::fs::read_to_string(state.join("cursor")).unwrap(), "6");
+    let mut names: Vec<String> = std::fs::read_dir(&state)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".gitignore", "cursor"], "no temporary file is left");
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
+}
+
 #[test]
 fn doc_create_records_the_created_file() {
     let fx = fixture();
