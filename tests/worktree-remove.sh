@@ -549,6 +549,19 @@ case_the_parent_that_is_stoppable_by_kind_is_a_blocker() {
     eq "the worktree is untouched" present "$(present "$WT")"
 }
 
+case_a_blocker_that_is_the_session_says_to_leave_the_worktree() {
+    echo "a_blocker_that_is_the_session_says_to_leave_the_worktree"
+    new_case session_remedy
+    # A session that entered the worktree holds it with its own claude process, the parent of this
+    # script. --stop cannot signal it, and the refusal named it with no way on: the two calls it cost
+    # were to leave the worktree first (ExitWorktree action=keep, or cd out) and run the script again.
+    run_with_fake_parent "$WT" x --stop cargo
+    eq "exit 4: the parent is a blocker" 4 "$RC"
+    contains "the refusal says to leave the worktree first" "leave the worktree" "$ERR"
+    contains "the refusal names ExitWorktree" "ExitWorktree" "$ERR"
+    eq "the worktree is untouched" present "$(present "$WT")"
+}
+
 case_no_holders_removes_cleanly() {
     echo "no_holders_removes_cleanly"
     new_case clean
@@ -1318,6 +1331,7 @@ case_a_parent_whose_cwd_is_inside_is_a_holder
 case_a_scan_that_blocks_is_bounded
 case_a_failed_final_scan_names_its_outcome
 case_the_parent_that_is_stoppable_by_kind_is_a_blocker
+case_a_blocker_that_is_the_session_says_to_leave_the_worktree
 case_no_holders_removes_cleanly
 case_a_detached_head_worktree_is_removed
 case_holders_without_stop_signal_nothing

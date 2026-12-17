@@ -449,6 +449,33 @@ fn run_a_verb(
             ));
         }
     }
+    // `box show <collection> <entry>`, `box show <collection>/<entry>` and `box <collection>/<entry>
+    // show` name one collection and one entry: show that entry, and say how the call was read
+    // ([`root::show_aim`]). A call it does not fit keeps its meaning and its refusal.
+    if verb == "show" {
+        if let Some((target, rest)) = root::show_aim(root, args.root_form, key, &args.args) {
+            let typed = match args.root_form {
+                true => format!("box show {}", args.args.join(" ")),
+                false => format!("box {key} show {}", args.args.join(" ")),
+            };
+            let aimed = BoxArgs {
+                key: Some(target.clone()),
+                args: rest.clone(),
+                root_form: false,
+                ..args.clone()
+            };
+            let out = run_a_verb(&aimed, root, &target, verb, exe, json, reason, session)?;
+            return Ok(read::with_notes(
+                out,
+                &[format!(
+                    "read `{}` as `box {target} show {}`",
+                    typed.trim_end(),
+                    rest.join(" ")
+                )],
+                json,
+            ));
+        }
+    }
     // At a box key the verb of the whole box (`docs/boxes/<box>/scripts/<verb>.py`) comes first,
     // before a box of one collection is sent to it and before the collections are asked for the
     // verb. A core name is never a box verb, and neither is a natural verb of the one collection.
@@ -1872,6 +1899,66 @@ mod tests {
         // A filter after the collection still filters that collection.
         let out = drive(&root, "list", "recon", &["--status", "open"]).await;
         assert!(out.stdout.contains("giraffe-census-note"), "{}", out.stdout);
+    }
+
+    /// An agent writes the entry after the collection three ways: `show <collection> <entry>`,
+    /// `show <collection>/<entry>` and `<collection>/<entry> show`. Each names one collection and one
+    /// entry, so each shows that entry and says how it was read; before, each was refused, and the
+    /// refusal named a different call (71 of 1,380 `box` commands of one session).
+    /// docs/boxes/quality/frictions/2026-12-15-box-show-agents-write-collection-entry-show-show-collection.md
+    #[tokio::test]
+    async fn show_reads_the_collection_and_entry_forms_an_agent_writes() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let out = drive(
+            &root,
+            "new",
+            "worklog",
+            &["harness/evals/recon", "--title", "r"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "new: {}", out.stdout);
+        let out = drive(
+            &root,
+            "recon",
+            "add",
+            &["--kind", "friction", "--title", "Giraffe census note"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "add: {}", out.stdout);
+        let listed = drive(&root, "recon", "list", &[]).await;
+        let entry = listed
+            .stdout
+            .split(char::is_whitespace)
+            .find(|w| w.ends_with("giraffe-census-note"))
+            .unwrap_or_else(|| panic!("entry not listed:\n{}", listed.stdout))
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let forms: [(&str, &str, Vec<String>); 3] = [
+            ("show", "harness/evals/recon", vec![entry.clone()]),
+            ("show", &format!("harness/evals/recon/{entry}"), vec![]),
+            (&format!("harness/evals/recon/{entry}"), "show", vec![]),
+        ];
+        for (key, verb, rest) in forms {
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            let out = drive(&root, key, verb, &rest).await;
+            assert_eq!(out.code, 0, "`box {key} {verb} {rest:?}`: {}", out.stdout);
+            assert!(
+                out.stdout.contains("Giraffe census note"),
+                "`box {key} {verb} {rest:?}` must show the entry:\n{}",
+                out.stdout
+            );
+            assert!(
+                out.stdout.contains("read `box ") && out.stdout.contains(" show "),
+                "the answer must say how the call was read:\n{}",
+                out.stdout
+            );
+        }
+        // A word that is no collection and holds no collection prefix stays refused.
+        let out = drive(&root, "show", "nowhere/at-all", &[]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
     }
 
     /// A checkout (a `.git` folder is enough) with one collection of the old layout.
