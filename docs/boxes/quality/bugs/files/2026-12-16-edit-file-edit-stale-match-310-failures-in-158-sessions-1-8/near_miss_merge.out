@@ -1,0 +1,52 @@
+rows with ratio >= 0.9 and a new_string: 37
+
+ratio >= 0.9: 37 rows; merge clean 20, conflict 17; clean with same line count 18; merged text == the retry's new_string: 14 of 18
+   by slips: {(1, 'clean'): 11, (2, 'clean'): 9, (2, 'conflict'): 11, (3, 'conflict'): 1, (1, 'conflict'): 4, (4, 'conflict'): 1}
+   clean+same lines with a window check (file text from git): 10; second-best window within 0.05 of the best: 2
+
+ratio >= 0.95: 27 rows; merge clean 14, conflict 13; clean with same line count 14; merged text == the retry's new_string: 11 of 14
+   by slips: {(1, 'clean'): 9, (2, 'clean'): 5, (2, 'conflict'): 9, (1, 'conflict'): 3, (4, 'conflict'): 1}
+   clean+same lines with a window check (file text from git): 9; second-best window within 0.05 of the best: 1
+
+heuristics, rows with the same line count (agreement = text equals the retry's new_string):
+ratio >= 0.9: 33 rows; strict merge applies 18 agrees 14; H1 (change wins on overlap) applies 33 agrees 21; H1+H2 (line prefix) agrees 22; H1+H2+H3 (escape level) agrees 23
+ratio >= 0.95: 27 rows; strict merge applies 14 agrees 11; H1 (change wins on overlap) applies 27 agrees 18; H1+H2 (line prefix) agrees 19; H1+H2+H3 (escape level) agrees 20
+
+per row (id, mode, ratio, slips, same lines, merge, merged==retry new_string, (best, second) window):
+   371996 batch 0.995 1 True clean True H1 H2 H3 (0.99, 0.35)
+   405939 single 0.994 1 True clean True H1 H2 H3 (0.39, 0.34)
+   387900 single 0.993 2 True conflict None - - - (0.99, 0.94)
+   481599 single 0.993 2 True conflict None H1 H2 H3 None
+   373466 single 0.992 1 True clean True H1 H2 H3 None
+   479666 batch 0.991 1 True conflict None H1 H2 H3 (0.99, 0.53)
+   376736 batch 0.99 2 True clean False - H2 H3 (0.99, 0.52)
+   525314 batch 0.99 1 True conflict None H1 H2 H3 None
+   570818 batch 0.99 2 True conflict None - - - (0.99, 0.68)
+   397294 single 0.989 2 True clean True H1 H2 H3 (0.99, 0.42)
+   507192 single 0.989 1 True clean True H1 H2 H3 None
+   429645 batch 0.988 2 True conflict None H1 H2 H3 None
+   505511 batch 0.988 4 True conflict None - - - None
+   358811 batch 0.987 1 True clean True H1 H2 H3 None
+   529654 batch 0.986 2 True clean True H1 H2 H3 (0.82, 0.0)
+   585025 single 0.983 2 True clean True H1 H2 H3 (0.88, 0.0)
+   505515 single 0.982 2 True conflict None - - H3 None
+   511772 single 0.981 2 True conflict None - - - (0.98, 0.71)
+   375889 batch 0.98 1 True clean True H1 H2 H3 (0.98, 0.74)
+   445721 batch 0.98 1 True conflict None H1 H2 H3 (0.98, 0.2)
+   454273 single 0.98 1 True clean False - - - (0.98, 0.52)
+   413833 single 0.977 2 True conflict None H1 H2 H3 (0.98, 0.97)
+   481597 single 0.972 2 True conflict None H1 H2 H3 None
+   498708 single 0.971 1 True clean True H1 H2 H3 None
+   393287 single 0.964 1 True clean True H1 H2 H3 (0.8, 0.0)
+   479237 single 0.961 2 True clean False - - - None
+   479645 batch 0.96 2 True conflict None - - - (0.9, 0.45)
+   514901 batch 0.948 2 True clean True H1 H2 H3 None
+   468991 batch 0.938 1 True clean True H1 H2 H3 (0.94, 0.91)
+   501328 single 0.934 2 False conflict None H1 H2 H3 None
+   478441 batch 0.924 1 True conflict None - - - None
+   479522 batch 0.923 2 False clean True H1 H2 H3 (0.97, 0.92)
+   406784 single 0.917 1 False clean False - - - None
+   398574 batch 0.913 3 False conflict None - - - None
+   486101 batch 0.903 2 True clean False - - - None
+   441801 single 0.902 2 True clean True H1 H2 H3 None
+   459358 single 0.901 2 True conflict None - - - None
