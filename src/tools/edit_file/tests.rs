@@ -2310,6 +2310,98 @@ fn nearest_window_returns_best_ratio_region() {
     assert_eq!(text, "let x = 1;\nlet y = 9;");
 }
 
+/// A one-line `old_string` with one wrong character shares no line with the file, so the score
+/// by equal lines is 0. The hint must still find the line by its characters: 82 of the 113
+/// `edit_stale_match` refusals of 30 days that carried no `Nearest content` had a one-line
+/// `old_string`.
+#[test]
+fn nearest_window_finds_a_one_line_slip_by_its_characters() {
+    let content = "alpha\n    let x = 1;\nomega\n";
+    let (s, e, text) = nearest_window_hint(content, "let y = 1;").unwrap();
+    assert_eq!((s, e), (2, 2));
+    assert_eq!(text, "    let x = 1;");
+    // a slip inside a longer line: the fragment is the part that is close
+    let content = "alpha\nfn run() { let x = 1; go(x); }\nomega\n";
+    let (s, e, _) = nearest_window_hint(content, "let y = 1; go(x);").unwrap();
+    assert_eq!((s, e), (2, 2));
+}
+
+#[test]
+fn nearest_window_is_none_for_text_that_is_nowhere_near() {
+    assert_eq!(
+        nearest_window_hint("alpha\nbeta\n", "completely different text"),
+        None
+    );
+    assert_eq!(nearest_window_hint("alpha\nbeta\n", "let y = 1;"), None);
+}
+
+/// A blank line of `old_string` equals every blank line of the file. It must not score, and a
+/// tie between windows goes to the one whose text is closer, not to the first.
+/// `docs/boxes/quality/frictions/2026-12-17-edit-file-nearest-content-hint-shows-blank-lines-when-old.md`
+#[test]
+fn nearest_window_ignores_blank_lines_in_the_score_and_breaks_a_tie_by_text() {
+    let content = "fn f() {\n}\n\n\nfn g() {\n    a();\n    b();\n}\n";
+    let (s, e, text) = nearest_window_hint(content, "    a();\n\n    b();").unwrap();
+    assert_eq!((s, e), (6, 8), "got lines {s}-{e}: {text:?}");
+    assert!(text.contains("a();") && text.contains("b();"));
+}
+
+#[test]
+fn best_fragment_finds_the_closest_part_of_a_line() {
+    let n: Vec<char> = "abc".chars().collect();
+    let h: Vec<char> = "xxabdyy".chars().collect();
+    // one substitution: the fragment is `abd`, not the shorter `ab`
+    assert_eq!(best_fragment(&n, &h), Some((1, 2, 5)));
+    let h: Vec<char> = "zzabczz".chars().collect();
+    assert_eq!(best_fragment(&n, &h), Some((0, 2, 5)));
+}
+
+/// The characters of a one-line slip are named against the part of the line that is close.
+#[test]
+fn differing_characters_line_names_a_slip_in_part_of_a_line() {
+    let line = differing_characters_line("let y = 1;", 2, "    let x = 1;").unwrap();
+    assert_eq!(
+        line,
+        "Differs at line 2: the file has \"let x = 1\" where old_string has \"let y = 1\""
+    );
+}
+
+/// A refusal for a one-line slip carries the nearest line and the differing characters, on the
+/// single-edit and on the batch path.
+#[tokio::test]
+async fn a_one_line_slip_refusal_names_the_line_and_the_characters() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("m.txt");
+    std::fs::write(&path, "fn a() {\n    let x = 1;\n}\n").unwrap();
+    let p = path.to_str().unwrap();
+    let nearest = "Nearest content at lines 2-2:\n    let x = 1;";
+    let diff = "Differs at line 2: the file has \"let x = 1\" where old_string has \"let y = 1\"";
+
+    let single = EditFile
+        .call(
+            json!({"path": p, "old_string": "let y = 1;", "new_string": "z"}),
+            &ctx,
+        )
+        .await
+        .expect_err("a slip is a miss");
+    let msg = format!("{single:#}");
+    assert!(msg.contains(nearest), "single path, got: {msg}");
+    assert!(msg.contains(diff), "single path, got: {msg}");
+
+    let batch = EditFile
+        .call(
+            json!({"path": p, "edits": [{"old_string": "let y = 1;", "new_string": "z"}]}),
+            &ctx,
+        )
+        .await
+        .expect_err("a slip is a miss in batch mode");
+    let msg = format!("{batch:#}");
+    assert!(
+        msg.contains(nearest) && msg.contains(diff),
+        "batch path, got: {msg}"
+    );
+}
+
 #[tokio::test]
 async fn create_text_file_missing_params_detailed_errors() {
     let ctx = test_ctx().await;

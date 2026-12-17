@@ -229,10 +229,37 @@ fn find_crlf_tolerant_windows(content: &str, old_string: &str) -> Vec<NormWindow
     out
 }
 
+/// Windows kept when several tie on the score; the closest text among them wins.
+const NEAREST_TIE_WINDOWS: usize = 200;
+/// A one-line `old_string` is searched by its characters when it has at least this many (a
+/// shorter one allows no wrong character at the ratio of `NEAR_MISS_RATIO`) and at most
+/// `NEAREST_FRAGMENT_CHARS`.
+const NEAREST_FRAGMENT_MIN: usize = 10;
+const NEAREST_FRAGMENT_CHARS: usize = 200;
+/// A several-line `old_string` of more characters than this is not searched by its characters.
+const NEAREST_WINDOW_CHARS: usize = 2000;
+
+/// The most characters that may differ in `n` for the text to still be at least `NEAR_MISS_RATIO`
+/// similar.
+fn near_miss_allowed(n: usize) -> usize {
+    ((n as f64) * (1.0 - NEAR_MISS_RATIO) + 1e-9).floor() as usize
+}
+
+/// The lines trimmed and joined with `\n`: the text the hint compares, whatever the indentation.
+fn trimmed_joined<S: AsRef<str>>(lines: &[S]) -> String {
+    lines
+        .iter()
+        .map(|l| l.as_ref().trim())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Best-effort nearest window for an error hint when no unique normalized match
 /// exists. Returns (start_line, end_line, actual_text) of the content window with
-/// the highest count of normalized-matching lines against `old_string`. A blank line scores
-/// nothing: it equals every blank line of the file, so it says nothing about where the text is.
+/// the highest count of normalized-matching lines against `old_string`. A blank line of
+/// `old_string` does not score (it equals every blank line of the file), and a tie goes to
+/// the window whose text is closest. When no line is equal, a near miss by characters is
+/// looked for (`near_miss_window_start`).
 fn nearest_window_hint(content: &str, old_string: &str) -> Option<(usize, usize, String)> {
     let old_lines = split_old_lines(old_string);
     let k = old_lines.len();
@@ -243,7 +270,8 @@ fn nearest_window_hint(content: &str, old_string: &str) -> Option<(usize, usize,
     if lines.len() < k {
         return None;
     }
-    let mut best: Option<(usize, usize)> = None; // (score, start_index)
+    let mut best_score = 0usize;
+    let mut tied: Vec<usize> = Vec::new();
     for i in 0..=(lines.len() - k) {
         let score = (0..k)
             .filter(|&j| {
@@ -251,12 +279,167 @@ fn nearest_window_hint(content: &str, old_string: &str) -> Option<(usize, usize,
                 !wanted.is_empty() && lines[i + j].trim() == wanted
             })
             .count();
-        if best.is_none_or(|(b, _)| score > b) {
-            best = Some((score, i));
+        if score > best_score {
+            best_score = score;
+            tied.clear();
+            tied.push(i);
+        } else if score == best_score && score > 0 && tied.len() < NEAREST_TIE_WINDOWS {
+            tied.push(i);
         }
     }
-    best.filter(|&(score, _)| score > 0)
-        .map(|(_, i)| (i + 1, i + k, lines[i..i + k].join("\n")))
+    let start = if best_score > 0 {
+        let wanted = trimmed_joined(&old_lines);
+        let mut pick = (f64::MIN, tied[0]);
+        for &i in &tied {
+            let sim = strsim::normalized_levenshtein(&wanted, &trimmed_joined(&lines[i..i + k]));
+            if sim > pick.0 {
+                pick = (sim, i);
+            }
+        }
+        pick.1
+    } else {
+        near_miss_window_start(&lines, &old_lines)?
+    };
+    Some((start + 1, start + k, lines[start..start + k].join("\n")))
+}
+
+/// Cells of dynamic programming one refusal may spend looking for a near miss by characters. Past
+/// it the search stops, and the hint is as it was without the near miss. It bounds a file of
+/// thousands of near-identical lines, where every line passes the cheap filter: 20 000 such lines
+/// took 22 to 52 seconds, unbounded, in a debug build.
+// cap-class: NOT_A_CAP — bounds the time of the search for a hint; a refusal that runs out of it carries the hint it carried before this search existed, and no caller receives a clipped result as complete
+const NEAREST_WORK_CELLS: usize = 5_000_000;
+
+/// First line of the window that is a near miss of `old_lines` by its characters, when no line
+/// of any window is equal. A one-line `old_string` is matched against the best part of each line
+/// (`best_fragment`); several lines are compared as trimmed text. Candidates that lack the fewest
+/// characters of `old_lines` are tried first, within `NEAREST_WORK_CELLS`. `None` when nothing is
+/// at least `NEAR_MISS_RATIO` similar.
+fn near_miss_window_start(lines: &[&str], old_lines: &[&str]) -> Option<usize> {
+    let k = old_lines.len();
+    let mut budget = NEAREST_WORK_CELLS;
+    if k == 1 {
+        let needle: Vec<char> = old_lines[0].trim().chars().collect();
+        let n = needle.len();
+        if !(NEAREST_FRAGMENT_MIN..=NEAREST_FRAGMENT_CHARS).contains(&n) {
+            return None;
+        }
+        let allowed = near_miss_allowed(n);
+        let mut cands: Vec<(usize, usize)> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let hay: Vec<char> = line.trim().chars().collect();
+                if hay.len() + allowed < n {
+                    return None;
+                }
+                let missing = missing_characters(&needle, &hay);
+                (missing <= allowed).then_some((missing, i))
+            })
+            .collect();
+        cands.sort_unstable();
+        let mut best: Option<(usize, usize)> = None; // (distance, line index)
+        for (_, i) in cands {
+            let hay: Vec<char> = lines[i].trim().chars().collect();
+            let cells = n * hay.len();
+            if cells > budget {
+                break;
+            }
+            budget -= cells;
+            if let Some((d, _, _)) = best_fragment(&needle, &hay) {
+                if d <= allowed && best.is_none_or(|(b, bi)| d < b || (d == b && i < bi)) {
+                    best = Some((d, i));
+                }
+            }
+        }
+        return best.map(|(_, i)| i);
+    }
+    let wanted: Vec<char> = trimmed_joined(old_lines).chars().collect();
+    let w = wanted.len();
+    if w > NEAREST_WINDOW_CHARS {
+        return None;
+    }
+    let allowed = near_miss_allowed(w);
+    let mut cands: Vec<(usize, usize)> = (0..=lines.len() - k)
+        .filter_map(|i| {
+            let win: Vec<char> = trimmed_joined(&lines[i..i + k]).chars().collect();
+            if win.len().abs_diff(w) > allowed {
+                return None;
+            }
+            let missing = missing_characters(&wanted, &win);
+            (missing <= allowed).then_some((missing, i))
+        })
+        .collect();
+    cands.sort_unstable();
+    let wanted: String = wanted.into_iter().collect();
+    let mut best: Option<(f64, usize)> = None;
+    for (_, i) in cands {
+        let win = trimmed_joined(&lines[i..i + k]);
+        let cells = w * win.chars().count();
+        if cells > budget {
+            break;
+        }
+        budget -= cells;
+        let sim = strsim::normalized_levenshtein(&wanted, &win);
+        if sim >= NEAR_MISS_RATIO && best.is_none_or(|(b, bi)| sim > b || (sim == b && i < bi)) {
+            best = Some((sim, i));
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
+/// How many characters of `needle` `hay` lacks: a lower bound of their edit distance, found in one
+/// pass. Every character of `needle` that `hay` has no copy of costs one edit. Characters share 256
+/// buckets, which can only understate the count, never hide a match.
+fn missing_characters(needle: &[char], hay: &[char]) -> usize {
+    let mut counts = [0i32; 256];
+    for c in hay {
+        counts[*c as usize % 256] += 1;
+    }
+    let mut missing = 0usize;
+    for c in needle {
+        let b = *c as usize % 256;
+        if counts[b] > 0 {
+            counts[b] -= 1;
+        } else {
+            missing += 1;
+        }
+    }
+    missing
+}
+
+/// The closest occurrence of `needle` inside `hay` (Sellers' approximate substring match):
+/// `(edit distance, start, end)` in characters. Of the occurrences at the least distance, the one
+/// whose length is closest to `needle`'s wins, so one wrong character shows as a substitution and
+/// not as a deletion. `None` when either is empty.
+fn best_fragment(needle: &[char], hay: &[char]) -> Option<(usize, usize, usize)> {
+    let (n, m) = (needle.len(), hay.len());
+    if n == 0 || m == 0 {
+        return None;
+    }
+    // Cell = (distance, start column of the occurrence ending here); row 0 matches nothing, so
+    // every column starts its own empty occurrence.
+    let mut prev: Vec<(usize, usize)> = (0..=m).map(|j| (0, j)).collect();
+    for i in 1..=n {
+        let mut cur = vec![(i, 0usize); m + 1];
+        for j in 1..=m {
+            let sub = (
+                prev[j - 1].0 + usize::from(needle[i - 1] != hay[j - 1]),
+                prev[j - 1].1,
+            );
+            let del = (prev[j].0 + 1, prev[j].1);
+            let ins = (cur[j - 1].0 + 1, cur[j - 1].1);
+            cur[j] = [sub, del, ins]
+                .into_iter()
+                .min_by_key(|c| c.0)
+                .unwrap_or(sub);
+        }
+        prev = cur;
+    }
+    prev.iter()
+        .enumerate()
+        .min_by_key(|(j, (d, s))| (*d, (j - s).abs_diff(n)))
+        .map(|(j, (d, s))| (*d, *s, j))
 }
 /// Languages where leading whitespace is semantically significant. For these the
 /// whitespace-normalized fallback is disabled: trim-matching erases the very thing
@@ -441,9 +624,26 @@ const NEAR_MISS_QUOTE_MAX: usize = 60;
 fn differing_characters_line(old_string: &str, start_line: usize, window: &str) -> Option<String> {
     let old_lines = split_old_lines(old_string);
     let win_lines: Vec<&str> = window.split('\n').collect();
-    if old_lines.len() != win_lines.len()
-        || strsim::normalized_levenshtein(&old_lines.join("\n"), window) < NEAR_MISS_RATIO
-    {
+    if old_lines.len() != win_lines.len() {
+        return None;
+    }
+    if old_lines.len() == 1 {
+        // One line: compare with the closest part of the line, not the whole line (the text may
+        // be a fragment of it, and the indentation is not the agent's slip).
+        let needle: Vec<char> = old_lines[0].trim().chars().collect();
+        let hay: Vec<char> = win_lines[0].trim().chars().collect();
+        let (d, s, e) = best_fragment(&needle, &hay)?;
+        if d == 0 || d > near_miss_allowed(needle.len()) {
+            return None;
+        }
+        let fragment: String = hay[s..e].iter().collect();
+        let wanted: String = needle.iter().collect();
+        let (file_span, old_span) = differing_span(&fragment, &wanted);
+        return Some(format!(
+            "Differs at line {start_line}: the file has {file_span} where old_string has {old_span}"
+        ));
+    }
+    if strsim::normalized_levenshtein(&old_lines.join("\n"), window) < NEAR_MISS_RATIO {
         return None;
     }
     let mut named: Vec<String> = Vec::new();
