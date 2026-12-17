@@ -9,9 +9,10 @@ log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 - '2026-12-17 edited:unverified codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 - '2026-12-17 open -> fixed codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-17 edited:unverified codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 severity: med
 status_since: 2026-12-17
-unverified: The D16 gate has not run in a live sweep session on 1.27.6. The script ran on this repository and its output matches a hand-made prototype; its tests pass. A sweep through the skill is the check.
+unverified: 'CLEARED 2026-12-17: d16_collections.py ran on this repository on 1.27.6 and listed 9 collections with 84 stale entries. A verification pass read 65 of them at the bytes, and 37 were closed (18 done, 11 promoted, 8 dropped). box check reported no new findings.'
 ---
 
 **What happens:** no sweep looks at the collections that run. A collection whose work ended, or whose entries went stale, stays live and nothing tells the operator. On 2026-12-17 the session-start block showed such collections first, at every session start, until the hook was told to skip them by name.
