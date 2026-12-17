@@ -160,7 +160,7 @@ async fn run_in(
     place: &Place<'_>,
 ) -> Outcome {
     if help
-        || words.iter().any(|w| w == "--help" || w == "-h")
+        || words.iter().any(|w| super::is_help_word(w))
         || words.first().is_some_and(|w| w == "help")
     {
         return usage(json);
@@ -1858,6 +1858,23 @@ mod tests {
     struct T {
         checkout: Repo,
         resident: tempfile::TempDir,
+    }
+
+    /// `--help` and `-h` each print the usage of `scratch`, wherever they stand among its words, and
+    /// the call acts on nothing: no entry is added.
+    // mutation: drop `-h` from `run_in`.
+    #[tokio::test]
+    async fn both_help_words_print_the_usage_and_add_nothing() {
+        let t = T::new();
+        for word in ["--help", "-h"] {
+            let out = t
+                .call(&session("s-help"), &["add", "--title", "X", word], "")
+                .await;
+            assert_eq!(out.code, 0, "{out:?}");
+            assert_eq!(out.stdout, USAGE, "{word}");
+        }
+        let listed = t.call(&session("s-help"), &["list"], "").await;
+        assert!(!listed.stdout.contains("X"), "{listed:?}");
     }
 
     fn today() -> NaiveDate {

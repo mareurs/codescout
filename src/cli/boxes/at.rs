@@ -58,7 +58,7 @@ enum Ask {
 /// The words after `at`: the path, then `--kind`, `--tool`, `--principal` and `--agent`, each with
 /// its value after it or after `=`. Anything else is an error text, one line.
 fn parse_words(words: &[String]) -> Result<Ask, String> {
-    if words.iter().any(|w| w == "--help" || w == "-h") {
+    if words.iter().any(|w| super::is_help_word(w)) {
         return Ok(Ask::Help);
     }
     let mut path = None;
@@ -733,6 +733,21 @@ mod tests {
         );
         let again = outcome(&args("s2"), repo.path(), Some(hints.path()));
         assert_eq!((again.code, again.stdout.as_str()), (0, ""));
+    }
+
+    /// `--help` and `-h` each ask for the usage of `at`, wherever they stand among its words.
+    // mutation: drop `-h` from `parse_words`.
+    #[test]
+    fn both_help_words_ask_for_the_usage_of_at() {
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for word in ["--help", "-h"] {
+            assert_eq!(parse_words(&words(&[word])), Ok(Ask::Help), "{word}");
+            assert_eq!(
+                parse_words(&words(&["src/a.rs", "--kind", "Read", word])),
+                Ok(Ask::Help),
+                "{word}"
+            );
+        }
     }
 
     #[test]

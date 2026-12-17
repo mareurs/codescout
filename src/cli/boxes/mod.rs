@@ -727,13 +727,20 @@ fn as_root_verb(args: &BoxArgs, root: &Path) -> Option<BoxArgs> {
     })
 }
 
+/// Whether `word` is a help word: `--help` or `-h`. Every decider that reads a help word reads it
+/// here (the box command, `migrate`, `mv`, `changes`, `new`, the root views, `scratch`, `at`, and
+/// the usage row), so no two of them can disagree on which words ask for help.
+pub(super) fn is_help_word(word: &str) -> bool {
+    matches!(word, "--help" | "-h")
+}
+
 /// Whether the call asks for the help of its verb: `--help` the parser took before the verb's
 /// arguments began, or `--help` or `-h` among the arguments of a core verb (which takes no such
 /// text). Among the arguments of a script verb `--help` stays the script's own.
 fn asks_for_help(args: &BoxArgs) -> bool {
     args.help
         || args.verb.as_deref().is_some_and(core::is_core)
-            && args.args.iter().any(|a| a == "--help" || a == "-h")
+            && args.args.iter().any(|a| is_help_word(a))
 }
 
 /// The `--json` of the call. The parser leaves a `--json` that follows a verb's first argument
@@ -827,11 +834,8 @@ fn is_root_command(args: &BoxArgs) -> bool {
 fn root_view_asks_for_help(args: &BoxArgs) -> bool {
     matches!(args.key.as_deref(), Some("decisions" | "timeline"))
         && (args.help
-            || args
-                .verb
-                .as_deref()
-                .is_some_and(|v| v == "--help" || v == "-h")
-            || args.args.iter().any(|a| a == "--help" || a == "-h"))
+            || args.verb.as_deref().is_some_and(is_help_word)
+            || args.args.iter().any(|a| is_help_word(a)))
 }
 
 /// The arguments of a root view: the word the parser took as the verb, then the rest. With no box
@@ -848,8 +852,7 @@ fn root_view_args(args: &BoxArgs, verb: Option<&str>) -> Vec<String> {
 /// position only, so this is `false` for a box's verb `new`. Every spelling is one request: the
 /// answer is the usage, the row of the usage log is `help` of `new`, and nothing is made.
 fn new_asks_for_help(args: &BoxArgs) -> bool {
-    args.key.as_deref() == Some("new")
-        && (args.help || args.args.iter().any(|a| a == "--help" || a == "-h"))
+    args.key.as_deref() == Some("new") && (args.help || args.args.iter().any(|a| is_help_word(a)))
 }
 
 /// How a call prints its answer, which decides where the core card goes.
@@ -1353,7 +1356,7 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
         read::without_json(&args.args, false)
             .0
             .into_iter()
-            .filter(|a| !matches!(a.as_str(), "--help" | "-h"))
+            .filter(|a| !is_help_word(a))
             .collect()
     };
     let (key, verb, rest): (Option<&str>, &str, Vec<String>) =
@@ -2228,6 +2231,103 @@ mod tests {
         );
     }
 
+    /// The help words are `--help` and `-h`, and every decider of the box command that reads them
+    /// reads both, in both places a call carries them: the verb position and the words after it.
+    /// [`the_deciders_of_one_call_agree_on_help_and_json_for_every_typed_form`] runs the calls that
+    /// need no async path; `migrate` and `mv` do, so their rule is asserted here, on the decider.
+    // mutation: drop `-h` from any one decider.
+    #[test]
+    fn every_decider_reads_both_help_words_in_the_verb_and_among_the_arguments() {
+        let call =
+            |key: &str, verb: Option<&str>, rest: &[&str]| args_of(Some(key), verb, rest, false);
+        for word in ["--help", "-h"] {
+            // After the verb.
+            assert!(
+                asks_for_help(&call("quality", Some("show"), &[word])),
+                "{word}"
+            );
+            assert!(
+                migrate::asks_for_help(&call("migrate", Some("x"), &[word])),
+                "{word}"
+            );
+            assert!(mv::asks_for_help(&call("mv", Some("a"), &[word])), "{word}");
+            assert!(
+                changes::asks_for_help(&call("changes", Some("--since"), &["d", word])),
+                "{word}"
+            );
+            assert!(
+                new_asks_for_help(&call("new", Some("worklog"), &[word])),
+                "{word}"
+            );
+            for view in ["decisions", "timeline"] {
+                assert!(
+                    root_view_asks_for_help(&call(view, Some("x"), &[word])),
+                    "{view} {word}"
+                );
+                // In the verb position.
+                assert!(
+                    root_view_asks_for_help(&call(view, Some(word), &[])),
+                    "{view} {word}"
+                );
+            }
+            // In the verb position.
+            assert!(
+                migrate::asks_for_help(&call("migrate", Some(word), &[])),
+                "{word}"
+            );
+            assert!(mv::asks_for_help(&call("mv", Some(word), &[])), "{word}");
+            assert!(
+                changes::asks_for_help(&call("changes", Some(word), &[])),
+                "{word}"
+            );
+        }
+        // The control: no help word, no help.
+        // The word `help` among the arguments is a word of the call (a search for it, a title),
+        // not a request for help: only the verb position of a core call reads it that way.
+        for word in ["y", "help"] {
+            assert!(
+                !asks_for_help(&call("quality", Some("find"), &[word])),
+                "{word}"
+            );
+            assert!(
+                !migrate::asks_for_help(&call("migrate", Some("x"), &[word])),
+                "{word}"
+            );
+            assert!(
+                !mv::asks_for_help(&call("mv", Some("a"), &[word])),
+                "{word}"
+            );
+            assert!(
+                !changes::asks_for_help(&call("changes", Some("--since"), &[word])),
+                "{word}"
+            );
+            assert!(
+                !new_asks_for_help(&call("new", Some("worklog"), &[word])),
+                "{word}"
+            );
+            for view in ["decisions", "timeline"] {
+                assert!(
+                    !root_view_asks_for_help(&call(view, Some("x"), &[word])),
+                    "{view} {word}"
+                );
+            }
+        }
+        assert!(!asks_for_help(&call("quality", Some("show"), &["x"])));
+        assert!(!migrate::asks_for_help(&call("migrate", Some("x"), &["y"])));
+        assert!(!mv::asks_for_help(&call("mv", Some("a"), &["b"])));
+        assert!(!changes::asks_for_help(&call(
+            "changes",
+            Some("--since"),
+            &["d"]
+        )));
+        assert!(!new_asks_for_help(&call("new", Some("worklog"), &["x"])));
+        assert!(!root_view_asks_for_help(&call(
+            "decisions",
+            Some("x"),
+            &["y"]
+        )));
+    }
+
     /// The deciders of one call ([`asks_for_help`], [`new_asks_for_help`], [`wants_json`],
     /// [`usage_input`], and the help rules of `mv`, `migrate` and the root views) each classify
     /// the same `BoxArgs`. For every form a user can type for help, with `--json` in each place it
@@ -2270,6 +2370,19 @@ mod tests {
                 &["2026-12-01", "--help"],
                 false,
             ),
+            // The help word after the verb, for every command that has its own rule for it.
+            (Some("mv"), Some("a"), &["-h"], false),
+            (Some("mv"), Some("a"), &["--help"], false),
+            (Some("migrate"), Some("x"), &["--help"], false),
+            (Some("migrate"), Some("x"), &["-h"], false),
+            (Some("decisions"), None, &["-h"], false),
+            (Some("decisions"), Some("x"), &["--help"], false),
+            (Some("timeline"), None, &["-h"], false),
+            (Some("timeline"), Some("x"), &["-h"], false),
+            (Some("changes"), None, &["--help"], false),
+            (Some("changes"), None, &["-h"], false),
+            (Some("new"), None, &["-h"], false),
+            (Some("new"), Some("worklog"), &["--help"], false),
         ];
         for &(key, verb, rest, help) in forms {
             for json_at in [None, Some(0usize), Some(usize::MAX)] {
