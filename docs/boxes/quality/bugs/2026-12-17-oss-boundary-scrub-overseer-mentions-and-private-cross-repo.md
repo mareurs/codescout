@@ -61,7 +61,7 @@ LIBRARIAN_WORKSPACE=/nonexistent codescout box system check
 
 1. **Stop re-contamination first:**
    - Extend `docs/boxes/quality/frictions/scripts/note.py` (and pre-commit/CI leak-guard rules) to reject private sibling repository identifiers alongside `FOREIGN_PATH`, and update the sibling repository's filing workflow to redact/generalize cross-repo friction notes.
-   - Replace any non-neutral cross-repo box template/collection naming with a generic built-in `codescout` template (e.g., `knowledge/rulings`).
+   - Ship a product-neutral built-in `rulings` template in `codescout` targeting `knowledge/mining/rulings` (with zero private supervisor prose in its readme, entry body or commit message).
 2. **Clean Rust code & fixtures (zero behavior loss):**
    - Generalize comments in `src/cli/boxes/timeline.rs:42-47,1865-1869` to refer to external consumers of the versioned `--json` contract.
    - Replace `"overseer/design"` and `"overseer/residuals"` in `src/map/mod.rs:530-555` with generic collection names (`"product/design"`, `"runtime/residuals"`).
@@ -77,4 +77,4 @@ None yet (filing only, per operator instruction to track now and execute as a de
 
 ## Resume
 
-Coordinate with the operator on (1) stopping cross-repo friction re-contamination and choosing the neutral built-in rulings template name, and (2) whether historical `docs/{sdd,superpowers,boxes}` entries are scrubbed at `HEAD` only or also folded into the planned git history-rewrite rules; then execute the cleanup in a linked worktree and run `./scripts/gate.sh`.
+Operator rulings settled on 2026-12-17: (1) mined rulings move to `knowledge/mining/rulings` with product-neutral prose, and `note.py` gains a configurable private-token guard; (2) the companion OSS repository `claude-plugins` (`session-bridge`, `codescout-companion`, `codescout-display`) is under the same zero-knowledge OSS boundary; (3) scrub tracked files at `HEAD`, add pre-commit and CI leak-guards (`LIBRARIAN_WORKSPACE="" codescout box check` plus private-token scan), and include private-identifier replacement rules in `replace.txt` when the scheduled git history rewrite runs after `2026-12-27`. Execute the `HEAD` scrub in a linked worktree after the re-contamination doors close, and run `./scripts/gate.sh`.
