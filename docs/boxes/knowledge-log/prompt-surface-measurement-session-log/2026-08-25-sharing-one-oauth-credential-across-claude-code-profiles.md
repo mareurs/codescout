@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: Sharing one OAuth credential across Claude Code profiles broke three of them mid-pilot
+closed: 2026-12-17
 created: 2026-08-25
 entry_kind: friction
-status_since: 2026-08-25
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-11 — Sharing one OAuth credential across Claude Code profiles broke three of them mid-pilot
@@ -69,3 +72,7 @@ separate credential per profile, or an API key.
 ## Now
 
 Re-checked 2026-12-17: `scenarios/hidden-info/run_pilot.sh` now carries a hardened credential section (a hardcoded shared `.credentials.json` stood there until 2026-08-31; comments at lines 38-79 describe the symlink behaviour of Claude Code). The structural fix named here, one credential per profile or an API key, is not recorded as done, so the status stays mitigated.
+
+## Closed
+
+**Promoted to:** [[2026-12-17-sharing-one-oauth-credential-across-claude-code-profiles]]

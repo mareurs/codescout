@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: a merge kills the RELEASE.md ladder, and the ladder's own precheck returns the green answer for a rung that can never be pushed
+closed: 2026-12-17
 created: 2026-09-11
 entry_kind: friction
-status_since: 2026-09-11
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-5 — a merge kills the RELEASE.md ladder, and the ladder's own precheck returns the green answer for a rung that can never be pushed
@@ -78,3 +81,7 @@ insufficiency half (1) was raised to the session implementing the pre-push diver
 before this instance existed, as a predicted gap; this is its first measured occurrence.
 
 **Index row:** | F-5 | 2026-09-11 | high | process | open | a merge kills the RELEASE.md ladder, and the ladder's own precheck returns the green answer for a rung that can never be pushed |
+
+## Closed
+
+**Promoted to:** [[2026-12-17-a-merge-kills-the-release-md-ladder-and-the-ladder-s-own]]

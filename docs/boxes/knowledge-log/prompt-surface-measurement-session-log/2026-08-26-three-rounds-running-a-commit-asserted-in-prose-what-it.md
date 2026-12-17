@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: Three rounds running, a commit asserted in prose what it measured otherwise in code — measured facts and derived claims have no connecting gate
+closed: 2026-12-17
 created: 2026-08-26
 entry_kind: friction
-status_since: 2026-08-26
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-20 — Three rounds running, a commit asserted in prose what it measured otherwise in code — measured facts and derived claims have no connecting gate
@@ -72,3 +75,7 @@ anyway. Pairs with [[F-19]]: this is the same enforcement gap one level down, wh
 [[F-19]] is *tests* nothing runs and this is *numbers* nothing checks.
 
 **Index row:** | F-20 | Four times in one task, a commit asserted in prose what it measured otherwise in code — one of them from a controller ruling | open |
+
+## Closed
+
+**Promoted to:** [[2026-12-17-three-rounds-running-a-commit-asserted-in-prose-what-it]]

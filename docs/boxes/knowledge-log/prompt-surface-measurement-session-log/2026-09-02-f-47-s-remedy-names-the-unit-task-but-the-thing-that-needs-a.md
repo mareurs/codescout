@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: F-47's remedy names the unit "task", but the thing that needs a base is the DISPATCH — so a fix round re-uses the implementation commit and widens 14×
+closed: 2026-12-17
 created: 2026-09-02
 entry_kind: friction
-status_since: 2026-09-02
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-48 — F-47's remedy names the unit "task", but the thing that needs a base is the DISPATCH — so a fix round re-uses the implementation commit and widens 14×
@@ -39,3 +42,7 @@ A factor of **14**, with 17 of the 20 files belonging to other work — four pee
 ## Now
 
 Re-checked 2026-12-17 in superpowers 7.1.0 (newest cached): `subagent-driven-development/SKILL.md` line 204 still says "Record BASE (`git rev-parse HEAD`) before dispatching", and lines 248 and 273 still pass that BASE to `scripts/review-package`. No text mentions a shared checkout. The condition of this entry is not met, so the entry stays valid. The skill belongs to the superpowers marketplace, not to this repository.
+
+## Closed
+
+**Promoted to:** [[2026-12-17-f-47-s-remedy-names-the-unit-task-but-the-thing-that-needs-a]]

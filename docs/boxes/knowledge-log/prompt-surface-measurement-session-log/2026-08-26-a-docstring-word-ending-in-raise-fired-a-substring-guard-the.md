@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A docstring word ending in "raise" fired a substring guard the docstring called safe
+closed: 2026-12-17
 created: 2026-08-26
 entry_kind: friction
-status_since: 2026-08-26
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-22 — A docstring word ending in "raise" fired a substring guard the docstring called safe
@@ -63,3 +66,7 @@ A false safety claim is the part that propagates.
 ## Now
 
 Re-checked 2026-12-17 in prompt-engineering `scenarios/blast-radius/gen_fixture.py`: `"appraise"` is still in `SHAPE_VERBS["ratio"]` (line 134). A comment at lines 600-615 now documents the collision and why the pool guard leaves `SHAPE_VERBS` out. The docstring of `_dilute_raise_pair_no_params` still says "safe because ... never inside a string literal" (line 1057), so the false safety claim is still there. The generated tree is unchanged, as the entry asked.
+
+## Closed
+
+**Promoted to:** [[2026-12-17-a-docstring-word-ending-in-raise-fired-a-substring-guard-the]]

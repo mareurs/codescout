@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: '`anchor_heading` inserts only *before* a heading, so a ledger that appends at the end cannot use the server-writes path'
+closed: 2026-12-17
 created: 2026-08-18
 entry_kind: friction
-status_since: 2026-08-18
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-4 — `anchor_heading` inserts only *before* a heading, so a ledger that appends at the end cannot use the server-writes path
@@ -51,3 +54,7 @@ already spends 466 characters on this field, so a sentinel is documentable in ~4
 Contrast [[F-1]], which shipped this path.
 
 **Index row:** | F-4 | 2026-08-18 | med | librarian-api | open | `anchor_heading` inserts only *before* a heading, so a ledger that appends at the end cannot use the server-writes path |
+
+## Closed
+
+**Promoted to:** [[2026-12-17-anchor-heading-inserts-only-before-a-heading-so-a-ledger]]

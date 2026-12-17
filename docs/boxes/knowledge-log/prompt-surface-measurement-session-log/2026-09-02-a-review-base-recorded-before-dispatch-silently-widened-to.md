@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A review base recorded before dispatch silently widened to three peers' commits — and one git identity means `%an` cannot separate them
+closed: 2026-12-17
 created: 2026-09-02
 entry_kind: friction
-status_since: 2026-09-02
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-47 — A review base recorded before dispatch silently widened to three peers' commits — and one git identity means `%an` cannot separate them
@@ -34,3 +37,7 @@ Three peer sessions committed into `experiments` while my Task 1 ran. `review-pa
 ## Now
 
 Re-checked 2026-12-17 in superpowers 7.1.0 (newest cached): `subagent-driven-development/SKILL.md` line 204 still says "Record BASE (`git rev-parse HEAD`) before dispatching", and lines 248 and 273 still pass that BASE to `scripts/review-package`. No text mentions a shared checkout. The condition of this entry is not met, so the entry stays valid. The skill belongs to the superpowers marketplace, not to this repository.
+
+## Closed
+
+**Promoted to:** [[2026-12-17-a-review-base-recorded-before-dispatch-silently-widened-to]]

@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A bare `pytest` in prompt-engineering collects zero scenario tests, so every "repo baseline green" was silent about the eval code
+closed: 2026-12-17
 created: 2026-08-25
 entry_kind: friction
-status_since: 2026-08-25
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-13 — A bare `pytest` in prompt-engineering collects zero scenario tests, so every "repo baseline green" was silent about the eval code
@@ -55,3 +58,7 @@ a count is only evidence once you know its denominator.
 ## Now
 
 Re-checked 2026-12-17: `testpaths = ["tests"]` is unchanged in prompt-engineering `pyproject.toml`, and `addopts` now adds `--import-mode=importlib`. The condition "testpaths stops excluding scenarios/" is not met, so the entry stays valid. See F-19 for the combined-run failure.
+
+## Closed
+
+**Promoted to:** [[2026-12-17-a-bare-pytest-in-prompt-engineering-collects-zero-scenario]]

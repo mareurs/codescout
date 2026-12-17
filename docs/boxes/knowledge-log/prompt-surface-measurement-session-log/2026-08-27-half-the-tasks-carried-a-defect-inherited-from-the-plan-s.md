@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: Half the tasks carried a defect inherited from the plan's own reference code
+closed: 2026-12-17
 created: 2026-08-27
 entry_kind: friction
-status_since: 2026-08-27
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-44 — Half the tasks carried a defect inherited from the plan's own reference code
@@ -55,3 +58,7 @@ currently pushes toward complete inline code without noting that complete code i
 correct code.
 
 **Index row:** | F-44 | Half the tasks carried a defect inherited from the plan's own reference code | open |
+
+## Closed
+
+**Promoted to:** [[2026-12-17-half-the-tasks-carried-a-defect-inherited-from-the-plan-s]]

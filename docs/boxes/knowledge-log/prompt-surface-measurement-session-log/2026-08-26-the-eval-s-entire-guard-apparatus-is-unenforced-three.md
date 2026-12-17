@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: The eval's entire guard apparatus is unenforced — three independent facts compound so that no gate can ever be attached
+closed: 2026-12-17
 created: 2026-08-26
 entry_kind: friction
-status_since: 2026-08-26
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-19 — The eval's entire guard apparatus is unenforced — three independent facts compound so that no gate can ever be attached
@@ -80,3 +83,7 @@ Re-measured 2026-12-17 in prompt-engineering (b5b0456):
 - Fact 3 is gone: `golden.py` exists, and `pytest scenarios/blast-radius` gives 462 passed, `pytest scenarios/hidden-info` gives 307 passed. Green is expressible again, one scenario at a time.
 - The combined run changed shape: `pytest scenarios/` now aborts with INTERNALERROR, because `scenarios/ab-laws-a70/test_check_ab.py` calls `sys.exit(0)` at import (line 65). The old 21 failures from ambiguous module names were not reached, so piece (1) is unproven, not fixed.
 - Open: piece (3), a CI job, and a collectable path for `scenarios/`.
+
+## Closed
+
+**Promoted to:** [[2026-12-17-the-eval-s-entire-guard-apparatus-is-unenforced-three]]
