@@ -138,3 +138,37 @@ fn dropping_a_gone_anchor_preserves_the_hash_of_a_changed_anchor() {
     assert!(!after.contains("anchors:"), "{after}");
     assert!(after.ends_with("# S\n"), "{after}");
 }
+
+/// `--anchor` replaces the whole list. An agent that wants to add one anchor and gives only that one
+/// loses the others, and the answer said only `wrote 1 anchor(s)`. The answer names what was dropped
+/// and says how to keep it; a call that drops nothing says nothing about dropping.
+/// docs/boxes/quality/frictions/2026-12-13-codescout-anchors-anchor-replaces-the-whole-list-and-its.md
+#[test]
+fn replacing_the_anchors_names_the_ones_it_drops() {
+    let dir = repo();
+    let root = dir.path();
+    let spec = "docs/superpowers/specs/s.md";
+    let (first, second) = ("docs/notes.md", "docs/other.md");
+    std::fs::write(root.join(second), "# Other\n").unwrap();
+    git(root, &["add", "--", second]);
+    git(root, &["commit", "-qm", "add other"]);
+    let out = anchors(root, spec, &["--anchor", first, "--anchor", second]);
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(!said.contains("dropped"), "nothing was dropped: {said}");
+
+    let out = anchors(root, spec, &["--anchor", first]);
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        said.contains("dropped") && said.contains(second),
+        "the answer must name the anchor it dropped: {said}"
+    );
+    assert!(
+        !said.contains(&format!("dropped {first}")) && !said.contains(&format!(": {first}")),
+        "the anchor that stayed is not named as dropped: {said}"
+    );
+    let out = anchors(root, spec, &["--anchor", first, "--json"]);
+    let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(said["dropped"], serde_json::json!([]), "{said}");
+}

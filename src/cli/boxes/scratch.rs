@@ -2909,6 +2909,35 @@ mod tests {
         }
     }
 
+    /// `show` prints the path of the entry, and the entry of a scratch box lives outside the checkout,
+    /// in the resident folder of the session. A path relative to that folder (`docs/boxes/scratch/
+    /// scratch/<key>.md`) names a file that is in no checkout, so the agent could not open it.
+    /// docs/boxes/quality/frictions/2026-12-16-box-scratch-show-prints-path-docs-boxes-scratch-scratch-key.md
+    #[tokio::test]
+    async fn show_prints_the_path_of_the_file_it_shows() {
+        let t = T::new();
+        let out = t
+            .call(
+                &session("s-1"),
+                &["add", "--kind", "question", "--title", "Why"],
+                "",
+            )
+            .await;
+        let key = out.stdout.lines().next().unwrap().to_string();
+        let shown = t.call(&session("s-1"), &["show", &key], "").await;
+        assert_eq!(shown.code, 0, "{shown:?}");
+        let printed = shown
+            .stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("path: "))
+            .unwrap_or_else(|| panic!("no `path:` line in {shown:?}"));
+        assert!(
+            Path::new(printed).is_file(),
+            "the printed path must name the file that holds the entry: {printed}"
+        );
+        assert_eq!(Path::new(printed), t.entry_path("s-1", &key));
+    }
+
     #[tokio::test]
     async fn a_verb_on_a_session_with_no_box_names_the_next_step() {
         let t = T::new();
