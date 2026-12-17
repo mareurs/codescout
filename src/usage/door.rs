@@ -1140,10 +1140,13 @@ mod tests {
         .unwrap()
     }
 
-    /// A database the INSERT does not fit (a column it names is missing) is an `Err` and takes no
-    /// row. The door does not add the column back: that is the server's `open_db`.
+    /// A database the INSERT does not fit (a column it names is missing, here one that is not the
+    /// newest) is repaired by the door once, through the server's `open_db`, and the row is
+    /// written. Before 2026-12-04 the door returned the error and wrote nothing: that cost 81
+    /// minutes of door rows when a rebuilt binary met a file no server of its build had opened.
+    // mutation: leave the repair out of `with_schema_repair`; repair only the newest column.
     #[test]
-    fn an_older_schema_is_returned_as_an_error_and_writes_nothing() {
+    fn an_older_schema_is_repaired_and_the_row_is_written() {
         let dir = fixture();
         let path = dir.path().join(".codescout").join("usage.db");
         let conn = Connection::open(&path).unwrap();
@@ -1160,19 +1163,19 @@ mod tests {
             None,
             &Ok(json!({})),
         );
-        let err = out.expect_err("the INSERT names a column the table lacks");
-        assert!(
-            format!("{err:#}").contains("client_name"),
-            "the error names the missing column: {err:#}"
-        );
+        assert!(matches!(out, Ok(true)), "{out:?}");
 
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        assert_eq!(count_rows(dir.path()), 0, "no row");
+        assert_eq!(count_rows(dir.path()), 1, "the row is written");
         assert!(
             conn.prepare("SELECT client_name FROM tool_calls LIMIT 0")
-                .is_err(),
-            "the door added the column back"
+                .is_ok(),
+            "the repair added the column back"
         );
+        let client: Option<String> = conn
+            .query_row("SELECT client_name FROM tool_calls", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(client.as_deref(), Some("door"));
     }
 
     /// A writer that holds the lock longer than the door's 250 ms busy timeout makes the door
