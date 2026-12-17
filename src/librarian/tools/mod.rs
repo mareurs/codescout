@@ -885,10 +885,34 @@ pub(crate) fn action_is_unknown(known: &[String], action: &str) -> bool {
 }
 
 /// The answer to an action a tool does not accept. The list is the schema enum's, so it
-/// cannot drift from what the schema says.
+/// cannot drift from what the schema says. A verb that another tool or a habit spells differently
+/// names the action the schema holds (`read` is `get`): the refusal stays, since a guessed action
+/// must not run, but the retry needs no help call.
 pub(crate) fn unknown_action_error(action: &str, known: &[String]) -> anyhow::Error {
+    const TWINS: [(&str, &str); 14] = [
+        ("read", "get"),
+        ("show", "get"),
+        ("view", "get"),
+        ("open", "get"),
+        ("fetch", "get"),
+        ("search", "find"),
+        ("list", "find"),
+        ("query", "find"),
+        ("add", "create"),
+        ("write", "create"),
+        ("edit", "update"),
+        ("remove", "delete"),
+        ("rename", "move"),
+        ("mv", "move"),
+    ];
+    let twin = TWINS
+        .iter()
+        .find(|(guess, _)| *guess == action)
+        .map(|(_, meant)| *meant)
+        .filter(|meant| known.iter().any(|k| k == meant));
+    let did_you_mean = twin.map_or(String::new(), |meant| format!(" did you mean `{meant}`?"));
     LibrarianRecoverableError::new(format!(
-        "unknown action '{action}' — expected one of: {}",
+        "unknown action '{action}' —{did_you_mean} expected one of: {}",
         known.join(", ")
     ))
 }
