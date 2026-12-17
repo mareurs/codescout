@@ -858,9 +858,11 @@ fn a_linked_worktree_promotes_nothing() {
     );
 }
 
-// mutation: attach the lines under another key, or print them as text under `--json`.
+// A `--json` read call is side-effect-free (the contract of `42e127958`, the same as for the
+// skeleton in `cli_box.rs`): the root view lists a dead session's scratch box and moves nothing.
+// mutation: drop `!wants_json` from `skeleton::is_bare_view`; the `--json` view then promotes.
 #[test]
-fn the_json_root_view_carries_scratch_promoted() {
+fn the_json_root_view_lists_a_dead_scratch_box_and_promotes_nothing() {
     let fx = fx();
     collection(&fx, "work/residuals", "residual");
     commit_all(&fx);
@@ -868,15 +870,23 @@ fn the_json_root_view_carries_scratch_promoted() {
     let o = boxed(&fx, claude("s-1"), &["--json"]);
     let v: serde_json::Value =
         serde_json::from_str(&out(ok(&o))).unwrap_or_else(|e| panic!("{e}: {}", all(&o)));
-    assert_eq!(
-        v["scratch_promoted"],
-        serde_json::json!(["scratch: s-0: promoted 1, left open 0"]),
-        "{v}"
+    assert!(v["scratch_promoted"].is_null(), "{v}");
+    assert_eq!(v["scratch"][0]["session"], "s-0", "{v}");
+    assert_eq!(v["scratch"][0]["open"], 1, "{v}");
+    assert_eq!(v["scratch"][0]["action"], "listed", "{v}");
+    let residuals = fx.root.join("docs/boxes/work/residuals");
+    assert!(entries_in(&residuals).is_empty(), "{v}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), "", "{v}");
+    // The call that is not `--json` is the one that promotes it.
+    let o = boxed(&fx, claude("s-1"), &[]);
+    assert!(
+        out(ok(&o))
+            .lines()
+            .any(|l| l == "scratch: s-0: promoted 1, left open 0"),
+        "{}",
+        all(&o)
     );
-    assert_eq!(
-        entries_in(&fx.root.join("docs/boxes/work/residuals")).len(),
-        1
-    );
+    assert_eq!(entries_in(&residuals).len(), 1);
 }
 
 // mutation: run the promote step for a call that is not the root view.
