@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: mitigated
+status: fixed
 title: An expired Kotlin LSP build is retried ~58 times in one symbols call
 closed: 2026-11-23
 created: 2026-11-22
@@ -9,8 +9,9 @@ last_observed: 2026-11-04
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-23 zombie -> mitigated codescout:37425ac2-c47a-4199-a114-863e8307384b'
+- '2026-12-17 mitigated -> fixed codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 severity: med
-status_since: 2026-11-23
+status_since: 2026-12-17
 unverified: Why the circuit-breaker did not stop ~58 starts is not established (no project_root in lsp_events; 2026-11-03 logs rotated). That the 2026-11-03 directory held ~58 files is not verified. That called_at marks call end is assumed. The fix for the per-file restarts has no measurement on a real failing server.
 ---
 
@@ -76,7 +77,19 @@ Install a current kotlin-lsp build. After this, no failed start was recorded.
 
 
 ## Status: zombie
-The user reported on 2026-11-08 that the expired kotlin-lsp build was a one-time problem and was resolved. `lsp_events` agrees: no failed Kotlin start after 2026-11-04 11:09. The root cause of the unbounded retry (why the circuit-breaker did not stop ~58 starts) is still not established. Re-open if a failed-start burst appears again in `lsp_events` (query: `outcome='failed'` grouped by day), for any language.
+The user reported on 2026-11-08 that the expired kotlin-lsp build was a one-time problem and was resolved. **Corrected 2026-12-17: it was not one-time. The build expired again; see "Second episode" below.** `lsp_events` agrees: no failed Kotlin start after 2026-11-04 11:09. The root cause of the unbounded retry (why the circuit-breaker did not stop ~58 starts) is still not established. Re-open if a failed-start burst appears again in `lsp_events` (query: `outcome='failed'` grouped by day), for any language.
+
+## Second episode (2026-12-04 to 2026-12-13), added 2026-12-17
+
+The re-open rule above was met. `lsp_events` (language `kotlin`, outcome `failed`, since 2026-12-04): 74 rows, always `reason = new_session`; 73 carry `This build of kotlin-server has expired`, the 74th (2026-12-13 16:06:32 UTC) is a lock handover: the mux lock changed hands in 3 rounds and no mux was serving. Per day: 5, 7, 6, 27, 5, 2, 11, 1, 13 (2026-12-04, 06, 07, 08, 09, 10, 11, 12, 13).
+
+- **It ended on 2026-12-13.** The last failure is at 16:06 UTC; the first success is at 16:54 UTC, with two more at 17:24 and 18:55. A current build was most likely installed in that gap. Who installed it, and how, was not checked.
+- **The message works.** The stored error of 2026-12-08 ends with the hint `The language server's own build has expired, so it exits at startup and no retry will start it. Install a current build of the server ...` (commit `64aec28c2`, 2026-11-10).
+- **The retry part is addressed by a different mechanism.** `4c2b9b0ef` (a start that found an expired build is not tried again while that build is installed, 2026-12-13 18:20 +02:00) and `933d56fa9` (the memory finds the expiry behind a parallel start's secondary error, 19:02 +02:00). Both are on `experiments` and landed after the last failure. No expiry has occurred since, so the mechanism is not yet shown to work on a live expiry.
+- **Known limit.** kotlin-lsp builds expire. The episodes ran 2026-11-01 to 11-04 and 2026-12-04 to 12-13, about a month apart; another is likely until a build without an expiry date is used. Only a current build ends an episode.
+- **Still unanswered:** why the circuit-breaker did not stop about 58 starts in November (hypotheses 1 and 2 above stay open). The expired-build memory replaces the breaker for this one cause; other start failures still depend on the old breaker.
+
+Set `fixed` on 2026-12-17 at the owner's request. The fix covers the messages and the retries. It does not remove the expiry.
 
 ## Resume
 First measure which hypothesis holds: add `project_root` to `lsp_events` or log the `LspKey` on each failure, then reproduce with an expired build.
