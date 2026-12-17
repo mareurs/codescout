@@ -1478,7 +1478,7 @@ fn write_problem_text(n: &str, p: &WriteProblem) -> String {
         WriteProblem::FieldReserved(field) => format!(
             "{n}: field \"{field}\" is a reserved name. Remove it from columns."
         ),
-        WriteProblem::RevisitNotNeeded(status) => format!(
+        WriteProblem::RevisitNotNeeded { status, .. } => format!(
             "{n}: status \"{status}\" takes no revisit_by. Remove overrides.{n}.revisit_by."
         ),
         WriteProblem::RevisitPast(date) => format!(

@@ -406,6 +406,70 @@ fn a_blocked_or_deferred_status_needs_revisit_by() {
     }
 }
 
+/// The refusal of a `revisit_by` on `status` in [`schema`]: the statuses that do take one, in name order.
+fn not_needed(status: &str) -> WriteProblem {
+    WriteProblem::RevisitNotNeeded {
+        status: status.into(),
+        takers: vec!["parked".into(), "waiting".into()],
+    }
+}
+
+/// Breaks if a refused `revisit_by` names no status that would take it: the agent then has no way to
+/// find the status without opening the readme.
+#[test]
+fn a_refused_revisit_by_names_the_statuses_that_take_one() {
+    let mut i = input("friction", "Not later");
+    i.status = Some("open");
+    i.revisit_by = Some(d("2026-12-01"));
+    let problems = make(&i).unwrap_err();
+    let text = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        text,
+        ["status \"open\" takes no revisit_by date; remove revisit_by, or give the entry a status that takes one: parked, waiting"]
+    );
+}
+
+/// Breaks if the refusal of a collection with no blocked or deferred status still promises a status
+/// that takes a date, or gives no reason (the readme is then the thing to change).
+#[test]
+fn a_refused_revisit_by_says_when_no_status_of_the_collection_takes_one() {
+    let schema = parse_schema(&fm(
+        "title: F\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, waiting: open, fixed: terminal}\ninitial_status: open\nkey_style: dated\n",
+    ))
+    .unwrap();
+    let mut i = input("friction", "Not later");
+    i.revisit_by = Some(d("2026-12-01"));
+    let problems = new_entry(&schema, DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err();
+    let text = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        text,
+        ["status \"open\" takes no revisit_by date; remove revisit_by, because no status of this collection is blocked or deferred, the classes that take one"]
+    );
+    // The same text on a change of status and on a bare `revisit_by`.
+    let stored = new_entry(
+        &schema,
+        DIR,
+        None,
+        &input("friction", "Stored"),
+        d("2026-11-14"),
+        ACTOR,
+    )
+    .unwrap()
+    .text;
+    let spec = UpdateSpec {
+        revisit_by: Some(d("2026-12-01")),
+        ..UpdateSpec::default()
+    };
+    let refused = update_entry(&stored, &schema, &spec, d("2026-11-15"), ACTOR).unwrap_err();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0]
+            .to_string()
+            .ends_with("the classes that take one"),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_revisit_by_on_an_open_or_terminal_status_is_refused() {
     for status in ["open", "fixed"] {
@@ -414,7 +478,7 @@ fn a_revisit_by_on_an_open_or_terminal_status_is_refused() {
         i.revisit_by = Some(d("2026-12-01"));
         let problems = make(&i).unwrap_err();
         assert!(
-            problems.contains(&WriteProblem::RevisitNotNeeded(status.into())),
+            problems.contains(&not_needed(status)),
             "{status}: {problems:?}"
         );
     }
@@ -732,10 +796,7 @@ fn an_open_or_terminal_target_drops_the_stored_revisit_by_and_refuses_an_argumen
     assert_eq!(fixed.closed, Some(d1()));
     for status in ["open", "fixed"] {
         let problems = change(&stored, status, Some(y())).unwrap_err();
-        assert_eq!(
-            problems,
-            vec![WriteProblem::RevisitNotNeeded(status.into())]
-        );
+        assert_eq!(problems, vec![not_needed(status)]);
     }
 }
 
@@ -1389,7 +1450,7 @@ fn every_problem_text_names_its_remedy() {
         WriteProblem::FieldUndeclared("colour".into()),
         WriteProblem::FieldReserved("log".into()),
         WriteProblem::FieldKept("severity".into()),
-        WriteProblem::RevisitNotNeeded("open".into()),
+        not_needed("open"),
         WriteProblem::RevisitPast(d("2026-11-13")),
         WriteProblem::EmptyUpdate,
         WriteProblem::StatusNotLoggable("a -> b".into()),
@@ -1429,7 +1490,7 @@ fn every_problem_text_names_its_remedy() {
         | WriteProblem::FieldUndeclared(_)
         | WriteProblem::FieldReserved(_)
         | WriteProblem::FieldKept(_)
-        | WriteProblem::RevisitNotNeeded(_)
+        | WriteProblem::RevisitNotNeeded { .. }
         | WriteProblem::RevisitPast(_)
         | WriteProblem::EmptyUpdate
         | WriteProblem::StatusNotLoggable(_)
@@ -1702,7 +1763,7 @@ fn revisit_by_alone_on_an_open_entry_is_refused() {
     };
     assert_eq!(
         upd(&doc("open"), &spec).unwrap_err(),
-        vec![WriteProblem::RevisitNotNeeded("open".into())]
+        vec![not_needed("open")]
     );
 }
 

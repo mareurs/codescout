@@ -49,8 +49,12 @@ pub enum WriteProblem {
     FieldReserved(String),
     #[error("field {0:?} is required by the collection readme and cannot be removed; give it another value instead")]
     FieldKept(String),
-    #[error("status {0:?} takes no revisit_by date; remove revisit_by")]
-    RevisitNotNeeded(String),
+    #[error("{}", revisit_not_needed_text(.status, .takers))]
+    RevisitNotNeeded {
+        status: String,
+        /// The statuses of the collection that take a `revisit_by`, in name order.
+        takers: Vec<String>,
+    },
     #[error("revisit_by {0} is before today; pass a revisit_by of today or later")]
     RevisitPast(NaiveDate),
     #[error("{field} {date} is before created {created}; pass a {field} of {created} or later")]
@@ -78,6 +82,29 @@ pub enum WriteProblem {
     KindNotRepairable(String),
     #[error("the result is not a valid entry: {}; fix each problem named", problems_text(.0))]
     Invalid(Vec<EntryProblem>),
+}
+
+/// The text of `RevisitNotNeeded`: the statuses that do take a date, so the next call is the right
+/// one, or the reason none does (the readme declares no `blocked` or `deferred` status).
+fn revisit_not_needed_text(status: &str, takers: &[String]) -> String {
+    if takers.is_empty() {
+        format!("status {status:?} takes no revisit_by date; remove revisit_by, because no status of this collection is blocked or deferred, the classes that take one")
+    } else {
+        format!("status {status:?} takes no revisit_by date; remove revisit_by, or give the entry a status that takes one: {}", takers.join(", "))
+    }
+}
+
+/// `RevisitNotNeeded` for `status`, with the statuses of `schema` that take a `revisit_by`.
+fn revisit_not_needed(schema: &CollectionSchema, status: &str) -> WriteProblem {
+    WriteProblem::RevisitNotNeeded {
+        status: status.to_string(),
+        takers: schema
+            .statuses
+            .iter()
+            .filter(|(_, class)| class.needs_revisit())
+            .map(|(name, _)| name.clone())
+            .collect(),
+    }
 }
 
 /// The text of `FieldReserved`. It names no tool: a reserved name is refused on the create path
@@ -400,7 +427,7 @@ fn apply_status(
         return Err(vec![problem]);
     };
     if !class.needs_revisit() && revisit_by.is_some() {
-        return Err(vec![WriteProblem::RevisitNotNeeded(new_status.to_string())]);
+        return Err(vec![revisit_not_needed(schema, new_status)]);
     }
     let revisit = if class.needs_revisit() {
         match revisit_by.or(meta.revisit_by) {
@@ -531,7 +558,7 @@ fn apply_revisit(
         return Err(vec![WriteProblem::StatusUndeclared(meta.status)]);
     };
     if !class.needs_revisit() {
-        return Err(vec![WriteProblem::RevisitNotNeeded(meta.status)]);
+        return Err(vec![revisit_not_needed(schema, &meta.status)]);
     }
     if date < today {
         return Err(vec![WriteProblem::RevisitPast(date)]);
@@ -788,7 +815,7 @@ pub fn render_entry(
     match class {
         None => problems.push(WriteProblem::StatusUndeclared(status.to_string())),
         Some(c) if !c.needs_revisit() && input.revisit_by.is_some() => {
-            problems.push(WriteProblem::RevisitNotNeeded(status.to_string()));
+            problems.push(revisit_not_needed(schema, status));
         }
         Some(_) => {
             let past = input

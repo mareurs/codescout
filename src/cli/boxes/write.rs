@@ -477,7 +477,21 @@ pub(super) fn consume_field_flag(
     Some(used)
 }
 
-/// Read the arguments of `add`. `--<field> V` or `--<field>=V` sets a field of `declared`. A flag
+/// `arg` as the `--revisit_by` flag of `add` (`--revisit-by` and the `=` form too), and its value
+/// when it is the `=` form. `revisit_by` is a reserved name, so no collection declares it as a field
+/// and [`field_flag`] never reads it.
+fn revisit_flag(arg: &str) -> Option<Option<&str>> {
+    let flag = arg.strip_prefix("--")?;
+    let (name, value) = match flag.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (flag, None),
+    };
+    (name.eq_ignore_ascii_case("revisit_by") || name.eq_ignore_ascii_case("revisit-by"))
+        .then_some(value)
+}
+
+/// Read the arguments of `add`. `--<field> V` or `--<field>=V` sets a field of `declared`;
+/// `--revisit_by D` sets the field `revisit_by` of the entry, which no collection declares. A flag
 /// given twice keeps its last value (a list field keeps each), a flag without its value
 /// and any other argument are ignored; each says so in `notes`. `--project` (a flag of `box`,
 /// which goes before the key and is moved there when it names a directory), a `--text` without its
@@ -527,6 +541,24 @@ fn add_args(
                 i += 1;
             }
             "--project" => return Err(project_flag("add")),
+            _ if revisit_flag(arg).is_some() => {
+                let (word, used) = match (revisit_flag(arg).flatten(), args.get(i + 1)) {
+                    (Some(word), _) => (Some(word), 1),
+                    (None, Some(next)) if !next.starts_with("--") => (Some(next.as_str()), 2),
+                    _ => (None, 1),
+                };
+                match word.filter(|w| !w.trim().is_empty()) {
+                    Some(word) => {
+                        take_field(&mut a.fields, "revisit_by", &FieldType::Date, word, notes);
+                        notes.push(format!(
+                            "read `--revisit_by {}` as `fields.revisit_by`",
+                            super::read::clipped(word)
+                        ));
+                    }
+                    None => notes.push(no_value_note("--revisit_by")),
+                }
+                i += used;
+            }
             _ => {
                 if let Some(used) = consume_field_flag(
                     &mut a.fields,
@@ -3968,6 +4000,72 @@ mod tests {
         let create = create_call(&door);
         assert_eq!(create["status"], "blocked", "{create}");
         assert!(create["extra"]["revisit_by"].is_null(), "{create}");
+    }
+
+    /// Breaks if `--revisit_by` is dropped as an unknown flag again: the agent that meant a date gets
+    /// an entry without one, and a note that names no way to give it.
+    #[test]
+    fn a_revisit_by_flag_is_read_as_the_field_and_says_so() {
+        let notes_of = |a: &[&str]| {
+            let mut notes = Vec::new();
+            let parsed = add_args(&strings(a), &BTreeMap::new(), &mut notes).unwrap();
+            (parsed, notes)
+        };
+        for flag in ["--revisit_by", "--revisit-by", "--Revisit_By"] {
+            let (a, n) = notes_of(&["--title", "T", flag, "2026-12-31"]);
+            assert_eq!(
+                a.fields.get("revisit_by"),
+                Some(&json!("2026-12-31")),
+                "{flag}"
+            );
+            assert_eq!(
+                n,
+                ["read `--revisit_by 2026-12-31` as `fields.revisit_by`"],
+                "{flag}"
+            );
+        }
+        let (a, n) = notes_of(&["--revisit_by=2026-12-31", "--title", "T"]);
+        assert_eq!(a.fields.get("revisit_by"), Some(&json!("2026-12-31")));
+        assert_eq!(n.len(), 1, "{n:?}");
+        // A flag with no value is ignored and says so, as every other flag does.
+        let (a, n) = notes_of(&["--title", "T", "--revisit_by"]);
+        assert!(a.fields.get("revisit_by").is_none());
+        assert_eq!(n, [no_value_note("--revisit_by")]);
+        // The date of the JSON input is the same field: both together are refused, as for a title.
+        let mut obj = Map::new();
+        obj.insert("fields".into(), json!({"revisit_by": "2026-12-30"}));
+        let (a, _) = notes_of(&["--revisit_by", "2026-12-31"]);
+        assert!(merge_field_flags(&mut obj, a.fields).is_err());
+    }
+
+    #[tokio::test]
+    async fn add_with_a_revisit_by_flag_files_the_date_on_a_status_that_takes_one() {
+        let r = box_k(&["finding"], false);
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--kind",
+                "finding",
+                "--status",
+                "blocked",
+                "--revisit_by",
+                "2099-01-01",
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let create = create_call(&door);
+        assert_eq!(create["status"], "blocked", "{create}");
+        assert_eq!(create["extra"]["revisit_by"], "2099-01-01", "{create}");
     }
 
     #[tokio::test]
