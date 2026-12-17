@@ -271,6 +271,35 @@ pub(super) fn text_arg(args: &[String], i: usize) -> Result<TextArg, String> {
     })
 }
 
+/// Whether the `--text` at `args[i]` is `--text -`: the dash and nothing after it that could be a
+/// source (the end of the arguments, or the next flag).
+pub(super) fn lone_dash_text(args: &[String], i: usize) -> bool {
+    args.get(i + 1).is_some_and(|a| a == "-")
+        && args.get(i + 2).is_none_or(|next| next.starts_with("--"))
+}
+
+/// The `--text` at `args[i]` of a verb whose text has one field, `field`, and the number of
+/// arguments it takes. `--text -` alone is read as `--text <field> -` (the text on stdin) and says
+/// so in `notes`; any other form is [`text_arg`].
+pub(super) fn text_flag(
+    args: &[String],
+    i: usize,
+    field: &str,
+    notes: &mut Vec<String>,
+) -> Result<(TextArg, usize), String> {
+    if lone_dash_text(args, i) {
+        notes.push(format!(
+            "read `--text -` as `--text {field} -`: the text on stdin"
+        ));
+        let text = TextArg {
+            field: field.to_string(),
+            source: "-".to_string(),
+        };
+        return Ok((text, 2));
+    }
+    Ok((text_arg(args, i)?, 3))
+}
+
 /// The target after the `--anchor` at `args[i]`, or why it is refused.
 fn anchor_arg(args: &[String], i: usize) -> Result<String, String> {
     match args.get(i + 1) {
@@ -520,8 +549,9 @@ fn add_args(
                 i += 2;
             }
             "--text" => {
-                a.texts.push(text_arg(args, i)?);
-                i += 3;
+                let (text, used) = text_flag(args, i, "body", notes)?;
+                a.texts.push(text);
+                i += used;
             }
             "--anchor" => {
                 a.anchors.push(anchor_arg(args, i)?);
@@ -2844,6 +2874,39 @@ mod tests {
     const ADD_100: [&str; 7] = [
         "--title", "Sized", "--kind", "finding", "--text", "body", "-",
     ];
+
+    /// `add --text -` with no field is `--text body -`: the answer says so, and the entry is the same.
+    // mutation: `add` refuses a `--text` with no source, or files the dash as a field.
+    #[tokio::test]
+    async fn add_reads_text_dash_alone_as_the_body_on_stdin() {
+        let r = box_k(&["finding"], false);
+        let door = FakeDoor::new(&r);
+        let args = ["--title", "Cache policy", "--kind", "finding", "--text", "-"];
+        let (out, _) = add_through(&door, &args, "b\n", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            door.calls(),
+            vec![
+                json!({"action": "create", "collection": "k", "kind": "finding", "title": "Cache policy", "body": "b\n"})
+            ]
+        );
+        // The note of the parse says what was understood.
+        let mut notes: Vec<String> = Vec::new();
+        parse(
+            door.root(),
+            &strings(&args),
+            &BTreeMap::new(),
+            &mut "b\n".as_bytes(),
+            &mut notes,
+        )
+        .unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("read `--text -` as `--text body -`")),
+            "{notes:?}"
+        );
+    }
 
     /// A box with an `entry_cap`: the text answer of `add` names the size of the entry against the cap on
     /// one line after the key, and `--json` carries `bytes` and `entry_cap`.
