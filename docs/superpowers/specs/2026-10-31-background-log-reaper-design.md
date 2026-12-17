@@ -81,6 +81,8 @@ A new function `sweep_logs(dir, grace, max_age, is_alive)`, called right after `
 
 A new function `sweep_loose_logs(temp_dir, recorded, age, is_open)`: for each regular file named `codescout-bg-*.log` directly in `temp_dir()` (not a symlink) that no record names (`recorded` is the set of `log_path` values from all records) and whose mtime is at least `LOG_MAX_AGE` old: unlink it unless a process holds it open. On Linux the open set comes from one scan of `/proc/*/fd`. Where it cannot be built, the age rises to `RECORD_MAX_AGE`.
 
+A background pipe (`cmd | filter`) also makes three side files in the same directory: `codescout-unfiltered-*` (the capture), `codescout-producer-status-*` and `codescout-tee-pid-*`. Only a drop of the supervisor's `TmpfileGuard` removes them, and no record names them, so a server that is killed before its job ends leaves them. `sweep_loose_side_files(temp_dir, age, is_open)` takes them under the rules of `sweep_loose_logs` with nothing recorded, and `run_housekeeping` always passes `RECORD_MAX_AGE`: a running job holds its capture open through `tee` but holds neither its pid file nor its status file, so a shorter age could take those from a job that runs past a day.
+
 Expected effect on the 687 MiB measured today: the files older than 24 hours (about 448 MiB by the age buckets) go on the first sweep, and the rest ages out within a day. This is an estimate from the age buckets, not a measured run.
 
 ### 5. Where it runs

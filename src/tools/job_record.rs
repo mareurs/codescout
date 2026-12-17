@@ -389,6 +389,34 @@ pub fn sweep_stale(
 /// `JobRecord::with_log_path` harmless: a path that does not round-trip cannot equal
 /// `log_dir`, so it is skipped rather than resolved to some other file.
 fn unlink_log_if_ours(log_dir: &Path, log_path: &str, not_newer_than: SystemTime) -> bool {
+    unlink_if_ours(log_dir, log_path, not_newer_than, is_bg_log_name)
+}
+
+/// `name` is the file name of a background job's log: `codescout-bg-*.log`.
+fn is_bg_log_name(name: &str) -> bool {
+    name.starts_with("codescout-bg-") && name.ends_with(".log")
+}
+
+/// `name` is the file name of a side file of a background pipe (`inject_tee_in`): the
+/// capture, the producer's status or `tee`'s pid file.
+fn is_pipe_side_file_name(name: &str) -> bool {
+    [
+        "codescout-unfiltered-",
+        "codescout-producer-status-",
+        "codescout-tee-pid-",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+}
+
+/// The checks of [`unlink_log_if_ours`] with the file-name rule as a parameter: the sweep of
+/// a pipe's side files keeps the same regular-file, direct-child, not-a-symlink and age rules.
+fn unlink_if_ours(
+    log_dir: &Path,
+    log_path: &str,
+    not_newer_than: SystemTime,
+    name_ok: fn(&str) -> bool,
+) -> bool {
     let path = Path::new(log_path);
     if path.parent() != Some(log_dir) {
         return false;
@@ -396,7 +424,7 @@ fn unlink_log_if_ours(log_dir: &Path, log_path: &str, not_newer_than: SystemTime
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    if !(name.starts_with("codescout-bg-") && name.ends_with(".log")) {
+    if !name_ok(name) {
         return false;
     }
     let Ok(meta) = std::fs::symlink_metadata(path) else {
@@ -517,6 +545,41 @@ pub(crate) fn sweep_loose_logs(
     min_age: Duration,
     open: Option<&HashSet<PathBuf>>,
 ) -> usize {
+    sweep_loose(log_dir, recorded, min_age, open, is_bg_log_name)
+}
+
+/// Unlink the side files of a background pipe (`codescout-unfiltered-*`,
+/// `codescout-producer-status-*`, `codescout-tee-pid-*`) directly in `log_dir`, which a server
+/// that was killed before its job ended left behind: only a drop of the supervisor's
+/// `TmpfileGuard` removes them, and no record names them. Returns how many were removed.
+///
+/// The rules are those of [`sweep_loose_logs`] with nothing recorded: a file goes only when it
+/// is at least `min_age` old and no process holds it open. The caller passes a whole record
+/// retention: a running job holds its capture open through `tee`, but neither its pid file
+/// nor its status file, so a shorter age could take them from a job that runs past a day.
+pub(crate) fn sweep_loose_side_files(
+    log_dir: &Path,
+    min_age: Duration,
+    open: Option<&HashSet<PathBuf>>,
+) -> usize {
+    sweep_loose(
+        log_dir,
+        &HashSet::new(),
+        min_age,
+        open,
+        is_pipe_side_file_name,
+    )
+}
+
+/// The loop of [`sweep_loose_logs`] and [`sweep_loose_side_files`], which differ in the file
+/// names they take.
+fn sweep_loose(
+    log_dir: &Path,
+    recorded: &HashSet<PathBuf>,
+    min_age: Duration,
+    open: Option<&HashSet<PathBuf>>,
+    name_ok: fn(&str) -> bool,
+) -> usize {
     // No file can be `min_age` old when that reaches back past the clock's origin.
     let Some(cutoff) = SystemTime::now().checked_sub(min_age) else {
         return 0;
@@ -536,7 +599,7 @@ pub(crate) fn sweep_loose_logs(
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        if !(name.starts_with("codescout-bg-") && name.ends_with(".log")) {
+        if !name_ok(name) {
             continue;
         }
         let path = log_dir.join(name);
@@ -554,7 +617,7 @@ pub(crate) fn sweep_loose_logs(
         }
         if path
             .to_str()
-            .is_some_and(|p| unlink_log_if_ours(log_dir, p, cutoff))
+            .is_some_and(|p| unlink_if_ours(log_dir, p, cutoff, name_ok))
         {
             removed += 1;
         }
@@ -1594,6 +1657,93 @@ mod tests {
     }
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    /// The three side files of a background pipe (`inject_tee_in`): the capture, the
+    /// producer's status and `tee`'s pid file, each last modified `age` ago.
+    fn loose_side_files(dir: &Path, age: Duration) -> [PathBuf; 3] {
+        [
+            "codescout-unfiltered-aB3xY9",
+            "codescout-producer-status-k2Lm0P",
+            "codescout-tee-pid-Qw8eRt",
+        ]
+        .map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"x").unwrap();
+            set_mtime(&path, ago(age));
+            path
+        })
+    }
+
+    #[test]
+    fn sweep_loose_side_files_removes_an_old_capture_status_and_pid_file_nobody_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = loose_side_files(dir.path(), 2 * DAY);
+        let n = sweep_loose_side_files(dir.path(), DAY, Some(&HashSet::new()));
+        assert_eq!(n, 3);
+        assert!(files.iter().all(|f| !f.exists()), "{files:?}");
+    }
+
+    #[test]
+    fn sweep_loose_side_files_keeps_a_file_younger_than_min_age() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = loose_side_files(dir.path(), DAY - HOUR);
+        let n = sweep_loose_side_files(dir.path(), DAY, Some(&HashSet::new()));
+        assert_eq!(n, 0);
+        assert!(files.iter().all(|f| f.exists()), "{files:?}");
+    }
+
+    #[test]
+    fn sweep_loose_side_files_keeps_a_file_a_process_holds_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let [held, free_status, free_pid] = loose_side_files(dir.path(), 10 * DAY);
+        let _handle = std::fs::File::open(&held).unwrap();
+        let open: HashSet<PathBuf> = [held.clone()].into_iter().collect();
+        let n = sweep_loose_side_files(dir.path(), DAY, Some(&open));
+        assert_eq!(n, 2);
+        assert!(held.exists());
+        assert!(!free_status.exists() && !free_pid.exists());
+    }
+
+    #[test]
+    fn sweep_loose_side_files_ignores_other_names_symlinks_and_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        // `min_age = ZERO`: every entry is old enough, so only the name rule, the symlink
+        // rule and the directory rule can keep one.
+        let other = dir.path().join("codescout-unrelated-aB3xY9");
+        std::fs::write(&other, b"x").unwrap();
+        let bg_log = dir.path().join("codescout-bg-00000009.log");
+        std::fs::write(&bg_log, b"x").unwrap();
+        let sub = dir.path().join("codescout-unfiltered-adir");
+        std::fs::create_dir(&sub).unwrap();
+        let target = elsewhere.path().join("precious");
+        std::fs::write(&target, b"keep me").unwrap();
+        #[cfg(unix)]
+        let link = {
+            let link = dir.path().join("codescout-tee-pid-alink");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            link
+        };
+        // Positive control: a plain capture is removed by the same call, so the sweep ran.
+        let control = dir.path().join("codescout-producer-status-control");
+        std::fs::write(&control, b"x").unwrap();
+        let n = sweep_loose_side_files(dir.path(), Duration::ZERO, Some(&HashSet::new()));
+        assert_eq!(n, 1, "only the control file may be removed");
+        assert!(!control.exists());
+        assert!(other.exists() && bg_log.exists() && sub.is_dir());
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
+        #[cfg(unix)]
+        assert!(link.symlink_metadata().is_ok());
+    }
+
+    #[test]
+    fn sweep_loose_side_files_takes_nothing_when_the_dir_cannot_be_canonicalized_and_an_open_set_exists(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("no-such-dir");
+        let n = sweep_loose_side_files(&gone, Duration::ZERO, Some(&HashSet::new()));
+        assert_eq!(n, 0);
+    }
 
     #[test]
     fn sweep_loose_logs_removes_an_old_log_nobody_names() {
