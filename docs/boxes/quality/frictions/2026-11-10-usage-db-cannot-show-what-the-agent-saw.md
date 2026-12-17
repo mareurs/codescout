@@ -30,3 +30,7 @@ tool: usage.db
 **Detail:** [[usage-db-recording-gaps-limit-every-friction-rate]]
 
 **Index row:** | FR-3 | 2026-11-11 | high | silent-failure | usage.db | open | **`usage.db` cannot show what the agent saw** — 19% empty inputs, 37% empty outputs, hook advisories unrecorded |
+
+## Now
+
+2026-12-17: the fix `8b9e1c7f2` holds for server rows (100% with `output_bytes` for `claude-code` and `codex-mcp-client`). The open part is the door: `codescout call` rows record no `output_bytes`, 49% of door rows from 2026-11-26. Filed as bug `2026-12-17-codescout-call-rows-carry-no-output-bytes-49-of-door-rows-21`. Close this entry when that bug is fixed and `scripts/friction-probe.py` confirms the column.
