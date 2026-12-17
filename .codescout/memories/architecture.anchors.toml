@@ -11,11 +11,11 @@ hash = "c69d3d497541ea96471d791db74c765ce7e959e57c9d0ceb7a91043018ba12c9"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "b6f88c3a8588add14f77701ae198e56b2b581b25b79f7832b4f18bb5b823387b"
+hash = "b53a3aca79a20aef01119abbed6457dc7181180b2d2a8f7530afd3edce5100aa"
 
 [[anchors]]
 path = "src/prompts/mod.rs"
-hash = "b45855e38bc901d0a8e5d2a0941148f766a1b547f5c6e0b87edfe9d3a299b658"
+hash = "24a4456f43d021719a71d55735cc3fc08015088bb98857389d69e57c052f3b7c"
 
 [[anchors]]
 path = "src/tools/core/path_strip.rs"
@@ -23,7 +23,7 @@ hash = "a6f693a3da87f297904d3f2d46e1752298e3e1630dc529e35689d2085c625abb"
 
 [[anchors]]
 path = "src/prompts/source.md"
-hash = "20fafdf1eb2a2d8bb5dc9212d1f89d46d60aa042f9dbe215969e17f19556638c"
+hash = "653b0b87e5caa10c73bcdd202da22d1e0e3908e3feb32894c75c51e8397a7830"
 
 [[anchors]]
 path = ".codescout/system-prompt.md"
@@ -39,7 +39,7 @@ hash = "b4b1282df52149917260a3d1136f396ce8c3abfcf3f8c6acec3f3c2817cd5817"
 
 [[anchors]]
 path = "src/tools/core/types.rs"
-hash = "32c54882025f23dfcf46662674ef398cecd02a13346f16494c1e4db45a102f06"
+hash = "b91aa5cc5849cb32098a00b0a9f147ef401e7370a93e70b661a1145a3b7a5049"
 
 [[anchors]]
 path = "src/tools/output.rs"
@@ -47,7 +47,7 @@ hash = "580156d6e5fd836bc495a9b01d60ee51ad02381cbe28bd298650d520f9ebfed3"
 
 [[anchors]]
 path = "src/agent/mod.rs"
-hash = "61e8fdace913369ea159ec2c9d63cab1e5474779a1db7a83d721d38eea1cfc86"
+hash = "251f4504a1c5723545775445b7932b359ff33650394425035aab33a3d65fbef5"
 
 [[anchors]]
 path = "src/lsp/ops.rs"
@@ -55,7 +55,7 @@ hash = "99e55462dbc404b8d9c7555b2b590dbc53ee079daaf1db89f085f668761e379c"
 
 [[anchors]]
 path = "src/tools/output_buffer.rs"
-hash = "427180c4474fa7d8825fb82f5f77795c519e3d144f59b338d1a374cbc71ab25e"
+hash = "5e4256faaea9c55f143fe0e8a999052c097dc58bd7ab5146355f7c6a3cccdd42"
 
 [[anchors]]
 path = "src/agent/write_guard.rs"
@@ -63,11 +63,11 @@ hash = "a4ad6f936c06fa7c6cbe9a70db7888f8fa0ed50cbc02baaa2dd04cca62336cf0"
 
 [[anchors]]
 path = "src/util/path_security.rs"
-hash = "da417fe41fae2df664d2493686b64dca57246f726192dc86e195c108969bb01b"
+hash = "b642c1707313218e209db1ba7a4bfaa20a306f30e4d24960f71746e5ac330980"
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "260a252069f2e0a6735d878060759fb39202a5a14198044b22bccca1c2ed54d1"
+hash = "939fae09eeb7472a16baed0c94ee09b8c56dcb53f629f77bf133c6248d88cd9e"
 
 [[anchors]]
 path = "src/tools/section_coverage.rs"
@@ -79,7 +79,7 @@ hash = "77c08247459711ffd211916a4db6af5e6ffd365333df5d52d8474bf905df2aa4"
 
 [[anchors]]
 path = "src/lsp/manager.rs"
-hash = "109168df744f7d4ccaed1d184cb431d6d35809a53defc09e43b3f25e03018f3f"
+hash = "598cf0c2e1739af69e10b32dfb578634b9c36c00f975534231211b6b7a3ce1f1"
 
 [[anchors]]
 path = "src/memory/classify.rs"

@@ -30,9 +30,9 @@ cargo test --test e2e_tests -- edit_eval_harness --ignored
 `origin/<branch>` first and refuses (exit 1) when HEAD is behind it — a stale `origin/*` ref
 would read as "not behind" — and refuses (exit 2) when the fetch itself fails.
 `CODESCOUT_RB_ACK=behind ./scripts/rb.sh` builds anyway as a recorded decision. It never pulls for
-you (shared checkout). It does NOT check that the working tree carries uncommitted Rust, yours or
-a peer's, so after any rebuild you rely on, ask the binary what it does rather than trusting mtime
-or exit status. `gate.sh` deliberately leaves the release profile on the shared `target/`, because
+you (shared checkout). When the working tree holds uncommitted Rust or manifest changes, yours or
+a peer's, it WARNS and builds anyway, because `cargo rb` builds the working tree. After any rebuild
+you rely on, ask the binary what it does rather than trusting mtime or exit status. `gate.sh` deliberately leaves the release profile on the shared `target/`, because
 the `~/.cargo/bin/codescout` symlink points at it.
 
 **Probing which binary actually serves you — `which codescout` is not the test.**

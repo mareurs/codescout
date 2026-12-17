@@ -3,24 +3,28 @@
 
 [[anchors]]
 path = "Cargo.toml"
-hash = "a5493a42322ec5520fc4c015f83ff91f989bc90ec104cba46dc8111cb43c7558"
+hash = "b4b1282df52149917260a3d1136f396ce8c3abfcf3f8c6acec3f3c2817cd5817"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "e04bf326ddbc40e384b6b91646c5f7141698a640cbad8c5e7c2efcb0dfbfb7ef"
+hash = "b53a3aca79a20aef01119abbed6457dc7181180b2d2a8f7530afd3edce5100aa"
 
 [[anchors]]
 path = "src/librarian/tools/mod.rs"
-hash = "bc1e564f1ab60b83205c120cfffe61573a8b3fa56c6114b3d1749fa00693320a"
+hash = "5b3d2aa0cb92ecabe7669b97e07b1b8220446ba580d082f5a7400676a1771398"
 
 [[anchors]]
 path = "src/tools/guide.rs"
-hash = "b4115e2e43fcb6a952ef0630c3aac86cc14f453ba1b59285a0e0bf5970f03dc6"
+hash = "3663aa196a943e82d8b41f00b2af5ed395e90b1f7639bad87f4c1b76ee6903a4"
 
 [[anchors]]
 path = "src/lib.rs"
-hash = "ed54b3f52ba4f817e1946d0ebdde211127aaa8c5780b86f2f704c280727c118f"
+hash = "c69d3d497541ea96471d791db74c765ce7e959e57c9d0ceb7a91043018ba12c9"
 
 [[anchors]]
 path = "src/main.rs"
-hash = "46bfe504805ebf975a7e119791aea12ef5f85b5b04fea3efa863f4583474ab46"
+hash = "9d0eb6232aa52c10adf158393261fd43e3b82e3f4645abd36d0235d2a2a0091c"
+
+[[anchors]]
+path = "src/cli/call.rs"
+hash = "a5ece9ec43faa9681881c3f52bfd717c66c439b82aa38116150dbf988ada671d"

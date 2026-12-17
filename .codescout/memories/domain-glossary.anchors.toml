@@ -7,23 +7,23 @@ hash = "580156d6e5fd836bc495a9b01d60ee51ad02381cbe28bd298650d520f9ebfed3"
 
 [[anchors]]
 path = "docs/PROGRESSIVE_DISCOVERABILITY.md"
-hash = "b5e00409704bc290e866dd99bbca5932d6af9d7efbd7c8a6e518ed45249ec5d0"
+hash = "c83e432b0bf6005ac577f15a563fb82dfe9f9396d5683b47617dd69e2a5629b3"
 
 [[anchors]]
 path = "src/tools/mod.rs"
-hash = "2c72e8689ea7c7e2b33933f9bf37e416ee0dd7a8308fe2b65c368551638e11be"
+hash = "1a3727711866604ca7ddc42463d81fce400fa95cd28743afad0821393bfc79a4"
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "48ffbd886b99adcaeb71856f38e2bf90db3d0e9be5f3ec63fa524f2a6481955c"
+hash = "939fae09eeb7472a16baed0c94ee09b8c56dcb53f629f77bf133c6248d88cd9e"
 
 [[anchors]]
 path = "src/tools/output_buffer.rs"
-hash = "bb8c391f337921d866f2bd81b5543d1fed925e7964ceed4568038f9eaddbed47"
+hash = "5e4256faaea9c55f143fe0e8a999052c097dc58bd7ab5146355f7c6a3cccdd42"
 
 [[anchors]]
 path = "src/lsp/ops.rs"
-hash = "0e9a5bcf948baf17fc3dc10ac55a3f2bb2d6d78037505d1684f11fae969c532f"
+hash = "99e55462dbc404b8d9c7555b2b590dbc53ee079daaf1db89f085f668761e379c"
 
 [[anchors]]
 path = "src/tools/section_coverage.rs"
@@ -35,7 +35,7 @@ hash = "77c08247459711ffd211916a4db6af5e6ffd365333df5d52d8474bf905df2aa4"
 
 [[anchors]]
 path = "Cargo.toml"
-hash = "a5493a42322ec5520fc4c015f83ff91f989bc90ec104cba46dc8111cb43c7558"
+hash = "b4b1282df52149917260a3d1136f396ce8c3abfcf3f8c6acec3f3c2817cd5817"
 
 [[anchors]]
 path = "src/memory/classify.rs"
@@ -43,7 +43,7 @@ hash = "30ff0aa1b4aa14154992e63220a0a03ad18894c3c6931324377def53676877bf"
 
 [[anchors]]
 path = "src/workspace.rs"
-hash = "e27aa675bf1228b4f127ba3d1f6837439f582e944beb81c2e7b7646bf9d15f9f"
+hash = "d9bfbf71f7b53778d19c6ddc2b74b8b7e00698629aa654fc769a1044fc80adbc"
 
 [[anchors]]
 path = "src/library/scope.rs"
@@ -51,12 +51,12 @@ hash = "88ec0120ab09eb33be3a87174b0c488df1cee007462e51d6678cf611717d41c5"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "e04bf326ddbc40e384b6b91646c5f7141698a640cbad8c5e7c2efcb0dfbfb7ef"
+hash = "b53a3aca79a20aef01119abbed6457dc7181180b2d2a8f7530afd3edce5100aa"
 
 [[anchors]]
 path = "src/memory/anchors.rs"
-hash = "1682b3c1289dec7d13d660885b1f83b8a13029a83adc1dd7345c5039ec48954d"
+hash = "7f7695d8caffe24809f75dcdd7db4401121e16c53bca4582a2a5b304e788d669"
 
 [[anchors]]
 path = "src/prompts/README.md"
-hash = "695c20e7038f309bbced1b50fc35a99ef7c6fc75e5e55f64aa81b9b609c8589d"
+hash = "507d7506555a180b0420b7316d3fe4a5fab373b659aa15905a272d23445f3527"
