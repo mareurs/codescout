@@ -24,3 +24,8 @@ status_since: 2026-12-17
 **What is missing:** a signal that does not wait for the due date: when the hook already knows that collections went stale (it asks `codescout box --json` for the hot view), it can say so in one line and name the count. The fix for the reading root is a call to `git rev-parse --show-toplevel`, as the hot view does.
 
 **Severity:** low as a defect of code, because the banner does what the skill says; the gap is that the skill promises a sweep every 30 days and nothing else.
+
+## Progress, 2026-12-17
+
+- The reading-root defect is reproduced and fixed. A test in `session-start.test.sh` showed that a session at the repository root nudged and one in a subfolder did not. `readHygieneDue` now reads the box at `git rev-parse --show-toplevel`, with the cwd as the fallback. Fix `c67c2576` in claude-plugins (`main`), released in `codescout-companion` 1.27.6 (`e4f610d6`, local).
+- Still open: the signal that does not wait for the due date. `d16_collections.py` (the sweep bug) lists 9 collections in 2.7 s on this repository. Calling it at every session start costs that time, so it needs a daily cache or a cheaper test. Not built; it is the operator's call.

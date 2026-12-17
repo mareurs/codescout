@@ -1,13 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'No sweep covers the running collections: a collection whose work ended, or whose entries went stale, stays live and reaches the session-start block'
+closed: 2026-12-17
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-17 edited:unverified codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-17 open -> fixed codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 severity: med
 status_since: 2026-12-17
+unverified: The D16 gate has not run in a live sweep session on 1.27.6. The script ran on this repository and its output matches a hand-made prototype; its tests pass. A sweep through the skill is the check.
 ---
 
 **What happens:** no sweep looks at the collections that run. A collection whose work ended, or whose entries went stale, stays live and nothing tells the operator. On 2026-12-17 the session-start block showed such collections first, at every session start, until the hook was told to skip them by name.
@@ -31,3 +35,18 @@ status_since: 2026-12-17
 **What is missing:** a sweep over the collections that run. For each one it should report the last activity, the live count, the STALE count and the state of `exit_when`, and propose to end it, keep it or split it. The operator decides each. `tracker-hygiene` should do it, since it already visits every collection, and D6 is the named place. Related: [[2026-11-18-an-auto-created-box-is-a-stream-with-a-mechanical-end]] (`exit_when` as a check a machine can run).
 
 **Asked by the operator, 2026-12-17:** "ar trebui sa facem un sweep pe colectiile care ruleaza", and tracker-hygiene should also look at old collections that should be closed or done.
+
+## Fix
+
+Detector D16 of the `tracker-hygiene` skill (repository claude-plugins): `d16_collections.py` lists the collections with a live entry older than the `stale_after` of their readme, with a stream's `exit_when`. `references/d16-collections.md` says how to verify an entry, the gate per collection and the apply verbs. On this repository it lists 9 of 38 collections (2026-12-17); 7 are `knowledge-log` session logs with entries 93 to 121 days old. Released in `codescout-companion` 1.27.6 (`e4f610d6`, local). The collection-level sweep that closed 52 entries on 2026-12-17 was done by hand with the same method.
+
+## Fix provenance
+
+The fix commit is in the repository claude-plugins, so `box bugs provenance` cannot read it; the pair below was written by hand (`git show 664fa59d | git patch-id --stable` in that repository).
+
+- **SHA:** 664fa59d657aa1bf0137068ba96defdf2417a7c7 (main)
+- **patch-id:** 317eadb606d408f18417d944c93ff51cdfcad310
+
+## Closed
+
+D16 landed and released in codescout-companion 1.27.6. See the Fix section; the live sweep is the open check, kept in unverified.
