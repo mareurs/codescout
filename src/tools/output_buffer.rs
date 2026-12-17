@@ -118,7 +118,9 @@ fn default_log_dir() -> Option<PathBuf> {
 
 /// The once-per-server housekeeping of background-job files, in order: stale records (and
 /// the logs they name), finished jobs' logs past their lifetime, then, when `log_dir` is
-/// `Some`, the loose logs that no record names. Never fails: every step ignores its errors.
+/// `Some`, the loose logs that no record names and the side files of a background pipe
+/// (`codescout-unfiltered-*`, `codescout-producer-status-*`, `codescout-tee-pid-*`) that a
+/// killed server left. Never fails: every step ignores its errors.
 ///
 /// The two record-linked sweeps run only when `record_dir` is owner-only
 /// (`is_private_dir`, the test `write_record` applies): the directory name is fixed and
@@ -134,8 +136,8 @@ fn default_log_dir() -> Option<PathBuf> {
 /// never on a file found by listing the temp directory.
 fn run_housekeeping(record_dir: &Path, log_dir: Option<&Path>) {
     use crate::tools::job_record::{
-        is_private_dir, recorded_log_paths, sweep_logs, sweep_loose_logs, sweep_stale,
-        LOG_GRACE_AFTER_DELIVERY, LOG_MAX_AGE, RECORD_MAX_AGE,
+        is_private_dir, recorded_log_paths, sweep_logs, sweep_loose_logs, sweep_loose_side_files,
+        sweep_stale, LOG_GRACE_AFTER_DELIVERY, LOG_MAX_AGE, RECORD_MAX_AGE,
     };
     let guard_dir = log_dir.map_or_else(std::env::temp_dir, Path::to_path_buf);
     let (mut records, mut logs) = (0, 0);
@@ -154,6 +156,10 @@ fn run_housekeeping(record_dir: &Path, log_dir: Option<&Path>) {
         let open = crate::platform::open_file_paths();
         let min_age = loose_min_age(open.is_some());
         loose = sweep_loose_logs(log_dir, &recorded, min_age, open.as_ref());
+        // The side files of a background pipe are named by no record: a server killed before
+        // its job ended leaves them. A running job holds only its capture open, so they wait
+        // a whole record retention whatever the open-file scan said.
+        loose += sweep_loose_side_files(log_dir, RECORD_MAX_AGE, open.as_ref());
     }
     tracing::debug!(records, logs, loose, "background housekeeping done");
 }
@@ -2633,6 +2639,33 @@ mod tests {
         std::fs::write(&path, b"output").unwrap();
         age_file(&path, age);
         path
+    }
+
+    #[test]
+    fn housekeeping_removes_an_old_side_file_of_a_killed_servers_background_pipe() {
+        let tmp = tempfile::tempdir().unwrap();
+        let logs = tmp.path().join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        let record_dir = tmp.path().join("bg");
+        let capture = aged_file(&logs, "codescout-unfiltered-old", 30 * DAY);
+        let status = aged_file(&logs, "codescout-producer-status-old", 30 * DAY);
+        let pid = aged_file(&logs, "codescout-tee-pid-old", 30 * DAY);
+        // A job may run past a day, and a running job holds neither its pid nor its status
+        // file open: a file younger than a record retention stays.
+        let young_pid = aged_file(&logs, "codescout-tee-pid-young", 3 * DAY);
+        let foreign = aged_file(&logs, "codescout-unrelated-old", 30 * DAY);
+
+        run_housekeeping(&record_dir, Some(&logs));
+
+        assert!(
+            !capture.exists() && !status.exists() && !pid.exists(),
+            "the old side files of a pipe that no live server owns are reclaimed"
+        );
+        assert!(young_pid.exists(), "a side file under a week old is kept");
+        assert!(
+            foreign.exists(),
+            "a file with another name is never touched"
+        );
     }
 
     #[test]
