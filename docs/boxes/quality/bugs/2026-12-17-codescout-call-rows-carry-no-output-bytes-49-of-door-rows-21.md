@@ -33,3 +33,7 @@ status_since: 2026-12-17
 ## Closed
 
 Fixed in 1f842f9bb: `record_call` takes `output_bytes` as an argument, `codescout call` passes the length of the answer it prints (guide and teach lines included), and an error records none. Three unit tests and two mutations (no measurement; row written before the guide) cover it; the gate was green on the rebased branch. Not yet seen on a live row: the installed binary predates the fix, so new door rows carry output_bytes only after `./scripts/rb.sh` and `/mcp`.
+
+## Now
+
+Verified on a live row, 2026-12-17 16:57 UTC, with the binary built by `./scripts/rb.sh` after the merge of 1f842f9bb: `codescout call doc '{"action":"find",...}'` wrote `usage.db` row 630678 (`call:doc`) with `output_bytes = 253`, and the file the call printed holds 254 bytes (the answer plus the newline `println` adds). Rows 630675 and 630676 (`call:box`) hold 9439 and 7087. Rows written by the old binary stay NULL; the 3,297 `call:box` NULL rows from before were not examined.
