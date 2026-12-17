@@ -675,12 +675,25 @@ impl Tool for EditFile {
     async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
         let mut input = super::maybe_replay_ack(ctx, input, "edit_file").await?;
         let repaired_line_feeds = repair_collapsed_edit_separators(&mut input);
-        let path = super::require_str_param_or_hint(
+        let path = match super::require_str_param_or_hint(
             &input,
             "path",
             crate::fs::PATH_PARAM_ALIASES,
             "edit_file(path=\"src/x.rs\", old_string=\"...\", new_string=\"...\"). path is required on every call — there is no implicit current file.",
-        )?;
+        ) {
+            Ok(path) => path,
+            Err(missing) => {
+                // A mangled call can lose `path` inside a broken `edits` string. The fault is
+                // then the `edits` that did not parse; a refusal that only asks for `path`
+                // sends the caller to resend the same broken batch with one more key.
+                if super::optional_array_param(&input, "edits").is_none() {
+                    if let Some(given) = input.get("edits").filter(|v| !v.is_null()) {
+                        return Err(unreadable_edits(given, true).into());
+                    }
+                }
+                return Err(missing);
+            }
+        };
         let new_string = input["new_string"].as_str().unwrap_or("");
 
         // `frontmatter` is not a parameter. A call that still carries it would apply its body
@@ -731,7 +744,7 @@ impl Tool for EditFile {
         // `missing 'old_string'`, a parameter the caller never sent. `null` is absent.
         if edits.is_none() {
             if let Some(given) = input.get("edits").filter(|v| !v.is_null()) {
-                return Err(unreadable_edits(given).into());
+                return Err(unreadable_edits(given, false).into());
             }
         }
         let has_old_string = input["old_string"].as_str().is_some();
@@ -1156,7 +1169,7 @@ fn repair_collapsed_edit_separators(input: &mut Value) -> bool {
 /// `missing 'old_string' parameter`, a parameter the caller never meant to send. The caller then
 /// resent the same edits as a native array, one large payload wasted per mistake.
 /// `docs/issues/archive/2026-10-26-edit-file-drops-an-unparseable-edits-string-and-reports-a-missing-old-string.md`
-fn unreadable_edits(given: &Value) -> crate::error::RecoverableError {
+fn unreadable_edits(given: &Value, path_missing: bool) -> crate::error::RecoverableError {
     let kind = |v: &Value| match v {
         Value::Null => "null",
         Value::Bool(_) => "a boolean",
@@ -1172,8 +1185,15 @@ fn unreadable_edits(given: &Value) -> crate::error::RecoverableError {
         },
         None => format!("it is {}, not an array", kind(given)),
     };
+    // A call with no `path` and a broken `edits` string may have lost its `path` inside
+    // that string, so the words name both and put the fault first.
+    let also = if path_missing {
+        "; the call has no `path` either, which may sit inside the broken string"
+    } else {
+        ""
+    };
     crate::error::RecoverableError::with_hint(
-        format!("edits could not be read as an array of edit objects: {why}"),
+        format!("edits could not be read as an array of edit objects: {why}{also}"),
         "Send `edits` as a JSON array of {old_string, new_string} objects. A client that \
          stringifies arrays must send valid JSON. For one edit, drop `edits` and pass \
          old_string/new_string.",

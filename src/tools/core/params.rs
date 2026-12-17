@@ -214,15 +214,23 @@ pub fn optional_bool_param(input: &serde_json::Value, name: &str) -> Option<bool
 
 /// Extract an optional u64 parameter with lenient coercion.
 ///
-/// Accepts both native JSON numbers and string-encoded integers (`"42"` → 42).
+/// Accepts both native JSON numbers and string-encoded integers (`"42"` → 42). A string may
+/// carry sentence punctuation after the digits (`"140. "` → 140), as when an agent copies a
+/// line number out of prose; any other text after the digits has no reading.
 /// Returns `None` if the parameter is absent, null, or not coercible.
 pub fn optional_u64_param(input: &serde_json::Value, name: &str) -> Option<u64> {
     let val = input.get(name)?;
     if val.is_null() {
         return None;
     }
-    val.as_u64()
-        .or_else(|| val.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+    val.as_u64().or_else(|| {
+        val.as_str().and_then(|s| {
+            s.trim()
+                .trim_end_matches(['.', ',', ';', ':'])
+                .parse::<u64>()
+                .ok()
+        })
+    })
 }
 
 /// Refuse a size or depth bound that is present and zero. A zero bound lists nothing by

@@ -54,15 +54,23 @@ The accepted ADR `2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-ru
 
 ## Fix
 
-Not started. Candidates, in order of cost:
-- Cause 2: read `"140. "` as 140 and say so in one line, or name the unreadable `start_line` in the refusal.
-- Cause 3: when `edits` is a string that is not valid JSON, name `edits` and say that it did not parse, instead of `missing 'path'`.
-- Cause 1: a call with `json_path` and no `path` could name the last buffer handle of the session, or say that no `path` came with `json_path`.
+Causes 2 and 3 are fixed on branch `fix/missing-required-param-messages`. Cause 1 is not.
+
+- **Cause 2.** `optional_u64_param` (`src/tools/core/params.rs`) drops sentence punctuation (`.` `,` `;` `:`) after the digits, so `"140. "` reads as 140 for every tool that takes a count. When a `start_line` still has no reading (`"two"`, `-1`) beside an `end_line`, `read_file` now says `start_line "two" is not a line number` instead of the false `end_line provided without start_line` (`end_without_start` in `src/tools/read_file.rs`, used by the real-file and the buffer path).
+- **Cause 3.** `edit_file` checks for an unreadable `edits` before it reports a missing `path`. The refusal names `edits` first and adds that the call has no `path` either (`unreadable_edits(given, path_missing)`).
+- **Family.** Both new refusals map to `invalid_param_shape` in `normalize_err_family` (`src/usage/db.rs`). The old `read_file` text mapped to `missing_required_param`, so the family count of this bug falls by design: read it with that in mind.
+- **Cause 1 (not started).** A `json_path` call with no `path`. The 62-call loop is one session; its other 61 inputs are unread.
 
 ## Tests added
 
-None.
+- `optional_u64_param_ignores_trailing_sentence_punctuation` (`src/tools/core/tests.rs`)
+- `read_file_reads_a_start_line_that_carries_trailing_punctuation`, `read_file_names_a_start_line_that_is_not_a_number` (`src/tools/read_file.rs`)
+- `a_broken_edits_string_with_no_path_is_named_as_the_fault`, `a_call_with_no_path_and_no_edits_still_reports_the_missing_path` (`src/tools/edit_file/tests.rs`)
+- Two `err_family` rows in `src/usage/db.rs`.
+- Changed: three tests that pinned the old `end_line provided without start_line` text for `start_line: -1` now pin the new text.
+
+RED run: 5 of the 7 targeted tests failed before the change (the other two are guards that passed). After it, `cargo test --lib -- tools::core tools::read_file tools::edit_file usage::` gave 967 passed, 0 failed.
 
 ## Resume
 
-Check cause 1 first: find why the session of 2026-12-01 sent 62 calls without `path`, and whether the error text offered a call that the agent could copy. Then pick the cause-2 message fix, which is one string in `src/tools/read_file.rs`.
+Cause 1 is the open part. Read the other 61 inputs of session `39257661-652d-40e2-8e09-5b3542c6a39e` and find why the agent kept sending `json_path` with no `path`, and whether the error text gave a call it could copy. Then decide whether a `json_path` call with no `path` should name the last buffer handle of the session. After the next release, re-run the family count by `tool_name` and message: it must show cause 2 and 3 rows gone from `missing_required_param` and new ones under `invalid_param_shape`.

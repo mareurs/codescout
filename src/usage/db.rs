@@ -1384,7 +1384,12 @@ pub(crate) fn normalize_err_family(tool_name: &str, msg: &str) -> Option<&'stati
     // A parameter given the wrong shape, here a filter's `ops` that is not an object (4). The
     // repair is to reshape the value, which `missing_required_param` and `unknown_enum_value`
     // do not say.
-    if msg.starts_with("ops must be an object") {
+    if msg.starts_with("ops must be an object")
+        // `read_file`: an `end_line` beside a `start_line` that has no reading (`"two"`, `-1`).
+        || (msg.starts_with("start_line ") && msg.contains(" is not a line number"))
+        // `edit_file`: an `edits` that was sent but does not parse as an array.
+        || msg.starts_with("edits could not be read")
+    {
         return Some("invalid_param_shape");
     }
 
@@ -5685,6 +5690,19 @@ mod tests {
                 "doc",
                 "ops must be an object — hint: Leaf op shape is `{field: {op: value}}`, e.g. \
                  `{\"kind\": {\"eq\": \"tracker\"}}`.",
+                Some("invalid_param_shape"),
+            ),
+            (
+                "read_file",
+                "start_line \"two\" is not a line number — hint: Pass start_line as an integer >= 1, \
+                 e.g. start_line=140, end_line=160.",
+                Some("invalid_param_shape"),
+            ),
+            (
+                "edit_file",
+                "edits could not be read as an array of edit objects: it is a string that is not \
+                 valid JSON (expected value at line 1 column 3); the call has no `path` either, \
+                 which may sit inside the broken string — hint: Send `edits` as a JSON array.",
                 Some("invalid_param_shape"),
             ),
             (
