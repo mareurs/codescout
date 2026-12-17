@@ -19,10 +19,10 @@ status_since: 2026-12-17
 sqlite3 -readonly ./.codescout/usage.db "select tool_name, count(*), sum(output_bytes is null) from tool_calls where client_name='door' and called_at >= '2026-12-17 17:00:00' group by tool_name order by 2 desc;"
 ```
 
-**Read it as:** every `call:doc`, `call:search_by_description`, `call:librarian` and `call:box` row that ended in success should have a value. A NULL on a success row is a defect. A NULL on an error row is by design (an error records none). Then run `python3 scripts/friction-probe.py --rows door --since '2026-12-17 17:00:00'` and read the column coverage it prints.
+**Read it as:** every `call:doc`, `call:search_by_description`, `call:librarian` and `call:box` row that ended in success should have a value. A NULL on a success row is a defect. A NULL on an error row is by design (an error records none). The readme of `quality/frictions` says `fixed-verified` needs a re-measurement by `scripts/friction-probe.py`, but that script reports `err_family` coverage and does not read `output_bytes` (checked 2026-12-17; `--since` also needs `--adoption`). So the SQL above is the measurement; run `python3 scripts/friction-probe.py --rows door --days 4` too, and say in the closing reason that the probe does not express this column.
 
 **Decide:**
-- no NULL on a success row: close FR-3 as `fixed-verified` (it needs the probe output in the reason);
+- no NULL on a success row: close FR-3 as `fixed-verified` (the reason holds the SQL output and the probe note above);
 - NULL on a success row: file one bug that names the tool and the path, and keep FR-3 `open`.
 
 **Also open:** the 3,297 `call:box` rows with NULL from 2026-11-26 to 2026-12-17 were not examined. Check whether they are errors or a path that skips `with_output_bytes` in `src/cli/boxes/mod.rs`.
