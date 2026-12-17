@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'box edit sets fields on one entry per call: a backfill of one field on 21 entries needed a script'
 created: 2026-12-14
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-14 inbox created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 5096a360-12a5-4ffd-b225-3ed00704000f
 severity: low
-status_since: 2026-12-14
+status_since: 2026-12-17
 tool: box
 ---
 
@@ -18,6 +19,8 @@ tool: box
 **Cost:** 1 refused call, 1 script, 21 invocations of the CLI.
 
 **Why it pulls off the flow:** the declare-a-field then backfill-it job is the normal way a collection grows. Nothing in `box` sets one field on many entries, and the guard hint points at another tool.
+
+**Fixed 2026-12-17 (the hint half only):** branch `fix/friction-wave-7`, commit 771663b35, merged into experiments at 8e12eced0. The shell gate that refuses double-quoted JSON now tells a `codescout box` call from a `codescout call` one, and a box-only call gets the `box <key> edit <entry> '{...}'` and `box <key> add` forms. Tests: `run_command_teaches_the_box_form_when_a_box_call_has_double_quoted_json`, `run_command_keeps_the_call_form_when_a_call_has_double_quoted_json`. NOT done: a way to set one field on many entries. A `--where` form or a bulk verb would be a second way to edit (IRON LAW A), so it needs a decision. Not yet re-measured with scripts/friction-probe.py.
 
 **Possible fix (not tried):** a `--where`/list form on `edit`, or a verb that applies one `fields` patch to every live entry of a collection; or a guard hint for `box edit` that shows the single-quoted JSON form.
 
