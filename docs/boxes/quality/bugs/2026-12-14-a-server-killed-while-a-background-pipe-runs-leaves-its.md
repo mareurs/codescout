@@ -1,8 +1,9 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: A server killed while a background pipe runs leaves its codescout-unfiltered-* and codescout-producer-status-* files in the temp dir
 claimed_by: claude-session-2026-12-17-triage
+closed: 2026-12-17
 created: 2026-12-14
 entry_kind: bug
 log:
@@ -11,9 +12,10 @@ log:
 - '2026-12-17 edited:claimed_by codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 - '2026-12-17 taken -> landed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 - '2026-12-17 edited:unverified codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
 status_since: 2026-12-17
-unverified: The sweep is tested on a temp directory only; no live server was SIGKILLed mid-job to watch the real files go. Discharge with CLEARED after that run.
+unverified: 'CLEARED 2026-12-17: live run on a binary built at f9316736a (git_dirty false), TMPDIR isolated. A server 1 with a background pipe was SIGKILLed; codescout-tee-pid-* and codescout-unfiltered-* stayed. After the files were aged 8 days, the first background job of a server 2 removed both; the controls (a young tee-pid, a 3-day-old producer-status, an old file with another name) stayed. No probe process was left. The producer-status file was not made by this command, so its removal is covered by the unit tests only.'
 ---
 
 **Summary:** since `443dbd893` a background `cmd | filter` splices the capture. Its capture file (`codescout-unfiltered-*`), producer-status file (`codescout-producer-status-*`) and, from the stop-tee fix on, `tee`'s pid file (`codescout-tee-pid-*`) are `TmpfileGuard`s held by the supervisor task, and only their drop removes them. A server that is killed (SIGKILL, OOM, a crash) before the job ends runs no drop, and no sweep removes them: `sweep_loose_logs` (`src/tools/job_record.rs:514`) takes only names that start with `codescout-bg-` and end with `.log`.
@@ -38,3 +40,7 @@ unverified: The sweep is tested on a temp directory only; no live server was SIG
 
 - **SHA:** `f9316736a6845bfd52e2f48b5951936bca9481a4` (`experiments`)
 - **patch-id:** `531015cf9818cf118583317aeb4ef2b7c7a956d5`
+
+## Closed
+
+Verified 2026-12-17 live (see unverified, CLEARED) and by six tests, gate green on f9316736a, merged in e192323bd. The second fix of the Also paragraph (kill the process group) is not done and is not needed for the leak this entry names.
