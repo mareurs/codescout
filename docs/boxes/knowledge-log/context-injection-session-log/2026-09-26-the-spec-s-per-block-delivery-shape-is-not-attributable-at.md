@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: The spec's per-block delivery shape is not attributable at the coordinator — keys are per engine, not per block
+closed: 2026-12-17
 created: 2026-09-26
 entry_kind: friction
-status_since: 2026-09-26
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-16 — The spec's per-block delivery shape is not attributable at the coordinator — keys are per engine, not per block
@@ -38,3 +41,7 @@ status_since: 2026-09-26
 ---
 
 **Index row:** | F-16 | 2026-09-26 | med | plan-prose | mitigated | The spec's per-block delivery shape is not attributable at the coordinator — keys are per engine, not per block |
+
+## Closed
+
+Swept 2026-12-17 (D16). DeliveryRecord in src/usage/deliveries.rs:30 holds one record per engine with ledger_keys and blocks, as the entry planned.

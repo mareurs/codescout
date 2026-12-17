@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'Third today: the falsifier was in my own § E1, three sections below the claim it refutes'
+closed: 2026-12-17
 created: 2026-09-14
 entry_kind: friction
-status_since: 2026-09-14
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-12 — Third today: the falsifier was in my own § E1, three sections below the claim it refutes
@@ -82,3 +85,7 @@ alone and routed to `OB-26` as a confirming instance. The row on that tracker is
 work.
 
 **Index row:** | F-12 | 2026-09-14 | med | self-friction | mitigated | Third today: the falsifier was in my own § E1, three sections below the claim it refutes |
+
+## Closed
+
+**Promoted to:** docs/trackers/observer-blindness.md

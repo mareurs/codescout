@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: 'TAXONOMY''s `entry_prefix` tradeoff: one horn is false, the other is not a benefit'
+closed: 2026-12-17
 created: 2026-09-14
 entry_kind: friction
-status_since: 2026-11-04
+log:
+- '2026-12-17 open -> dropped codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-1 — TAXONOMY's `entry_prefix` tradeoff: one horn is false, the other is not a benefit
@@ -73,3 +76,7 @@ is to correct the tradeoff sentence so the next author weighs the term that is a
 live — the write guard — rather than two that are not.
 
 **Index row:** | F-1 | 2026-09-14 | low | plan-prose | mitigated | TAXONOMY's `entry_prefix` tradeoff: one horn is false, the other is not a benefit |
+
+## Closed
+
+Swept 2026-12-17 (D16). The resolver it reads is gone (no link_scan/resolve.rs, no DefinitionIndex in src); the TAXONOMY warning was corrected on 2026-11-04 (docs/TAXONOMY.md:90-98).

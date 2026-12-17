@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: Said only the Stop hook sees chat prose; UserPromptSubmit already carries transcript_path and a sibling plugin tail-reads it
+closed: 2026-12-17
 created: 2026-09-26
 entry_kind: friction
-status_since: 2026-09-26
+log:
+- '2026-12-17 open -> dropped codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-14 — Said only the Stop hook sees chat prose; UserPromptSubmit already carries transcript_path and a sibling plugin tail-reads it
@@ -39,3 +42,7 @@ status_since: 2026-09-26
 ---
 
 **Index row:** | F-14 | 2026-09-26 | med | architectural | mitigated | Said only the Stop hook sees chat prose; UserPromptSubmit already carries transcript_path and a sibling plugin tail-reads it |
+
+## Closed
+
+Swept 2026-12-17 (D16). A same-day correction of a spoken claim; no design carries it and no hook reads transcript_path today. Whether to build the fix idea is a scope decision nobody owns.

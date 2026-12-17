@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: a mutation that never applied is indistinguishable from a surviving mutant
+closed: 2026-12-17
 created: 2026-09-14
 entry_kind: friction
-status_since: 2026-09-14
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-7 — a mutation that never applied is indistinguishable from a surviving mutant
@@ -102,3 +105,7 @@ from three same-day entries is the kind of tally this repo has been wrong about 
 Recorded as an adjacency to check, not a cluster.
 
 **Index row:** | F-7 | 2026-09-14 | high | tooling | mitigated | A mutation that never applied is indistinguishable from a surviving mutant |
+
+## Closed
+
+**Promoted to:** docs/conventions/testing-discipline.md
