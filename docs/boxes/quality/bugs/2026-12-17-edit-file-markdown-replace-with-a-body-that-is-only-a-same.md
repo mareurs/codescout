@@ -35,3 +35,8 @@ Friction F-10 of knowledge-log/embedder-stack-ops-session-log (2026-09-17, a 34-
 ## Closed
 
 Fixed by 2c72c6df0 on experiments. plan_section_edit refuses a same-level heading-only body over a non-empty section, names the line count, gives the rename call and accepts force=true. Gate green on the rebased tip (14518 Rust tests, 3465 Python).
+
+## Fix provenance
+
+- **SHA:** `2c72c6df035724500f75b26b81b968ea7e90831a` (`experiments`)
+- **patch-id:** `9d4e54598c8ffe8456ef3a6597f09f66e12ecf56`
