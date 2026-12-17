@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: edit_file with a relative path writes to the main checkout, not to the worktree I work in; only the wrote_to field shows it
 created: 2026-12-14
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-14 inbox created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 5096a360-12a5-4ffd-b225-3ed00704000f
 severity: med
-status_since: 2026-12-14
+status_since: 2026-12-17
 tool: edit_file
 ---
 
@@ -23,6 +24,6 @@ tool: edit_file
 
 **Finding 2026-12-17 (triage, verified):** the fix below cannot be made in `src/`. `grep -E 'list_roots|roots/list|client_cwd|session_cwd|shell_cwd' src/` finds nothing: the server has no view of the client's shell `cwd`. The one place that sees it is a companion hook (PreToolUse on `edit_file` with a relative path and no `workspace`, when the Bash `cwd` lies in `.worktrees/`). Not filed there yet; needs a decision.
 
-**Built 2026-12-17, NOT merged:** repository claude-plugins, branch `fix/relative-write-in-worktree`, commit bb11b853 (worktree /home/marius/work/claude/claude-plugins.worktrees/relative-write-guard). `relativeWriteDenyReason` in codescout-companion/hooks/core/edit-guards.mjs refuses a relative path of edit_code, edit_file or create_file when the cwd is a linked worktree, no workspace is pinned and the session's active project (the codescout-active record, else CLAUDE_PROJECT_DIR) is another checkout of the same repository. Six tests in core/edit-guards.test.mjs; 378 companion core tests pass. Unverified: whether the Claude Code mod host exports CLAUDE_PROJECT_DIR to `$.env.get`; if it does not, the guard allows. Waits for a merge into claude-plugins main, which is served live to every session.
+**Merged 2026-12-17:** claude-plugins main at 5a962aef (branch `fix/relative-write-in-worktree`, not pushed); full tests/run-all.sh green in the worktree, 378 companion core tests green on main. Not yet seen live: a refusal in a real session from a `.worktrees/` cwd, and whether the mod host exports CLAUDE_PROJECT_DIR. Built as follows: repository claude-plugins, branch `fix/relative-write-in-worktree`, commit bb11b853 (worktree /home/marius/work/claude/claude-plugins.worktrees/relative-write-guard). `relativeWriteDenyReason` in codescout-companion/hooks/core/edit-guards.mjs refuses a relative path of edit_code, edit_file or create_file when the cwd is a linked worktree, no workspace is pinned and the session's active project (the codescout-active record, else CLAUDE_PROJECT_DIR) is another checkout of the same repository. Six tests in core/edit-guards.test.mjs; 378 companion core tests pass. Unverified: whether the Claude Code mod host exports CLAUDE_PROJECT_DIR to `$.env.get`; if it does not, the guard allows. Waits for a merge into claude-plugins main, which is served live to every session.
 
 **Possible fix (not tried):** when the path is relative, the active project has linked worktrees, and the shell `cwd` of the session is inside one, refuse with the two ways out: pass the absolute worktree path, or `workspace=<worktree>`.
