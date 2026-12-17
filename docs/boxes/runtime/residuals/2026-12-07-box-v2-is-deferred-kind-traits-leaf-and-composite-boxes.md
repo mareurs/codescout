@@ -19,6 +19,8 @@ status_since: 2026-12-07
 - Built: the single-collection wrappers are gone; the five default boxes each hold several collections (the default layout, 2026-12-09). Still open: composite box templates, box-level checks, `freeze`.
 - Relational projections in `.codescout/derived.db` (anchors, status classes, areas and tags, `blocked_by` edges, secondary indexes) for a fast `codescout box context <path|area>` and `codescout box ready --claim`.
 
+**Carve-out (2026-12-17):** the accepted ADR [[2026-12-08-box-v2-partition-a-core-set-of-entry-types-is-named-once]] overrides this gate, by operator choice, only for the partition of type and place (built as phase 1). The ideas listed above keep this gate. A keyword search of the operator's messages in sessions `75840d0b`, `97821387` and `22d18c64` found no ruling on them.
+
 **Where it came from:** the carbon-migration decision "Target v2 workspace DAG (cs-core to feature-gated cs-box) and Box v2" (2026-12-04). Its other half was replaced: the `cs-core` crate by the leaf-module moves (done 2026-12-07; `error`, `markdown`, `symbol_model`, `progress`, `session_key` are leaves and no production module outside `tools` imports `crate::tools`), the 5-crate order by [[2026-12-05-v2-order-answer-the-product-question-with-a-code-intel]], and `cs-box` by [[2026-12-05-the-box-boundary-is-the-versioned-json-contract-not-a-crate]].
 
 **What the 2026-12-05 validation found against it:** each idea adds an agent surface and names no IRON LAW item it costs, as `CLAUDE.md` requires. The three status "collisions" (`blocked`, `landed`, `proposed`) are per-collection mappings, not shown defects. The `88.5%` figure for decision content buried in session logs has no stated method; it counts words, not content.
