@@ -287,6 +287,8 @@ struct Source {
     kind: String,
     /// The tags of the entry: the new entry carries them, so the area survives the move.
     tags: Vec<String>,
+    /// The declared field values of the entry: the new entry carries those its box also declares.
+    fields: BTreeMap<String, Value>,
 }
 
 /// Where the lesson went.
@@ -398,6 +400,7 @@ fn source_of(root: &Path, key: &str, entry: &str) -> Result<Source, Refusal> {
         schema: loaded.node().schema.clone(),
         kind: row.node.meta.entry_kind.clone(),
         tags: row.node.meta.tags.clone(),
+        fields: row.node.meta.fields.clone(),
     })
 }
 
@@ -665,11 +668,14 @@ struct TargetPlan {
     notes: Vec<String>,
 }
 
-/// Validate the destination's field flags against the kind of the new entry.
+/// Validate the destination's field flags against the kind of the new entry. A field the target also
+/// declares keeps the value of the source (`carried`) unless a flag sets it or the target refuses
+/// that value; `notes` names the fields carried.
 fn target_fields(
     schema: &CollectionSchema,
     kind: &str,
     flags: &[String],
+    carried: &BTreeMap<String, Value>,
     notes: &mut Vec<String>,
 ) -> Result<Option<Value>, Refusal> {
     let mut fields = Map::new();
@@ -688,6 +694,23 @@ fn target_fields(
             ))
         })?;
         i += used;
+    }
+    let mut inherited = Vec::new();
+    for (name, value) in carried {
+        if fields.contains_key(name) || !schema.fields.contains_key(name) {
+            continue;
+        }
+        let one = BTreeMap::from([(name.clone(), value.clone())]);
+        if validate_entry_fields(schema, &one).is_empty() {
+            fields.insert(name.clone(), value.clone());
+            inherited.push(name.as_str());
+        }
+    }
+    if !inherited.is_empty() {
+        notes.push(format!(
+            "carried {} from the source; a `--<field> <value>` sets it again",
+            inherited.join(", ")
+        ));
     }
     let fields = fields.into_iter().collect::<BTreeMap<_, _>>();
     let problems = missing_required_entry_fields(schema, kind, &fields)
@@ -748,7 +771,7 @@ fn target_planned(
         }
     };
     let mut notes = Vec::new();
-    let fields = target_fields(schema, kind, &args.field_flags, &mut notes)?;
+    let fields = target_fields(schema, kind, &args.field_flags, &source.fields, &mut notes)?;
     let planned =
         moved_files_as_planned(root, parent_of(&source.rel), files, schema.files.get(kind));
     let title = format!("{:?}", args.title.as_deref().unwrap_or(&source.title));
@@ -1886,6 +1909,58 @@ mod tests {
             created[0]["tags"],
             json!(["retrieval", "system"]),
             "{created:?}"
+        );
+    }
+
+    // `promote` is a move: a field the target also declares keeps the value the source holds, unless
+    // a flag of the call sets it; a field only the source declares stays behind. Before, the new entry
+    // had neither `source` nor `marked_by` and 19 lessons needed a script to carry them.
+    // docs/boxes/quality/frictions/2026-12-15-box-promote-drops-the-source-s-own-field-values-when-the.md
+    #[tokio::test]
+    async fn promote_carries_the_source_values_of_the_fields_the_target_also_declares() {
+        let r = boxes();
+        r.write(
+            "docs/boxes/s/s/readme.md",
+            "---\ntitle: s\nlifetime: ledger\nentry_kinds: [finding]\n\
+             statuses: {open: open, promoted: terminal, done: terminal}\ninitial_status: open\n\
+             fields:\n  source: {type: scalar}\n  marked_by: {type: scalar}\n  only_here: {type: scalar}\n---\n\
+             The readme body.\n",
+        );
+        r.write(
+            "docs/boxes/t/t/readme.md",
+            "---\ntitle: t\nlifetime: ledger\nentry_kinds: [lesson]\n\
+             statuses: {open: open, done: terminal}\ninitial_status: open\n\
+             fields:\n  source: {type: scalar}\n  marked_by: {type: scalar}\n---\n\
+             The readme body.\n",
+        );
+        r.write(
+            SRC,
+            "---\nentry_kind: finding\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-05\n\
+             created: 2026-11-05\nsource: agent\nmarked_by: ana\nonly_here: x\n---\nCache everything.\n",
+        );
+        let door = PromoteDoor::new(&r);
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to", "t", "--marked_by", "bob"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let created: Vec<Value> = door
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c["action"] == "create")
+            .cloned()
+            .collect();
+        assert_eq!(created.len(), 1, "{created:?}");
+        assert_eq!(
+            created[0]["extra"],
+            json!({"source": "agent", "marked_by": "bob"}),
+            "carried `source`, the flag wins for `marked_by`, `only_here` stays: {created:?}"
         );
     }
 

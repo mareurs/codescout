@@ -569,8 +569,19 @@ fn commit_with(
     }
     // An entry never lands before the readmes that define its collection and its box.
     if let Some(readme) = uncommitted_readme(git, dir, &base)? {
+        // One line commits the readme with the entries it blocks: an agent that wrote the readme by
+        // hand has no commit line of `codescout box new` to run.
+        let files = std::iter::once(readme.as_str())
+            .chain(paths.iter().map(String::as_str))
+            .map(super::promote::quoted)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let message = super::promote::quoted(&format!("docs: {readme}"));
         return no(
-            format!("{readme} is not committed; commit it first (the commit line of `codescout box new`)"),
+            format!(
+                "{readme} is not committed; commit it first, with its entries: \
+                 git add -- {files} && git commit -m {message} -- {files}"
+            ),
             &paths,
         );
     }
@@ -1807,6 +1818,27 @@ pub(super) mod tests {
         assert!(reason.contains(&readme), "{reason}");
         assert!(reason.contains("commit it first"), "{reason}");
         assert_eq!(t.state(), before);
+    }
+
+    // An agent that wrote the readme by hand has no commit line of `codescout box new` to run. The
+    // refusal names the one line that commits the readme with the entry it blocks.
+    // docs/boxes/quality/frictions/2026-12-13-box-add-into-a-collection-whose-readme-is-not-committed.md
+    #[test]
+    fn the_refusal_for_an_untracked_readme_prints_the_line_that_commits_it_with_the_entry() {
+        let t = repo(true);
+        let readme = format!("{DIR}/readme.md");
+        t.g(&["rm", "-q", "--cached", &readme]);
+        t.g(&["commit", "-q", "-m", "untrack the readme"]);
+        let entry = new_entry(&t, "n.md");
+        let reason = not_committed(t.commit(&[&entry], &[]));
+        assert!(
+            reason.contains(&format!("git add -- {readme} {entry} && git commit")),
+            "the reason must print the line to run: {reason}"
+        );
+        assert!(
+            reason.contains(&format!("-- {readme} {entry}")),
+            "the commit names its pathspec: {reason}"
+        );
     }
 
     #[test]
