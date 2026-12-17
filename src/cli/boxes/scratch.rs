@@ -490,6 +490,25 @@ impl Scratch<'_> {
                         title = Some(word.to_string());
                         i += 1;
                     }
+                    word if write::revisit_flag(word).is_some() => {
+                        let (date, used) =
+                            match (write::revisit_flag(word).flatten(), args.get(i + 1)) {
+                                (Some(date), _) => (Some(date), 1),
+                                (None, Some(next)) if !next.starts_with("--") => {
+                                    (Some(next.as_str()), 2)
+                                }
+                                _ => (None, 1),
+                            };
+                        match date.filter(|d| !d.trim().is_empty()) {
+                            Some(date) => notes.push(format!(
+                                "ignored `--revisit_by {}`: a scratch entry has no date and expires {SCRATCH_TTL_DAYS} days after the session stops; to keep a date, file the entry in a box: `codescout box <box> add --status <blocked or deferred status> --revisit_by {}`",
+                                read::clipped(date),
+                                read::clipped(date)
+                            )),
+                            None => notes.push(write::no_value_note("--revisit_by")),
+                        }
+                        i += used;
+                    }
                     word => {
                         notes.push(format!(
                             "ignored {word:?}: add takes --title, --kind and --text body"
@@ -2098,6 +2117,56 @@ mod tests {
         assert_eq!(
             t.dir(&id).file_name().unwrap().to_str().unwrap(),
             "_codex-abc-123"
+        );
+    }
+
+    /// Breaks if a scratch `add` reads the date as a title or as a second loose word, or says nothing
+    /// of why the date is dropped: the agent then believes the entry will come back on that day.
+    #[tokio::test]
+    async fn add_with_a_revisit_by_says_a_scratch_entry_has_no_date_and_keeps_the_title() {
+        let t = T::new();
+        for words in [
+            &["add", "--revisit_by", "2027-01-01", "--title", "T"][..],
+            &["add", "--title", "T", "--revisit_by=2027-01-01"][..],
+            &["add", "--title", "T", "--revisit-by", "2027-01-01"][..],
+        ] {
+            let out = t.call(&session("s-1"), words, "").await;
+            assert_eq!(out.code, 0, "{words:?}: {out:?}");
+            let ignored: Vec<&str> = out
+                .stdout
+                .lines()
+                .filter(|l| l.starts_with("note: ignored"))
+                .collect();
+            assert_eq!(ignored.len(), 1, "{words:?}: {out:?}");
+            assert!(
+                ignored[0].starts_with(
+                    "note: ignored `--revisit_by 2027-01-01`: a scratch entry has no date and expires 14 days after the session stops"
+                ),
+                "{words:?}: {}",
+                ignored[0]
+            );
+            assert!(
+                ignored[0].contains("codescout box <box> add --status"),
+                "the note names the way to keep a date: {}",
+                ignored[0]
+            );
+            let key = out.stdout.lines().next().unwrap();
+            let text = std::fs::read_to_string(t.entry_path("s-1", key)).unwrap();
+            assert!(text.contains("\ntitle: T\n"), "{words:?}: {text}");
+        }
+        // A flag with no value is ignored, as it is for every other flag.
+        let out = t
+            .call(
+                &session("s-1"),
+                &["add", "--title", "U", "--revisit_by"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("note: `--revisit_by` had no value; ignored"),
+            "{out:?}"
         );
     }
 

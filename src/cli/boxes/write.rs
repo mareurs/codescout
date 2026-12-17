@@ -480,7 +480,7 @@ pub(super) fn consume_field_flag(
 /// `arg` as the `--revisit_by` flag of `add` (`--revisit-by` and the `=` form too), and its value
 /// when it is the `=` form. `revisit_by` is a reserved name, so no collection declares it as a field
 /// and [`field_flag`] never reads it.
-fn revisit_flag(arg: &str) -> Option<Option<&str>> {
+pub(super) fn revisit_flag(arg: &str) -> Option<Option<&str>> {
     let flag = arg.strip_prefix("--")?;
     let (name, value) = match flag.split_once('=') {
         Some((name, value)) => (name, Some(value)),
