@@ -1181,6 +1181,47 @@ pub(crate) mod tests {
         }
     }
 
+    /// An agent guesses the verb of another tool (`read`, `search`, `add`). The refusal stays, since a
+    /// guessed action must not run, but it names the action the agent meant, so the retry needs no
+    /// `doc help` call. Only a name the schema holds is offered, and a verb with no near twin gets
+    /// the plain answer.
+    /// `docs/boxes/quality/frictions/` (2026-12-17 triage: `doc(action="read")` was refused twice in a week)
+    #[test]
+    fn an_unknown_action_with_a_known_twin_names_the_twin() {
+        let schema = Artifact.input_schema();
+        let known: Vec<String> = schema["properties"]["action"]["enum"]
+            .as_array()
+            .expect("the action enum is this test's oracle")
+            .iter()
+            .map(|v| v.as_str().expect("enum entries are strings").to_string())
+            .collect();
+        for (guess, meant) in [
+            ("read", "get"),
+            ("search", "find"),
+            ("add", "create"),
+            ("edit", "update"),
+        ] {
+            let text = format!("{:#}", super::super::unknown_action_error(guess, &known));
+            assert!(
+                text.contains(&format!("did you mean `{meant}`?")),
+                "`{guess}` should point at `{meant}`: {text}"
+            );
+            assert!(text.contains("expected one of:"), "{text}");
+        }
+        let plain = format!(
+            "{:#}",
+            super::super::unknown_action_error("frobnicate", &known)
+        );
+        assert!(!plain.contains("did you mean"), "{plain}");
+        // A twin the schema does not hold is not offered.
+        let only_find = vec!["find".to_string()];
+        let text = format!(
+            "{:#}",
+            super::super::unknown_action_error("read", &only_find)
+        );
+        assert!(!text.contains("did you mean"), "{text}");
+    }
+
     /// A string where the schema says boolean is refused with an error that names a type, so the
     /// caller can see which kind of value was wrong.
     #[tokio::test]
