@@ -206,11 +206,11 @@ impl Tool for ReadFile {
         // lines, by the same rules a buffer read applies (`requested_line_range`). The value is
         // paged on this path and no handle is stored for it (`value_of_a_file`).
         if let Some(jp) = input["json_path"].as_str() {
-            let range = requested_line_range(start_line, end_line)?;
+            let range = requested_line_range(&input, start_line, end_line)?;
             return read_json_path_nav(path, &text, &resolved, jp, range);
         }
         if let Some(tk) = input["toml_key"].as_str() {
-            let range = requested_line_range(start_line, end_line)?;
+            let range = requested_line_range(&input, start_line, end_line)?;
             return read_toml_yaml_key(path, &text, &resolved, tk, range);
         }
 
@@ -383,6 +383,7 @@ fn read_from_buffer(path: &str, input: &Value, ctx: &ToolContext) -> Result<Valu
     }
 
     let range = requested_line_range(
+        input,
         optional_u64_param(input, "start_line"),
         optional_u64_param(input, "end_line"),
     )?;
@@ -858,13 +859,13 @@ pub(super) fn default_range_end(start: u64) -> u64 {
 /// reaches this function only when `start_line` is present and is not a non-negative integer:
 /// it reads as absent here exactly as it does on a real file, so `start_line=-1` with an end is
 /// refused by the same check. `None` when no range was passed.
-fn requested_line_range(start: Option<u64>, end: Option<u64>) -> Result<Option<(usize, usize)>> {
+fn requested_line_range(
+    input: &Value,
+    start: Option<u64>,
+    end: Option<u64>,
+) -> Result<Option<(usize, usize)>> {
     if start.is_none() && end.is_some() {
-        return Err(RecoverableError::with_hint(
-            "end_line provided without start_line",
-            "Pass start_line (end_line defaults to start_line+49), or pass both for an explicit range.",
-        )
-        .into());
+        return Err(end_without_start(input).into());
     }
     let end = match (start, end) {
         (Some(s), None) => Some(default_range_end(s)),
@@ -1045,6 +1046,22 @@ fn line_hint(path: &str, field: Option<&str>) -> String {
     }
 }
 
+/// The refusal for an `end_line` that has no readable `start_line`. When the caller sent a
+/// `start_line` that has no reading (`"two"`, `-1`), the words name that value: saying that no
+/// `start_line` came was false, and sent the caller to add a parameter it had already sent.
+fn end_without_start(input: &Value) -> RecoverableError {
+    match input.get("start_line").filter(|v| !v.is_null()) {
+        Some(given) => RecoverableError::with_hint(
+            format!("start_line {given} is not a line number"),
+            "Pass start_line as an integer >= 1, e.g. start_line=140, end_line=160.",
+        ),
+        None => RecoverableError::with_hint(
+            "end_line provided without start_line",
+            "Pass start_line (end_line defaults to start_line+49), or pass both for an explicit range.",
+        ),
+    }
+}
+
 /// Validate navigation parameter combinations for real-file reads.
 ///
 /// `start_line` alone is allowed — the caller defaults `end_line` to a 50-line
@@ -1063,11 +1080,7 @@ fn validate_read_nav_params(
     end_line: Option<u64>,
 ) -> Result<()> {
     if start_line.is_none() && end_line.is_some() {
-        return Err(RecoverableError::with_hint(
-            "end_line provided without start_line",
-            "Pass start_line (end_line defaults to start_line+49), or pass both for an explicit range.",
-        )
-        .into());
+        return Err(end_without_start(input).into());
     }
     let json_path = input["json_path"].as_str();
     let toml_key = input["toml_key"].as_str();
@@ -5233,9 +5246,52 @@ mod tests {
             )
             .await
             .expect_err("a start_line that is present and invalid is not the end-only shape");
+        // The refusal names the `start_line` that was sent. It used to say that no
+        // `start_line` came, which is false for this input.
         assert!(
             err.to_string()
+                .contains("start_line -1 is not a line number"),
+            "{err}"
+        );
+        assert!(
+            !err.to_string()
                 .contains("end_line provided without start_line"),
+            "{err}"
+        );
+    }
+
+    /// The input of the 2026-12-15 failure: a `start_line` that carries the full stop of the
+    /// sentence it was copied from. It has one reading, so the read runs.
+    #[tokio::test]
+    async fn read_file_reads_a_start_line_that_carries_trailing_punctuation() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_file(dir.path(), "f.txt", "a\nb\nc\nd").await;
+        let out = ReadFile
+            .call(
+                json!({ "path": "f.txt", "start_line": "2. ", "end_line": 3 }),
+                &ctx,
+            )
+            .await
+            .expect("\"2. \" reads as line 2");
+        assert_eq!(out["content"], json!("b\nc"), "{out}");
+    }
+
+    /// A `start_line` that has no reading still refuses, and the words name the value that
+    /// came instead of claiming that none came.
+    #[tokio::test]
+    async fn read_file_names_a_start_line_that_is_not_a_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_file(dir.path(), "f.txt", "a\nb\nc").await;
+        let err = ReadFile
+            .call(
+                json!({ "path": "f.txt", "start_line": "two", "end_line": 3 }),
+                &ctx,
+            )
+            .await
+            .expect_err("a start_line with no reading is refused");
+        assert!(
+            err.to_string()
+                .contains("start_line \"two\" is not a line number"),
             "{err}"
         );
     }

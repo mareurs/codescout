@@ -57,6 +57,32 @@ fn optional_u64_param_coerces_strings() {
     assert_eq!(optional_u64_param(&json!({"n": "-1"}), "n"), None);
 }
 
+/// An agent that copies a line number out of prose sends `"140. "`, with the sentence
+/// punctuation attached. The digits have one reading. A value with anything else after
+/// the digits has none and stays unread.
+#[test]
+fn optional_u64_param_ignores_trailing_sentence_punctuation() {
+    use serde_json::json;
+    for (given, want) in [
+        ("140. ", Some(140)),
+        ("140.", Some(140)),
+        ("140,", Some(140)),
+        (" 140; ", Some(140)),
+        ("140:", Some(140)),
+        ("1.5", None),
+        ("140.x", None),
+        ("l40", None),
+        (".", None),
+        ("", None),
+    ] {
+        assert_eq!(
+            optional_u64_param(&json!({"n": given}), "n"),
+            want,
+            "{given:?}"
+        );
+    }
+}
+
 #[test]
 fn optional_array_param_returns_none_when_absent() {
     use serde_json::json;

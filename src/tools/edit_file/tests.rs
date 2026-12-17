@@ -6328,6 +6328,43 @@ async fn a_damaged_edits_string_that_stays_unreadable_is_refused_and_changes_not
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep\n");
 }
 
+/// A client whose JSON got mangled may send `edits` as a broken string and lose `path` into
+/// it (2026-12-15: `{"edits":"[{\"new_string\">\"","old_string":""}`). The refusal named a
+/// missing `path`, which sends the caller to add a `path` to a call whose real fault is that
+/// `edits` did not parse. It must name `edits`, and may then also say `path` is absent.
+#[tokio::test]
+async fn a_broken_edits_string_with_no_path_is_named_as_the_fault() {
+    let (_dir, ctx) = project_ctx().await;
+    let err = EditFile
+        .call(
+            json!({"edits": r#"[{"new_string">""#, "old_string": ""}),
+            &ctx,
+        )
+        .await
+        .expect_err("a call with no readable path and no readable edits must not run");
+    let text = format!("{err:#}");
+    assert!(text.contains("edits could not be read"), "got: {text}");
+    assert!(
+        text.contains("path"),
+        "the missing path stays named: {text}"
+    );
+}
+
+/// The other side of the same order: no `edits` at all still reports the missing `path`.
+#[tokio::test]
+async fn a_call_with_no_path_and_no_edits_still_reports_the_missing_path() {
+    let (_dir, ctx) = project_ctx().await;
+    let err = EditFile
+        .call(json!({"old_string": "a", "new_string": "b"}), &ctx)
+        .await
+        .expect_err("no path");
+    assert!(format!("{err:#}").contains("path"), "got: {err:#}");
+    assert!(
+        !format!("{err:#}").contains("edits could not be read"),
+        "got: {err:#}"
+    );
+}
+
 /// A batch miss used to say only `edit[i]: old_string not found` and `Batch aborted`, so the
 /// caller resent the whole batch with changed text. The single-edit path already names the
 /// file and the nearest content; the batch path must say the same, keyed by edit index.

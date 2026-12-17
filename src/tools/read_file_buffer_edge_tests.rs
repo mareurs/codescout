@@ -1916,7 +1916,7 @@ async fn end_line_without_start_line_reads_from_line_one_and_an_invalid_start_is
             .expect_err("an invalid start beside an end must be refused");
         assert!(
             err.to_string()
-                .contains("end_line provided without start_line"),
+                .contains("start_line -1 is not a line number"),
             "{refused}: {err}"
         );
         let whole = ReadFile
@@ -2871,7 +2871,7 @@ async fn a_range_beside_json_path_or_toml_key_slices_a_real_files_value() {
         (
             jp(json!({})),
             json!({ "start_line": -1, "end_line": 2 }),
-            "end_line provided without start_line",
+            "start_line -1 is not a line number",
         ),
         (
             json!({ "path": t, "toml_key": "k" }),
