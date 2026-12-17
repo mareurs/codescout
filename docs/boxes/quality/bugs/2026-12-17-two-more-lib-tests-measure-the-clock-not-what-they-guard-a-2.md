@@ -1,17 +1,20 @@
 ---
 kind: entry
-status: taken
+status: fixed
 title: 'Two more lib tests measure the clock, not what they guard: a 2 s bound on a linear function and an "and more" text that a 400 ms scan cut can not give'
 anchors:
 - src/concept_search/parse.rs sha256:d880f15336c46e9d4e50711e759f1e50cd09f2ac82df61cdea45fb0c69bdd544
 - src/tools/native_provenance_fence/holders.rs sha256:8e32a851aed13c3c8d7ab6379bfa5218588def3a69ef7aa6b40d739e961af2e0
 claimed_by: claude-session-2026-12-17-triage
+closed: 2026-12-17
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 - '2026-12-17 open -> taken codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 - '2026-12-17 edited:claimed_by codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 taken -> landed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
 status_since: 2026-12-17
 ---
@@ -41,8 +44,17 @@ First test: compare with a linear reference measured in the same run (a quadrati
 
 ## Tests added
 
-The tests are the fix. Evidence: the same loaded run before and after, and a mutation for each (a quadratic dedupe; the cap branch of `processes_with_open` returning `false`).
+The tests are the fix (`5441a59ef`). Evidence, load = 128 `yes` loops on cores 62-63 with the run pinned to them, `--stress-count 6` of both tests: 0 of 6 iterations passed before (`took` 7 to 10 s against 2 s; `stopped early and found none`), 6 of 6 after, with the final code. A first load of 32 loops on four cores did not reproduce it (6 of 6 passed before the fix): the load needed is heavier than that. Ratio of the call to a linear pass, measured: 1.2 unloaded, 1.0 to 1.4 loaded, 111 for a quadratic dedupe in `hits_from_stdout` (12.9 s against 116 ms); the bound is 20. The other mutation, the cap branch of `processes_with_open` returning `false`, still fails the holders test with twelve holders listed and no marker.
 
 ## Resume
 
 Branch `fix/clock-free-tests-2`.
+
+## Fix provenance
+
+- **SHA:** `5441a59effda8135484a16cfed4eaef9e436e95f` (`experiments`)
+- **patch-id:** `0235e4e4889100c367a819379affe2e0a1b86809`
+
+## Closed
+
+Verified 2026-12-17: loaded run 0 of 6 before and 6 of 6 after on the final code, both mutations killed, gate green on 5441a59ef, merged in experiments. Not covered: any other test whose bound measures the load; one full-suite run under load (32 loops on cores 60-63) found only these two failures of 13222.
