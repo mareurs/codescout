@@ -1,18 +1,21 @@
 ---
 kind: entry
-status: taken
+status: fixed
 title: A box verb gets a state folder and box.state_dir() but the write-door guard forbids it to write a file, so the folder is always empty
 anchors:
 - src/cli/boxes/run_verb.rs sha256:9c3ba1d5e6015ce6a23ea44f75d3709f6cf02429cf30781b16ae30d68a5afd3c
 - src/cli/py/codescout.py sha256:81a363b8e1ec7e3f32d17ae28699fe8e745111fd749ef0f9c096d4fb588b5725
 - tests/test_box_verbs_write_only_through_the_door.py sha256:ef0e260c1c30640fa10617b7e8bbf8b848ee858ae22270f8ec595992218073de
 claimed_by: claude-session-2026-12-17-triage
+closed: 2026-12-17
 created: 2026-12-13
 entry_kind: bug
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 - '2026-12-17 open -> taken codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 - '2026-12-17 edited:claimed_by codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 taken -> landed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
 status_since: 2026-12-17
 ---
@@ -37,7 +40,7 @@ FAILED tests/test_box_verbs_write_only_through_the_door.py::test_no_verb_opens_a
 
 **Fix:** a decision, not yet made. Either (a) remove the surface: `CODESCOUT_BOX_STATE`, `box.state_dir()` and the `make_state_dir` call in `run_in_box`, with the runner doc row; or (b) give the helper a door write for the state folder (for example `codescout.box.save_state(name, text)`) and let the guard admit it. (a) is simpler and matches what the verbs do today; (b) keeps a place for a verb that needs memory between runs.
 
-**Tests added:** none; this entry records the conflict.
+**Tests added:** (b) was chosen by the operator on 2026-12-17 and landed in `e8510bd26`. `tests/test_py_helper_module.py`: 11 tests of `box.save_state` (write, replace with no other file left, 7 refused names, missing folder not made, variable unset, bytes refused); 12 were red before the method existed. `tests/cli_box.rs::a_verb_saves_state_through_the_helper_and_git_status_stays_clean`: a verb saves state through the runner and git stays clean. `tests/test_box_verbs_write_only_through_the_door.py`: a new read form pins that a verb using `save_state` and `open()` to read passes the guard. Mutations caught: `.gitignore` allowed, missing folder made, rename skipped (also fails the cli_box test), bytes accepted, slash allowed.
 
 **Resume:** the owner of the box runner chooses (a) or (b). For (a), see the measurement below: it is larger than the three removals named under Fix.
 
@@ -47,3 +50,12 @@ FAILED tests/test_box_verbs_write_only_through_the_door.py::test_no_verb_opens_a
 - Tests that use the folder as intended: `tests/cli_box.rs:1137` (`state_written_by_a_verb_leaves_git_status_clean`), `:405-416`, `:571`, `:9930` (`end_leaves_the_scripts_folder_and_removes_the_state`), `src/cli/boxes/mod.rs:2580`, `tests/test_py_helper_module.py:361-370,501`.
 - Not affected: `.codescout/box/state/batched/` and the `changes` baselines call `make_state_dir` themselves (`batch.rs:228,279`, `changes.rs:366`).
 So (a) also changes `box end`, the `box missing` line and about 8 tests. (b) leaves all of them as they are: `save_state` lives in `src/cli/py/codescout.py`, which the guard does not scan as a verb, so the guard needs no change. Cost of (b): one helper and its test, for a use no verb has today.
+
+## Fix provenance
+
+- **SHA:** `e8510bd26f897ff150d63d0e48c0ac46962e0bf1` (`experiments`)
+- **patch-id:** `8c791fcdbf9b70902f84de3410bde1e426382136`
+
+## Closed
+
+Verified 2026-12-17: gate green on the branch tip (FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0), merged in experiments, not pushed. The state folder now has a write path for a verb. Not done: no verb uses save_state yet, so no real verb has run it outside the tests.
