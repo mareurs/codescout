@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: the collapse's byte win is 2.7%, because a merge moves parameters rather than deleting them
+closed: 2026-12-17
 created: 2026-09-09
 entry_kind: friction
-status_since: 2026-09-09
+log:
+- '2026-12-17 open -> dropped codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-11 — the collapse's byte win is 2.7%, because a merge moves parameters rather than deleting them
@@ -61,3 +64,7 @@ both run 2026-09-09; `docs/trackers/prompt-hamsa-audit-log.md:A-38` for the defe
 `docs/plans/2026-09-09-tool-collapse-post-merge-queue.md` § *OWED* item 6, which owed this entry.
 
 **Index row:** | F-11 | 2026-09-09 | med | prompt-surface | open | The collapse's byte win is 2.7% — a merge moves parameters into the survivors rather than deleting them, so a tool COUNT is a bad proxy for surface cost; and `budget 57296, headroom 0` leaves no slack |
+
+## Closed
+
+Swept 2026-12-17 (D16). Obsolete: the surface is now 14 tools and TOOL_SURFACE_CHAR_BUDGET is 21_000 (src/server.rs:6680). The measured figures no longer describe anything. The current work is A-57 in the prompt-hamsa box.

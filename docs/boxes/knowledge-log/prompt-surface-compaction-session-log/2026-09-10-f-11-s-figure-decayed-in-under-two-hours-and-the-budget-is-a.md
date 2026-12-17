@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: F-11's figure decayed in under two hours, and the budget is a ratchet rather than the post-collapse ceiling I called it
+closed: 2026-12-17
 created: 2026-09-10
 entry_kind: friction
-status_since: 2026-09-10
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-12 — F-11's figure decayed in under two hours, and the budget is a ratchet rather than the post-collapse ceiling I called it
@@ -102,3 +105,7 @@ wrongly named);
 `prompt-surface-compaction-session-log:W-18` for the build-invariance claim this re-confirms.
 
 **Index row:** | F-12 | 2026-09-10 | med | prompt-surface | open | `F-11`'s 57296 decayed to 56485 in under two hours with no alarm — two agreeing instruments protect a number synchronically and not against decay; and the budget is a RATCHET re-set to each new total, not the post-collapse ceiling `F-11` called it |
+
+## Closed
+
+**Promoted to:** docs/conventions/testing-discipline.md

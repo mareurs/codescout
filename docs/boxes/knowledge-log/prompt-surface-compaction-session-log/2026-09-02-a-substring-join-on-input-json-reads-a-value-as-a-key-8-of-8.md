@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A substring join on `input_json` reads a value as a key — 8 of 8 "instances" were searches for a symbol named `project_id`
+closed: 2026-12-17
 created: 2026-09-02
 entry_kind: win
-status_since: 2026-09-02
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## W-15 — A substring join on `input_json` reads a value as a key — 8 of 8 "instances" were searches for a symbol named `project_id`
@@ -28,3 +31,7 @@ Both are the shape `scripts/probe_tool_surface.py`'s docstring already warns abo
 **Status:** open — two datapoints, awaiting the third.
 
 **Index row:** | W-15 | 2026-09-02 | med | A substring join on `input_json` reads a value as a key — join on the key (`json_extract`) and read the rows before publishing a count | A bug file would have opened with "8 field instances in 30 days" for a defect with 0 real ones; a second join the same hour read 48 for a real count of 1 | open |
+
+## Closed
+
+**Promoted to:** docs/boxes/system/debug/2026-11-22-like-over-serialised-json-cannot-tell-a-key-from-a-value.md

@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: '19.2% of the tool surface is bought for 38 calls, and the data cannot say whether those tools are dead or unrouted'
+closed: 2026-12-17
 created: 2026-08-18
 entry_kind: friction
-status_since: 2026-08-18
+log:
+- '2026-12-17 open -> dropped codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-3 — 19.2% of the tool surface is bought for 38 calls, and the data cannot say whether those tools are dead or unrouted
@@ -102,3 +105,7 @@ Run it against each of the four DBs; `codescout_sha` is available if the window 
 **Fix idea / Pointer:** Re-run the query on or after 2026-09-02 and record the outcome against the table above. Spec: `docs/superpowers/specs/2026-08-18-tool-surface-budget-design.md` § Revisit-when. Intervention commit `ba16b16a`; gate `598b92f2`.
 
 **Index row:** | F-3 | 2026-08-18 | med | prompt-surface | open | 19.2% of the tool surface is bought for 38 calls, and the data cannot say whether those tools are dead or unrouted — field experiment **superseded** by hamsa [[2026-11-25-a-26-quickref-routing-for-call-graph-tree-shipped-with-no:A-26]]'s controlled arms (0/10, 0/10, control 10/10); routing reverted in `89d32048`, evidence points at *substituted* not *unrouted* |
+
+## Closed
+
+Swept 2026-12-17 (D16). Obsolete: onboarding, approve_write and call_graph are gone from the surface. The question for the remaining tools is owned by the open A-57.

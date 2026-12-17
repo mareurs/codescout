@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: I designed a cross-cutting input-repair mechanism an accepted ADR already specified, and picked a field name contradicting it — searched for the mechanism, never for the policy
+closed: 2026-12-17
 created: 2026-09-10
 entry_kind: friction
-status_since: 2026-09-10
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-13 — I designed a cross-cutting input-repair mechanism an accepted ADR already specified, and picked a field name contradicting it — searched for the mechanism, never for the policy
@@ -70,3 +73,7 @@ to the party the guard refused.** Filed as
 (high).
 
 **Index row:** | F-13 | 2026-09-10 | high | self-friction | open | I designed a cross-cutting input-repair mechanism an accepted ADR already specified, and picked a field name contradicting it — searched for the mechanism, never for the policy |
+
+## Closed
+
+**Promoted to:** docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md

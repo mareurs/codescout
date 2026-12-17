@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: A fired `Promote-when` is a zombie win, and nothing queries for one
+closed: 2026-12-17
 created: 2026-08-19
 entry_kind: friction
-status_since: 2026-08-19
+log:
+- '2026-12-17 open -> done codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## F-7 — A fired `Promote-when` is a zombie win, and nothing queries for one
@@ -86,3 +89,7 @@ A profile-divergence check is the cheaper half and may not need `doctor` at all:
 that should be byte-identical have an md5.
 
 **Index row:** | F-7 | 2026-08-19 | high | process | mitigated | A fired `Promote-when` is a zombie win and nothing queries for one — W-4 sat unharvested for a day while its failure recurred 3×, and the one lesson that WAS promoted reached 1 of 3 profiles |
+
+## Closed
+
+Swept 2026-12-17 (D16). docs/templates/session-log.md has a Promotion status section (:104) and promotion-due (:237); the linked issue is fixed. The byte-identical copies in three profiles were not checked.
