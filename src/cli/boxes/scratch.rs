@@ -3667,6 +3667,13 @@ mod promote_dead_tests {
     /// Older than [`SCRATCH_FRESH_GUARD_SECS`]: the age every box of these tests has.
     const AGE: Duration = Duration::from_secs(2 * 3600);
 
+    /// The budget of every test that does not test the budget: a loaded machine spends
+    /// [`SCRATCH_PROMOTE_BUDGET`] (1500 ms) before the first add ends, and the step then leaves
+    /// every entry open with `time budget spent`. The budget is tested by
+    /// `a_spent_budget_leaves_the_entries_open`, which passes its own.
+    // cap-class: NOT_A_CAP — a time bound that only lets a test step finish; no listing or result is shortened
+    const TEST_BUDGET: Duration = Duration::from_secs(120);
+
     /// The `severity` field of the real `quality/frictions`: a required enum.
     const SEVERITY: &str =
         "fields:\n  severity:\n    type: enum\n    values: [low, med, high]\n    required: true\n";
@@ -3776,9 +3783,7 @@ mod promote_dead_tests {
             liveness: &dyn Fn(&str) -> Liveness,
             rec: &Recorder,
         ) -> Vec<String> {
-            let all = self
-                .promote_within(own, liveness, rec, SCRATCH_PROMOTE_BUDGET)
-                .await;
+            let all = self.promote_within(own, liveness, rec, TEST_BUDGET).await;
             promote_lines(&all, false)
         }
 
@@ -4011,7 +4016,7 @@ mod promote_dead_tests {
             &dead,
             &rec,
             x.now,
-            SCRATCH_PROMOTE_BUDGET,
+            TEST_BUDGET,
         )
         .await;
         assert!(seen_by_y.is_empty(), "{seen_by_y:?}");
@@ -4380,7 +4385,7 @@ mod promote_dead_tests {
         }
         p.add("r-1", "residual", "Has a home").await;
         let all = p
-            .promote_within(None, &dead, &Recorder::none(), SCRATCH_PROMOTE_BUDGET)
+            .promote_within(None, &dead, &Recorder::none(), TEST_BUDGET)
             .await;
         assert_eq!(
             promote_lines(&all, false),

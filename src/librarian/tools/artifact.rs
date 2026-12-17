@@ -639,14 +639,15 @@ pub(crate) mod tests {
         ctx.write_lock_timeout_secs = 1;
         let _held = hold_checkout_lock(&root).await;
 
-        let started = std::time::Instant::now();
         let out = Artifact
             .call(&ctx, json!({"action": "get", "id": "alpha"}))
             .await
             .unwrap();
 
+        // No elapsed-time assertion: the checkout lock is held and `write_lock_timeout_secs` is 1,
+        // so a read that took the lock would wait that second and refuse, and the `unwrap()` above
+        // would panic. A clock bound here only measures the load of the machine.
         assert_eq!(out["key"], json!("alpha"), "{out}");
-        assert!(started.elapsed() < std::time::Duration::from_millis(900));
     }
 
     /// The wait is the project's `security.write_lock_timeout_secs`, read where the CLI builds its
