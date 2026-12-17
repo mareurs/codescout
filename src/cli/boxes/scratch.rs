@@ -1860,6 +1860,23 @@ mod tests {
         resident: tempfile::TempDir,
     }
 
+    /// `--help` and `-h` each print the usage of `scratch`, wherever they stand among its words, and
+    /// the call acts on nothing: no entry is added.
+    // mutation: drop `-h` from `run_in`.
+    #[tokio::test]
+    async fn both_help_words_print_the_usage_and_add_nothing() {
+        let t = T::new();
+        for word in ["--help", "-h"] {
+            let out = t
+                .call(&session("s-help"), &["add", "--title", "X", word], "")
+                .await;
+            assert_eq!(out.code, 0, "{out:?}");
+            assert_eq!(out.stdout, USAGE, "{word}");
+        }
+        let listed = t.call(&session("s-help"), &["list"], "").await;
+        assert!(!listed.stdout.contains("X"), "{listed:?}");
+    }
+
     fn today() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 11, 29).unwrap()
     }

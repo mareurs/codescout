@@ -2228,6 +2228,73 @@ mod tests {
         );
     }
 
+    /// The help words are `--help` and `-h`, and every decider of the box command that reads them
+    /// reads both, in both places a call carries them: the verb position and the words after it.
+    /// [`the_deciders_of_one_call_agree_on_help_and_json_for_every_typed_form`] runs the calls that
+    /// need no async path; `migrate` and `mv` do, so their rule is asserted here, on the decider.
+    // mutation: drop `-h` from any one decider.
+    #[test]
+    fn every_decider_reads_both_help_words_in_the_verb_and_among_the_arguments() {
+        let call =
+            |key: &str, verb: Option<&str>, rest: &[&str]| args_of(Some(key), verb, rest, false);
+        for word in ["--help", "-h"] {
+            // After the verb.
+            assert!(
+                asks_for_help(&call("quality", Some("show"), &[word])),
+                "{word}"
+            );
+            assert!(
+                migrate::asks_for_help(&call("migrate", Some("x"), &[word])),
+                "{word}"
+            );
+            assert!(mv::asks_for_help(&call("mv", Some("a"), &[word])), "{word}");
+            assert!(
+                changes::asks_for_help(&call("changes", Some("--since"), &["d", word])),
+                "{word}"
+            );
+            assert!(
+                new_asks_for_help(&call("new", Some("worklog"), &[word])),
+                "{word}"
+            );
+            for view in ["decisions", "timeline"] {
+                assert!(
+                    root_view_asks_for_help(&call(view, Some("x"), &[word])),
+                    "{view} {word}"
+                );
+                // In the verb position.
+                assert!(
+                    root_view_asks_for_help(&call(view, Some(word), &[])),
+                    "{view} {word}"
+                );
+            }
+            // In the verb position.
+            assert!(
+                migrate::asks_for_help(&call("migrate", Some(word), &[])),
+                "{word}"
+            );
+            assert!(mv::asks_for_help(&call("mv", Some(word), &[])), "{word}");
+            assert!(
+                changes::asks_for_help(&call("changes", Some(word), &[])),
+                "{word}"
+            );
+        }
+        // The control: no help word, no help.
+        assert!(!asks_for_help(&call("quality", Some("show"), &["x"])));
+        assert!(!migrate::asks_for_help(&call("migrate", Some("x"), &["y"])));
+        assert!(!mv::asks_for_help(&call("mv", Some("a"), &["b"])));
+        assert!(!changes::asks_for_help(&call(
+            "changes",
+            Some("--since"),
+            &["d"]
+        )));
+        assert!(!new_asks_for_help(&call("new", Some("worklog"), &["x"])));
+        assert!(!root_view_asks_for_help(&call(
+            "decisions",
+            Some("x"),
+            &["y"]
+        )));
+    }
+
     /// The deciders of one call ([`asks_for_help`], [`new_asks_for_help`], [`wants_json`],
     /// [`usage_input`], and the help rules of `mv`, `migrate` and the root views) each classify
     /// the same `BoxArgs`. For every form a user can type for help, with `--json` in each place it
@@ -2270,6 +2337,19 @@ mod tests {
                 &["2026-12-01", "--help"],
                 false,
             ),
+            // The help word after the verb, for every command that has its own rule for it.
+            (Some("mv"), Some("a"), &["-h"], false),
+            (Some("mv"), Some("a"), &["--help"], false),
+            (Some("migrate"), Some("x"), &["--help"], false),
+            (Some("migrate"), Some("x"), &["-h"], false),
+            (Some("decisions"), None, &["-h"], false),
+            (Some("decisions"), Some("x"), &["--help"], false),
+            (Some("timeline"), None, &["-h"], false),
+            (Some("timeline"), Some("x"), &["-h"], false),
+            (Some("changes"), None, &["--help"], false),
+            (Some("changes"), None, &["-h"], false),
+            (Some("new"), None, &["-h"], false),
+            (Some("new"), Some("worklog"), &["--help"], false),
         ];
         for &(key, verb, rest, help) in forms {
             for json_at in [None, Some(0usize), Some(usize::MAX)] {

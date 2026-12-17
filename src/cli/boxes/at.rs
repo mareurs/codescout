@@ -735,6 +735,21 @@ mod tests {
         assert_eq!((again.code, again.stdout.as_str()), (0, ""));
     }
 
+    /// `--help` and `-h` each ask for the usage of `at`, wherever they stand among its words.
+    // mutation: drop `-h` from `parse_words`.
+    #[test]
+    fn both_help_words_ask_for_the_usage_of_at() {
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for word in ["--help", "-h"] {
+            assert_eq!(parse_words(&words(&[word])), Ok(Ask::Help), "{word}");
+            assert_eq!(
+                parse_words(&words(&["src/a.rs", "--kind", "Read", word])),
+                Ok(Ask::Help),
+                "{word}"
+            );
+        }
+    }
+
     #[test]
     fn a_malformed_call_is_not_done_and_writes_nothing() {
         let repo = repo();
