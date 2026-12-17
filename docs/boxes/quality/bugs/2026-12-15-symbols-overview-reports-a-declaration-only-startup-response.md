@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: Symbols overview reports a declaration-only startup response as zero uses
 anchors:
 - src/tools/symbol/overview_uses.rs#count_uses sha256:bad71093239167a8077465a6fd30c8e1e8666910747b08a337e4872ec6b29eaf
+closed: 2026-12-17
 created: 2026-12-15
 entry_kind: bug
 log:
 - '2026-12-15 open created codescout:anonymous'
 - '2026-12-15 open -> landed codescout:anonymous'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
-status_since: 2026-12-15
+status_since: 2026-12-17
 ---
 
 ## Summary
@@ -31,3 +33,7 @@ Source friction: `quality/frictions/2026-12-14-symbols-overview-uses-0-for-reado
 
 - **SHA:** `0f6a5d48efb360fb8f25d9dbaec4486eeecdc377` (`fix/symbols-startup-use-count`)
 - **patch-id:** `533936d3452fd09e54f13d29d77e670a0dad1eaf`
+
+## Closed
+
+Verified 2026-12-17 on HEAD 0fb7ddf6d: patch of 0f6a5d48e is in HEAD; tools::symbol::overview_uses_tests::a_declaration_only_answer_while_starting_is_provisional passes in a full nextest --lib run (13210 passed). The pending integration verification is discharged.

@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: logging test generate_instance_id_varies_across_calls fails although its comment puts a collision at 1 in 65536
+closed: 2026-12-17
 created: 2026-12-13
 entry_kind: bug
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 - '2026-12-15 open -> landed codescout:anonymous'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
-status_since: 2026-12-15
+status_since: 2026-12-17
 ---
 
 ## Summary
@@ -35,3 +37,7 @@ The diagnostic writer now reserves its filename atomically and tries the next fo
 
 - **SHA:** `f3644162c7ac548355e022f6fec3db280df53860` (`fix/diagnostic-log-collisions`)
 - **patch-id:** `73ad9e1ef7936947b0bf9bc519acdb98e75f7c1a`
+
+## Closed
+
+Verified 2026-12-17 on HEAD 0fb7ddf6d: patch of f3644162c is in HEAD. The failing test generate_instance_id_varies_across_calls no longer exists in src; logging::tests::diagnostic_log_retries_an_occupied_id_and_keeps_the_file and diagnostic_log_open_preserves_an_existing_file pass in a full nextest --lib run (13210 passed).

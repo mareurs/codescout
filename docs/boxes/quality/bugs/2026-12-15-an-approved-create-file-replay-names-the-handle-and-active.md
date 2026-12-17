@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: An approved create_file replay names the handle and active checkout instead of the written file
 anchors:
 - src/tools/create_file.rs sha256:169e2f404f57bd810f6a62fa63fb88074c96359f03d0b3b5095857a162b9f241
+closed: 2026-12-17
 created: 2026-12-15
 entry_kind: bug
 log:
 - '2026-12-15 open created codescout:anonymous'
 - '2026-12-15 open -> landed codescout:anonymous'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
-status_since: 2026-12-15
+status_since: 2026-12-17
 ---
 
 ## Summary
@@ -31,3 +33,7 @@ Source friction: `quality/frictions/2026-12-14-create-file-path-ack-answers-wrot
 
 - **SHA:** `c37ce02c9bb32571d9ac1787718797e6b9b7ab81` (`fix/create-file-ack-destination`)
 - **patch-id:** `b2d90beeb5141591eb30f7184e4dc1c1f45e0a6c`
+
+## Closed
+
+Verified 2026-12-17 on HEAD 0fb7ddf6d: patch of c37ce02c9 is in HEAD; tools::core::tests::create_file_ack_replay_names_the_file_it_wrote passes in a full nextest --lib run (13210 passed).

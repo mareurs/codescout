@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: A foreground tail -f into grep -m1 waits for its timeout when the log stops growing
+closed: 2026-12-17
 created: 2026-12-14
 entry_kind: bug
 log:
 - '2026-12-14 open created codescout:83f69e80-d732-4bda-b086-0ade997e270e'
 - '2026-12-15 open -> landed codescout:anonymous'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: med
-status_since: 2026-12-15
+status_since: 2026-12-17
 ---
 
 **Symptom (expected, not reproduced on the current server):** a foreground `run_command("tail -f server.log | grep -m1 ready")` whose log already holds `ready` and then stops growing should end at once, as the plain pipeline does (0.007 s, exit 0). With the IL-3 capture spliced in, it is expected to run until `timeout_secs`. Found by reading the code during the review of the background fix (`712dede8f`); the same shape in the background hung before that fix (spliced: exit 124 after 6 s, measured).
@@ -31,3 +33,7 @@ The focused run passed 110 tests covering command summaries, foreground and back
 
 - **SHA:** `73fc46a2eceac48d7622def57ad0ffd996d35cfd` (`fix/foreground-tail-follow`)
 - **patch-id:** `e49ea32dd517c5912fbecc76ecc2fabfee90dff6`
+
+## Closed
+
+Verified 2026-12-17 on HEAD 0fb7ddf6d: patch of 73fc46a2e is in HEAD (git cherry); tools::run_command::tests::a_foreground_tail_follow_wait_ends_when_its_filter_does passes in a full nextest --lib run (13210 passed).

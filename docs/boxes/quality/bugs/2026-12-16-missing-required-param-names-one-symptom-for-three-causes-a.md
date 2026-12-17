@@ -1,10 +1,11 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: 'missing_required_param names one symptom for three causes: an undefined path in agent script code, a start_line string read as no start_line, a mangled edits argument read as no path'
 anchors:
 - src/tools/read_file.rs sha256:ba58d85759f4486ac28d8dcd4d3356f547abd5f194ab12cfcd07e8ac64592c18
 - src/fs/mod.rs sha256:4ce3f0897df7eb816a0b1ab3f043ef049b6accc8aef85c3b356a1f9e757d671a
+closed: 2026-12-17
 created: 2026-12-16
 entry_kind: bug
 log:
@@ -12,6 +13,7 @@ log:
 - '2026-12-17 open -> landed codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 - '2026-12-17 edited:unverified codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 - '2026-12-17 edited:title codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: med
 status_since: 2026-12-17
 ---
@@ -79,3 +81,12 @@ RED run: 5 of the 7 targeted tests failed before the change (the other two are g
 ## Resume
 
 All three causes are read. Causes 2 and 3 are fixed in `29e766b53`; cause 1 needs no codescout change. After the next release, count `read_file` and `edit_file` rows by message and family: rows of causes 2 and 3 should leave `missing_required_param` and appear under `invalid_param_shape`. Count the remaining `read_file` `path` rows outside session `39257661-…`: before the fix there were 2. Then set this bug `fixed` (run `codescout box bugs provenance <entry> 29e766b53` first). The repeat rate of 38.4% and the 7.9% that never recover were measured with the 60-row burst inside; read them with that in mind.
+
+## Fix provenance
+
+- **SHA:** `defb4481b3c5e1a1aa9fa22e4b5ee2e1cbba4818` (`experiments`)
+- **patch-id:** `7de1e3fbf77921a823e4fdc7132f0b99a432b2ee`
+
+## Closed
+
+Verified 2026-12-17 on HEAD 0fb7ddf6d: defb4481b is in HEAD; the tests of Tests added pass in a full nextest --lib run (13210 passed). Cause 1 (an undefined path in agent script code) needs no codescout change, as the Fix section says.
