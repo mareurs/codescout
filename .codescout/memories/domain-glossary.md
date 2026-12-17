@@ -8,7 +8,7 @@
 | `Catalog<T>` | Generic container service for `Searchable` items; exposes `add`, `search` (substring filter on `search_text()`), and `stats` |
 | `Book` | Primary domain entity: title, isbn, genre, copiesAvailable; used across all 5 fixture languages |
 | `Genre` | Enum of book categories (Fiction, NonFiction, Science, History, Biography) with a humanizing `label()` method |
-| `SearchResult` | Discriminated union / sealed class / enum with `Found`, `NotFound`, `Error` variants |
+| `SearchResult` | Discriminated union / sealed class / enum with `Found`, `NotFound`, `Error` variants, in the Java, Kotlin, Rust and TypeScript fixtures (`extensions/Results.*`, `interfaces/types.ts`); the Python fixture has none (checked 2026-12-17) |
 | `CatalogStats` | Value object returned by `Catalog.stats()` — totalItems + name (Python has no `CatalogStats`: it is the nested `Catalog.Stats`) |
 | `AudioBook` | Appears in Python fixture only — extends Book + Playable mixin; the only class there that defines `search_text()` besides the `Searchable` ABC, and it does not inherit `Searchable` (`Catalog` takes it by shape) |
 

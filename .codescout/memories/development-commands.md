@@ -55,7 +55,7 @@ cargo test -- --ignored      # integration tests (require Ollama or model downlo
 Note the member lists **84** tests with `remote-embed` (83 in the lib plus the one in
 `tests/ollama_probe_installs_its_own_crypto_provider.rs`; 80 executing, 4 `ollama_*` are
 `#[ignore]`d) and **36** without (`cargo test -p codescout-embed --no-default-features --
---list`, measured 2026-10-19; not re-measured) — which is why the gate's `--workspace` matters: bare
+--list`, measured 2026-10-19, re-measured 2026-12-17 with `--list`: 84 listed lines with `--features remote-embed`, 36 without; the `#[ignore]` split was not re-counted) — which is why the gate's `--workspace` matters: bare
 `cargo test` from the root builds none of them.
 
 ## edit-eval-rust (fixture)
