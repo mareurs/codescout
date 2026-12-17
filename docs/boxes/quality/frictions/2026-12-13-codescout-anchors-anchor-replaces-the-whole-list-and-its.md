@@ -1,19 +1,22 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: codescout anchors --anchor replaces the whole list and its answer does not say how many anchors it dropped
 created: 2026-12-13
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-13 inbox created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
+- '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 475155e2-5664-42bc-ae5e-c201e7800a13
 severity: low
-status_since: 2026-12-13
+status_since: 2026-12-17
 tool: codescout anchors
 ---
 
 **What happened (2026-12-13):** a spec held 5 anchors. `codescout anchors <spec> --anchor A --anchor B` answered "wrote 2 anchor(s)", and I committed it. The 5 were gone; I saw it only when the next plain `codescout anchors <spec>` listed 2. The help says "`--anchor` replaces the list", so the behaviour is documented.
+
+**Fixed 2026-12-17:** branch `fix/friction-wave-3`, commit 0895e29a6, merged into experiments at 4cd1127ea. `--anchor` names the anchors it drops and says the list is replaced (text note; `dropped` list in --json); a call that drops nothing, and `--drop`, say nothing about dropping. No `--add` flag. Test: `replacing_the_anchors_names_the_ones_it_drops`. Not yet re-measured with scripts/friction-probe.py.
 
 **What would help:** the answer says what it understood, per the lenient law: "replaced 5 anchors with 2 (dropped: …)". An agent that wants to add one anchor then sees the loss before it commits. An `--add` flag would give the guessed call.
 
