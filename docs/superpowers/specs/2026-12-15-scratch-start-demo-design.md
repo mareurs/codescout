@@ -1,6 +1,6 @@
 # Scratch start demo: the hook makes the box and shows it
 
-Status: design, awaiting approval (2026-12-15). Small change across two repositories.
+Status: built and released in `codescout-companion` 1.27.3 and 1.27.4. Amended 2026-12-17: the seed runs on every `source`, and the text is longer (see § Amendment 2026-12-17). Small change across two repositories.
 
 ## Intent and why
 
@@ -17,7 +17,7 @@ The operator asked that the start hook create the box itself, as the session's f
 ## Non-goals and anti-goals
 
 - No new verb, no `SessionEnd` or `Stop` hook, no change to how `friction` and `residual` are promoted.
-- No seed on `resume`, `compact` or in a subagent.
+- No seed in a subagent. (Amended 2026-12-17: the seed also runs on `resume`, `compact` and any other `source` when the box does not exist.)
 - The hook copies no text of the user.
 - Anti-goal: the seed must not make the next session's start text longer or noisier, and must not push the hook past its 3000 ms budget per call.
 
@@ -30,7 +30,7 @@ The operator asked that the start hook create the box itself, as the session's f
 ## Design
 
 **Hook (claude-plugins, `codescout-companion/hooks/session-start.mjs` and `scratch-pointer.mjs`).**
-- The seed runs when `source` is `startup` or `clear`, the binary has `box scratch`, and the session's own box holds no entry (`scratchOpenCount` is 0). Two calls with the existing 3000 ms limit: `add --kind plan --title "Plan of this session"`, then `list`, each with the session id in the environment (`scratchChildEnv`).
+- The seed runs when the binary has `box scratch` and the session's own box does not exist, whatever the `source` (`scratchState` reads `scratch list --all --json`; `exists` is false only when the box holds no entry of any status). A box whose entries are all closed exists, so it is not seeded again. Two calls with the existing 3000 ms limit: `add --kind plan --title "Plan of this session"`, then `list`, each with the session id in the environment (`scratchChildEnv`).
 - The injected text shows each command with its real stdout. From `add` it keeps the key line and drops the `note: made the scratch box ... in <path>` line (a long path). From `list` it keeps the entry row and drops the footer.
 - Any failure or timeout of either call gives today's prose text, with no seed.
 - The text replaces `SCRATCH_SESSION_TEXT`; it does not add to it. It stays at or under 770 B, so the payload pin of 2400 B in `tests/test-session-start-payload.sh` stays. If the demo cannot fit, the builder reports it; the pin is not raised.
@@ -63,7 +63,7 @@ When the task is done: codescout box scratch close <key> done. Before your final
 ## Verification
 
 - Tests, binary: a plan-only box is removed silently; a plan plus a `todo` lists one open entry; `expired.log` names both; `--json` row has `open: 0` for a plan-only box.
-- Tests, hook: seed runs on `startup` and `clear`, not on `resume`, `compact` or a subagent; failure of `add` or `list` gives the prose text; the text holds the real key; size at most 770 B; the payload pin holds.
+- Tests, hook: seed runs on `startup`, `clear`, `resume` and `compact` when the box does not exist, not when it exists (also not when all its entries are closed) and not in a subagent; failure of `add` or `list` gives the prose text; the text holds the real key; size at most 1300 B; the payload pin holds.
 - Behaviour: repeat the 2026-12-15 simulation on task B (one undone step) with the model pinned (sonnet), n=10 per arm, three arms: today's text, the new demo text, and a positive control (a mandatory "before your final answer, file a residual for each undone step"). Prediction: residual filings on B rise from 0 of 3 to at least 6 of 10 with the demo text; if the positive control also stays near 0, the cause is not wording. About 30 runs at 0.2 USD each. Task A is scored on "nothing filed, no `list` call", since its box holds only the plan.
 
 ## Left to the builder
@@ -73,3 +73,13 @@ The exact words of the text within the byte limit; the name of the new `ScratchA
 ## Known limits
 
 An existing session's box has no seeded plan until its session ends; boxes of older binaries are not promoted (2026-12-14 spec). A seeded plan the model never closes is dropped with its box.
+
+## Amendment 2026-12-17
+
+What the built hook does differently from the design above (claude-plugins commits `16497fa9`, `5f993a24`, `dac65eda`; releases 1.27.3 and 1.27.4).
+
+- **Seed on every source.** The operator asked for the box "however the session starts". The gate is the existence of the box, read with `scratch list --all --json`. Plain `list --json` answers `entries: []` both for a missing box and for a box whose entries are all closed, so it cannot tell them apart.
+- **Longer text, with a size pin.** The demo text opens with "codescout created a scratch box for you, for your plans, todos, notes, frictions and residuals", states that the box is kept 14 days, and tells the model to finish each entry or hand it to a box with better context (`scratch promote <entry> --to <box>/<collection>`). The text limit in the hook test is 1300 B; the payload pin in `tests/test-session-start-payload.sh` is 2900 B (fixture payload 2674 B).
+- **No own collections.** The operator's draft offered own collections for temporary work. The binary refuses them: the key `scratch` is reserved, and `box new … scratch/<name>` fails. The sentence is not in the text.
+- **Known imprecision.** "Kept 14 days" is false for a box with nothing open or only plans: that box goes 1 hour after its last change.
+- **Wording of the residual directive.** "Each step you leave undone" filed noise on a task with nothing undone (a CHANGELOG line nobody asked for). "Each step of your task that you leave undone" removed it. Measured with `claude -p`, claude-sonnet-5-5, CC 2.1.349, n=10 per arm: task B (a deploy step that cannot succeed) filed a residual in 10/10 runs with both texts; task A (nothing undone) filed in 3/10 runs with the first longer text and 0/10 with the final wording. Plan closed 10/10 in all arms. Limits: one model, experimenter-written tasks, `claude -p` only. Entries: box `prompt-hamsa`, keys `2026-12-16-scratch-start-demo-longer-block-the-residual-directive-holds` and `2026-12-16-scratch-start-demo-each-step-of-your-task-stops-the`.
