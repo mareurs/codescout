@@ -1838,6 +1838,56 @@ async fn create_file_overwrites_with_explicit_flag() {
     assert_eq!(contents, "new content");
 }
 
+/// A new file whose content starts with `#!` is a script: the agent that writes one means to run
+/// it, so the file is executable and the answer says so in one line.
+/// `docs/boxes/quality/frictions/2026-12-14-create-file-writes-a-script-without-the-executable-bit-and.md`
+#[cfg(unix)]
+#[tokio::test]
+async fn create_file_makes_a_new_script_executable_and_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, ctx) = project_ctx().await;
+    let file = dir.path().join("run.sh");
+
+    let answer = CreateFile
+        .call(
+            json!({"path": file.to_str().unwrap(), "content": "#!/usr/bin/env bash\necho hi\n"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_ne!(mode & 0o100, 0, "the owner can execute it, mode {mode:o}");
+    let note = answer["note"].as_str().unwrap_or_default();
+    assert!(
+        note.contains("executable") && note.contains("#!"),
+        "{answer}"
+    );
+    assert_eq!(answer["status"], "ok", "{answer}");
+}
+
+/// A file with no `#!` is data or source: it keeps the mode of any new file, and the answer is the
+/// short one.
+#[cfg(unix)]
+#[tokio::test]
+async fn create_file_leaves_a_file_without_a_shebang_not_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, ctx) = project_ctx().await;
+    let file = dir.path().join("notes.sh");
+
+    let answer = CreateFile
+        .call(
+            json!({"path": file.to_str().unwrap(), "content": "echo hi\n"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0, "no execute bit, mode {mode:o}");
+    assert!(answer.get("note").is_none(), "{answer}");
+}
+
 /// A leaf symlink to a file outside the project, as a `create_file` target with `overwrite`.
 /// `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
 /// recorded that only `edit_file` had been run against one. `create_file` reads the existing

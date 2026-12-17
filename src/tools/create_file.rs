@@ -69,7 +69,8 @@ impl Tool for CreateFile {
 
     fn description(&self) -> &str {
         "Create a new file with the given content. Refuses to overwrite an existing file \
-             unless `overwrite: true` is passed. Creates parent directories as needed."
+             unless `overwrite: true` is passed. Creates parent directories as needed. A new \
+             file that starts with `#!` is made executable."
     }
 
     fn input_schema(&self) -> Value {
@@ -216,11 +217,20 @@ impl Tool for CreateFile {
                 e
             ));
         }
-        let answer = if replayed {
+        let mut answer = if replayed {
             json!({ "status": "ok", "abs_path": crate::util::fs::display_path(&resolved) })
         } else {
             json!("ok")
         };
+        // A new file that starts with `#!` is a script, and the agent that wrote one means to run
+        // it. The answer says what the tool understood, so `chmod -x` is the way back.
+        if !overwrite && content.starts_with("#!") && make_executable(&resolved) {
+            if let Value::String(status) = answer {
+                answer = json!({ "status": status });
+            }
+            answer["note"] =
+                json!("executable: the content starts with `#!`; `chmod -x` undoes it");
+        }
         ctx.lsp.notify_file_changed(&resolved).await;
         ctx.agent
             .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)
@@ -231,6 +241,25 @@ impl Tool for CreateFile {
             &[],
         ))
     }
+}
+
+/// Add the execute bit to each read bit of `path` (mode `644` becomes `755`). True when the file is
+/// executable afterwards; always false off Unix, where a file has no such bit.
+#[cfg(unix)]
+fn make_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    let mut permissions = meta.permissions();
+    let mode = permissions.mode();
+    permissions.set_mode(mode | ((mode & 0o444) >> 2));
+    std::fs::set_permissions(path, permissions).is_ok()
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &std::path::Path) -> bool {
+    false
 }
 
 #[cfg(test)]
