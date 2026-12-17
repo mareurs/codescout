@@ -73,4 +73,4 @@ Tests (red first): `a_door_call_on_a_database_one_column_behind_repairs_it_and_w
 
 Gate: FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0, Python 3480 passed.
 
-Not shown: the end-to-end case with a real rebuilt binary and a real older file (the unit tests use the real SQLite error and the real migration, on a temporary file). Who rebuilt the release binary at 12:16:29 UTC on 2026-12-04 is still unknown. The server path is unchanged: a server that finds a file behind still migrates it in `open_db`.
+Verified end to end 2026-12-17 on the release binary built by ./scripts/rb.sh (git_sha 115266ee9, clean): a temporary git repository whose .codescout/usage.db had the 7 columns of the first schema and no row. One `codescout box help` exited 0, printed no usage warning, and left 34 columns and one row (`call:box`, `success`, client `door`), and no usage-dropped-rows.log. Not shown: a file with a lock held by a real server at that moment. Who rebuilt the release binary at 12:16:29 UTC on 2026-12-04 is still unknown. The server path is unchanged: a server that finds a file behind still migrates it in `open_db`.
