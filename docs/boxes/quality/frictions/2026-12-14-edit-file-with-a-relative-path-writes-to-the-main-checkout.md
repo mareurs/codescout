@@ -21,4 +21,6 @@ tool: edit_file
 
 **Why it pulls off the flow:** `run_command` takes `cwd`, so the worktree looks like the working directory. `edit_file` has no `cwd`; the working tree is the active project, which is the main checkout. The rule in `CLAUDE.md` says "work in a linked worktree", and its tools do not follow the worktree by default.
 
+**Finding 2026-12-17 (triage, verified):** the fix below cannot be made in `src/`. `grep -E 'list_roots|roots/list|client_cwd|session_cwd|shell_cwd' src/` finds nothing: the server has no view of the client's shell `cwd`. The one place that sees it is a companion hook (PreToolUse on `edit_file` with a relative path and no `workspace`, when the Bash `cwd` lies in `.worktrees/`). Not filed there yet; needs a decision.
+
 **Possible fix (not tried):** when the path is relative, the active project has linked worktrees, and the shell `cwd` of the session is inside one, refuse with the two ways out: pass the absolute worktree path, or `workspace=<worktree>`.

@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'edit_code in a fresh worktree fails: mux cannot spawn rust-analyzer (ENOENT), and the hint talks about locks and orphaned LSPs'
 created: 2026-12-16
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-16 inbox created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 28c74d07-82b2-4a16-82e4-2beddb82a7ad
 severity: med
-status_since: 2026-12-16
+status_since: 2026-12-17
 tool: edit_code
 ---
 
@@ -20,6 +21,8 @@ The hint names another mux, the lock-file directory and orphaned LSPs. None of t
 Workaround: text edit with `edit_file`.
 
 Same day, same cause: `./scripts/gate.sh` went red with 8 tests (lean and default lanes) that start a real Rust language server (`tools::symbol::tests::symbols_path_type_*` and others): `Failed to start LSP server: rust-analyzer: No such file or directory`. Cargo here is `/usr/bin/cargo`; rust-analyzer exists only in the rustup toolchain folder. A symlink to it at the front of PATH is the workaround.
+
+**Fixed 2026-12-17:** branch `fix/friction-wave-1`, commit 1dd91958d, merged into experiments at f4838ecca. A mux child that cannot find the server binary now gets a hint that names the binary and PATH. Test: `lsp::manager::tests::a_missing_server_binary_report_names_the_binary_and_not_the_lock`. Not yet re-measured with scripts/friction-probe.py.
 
 **Cause removed on this machine, 2026-12-16:** `~/.cargo/bin/rust-analyzer -> /usr/bin/rustup`. Still open: the error hint names locks and orphaned LSPs when the binary is missing.
 

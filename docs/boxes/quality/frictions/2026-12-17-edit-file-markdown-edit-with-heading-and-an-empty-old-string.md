@@ -1,17 +1,22 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: edit_file markdown edit with heading ^ and an empty old_string reports ok and writes a newline
 created: 2026-12-17
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-17 inbox created codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
+- '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 45436b46-5cf4-42a6-a1e6-8f339fab7786
 severity: low
 status_since: 2026-12-17
 tool: edit_file
 ---
+
+## Fix (2026-12-17)
+
+Fixed on branch `fix/friction-wave-1`, commit 179ee1d18, merged into experiments at f4838ecca. `plan_scoped_edit` refuses an empty `old_string` ("old_string must not be empty"). Tests: `scoped_edit_refuses_an_empty_old_string_in_an_empty_preamble` and `scoped_edit_names_the_empty_old_string_not_ambiguity_in_a_named_section`. Not yet re-measured with scripts/friction-probe.py.
 
 ## Evidence (auto)
 
