@@ -1,16 +1,19 @@
 ---
 kind: entry
-status: open
+status: taken
 title: 'Three lib tests wait on the wall clock without testing it: 2 use the 1500 ms promote budget, 1 asserts 900 ms, and 6 of 6 loaded runs fail'
+anchors:
+- src/cli/boxes/scratch.rs sha256:afb9590a05ef1c88c73b5e98560a0146009024a7122f7260eec01330b1146166
+- src/librarian/tools/artifact.rs sha256:7c650112b6cef1fc51380dcc126996a3c53296bb484b7e72fbd291e02c98623a
+claimed_by: claude-session-2026-12-17-triage
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 open -> taken codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 edited:claimed_by codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
 status_since: 2026-12-17
-anchors:
-- src/cli/boxes/scratch.rs sha256:afb9590a05ef1c88c73b5e98560a0146009024a7122f7260eec01330b1146166
-- src/librarian/tools/artifact.rs sha256:7c650112b6cef1fc51380dcc126996a3c53296bb484b7e72fbd291e02c98623a
 ---
 
 ## Summary
