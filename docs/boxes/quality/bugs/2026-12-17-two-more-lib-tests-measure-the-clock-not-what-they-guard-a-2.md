@@ -1,16 +1,19 @@
 ---
 kind: entry
-status: open
+status: taken
 title: 'Two more lib tests measure the clock, not what they guard: a 2 s bound on a linear function and an "and more" text that a 400 ms scan cut can not give'
+anchors:
+- src/concept_search/parse.rs sha256:d880f15336c46e9d4e50711e759f1e50cd09f2ac82df61cdea45fb0c69bdd544
+- src/tools/native_provenance_fence/holders.rs sha256:8e32a851aed13c3c8d7ab6379bfa5218588def3a69ef7aa6b40d739e961af2e0
+claimed_by: claude-session-2026-12-17-triage
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 open -> taken codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 edited:claimed_by codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
 status_since: 2026-12-17
-anchors:
-- src/concept_search/parse.rs sha256:d880f15336c46e9d4e50711e759f1e50cd09f2ac82df61cdea45fb0c69bdd544
-- src/tools/native_provenance_fence/holders.rs sha256:8e32a851aed13c3c8d7ab6379bfa5218588def3a69ef7aa6b40d739e961af2e0
 ---
 
 ## Summary
