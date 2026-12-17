@@ -881,7 +881,7 @@ fn pending_answer_with(
     extra: &Value,
 ) -> Outcome {
     let stdout = if json {
-        let mut v = json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": null, "pending": true});
+        let mut v = json!({"schema_version": super::READ_SCHEMA_VERSION, "done": true, "box": key, "key": entry_key, "path": rel, "commit": null, "pending": true});
         if let (Value::Object(map), Value::Object(more)) = (&mut v, extra) {
             map.extend(more.clone());
         }
@@ -1491,7 +1491,7 @@ async fn file(
         }
         None => 0,
     };
-    let mut done = json!({"done": true, "box": key, "key": entry_key, "path": rel});
+    let mut done = json!({"schema_version": super::READ_SCHEMA_VERSION, "done": true, "box": key, "key": entry_key, "path": rel});
     if pending {
         done["pending"] = json!(true);
     }
@@ -1658,13 +1658,13 @@ fn changed(
         (true, Ok(line)) => format!(
             "{}\n",
             with_extra(
-                json!({"done": true, "box": key, "key": entry_key, "path": path, "commit": line})
+                json!({"schema_version": super::READ_SCHEMA_VERSION, "done": true, "box": key, "key": entry_key, "path": path, "commit": line})
             )
         ),
         (true, Err(why)) => format!(
             "{}\n",
             with_extra(
-                json!({"done": true, "box": key, "key": entry_key, "path": path, "commit": null, "commit_not_printed": why})
+                json!({"schema_version": super::READ_SCHEMA_VERSION, "done": true, "box": key, "key": entry_key, "path": path, "commit": null, "commit_not_printed": why})
             )
         ),
         (false, Ok(line)) => format!(
@@ -2892,7 +2892,7 @@ mod tests {
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(
             v,
-            json!({"done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/boxes/k/k/2026-11-22-other.md"}),
+            json!({"schema_version": 1, "done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/boxes/k/k/2026-11-22-other.md"}),
             "{v}"
         );
     }

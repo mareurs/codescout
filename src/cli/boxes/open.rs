@@ -318,6 +318,7 @@ pub fn open_box(
             .map(|(name, class)| (name.clone(), json!(class.word())))
             .collect();
         let mut value = json!({
+            "schema_version": super::READ_SCHEMA_VERSION,
             "shown": true,
             "key": key,
             "box": loaded.address.box_key.as_str(),
@@ -545,6 +546,7 @@ fn open_whole_box(
         .unwrap_or_default();
     let stdout = if json {
         let value = json!({
+            "schema_version": super::READ_SCHEMA_VERSION,
             "shown": true,
             "box": key,
             "box_verbs": box_list.iter().map(verb_json).collect::<Vec<_>>(),
@@ -1504,6 +1506,7 @@ fn root_json(f: &RootFacts) -> String {
         Runtime::Broken(why) => (json!({"problem": why}), Vec::new()),
     };
     let mut value = json!({
+        "schema_version": super::READ_SCHEMA_VERSION,
         "shown": true,
         "index": f.index,
         "repository": f.repository,

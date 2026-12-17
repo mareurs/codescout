@@ -74,6 +74,18 @@ pub(crate) async fn fetch_definition(ctx: &ToolContext, input: &Value) -> anyhow
 
     let full_path =
         resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), &rel_path).await?;
+    if let Some(locked) = crate::tools::invocation_context::locked_project_root() {
+        if !crate::tools::invocation_context::path_allowed_in_locked_root(&locked, &full_path) {
+            return Err(RecoverableError::with_hint(
+                format!(
+                    "server started with --locked-project ({}); path `{rel_path}` is outside the locked project or hidden/gitignored",
+                    locked.display()
+                ),
+                "Query only non-hidden, non-gitignored files inside the locked project root.",
+            )
+            .into());
+        }
+    }
     let raw_lang = super::source_language_of(&full_path, &rel_path)?;
     let root = ctx
         .agent
@@ -156,9 +168,17 @@ pub(crate) async fn fetch_definition(ctx: &ToolContext, input: &Value) -> anyhow
         }));
     }
 
+    let locked_root = crate::tools::invocation_context::locked_project_root();
     let mut results = Vec::new();
     for loc in &definitions {
         let def_path = uri_to_path(loc.uri.as_str());
+        if let Some(ref locked) = locked_root {
+            if def_path.as_deref().is_none_or(|p| {
+                !crate::tools::invocation_context::path_allowed_in_locked_root(locked, p)
+            }) {
+                continue;
+            }
+        }
         let (file_display, source_tag) = if let Some(ref p) = def_path {
             let tag =
                 tag_external_path(p, &root, &ctx.agent, ctx.workspace_override.as_deref()).await;
@@ -213,6 +233,18 @@ pub(crate) async fn fetch_hover(ctx: &ToolContext, input: &Value) -> anyhow::Res
 
     let full_path =
         resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), &rel_path).await?;
+    if let Some(locked) = crate::tools::invocation_context::locked_project_root() {
+        if !crate::tools::invocation_context::path_allowed_in_locked_root(&locked, &full_path) {
+            return Err(RecoverableError::with_hint(
+                format!(
+                    "server started with --locked-project ({}); path `{rel_path}` is outside the locked project or hidden/gitignored",
+                    locked.display()
+                ),
+                "Query only non-hidden, non-gitignored files inside the locked project root.",
+            )
+            .into());
+        }
+    }
     let raw_lang = super::source_language_of(&full_path, &rel_path)?;
     let (client, lang) = get_lsp_client(
         &ctx.agent,

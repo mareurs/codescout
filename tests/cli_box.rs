@@ -3843,7 +3843,7 @@ fn new_refuses_on_one_line_and_writes_nothing() {
     for (args, needle) in [
         (
             &["new", "nope", "k", "--title", "T"][..],
-            "no template named \"nope\"; the templates are: adr, constitution, issues, laws, residuals, runtime, scratch, worklog",
+            "no template named \"nope\"; the templates are: adr, constitution, issues, laws, residuals, rulings, runtime, scratch, worklog",
         ),
         (&["new", "worklog", "--owner", "me"][..], "--title is required"),
         (
@@ -4908,7 +4908,7 @@ fn a_bare_name_whose_folder_is_a_broken_bundle_gets_the_bundles_reason() {
 fn box_new_of_a_name_with_no_template_and_no_folder_is_refused_as_before() {
     let fx = repo_fixture();
     let plain =
-        "NOT DONE — no template named \"recon\"; the templates are: adr, constitution, issues, laws, residuals, runtime, scratch, worklog\n";
+        "NOT DONE — no template named \"recon\"; the templates are: adr, constitution, issues, laws, residuals, rulings, runtime, scratch, worklog\n";
     // No folder of that name.
     let tmp = tempfile::tempdir().unwrap();
     let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
@@ -11542,7 +11542,7 @@ fn a_refusal_of_a_verb_or_a_template_points_at_the_old_folder() {
     box_with_verb(&fx, "file", "print('RAN file')\n");
     let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file; core verbs: add, check, close, decisions, edit, end, find, help, list, now, promote, reaffirm, show, supersede, timeline\n";
     let no_template =
-        "NOT DONE — no template named \"nope\"; the templates are: adr, constitution, issues, laws, residuals, runtime, scratch, worklog\n";
+        "NOT DONE — no template named \"nope\"; the templates are: adr, constitution, issues, laws, residuals, rulings, runtime, scratch, worklog\n";
     let verb = |fx: &Fixture| text(&boxed(fx, &["l", "nope"]).stdout);
     let template = |fx: &Fixture| text(&boxed(fx, &["new", "nope", "k", "--title", "T"]).stdout);
     assert_eq!(verb(&fx), no_verb);
@@ -12915,23 +12915,28 @@ fn only_the_bare_call_makes_the_skeleton() {
 // mutation: attach the skeleton lines with the key `sweep`, or print them on stderr under --json.
 #[test]
 fn the_json_skeleton_view_carries_the_lines_in_one_object() {
+    // `--json` read calls are strictly side-effect-free and never auto-initialize the skeleton.
     let fx = repo_fixture();
-    opt_in(&fx);
     let out = boxed(&fx, &["--json"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     let v: serde_json::Value = serde_json::from_str(&shown).expect("one JSON object");
-    let lines = v["skeleton"].as_array().expect("a skeleton array");
-    assert_eq!(lines[0], SKELETON_MADE, "{shown}");
-    // The skeleton lines are on stdout only. A first call builds the derived index before its write
-    // lock (`derived::reader::warm`) and `open_fresh` logs that at INFO: stderr carries nothing else.
-    let err = text(&out.stderr);
-    assert!(
-        err.lines().all(|l| l.contains("derived index refreshed")),
-        "{err}"
-    );
+    assert_eq!(v["schema_version"], 1, "{v}");
+    assert_eq!(v["shown"], true, "{v}");
+    assert!(v.get("skeleton").is_none(), "{v}");
+    assert!(!fx.root.join(".codescout/harness.md").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
+
+    // Bare non-JSON `codescout box` still creates the skeleton, after which `--json` reads cleanly.
+    opt_in(&fx);
+    let human = boxed(&fx, &[]);
+    assert_eq!(human.status.code(), Some(0), "{}", text(&human.stdout));
+    assert!(fx.root.join(".codescout/harness.md").is_file());
     let again = boxed(&fx, &["--json"]);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stdout));
     let v: serde_json::Value = serde_json::from_str(&text(&again.stdout)).unwrap();
+    assert_eq!(v["schema_version"], 1, "{v}");
+    assert_eq!(v["shown"], true, "{v}");
     assert!(v.get("skeleton").is_none(), "{v}");
 }
 

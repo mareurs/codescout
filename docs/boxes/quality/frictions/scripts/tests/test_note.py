@@ -739,3 +739,64 @@ def test_a_row_named_by_rel_path_is_found_under_the_git_root_of_a_subfolder_proj
     assert world.verb.file_path(row, str(project)) == str(tmp_path.resolve() / "docs" / "a.md")
     assert world.verb.file_path({"abs_path": "/x/a.md", "rel_path": "a.md"}, str(project)) == "/x/a.md"
     assert world.verb.file_path({"key": "a"}, str(project)) is None
+
+
+def test_private_tokens_from_file_are_refused_in_title_and_body(world, monkeypatch, capsys, tmp_path):
+    cfg = tmp_path / ".codescout" / "private-tokens.txt"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text("# sibling repo names\n\nsecret-sibling\nInternalSvc\n", encoding="utf-8")
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--title": "Fails on SECRET-SIBLING"}))
+    assert code == 2, out
+    assert out.startswith(REFUSAL) and "SECRET-SIBLING" in out, out
+    assert world.creates == []
+
+    code, out = run(
+        world, monkeypatch, capsys, base_argv(**{"--body": "Triggered by internalsvc/run"})
+    )
+    assert code == 2, out
+    assert out.startswith(REFUSAL) and "internalsvc" in out, out
+    assert world.creates == []
+
+    # Substrings inside larger identifiers are not matched.
+    code, out = run(
+        world, monkeypatch, capsys, base_argv(**{"--body": "Triggered by myinternalsvc_v2"})
+    )
+    assert code == 0, out
+    assert len(world.creates) == 1
+
+
+def test_private_tokens_from_env_are_refused_and_redacted_in_evidence(
+    world, monkeypatch, capsys, tmp_path
+):
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+    monkeypatch.setenv("CODESCOUT_PRIVATE_TOKENS", "acme-private, beta-corp;gamma-ops")
+
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--title": "Crash in beta-corp"}))
+    assert code == 2, out
+    assert out.startswith(REFUSAL) and "beta-corp" in out, out
+    assert world.creates == []
+
+    db = make_db(tmp_path / "usage.db", [{"id": 1, "error_msg": "failed in gamma-ops handler"}])
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--no-evidence": False, "--db": db}))
+    assert code == 0, out
+    assert "<private>" in world.creates[0]["body"]
+    assert "gamma-ops" not in world.creates[0]["body"]
+
+
+def test_private_tokens_in_linked_worktree_fall_back_to_main_checkout(
+    world, monkeypatch, capsys, tmp_path
+):
+    main = tmp_path / "main"
+    (main / ".codescout").mkdir(parents=True)
+    (main / ".codescout" / "private-tokens.txt").write_text("vault-app\n", encoding="utf-8")
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / ".git").write_text(f"gitdir: {main}/.git/worktrees/wt\n", encoding="utf-8")
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(wt))
+
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--title": "Leak from vault-app"}))
+    assert code == 2, out
+    assert out.startswith(REFUSAL) and "vault-app" in out, out
+    assert world.creates == []

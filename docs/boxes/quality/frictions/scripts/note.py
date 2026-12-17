@@ -24,6 +24,7 @@ A refusal prints `NOT DONE — <reason>` and exits 2:
   - the title or the tool is missing, or the kind or the severity is not in its list;
   - a tag has a bad shape, or `tags` is not a list of strings;
   - another absolute path is left in the title or body after the checkout root became `<project>`;
+  - a private token configured in `.codescout/private-tokens.txt` or `CODESCOUT_PRIVATE_TOKENS` appears in the title or body;
   - a live entry of this collection has the same title (case, spacing and punctuation aside).
 The entry is created through `codescout.doc.create`, the one write door; the usage database is
 opened read-only and this verb opens no file for writing.
@@ -78,6 +79,8 @@ _END = r"""[^\s"'`<>)\]},;]*"""
 FOREIGN_PATH = re.compile(
     r"(?<![\w.\-])(?:/(?:home|Users|tmp)/" + _END + r"|[A-Za-z]:[\\/]" + _END + r")"
 )
+PRIVATE_TOKENS_REL = ".codescout/private-tokens.txt"
+PRIVATE_TOKENS_ENV = "CODESCOUT_PRIVATE_TOKENS"
 STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "into", "when", "but", "not",
     "are", "was", "does", "did", "has", "have", "its", "than", "then",
@@ -88,16 +91,68 @@ class Refusal(Exception):
     """The verb refuses to file; the message is the reason."""
 
 
-def usage_db_path(root):
-    """`<root>/.codescout/usage.db`; for a linked worktree, the main checkout's database."""
+def main_checkout_root(root):
+    """For a linked worktree, the main checkout root; otherwise `Path(root)`."""
     root_path = Path(root)
     git = root_path / ".git"
     if git.is_file():
         lines = git.read_text(encoding="utf-8").strip().splitlines()
         match = re.match(r"gitdir:\s*(.+?)/\.git/worktrees/[^/]+/?$", lines[0]) if lines else None
         if match:
-            return Path(match.group(1)) / ".codescout" / "usage.db"
-    return root_path / ".codescout" / "usage.db"
+            return Path(match.group(1))
+    return root_path
+
+
+def usage_db_path(root):
+    """`<root>/.codescout/usage.db`; for a linked worktree, the main checkout's database."""
+    return main_checkout_root(root) / ".codescout" / "usage.db"
+
+
+def private_tokens(root):
+    """Configured private tokens that must not appear in a public friction note.
+
+    Read from `<root>/.codescout/private-tokens.txt` (and the main checkout's copy when in a
+    linked worktree, one token per line, `#` comments and blank lines ignored) plus
+    `CODESCOUT_PRIVATE_TOKENS` (comma-, semicolon-, or newline-separated).
+    """
+    tokens = []
+    seen = set()
+    files = []
+    if root:
+        root_path = Path(root)
+        files.append(root_path / PRIVATE_TOKENS_REL)
+        main = main_checkout_root(root)
+        if main != root_path:
+            files.append(main / PRIVATE_TOKENS_REL)
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            key = line.casefold()
+            if key not in seen:
+                seen.add(key)
+                tokens.append(line)
+    env_val = os.environ.get(PRIVATE_TOKENS_ENV, "")
+    for raw in re.split(r"[,;\n]", env_val):
+        tok = raw.strip()
+        if not tok:
+            continue
+        key = tok.casefold()
+        if key not in seen:
+            seen.add(key)
+            tokens.append(tok)
+    return tokens
+
+
+def _private_token_pattern(tokens):
+    ordered = sorted(tokens, key=len, reverse=True)
+    body = "|".join(re.escape(t) for t in ordered)
+    return re.compile(r"(?<![A-Za-z0-9_])(?:" + body + r")(?![A-Za-z0-9_])", re.IGNORECASE)
 
 
 def own_names():
@@ -179,19 +234,31 @@ def roots(root):
 
 
 def scrub(text, root, redact=False):
-    """The checkout root becomes `<project>`. Another machine path is refused, or with `redact`
-    replaced by `<path>` (for text the verb did not write itself, such as an attached error)."""
+    """The checkout root becomes `<project>`. Another machine path or a configured private token
+    is refused, or with `redact` replaced by `<path>` / `<private>` (for text the verb did not
+    write itself, such as an attached error)."""
     for r in roots(root):
         # The root counts only when it ends the name: `<root>.worktrees/x` is another directory.
         text = re.sub(re.escape(r) + r"(?![\w.\-])", "<project>", text)
     leftovers = FOREIGN_PATH.findall(text)
     if leftovers and redact:
-        return FOREIGN_PATH.sub("<path>", text)
-    if leftovers:
+        text = FOREIGN_PATH.sub("<path>", text)
+    elif leftovers:
         raise Refusal(
             "another absolute path is left; write it as <project>/... or remove it: "
             + ", ".join(dict.fromkeys(leftovers))
         )
+    tokens = private_tokens(root)
+    if tokens:
+        pattern = _private_token_pattern(tokens)
+        hits = pattern.findall(text)
+        if hits and redact:
+            text = pattern.sub("<private>", text)
+        elif hits:
+            raise Refusal(
+                "private token is not allowed in a public friction note; generalize it: "
+                + ", ".join(dict.fromkeys(hits))
+            )
     return text
 
 

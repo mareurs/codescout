@@ -948,7 +948,7 @@ fn unchanged_answer(json: bool, key: &str, entry_key: &str, rel: &str) -> Outcom
     let stdout = if json {
         format!(
             "{}\n",
-            json!({"done": true, "box": key, "key": entry_key, "path": rel})
+            json!({"schema_version": super::super::READ_SCHEMA_VERSION, "done": true, "box": key, "key": entry_key, "path": rel})
         )
     } else {
         format!("{entry_key}\n")
@@ -1224,7 +1224,7 @@ mod tests {
         assert_eq!(
             v,
             json!({
-                "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
+                "schema_version": 1, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
                 "commit": null, "pending": true,
             })
         );
@@ -1587,7 +1587,7 @@ mod tests {
         assert_eq!(
             v,
             json!({
-                "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
+                "schema_version": 1, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
                 "commit": format!("git add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}"),
             })
         );
@@ -2233,7 +2233,7 @@ mod tests {
         assert_eq!(
             v,
             json!({
-                "done": true, "box": "k", "key": "2026-11-06-retry-budget", "path": retry,
+                "schema_version": 1, "done": true, "box": "k", "key": "2026-11-06-retry-budget", "path": retry,
                 "commit": format!("git add -- {retry} && git commit -m 'docs(trackers): k: close 2026-11-06-retry-budget' -- {retry}"),
             })
         );

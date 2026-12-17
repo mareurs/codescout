@@ -198,6 +198,61 @@ pub(crate) async fn scope_claude_session<F: Future>(
     }
 }
 
+tokio::task_local! {
+    static LOCKED_PROJECT_ROOT: std::path::PathBuf;
+}
+
+/// Run `future` with `--locked-project` scoped to `root`. With `None` the future runs unchanged.
+pub(crate) async fn scope_locked_project<F: Future>(
+    root: Option<std::path::PathBuf>,
+    future: F,
+) -> F::Output {
+    match root {
+        Some(root) => LOCKED_PROJECT_ROOT.scope(root, future).await,
+        None => future.await,
+    }
+}
+
+/// The active `--locked-project` root for this request, if any.
+pub(crate) fn locked_project_root() -> Option<std::path::PathBuf> {
+    LOCKED_PROJECT_ROOT.try_with(Clone::clone).ok()
+}
+
+/// Whether `path` is allowed to be returned by LSP tools (`symbol_at`, `references`) under
+/// `--locked-project`: it must reside inside `locked_root`, have no hidden (`.`-prefixed) path
+/// component, and not be gitignored in `locked_root`.
+pub(crate) fn path_allowed_in_locked_root(
+    locked_root: &std::path::Path,
+    path: &std::path::Path,
+) -> bool {
+    let canon_root =
+        std::fs::canonicalize(locked_root).unwrap_or_else(|_| locked_root.to_path_buf());
+    let canon_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let Ok(rel) = canon_path.strip_prefix(&canon_root) else {
+        return false;
+    };
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::ParentDir => return false,
+            std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.') => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(&canon_root)
+        .arg("check-ignore")
+        .arg("-q")
+        .arg("--")
+        .arg(rel);
+    for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+        cmd.env_remove(var);
+    }
+    !cmd.status().is_ok_and(|s| s.success())
+}
+
 /// Apply only to this command. Background commands capture their environment
 /// before their supervisor task is spawned; the request scope is never shared.
 ///
