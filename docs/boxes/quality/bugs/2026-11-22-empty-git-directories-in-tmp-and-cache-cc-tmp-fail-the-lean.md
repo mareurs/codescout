@@ -1,14 +1,18 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Empty `.git` directories in `/tmp` and `~/.cache/cc-tmp` fail the lean suite under the default `TMPDIR`
+closed: 2026-12-17
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-17 open -> landed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 edited:unverified codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
-status_since: 2026-11-22
-unverified: 'Not established: what created the two directories and whether it will do so again; the count of 42 failures in the full lean suite comes from the Task 5 report and was not re-run here (7 failures were measured in a filtered run of 274 tests, one test was run twice); hypothesis 1 compares the directories'' creation time with the branch''s first commit, which was read from `git log` dates and not re-checked for every commit; no fix exists, so no regression test.'
+status_since: 2026-12-17
+unverified: 'Not established: what created the two directories on 2026-11-19 (they are gone). A plain cargo test outside with-slot.sh and gate.sh is not guarded.'
 ---
 
 ## Summary
@@ -78,9 +82,17 @@ Ask whoever runs sessions on this machine whether something creates `.git` at th
 
 ## Now
 
-The test wrappers now check both the path supplied for `TMPDIR` and its resolved physical path. A fixture used a symlink under an empty `.git` that pointed to a clean directory. Before the change, `with-slot.sh` forwarded that spelling and `gate.sh` started the Cargo lanes. The targeted wrapper now moves `TMPDIR` to a clean directory. The gate names the marked ancestor and returns 2 before a Cargo lane runs.
+Checked 2026-12-17 at HEAD d2721c2ff. Both directories are gone (`/tmp/.git`, `~/.cache/cc-tmp/.git`: no such file), so the live cause cannot be seen; I made the condition instead: an empty `.git` in a scratch folder with `TMPDIR` below it.
 
-All five assertions for the symlink case failed before the change. Afterwards, `bash tests/gate-slot.sh` passed all 683 checks and `./scripts/gate.sh --check` passed. This covers the path-spelling gap recorded in [[2026-11-19-targeted-cargo-test-fails-under-the-ambient-tmpdir-that-the-gate-avoids]]. The ambient markers still exist and their origin remains unknown. Tests launched without the wrapper can still encounter them.
+Without the guard (`CODESCOUT_GATE_TMP_PREFLIGHT=off scripts/with-slot.sh cargo nextest run --lib --no-default-features -E <4 tests>`): 3 of 4 fail, `cli::trackers::tests::a_project_that_is_not_a_git_repository_exits_2` with `the git repository cannot be opened`, `librarian::current_project::tests::resolve_falls_back_to_abs_path_when_no_git` and `tools::grep::tests::widening_outside_a_git_repo_stays_bare`. With the guard (the default): 4 of 4 pass, and with-slot.sh prints a line naming the marker and the new TMPDIR. The guard is `19902746e` (`scripts/with-slot.sh`, same check in `scripts/gate.sh`).
 
-- **SHA:** `af18e975add28ef98a8faa8cede6d1bc22acb105` (`experiments`)
-- **patch-id:** `464e6a221ab7b04f3d69f78b2ebce53e0c4df911`
+Left: a plain `cargo test` outside with-slot and gate, with such a marker above its `TMPDIR`, still fails the same tests; what made the two directories on 2026-11-19 was never found.
+
+## Fix provenance
+
+- **SHA:** `19902746ef8ca3ea2bf3540a484cb0b594aa52e1` (`experiments`)
+- **patch-id:** `d1473734b3cadf09208951edf17f7c1884f76b7b`
+
+## Closed
+
+Verified 2026-12-17: with an empty .git above TMPDIR, 3 of 4 tests fail without the guard and 4 of 4 pass with it (scripts/with-slot.sh, 19902746e); the gate has the same check. Not done: what made the directories; a run outside with-slot and the gate.
