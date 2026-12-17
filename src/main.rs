@@ -54,10 +54,22 @@ enum Commands {
         #[arg(long = "exclude-tool", conflicts_with = "only_tools")]
         exclude_tools: Vec<String>,
 
+        /// Lock the server to the `-p / --project` root: refuse startup without `-p`, refuse
+        /// `workspace(activate)` to other roots, pin workspace args, and filter out-of-root hits.
+        #[arg(long)]
+        locked_project: bool,
+
+        /// Expose only read-only tools in `tools/list` and refuse write/exec tool calls.
+        #[arg(long)]
+        read_only: bool,
+
         /// Deprecated alias for --debug.
         #[arg(long, hide = true)]
         diagnostic: bool,
     },
+
+    /// Print the tree-sitter symbol outline of a source file
+    Symbols(codescout::cli::symbols::SymbolsArgs),
 
     /// Index the current project for semantic search
     Index {
@@ -527,10 +539,15 @@ async fn run_main() -> Result<()> {
             debug,
             only_tools,
             exclude_tools,
+            locked_project,
+            read_only,
             diagnostic,
         } => {
-            use codescout::server::McpToolSelection;
+            use codescout::server::{McpToolSelection, StartSecurityOptions};
 
+            if locked_project && project.is_none() {
+                anyhow::bail!("--locked-project requires -p / --project <root>");
+            }
             let selection = if !only_tools.is_empty() {
                 McpToolSelection::Only(only_tools)
             } else if !exclude_tools.is_empty() {
@@ -548,7 +565,7 @@ async fn run_main() -> Result<()> {
                     .or_else(|| std::env::current_dir().ok())
                     .as_deref(),
             );
-            codescout::server::run_with_tool_selection(
+            codescout::server::run_with_options(
                 project,
                 &transport,
                 &host,
@@ -557,8 +574,15 @@ async fn run_main() -> Result<()> {
                 debug,
                 log_state.instance_id,
                 selection,
+                StartSecurityOptions {
+                    locked_project,
+                    read_only,
+                },
             )
             .await?;
+        }
+        Commands::Symbols(args) => {
+            codescout::cli::symbols::run(args)?;
         }
         Commands::Index {
             project,

@@ -6,7 +6,7 @@
 //! the header keys `lifetime`, `singleton`, `summary`, `box`, `collection` and `version`, then the schema keys of a
 //! collection readme; its body is the readme body, which may hold `{title}`. A template may name a
 //! `type` in place of its type keys. The binary ships `adr`, `constitution`, `issues`, `laws`,
-//! `residuals`, `runtime`, `scratch` and `worklog`; a repository adds its own as
+//! `residuals`, `rulings`, `runtime`, `scratch` and `worklog`; a repository adds its own as
 //! `.codescout/box/templates/<name>/readme.md`, and a repository folder replaces a built-in one of the
 //! same name. The name of a template is the folder name and is a key.
 //!
@@ -20,6 +20,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::address::CollectionPath;
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::schema::{
     Lifetime, SchemaError, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION, KEY_TYPE, KEY_TYPES,
@@ -254,27 +255,45 @@ fn take_singleton(extra: &mut BTreeMap<String, Value>) -> Result<bool, String> {
     }
 }
 
-/// The default `(box, collection)` the template names: the keys `box` and `collection`, each a
-/// key. A collection needs a box. Both leave `extra`, so a collection made from the template does
-/// not spell them.
+/// The default `(box, collection)` the template names: `box` is a key and `collection` is a
+/// collection path (one key, or `/`-separated keys for a grouped collection). A collection needs a
+/// box. Both leave `extra`, so a collection made from the template does not spell them.
 fn take_default_target(
     extra: &mut BTreeMap<String, Value>,
 ) -> Result<(Option<String>, Option<String>), String> {
-    let take = |name: &str, value: Option<Value>| -> Result<Option<String>, String> {
+    let take_box = |value: Option<Value>| -> Result<Option<String>, String> {
         let Some(v) = value else {
             return Ok(None);
         };
         let not_a_key = || {
             format!(
-                "`{name}` {v} must be a key: lowercase letters and digits, one '-' between runs; edit the value"
+                "`box` {v} must be a key: lowercase letters and digits, one '-' between runs; edit the value"
             )
         };
         let s = v.as_str().ok_or_else(not_a_key)?;
         Key::parse(s).map_err(|_| not_a_key())?;
         Ok(Some(s.to_string()))
     };
-    let box_key = take("box", extra.remove("box"));
-    let collection = take("collection", extra.remove("collection"));
+    let take_collection = |value: Option<Value>| -> Result<Option<String>, String> {
+        let Some(v) = value else {
+            return Ok(None);
+        };
+        let not_a_key = || {
+            format!(
+                "`collection` {v} must be a key or '/'-separated keys: lowercase letters and digits, one '-' between runs; edit the value"
+            )
+        };
+        let s = v.as_str().ok_or_else(not_a_key)?;
+        let segments: Vec<Key> = s
+            .split('/')
+            .map(Key::parse)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| not_a_key())?;
+        CollectionPath::new(segments).ok_or_else(not_a_key)?;
+        Ok(Some(s.to_string()))
+    };
+    let box_key = take_box(extra.remove("box"));
+    let collection = take_collection(extra.remove("collection"));
     match (box_key, collection) {
         (Ok(None), Ok(Some(_))) => Err("`collection` needs `box`: name the box too".into()),
         (Err(box_error), Err(collection_error)) => Err(format!("{box_error} | {collection_error}")),
@@ -328,6 +347,7 @@ pub fn builtin() -> Vec<Template> {
         builtin_template("issues", include_str!("templates/issues/readme.md")),
         builtin_template("laws", include_str!("templates/laws/readme.md")),
         builtin_template("residuals", include_str!("templates/residuals/readme.md")),
+        builtin_template("rulings", include_str!("templates/rulings/readme.md")),
         builtin_template("runtime", include_str!("templates/runtime/readme.md")),
         builtin_template("scratch", include_str!("templates/scratch/readme.md")),
         builtin_template("worklog", include_str!("templates/worklog/readme.md")),
@@ -909,6 +929,7 @@ mod tests {
                 "issues",
                 "laws",
                 "residuals",
+                "rulings",
                 "runtime",
                 "scratch",
                 "worklog"
@@ -1226,6 +1247,7 @@ mod tests {
             ("issues", Some(("quality", Some("bugs")))),
             ("laws", Some(("knowledge", Some("laws")))),
             ("residuals", Some(("runtime", Some("residuals")))),
+            ("rulings", Some(("knowledge", Some("mining/rulings")))),
             ("worklog", Some(("knowledge-log", None))),
             ("constitution", None),
             ("runtime", None),
@@ -1238,6 +1260,25 @@ mod tests {
                 .map(|b| (b, t.default_collection.as_deref()));
             assert_eq!(got, want, "{name}");
         }
+    }
+
+    #[test]
+    fn the_built_in_rulings_template_targets_knowledge_mining_rulings_with_neutral_schema() {
+        use crate::librarian::lifecycle::schema::KeyStyle;
+
+        let t = builtin_named("rulings");
+        assert_eq!(t.default_box.as_deref(), Some("knowledge"));
+        assert_eq!(t.default_collection.as_deref(), Some("mining/rulings"));
+        assert_eq!((t.lifetime, t.singleton), (Lifetime::Ledger, false));
+        assert_eq!(t.extra["commit"], "new-entries");
+        let schema = schema_of("rulings");
+        assert_eq!(schema.entry_kinds, vec!["decision".to_string()]);
+        assert_eq!(schema.initial_status, "adopted");
+        assert_eq!(schema.key_style, KeyStyle::Dated);
+        assert!(schema.statuses.contains_key("adopted"));
+        assert!(schema.statuses.contains_key("superseded"));
+        assert!(schema.statuses.contains_key("dropped"));
+        assert!(t.body.starts_with("# {title}"));
     }
 
     #[test]
@@ -1516,6 +1557,7 @@ mod tests {
                 "laws",
                 "notes",
                 "residuals",
+                "rulings",
                 "runtime",
                 "scratch",
                 "worklog"
@@ -1718,6 +1760,7 @@ mod tests {
                 "laws",
                 "notes",
                 "residuals",
+                "rulings",
                 "runtime",
                 "scratch"
             ]
@@ -1749,6 +1792,7 @@ mod tests {
                 "issues",
                 "laws",
                 "residuals",
+                "rulings",
                 "runtime",
                 "scratch"
             ]

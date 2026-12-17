@@ -20,9 +20,10 @@ const INDEX_TEXT: &str = include_str!("skeleton/root-index.md");
 /// The message of the commit that the lines propose.
 const COMMIT_MESSAGE: &str = "docs: the box skeleton";
 
-/// Whether the call is the root view: no key, no verb and no `--help`. Only that call runs the step.
+/// Whether the call is the root view: no key, no verb, no `--help`, and not `--json`.
+/// JSON reads are strictly side-effect-free and never auto-initialize the skeleton.
 pub(super) fn is_bare_view(args: &BoxArgs) -> bool {
-    args.key.is_none() && args.verb.is_none() && !args.help
+    args.key.is_none() && args.verb.is_none() && !args.help && !super::wants_json(args)
 }
 
 /// Write the index into `root`. `Ok(true)` when this call made it, `Ok(false)` when a file (or a

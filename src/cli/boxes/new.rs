@@ -123,7 +123,7 @@ pub fn list(root: &Path, json: bool) -> Outcome {
             .collect();
         format!(
             "{}\n",
-            serde_json::json!({"shown": true, "templates": list, "broken": broken})
+            serde_json::json!({"schema_version": super::READ_SCHEMA_VERSION, "shown": true, "templates": list, "broken": broken})
         )
     } else {
         // The lifetime column also says where a template comes from and whether it is a singleton.
@@ -1264,7 +1264,7 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
     let from_root = is_at_root(root, cwd);
     let scripts = bundle_dir(root, address);
     let stdout = if json {
-        let mut v = json!({"done": true, "address": address.to_string(), "rel_path": rel_path, "template": name});
+        let mut v = json!({"schema_version": super::READ_SCHEMA_VERSION, "done": true, "address": address.to_string(), "rel_path": rel_path, "template": name});
         if let Some((box_rel, title)) = made_box {
             v["made_box"] = json!({"rel_path": box_rel, "title": title});
         }

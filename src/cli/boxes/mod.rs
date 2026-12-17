@@ -99,6 +99,7 @@ mod skeleton;
 pub mod templates;
 pub mod timeline;
 mod topics;
+pub mod umbrella;
 pub mod write;
 use std::path::{Path, PathBuf};
 
@@ -109,6 +110,10 @@ use serde_json::json;
 
 use crate::cli::hot_view::{not_shown, one_line, Outcome};
 use crate::librarian::current_project::lookup_git_root;
+
+/// The `schema_version` emitted by versioned `codescout box ... --json` surfaces.
+/// Raised only on breaking key removals, renames, or type/meaning changes; additive keys keep it.
+pub(crate) const READ_SCHEMA_VERSION: u64 = 1;
 use crate::util::self_exe::self_exe;
 
 pub use self::core::Session;
@@ -735,19 +740,85 @@ fn asks_for_help(args: &BoxArgs) -> bool {
 /// among the arguments: for a core verb, and for any verb after the reserved keys `help`, `new`,
 /// `decisions` and `timeline`, those arguments are the binary's, so it counts. A script verb's
 /// arguments are the script's own.
+/// Whether `args` is a read-only `--json` call that must never auto-initialize repository state.
+fn is_read_only_json(args: &BoxArgs) -> bool {
+    if !wants_json(args)
+        || args.help
+        || is_make(args)
+        || scratch::is_scratch(args)
+        || is_write(args)
+        || flush::is_flush(args)
+        || migrate::is_migrate(args)
+        || mv::is_mv(args)
+    {
+        return false;
+    }
+    if is_meaning(args) {
+        return true;
+    }
+    matches!(
+        (args.key.as_deref(), args.verb.as_deref()),
+        (None, None)
+            | (
+                Some("decisions" | "timeline" | "changes" | "check" | "help" | "umbrella"),
+                _
+            )
+            | (Some(_), None)
+            | (
+                Some(_),
+                Some(
+                    "list"
+                        | "show"
+                        | "find"
+                        | "decisions"
+                        | "timeline"
+                        | "changes"
+                        | "check"
+                        | "help",
+                ),
+            )
+    )
+}
+
+/// Whether `args` reads box/collection contents under `--json` in an uninitialized repository
+/// (neither `docs/boxes/` nor `.codescout/` exists). Calls that do not require an initialized
+/// repository (such as `help`, `new`, `umbrella`) return `false`.
+fn is_uninitialized_box_read(args: &BoxArgs, root: &Path) -> bool {
+    if !is_read_only_json(args)
+        || root
+            .join(crate::librarian::lifecycle::layout::BOXES_DIR)
+            .exists()
+        || root.join(".codescout").exists()
+    {
+        return false;
+    }
+    !matches!(args.key.as_deref(), Some("help" | "new" | "umbrella"))
+        && !matches!(args.verb.as_deref(), Some("help"))
+}
+
 fn wants_json(args: &BoxArgs) -> bool {
     let binarys_own = is_root_command(args) || args.verb.as_deref().is_some_and(core::is_core);
     args.json || binarys_own && args.args.iter().any(|a| a == "--json")
 }
 
-/// Whether the key of the call is `flush`, `help`, `migrate`, `mv`, `new`, `decisions`, `timeline`
-/// or `changes`: the
+/// Whether the key of the call is `flush`, `help`, `migrate`, `mv`, `new`, `decisions`, `timeline`,
+/// `changes` or `umbrella`: the
 /// binary's own commands, which take no box. Everything that follows such a key is the binary's, so
 /// a `--json` among it counts.
 fn is_root_command(args: &BoxArgs) -> bool {
     matches!(
         args.key.as_deref(),
-        Some("flush" | "help" | "migrate" | "mv" | "new" | "decisions" | "timeline" | "changes")
+        Some(
+            "flush"
+                | "help"
+                | "migrate"
+                | "mv"
+                | "new"
+                | "decisions"
+                | "timeline"
+                | "changes"
+                | "umbrella"
+        )
     )
 }
 
@@ -1507,6 +1578,16 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         }
         return Ok(());
     }
+    if umbrella::is_umbrella(&args) {
+        let out = umbrella::umbrella_run(&args, &cwd);
+        let mut stdout = std::io::stdout();
+        let _ = stdout.write_all(out.stdout.as_bytes());
+        let _ = stdout.flush();
+        if out.code != 0 {
+            std::process::exit(out.code);
+        }
+        return Ok(());
+    }
     let typed_runs_on_it = runs_on_the_old_layout(&args);
     let (args, reading) = moved(args, &cwd);
     if let Some(out) = old_layout_refusal(&args, &cwd, typed_runs_on_it) {
@@ -1515,6 +1596,21 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         let _ = stdout.flush();
         std::process::exit(out.code);
     }
+    let read_only_json = is_read_only_json(&args);
+    let resolved_root = project_root(&args, &cwd).ok();
+    if let Some(root) = resolved_root.as_deref() {
+        if is_uninitialized_box_read(&args, root) {
+            let out = not_shown(true, "no boxes in this repository");
+            let mut stdout = std::io::stdout();
+            let _ = stdout.write_all(out.stdout.as_bytes());
+            let _ = stdout.flush();
+            std::process::exit(out.code);
+        }
+    }
+    let skip_side_effects = read_only_json
+        && resolved_root
+            .as_deref()
+            .is_some_and(|root| !root.join(".codescout").exists());
     let exe = self_exe();
     let exe_ref = exe.as_deref().map_err(|e| e.to_string());
     let session = Session::from_env();
@@ -1525,13 +1621,23 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let skeleton_lines = skeleton::ensure(&args, &cwd).await;
     // The first box call of a session takes its `changes` baseline here, before the call acts, so
     // what the call writes shows in the next `changes`.
-    if let Ok(root) = project_root(&args, &cwd) {
-        changes::ensure_baseline(&args, &root, &session);
+    if !skip_side_effects {
+        if let Some(root) = resolved_root.as_deref() {
+            changes::ensure_baseline(&args, root, &session);
+        }
     }
-    let sweep_lines = pending::sweep(&args, &cwd).await;
+    let sweep_lines = if skip_side_effects {
+        Vec::new()
+    } else {
+        pending::sweep(&args, &cwd).await
+    };
     // The root view only: the friction and residual entries of the scratch boxes of the sessions
     // that are gone go to their targets before the view reads the scratch boxes.
-    let promoted_lines = scratch::promote_dead(&args, &cwd, &session).await;
+    let promoted_lines = if skip_side_effects {
+        Vec::new()
+    } else {
+        scratch::promote_dead(&args, &cwd, &session).await
+    };
     // The entry an editing verb is about to change, read before the verb runs (best effort: `None`
     // leaves the usage row as it was).
     let before = usage_input(&args)
@@ -1569,14 +1675,16 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         "scratch_promoted",
         &promoted_lines,
     );
-    record_box_run(
-        &args,
-        &done,
-        &started_at,
-        timer.elapsed(),
-        session.native_id(),
-        before.as_ref(),
-    );
+    if !skip_side_effects {
+        record_box_run(
+            &args,
+            &done,
+            &started_at,
+            timer.elapsed(),
+            session.native_id(),
+            before.as_ref(),
+        );
+    }
     let out = done.outcome;
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(out.stdout.as_bytes());
@@ -3570,6 +3678,7 @@ mod tests {
                 "issues",
                 "laws",
                 "residuals",
+                "rulings",
                 "runtime",
                 "scratch",
                 "worklog"

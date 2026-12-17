@@ -590,6 +590,18 @@ impl References {
 
         let full_path =
             resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path).await?;
+        if let Some(locked) = crate::tools::invocation_context::locked_project_root() {
+            if !crate::tools::invocation_context::path_allowed_in_locked_root(&locked, &full_path) {
+                return Err(crate::error::RecoverableError::with_hint(
+                    format!(
+                        "server started with --locked-project ({}); path `{rel_path}` is outside the locked project or hidden/gitignored",
+                        locked.display()
+                    ),
+                    "Query only non-hidden, non-gitignored files inside the locked project root.",
+                )
+                .into());
+            }
+        }
         let raw_lang = super::source_language_of(&full_path, rel_path)?;
         let root = ctx
             .agent
@@ -754,8 +766,17 @@ impl References {
         } = cur;
         let (client, lang) = used_now();
 
+        let locked_root = crate::tools::invocation_context::locked_project_root();
         let locations: Vec<Value> = refs
             .iter()
+            .filter(|loc| {
+                let Some(ref locked) = locked_root else {
+                    return true;
+                };
+                uri_to_path(loc.uri.as_str()).is_some_and(|p| {
+                    crate::tools::invocation_context::path_allowed_in_locked_root(locked, &p)
+                })
+            })
             .map(|loc| {
                 let file = uri_to_path(loc.uri.as_str())
                     .map(|p| {

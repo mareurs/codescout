@@ -400,6 +400,12 @@ pub struct CodeScoutServer {
     /// `#[tokio::test(start_paused = true)]`, so the watchdog's tests are deterministic
     /// instead of wall-clock dependent. Same substitution WIN-30's budget test needed.
     last_activity: Arc<parking_lot::Mutex<tokio::time::Instant>>,
+    /// When started with `--locked-project -p <root>`, the canonical project root this server is
+    /// permanently pinned to.
+    locked_project_root: Option<std::path::PathBuf>,
+    /// When started with `--read-only`, write/exec tools are omitted from `tools/list` and refused
+    /// on direct `tools/call`.
+    read_only: bool,
 }
 
 impl CodeScoutServer {
@@ -660,7 +666,77 @@ impl CodeScoutServer {
                 false,
             )),
             last_activity: Arc::new(parking_lot::Mutex::new(tokio::time::Instant::now())),
+            locked_project_root: None,
+            read_only: false,
         }
+    }
+
+    /// Lock this server to a single project root (`--locked-project`).
+    pub fn with_locked_project(mut self, root: std::path::PathBuf) -> Self {
+        let canon = std::fs::canonicalize(&root).unwrap_or(root);
+        self.locked_project_root = Some(canon);
+        self
+    }
+
+    /// Put this server in read-only mode (`--read-only`): omit write/exec tools from `tools/list`
+    /// and refuse write/exec calls on dispatch.
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    /// Tools omitted from `tools/list` and unconditionally refused under `--read-only`.
+    const READ_ONLY_DENIED_TOOLS: &'static [&'static str] =
+        &["create_file", "edit_code", "edit_file", "run_command"];
+
+    /// If `--read-only` is active and this call mutates state or executes commands, return a
+    /// refusal naming the policy.
+    fn read_only_refusal(
+        &self,
+        tool_name: &str,
+        tool: &Arc<dyn Tool>,
+        input: &Value,
+    ) -> Option<crate::error::RecoverableError> {
+        if !self.read_only {
+            return None;
+        }
+        if Self::READ_ONLY_DENIED_TOOLS.contains(&tool_name) {
+            return Some(crate::error::RecoverableError::with_hint(
+                format!("server started with --read-only; tool `{tool_name}` is disabled"),
+                "Restart codescout without --read-only to enable write and command execution tools.",
+            ));
+        }
+        if tool_name == "workspace" {
+            let action = input.get("action").and_then(Value::as_str).unwrap_or("");
+            if !matches!(action, "status" | "list" | "get_config" | "list_projects") {
+                return Some(crate::error::RecoverableError::with_hint(
+                    format!(
+                        "server started with --read-only; workspace(action={action:?}) is disabled"
+                    ),
+                    "Only read-only workspace actions (status, list, get_config) are allowed in --read-only mode.",
+                ));
+            }
+        }
+        if tool_name == "memory" {
+            let action = input.get("action").and_then(Value::as_str).unwrap_or("");
+            if !matches!(action, "read" | "list" | "search") {
+                return Some(crate::error::RecoverableError::with_hint(
+                    format!(
+                        "server started with --read-only; memory(action={action:?}) is disabled"
+                    ),
+                    "Only read-only memory actions (read, list) are allowed in --read-only mode.",
+                ));
+            }
+        }
+        if tool.is_write(input) {
+            return Some(crate::error::RecoverableError::with_hint(
+                format!(
+                    "server started with --read-only; mutating call to `{tool_name}` is disabled"
+                ),
+                "Restart codescout without --read-only to perform write operations.",
+            ));
+        }
+        None
     }
 
     /// Clone of the last-activity clock for the serve loop, which cannot borrow the server
@@ -1114,7 +1190,10 @@ impl CodeScoutServer {
     ) -> Vec<McpTool> {
         self.tools
             .iter()
-            .filter(|t| t.availability(caps).is_available(caps))
+            .filter(|t| {
+                !(self.read_only && Self::READ_ONLY_DENIED_TOOLS.contains(&t.name()))
+                    && t.availability(caps).is_available(caps)
+            })
             .map(|t| {
                 let mut schema_obj = t.input_schema().as_object().cloned().unwrap_or_default();
                 if t.pinnable() {
@@ -2204,6 +2283,22 @@ impl CodeScoutServer {
             }
         };
 
+        if let Some(refusal) = self.read_only_refusal(tool.name(), &tool, &input) {
+            return Exit::Recorded(
+                self.refuse_pin(
+                    &req.name,
+                    &input,
+                    refusal,
+                    asserted_principal.as_deref(),
+                    asserted_conversation.as_deref(),
+                    native_root.as_deref(),
+                    asserted_agent,
+                    asserted_tool_use_id,
+                )
+                .await,
+            );
+        }
+
         // `ack="@ack_…"` replays a write that a read-only activation refused (see
         // `check_tool_access`). It must run BEFORE the pin is read: the replay puts the
         // refusal's own remedy, `workspace=<root>`, into `input`, and everything below then
@@ -2240,22 +2335,26 @@ impl CodeScoutServer {
         // (see `refuse_pin`). The incident that found this was diagnosed from a usage row, and
         // a refused call that left none would have been invisible.
         // docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
-        let mut workspace_override = match Self::extract_workspace_override(&input) {
-            Ok(pin) => pin,
-            Err(refusal) => {
-                return Exit::Recorded(
-                    self.refuse_pin(
-                        &req.name,
-                        &input,
-                        refusal,
-                        asserted_principal.as_deref(),
-                        asserted_conversation.as_deref(),
-                        native_root.as_deref(),
-                        asserted_agent,
-                        asserted_tool_use_id,
-                    )
-                    .await,
-                );
+        let mut workspace_override = if self.locked_project_root.is_some() {
+            None
+        } else {
+            match Self::extract_workspace_override(&input) {
+                Ok(pin) => pin,
+                Err(refusal) => {
+                    return Exit::Recorded(
+                        self.refuse_pin(
+                            &req.name,
+                            &input,
+                            refusal,
+                            asserted_principal.as_deref(),
+                            asserted_conversation.as_deref(),
+                            native_root.as_deref(),
+                            asserted_agent,
+                            asserted_tool_use_id,
+                        )
+                        .await,
+                    );
+                }
             }
         };
         // With no pin, the caller's own root stands in for one, and everything below
@@ -2265,7 +2364,47 @@ impl CodeScoutServer {
         let is_activate = req.name == "workspace"
             && input.get("action").and_then(Value::as_str) == Some("activate");
         let mut from_caller_root = false;
-        if workspace_override.is_none() && !is_activate {
+        if let Some(ref locked_root) = self.locked_project_root {
+            if is_activate {
+                let target = input.get("path").and_then(Value::as_str).map(|p| {
+                    let pb = std::path::PathBuf::from(p);
+                    std::fs::canonicalize(&pb).unwrap_or(pb)
+                });
+                if target.as_deref() != Some(locked_root.as_path()) {
+                    let refusal = crate::error::RecoverableError::with_hint(
+                        format!(
+                            "server started with --locked-project ({}); cannot activate another project",
+                            locked_root.display()
+                        ),
+                        "Use a separate codescout instance for another project.",
+                    );
+                    return Exit::Recorded(
+                        self.refuse_pin(
+                            &req.name,
+                            &input,
+                            refusal,
+                            asserted_principal.as_deref(),
+                            asserted_conversation.as_deref(),
+                            native_root.as_deref(),
+                            asserted_agent,
+                            asserted_tool_use_id,
+                        )
+                        .await,
+                    );
+                }
+            }
+            // Pin omitted or foreign workspace args to the locked project root.
+            workspace_override = Some(locked_root.clone());
+            if let Some(obj) = input.as_object_mut() {
+                obj.remove("workspace");
+                if tool.name() == "search_by_description" {
+                    obj.insert("scope".to_string(), serde_json::json!("project"));
+                    obj.remove("project");
+                    obj.remove("projects");
+                    obj.remove("project_id");
+                }
+            }
+        } else if workspace_override.is_none() && !is_activate {
             workspace_override = caller_root;
             from_caller_root = workspace_override.is_some();
         }
@@ -2536,6 +2675,10 @@ impl CodeScoutServer {
         let tool_call_fut = crate::session_key::scope_agent_caller(agent_caller, tool_call_fut);
 
         let tool_call_fut = crate::tools::invocation_context::scope(native, tool_call_fut);
+        let tool_call_fut = crate::tools::invocation_context::scope_locked_project(
+            self.locked_project_root.clone(),
+            tool_call_fut,
+        );
 
         // A spawned shell inherits the id this server started with, and `/clear` changes the
         // conversation without respawning it. `serving_session` is the one this call serves.
@@ -4210,6 +4353,16 @@ pub async fn run(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Startup isolation flags for [`run_with_options`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StartSecurityOptions {
+    /// Require `-p / --project <root>` and lock the server permanently to that project root.
+    pub locked_project: bool,
+    /// Omit write/exec tools from `tools/list` and refuse write/exec tool calls on dispatch.
+    pub read_only: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn run_with_tool_selection(
     project: Option<PathBuf>,
     transport: &str,
@@ -4220,6 +4373,35 @@ pub async fn run_with_tool_selection(
     instance_id: Option<String>,
     selection: McpToolSelection,
 ) -> Result<()> {
+    run_with_options(
+        project,
+        transport,
+        host,
+        port,
+        auth_token,
+        debug,
+        instance_id,
+        selection,
+        StartSecurityOptions::default(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_options(
+    project: Option<PathBuf>,
+    transport: &str,
+    host: &str,
+    port: u16,
+    auth_token: Option<String>,
+    debug: bool,
+    instance_id: Option<String>,
+    selection: McpToolSelection,
+    security: StartSecurityOptions,
+) -> Result<()> {
+    if security.locked_project && project.is_none() {
+        anyhow::bail!("--locked-project requires -p / --project <root>");
+    }
     // If no --project given, auto-detect from CWD (Claude Code launches servers from the project dir).
     // Canonicalize early so every downstream consumer (Agent, LspManager) sees the same
     // absolute path.  Without this, a relative `--project .` would store `home_root = "."`
@@ -4233,6 +4415,11 @@ pub async fn run_with_tool_selection(
             )
         })?),
         None => None,
+    };
+    let locked_root = if security.locked_project {
+        project.clone()
+    } else {
+        None
     };
     let lsp = match project.clone() {
         Some(root) => LspManager::new_arc_with_root(root),
@@ -4313,6 +4500,12 @@ pub async fn run_with_tool_selection(
             }
             tracing::info!("codescout MCP server ready (stdio)");
             let mut server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
+            if let Some(root) = locked_root.clone() {
+                server = server.with_locked_project(root);
+            }
+            if security.read_only {
+                server = server.with_read_only(true);
+            }
             server.select_tools(&selection).await?;
             drop(server.spawn_concept_warm_up());
 
@@ -4399,6 +4592,12 @@ pub async fn run_with_tool_selection(
 
             // Build the server once (async), then clone per session.
             let mut server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
+            if let Some(root) = locked_root.clone() {
+                server = server.with_locked_project(root);
+            }
+            if security.read_only {
+                server = server.with_read_only(true);
+            }
             server.select_tools(&selection).await?;
             drop(server.spawn_concept_warm_up());
 
@@ -18049,6 +18248,10 @@ mod protected_config_write_tests;
 #[cfg(test)]
 #[path = "server/read_only_ack_tests.rs"]
 mod read_only_ack_tests;
+
+#[cfg(test)]
+#[path = "server/locked_and_readonly_tests.rs"]
+mod locked_and_readonly_tests;
 
 #[cfg(test)]
 #[path = "server/overwrite_ack_tests.rs"]

@@ -39,12 +39,12 @@ const DECISIONS: [&str; 1] = [load::DECISION_KIND];
 /// The most decisions a refusal to choose lists.
 const TIE_LIST: usize = 8;
 
-/// The `schema_version` of the JSON of `decisions` (with and without `--at`) and `timeline`. A
-/// program outside this repository parses them (the overseer, `src/sources/history.ts`). Raise it
-/// when a key is removed or renamed, or its type or meaning changes; a new key does not raise it.
+/// The `schema_version` of the JSON of `decisions` (with and without `--at`) and `timeline`.
+/// External consumers rely on this versioned JSON contract. Raise it when a key is removed or
+/// renamed, or its type or meaning changes; a new key does not raise it.
 /// `the_read_json_of_decisions_and_timeline_carries_its_schema_version_and_pinned_keys` pins the
 /// key sets, so a change of shape fails until someone makes that choice.
-const READ_SCHEMA_VERSION: u64 = 1;
+const READ_SCHEMA_VERSION: u64 = super::READ_SCHEMA_VERSION;
 
 /// The usage line of the core verb `verb`, from the table the card and `help` are built on.
 fn usage(verb: &str) -> &'static str {
@@ -271,6 +271,8 @@ struct Line {
     kind: String,
     status: String,
     title: String,
+    /// First prose sentence of the entry body, when readable.
+    summary: Option<String>,
     created: NaiveDate,
     status_since: NaiveDate,
     path: String,
@@ -324,7 +326,18 @@ pub(super) fn live_supersessions(set: &DocSet, h: &Held<'_>) -> Vec<Key> {
 }
 
 /// The entries in force of each box, judged against the working tree through `hash`.
+#[cfg(test)]
 fn reports(
+    set: &DocSet,
+    views: &[BoxView<'_>],
+    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
+) -> Vec<BoxReport> {
+    reports_in(None, set, views, hash)
+}
+
+/// Like [`reports`], also reading each entry's first-sentence `summary` from `root` when given.
+fn reports_in(
+    root: Option<&Path>,
     set: &DocSet,
     views: &[BoxView<'_>],
     hash: &dyn Fn(&AnchorTarget) -> AnchorState,
@@ -338,11 +351,18 @@ fn reports(
                 .filter(|h| judge::in_force(h.meta))
                 .map(|h| {
                     let is_decision = h.meta.entry_kind == load::DECISION_KIND;
+                    let summary = root.and_then(|r| {
+                        super::read::read_entry_body_and_bytes(r, &h.doc.rel_path)
+                            .1
+                            .as_deref()
+                            .and_then(super::read::first_sentence)
+                    });
                     Line {
                         key: h.doc.key.to_string(),
                         kind: h.meta.entry_kind.clone(),
                         status: h.meta.status.clone(),
                         title: h.meta.title.clone(),
+                        summary,
                         created: h.meta.created,
                         status_since: h.meta.status_since,
                         path: h.doc.rel_path.clone(),
@@ -514,6 +534,7 @@ fn decisions_json(boxes: &[BoxReport]) -> Value {
                         "kind": l.kind,
                         "status": l.status,
                         "title": l.title,
+                        "summary": l.summary,
                         "created": day(l.created),
                         "status_since": day(l.status_since),
                         "path": l.path,
@@ -699,7 +720,7 @@ pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) ->
         let views = box_views(&set, only.as_ref(), &kinds);
         let hasher = load::WorktreeHasher::new(root);
         let hash = memoised(|target| hasher.hash(target));
-        let boxes = reports(&set, &views, &hash);
+        let boxes = reports_in(Some(root), &set, &views, &hash);
         Ok(outcome(
             json,
             decisions_json(&boxes),
@@ -724,11 +745,13 @@ struct Row {
     date: NaiveDate,
     key: String,
     collection: String,
+    title: Option<String>,
+    summary: Option<String>,
     what: What,
 }
 
 impl Row {
-    fn of(set: &DocSet, item: &Item) -> Row {
+    fn of(root: Option<&Path>, set: &DocSet, item: &Item) -> Row {
         let what = match &item.kind {
             ItemKind::Created { status } => What::Created {
                 status: status.clone(),
@@ -751,10 +774,21 @@ impl Row {
                     .map(|p| p.address.collection.to_string()),
             },
         };
+        let doc = set.decision_of(&item.key);
+        let title = doc.and_then(|d| d.meta.as_ref()).map(|m| m.title.clone());
+        let summary = root.and_then(|r| {
+            let rel = &doc?.rel_path;
+            super::read::read_entry_body_and_bytes(r, rel)
+                .1
+                .as_deref()
+                .and_then(super::read::first_sentence)
+        });
         Row {
             date: item.date,
             key: item.key.to_string(),
             collection: item.collection.to_string(),
+            title,
+            summary,
             what,
         }
     }
@@ -822,6 +856,8 @@ fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
                 "date": day(row.date),
                 "key": row.key,
                 "box": row.collection,
+                "title": row.title,
+                "summary": row.summary,
             });
             let extra = match &row.what {
                 What::Created { status } => json!({"kind": "created", "status": status}),
@@ -1000,7 +1036,10 @@ pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> 
                 (span, judge::items(&set, filter.as_deref(), opts.since))
             }
         };
-        let rows: Vec<Row> = items.iter().map(|item| Row::of(&set, item)).collect();
+        let rows: Vec<Row> = items
+            .iter()
+            .map(|item| Row::of(Some(root), &set, item))
+            .collect();
         Ok(outcome(
             json,
             timeline_json(&span, opts.since, &rows),
@@ -1805,7 +1844,7 @@ mod tests {
             decision("Plain", "done", "2026-11-01", "", ""),
         )]);
         let items = judge::items(&docs, None, None);
-        let rows: Vec<Row> = items.iter().map(|i| Row::of(&docs, i)).collect();
+        let rows: Vec<Row> = items.iter().map(|i| Row::of(None, &docs, i)).collect();
         let span = Span::Box {
             key: "s".into(),
             dir: "docs/boxes/s/s".into(),
@@ -1836,7 +1875,7 @@ mod tests {
         ]);
         let rows: Vec<Row> = judge::items(&docs, None, None)
             .iter()
-            .map(|i| Row::of(&docs, i))
+            .map(|i| Row::of(None, &docs, i))
             .collect();
         let text = timeline_text(&Span::Everything, None, &rows);
         assert_eq!(
@@ -1863,9 +1902,9 @@ mod tests {
         keys
     }
 
-    /// The overseer (`src/sources/history.ts`) parses these three outputs. A new key: add it to
+    /// External JSON consumers parse these three outputs. A new key: add it to
     /// the set here. A removed or renamed key, or a changed type or meaning: also raise
-    /// `READ_SCHEMA_VERSION` and tell the overseer.
+    /// `READ_SCHEMA_VERSION` and update downstream contract tests.
     const ON_CHANGE: &str = "a read-contract key set changed: see READ_SCHEMA_VERSION";
 
     #[test]
@@ -1905,6 +1944,7 @@ mod tests {
                     "state",
                     "status",
                     "status_since",
+                    "summary",
                     "supersedes",
                     "title"
                 ],
@@ -1946,6 +1986,8 @@ mod tests {
             date: date("2026-11-01"),
             key: "2026-11-01-a".into(),
             collection: "s".into(),
+            title: Some("Decision A".into()),
+            summary: Some("First sentence.".into()),
             what,
         };
         let rows = [
@@ -1993,11 +2035,15 @@ mod tests {
         }
         let t = timeline_json(&Span::Everything, None, &rows);
         let per_kind: [&[&str]; 5] = [
-            &["box", "date", "key", "kind", "status"],
-            &["box", "date", "from", "key", "kind", "to"],
-            &["box", "date", "key", "kind", "status"],
-            &["box", "date", "field", "key", "kind"],
-            &["box", "by", "by_box", "date", "key", "kind"],
+            &["box", "date", "key", "kind", "status", "summary", "title"],
+            &[
+                "box", "date", "from", "key", "kind", "summary", "title", "to",
+            ],
+            &["box", "date", "key", "kind", "status", "summary", "title"],
+            &["box", "date", "field", "key", "kind", "summary", "title"],
+            &[
+                "box", "by", "by_box", "date", "key", "kind", "summary", "title",
+            ],
         ];
         let items = t["items"].as_array().unwrap();
         assert_eq!(items.len(), per_kind.len(), "one item per kind: {t}");
@@ -2114,7 +2160,7 @@ mod tests {
             );
             let rows: Vec<Row> = judge::items(&docs, None, None)
                 .iter()
-                .map(|i| Row::of(&docs, i))
+                .map(|i| Row::of(None, &docs, i))
                 .collect();
             let text = timeline_text(&Span::Everything, None, &rows);
             assert!(

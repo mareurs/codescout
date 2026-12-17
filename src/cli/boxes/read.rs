@@ -537,6 +537,98 @@ fn topics_line(topics: &[(String, usize)]) -> String {
 /// cannot be read is counted and named there with its reason (and in `unread` of `--json`). A box
 /// whose schema declares `topics` as a list gets a `topics:` line after the footer that sums the
 /// topics of its live entries ([`topics_line`]), and `topics: [{topic, count}]` in `--json`.
+/// First prose sentence of a markdown entry body, skipping headings, blank lines, and rules.
+pub(super) fn first_sentence(body: &str) -> Option<String> {
+    let mut para = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !para.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if trimmed.starts_with('#') || trimmed == "---" || trimmed == "***" {
+            if !para.is_empty() {
+                break;
+            }
+            continue;
+        }
+        para.push(trimmed);
+    }
+    if para.is_empty() {
+        return None;
+    }
+    let joined = para.join(" ");
+    let collapsed: String = joined.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    // Cut at the first sentence terminator followed by whitespace or end-of-string.
+    let bytes = collapsed.as_bytes();
+    for (i, ch) in collapsed.char_indices() {
+        if matches!(ch, '.' | '!' | '?') {
+            let next = i + ch.len_utf8();
+            if next == bytes.len() || bytes[next].is_ascii_whitespace() {
+                return Some(collapsed[..next].to_string());
+            }
+        }
+    }
+    Some(collapsed)
+}
+
+/// Trimmed body of the entry's `Now` section, if present and non-empty.
+pub(super) fn now_section(body: &str) -> Option<String> {
+    let now = entry_section_heading(body, "Now")?;
+    let occurrence = parse_all_headings(body)
+        .iter()
+        .filter(|h| h.text == now.text && h.line <= now.line)
+        .count();
+    let found =
+        extract_markdown_section(body, HeadingQuery::new(&now.text, Some(occurrence))).ok()?;
+    let text = found
+        .content
+        .split_once('\n')
+        .map_or("", |(_, rest)| rest)
+        .trim_matches('\n')
+        .trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Unique session identifiers recorded in an entry's frontmatter `session` or `sessions` fields.
+pub(super) fn entry_sessions(meta: &crate::librarian::lifecycle::entry::EntryMeta) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push = |s: &str| {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    };
+    if let Some(s) = meta.fields.get("session").and_then(Value::as_str) {
+        push(s);
+    }
+    if let Some(arr) = meta.fields.get("sessions").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                push(s);
+            }
+        }
+    }
+    out
+}
+
+/// Read an entry file on disk, returning `(file_bytes, parsed_body)`.
+pub(super) fn read_entry_body_and_bytes(root: &Path, rel_path: &str) -> (usize, Option<String>) {
+    let Ok(raw) = std::fs::read_to_string(root.join(rel_path)) else {
+        return (0, None);
+    };
+    let bytes = raw.len();
+    let body = crate::markdown::frontmatter::parse(&raw)
+        .ok()
+        .map(|(_, b)| b.to_string());
+    (bytes, body)
+}
+
 pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
     list_in(root, key, args, json, true)
 }
@@ -643,14 +735,25 @@ pub(super) fn list_in(
         let entries: Vec<_> = shown
             .iter()
             .map(|row| {
+                let (bytes, body) = read_entry_body_and_bytes(root, &row.node.rel_path);
+                let now = body.as_deref().and_then(now_section);
+                let summary = body.as_deref().and_then(first_sentence);
+                let sessions = entry_sessions(&row.node.meta);
                 let mut entry = json!({
                     "key": row.node.key.as_str(),
                     "status": row.node.meta.status,
                     "title": row.node.meta.title,
                     "kind": row.node.meta.entry_kind,
+                    "created": row.node.meta.created.to_string(),
+                    "status_since": row.node.meta.status_since.to_string(),
                     "path": row.node.rel_path,
                     "archived": row.node.archived,
                     "tags": row.node.meta.tags,
+                    "fields": row.node.meta.fields,
+                    "bytes": bytes,
+                    "now": now,
+                    "sessions": sessions,
+                    "summary": summary,
                 });
                 let values = rank_values(
                     ranking,
@@ -668,6 +771,7 @@ pub(super) fn list_in(
             })
             .collect();
         let mut value = json!({
+            "schema_version": super::READ_SCHEMA_VERSION,
             "shown": true,
             "key": key,
             "tag": opts.tag,
@@ -1005,16 +1109,30 @@ fn show_in(
         None => node.rel_path.to_string(),
     };
     let stdout = if json {
+        let now = now_section(body);
+        let summary = first_sentence(body);
+        let sessions = entry_sessions(&node.meta);
+        let bytes = std::fs::metadata(root.join(&node.rel_path))
+            .map(|m| m.len() as usize)
+            .unwrap_or(body.len());
         let mut value = json!({
+            "schema_version": super::READ_SCHEMA_VERSION,
             "shown": true,
             "key": node.key.as_str(),
             "status": status,
+            "created": node.meta.created.to_string(),
             "status_since": since.to_string(),
             "metadata": metadata,
+            "fields": node.meta.fields,
             "kind": kind,
             "title": node.meta.title,
             "path": shown_path,
             "archived": node.archived,
+            "bytes": bytes,
+            "body": body,
+            "now": now,
+            "sessions": sessions,
+            "summary": summary,
             "section": section,
             "text": text,
             "sections": headings,
@@ -2961,19 +3079,29 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.ends_with("}\n") && out.stdout.matches('\n').count() == 1);
         let v = parse(&out);
+        assert_eq!(v["schema_version"], super::super::READ_SCHEMA_VERSION);
         assert_eq!(v["shown"], true);
         assert_eq!(v["key"], "k");
         assert_eq!(v["entries"].as_array().unwrap().len(), 2);
+        let entry0 = &v["entries"][0];
+        assert!(entry0["bytes"].as_u64().unwrap() > 0, "{entry0}");
         assert_eq!(
-            v["entries"][0],
-            serde_json::json!({
+            entry0,
+            &serde_json::json!({
                 "key": "2026-11-05-new",
                 "status": "open",
                 "title": "New one",
                 "kind": "f",
+                "created": "2026-11-05",
+                "status_since": "2026-11-05",
                 "path": "docs/boxes/k/k/2026-11-05-new.md",
                 "archived": false,
                 "tags": [],
+                "fields": {},
+                "bytes": entry0["bytes"],
+                "now": null,
+                "sessions": [],
+                "summary": null,
             })
         );
         assert_eq!(
@@ -3805,18 +3933,27 @@ mod tests {
         };
         let now = json_of(&["new"]);
         let headings = serde_json::json!(["## Goal", "## Now", "## Notes"]);
+        assert!(now["bytes"].as_u64().unwrap() > 0, "{now}");
         assert_eq!(
             now,
             serde_json::json!({
+                "schema_version": super::super::READ_SCHEMA_VERSION,
                 "shown": true,
                 "key": "2026-11-05-new",
                 "status": "open",
+                "created": "2026-11-05",
                 "status_since": "2026-11-05",
                 "metadata": {"created": "2026-11-05", "status_since": "2026-11-05"},
+                "fields": {},
                 "kind": "f",
                 "title": "New one",
                 "path": "docs/boxes/k/k/2026-11-05-new.md",
                 "archived": false,
+                "bytes": now["bytes"],
+                "body": "## Goal\n\ng\n\n## Now\n\nnow text\n\n## Notes\n\nn\n",
+                "now": "now text",
+                "sessions": [],
+                "summary": "g",
                 "section": "Now",
                 "text": "now text",
                 "sections": headings,

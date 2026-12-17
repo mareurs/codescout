@@ -2002,6 +2002,87 @@ async fn rewrite(
 /// result back with `status` when one is given. `path` and `box_key` only word the refusals: a
 /// refusal of `change` names the entry and the box. The decision verbs (`decisions.rs`) call it
 /// for an entry that a box key and a title cannot name (one in an archived stream folder).
+/// Whether `path` is a regular (non-symlink) file inside `root` that git ignores.
+fn is_gitignored_regular_file(root: &Path, path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(root)
+        .arg("check-ignore")
+        .arg("-q")
+        .arg("--")
+        .arg(rel);
+    for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+        cmd.env_remove(var);
+    }
+    cmd.status().is_ok_and(|s| s.success())
+}
+
+/// Atomically rewrite a git-ignored entry file on disk when the derived index skips it.
+fn rewrite_gitignored_entry(
+    path: &Path,
+    box_key: &str,
+    status: Option<&str>,
+    cap: Option<u32>,
+    change: impl FnOnce(&str) -> Result<String>,
+) -> Result<usize> {
+    let raw = std::fs::read_to_string(path)?;
+    let (fm_opt, body) = crate::markdown::frontmatter::parse(&raw)?;
+    let mut scope = format!("entry `{}` of box `{box_key}`", path.display());
+    if let Some(line) = body_start_line(&path.display().to_string(), body) {
+        scope.push_str(&format!(" (line 1 of its body is line {line} of the file)"));
+    }
+    let new_body = change(body).map_err(|e| in_scope(&scope, e))?;
+    let new_len = new_body.trim().len();
+    if let Some(cap) = cap.filter(|_| status.is_none()) {
+        if new_len > cap as usize && new_len > body.trim().len() {
+            return Err(refuse(
+                format!(
+                    "the change would make the entry `{}` {new_len} B, and box `{box_key}` caps an \
+                           entry at {cap} B",
+                    path.display()
+                ),
+                "move a section to a new entry with add, and link it from this one",
+            ));
+        }
+    }
+    let rendered = match (status, fm_opt) {
+        (Some(next_status), Some(mut fm)) => {
+            let today = chrono::Utc::now()
+                .date_naive()
+                .format("%Y-%m-%d")
+                .to_string();
+            let prev = fm.status.as_deref().unwrap_or("open").to_string();
+            fm.status = Some(next_status.to_string());
+            fm.extra.insert("status_since".to_string(), json!(today));
+            let line = format!("{today} {prev} -> {next_status} codescout:cli");
+            match fm.extra.get_mut("log") {
+                Some(Value::Array(items)) => items.push(json!(line)),
+                _ => {
+                    fm.extra.insert("log".to_string(), json!([line]));
+                }
+            }
+            crate::markdown::frontmatter::write(&fm, &new_body)
+        }
+        _ => crate::markdown::frontmatter::replace_body(&raw, &new_body).unwrap_or(new_body),
+    };
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("entry path has no parent directory: {}", path.display()))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::Write::write_all(&mut tmp, rendered.as_bytes())?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(new_len)
+}
+
 pub(super) async fn rewrite_entry(
     door: &dyn DocDoor,
     box_key: &str,
@@ -2011,9 +2092,19 @@ pub(super) async fn rewrite_entry(
     cap: Option<u32>,
     change: impl FnOnce(&str) -> Result<String>,
 ) -> Result<usize> {
-    let got = door
+    let got = match door
         .call(json!({ "action": "get", "id": id, "full": true }))
-        .await?;
+        .await
+    {
+        Ok(got) => got,
+        Err(err) => {
+            let p = Path::new(path);
+            if is_gitignored_regular_file(door.root(), p) {
+                return rewrite_gitignored_entry(p, box_key, status, cap, change);
+            }
+            return Err(err);
+        }
+    };
     // A body `doc(get)` cut short must never be written back: the rest of it would be lost.
     if got.get("overflow").is_some_and(|o| !o.is_null()) {
         return Err(refuse(
