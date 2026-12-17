@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: 'SRI-15: Wire the eight unannotated guides into section-grain `get_guide`'
+closed: 2026-12-17
 created: 2026-11-25
 entry_kind: task
 log:
 - '2026-11-25 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-25
+- '2026-12-17 open -> dropped codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 **Old id:** SRI-15
@@ -136,3 +138,7 @@ syntactically valid shape that can never match a live call and the section then 
 being delivered — the exact failure this feature exists to prevent. And the delivered-bytes
 figure must be **re-measured** afterwards rather than asserted: the mechanism can be wired
 correctly and still deliver everything if the keys do not match real call names.
+
+## Closed
+
+Swept 2026-12-17. Superseded by the segment-and-box move: src/prompts/guides/*.md hold @seg markers and no serves lines, and the text with its serves declarations moved to docs/boxes/context-engineering/composition/files/ (348b55430, 3fab9d06f). The premise of eight unannotated guides is gone.
