@@ -122,6 +122,7 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
 ///
 /// A database still in rollback-journal mode (an old file no server has opened since) does not
 /// follow the settings above as described; every server open of `open_db` sets WAL again.
+#[allow(clippy::too_many_arguments)]
 pub fn record_call(
     project: &CurrentProject,
     tool: &str,
@@ -130,6 +131,7 @@ pub fn record_call(
     latency_ms: i64,
     cc_session_id: Option<&str>,
     result: &anyhow::Result<Value>,
+    output_bytes: Option<i64>,
 ) -> anyhow::Result<bool> {
     let (root, db_root) = roots_of(project);
     let db_root = db_root.as_path();
@@ -174,14 +176,8 @@ pub fn record_call(
             None
         };
 
-        // The bytes a caller received, when the caller names them in its result (a box run
-        // does: `output_bytes` is the length of its stdout). A result without the key
-        // records none; NULL reads "not recorded".
-        let output_bytes = result
-            .as_ref()
-            .ok()
-            .and_then(|v| v.get("output_bytes"))
-            .and_then(Value::as_i64);
+        // `output_bytes` is the length of what the caller printed, named by the caller; NULL
+        // reads "not recorded".
         db::insert_record(
             &conn,
             &door_tool_name(tool),
@@ -320,6 +316,13 @@ pub fn record_run(
     cc_session_id: Option<&str>,
     result: &anyhow::Result<Value>,
 ) -> anyhow::Result<bool> {
+    // The bytes a run printed, when it names them in its result (a box run does: `output_bytes`
+    // is the length of its stdout). A result without the key records none.
+    let output_bytes = result
+        .as_ref()
+        .ok()
+        .and_then(|v| v.get("output_bytes"))
+        .and_then(Value::as_i64);
     record_call(
         &project_of(root),
         tool,
@@ -328,6 +331,7 @@ pub fn record_run(
         latency_ms,
         cc_session_id,
         result,
+        output_bytes,
     )
 }
 
@@ -597,6 +601,7 @@ mod tests {
             7,
             session,
             &result,
+            None,
         )
         .unwrap()
     }
@@ -613,6 +618,7 @@ mod tests {
             7,
             Some("s1"),
             &Ok(json!({"id": "x"})),
+            None,
         )
         .unwrap();
         assert!(wrote);
@@ -743,6 +749,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         );
         assert!(out.is_err(), "a database that cannot be written is an Err");
     }
@@ -758,6 +765,7 @@ mod tests {
             1,
             Some("s1"),
             &Ok(json!({})),
+            None,
         )
         .unwrap();
         assert!(!wrote);
@@ -792,6 +800,7 @@ mod tests {
             1,
             Some("s1"),
             &Ok(json!({"id": "x"})),
+            None,
         )
         .unwrap();
         assert!(wrote);
@@ -1118,6 +1127,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         )
         .unwrap();
         assert!(wrote);
@@ -1162,6 +1172,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         );
         assert!(matches!(out, Ok(true)), "{out:?}");
 
@@ -1195,6 +1206,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         );
         let elapsed = started.elapsed();
         holder.execute_batch("ROLLBACK;").unwrap();
@@ -1242,6 +1254,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         );
         holder.execute_batch("ROLLBACK;").unwrap();
         drop(holder);
@@ -1322,6 +1335,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         );
         assert!(matches!(wrote, Ok(true)), "{wrote:?}");
         assert_eq!(count_rows(dir.path()), 1);
@@ -1371,6 +1385,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         );
         let took = started.elapsed();
         holder.execute_batch("ROLLBACK;").unwrap();
@@ -1456,6 +1471,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         );
         let elapsed = started.elapsed();
         reader.execute_batch("ROLLBACK;").unwrap();
@@ -1503,6 +1519,7 @@ mod tests {
                 1,
                 None,
                 &Ok(json!({})),
+                None,
             )
             .unwrap();
             assert!(wrote);
@@ -1550,6 +1567,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         )
         .unwrap();
         assert!(!wrote);
@@ -1602,6 +1620,7 @@ mod tests {
             1,
             None,
             &Ok(json!({})),
+            None,
         )
         .unwrap();
         assert!(wrote);

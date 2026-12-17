@@ -241,12 +241,28 @@ impl<'a> CallRecord<'a> {
         }
     }
 
+    /// The milliseconds since the call started.
+    fn elapsed_ms(&self) -> i64 {
+        i64::try_from(self.timer.elapsed().as_millis()).unwrap_or(i64::MAX)
+    }
+
     /// Write the row. A failure to write goes to stderr and never changes what is printed.
     fn write(&self, input: &Value, result: &anyhow::Result<Value>) {
-        let latency_ms = i64::try_from(self.timer.elapsed().as_millis()).unwrap_or(i64::MAX);
+        self.write_after(input, result, self.elapsed_ms());
+    }
+
+    /// [`CallRecord::write`] with the latency given, for a caller that adds to the answer after
+    /// the tool returned. `output_bytes` is the length of the answer the door prints for `Ok`
+    /// (`Value::to_string`, the text of [`outcome_of_result`]); an error records none, as the
+    /// box door does.
+    fn write_after(&self, input: &Value, result: &anyhow::Result<Value>, latency_ms: i64) {
         let Some(project) = self.project.as_ref() else {
             return;
         };
+        let output_bytes = result
+            .as_ref()
+            .ok()
+            .and_then(|answer| i64::try_from(answer.to_string().len()).ok());
         if let Err(e) = crate::usage::door::record_call(
             project,
             self.tool,
@@ -255,6 +271,7 @@ impl<'a> CallRecord<'a> {
             latency_ms,
             self.cc_session_id.as_deref(),
             result,
+            output_bytes,
         ) {
             tracing::warn!("the usage record of this call was not written: {e:#}");
         }
@@ -697,14 +714,16 @@ async fn run_recorded_tail(
     normalize_params(&mut input, librarian_param_aliases(tool));
 
     // From here the call reaches the tool: a refusal at the lock is a failed call and is recorded
-    // with it. The recording sits after the tool returns and before the answer is built, so it
-    // never changes what is printed (a failure of its own goes to stderr).
-    let result = run_tool(ctx, tool, inner, input.clone()).await;
-    record.write(&annotated(&input, filled, encoded, via), &result);
-    // After the record, so the guide never changes what the usage row holds.
-    result.map(|mut answer| {
+    // with it. The recording never changes what is printed (a failure of its own goes to stderr).
+    let mut result = run_tool(ctx, tool, inner, input.clone()).await;
+    // The latency is the tool's: taken before the guide and the teach lines are added.
+    let latency_ms = record.elapsed_ms();
+    // The guide and the teach lines are part of what the agent receives, so they come before the
+    // record measures the answer (`output_bytes`). They never change the rest of the row: it holds
+    // the input and the outcome, and both are fixed by now.
+    if let Ok(answer) = result.as_mut() {
         attach_door_guide(
-            &mut answer,
+            answer,
             tool,
             &input,
             record.cc_session_id.as_deref(),
@@ -714,15 +733,20 @@ async fn run_recorded_tail(
             .ok()
             .and_then(|d| crate::librarian::current_project::lookup_git_root(&d));
         attach_door_teach(
-            &mut answer,
+            answer,
             tool,
             &input,
             record.cc_session_id.as_deref(),
             record.hints_dir.clone(),
             root.as_deref(),
         );
-        answer
-    })
+    }
+    record.write_after(
+        &annotated(&input, filled, encoded, via),
+        &result,
+        latency_ms,
+    );
+    result
 }
 
 /// The write lock for a call the server would also treat as a write (held until the tool body
@@ -1759,6 +1783,110 @@ mod server_family_tests {
         let mut stmt = conn.prepare("SELECT tool_name FROM tool_calls").unwrap();
         let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
         rows.map(Result::unwrap).collect()
+    }
+
+    /// The `output_bytes` column of every row, oldest first; NULL reads "not recorded".
+    fn output_bytes_of(dir: &tempfile::TempDir) -> Vec<Option<i64>> {
+        let conn = rusqlite::Connection::open(dir.path().join(".codescout/usage.db")).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT output_bytes FROM tool_calls ORDER BY id")
+            .unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, Option<i64>>(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    }
+
+    // mutation: leave `output_bytes` out of `CallRecord::write`, or measure the input instead of
+    // the answer. FR-3 (`usage.db` cannot show what the agent saw): a `codescout call` row of a
+    // server tool carried no `output_bytes` while a `codescout box` row did.
+    #[tokio::test]
+    async fn a_server_call_records_the_bytes_it_prints() {
+        let (dir, lctx) = project_with_usage_db();
+        let ctx = crate::cli::tool_ctx::server_tool_ctx(dir.path())
+            .await
+            .unwrap();
+        let stub = Stub {
+            name: "search_by_description",
+            answer: json!({"results": ["x".repeat(321)]}),
+        };
+        let out = call_server_tool(
+            &stub,
+            &ctx,
+            lctx.current_project.clone(),
+            r#"{"query":"q"}"#,
+            &[],
+            false,
+            &mut std::io::empty(),
+        )
+        .await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(
+            output_bytes_of(&dir),
+            [Some(i64::try_from(out.stdout.len()).unwrap())],
+            "the column is the length of the stdout the door printed"
+        );
+    }
+
+    // mutation: record the bytes of an error body too. A failed call prints a body, but the
+    // column answers "what the tool returned", and the box door records none for an error.
+    #[tokio::test]
+    async fn a_refused_call_records_no_output_bytes() {
+        let (dir, _ctx) = project_with_usage_db();
+        let args = args_for("search_by_description", r#"{"query":""}"#, dir.path());
+        let out = outcome_of(&args).await;
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert_eq!(output_bytes_of(&dir), [None]);
+    }
+
+    // mutation: write the row before `attach_door_guide` and `attach_door_teach` run, or measure
+    // the tool's answer alone. The guide and the teach lines are part of what the agent saw.
+    #[tokio::test]
+    async fn a_doc_call_records_the_bytes_with_the_guide_it_carries() {
+        let (dir, ctx) = project_with_usage_db();
+        // `doc` reads come from the derived index, which a repository opts into with a committed
+        // root `.gitignore` line.
+        std::fs::remove_dir_all(dir.path().join(".git")).unwrap();
+        std::fs::write(dir.path().join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+        for args in [
+            vec!["init", "-q"],
+            vec!["add", ".gitignore"],
+            vec![
+                "-c",
+                "user.email=t@example.test",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-q",
+                "-m",
+                "opt in",
+            ],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(dir.path())
+                .status()
+                .unwrap();
+            assert!(status.success(), "control: git {args:?}");
+        }
+        let ledger = dir.path().join("guide_hints");
+        let answer = run_recorded_in(
+            &ctx,
+            "doc",
+            json!({"action": "find", "kind": "bug"}),
+            "doc-verb",
+            Some("sess".to_string()),
+            Some(ledger),
+        )
+        .await
+        .expect("a find over an empty project answers");
+        assert!(
+            answer.get("_guide").is_some(),
+            "control: the first doc call of a session carries the guide: {answer}"
+        );
+        assert_eq!(
+            output_bytes_of(&dir),
+            [Some(i64::try_from(answer.to_string().len()).unwrap())],
+            "the column counts the answer as the agent received it, guide included"
+        );
     }
 
     // mutation: route the answer through the output buffer, as the server's dispatcher does.
