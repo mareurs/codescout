@@ -27,7 +27,7 @@ use crate::markdown::frontmatter;
 
 /// An entry after its frontmatter change: the new document, and one line per `ref` value that was
 /// read as a bare key.
-pub(super) struct EntryUpdate {
+pub(crate) struct EntryUpdate {
     pub text: String,
     pub understood: Vec<String>,
 }
@@ -207,6 +207,30 @@ pub(super) fn entry_update(
         )
     })?;
     Ok(Some(EntryUpdate { text, understood }))
+}
+
+/// Apply a frontmatter-only update (`title`, `extra`, `status`, `tags`) to an entry document on
+/// disk, using the same validation and rendering rules as `doc(action="update")`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_entry_frontmatter(
+    root: &Path,
+    rel_path: &str,
+    original: &str,
+    title: Option<&str>,
+    extra: Option<&BTreeMap<String, Value>>,
+    status: Option<&str>,
+    tags: Option<&[String]>,
+    today: NaiveDate,
+    actor: &str,
+) -> Result<Option<EntryUpdate>> {
+    let patch = UpdatePatch {
+        status: status.map(str::to_string),
+        title: title.map(str::to_string),
+        tags: tags.map(|t| t.to_vec()),
+        extra: extra.cloned(),
+        ..Default::default()
+    };
+    entry_update(root, rel_path, original, &patch, today, actor)
 }
 
 /// Whether the entry text carries an `archived:` key in its frontmatter.
