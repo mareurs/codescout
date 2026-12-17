@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: box promote drops the source's own field values when the target declares the same fields, and a same-day source is refused in one repo but auto-suffixed in another
 created: 2026-12-15
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-15 inbox created codescout:a5e0a5d8-272a-495c-b0fb-f7cdc17533f8'
+- '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: a5e0a5d8-272a-495c-b0fb-f7cdc17533f8
 severity: low
-status_since: 2026-12-15
+status_since: 2026-12-17
 tool: box
 ---
 
@@ -18,5 +19,7 @@ tool: box
 Second: a source filed today. In a throwaway repo (scratchpad, template folder, no `--source`) the promote filed the new entry as "<title> (from ce/lessons)" with key `...-from-ce-lessons` and a note. In overseer the same shape of call (with `--source`) refused: "the new entry takes the title of the source; give it another". Not checked which input makes the difference.
 
 **What I did:** a Python script read `source:` and `marked_by:` from each source frontmatter and passed them as `--source`/`--marked_by`; for the 7 same-day sources it passed `--title "Harness: <title>"`, then `edit --title "<title>"` to give back the exact title (the key keeps the prefix).
+
+**Fixed 2026-12-17 (the field half):** branch `fix/friction-wave-4`, commit f46269c30, merged into experiments at 5c23c94f8. `promote` carries the source's value of every field the target also declares, unless a `--<field>` flag sets it or the target refuses the value, and a note names the fields carried. Test: `promote_carries_the_source_values_of_the_fields_the_target_also_declares`. The same-day source (the second half) is not reproduced: `steps` already retitles a collision to `<title> (from <box>)` when no `--title` was given; which input made overseer refuse is not checked. Not yet re-measured with scripts/friction-probe.py.
 
 **Worth keeping:** promote is a move (Iron Law F): carry every field value the target also declares, unless a `--<field>` overrides it. For a same-day source, take one behaviour in every repository; the lenient one (file it under a distinct key and say so in one line) is the one an agent expects.
