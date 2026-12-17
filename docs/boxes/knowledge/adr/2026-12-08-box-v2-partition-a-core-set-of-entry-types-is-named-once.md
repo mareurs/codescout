@@ -33,4 +33,4 @@ status_since: 2026-12-08
 
 **Scope:** Covers the partition of type and place. It does not cover retrieval, hook delivery or the migration path.
 
-**Unanchored:** a design direction; no code implements it yet. It overrides, by operator choice, the gate of [[2026-12-07-box-v2-is-deferred-kind-traits-leaf-and-composite-boxes]] (Box v2 after the evals).
+**Anchored in part (2026-12-17):** Box v2 phase 1 shipped the core types `bug`, `task`, `decision` and `law` and type-named collection readmes (commits `22f27c73c`, `ea1254537`); phases 2-5 stay open in `docs/superpowers/specs/2026-12-08-box-v2-types-and-roles-design.md`. This entry overrides, by operator choice (2026-12-08, session `97821387`, translated: "I would like to do Box v2 anyway"), the gate of [[2026-12-07-box-v2-is-deferred-kind-traits-leaf-and-composite-boxes]] only for the partition of type and place. The other ideas of that residual (composite box templates, box-level checks, `freeze`, `derived.db` projections) keep its gate.
