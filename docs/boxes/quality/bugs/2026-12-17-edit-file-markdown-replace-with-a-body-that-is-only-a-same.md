@@ -22,6 +22,10 @@ status_since: 2026-12-17
 
 When the replacement holds a heading and no body, and the old section had a body, refuse and say how to rename a heading: send the new heading line followed by the full body. Or answer with the count of body lines dropped. Applies CLAUDE.md "Parsers Over a Namespace": the parser owes an escape and a disambiguator.
 
+## Progress, 2026-12-17
+
+Fixed on branch `fix/replace-heading-only` (worktree `.worktrees/fix-replace-heading-only`), commit `47aa227821505586891c5d46c926dd4a7bbd332e`, patch-id `9d4e54598c8ffe8456ef3a6597f09f66e12ecf56`. `plan_section_edit` now refuses a same-level heading-only body over a non-empty section, names the line count, gives the rename call and accepts `force=true` for a deliberate wipe. Four tests in `src/tools/markdown/tests.rs` (the refusal failed before the guard, the other three pin what stays allowed). 307 tests of `tools::markdown`, `markdown::section_edit` and `librarian::tools::update` pass. Not merged: the full gate runs once at integration, and merging into `experiments` needs the operator's word.
+
 ## Source
 
 Friction F-10 of knowledge-log/embedder-stack-ops-session-log (2026-09-17, a 34-line plan section lost, recovered only from git). Verified still live by the D16 sweep of 2026-12-17.
