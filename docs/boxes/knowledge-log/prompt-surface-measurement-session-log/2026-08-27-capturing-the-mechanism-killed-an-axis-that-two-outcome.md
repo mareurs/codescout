@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: Capturing the mechanism killed an axis that two outcome-comparisons got wrong
+closed: 2026-12-17
 created: 2026-08-27
 entry_kind: win
-status_since: 2026-08-27
+log:
+- '2026-12-17 open -> promoted codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+status_since: 2026-12-17
 ---
 
 ## W-26 — Capturing the mechanism killed an axis that two outcome-comparisons got wrong
@@ -79,3 +82,7 @@ looks like it needs a control group while a capture looks self-evidently authori
 Awaiting promotion to CLAUDE.md in the amended form.
 
 **Index row:** | W-26 | Capturing the mechanism killed an axis that two outcome-comparisons got wrong | validated |
+
+## Closed
+
+**Promoted to:** docs/conventions/testing-discipline.md
