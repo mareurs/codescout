@@ -3642,6 +3642,7 @@ mod promote_dead_tests {
     /// [`SCRATCH_PROMOTE_BUDGET`] (1500 ms) before the first add ends, and the step then leaves
     /// every entry open with `time budget spent`. The budget is tested by
     /// `a_spent_budget_leaves_the_entries_open`, which passes its own.
+    // cap-class: NOT_A_CAP — a time bound that only lets a test step finish; no listing or result is shortened
     const TEST_BUDGET: Duration = Duration::from_secs(120);
 
     /// The `severity` field of the real `quality/frictions`: a required enum.
