@@ -6415,6 +6415,31 @@ fn differing_characters_line_names_the_slip_with_its_neighbours() {
     );
 }
 
+/// A blank line of `old_string` equals every blank line of the file, so a window of blank lines tied
+/// with the real near miss and won as the first. Blank lines carry no evidence of where the text is.
+/// `docs/boxes/quality/frictions/2026-12-17-edit-file-nearest-content-hint-shows-blank-lines-when-old.md`
+#[test]
+fn the_nearest_window_is_the_one_with_text_in_common_not_a_run_of_blank_lines() {
+    let mut file = String::from("}\n\n\n\nfn pad() {}\n");
+    for _ in 0..4 {
+        file.push_str("let filler = 0;\n");
+    }
+    file.push_str("    a();\n    b();\n");
+
+    let (start, end, text) = nearest_window_hint(&file, "    a();\n\n    b();").unwrap();
+
+    assert!(
+        text.contains("a();") && text.contains("b();"),
+        "the hint must name the lines that hold `a();` and `b();`, got lines {start}-{end}: {text:?}"
+    );
+}
+
+/// A window that shares only blank lines with `old_string` is no near miss at all.
+#[test]
+fn a_window_that_shares_only_blank_lines_is_no_hint() {
+    assert_eq!(nearest_window_hint("x\n\n\ny\n", "p\n\nq"), None);
+}
+
 #[test]
 fn differing_characters_line_names_a_character_the_agent_dropped() {
     let line = differing_characters_line("see `foo` now", 3, "see (`foo` now").unwrap();

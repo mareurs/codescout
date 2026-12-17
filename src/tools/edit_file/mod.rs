@@ -231,7 +231,8 @@ fn find_crlf_tolerant_windows(content: &str, old_string: &str) -> Vec<NormWindow
 
 /// Best-effort nearest window for an error hint when no unique normalized match
 /// exists. Returns (start_line, end_line, actual_text) of the content window with
-/// the highest count of normalized-matching lines against `old_string`.
+/// the highest count of normalized-matching lines against `old_string`. A blank line scores
+/// nothing: it equals every blank line of the file, so it says nothing about where the text is.
 fn nearest_window_hint(content: &str, old_string: &str) -> Option<(usize, usize, String)> {
     let old_lines = split_old_lines(old_string);
     let k = old_lines.len();
@@ -245,7 +246,10 @@ fn nearest_window_hint(content: &str, old_string: &str) -> Option<(usize, usize,
     let mut best: Option<(usize, usize)> = None; // (score, start_index)
     for i in 0..=(lines.len() - k) {
         let score = (0..k)
-            .filter(|&j| lines[i + j].trim() == old_lines[j].trim())
+            .filter(|&j| {
+                let wanted = old_lines[j].trim();
+                !wanted.is_empty() && lines[i + j].trim() == wanted
+            })
             .count();
         if best.is_none_or(|(b, _)| score > b) {
             best = Some((score, i));
