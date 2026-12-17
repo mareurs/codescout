@@ -47,7 +47,7 @@ one (`n_tools: 0`) sends `thinking: {"type": "disabled"}` outright. Only the age
 carries `adaptive`.
 
 See `llm-proxy:docs/issues/2026-08-27-harness-driven-claude-p-logs-empty-thinking.md` and
-`llm-proxy:docs/trackers/observability-instruments.md` for the instruments.
+`llm-proxy:docs/reference/observability-instruments.md` for the instruments.
 
 **Part of:** [[claude-code-stdio-mcp-server-environment]]
 

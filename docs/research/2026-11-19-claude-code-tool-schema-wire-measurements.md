@@ -124,7 +124,7 @@ The tools are in the llm-proxy project, not in this repository. Read them before
 - `scripts/capture_tool_schemas.py`: `serve` saves every request body in full. `report` sizes each tool, per agent type. This tracker's numbers come from it.
 - `scripts/record_shim.py`: the recording proxy that the script reuses. It keeps only counts.
 - `scripts/thinking_by_session.py`: what Langfuse received. It is not needed for tool sizes.
-- `docs/trackers/observability-instruments.md` in llm-proxy: what the proxy can and cannot see, and the routing trap. A profile pins `ANTHROPIC_BASE_URL`, so an export does not route a client.
+- `docs/reference/observability-instruments.md` in llm-proxy: what the proxy can and cannot see, and the routing trap. A profile pins `ANTHROPIC_BASE_URL`, so an export does not route a client.
 - `docs/research/claude-code-context-overhead.md` in llm-proxy: the older measurement, for version 2.1.126. Its Bash figure is out of date.
 - Proxy tool stripping: `STRIP_TOOLS` in the llm-proxy `.env`, and `scripts/proxy-override.sh` for one session.
 

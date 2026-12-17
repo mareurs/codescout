@@ -138,5 +138,5 @@ Read-only by default. These are the probes you already have without leaving the 
 6. If it lives in a sibling repo, add it to **Cross-repo** above *and* give that repo a
    tracker holding the usage and the traps — a probe reachable only by remembering it
    exists is not indexed. The worked example is
-   `llm-proxy:docs/trackers/observability-instruments.md`, which the codescout umbrella
+   `llm-proxy:docs/reference/observability-instruments.md`, which the codescout umbrella
    reaches via `doc(action="find", scope="umbrella", …)`.
