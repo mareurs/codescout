@@ -931,6 +931,20 @@ pub(crate) fn plan_scoped_edit<'q, Q: Into<crate::markdown::headings::HeadingQue
     let query = heading_query.into();
     let heading_query = query.text;
 
+    // An empty `old_string` matches at every offset, so it is never a locator. In an empty
+    // preamble it matched exactly once and wrote the corrective newline; elsewhere the
+    // ambiguity gate below refused it with a count that blamed the wrong thing. `edit_file`'s
+    // text grammar already refuses it the same way.
+    // docs/boxes/quality/frictions/2026-12-17-edit-file-markdown-edit-with-heading-and-an-empty-old-string.md
+    if old_string.is_empty() {
+        return Err(RecoverableError::with_hint(
+            "old_string must not be empty",
+            "To add text to a section use action=\"insert_after\" or \"replace\"; to prepend \
+             to a file use insert: \"prepend\".",
+        )
+        .into());
+    }
+
     let (sec_start, sec_end, diag_label) = if heading_query == PREAMBLE_SENTINEL {
         let sec_end = parse_all_headings(content)
             .first()

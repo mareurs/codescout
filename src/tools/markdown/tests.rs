@@ -1831,6 +1831,33 @@ fn scoped_edit_preamble_sentinel_with_no_headings_targets_whole_content() {
     assert_eq!(result, "just text\nno headings at all\n");
 }
 
+// An empty `old_string` matches at every offset. Against an EMPTY preamble (a file whose first
+// line is a heading) it matches exactly once, so the ambiguity gate stays silent and the edit
+// "succeeds" by splicing the corrective trailing newline into the file. In a non-empty section it
+// matches len+1 times and the refusal blames ambiguity instead of the empty string.
+// docs/boxes/quality/frictions/2026-12-17-edit-file-markdown-edit-with-heading-and-an-empty-old-string.md
+#[test]
+fn scoped_edit_refuses_an_empty_old_string_in_an_empty_preamble() {
+    let content = "# Title\n\nbody\n";
+    let err = perform_scoped_edit(content, "^", "", "", false)
+        .expect_err("an empty old_string must be refused, not applied as a newline write");
+    assert!(
+        err.to_string().contains("old_string must not be empty"),
+        "the refusal must name the empty old_string: {err}"
+    );
+}
+
+#[test]
+fn scoped_edit_names_the_empty_old_string_not_ambiguity_in_a_named_section() {
+    let content = "## A\n\nbody\n";
+    let err = perform_scoped_edit(content, "## A", "", "x", false).unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("old_string must not be empty"),
+        "a refusal that blames ambiguity sends the caller to the wrong fix: {msg}"
+    );
+}
+
 #[test]
 fn scoped_edit_miss_surfaces_rich_diagnostic() {
     let doc = "## State\n\n_Last refresh: `ddf8215`_\n";

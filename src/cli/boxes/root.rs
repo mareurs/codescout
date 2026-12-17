@@ -47,6 +47,17 @@ pub fn is_reserved_key(word: &str) -> bool {
     RESERVED_KEYS.contains(&word) || core::is_core(word)
 }
 
+/// Whether `word` names a box or a collection of this repository: a word that is not a flag, and
+/// either a live box key or an address that [`collection::resolve`] finds. `list <word>` lists that
+/// target instead of the root ledger.
+///
+/// [`collection::resolve`]: crate::librarian::lifecycle::collection::resolve
+pub(super) fn names_a_target(root: &Path, word: &str) -> bool {
+    !word.starts_with('-')
+        && (super::names::as_box_key(root, word).is_some()
+            || crate::librarian::lifecycle::collection::resolve(root, word).is_ok())
+}
+
 /// `args` moved one place when its key is a core verb other than `help` (which stays `codescout box
 /// help`). A root script stem is never moved here: it runs as a root verb, with no ledger.
 /// The moved call has `key` [`ROOT_LEDGER`], `verb` the word, `args` the old verb (when there was
@@ -106,9 +117,12 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
              reserved), or use codescout box {ROOT_LEDGER} {word}"
         ));
     }
-    // `find`, and `list` with a filter (read as a `find`), search every box and never read the ledger.
+    // `find`, and `list` with a filter (read as a `find`), search every box and never read the ledger;
+    // `list <collection>` lists that collection and never reads it either ([`names_a_target`]).
     let searches_every_box = args.verb.as_deref() == Some("find")
-        || (args.verb.as_deref() == Some("list") && super::read::asks_a_filter(&args.args));
+        || (args.verb.as_deref() == Some("list") && super::read::asks_a_filter(&args.args))
+        || (args.verb.as_deref() == Some("list")
+            && args.args.first().is_some_and(|w| names_a_target(root, w)));
     let needs_ledger = !asks_for_help && !searches_every_box;
     (needs_ledger && !is_live_collection(root, ROOT_LEDGER)).then(|| {
         let mut reason = format!(
