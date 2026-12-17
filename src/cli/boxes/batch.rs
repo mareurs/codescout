@@ -487,10 +487,14 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
                 "{path} was deleted after its last record; commit the deletion by hand to settle \
                  it, or restore the file with `git cat-file -p {post} > {path}`"
             ),
-            _ => format!(
-                "the working file changed after its last record; commit {path} by hand to settle \
-                 it"
-            ),
+            _ => {
+                let file = super::promote::quoted(path);
+                let message = super::promote::quoted(&format!("docs: {path}"));
+                format!(
+                    "the working file changed after its last record; commit {path} by hand to \
+                     settle it: git add -- {file} && git commit -m {message} -- {file}"
+                )
+            }
         });
     }
     Verdict::Eligible
@@ -629,6 +633,20 @@ mod tests {
         assert!(reason.contains("working file changed"), "{reason}");
         assert!(reason.contains("last record"), "{reason}");
         assert!(reason.contains("commit d/a.md by hand"), "{reason}");
+    }
+
+    // An agent that edits the entry it just added with `edit_file` has no record for that edit. The
+    // reason prints the one line that settles it, so the way out is one call, not five.
+    // docs/boxes/quality/frictions/2026-12-14-box-add-then-edit-file-on-the-same-entry-flush-refuses-with.md
+    #[test]
+    fn an_unrecorded_edit_prints_the_line_that_commits_it() {
+        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1))]);
+        let reason = stuck(judge(&c, &Blob::Absent, &id("edited"), &never));
+        assert!(
+            reason.contains("git add -- d/a.md && git commit -m"),
+            "the reason must print the line to run: {reason}"
+        );
+        assert!(reason.contains("-- d/a.md"), "{reason}");
     }
 
     #[test]
