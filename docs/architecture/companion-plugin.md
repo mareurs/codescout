@@ -11,7 +11,7 @@ prompt, compaction and Stop hooks Claude Code runs as commands) and the mod it n
 
 ## What it does (headline hooks)
 
-- `SessionStart` hook (`hooks/session-start.mjs`) — injects tool guidance + memory hints into every session; also emits a tracker-hygiene overdue nudge (reads `next-sweep-due` from `docs/trackers/tracker-hygiene-log.md`)
+- `SessionStart` hook (`hooks/session-start.mjs`) — injects tool guidance + memory hints into every session; also emits a tracker-hygiene nudge: sweep overdue (the greatest `next_sweep_due` in the hygiene box) or, between sweeps, the running collections that hold entries past their `stale_after` (rows cached once a day by `hooks/d16-refresh.mjs`)
 - `SubagentStart` hook (`hooks/subagent-guidance.mjs`) — same for all subagents
 - Tool hooks in the mod (`hooks/register.ts`, `tool.call` on `Grep|Glob|Read|Bash|Edit|Write`, guard group `core/pre-tool.mjs`) — **deny native Read/Grep/Glob/Edit/Write on source files and native Bash**, redirecting to codescout MCP tools. The mod also rewrites the native tools' descriptions to name the codescout tool (`tool.describe`), keeps the codescout tools out of ToolSearch's deferred list, and refuses `Monitor` where `run_command` can take its place. The mod runs in Claude Code's engine and needs no `node`; the `hooks` entries run `node`.
 
@@ -46,7 +46,7 @@ for ev,es in (d.get('hooks') or d).items():
 ```
 
 **SessionStart:**
-- `session-start.mjs` — injects tool guidance + memory hints into every session; also emits a tracker-hygiene overdue nudge (reads `next-sweep-due` from `docs/trackers/tracker-hygiene-log.md`).
+- `session-start.mjs` — injects tool guidance + memory hints into every session; also emits the tracker-hygiene nudge described above (the `hooks/d16-refresh.mjs` helper runs detector D16 detached, at most once a day).
 
 **SubagentStart:**
 - `subagent-guidance.mjs` — the same guidance for every subagent.
