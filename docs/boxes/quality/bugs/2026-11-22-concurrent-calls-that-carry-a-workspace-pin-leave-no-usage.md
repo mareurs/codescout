@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: investigating
+status: fixed
 title: concurrent calls that carry a workspace pin leave no usage.db row, and the recorder says nothing
+closed: 2026-12-17
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 investigating created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-29 edited:unverified codescout:anonymous'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+- '2026-12-17 investigating -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: high
-status_since: 2026-11-22
+status_since: 2026-12-17
 unverified: Which production writer holds the SQLite lock during dropped rows, and how often calls still exhaust both attempts after the recorder fix is deployed.
 ---
 
@@ -163,3 +165,15 @@ The full gate completed with formatting and Clippy green. Both Rust lanes repeat
 - `src/agent/mod.rs` `with_project_at`
 - `src/usage/db.rs` `open_db`
 - `docs/research/2026-11-09-parallel-tool-calls-transcript-mining.md`
+
+## Closed
+
+Re-measured 2026-12-17 on `.codescout/usage-dropped-rows.log` (427 lines) and `.codescout/usage.db`; the recorder retry `8ef1fb686` (2026-11-29, "MCP recorder fix") is in HEAD (`git merge-base --is-ancestor`).
+
+**Server tools.** The last lock drop of a server tool is 2026-11-28 18:28:47 (`grep`, build `f61499891`, 5007 ms), the day before the retry. Since 2026-11-29 the log holds 2 lines for server tools in 79,816 server rows (`tool_name` not `call:%` or `native:%`). Neither is a lock: both are `run_command` pinned to a worktree that no longer existed (`workspace pin ... is not an existing directory`, `wait_ms` 0, 2026-11-29 21:39 and 21:55).
+
+**The index did not do it alone.** 42 of the 58 slow lines (4.9 s or more) between 2026-11-13 and 2026-11-28 come from builds that contain `043ba4d06` (the index on `called_at`, checked with `git merge-base --is-ancestor`); 16 come from `+dirty` builds that are not in git. The statement "0 dropped rows with the index" in the Fix section rests on one day (2026-11-11) and is wrong for the following weeks. The retry is what ended them, or the lock holder went away; the data cannot tell which.
+
+**Door rows are a different thing.** 133 lines since 2026-11-29 are `call:box` (87) and `call:doc` (46), all with `wait_ms` of 273 or less. `src/usage/door.rs` documents it: a door call that finds the write lock held for more than 250 ms drops its row, an accepted cost. Rate on the busy days: 21 of 12,030 rows on 2026-12-14 (0.17%), 35 of 3,003 on 2026-12-15 (1.2%), 73 of 578 on 2026-12-04 (12.6%, a burst). No drop of any kind since 2026-12-15 11:12 UTC. A rate over `call:box` or `call:doc` rows is therefore low by that share.
+
+**Not shown.** Who held the lock for 5 s in November (the hold logs name the waiter and the statement time, not the holder). Whether a lock that outlasts both attempts of the retry can still drop a server row: no case in 18 days, no test that creates one beyond the 10 s probe of 2026-11-29. Why 2026-12-04 lost 12.6% of the door rows.
