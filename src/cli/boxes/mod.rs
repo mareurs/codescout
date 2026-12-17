@@ -747,10 +747,10 @@ fn asks_for_help(args: &BoxArgs) -> bool {
 /// among the arguments: for a core verb, and for any verb after the reserved keys `help`, `new`,
 /// `decisions` and `timeline`, those arguments are the binary's, so it counts. A script verb's
 /// arguments are the script's own.
-/// Whether `args` is a read-only `--json` call that must never auto-initialize repository state.
-fn is_read_only_json(args: &BoxArgs) -> bool {
+/// Whether `args` is a read-only `--json` call that must never sweep, write, commit, or
+/// auto-initialize repository state.
+pub(super) fn is_read_only_json(args: &BoxArgs) -> bool {
     if !wants_json(args)
-        || args.help
         || is_make(args)
         || scratch::is_scratch(args)
         || is_write(args)
@@ -760,7 +760,11 @@ fn is_read_only_json(args: &BoxArgs) -> bool {
     {
         return false;
     }
-    if is_meaning(args) {
+    if args.help
+        || asks_for_help(args)
+        || is_meaning(args)
+        || (args.key.is_some() && args.verb.as_deref() == Some("--full") && args.args.is_empty())
+    {
         return true;
     }
     matches!(
@@ -773,16 +777,7 @@ fn is_read_only_json(args: &BoxArgs) -> bool {
             | (Some(_), None)
             | (
                 Some(_),
-                Some(
-                    "list"
-                        | "show"
-                        | "find"
-                        | "decisions"
-                        | "timeline"
-                        | "changes"
-                        | "check"
-                        | "help",
-                ),
+                Some("list" | "show" | "find" | "decisions" | "timeline" | "check" | "help"),
             )
     )
 }
@@ -792,6 +787,8 @@ fn is_read_only_json(args: &BoxArgs) -> bool {
 /// repository (such as `help`, `new`, `umbrella`) return `false`.
 fn is_uninitialized_box_read(args: &BoxArgs, root: &Path) -> bool {
     if !is_read_only_json(args)
+        || args.help
+        || asks_for_help(args)
         || root
             .join(crate::librarian::lifecycle::layout::BOXES_DIR)
             .exists()
@@ -1610,7 +1607,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
             std::process::exit(out.code);
         }
     }
-    let skip_side_effects = read_only_json
+    let skip_usage = read_only_json
         && resolved_root
             .as_deref()
             .is_some_and(|root| !root.join(".codescout").exists());
@@ -1623,20 +1620,21 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     // skeleton comes first: the sweep and the view then see what it made.
     let skeleton_lines = skeleton::ensure(&args, &cwd).await;
     // The first box call of a session takes its `changes` baseline here, before the call acts, so
-    // what the call writes shows in the next `changes`.
-    if !skip_side_effects {
+    // what the call writes shows in the next `changes`. Read-only `--json` calls skip baseline
+    // writes, batched-box sweeps, and dead-scratch promotion so they never mutate git or disk state.
+    if !read_only_json {
         if let Some(root) = resolved_root.as_deref() {
             changes::ensure_baseline(&args, root, &session);
         }
     }
-    let sweep_lines = if skip_side_effects {
+    let sweep_lines = if read_only_json {
         Vec::new()
     } else {
         pending::sweep(&args, &cwd).await
     };
     // The root view only: the friction and residual entries of the scratch boxes of the sessions
     // that are gone go to their targets before the view reads the scratch boxes.
-    let promoted_lines = if skip_side_effects {
+    let promoted_lines = if read_only_json {
         Vec::new()
     } else {
         scratch::promote_dead(&args, &cwd, &session).await
@@ -1678,7 +1676,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         "scratch_promoted",
         &promoted_lines,
     );
-    if !skip_side_effects {
+    if !skip_usage {
         record_box_run(
             &args,
             &done,
@@ -3369,6 +3367,7 @@ mod tests {
                 "title": "L",
                 "kinds": ["f"],
                 "fields": [],
+                "field_values": {},
                 "required_fields": [],
                 "statuses": {"open": "open", "fixed": "terminal"},
                 "initial_status": "open",

@@ -238,11 +238,13 @@ impl Pending {
 /// The sweep of one `codescout box` call: the lines to show. A call that is `flush` sweeps already,
 /// a call that is `migrate` commits nothing and writes nothing in its dry run, so no sweep commits
 /// before it, a call that is `scratch` writes only outside the checkout and runs no git command, so
-/// no sweep commits for it, and a call whose root cannot be resolved is the call's own refusal.
+/// no sweep commits for it, a read-only `--json` call is strictly side-effect-free and never
+/// sweeps, and a call whose root cannot be resolved is the call's own refusal.
 pub(super) async fn sweep(args: &BoxArgs, cwd: &Path) -> Vec<String> {
     if super::flush::is_flush(args)
         || super::migrate::is_migrate(args)
         || super::scratch::is_scratch(args)
+        || super::is_read_only_json(args)
     {
         return Vec::new();
     }
@@ -518,6 +520,95 @@ mod tests {
         assert!(lines.is_empty(), "no sweep: line: {lines:?}");
         assert_eq!(t.g(&["rev-parse", "HEAD"]), head, "HEAD is unmoved");
         assert!(record_file(&t, "dead-1").exists(), "the record stays");
+    }
+
+    // mutation: drop `is_read_only_json` from the early return of `sweep`; a `--json` read call
+    // then commits the dead session's entry.
+    #[tokio::test]
+    async fn read_only_json_calls_sweep_nothing_and_commit_nothing() {
+        let due = || {
+            let t = repo();
+            write_as(&t, "dead-1", A, Some("a\n"), 1);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(record_file(&t, "dead-1"))
+                .unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(2 * 3600))
+                .unwrap();
+            t
+        };
+        let make = |key: Option<&str>, verb: Option<&str>, args: &[&str], json: bool| BoxArgs {
+            key: key.map(str::to_string),
+            verb: verb.map(str::to_string),
+            args: args.iter().map(|s| s.to_string()).collect(),
+            project: None,
+            json,
+            help: false,
+            root_form: false,
+        };
+        let t = due();
+        let head = t.g(&["rev-parse", "HEAD"]);
+        let reads = [
+            make(None, None, &[], true),
+            make(Some("l"), None, &[], true),
+            make(Some("l"), Some("--full"), &[], true),
+            make(Some("l"), Some("list"), &["--json"], false),
+            make(Some("l"), Some("show"), &["a", "--json"], false),
+            make(Some("l"), Some("find"), &["a", "--json"], false),
+            make(Some("decisions"), None, &["--json"], false),
+            make(
+                Some("decisions"),
+                Some("--at"),
+                &["2026-12-01", "--json"],
+                false,
+            ),
+            make(Some("timeline"), None, &["--json"], false),
+            make(
+                Some("timeline"),
+                Some("--since"),
+                &["2026-12-01", "--json"],
+                false,
+            ),
+            make(Some("l"), Some("check"), &["--json"], false),
+            make(
+                Some("changes"),
+                Some("--since"),
+                &["2026-12-01", "--json"],
+                false,
+            ),
+            make(Some("new"), None, &[], true),
+        ];
+        for call in &reads {
+            let lines = sweep(call, t.repo.path()).await;
+            assert!(lines.is_empty(), "read {call:?} swept: {lines:?}");
+            assert_eq!(t.g(&["rev-parse", "HEAD"]), head, "HEAD moved on {call:?}");
+            assert!(
+                record_file(&t, "dead-1").exists(),
+                "record gone on {call:?}"
+            );
+        }
+        // A collection script verb named `changes` is not a core read verb and still sweeps.
+        let t_script = due();
+        let before_script = commits(&t_script);
+        let script_lines = sweep(
+            &make(Some("l"), Some("changes"), &[], true),
+            t_script.repo.path(),
+        )
+        .await;
+        assert_eq!(
+            commits(&t_script),
+            before_script + 1,
+            "collection script verb `changes` must still sweep: {script_lines:?}"
+        );
+        // A `--json` write verb still sweeps.
+        let before = commits(&t);
+        let lines = sweep(
+            &make(Some("l"), Some("add"), &["--title", "Next"], true),
+            t.repo.path(),
+        )
+        .await;
+        assert_eq!(commits(&t), before + 1, "write verb swept: {lines:?}");
+        assert!(!record_file(&t, "dead-1").exists(), "record swept by write");
     }
 
     // mutation: leave the `linked_worktree` test in `sweep_at` (the worktree's dead records are then

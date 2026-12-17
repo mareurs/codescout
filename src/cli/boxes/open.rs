@@ -317,6 +317,14 @@ pub fn open_box(
             .iter()
             .map(|(name, class)| (name.clone(), json!(class.word())))
             .collect();
+        let field_values: serde_json::Map<String, Value> = schema
+            .fields
+            .iter()
+            .filter_map(|(name, ty)| match ty {
+                FieldType::Enum(values) => Some((name.clone(), json!(values))),
+                _ => None,
+            })
+            .collect();
         let mut value = json!({
             "schema_version": super::READ_SCHEMA_VERSION,
             "shown": true,
@@ -328,6 +336,7 @@ pub fn open_box(
                 "title": schema.title,
                 "kinds": schema.entry_kinds,
                 "fields": fields,
+                "field_values": field_values,
                 "required_fields": required,
                 "statuses": statuses,
                 "initial_status": schema.initial_status,
@@ -1374,7 +1383,8 @@ pub(super) struct ScratchSweep<'a> {
     pub now: SystemTime,
 }
 
-/// [`open_root`] with the scratch boxes given (`None`: no scratch report).
+/// [`open_root`] with the scratch boxes given (`None`: no scratch report). Under `--json`, scratch
+/// boxes are reported read-only (never expired or deleted).
 pub(super) fn open_root_in(
     root: &Path,
     exe: std::result::Result<&Path, &str>,
@@ -1382,7 +1392,7 @@ pub(super) fn open_root_in(
     json: bool,
     sweep: Option<&ScratchSweep<'_>>,
 ) -> Result<Outcome> {
-    let facts = gather_root(root, exe, today, sweep);
+    let facts = gather_root(root, exe, today, !json, sweep);
     let stdout = if json {
         root_json(&facts)
     } else {
@@ -1429,12 +1439,14 @@ impl RootFacts {
 }
 
 /// Read every fact of the root view: the index, the state of the repository, the boxes, the root
-/// ledger, the batched paths that wait, and the scratch boxes of `sweep`, whose expired ones it
-/// removes.
+/// ledger, the batched paths that wait, and the scratch boxes of `sweep`. When `expire_scratch` is
+/// `true` (text view), expired and empty scratch boxes are removed; when `false` (`--json`), they
+/// are reported read-only.
 fn gather_root(
     root: &Path,
     exe: std::result::Result<&Path, &str>,
     today: NaiveDate,
+    expire_scratch: bool,
     sweep: Option<&ScratchSweep<'_>>,
 ) -> RootFacts {
     let index = std::fs::read_to_string(root.join(ROOT_INDEX)).ok();
@@ -1473,7 +1485,11 @@ fn gather_root(
         runtime: runtime(root, today),
         boxes,
         scratch: sweep.map_or_else(Vec::new, |s| {
-            scratch::report_and_expire(s.boxes_dir, s.own, s.liveness, s.now)
+            if expire_scratch {
+                scratch::report_and_expire(s.boxes_dir, s.own, s.liveness, s.now)
+            } else {
+                scratch::report_only(s.boxes_dir, s.own, s.liveness, s.now)
+            }
         }),
         old_folders: super::root::old_folders_present(root),
     }
@@ -2047,7 +2063,35 @@ mod tests {
             "{text}"
         );
         let v: Value = serde_json::from_str(&open_s(&d, true).stdout).unwrap();
+        assert_eq!(
+            v["schema"]["fields"],
+            json!(["note", "related", "severity"])
+        );
+        assert_eq!(
+            v["schema"]["field_values"],
+            json!({"severity": ["high", "low"]})
+        );
         assert_eq!(v["schema"]["required_fields"], json!(["severity"]));
+    }
+
+    #[test]
+    fn schema_field_values_preserves_enum_order_and_is_empty_without_enums() {
+        let with_enums = "---\ntitle: S\nlifetime: ledger\nentry_kinds: [item]\nfields:\n  group:\n    type: enum\n    values: [zeta, alpha, middle]\n  reader:\n    type: scalar\n  tags_list:\n    type: list\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
+        let d = checkout(&[("docs/boxes/s/s/readme.md", with_enums.as_bytes())]);
+        let v: Value = serde_json::from_str(&open_s(&d, true).stdout).unwrap();
+        assert_eq!(
+            v["schema"]["fields"],
+            json!(["group", "reader", "tags_list"])
+        );
+        assert_eq!(
+            v["schema"]["field_values"],
+            json!({"group": ["zeta", "alpha", "middle"]})
+        );
+
+        let no_enums = "---\ntitle: S\nlifetime: ledger\nentry_kinds: [item]\nfields:\n  reader:\n    type: scalar\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
+        let d2 = checkout(&[("docs/boxes/s/s/readme.md", no_enums.as_bytes())]);
+        let v2: Value = serde_json::from_str(&open_s(&d2, true).stdout).unwrap();
+        assert_eq!(v2["schema"]["field_values"], json!({}));
     }
 
     const BAD: &[u8] = &[0xff, 0xfe, b'\n'];
@@ -2666,6 +2710,74 @@ mod tests {
         let all = v["scratch"].as_array().unwrap();
         assert_eq!(all.len(), 50, "{v}");
         assert!(all.iter().all(|s| s["action"] == "listed"), "{v}");
+    }
+
+    // mutation: pass `expire_scratch = true` on `--json` in `open_root_in`; `box --json` then
+    // deletes expired/terminal scratch boxes and writes `expired.tsv`.
+    #[test]
+    fn json_root_view_reports_scratch_boxes_without_expiring_or_removing_them() {
+        let t = batched();
+        let boxes = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let day = std::time::Duration::from_secs(86_400);
+        let expired_id = "exp00001-aaaa-bbbb-cccc-dddddddddddd";
+        let empty_id = "emp00001-aaaa-bbbb-cccc-dddddddddddd";
+        let expired_dir = boxes.path().join(expired_id);
+        scratch::add_for_test(&expired_dir, expired_id, "Old open note");
+        set_mtimes(&expired_dir, now - day * 20);
+        let empty_dir = boxes.path().join(empty_id);
+        scratch::add_for_test(&empty_dir, empty_id, "Done note");
+        drop_entries(&empty_dir);
+        set_mtimes(&empty_dir, now - day * 2);
+
+        let dead = |_: &str| Liveness::Dead;
+        let sweep = ScratchSweep {
+            boxes_dir: boxes.path(),
+            own: None,
+            liveness: &dead,
+            now,
+        };
+        let v: Value = serde_json::from_str(
+            &open_root_in(t.repo.path(), Err("none"), today(), true, Some(&sweep))
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        assert!(
+            expired_dir.is_dir(),
+            "expired scratch box must not be removed by --json"
+        );
+        assert!(
+            empty_dir.is_dir(),
+            "terminal scratch box must not be removed by --json"
+        );
+        assert!(
+            !boxes.path().join(resident::EXPIRED_LOG).exists(),
+            "{} must not be written by --json",
+            resident::EXPIRED_LOG
+        );
+        let listed = v["scratch"].as_array().unwrap();
+        assert_eq!(listed.len(), 1, "{v}");
+        assert_eq!(listed[0]["session"], expired_id, "{v}");
+        assert_eq!(listed[0]["action"], "listed", "{v}");
+
+        // Text root view still expires and removes dead scratch boxes as before.
+        let text = open_root_in(t.repo.path(), Err("none"), today(), false, Some(&sweep))
+            .unwrap()
+            .stdout;
+        assert!(
+            !expired_dir.is_dir(),
+            "text root view still expires old box: {text}"
+        );
+        assert!(
+            !empty_dir.is_dir(),
+            "text root view still removes empty box: {text}"
+        );
+        assert!(
+            boxes.path().join(resident::EXPIRED_LOG).is_file(),
+            "text root view writes {}",
+            resident::EXPIRED_LOG
+        );
     }
 
     // mutation: count the records of all sessions together, or print the whole session id.

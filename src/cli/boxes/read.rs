@@ -20,6 +20,7 @@ use super::topics::{declares_topics, topic_counts};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::error::RecoverableError;
 use crate::librarian::lifecycle::address::Address;
+use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
 use crate::librarian::lifecycle::entry::{class_of, revisit_due};
 pub(crate) use crate::librarian::lifecycle::listing::{rows, unparsed_only, unread_json, Row};
@@ -289,6 +290,8 @@ fn tie(wanted: &str, many: &[&Row<'_>]) -> String {
 struct ListArgs {
     status: Option<String>,
     all: bool,
+    /// Include full markdown `body` on each entry object in `--json` output.
+    full: bool,
     /// Keep the entries whose `tags` hold this word.
     tag: Option<String>,
     /// Keep the entries of these kinds (`--kind a,b`; a repeated flag adds kinds).
@@ -305,6 +308,7 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
     let mut out = ListArgs {
         status: None,
         all: false,
+        full: false,
         tag: None,
         kind: Vec::new(),
         fields: Vec::new(),
@@ -314,6 +318,7 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--all" => out.all = true,
+            "--full" => out.full = true,
             "--status" => set_status(&mut out.status, rest.next().map(String::as_str), &mut notes),
             "--tag" => set_tag(&mut out.tag, rest.next().map(String::as_str), &mut notes),
             "--kind" => set_kind(&mut out.kind, rest.next().map(String::as_str), &mut notes),
@@ -328,7 +333,7 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
                 (None, None, None) => {
                     let ignored = || {
                         format!(
-                            "ignored {}: `list` takes --all, --status S, --tag T, --kind K and \
+                            "ignored {}: `list` takes --all, --full, --status S, --tag T, --kind K and \
                              --<field> V; `find <text>` looks for a text",
                             clipped(other)
                         )
@@ -644,6 +649,12 @@ pub(super) fn list_in(
 ) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let (mut opts, mut notes) = list_args(&args);
+    if !json && opts.full {
+        notes.push(
+            "`--full` adds entry bodies to `--json` output only; pass `--json` or use `show <entry> --full`"
+                .to_string(),
+        );
+    }
     let loaded = load_collection_lenient(root, key)?;
     let node = loaded.node();
     if let Some(word) = opts.status.clone() {
@@ -739,6 +750,8 @@ pub(super) fn list_in(
                 let now = body.as_deref().and_then(now_section);
                 let summary = body.as_deref().and_then(first_sentence);
                 let sessions = entry_sessions(&row.node.meta);
+                let anchors: Vec<String> =
+                    row.node.meta.anchors.iter().map(Anchor::render).collect();
                 let mut entry = json!({
                     "key": row.node.key.as_str(),
                     "status": row.node.meta.status,
@@ -749,12 +762,16 @@ pub(super) fn list_in(
                     "path": row.node.rel_path,
                     "archived": row.node.archived,
                     "tags": row.node.meta.tags,
+                    "anchors": anchors,
                     "fields": row.node.meta.fields,
                     "bytes": bytes,
                     "now": now,
                     "sessions": sessions,
                     "summary": summary,
                 });
+                if opts.full {
+                    entry["body"] = json!(body);
+                }
                 let values = rank_values(
                     ranking,
                     fields,
@@ -1112,6 +1129,7 @@ fn show_in(
         let now = now_section(body);
         let summary = first_sentence(body);
         let sessions = entry_sessions(&node.meta);
+        let anchors: Vec<String> = node.meta.anchors.iter().map(Anchor::render).collect();
         let bytes = std::fs::metadata(root.join(&node.rel_path))
             .map(|m| m.len() as usize)
             .unwrap_or(body.len());
@@ -1124,6 +1142,7 @@ fn show_in(
             "status_since": since.to_string(),
             "metadata": metadata,
             "fields": node.meta.fields,
+            "anchors": anchors,
             "kind": kind,
             "title": node.meta.title,
             "path": shown_path,
@@ -3097,6 +3116,7 @@ mod tests {
                 "path": "docs/boxes/k/k/2026-11-05-new.md",
                 "archived": false,
                 "tags": [],
+                "anchors": [],
                 "fields": {},
                 "bytes": entry0["bytes"],
                 "now": null,
@@ -3132,6 +3152,57 @@ mod tests {
         let v = parse(&out);
         assert_eq!(v["done"], false);
         assert!(v["not_done"].as_str().unwrap().contains("bogus"));
+    }
+
+    #[test]
+    fn list_and_show_json_expose_anchors_and_list_full_includes_body() {
+        let r = Repo::new();
+        r.ledger("k");
+        let h1 = "a".repeat(64);
+        let h2 = "b".repeat(64);
+        let a1 = format!("src/first.rs#alpha sha256:{h1}");
+        let a2 = format!("src/second.rs sha256:{h2}");
+        r.write(
+            "docs/boxes/k/k/2026-11-05-anchored.md",
+            &format!(
+                "---\nentry_kind: f\ntitle: Anchored\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\nanchors:\n  - \"{a1}\"\n  - \"{a2}\"\n---\n**When:** on start.\n"
+            ),
+        );
+
+        let listed = parse(&call(&r, Some("k"), Some("list"), &[], false, true));
+        let e = &listed["entries"][0];
+        assert_eq!(e["anchors"], serde_json::json!([a1, a2]), "{e}");
+        assert!(e.get("body").is_none(), "default list omits body: {e}");
+
+        let listed_full = parse(&call(&r, Some("k"), Some("list"), &["--full"], false, true));
+        let ef = &listed_full["entries"][0];
+        assert_eq!(ef["anchors"], serde_json::json!([a1, a2]), "{ef}");
+        assert_eq!(ef["body"], "**When:** on start.\n", "{ef}");
+        assert!(
+            listed_full.get("notes").is_none(),
+            "--full must not trigger an ignored-flag note: {listed_full}"
+        );
+
+        let listed_full_text = call(&r, Some("k"), Some("list"), &["--full"], false, false);
+        assert_eq!(listed_full_text.code, 0, "{}", listed_full_text.stdout);
+        assert!(
+            listed_full_text
+                .stdout
+                .contains("note: `--full` adds entry bodies to `--json` output only"),
+            "text-mode list --full must note that --full is --json-only: {}",
+            listed_full_text.stdout
+        );
+
+        let shown = parse(&call(
+            &r,
+            Some("k"),
+            Some("show"),
+            &["anchored"],
+            false,
+            true,
+        ));
+        assert_eq!(shown["anchors"], serde_json::json!([a1, a2]), "{shown}");
+        assert_eq!(shown["body"], "**When:** on start.\n", "{shown}");
     }
 
     #[test]
@@ -3945,6 +4016,7 @@ mod tests {
                 "status_since": "2026-11-05",
                 "metadata": {"created": "2026-11-05", "status_since": "2026-11-05"},
                 "fields": {},
+                "anchors": [],
                 "kind": "f",
                 "title": "New one",
                 "path": "docs/boxes/k/k/2026-11-05-new.md",

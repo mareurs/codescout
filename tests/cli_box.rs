@@ -9751,14 +9751,37 @@ fn at_runs_before_the_sweep_and_the_skeleton_and_leaves_the_repository_untouched
     );
 }
 
-// mutation: print the sweep lines on stdout for every call; `l list --json` is then not JSON.
+// mutation: print the sweep lines on stdout for every call; a non-view `--json` write call is then not JSON.
 #[test]
 fn a_call_that_is_not_a_view_gets_its_sweep_lines_on_stderr_only() {
     let fx = fixture();
     opt_in(&fx);
     committing_box_as(&fx, "batched");
     age(&batched_entry_by(&fx, "s-dead"));
-    let out = boxed(&fx, &["l", "list", "--all", "--json"]);
+    // Read-only `--json` calls never sweep.
+    let read_out = boxed(&fx, &["l", "list", "--all", "--json"]);
+    assert_eq!(
+        read_out.status.code(),
+        Some(0),
+        "{}",
+        text(&read_out.stderr)
+    );
+    assert!(
+        !text(&read_out.stderr).contains("sweep:"),
+        "read-only --json must not sweep: {}",
+        text(&read_out.stderr)
+    );
+    // A non-view `--json` write call sweeps and puts its sweep lines on stderr only, keeping stdout JSON.
+    let out = boxed_in(
+        &fx,
+        Some("s-writer"),
+        &[
+            "--json",
+            "l",
+            "add",
+            r#"{"title":"Next entry","kind":"f","body":"body\n"}"#,
+        ],
+    );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     serde_json::from_str::<serde_json::Value>(&text(&out.stdout)).unwrap_or_else(|e| {
         panic!(

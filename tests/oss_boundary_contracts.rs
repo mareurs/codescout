@@ -1004,3 +1004,548 @@ fn start_locked_project_refuses_startup_without_project_flag() {
         "unexpected stderr: {stderr}"
     );
 }
+
+fn git_stdout(dir: &Path, args: &[&str]) -> String {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_PREFIX",
+    ] {
+        cmd.env_remove(var);
+    }
+    let out = cmd.output().expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn json_read_verbs_do_not_sweep_write_or_commit_pending_batched_work() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    std::fs::write(dir.path().join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    let col = dir.path().join("docs/boxes/l/l");
+    let col2 = dir.path().join("docs/boxes/l/two");
+    std::fs::create_dir_all(&col).unwrap();
+    std::fs::create_dir_all(&col2).unwrap();
+    std::fs::write(
+        dir.path().join("docs/boxes/l/readme.md"),
+        "---\nkind: box\nstatus: active\ntitle: L\n---\n\n# L\n",
+    )
+    .unwrap();
+    std::fs::write(
+        col.join("readme.md"),
+        "---\nkind: collection\nstatus: active\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\ncommit: batched\n---\n\n# L\n",
+    )
+    .unwrap();
+    std::fs::write(
+        col2.join("readme.md"),
+        "---\nkind: collection\nstatus: active\ntitle: Two\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# Two\n",
+    )
+    .unwrap();
+    git(dir.path(), &["add", ".gitignore", "docs/boxes"]);
+    git(dir.path(), &["commit", "-q", "-m", "init batched box"]);
+
+    // File one batched entry under a dead session so a sweep would commit it.
+    let added = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "l/l",
+            "add",
+            "--kind",
+            "f",
+            "--title",
+            "Pending batched item",
+            "--text",
+            "body",
+            "-",
+        ],
+        &[("CLAUDE_CODE_SESSION_ID", "s-dead")],
+        Some(b"Body of pending entry.\n"),
+    );
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&added.stdout),
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let av = parse_json(&added);
+    let key = av["key"].as_str().unwrap().to_string();
+
+    let rec_path = dir.path().join(".codescout/box/state/batched/s-dead.jsonl");
+    assert!(rec_path.is_file(), "batched record must exist");
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&rec_path)
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
+
+    // Snapshot git history, index bytes, working tree status, and batched record bytes.
+    let head_before = git_stdout(dir.path(), &["rev-parse", "HEAD"]);
+    let log_before = git_stdout(dir.path(), &["log", "--format=%H", "--all"]);
+    let index_before = std::fs::read(dir.path().join(".git/index")).unwrap();
+    let status_before = git_stdout(
+        dir.path(),
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    let rec_before = std::fs::read(&rec_path).unwrap();
+    let seen_reader = dir.path().join(".codescout/box/seen/s-reader.json");
+    assert!(!seen_reader.exists());
+
+    // Run every `--json` read verb with an active session id; none may sweep, write, or commit.
+    let read_env = [("CLAUDE_CODE_SESSION_ID", "s-reader")];
+    let read_calls: Vec<Vec<&str>> = vec![
+        vec!["box", "--json"],
+        vec!["box", "l", "--json"],
+        vec!["box", "l", "--full", "--json"],
+        vec!["box", "l/l", "--json"],
+        vec!["box", "--json", "l/l", "--full"],
+        vec!["box", "l/l", "--full", "--json"],
+        vec!["box", "l/l", "list", "--json"],
+        vec!["box", "l/l", "list", "--all", "--full", "--json"],
+        vec!["box", "l", "list", "--all", "--full", "--json"],
+        vec!["box", "l/l", "show", &key, "--json"],
+        vec!["box", "l/l", "show", &key, "--full", "--json"],
+        vec!["box", "l/l", "find", "Pending", "--json"],
+        vec!["box", "find", "Pending", "--json"],
+        vec!["box", "decisions", "--json"],
+        vec!["box", "decisions", "--at", "2026-12-01", "--json"],
+        vec!["box", "timeline", "--json"],
+        vec!["box", "timeline", "--since", "2026-12-01", "--json"],
+        vec!["box", "l/l", "check", "--json"],
+        vec!["box", "umbrella", "--json"],
+        vec!["box", "new", "--json"],
+        vec!["box", "help", "--json"],
+        vec!["box", "changes", "--since", "2026-12-01", "--json"],
+    ];
+    for args in &read_calls {
+        let out = run_cs(dir.path(), args, &read_env, None);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "args={args:?} stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v = parse_json(&out);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("sweep:"), "args={args:?} stderr={stderr}");
+        assert!(v.get("sweep").is_none(), "args={args:?} v={v}");
+        assert_eq!(
+            git_stdout(dir.path(), &["rev-parse", "HEAD"]),
+            head_before,
+            "HEAD moved on {args:?}"
+        );
+        assert_eq!(
+            git_stdout(dir.path(), &["log", "--format=%H", "--all"]),
+            log_before,
+            "git log changed on {args:?}"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join(".git/index")).unwrap(),
+            index_before,
+            ".git/index bytes changed on {args:?}"
+        );
+        assert_eq!(
+            git_stdout(
+                dir.path(),
+                &["status", "--porcelain", "--untracked-files=all"],
+            ),
+            status_before,
+            "working tree status changed on {args:?}"
+        );
+        assert_eq!(
+            std::fs::read(&rec_path).unwrap(),
+            rec_before,
+            "batched record changed on {args:?}"
+        );
+        assert!(
+            !seen_reader.exists(),
+            "changes baseline written on read-only --json call {args:?}"
+        );
+    }
+
+    // Verify a `--json` write verb still sweeps the aged dead-session record.
+    let write_out = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "l/l",
+            "add",
+            "--kind",
+            "f",
+            "--title",
+            "Trigger sweep",
+            "--text",
+            "body",
+            "-",
+        ],
+        &[("CLAUDE_CODE_SESSION_ID", "s-writer")],
+        Some(b"Second entry.\n"),
+    );
+    assert_eq!(
+        write_out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&write_out.stdout),
+        String::from_utf8_lossy(&write_out.stderr)
+    );
+    let _ = parse_json(&write_out);
+    let write_stderr = String::from_utf8_lossy(&write_out.stderr);
+    assert!(
+        write_stderr.contains("sweep: committed 1 entries in l/l: "),
+        "write verb must still sweep: {write_stderr}"
+    );
+    assert_ne!(
+        git_stdout(dir.path(), &["rev-parse", "HEAD"]),
+        head_before,
+        "write verb sweep must advance HEAD"
+    );
+    assert!(
+        !rec_path.exists(),
+        "dead session batched record must be consumed by write verb sweep"
+    );
+}
+
+#[test]
+fn schema_field_values_anchors_and_list_full_json_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    std::fs::write(dir.path().join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("src/demo.rs"),
+        "pub const ALPHA: &str = \"a\";\npub const BETA: &str = \"b\";\n",
+    )
+    .unwrap();
+    let col = dir.path().join("docs/boxes/design/surfaces");
+    let plain = dir.path().join("docs/boxes/design/notes");
+    std::fs::create_dir_all(&col).unwrap();
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(
+        dir.path().join("docs/boxes/design/readme.md"),
+        "---\nkind: box\nstatus: active\ntitle: Design\n---\n\n# Design\n",
+    )
+    .unwrap();
+    std::fs::write(
+        col.join("readme.md"),
+        "---\nkind: collection\nstatus: active\ntitle: Surfaces\nlifetime: ledger\nentry_kinds: [surface, decision]\nanchored_kinds: [surface, decision]\njudged_kinds: [surface, decision]\nfields:\n  reader:\n    type: scalar\n  group:\n    type: enum\n    values:\n      - zeta\n      - alpha\n      - middle\n  moment:\n    type: list\n  fed_by:\n    type: list\n  operation:\n    type: list\n  measured_by:\n    type: list\nstatuses:\n  current: open\n  superseded: terminal\n  dropped: terminal\ninitial_status: current\nkey_style: dated\n---\n\n# Surfaces\n",
+    )
+    .unwrap();
+    std::fs::write(
+        plain.join("readme.md"),
+        "---\nkind: collection\nstatus: active\ntitle: Notes\nlifetime: ledger\nentry_kinds: [note]\nfields:\n  author:\n    type: scalar\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# Notes\n",
+    )
+    .unwrap();
+    git(
+        dir.path(),
+        &["add", ".gitignore", "src/demo.rs", "docs/boxes"],
+    );
+    git(dir.path(), &["commit", "-q", "-m", "init surfaces"]);
+
+    // 1. `box <addr> --json` exposes `schema.field_values` in declaration order while preserving `schema.fields`.
+    let opened = run_cs(dir.path(), &["box", "design/surfaces", "--json"], &[], None);
+    assert_eq!(
+        opened.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&opened.stdout),
+        String::from_utf8_lossy(&opened.stderr)
+    );
+    let ov = parse_json(&opened);
+    assert_eq!(ov["schema_version"], 1, "{ov}");
+    assert_eq!(
+        keys_of(&ov["schema"]),
+        [
+            "field_values",
+            "fields",
+            "initial_status",
+            "kinds",
+            "required_fields",
+            "statuses",
+            "title",
+            "write",
+        ]
+    );
+    assert_eq!(
+        ov["schema"]["fields"],
+        serde_json::json!([
+            "fed_by",
+            "group",
+            "measured_by",
+            "moment",
+            "operation",
+            "reader"
+        ])
+    );
+    assert_eq!(
+        ov["schema"]["field_values"],
+        serde_json::json!({"group": ["zeta", "alpha", "middle"]}),
+        "enum values must preserve readme declaration order: {ov}"
+    );
+
+    // Collection with no enum fields emits empty `field_values: {}`.
+    let opened_plain = run_cs(dir.path(), &["box", "design/notes", "--json"], &[], None);
+    assert_eq!(opened_plain.status.code(), Some(0));
+    let pv = parse_json(&opened_plain);
+    assert_eq!(pv["schema_version"], 1, "{pv}");
+    assert_eq!(pv["schema"]["field_values"], serde_json::json!({}), "{pv}");
+
+    // 2. Add an anchored surface entry with scalar + list fields and structured body.
+    let added = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "--json",
+            "design/surfaces",
+            "add",
+            "--kind",
+            "surface",
+            "--title",
+            "Agent reads ALPHA on start",
+            "--reader",
+            "worker",
+            "--group",
+            "alpha",
+            "--moment",
+            "start",
+            "--moment",
+            "turn",
+            "--operation",
+            "agent",
+            "--fed_by",
+            "upstream-key",
+            "--measured_by",
+            "metrics/runs/m1",
+            "--anchor",
+            "src/demo.rs#ALPHA",
+            "--anchor",
+            "src/demo.rs#BETA",
+            "--text",
+            "body",
+            "-",
+        ],
+        &[],
+        Some(b"**When:** on session start.\n**Holds:** core rules.\n"),
+    );
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&added.stdout),
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let av = parse_json(&added);
+    let key = av["key"].as_str().unwrap().to_string();
+
+    // 3. `list --all --json` exposes `anchors` (and omits `body` unless `--full`).
+    let listed = run_cs(
+        dir.path(),
+        &["box", "design/surfaces", "list", "--all", "--json"],
+        &[],
+        None,
+    );
+    assert_eq!(listed.status.code(), Some(0));
+    let lv = parse_json(&listed);
+    assert_eq!(lv["schema_version"], 1, "{lv}");
+    let row = &lv["entries"][0];
+    assert_eq!(
+        keys_of(row),
+        [
+            "anchors",
+            "archived",
+            "bytes",
+            "created",
+            "fields",
+            "key",
+            "kind",
+            "now",
+            "path",
+            "sessions",
+            "status",
+            "status_since",
+            "summary",
+            "tags",
+            "title",
+        ]
+    );
+    let anchors = row["anchors"].as_array().unwrap();
+    assert_eq!(anchors.len(), 2, "{row}");
+    assert!(
+        anchors[0]
+            .as_str()
+            .unwrap()
+            .starts_with("src/demo.rs#ALPHA sha256:"),
+        "{anchors:?}"
+    );
+    assert!(
+        anchors[1]
+            .as_str()
+            .unwrap()
+            .starts_with("src/demo.rs#BETA sha256:"),
+        "{anchors:?}"
+    );
+    assert_eq!(row["fields"]["reader"], "worker");
+    assert_eq!(row["fields"]["group"], "alpha");
+    assert_eq!(
+        row["fields"]["moment"],
+        serde_json::json!(["start", "turn"])
+    );
+    assert_eq!(row["fields"]["operation"], serde_json::json!(["agent"]));
+    assert_eq!(row["fields"]["fed_by"], serde_json::json!(["upstream-key"]));
+    assert_eq!(
+        row["fields"]["measured_by"],
+        serde_json::json!(["metrics/runs/m1"])
+    );
+
+    // 4. `list --all --full --json` adds `body` to each entry object.
+    let listed_full = run_cs(
+        dir.path(),
+        &[
+            "box",
+            "design/surfaces",
+            "list",
+            "--all",
+            "--full",
+            "--json",
+        ],
+        &[],
+        None,
+    );
+    assert_eq!(listed_full.status.code(), Some(0));
+    let lfv = parse_json(&listed_full);
+    let full_row = &lfv["entries"][0];
+    assert_eq!(
+        keys_of(full_row),
+        [
+            "anchors",
+            "archived",
+            "body",
+            "bytes",
+            "created",
+            "fields",
+            "key",
+            "kind",
+            "now",
+            "path",
+            "sessions",
+            "status",
+            "status_since",
+            "summary",
+            "tags",
+            "title",
+        ]
+    );
+    assert_eq!(
+        full_row["body"],
+        "\n**When:** on session start.\n**Holds:** core rules.\n"
+    );
+    assert_eq!(full_row["anchors"], row["anchors"]);
+
+    // 5. `show <key> --json` exposes `anchors` alongside `fields` and `body`.
+    let shown = run_cs(
+        dir.path(),
+        &["box", "design/surfaces", "show", &key, "--json"],
+        &[],
+        None,
+    );
+    assert_eq!(shown.status.code(), Some(0));
+    let sv = parse_json(&shown);
+    assert_eq!(sv["schema_version"], 1, "{sv}");
+    assert_eq!(
+        keys_of(&sv),
+        [
+            "anchors",
+            "archived",
+            "body",
+            "bytes",
+            "created",
+            "fields",
+            "key",
+            "kind",
+            "metadata",
+            "now",
+            "path",
+            "schema_version",
+            "section",
+            "sections",
+            "sessions",
+            "shown",
+            "status",
+            "status_since",
+            "summary",
+            "text",
+            "title",
+        ]
+    );
+    assert_eq!(sv["anchors"], row["anchors"]);
+    assert_eq!(sv["fields"], row["fields"]);
+    assert_eq!(sv["body"], full_row["body"]);
+
+    // 6. Unanchored entry with empty body emits `anchors: []` and `body: ""`.
+    let note_key = "2026-12-17-plain-unanchored-note";
+    std::fs::write(
+        plain.join(format!("{note_key}.md")),
+        "---\nentry_kind: note\ntitle: Plain unanchored note\nstatus: open\nstatus_since: 2026-12-17\ncreated: 2026-12-17\nauthor: editor\n---\n",
+    )
+    .unwrap();
+    let note_list = parse_json(&run_cs(
+        dir.path(),
+        &["box", "design/notes", "list", "--all", "--full", "--json"],
+        &[],
+        None,
+    ));
+    assert_eq!(note_list["entries"][0]["anchors"], serde_json::json!([]));
+    assert_eq!(note_list["entries"][0]["body"], "");
+    let note_show = parse_json(&run_cs(
+        dir.path(),
+        &["box", "design/notes", "show", note_key, "--json"],
+        &[],
+        None,
+    ));
+    assert_eq!(note_show["anchors"], serde_json::json!([]));
+    assert_eq!(note_show["body"], "");
+
+    // 7. Multi-collection `box <box> list --all --full --json` forwards `--full` and `anchors`.
+    let box_listed = run_cs(
+        dir.path(),
+        &["box", "design", "list", "--all", "--full", "--json"],
+        &[],
+        None,
+    );
+    assert_eq!(box_listed.status.code(), Some(0));
+    let bv = parse_json(&box_listed);
+    let cols = bv["collections"].as_array().unwrap();
+    assert_eq!(cols.len(), 2, "{bv}");
+    let surfaces_col = cols
+        .iter()
+        .find(|c| c["address"] == "design/surfaces")
+        .expect("design/surfaces collection");
+    assert_eq!(surfaces_col["entries"][0]["anchors"], row["anchors"]);
+    assert_eq!(surfaces_col["entries"][0]["body"], full_row["body"]);
+    let notes_col = cols
+        .iter()
+        .find(|c| c["address"] == "design/notes")
+        .expect("design/notes collection");
+    assert_eq!(notes_col["entries"][0]["anchors"], serde_json::json!([]));
+    assert_eq!(notes_col["entries"][0]["body"], "");
+}

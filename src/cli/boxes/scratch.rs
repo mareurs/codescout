@@ -1263,10 +1263,31 @@ pub(super) fn report_and_expire(
     liveness: &dyn Fn(&str) -> Liveness,
     now: SystemTime,
 ) -> Vec<ScratchLine> {
+    report_in(boxes_dir, own, liveness, now, true)
+}
+
+/// Read-only variant of [`report_and_expire`] for `--json` root views: lists open and unreadable
+/// scratch boxes of other sessions without removing directories or appending to [`EXPIRED_LOG`].
+pub(super) fn report_only(
+    boxes_dir: &Path,
+    own: Option<&str>,
+    liveness: &dyn Fn(&str) -> Liveness,
+    now: SystemTime,
+) -> Vec<ScratchLine> {
+    report_in(boxes_dir, own, liveness, now, false)
+}
+
+fn report_in(
+    boxes_dir: &Path,
+    own: Option<&str>,
+    liveness: &dyn Fn(&str) -> Liveness,
+    now: SystemTime,
+    expire: bool,
+) -> Vec<ScratchLine> {
     session_box_ids(boxes_dir, own)
         .into_iter()
         .filter_map(|id| {
-            let action = sweep_one(boxes_dir, &id, liveness, now)?;
+            let action = sweep_one(boxes_dir, &id, liveness, now, expire)?;
             Some(ScratchLine {
                 session: id,
                 open: action.0,
@@ -1609,13 +1630,15 @@ fn session_box_ids(boxes_dir: &Path, own: Option<&str>) -> Vec<String> {
     ids
 }
 
-/// [`report_and_expire`] for the box of `id`: its open count and what was done, or `None` when the
-/// root view says nothing of it.
+/// [`report_and_expire`] / [`report_only`] for the box of `id`: its open count and what was done,
+/// or `None` when the root view says nothing of it. When `expire` is `false` (read-only `--json`),
+/// nothing is removed and [`EXPIRED_LOG`] is never written.
 fn sweep_one(
     boxes_dir: &Path,
     id: &str,
     liveness: &dyn Fn(&str) -> Liveness,
     now: SystemTime,
+    expire: bool,
 ) -> Option<(usize, ScratchAction)> {
     let alive = liveness(id);
     if matches!(alive, Liveness::Live { .. }) {
@@ -1659,6 +1682,9 @@ fn sweep_one(
         return (count > 0).then_some((count, ScratchAction::Listed { expires }));
     }
     if count == 0 {
+        if !expire {
+            return None;
+        }
         if open.is_empty() {
             return Some((0, remove_box(&dir, ScratchAction::RemovedTerminal)));
         }
@@ -1685,6 +1711,9 @@ fn sweep_one(
                 ),
             },
         ));
+    }
+    if !expire {
+        return Some((count, ScratchAction::Listed { expires }));
     }
     let date = DateTime::<Utc>::from(now).date_naive();
     let lines: String = open
