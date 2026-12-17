@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'usage door rows: a rebuilt release binary writes no row until a server of the same build opens usage.db (81 minutes, 73 rows on 2026-12-04)'
+closed: 2026-12-17
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 open -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: med
 status_since: 2026-12-17
 ---
@@ -60,3 +62,15 @@ Not started. Options, not chosen (all keep a lean door in the normal case):
 ## Resume
 
 Decide which option. Whichever is chosen: a test at the door level (drop the newest column, call `record_call`, assert the outcome) and a line in `open_db_door`'s doc that says the cost is no longer accepted. Note: a related entry closed 2026-12-17 ([[2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage]]) counted these 73 lines as door lock drops; they are not.
+
+## Closed
+
+Fixed by e7830c59b and 6c969a3f7 (merged fa4b7866c, not pushed). Decision: option 1, given by the operator.
+
+`usage::door::with_schema_repair` wraps both writers (`record_call`, `record_native`). When the write fails with `db::is_old_schema_error` (text ` has no column named `), it opens the file once through the new `db::open_db_waiting` (the server's own migration; a lock waited for at most 1 s, `REPAIR_WAIT`, not the server's 5 s) and writes again. Any other failure returns unchanged. A repair that fails is not reported: the second write names what is still wrong.
+
+Tests (red first): `a_door_call_on_a_database_one_column_behind_repairs_it_and_writes_its_row`, `a_native_row_on_a_database_one_column_behind_repairs_it_and_writes_its_row` (both failed on HEAD), `a_database_behind_and_locked_drops_the_row_after_a_short_wait` (a guard: it passed before and bounds the wait), `only_a_missing_column_is_an_old_schema_error`. `an_older_schema_is_returned_as_an_error_and_writes_nothing` (b42b78ebb) pinned the old cost and is rewritten as `an_older_schema_is_repaired_and_the_row_is_written` with `client_name`, a column that is not the newest. Mutations caught: no repair call, no retry, a 5 s wait, any error repairs, a lock text repairs, the native writer repairing the wrong root.
+
+Gate: FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0, Python 3480 passed.
+
+Not shown: the end-to-end case with a real rebuilt binary and a real older file (the unit tests use the real SQLite error and the real migration, on a temporary file). Who rebuilt the release binary at 12:16:29 UTC on 2026-12-04 is still unknown. The server path is unchanged: a server that finds a file behind still migrates it in `open_db`.
