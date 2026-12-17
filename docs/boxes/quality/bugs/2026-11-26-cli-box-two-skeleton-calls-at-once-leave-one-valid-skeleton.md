@@ -1,10 +1,11 @@
 ---
 kind: entry
-status: taken
+status: fixed
 title: cli_box two_skeleton_calls_at_once_leave_one_valid_skeleton failed once under full-suite load
 anchors:
 - tests/cli_box.rs sha256:56e63684031a4085af9b72f1b058e1cf52f2708dc06d4ac45d76665a802880bb
 claimed_by: claude-session-2026-12-17-triage
+closed: 2026-12-17
 created: 2026-11-26
 entry_kind: bug
 last_observed: 2026-12-14
@@ -14,6 +15,8 @@ log:
 - '2026-12-14 edited:last_observed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 - '2026-12-17 open -> taken codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 - '2026-12-17 edited:claimed_by codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 taken -> landed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 landed -> fixed codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
 status_since: 2026-12-17
 ---
@@ -37,7 +40,16 @@ Seen in E7c-1 Task 7 (branch `feat/e7b2-params-refusal-20261125`, 2026-11-26). A
 None. Options, not chosen: wait for the lock, then read the ledger again before the refusal is printed; or read "write lock held" as "another call is making it" and print no line; or let the test accept the line when the final `check` has no findings. The first two change what an agent reads, so they need the owner of `skeleton.rs`.
 
 ## Tests added
-None.
+`src/cli/boxes/skeleton.rs`, five unit tests with a fake make: `ensure_waits_for_the_ledger_when_its_make_is_refused_by_the_write_lock` (a thread writes the ledger 300 ms after the refusal; red before the fix, the line `was not made` was printed), `ledger_appears_within_sees_a_ledger_written_during_the_wait` (red before), `ensure_says_the_lock_refusal_when_the_ledger_does_not_appear_in_the_wait`, `ledger_appears_within_gives_up_when_no_ledger_is_written`, `only_the_four_texts_of_the_write_guard_are_lock_refusals`. Mutations caught: no wait in the arm, no wait and no line, one of the four texts left out, a wait that looks once. The fix is `230891a49`: after a refusal with one of the four texts of `agent::write_guard`, `ensure` waits up to `LEDGER_WAIT` (10 s) for the ledger.
 
 ## Resume
 Capture the failure text on the next occurrence and set `last_observed`; if it stays unseen for a month, close it `zombie` per the readme.
+
+## Fix provenance
+
+- **SHA:** `230891a49fe8402d547c1689b9484b4aacf4285f` (`experiments`)
+- **patch-id:** `a9c4b3f68ffd296c641d9361cf9eb033c81792cf`
+
+## Closed
+
+Verified 2026-12-17: the verbatim text of the sighting (write lock held by codescout-cli call doc.create) is the text of the refused-make arm, and the unit test reaches that arm with a fake make; five unit tests, four mutations caught; gate green except one test that fails the same way on experiments without this change (bug 2026-12-17-experiments-gate-is-red-...). Not done: the real two-process race was not reproduced end to end, in 150 runs under CPU load or since; the sighting is matched by its text, not by a repeat of it.
