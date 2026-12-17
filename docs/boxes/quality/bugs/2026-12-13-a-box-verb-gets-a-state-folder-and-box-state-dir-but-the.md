@@ -1,17 +1,20 @@
 ---
 kind: entry
-status: open
+status: taken
 title: A box verb gets a state folder and box.state_dir() but the write-door guard forbids it to write a file, so the folder is always empty
-created: 2026-12-13
-entry_kind: bug
-log:
-- '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
-severity: low
-status_since: 2026-12-13
 anchors:
 - src/cli/boxes/run_verb.rs sha256:9c3ba1d5e6015ce6a23ea44f75d3709f6cf02429cf30781b16ae30d68a5afd3c
 - src/cli/py/codescout.py sha256:81a363b8e1ec7e3f32d17ae28699fe8e745111fd749ef0f9c096d4fb588b5725
 - tests/test_box_verbs_write_only_through_the_door.py sha256:ef0e260c1c30640fa10617b7e8bbf8b848ee858ae22270f8ec595992218073de
+claimed_by: claude-session-2026-12-17-triage
+created: 2026-12-13
+entry_kind: bug
+log:
+- '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-17 open -> taken codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+- '2026-12-17 edited:claimed_by codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
+severity: low
+status_since: 2026-12-17
 ---
 
 **Summary:** Two surfaces of the box verb runner disagree. The runner makes a state folder for each verb run and names it in `CODESCOUT_BOX_STATE`, and the helper hands it out as `codescout.box.state_dir()` ("The absolute folder the box keeps its state in; git ignores it."). But `tests/test_box_verbs_write_only_through_the_door.py` fails any verb that opens a file for writing, `os.makedirs` included, and the helper has no write for that folder. A verb author who reads the runner or the helper writes state there, and the gate's Python lane fails. Affected: every author of a box verb.
