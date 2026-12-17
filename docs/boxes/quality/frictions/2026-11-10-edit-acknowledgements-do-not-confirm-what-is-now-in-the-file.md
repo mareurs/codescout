@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: Edit acknowledgements do not confirm what is now in the file
+closed: 2026-12-17
 created: 2026-11-10
 entry_kind: friction
 fr: FR-10
 friction_kind: other
+log:
+- '2026-12-17 open -> fixed-verified codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 severity: low
-status_since: 2026-11-10
+status_since: 2026-12-17
 tool: edit_code, edit_file
 ---
 
@@ -26,3 +29,7 @@ After 923 of 10,685 successful edits that carry a path (9%; 188 principals, 108 
 **Detail:** [[edit-acknowledgements-do-not-confirm-what-is-now-in-the-file]]
 
 **Index row:** | FR-10 | 2026-11-11 | low | other | edit_code, edit_file | open | **Edit acknowledgements do not confirm what is now in the file** — 9% of edits are re-read; hypothesis is weak |
+
+## Closed
+
+Swept 2026-12-17 (D16). CAP-18 (80521d08a, 29e1e85f7, 009171c8b): edit_file, edit_code and create_file answers carry post-write lines and checked (src/tools/write_report.rs). They do not echo content.

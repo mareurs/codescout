@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: Wait loops are two thirds of the slowest `run_command` calls
+closed: 2026-12-17
 created: 2026-11-10
 entry_kind: friction
 fr: FR-14
 friction_kind: latency
+log:
+- '2026-12-17 open -> fixed-verified codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 severity: med
-status_since: 2026-11-10
+status_since: 2026-12-17
 tool: run_command
 ---
 
@@ -26,3 +29,7 @@ tool: run_command
 **Detail:** [[run-command-wait-loops-are-two-thirds-of-the-slowest-calls]]
 
 **Index row:** | FR-14 | 2026-11-11 | med | latency | run_command | open | **Wait loops are two thirds of the slowest `run_command` calls** — 344 of 512; 166 ended at their timeout |
+
+## Closed
+
+Swept 2026-12-17 (D16). The pgrep -f gate is at src/tools/run_command/inner.rs:884-893 (22e322857). In the slowest 1% of run_command calls, 2026-12-01 to 12-17, wait-shaped commands fell from 344 of 512 (67%) to 25 of 323 (8%); the filter is a crude keyword match.

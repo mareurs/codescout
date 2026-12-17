@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: Managed-artifact refusals lead with what is allowed and end in shell reads
+closed: 2026-12-17
 created: 2026-11-10
 entry_kind: friction
 fr: FR-8
 friction_kind: wrong-guidance
+log:
+- '2026-12-17 open -> fixed-verified codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 severity: med
-status_since: 2026-11-10
+status_since: 2026-12-17
 tool: edit_file, read_file
 ---
 
@@ -36,3 +39,7 @@ The refusal now gives a quoted `codescout call doc` path query and uses the retu
 Commit `d6100d5fa8bfe7061564852906a12b0ad6ee3a63`, stable patch-id `e9b4ea851409d8e084d66fb02e3bd70a89fc4bde`. `./scripts/gate.sh --check` passed. This is a local verification of the recovery route.
 
 Measured 2026-12-12 in this project's `usage.db` (`tool_calls`, `err_family = 'librarian_managed_artifact'`, `tool_name = 'edit_file'`; the database holds no such rows before 2026-11-12, so there is no before-period here and the baseline is the 14 of 90 in the text above, whose matching rule is not recorded): 70 refusals from 2026-11-12 to 2026-12-05. The next call of the same session was `edit_file` 34 times; on the same path 24 times, of which 15 succeeded and 9 were refused again (13% of 70). The other 36 went elsewhere (10 to `run_command`, 2 to `read_file`). So the refusal is no dead end: 15 of 70 agents took the new body route at once. Whether the repeat rate fell is not shown: 9 of 70 against 14 of 90 is within noise and the two counts may not use one rule. n is small and one project. Volume by period (same table): `edit_file` 68 refusals from 2026-11-12 to 2026-11-25 against 2 from 2026-11-26 to 2026-12-12; `read_file` 116 against 21, of which 17 came from one session on 2026-11-30 that read 15 ledger files in one batch. The `read_file` refusal of a ledger still opened with "do not read or edit it directly" and then handed the `doc get` route in its hint, so the sentence contradicted the hint. Fixed 2026-12-12: a refused read now leads with the route ("is a librarian-managed artifact (a ledger): read it with `codescout call doc get`, not directly"); a refused write keeps its sentence. The usage classifier keys on "is a librarian-managed artifact", which both keep. Not changed: `doc get` takes a key, not a path, so a read still costs two calls (`find`, then `get`); a path form of `get` is a separate change.
+
+## Closed
+
+Swept 2026-12-17 (D16). Commits 61d06f320 and d6100d5fa8: the refusal leads with the route (src/util/librarian_guard.rs:80-92). The entry own measure of 2026-12-12 shows repeat refusals within noise (9 of 70). The two-call read is not filed.
