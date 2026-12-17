@@ -131,7 +131,7 @@ pub(super) fn asks_for_help(args: &BoxArgs) -> bool {
                 .verb
                 .iter()
                 .chain(args.args.iter())
-                .any(|a| a == "--help" || a == "-h"))
+                .any(|a| super::is_help_word(a)))
 }
 
 /// The refusal text for the old folders `found`: the line the tests compare, then what was found.

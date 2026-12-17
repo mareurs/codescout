@@ -160,7 +160,7 @@ async fn run_in(
     place: &Place<'_>,
 ) -> Outcome {
     if help
-        || words.iter().any(|w| w == "--help" || w == "-h")
+        || words.iter().any(|w| super::is_help_word(w))
         || words.first().is_some_and(|w| w == "help")
     {
         return usage(json);

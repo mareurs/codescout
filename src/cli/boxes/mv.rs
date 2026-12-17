@@ -84,7 +84,7 @@ pub(super) fn asks_for_help(args: &BoxArgs) -> bool {
                 .verb
                 .iter()
                 .chain(args.args.iter())
-                .any(|a| a == "--help" || a == "-h"))
+                .any(|a| super::is_help_word(a)))
 }
 
 /// Run `codescout box mv`.

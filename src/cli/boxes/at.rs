@@ -58,7 +58,7 @@ enum Ask {
 /// The words after `at`: the path, then `--kind`, `--tool`, `--principal` and `--agent`, each with
 /// its value after it or after `=`. Anything else is an error text, one line.
 fn parse_words(words: &[String]) -> Result<Ask, String> {
-    if words.iter().any(|w| w == "--help" || w == "-h") {
+    if words.iter().any(|w| super::is_help_word(w)) {
         return Ok(Ask::Help);
     }
     let mut path = None;
