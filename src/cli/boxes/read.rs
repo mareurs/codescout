@@ -782,7 +782,7 @@ pub(super) fn list_in(
 }
 /// `show`: the entry of the box `key` that `args` names.
 pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    show_in(root, key, key, args, json, false)
+    show_in(root, key, key, args, json, false, None)
 }
 
 /// [`show`] whose refusals name the box as `named` (a scratch box of another session is
@@ -794,17 +794,19 @@ pub(super) fn show_named(
     args: &[String],
     json: bool,
 ) -> Result<Outcome> {
-    show_in(root, key, named, args, json, false)
+    show_in(root, key, named, args, json, false, Some(root))
 }
 
 /// The keyless `show`: [`show`] on the root ledger, and a name the ledger does not hold is looked
 /// for in the other collections ([`other_collections_holding`]).
 pub fn show_keyless(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    show_in(root, key, key, args, json, true)
+    show_in(root, key, key, args, json, true, None)
 }
 
 /// `show` of the box `key`, which its refusals name `named`; `widen` lets a miss of the root ledger
-/// be answered by the one collection that holds the name.
+/// be answered by the one collection that holds the name. `path_base` is the folder the box lives in
+/// when that is not the checkout (a scratch box): the `path` of the entry is then printed in full, as
+/// a path the agent can open; with `None` it is relative to `root`, the checkout.
 fn show_in(
     root: &Path,
     key: &str,
@@ -812,6 +814,7 @@ fn show_in(
     args: &[String],
     json: bool,
     widen: bool,
+    path_base: Option<&Path>,
 ) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let (opts, notes) = match show_args(&args) {
@@ -997,6 +1000,10 @@ fn show_in(
             metadata["review_overdue"] = json!(true);
         }
     }
+    let shown_path = match path_base {
+        Some(base) => base.join(&node.rel_path).display().to_string(),
+        None => node.rel_path.to_string(),
+    };
     let stdout = if json {
         let mut value = json!({
             "shown": true,
@@ -1006,7 +1013,7 @@ fn show_in(
             "metadata": metadata,
             "kind": kind,
             "title": node.meta.title,
-            "path": node.rel_path,
+            "path": shown_path,
             "archived": node.archived,
             "section": section,
             "text": text,
@@ -1027,7 +1034,7 @@ fn show_in(
             "{}  [{status} since {since}]  {kind}{archived}\n{}\npath: {}\n",
             node.key,
             clipped(&node.meta.title),
-            node.rel_path
+            shown_path
         );
         // The status date is already on the first line.
         if let Some(fields) = metadata.as_object_mut() {
