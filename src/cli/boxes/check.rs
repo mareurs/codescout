@@ -575,7 +575,7 @@ fn findings_with(
     Ok(Findings {
         address: loaded.address.clone(),
         scope: format!(
-            "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders, and the documents of other repositories that its live entries cite, read-only.",
+            "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders, and the documents of other repositories that its live entries cite, read-only. Not checked: that a `[[key]]` of this repository names an entry; `codescout call librarian '{{\"action\":\"link_scan\"}}'` lists the ones that name none.",
             loaded.dir
         ),
         problems,
@@ -1869,7 +1869,7 @@ mod tests {
         let (text, _) = r.check(false);
         assert_eq!(
             text.lines().next().unwrap(),
-            "check: l (docs/boxes/l/l). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders, and the documents of other repositories that its live entries cite, read-only."
+            "check: l (docs/boxes/l/l). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders, and the documents of other repositories that its live entries cite, read-only. Not checked: that a `[[key]]` of this repository names an entry; `codescout call librarian '{\"action\":\"link_scan\"}'` lists the ones that name none."
         );
     }
 
