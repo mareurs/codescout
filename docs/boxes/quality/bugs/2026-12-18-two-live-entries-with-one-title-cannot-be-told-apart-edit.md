@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'Two live entries with one title cannot be told apart: edit, close and retitle by exact key are all refused, and the refusal names those same remedies'
+closed: 2026-12-18
 created: 2026-12-18
 entry_kind: bug
 log:
 - '2026-12-18 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-18 open -> fixed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 related:
 - '2026-12-17-box-edit-refuses-an-entry-by-its-exact-key-when-an-older'
 severity: med
@@ -21,3 +23,7 @@ status_since: 2026-12-18
 **Fix shape:** accept an exact key, at least for `--title` and `close`, so the remedy the refusal names can run.
 
 **Friction:** [[2026-12-17-box-edit-refuses-an-entry-by-its-exact-key-when-an-older]].
+
+## Closed
+
+34ba61ebf: a box write finds its entry by exact key first (find_entry), and the CLI write path gives the box functions the key, so each of two live entries of one title is reachable; only an archived entry is refused. Verified 2026-12-18 with the released binary in a scratch repo: `edit 2026-12-02-b --title renamed` and `close 2026-12-01-a dropped` each wrote only the entry named.
