@@ -276,6 +276,8 @@ mod tests {
         }
         // A file named like a folder is not a folder.
         std::fs::write(t.path().join("docs/boxes/notabox"), "x").unwrap();
+        // The move map lies beside the boxes and lists as neither a box nor a collection.
+        std::fs::write(t.path().join(super::super::layout::MOVES_FILE), "x").unwrap();
         assert_eq!(box_keys(t.path()), vec![k("quality"), k("runtime")]);
         let addresses: Vec<String> = collection_addresses(t.path())
             .iter()

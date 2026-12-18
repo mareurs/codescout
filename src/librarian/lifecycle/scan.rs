@@ -609,6 +609,32 @@ mod tests {
         );
     }
 
+    // mutation: the move map is read as a document of the boxes, so `check` reports it.
+    #[test]
+    fn the_move_map_is_no_document_and_no_collection_problem() {
+        let dir = checkout();
+        write(dir.path(), LEDGER_README, LEDGER);
+        write(dir.path(), "docs/boxes/moves.toml", "[[move]]\nid = \"5965ff2ed7e9\"\nfrom = \"runtime/recon\"\nto = \"codescout/recon\"\ndate = \"2026-12-18\"\n");
+        write(dir.path(), "docs/boxes/l/l/notes.txt", "scratch\n");
+        let loaded = load(dir.path()).unwrap();
+        assert_eq!(
+            rel_paths(&loaded),
+            ["docs/boxes/l/l/notes.txt", LEDGER_README]
+        );
+        let report = findings(dir.path(), d("2026-11-11"), &CheckPolicy::default()).unwrap();
+        let named: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| format!("{f:?}").contains("moves.toml"))
+            .collect();
+        assert!(named.is_empty(), "{named:?}");
+        // The file next to it that is no document is still reported: only the map is exempt.
+        assert!(report.findings.contains(&Finding::CollectionInvalid {
+            subject: "docs/boxes/l/l/notes.txt".into(),
+            problem: CollectionProblem::NotMarkdown,
+        }));
+    }
+
     #[test]
     fn a_file_deleted_but_not_staged_is_skipped_not_fatal() {
         let dir = checkout();

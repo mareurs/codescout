@@ -12,9 +12,11 @@
 //! markdown and names it, are listed `by hand`.
 //!
 //! Without `--apply` it plans and prints, and writes nothing. With `--apply` it takes the
-//! project write lock, plans again, refuses while a path it writes holds uncommitted changes, writes
-//! the rewrites first, then moves the folder, so a run that stops is finished by running it again.
-//! It commits nothing: it prints the commit line, and refreshes the derived index.
+//! project write lock, refuses unless the checkout is at the tip of the target branch (see
+//! [`super::moves::move_allowed`]), plans again, refuses while a path it writes holds uncommitted
+//! changes, writes the rewrites first, then moves the folder, so a run that stops is finished by
+//! running it again, and appends the move to `docs/boxes/moves.toml`. It commits nothing: it
+//! prints the commit line, and refreshes the derived index.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -25,6 +27,7 @@ use serde_json::json;
 use super::migrate::{
     commit_line_for, dirty_paths, fields, git, lock, named, refresh_derived, refused, Touched,
 };
+use super::moves::{self, move_id, MoveRecord, MOVES_FILE};
 use super::names::{is_root_ledger, STATE_DIR};
 use super::roles::ROLES_FILE;
 use super::{BoxArgs, Evaluated};
@@ -45,6 +48,9 @@ pub const MV_USAGE: &str = concat!(
     "  <to>    <box>/<collection> (the collection is renamed), or a box (it keeps its path).\n",
     "  A dry run (the default) lists what would change and writes nothing. --apply writes,\n",
     "  commits nothing, and prints the commit line.\n",
+    "--apply appends the move (id, from, to, date) to docs/boxes/moves.toml.\n",
+    "It runs only from the tip of the target branch (codescout box target): beyond the target this\n",
+    "branch may hold only commits under docs/boxes and .codescout. No target branch, no limit.\n",
     "It moves the folder and its state folder and makes the destination box when it is new.\n",
     "A group folder the move leaves empty is removed. A source box left with only a generated\n",
     "readme stub loses that stub. Other readmes are kept.\n",
@@ -174,6 +180,7 @@ impl Plan {
             .extend(self.edits.iter().map(|e| e.rel.clone()));
         touched.files.extend(self.box_made.iter().cloned());
         touched.files.extend(self.box_removed.iter().cloned());
+        touched.files.insert(MOVES_FILE.to_string());
         touched
     }
 }
@@ -444,6 +451,23 @@ pub(super) async fn mv(root: &Path, words: &[String], help: bool, json: bool) ->
         Ok(guard) => guard,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
+    // A move is made from the tip of the target branch: a branch that carries code would carry
+    // the move into the target's history out of step with the code.
+    match moves::move_allowed(root) {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => return super::not_done(json, &why),
+        Err(e) => return super::not_done(json, &one_line(&e)),
+    }
+    // A map that does not parse stays as it is, so it is refused before anything moves.
+    match std::fs::read_to_string(root.join(MOVES_FILE)) {
+        Ok(text) => {
+            if let Err(e) = moves::parse_moves(&text) {
+                return super::not_done(json, &one_line(&e));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return super::not_done(json, &format!("cannot read {MOVES_FILE}: {e}")),
+    }
     // The lock is held: plan again, so the plan is of the files as they stand now.
     let planned = match plan(root, from, to) {
         Ok(planned) => planned,
@@ -484,6 +508,23 @@ pub(super) async fn mv(root: &Path, words: &[String], help: bool, json: bool) ->
             format!("{}\n", json!({"done": false, "failed": reason}))
         } else {
             format!("failed: {reason}\nwhat was written stays; run codescout box mv again: it takes up where this run stopped\n")
+        };
+        return Outcome { code: 1, stdout };
+    }
+    let date = chrono::Utc::now().date_naive();
+    let (from, to) = (planned.from.to_string(), planned.to.to_string());
+    let record = MoveRecord {
+        id: move_id(&from, &to, date),
+        from,
+        to,
+        date,
+    };
+    if let Err(e) = moves::append_move(root, &record) {
+        let reason = format!("{e:#}");
+        let stdout = if json {
+            format!("{}\n", json!({"done": false, "failed": reason}))
+        } else {
+            format!("failed: the move is done, and {MOVES_FILE} has no record of it: {reason}\nadd this record by hand:\n[[move]]\nid = \"{}\"\nfrom = \"{}\"\nto = \"{}\"\ndate = \"{}\"\n", record.id, record.from, record.to, record.date)
         };
         return Outcome { code: 1, stdout };
     }
@@ -599,6 +640,7 @@ fn render(
 
 #[cfg(test)]
 mod tests {
+    use super::super::target;
     use super::*;
 
     fn sh(root: &Path, args: &[&str]) {
@@ -628,6 +670,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let r = dir.path();
         sh(r, &["init", "-q"]);
+        fill(r, second_collection);
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-q", "-m", "fixture"]);
+        dir
+    }
+
+    /// The files of [`fixture`] in the repository `r`, written and not committed.
+    fn fill(r: &Path, second_collection: bool) {
         put(
             r,
             "docs/boxes/runtime/readme.md",
@@ -682,9 +732,27 @@ mod tests {
         );
         put(r, ".codescout/audit/log.md", "docs/boxes/runtime/recon\n");
         put(r, ".codescout/box/state/runtime/recon/state.json", "{}");
+    }
+
+    /// [`fixture`] in a repository whose `origin/HEAD` names the branch `dev` (the target), with
+    /// the local `dev` at the committed fixture, and the checkout on `main`.
+    fn on_target(second_collection: bool) -> target::tests::Fixture {
+        let f = target::tests::fixture(true, true, None);
+        fill(f.t.repo.path(), second_collection);
+        f.t.g(&["add", "-A"]);
+        f.t.g(&["commit", "-q", "-m", "layout"]);
+        f.t.g(&["branch", "-f", "dev", "HEAD"]);
+        f
+    }
+
+    /// Commit everything in `r` (the commit line of a move, by hand).
+    fn commit_all(r: &Path, message: &str) {
         sh(r, &["add", "-A"]);
-        sh(r, &["commit", "-q", "-m", "fixture"]);
-        dir
+        sh(r, &["commit", "-q", "-m", message]);
+    }
+
+    fn records(r: &Path) -> Vec<MoveRecord> {
+        moves::parse_moves(&read(r, MOVES_FILE)).unwrap()
     }
 
     async fn run(root: &Path, words: &[&str]) -> Outcome {
@@ -820,6 +888,7 @@ mod tests {
                 "docs/boxes/codescout/recon/e1.md",
                 "docs/boxes/codescout/recon/e2.md",
                 "docs/boxes/codescout/recon/readme.md",
+                "docs/boxes/moves.toml",
                 "docs/boxes/quality/bugs/b1.md",
                 "docs/boxes/runtime/readme.md",
                 "docs/boxes/runtime/recon/e1.md",
@@ -1194,6 +1263,173 @@ mod tests {
         assert!(out.stdout.contains("uncommitted"), "{}", out.stdout);
         assert_eq!(read(r, path), edited, "nothing was written");
         assert!(r.join("docs/boxes/runtime/recon").is_dir());
+    }
+
+    // mutation: the record is not written, holds a short address, or its id is not the move's.
+    #[tokio::test]
+    async fn apply_appends_one_record_with_full_addresses() {
+        let dir = fixture(false);
+        let r = dir.path();
+        let before = chrono::Utc::now().date_naive();
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        let after = chrono::Utc::now().date_naive();
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let recs = records(r);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        let rec = &recs[0];
+        assert_eq!(rec.from, "runtime/recon");
+        assert_eq!(
+            rec.to, "codescout/recon",
+            "the box-only destination is resolved"
+        );
+        assert!(rec.date == before || rec.date == after, "{}", rec.date);
+        assert_eq!(rec.id, move_id(&rec.from, &rec.to, rec.date));
+        let commit = out
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("commit: "))
+            .unwrap_or_else(|| panic!("{}", out.stdout));
+        assert!(commit.contains("docs/boxes/moves.toml"), "{commit}");
+    }
+
+    // mutation: a dry run writes the record, or makes the file.
+    #[tokio::test]
+    async fn a_dry_run_writes_no_record() {
+        let dir = fixture(false);
+        let r = dir.path();
+        let out = run(r, &["runtime/recon", "codescout"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(!r.join(MOVES_FILE).exists());
+    }
+
+    // mutation: the second record replaces the first, or a group is left out of an address.
+    #[tokio::test]
+    async fn a_second_move_appends_after_the_first() {
+        let dir = fixture(false);
+        let r = dir.path();
+        let out = run(r, &["runtime/recon", "runtime/ops/recon", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        commit_all(r, "first move");
+        let out = run(r, &["runtime/ops/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let addresses: Vec<(String, String)> =
+            records(r).into_iter().map(|m| (m.from, m.to)).collect();
+        assert_eq!(
+            addresses,
+            [
+                ("runtime/recon".to_string(), "runtime/ops/recon".to_string()),
+                (
+                    "runtime/ops/recon".to_string(),
+                    "codescout/ops/recon".to_string()
+                ),
+            ]
+        );
+    }
+
+    // mutation: an uncommitted map is not in the paths the dirty check guards.
+    #[tokio::test]
+    async fn a_move_is_refused_while_the_map_holds_uncommitted_changes() {
+        let dir = fixture(true);
+        let r = dir.path();
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        commit_all(r, "first move");
+        let text = format!("{}# edited by hand\n", read(r, MOVES_FILE));
+        std::fs::write(r.join(MOVES_FILE), text).unwrap();
+        let out = run(r, &["runtime/probes", "quality", "--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("docs/boxes/moves.toml"),
+            "{}",
+            out.stdout
+        );
+        assert!(r.join("docs/boxes/runtime/probes").is_dir());
+        assert_eq!(records(r).len(), 1);
+    }
+
+    // mutation: a map that does not parse is overwritten or read as empty, after the folder moved.
+    #[tokio::test]
+    async fn a_map_that_does_not_parse_refuses_before_anything_moves() {
+        let dir = fixture(false);
+        let r = dir.path();
+        put(r, MOVES_FILE, "[[move]\n");
+        commit_all(r, "a broken map");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("NOT DONE"), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("docs/boxes/moves.toml"),
+            "{}",
+            out.stdout
+        );
+        assert!(r.join("docs/boxes/runtime/recon").is_dir());
+        assert_eq!(read(r, MOVES_FILE), "[[move]\n");
+    }
+
+    // mutation: the limit is not checked, or it is checked after the folder moved.
+    #[tokio::test]
+    async fn mv_is_refused_on_a_branch_with_a_code_commit() {
+        let f = on_target(false);
+        let r = f.t.repo.path();
+        f.t.g(&["checkout", "-q", "-b", "work", "dev"]);
+        put(r, "src/x.rs", "fn changed() {}\n");
+        commit_all(r, "code");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("NOT DONE"), "{}", out.stdout);
+        assert!(out.stdout.contains("dev"), "{}", out.stdout);
+        assert!(r.join("docs/boxes/runtime/recon").is_dir(), "nothing moved");
+        assert!(!r.join(MOVES_FILE).exists());
+    }
+
+    // mutation: an earlier box-only commit (a `box mv` commit) counts as code.
+    #[tokio::test]
+    async fn a_box_only_series_off_the_target_tip_may_move() {
+        let f = on_target(true);
+        let r = f.t.repo.path();
+        f.t.g(&["checkout", "-q", "-b", "work", "dev"]);
+        let out = run(r, &["runtime/probes", "ops", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        commit_all(r, "docs(boxes): move runtime/probes to ops/probes");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(records(r).len(), 2);
+    }
+
+    // mutation: a repository with no target is limited anyway.
+    #[tokio::test]
+    async fn with_no_target_branch_mv_has_no_limit() {
+        let f = target::tests::fixture(false, true, None);
+        let r = f.t.repo.path();
+        fill(r, false);
+        commit_all(r, "layout");
+        f.t.g(&["checkout", "-q", "-b", "work"]);
+        put(r, "src/x.rs", "fn changed() {}\n");
+        commit_all(r, "code");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+    }
+
+    // mutation: a target that cannot be told (the roles file does not parse) is read as no
+    // target, and the move runs without a limit.
+    #[tokio::test]
+    async fn mv_is_refused_when_the_target_is_unknown() {
+        let f = on_target(false);
+        let r = f.t.repo.path();
+        put(r, ".codescout/box/roles.toml", "[branch\n");
+        commit_all(r, "a broken roles file");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("NOT DONE"), "{}", out.stdout);
+        assert!(out.stdout.contains("unknown"), "{}", out.stdout);
+        assert!(r.join("docs/boxes/runtime/recon").is_dir());
+    }
+
+    // mutation: the help leaves out the record or the limit.
+    #[test]
+    fn the_usage_names_the_record_and_the_limit() {
+        assert!(MV_USAGE.contains("docs/boxes/moves.toml"));
+        assert!(MV_USAGE.contains("tip of the target branch"));
     }
 
     #[test]

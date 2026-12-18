@@ -78,6 +78,7 @@ mod judge_fixtures;
 pub mod layout;
 mod liveness;
 pub mod migrate;
+mod moves;
 pub mod mv;
 mod names;
 mod natural;
