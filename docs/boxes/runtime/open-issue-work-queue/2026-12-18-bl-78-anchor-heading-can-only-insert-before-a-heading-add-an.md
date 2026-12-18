@@ -1,0 +1,16 @@
+---
+kind: entry
+status: open
+title: 'BL-78: anchor_heading can only insert before a heading; add an end-of-body anchor'
+created: 2026-12-18
+entry_kind: task
+log:
+- '2026-12-18 open created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
+status_since: 2026-12-18
+---
+
+**Phase:** 1. **Bug:** [[2026-12-17-anchor-heading-inserts-only-before-a-heading-so-a-ledger]]
+
+**Next:** Add an explicit end-of-body anchor (a sentinel such as `$end` or an `anchor_position` field) handled in entry_section.rs:735 and append_entry.rs:161; the name is a minor choice.
+
+**Status note:** triaged 2026-12-18, cleanup run 1. Evidence: src/librarian/text/entry_section.rs:735-742 `splice_pending_section` hardcodes `insert_before`; src/librarian/tools/append_entry.rs:161-176 requires the title, body and anchor_heading trio; no end anchor anywhere in src/librarian.
