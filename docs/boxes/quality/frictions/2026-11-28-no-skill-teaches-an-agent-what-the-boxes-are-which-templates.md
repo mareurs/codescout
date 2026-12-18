@@ -4,6 +4,7 @@ status: inbox
 title: No skill teaches an agent what the boxes are, which templates exist, and how to list, open and read the hot view
 tags:
 - box-skill
+- hooks
 created: 2026-11-28
 entry_kind: friction
 friction_kind: discoverability

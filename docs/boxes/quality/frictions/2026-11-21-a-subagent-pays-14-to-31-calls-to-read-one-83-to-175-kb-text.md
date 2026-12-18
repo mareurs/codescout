@@ -2,6 +2,8 @@
 kind: entry
 status: inbox
 title: 'A subagent pays 14 to 31 calls to read one 83 to 175 KB text file: native `Read` is blocked outside four exemptions and `read_file` returns about 9 KB per call'
+tags:
+- hooks
 created: 2026-11-21
 entry_kind: friction
 friction_kind: gate-too-strict

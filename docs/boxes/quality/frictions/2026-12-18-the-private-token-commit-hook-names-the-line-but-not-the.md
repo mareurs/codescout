@@ -2,6 +2,8 @@
 kind: entry
 status: inbox
 title: The private-token commit hook names the line but not the token, so the agent guesses which word to generalize
+tags:
+- hooks
 created: 2026-12-18
 entry_kind: friction
 friction_kind: other

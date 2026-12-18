@@ -2,6 +2,8 @@
 kind: entry
 status: inbox
 title: companion explore-inject hook prepends a foreign-project bootstrap to an Agent brief that only names another repo as read-only input
+tags:
+- hooks
 created: 2026-12-02
 entry_kind: friction
 friction_kind: other

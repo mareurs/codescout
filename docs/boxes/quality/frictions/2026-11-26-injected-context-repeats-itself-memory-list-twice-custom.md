@@ -4,6 +4,7 @@ status: inbox
 title: 'Injected context repeats itself: memory list twice, custom instructions repeat CLAUDE.md and the server instructions, reconnaissance is nudged three times'
 tags:
 - context-pollution
+- hooks
 created: 2026-11-26
 entry_kind: friction
 friction_kind: other
