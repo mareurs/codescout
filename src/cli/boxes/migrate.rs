@@ -1553,7 +1553,7 @@ pub(super) struct Touched {
 
 impl Touched {
     /// Whether `path` is one of the files, or a folder or a path below one.
-    fn holds(&self, path: &str) -> bool {
+    pub(super) fn holds(&self, path: &str) -> bool {
         self.files.contains(path)
             || self
                 .dirs
@@ -1561,7 +1561,7 @@ impl Touched {
                 .any(|d| path == d || path.starts_with(&format!("{d}/")))
     }
 
-    fn extend(&mut self, other: Touched) {
+    pub(super) fn extend(&mut self, other: Touched) {
         self.files.extend(other.files);
         self.dirs.extend(other.dirs);
     }
@@ -1858,7 +1858,7 @@ fn move_path(root: &Path, from: &str, to: &str, tracked: bool) -> Result<()> {
 
 /// Remove `dir` and every folder below it that holds nothing, bottom up; a folder that holds a
 /// file stays, and so do its parents.
-fn remove_empty_tree(dir: &Path) {
+pub(super) fn remove_empty_tree(dir: &Path) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             if std::fs::symlink_metadata(entry.path()).is_ok_and(|m| m.is_dir()) {

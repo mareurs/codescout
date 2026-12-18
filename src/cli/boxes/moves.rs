@@ -104,14 +104,22 @@ pub(crate) fn parse_moves(text: &str) -> Result<Vec<MoveRecord>> {
 
 /// The records of the map at the git revision `rev`, read with `git show`, not from the working
 /// tree. A revision without the file holds no record; a revision git cannot resolve is an error.
-#[allow(dead_code)] // read by `box relayout` and the drift guard
 pub(crate) fn moves_at(root: &Path, rev: &str) -> Result<Vec<MoveRecord>> {
+    match map_text_at(root, rev)? {
+        Some(text) => parse_moves(&text).with_context(|| format!("{MOVES_FILE} at {rev}")),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The text of the map at the git revision `rev`, as `git show` gives it; `None` when the
+/// revision has no map. A revision git cannot resolve is an error.
+pub(crate) fn map_text_at(root: &Path, rev: &str) -> Result<Option<String>> {
     let git = Git::new(root);
     let out = git.run(&["show", &format!("{rev}:{MOVES_FILE}")], None)?;
     if out.status.success() {
         let text = String::from_utf8(out.stdout)
             .map_err(|_| anyhow!("{MOVES_FILE} at {rev} is not UTF-8"))?;
-        return parse_moves(&text).with_context(|| format!("{MOVES_FILE} at {rev}"));
+        return Ok(Some(text));
     }
     if git.succeeds(
         &[
@@ -122,7 +130,7 @@ pub(crate) fn moves_at(root: &Path, rev: &str) -> Result<Vec<MoveRecord>> {
         ],
         None,
     )? {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     bail!("cannot read {MOVES_FILE} at {rev}: {}", said(&out.stderr))
 }

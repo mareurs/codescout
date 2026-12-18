@@ -25,7 +25,8 @@ use anyhow::{Context, Result};
 use serde_json::json;
 
 use super::migrate::{
-    commit_line_for, dirty_paths, fields, git, lock, named, refresh_derived, refused, Touched,
+    commit_line_for, dirty_paths, fields, git, lock, named, refresh_derived, refused,
+    remove_empty_tree, Touched,
 };
 use super::moves::{self, move_id, MoveRecord, MOVES_FILE};
 use super::names::{is_root_ledger, STATE_DIR};
@@ -49,8 +50,9 @@ pub const MV_USAGE: &str = concat!(
     "  A dry run (the default) lists what would change and writes nothing. --apply writes,\n",
     "  commits nothing, and prints the commit line.\n",
     "--apply appends the move (id, from, to, date) to docs/boxes/moves.toml.\n",
-    "It runs only from the tip of the target branch (codescout box target): beyond the target this\n",
-    "branch may hold only commits under docs/boxes and .codescout. No target branch, no limit.\n",
+    "It runs only from the tip of the target branch (codescout box target): each commit beyond it\n",
+    "is a box commit (paths under docs/boxes/ or .codescout/, and .md files elsewhere when it\n",
+    "changes docs/boxes/moves.toml). No target branch, no limit.\n",
     "It moves the folder and its state folder and makes the destination box when it is new.\n",
     "A group folder the move leaves empty is removed. A source box left with only a generated\n",
     "readme stub loses that stub. Other readmes are kept.\n",
@@ -75,6 +77,9 @@ const MAX_READ: u64 = 2_000_000;
 
 /// How many files a dry run names before it counts the rest.
 const SHOWN: usize = 10;
+
+/// Why a line of a frontmatter that names the old place is listed by hand.
+pub(super) const IN_FRONTMATTER: &str = "in frontmatter";
 
 /// Whether the call is `codescout box mv`.
 pub(super) fn is_mv(args: &BoxArgs) -> bool {
@@ -145,16 +150,16 @@ fn options(words: &[String]) -> Result<Options, String> {
 }
 
 /// One file the move rewrites.
-struct Edit {
-    rel: String,
+pub(super) struct Edit {
+    pub(super) rel: String,
     text: String,
-    count: usize,
+    pub(super) count: usize,
 }
 
 /// What a run would do.
-struct Plan {
-    from: Address,
-    to: Address,
+pub(super) struct Plan {
+    pub(super) from: Address,
+    pub(super) to: Address,
     /// The readme of the destination box, when the box is new.
     box_made: Option<String>,
     /// The group folders of the source path that the move leaves empty, deepest first.
@@ -164,14 +169,15 @@ struct Plan {
     /// The readme kept because it does not match a generated stub.
     box_kept: Option<String>,
     /// The state folder, from and to, when the source has one.
-    state: Option<(String, String)>,
-    edits: Vec<Edit>,
-    by_hand: Vec<(String, String)>,
+    pub(super) state: Option<(String, String)>,
+    pub(super) edits: Vec<Edit>,
+    /// A place (`path`, or `path:line` for a line of a frontmatter) and why it is left by hand.
+    pub(super) by_hand: Vec<(String, String)>,
 }
 
 impl Plan {
     /// The folders and files the apply writes, moves or removes, for the dirty check.
-    fn touched(&self) -> Touched {
+    pub(super) fn touched(&self) -> Touched {
         let mut touched = Touched::default();
         touched.dirs.insert(self.from.dir());
         touched.dirs.insert(self.to.dir());
@@ -234,8 +240,86 @@ fn emptied_groups(root: &Path, from: &Address, to: &Address) -> Vec<String> {
     removed
 }
 
+/// The files below the folder `dir`, as paths relative to it with `/`, sorted; none when it cannot
+/// be read. A symbolic link is a file: a linked folder is not entered.
+pub(super) fn files_below(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = format!("{prefix}{name}");
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                walk(&entry.path(), &format!("{rel}/"), out);
+            } else {
+                out.push(rel);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out);
+    out.sort();
+    out
+}
+
+/// The refusal of a move of the folder `from` into the folder `to` that exists, when a file is
+/// in both (each named by its path in `to`).
+fn refuse_shared_files(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let theirs: BTreeSet<String> = files_below(&root.join(to)).into_iter().collect();
+    let both: Vec<String> = files_below(&root.join(from))
+        .into_iter()
+        .filter(|f| theirs.contains(f))
+        .map(|f| format!("{to}/{f}"))
+        .collect();
+    if both.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} file(s) of {from} are in {to} too: {}; rename or remove one side, then run it again",
+        both.len(),
+        named(&both)
+    ))
+}
+
+/// Move the folder `from` to `to` (both relative to `root`): one rename when `to` is not there,
+/// else file by file into it (a file already there is never overwritten), and the folders of
+/// `from` it empties go.
+fn move_folder(root: &Path, from: &str, to: &str) -> Result<()> {
+    let (source, target) = (root.join(from), root.join(to));
+    if !target.exists() {
+        return std::fs::rename(&source, &target)
+            .with_context(|| format!("cannot move {from} to {to}"));
+    }
+    for rel in files_below(&source) {
+        let dest = target.join(&rel);
+        if std::fs::symlink_metadata(&dest).is_ok() {
+            anyhow::bail!("{to}/{rel} exists: it is not overwritten");
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).with_context(|| format!("cannot make {to}/{rel}"))?;
+        }
+        std::fs::rename(source.join(&rel), &dest)
+            .with_context(|| format!("cannot move {from}/{rel} to {to}/{rel}"))?;
+    }
+    remove_empty_tree(&source);
+    Ok(())
+}
+
 /// Read the call and the checkout into a plan, or the one-line reason it cannot be one.
 fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
+    plan_scoped(root, from_arg, to_arg, None)
+}
+
+/// [`plan`], or with `scope` the plan of a replay (`box relayout`): it reads only the files of
+/// `scope` for a mention, and a destination that exists takes the files of the source one by one,
+/// refused when a file is on both sides.
+pub(super) fn plan_scoped(
+    root: &Path,
+    from_arg: &str,
+    to_arg: &str,
+    scope: Option<&BTreeSet<String>>,
+) -> Result<Plan, String> {
     let from = resolve(root, from_arg).map_err(|e| format!("{from_arg}: {e}"))?;
     let to = match parse_target(to_arg)? {
         Target::Address(address) => address,
@@ -257,8 +341,12 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
             return Err(format!("{name} is a word box reserves: use another name"));
         }
     }
-    if root.join(to.dir()).exists() {
+    let into_existing = root.join(to.dir()).exists();
+    if into_existing && scope.is_none() {
         return Err(format!("{} exists: it is not overwritten", to.dir()));
+    }
+    if into_existing {
+        refuse_shared_files(root, &from.dir(), &to.dir())?;
     }
     // A folder is a collection or a group, never both: nothing moves below a readme.
     if let Some(parent) = collection_above(root, &to) {
@@ -309,9 +397,12 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
         .join(&state_from)
         .is_dir()
         .then_some((state_from, state_to));
-    if let Some((_, to_state)) = &state {
+    if let Some((from_state, to_state)) = &state {
         if root.join(to_state).exists() {
-            return Err(format!("{to_state} exists: it is not overwritten"));
+            if scope.is_none() {
+                return Err(format!("{to_state} exists: it is not overwritten"));
+            }
+            refuse_shared_files(root, from_state, to_state)?;
         }
     }
 
@@ -323,8 +414,14 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
     };
     let mut edits = Vec::new();
     let mut by_hand = Vec::new();
-    let listed = git(root, &["ls-files", "-z"]).map_err(|e| one_line(&e))?;
-    for path in fields(&listed).into_iter().flatten() {
+    let read: Vec<String> = match scope {
+        Some(scope) => scope.iter().cloned().collect(),
+        None => {
+            let listed = git(root, &["ls-files", "-z"]).map_err(|e| one_line(&e))?;
+            fields(&listed).into_iter().flatten().collect()
+        }
+    };
+    for path in read {
         if SKIP.iter().any(|s| path.starts_with(s)) {
             continue;
         }
@@ -342,7 +439,7 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
         let found = rewrite_body(&text, &paths, &keys);
         if markdown {
             for line in &found.frontmatter_lines {
-                by_hand.push((format!("{path}:{line}"), "in frontmatter".to_string()));
+                by_hand.push((format!("{path}:{line}"), IN_FRONTMATTER.to_string()));
             }
             if found.count > 0 {
                 edits.push(Edit {
@@ -382,7 +479,7 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
 }
 
 /// Write the plan: the rewrites first (a rerun finds them done), then the moves.
-fn apply(root: &Path, plan: &Plan) -> Result<()> {
+pub(super) fn apply(root: &Path, plan: &Plan) -> Result<()> {
     for edit in &plan.edits {
         std::fs::write(root.join(&edit.rel), &edit.text)
             .with_context(|| format!("cannot write {}", edit.rel))?;
@@ -395,14 +492,12 @@ fn apply(root: &Path, plan: &Plan) -> Result<()> {
         std::fs::write(root.join(readme), box_readme(plan.to.box_key.as_str()))
             .with_context(|| format!("cannot write {readme}"))?;
     }
-    std::fs::rename(root.join(plan.from.dir()), &target)
-        .with_context(|| format!("cannot move {} to {}", plan.from.dir(), plan.to.dir()))?;
+    move_folder(root, &plan.from.dir(), &plan.to.dir())?;
     if let Some((from, to)) = &plan.state {
-        let to = root.join(to);
-        if let Some(parent) = to.parent() {
+        if let Some(parent) = root.join(to).parent() {
             std::fs::create_dir_all(parent).context("cannot make the state folder")?;
         }
-        std::fs::rename(root.join(from), &to).with_context(|| format!("cannot move {from}"))?;
+        move_folder(root, from, to)?;
     }
     // `remove_dir` takes an empty folder only: a group that gained a file since the plan stays.
     for group in &plan.groups_removed {
@@ -635,7 +730,7 @@ fn render(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::target;
     use super::*;
 
@@ -654,7 +749,7 @@ mod tests {
         );
     }
 
-    fn put(root: &Path, rel: &str, text: &str) {
+    pub(in crate::cli::boxes) fn put(root: &Path, rel: &str, text: &str) {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -673,7 +768,7 @@ mod tests {
     }
 
     /// The files of [`fixture`] in the repository `r`, written and not committed.
-    fn fill(r: &Path, second_collection: bool) {
+    pub(in crate::cli::boxes) fn fill(r: &Path, second_collection: bool) {
         put(
             r,
             "docs/boxes/runtime/readme.md",
@@ -747,7 +842,7 @@ mod tests {
     }
 
     /// Commit everything in `r` (the commit line of a move, by hand).
-    fn commit_all(r: &Path, message: &str) {
+    pub(in crate::cli::boxes) fn commit_all(r: &Path, message: &str) {
         sh(r, &["add", "-A"]);
         sh(r, &["commit", "-q", "-m", message]);
     }
@@ -761,7 +856,7 @@ mod tests {
         mv(root, &words, false, false).await
     }
 
-    fn read(root: &Path, rel: &str) -> String {
+    pub(in crate::cli::boxes) fn read(root: &Path, rel: &str) -> String {
         std::fs::read_to_string(root.join(rel)).unwrap()
     }
 
@@ -1448,11 +1543,13 @@ mod tests {
         assert!(r.join("docs/boxes/runtime/recon").is_dir());
     }
 
-    // mutation: the help leaves out the record or the limit.
+    // mutation: the help leaves out the record or the limit, or states the limit as paths only.
     #[test]
     fn the_usage_names_the_record_and_the_limit() {
         assert!(MV_USAGE.contains("docs/boxes/moves.toml"));
         assert!(MV_USAGE.contains("tip of the target branch"));
+        assert!(MV_USAGE.contains("each commit beyond it\nis a box commit"));
+        assert!(!MV_USAGE.contains("may hold only commits under"));
     }
 
     #[test]
