@@ -28,7 +28,7 @@ use std::fmt::Write as _;
 use chrono::{Days, NaiveDate};
 use serde::Serialize;
 
-use super::entry::{class_of, revisit_due, validate_entry, EntryProblem};
+use super::entry::{class_of, revisit_date, revisit_due, validate_entry, EntryProblem};
 use super::layout::{reserved_text, PlacementError, BOXES_DIR};
 use super::relations::{is_backward, Relation};
 use super::schema::{Lifetime, SchemaError, StatusClass};
@@ -124,11 +124,14 @@ pub enum Finding {
         entry: Key,
         problem: EntryProblem,
     },
-    /// A blocked or deferred entry's `revisit_by` has passed.
+    /// A blocked or deferred entry's revisit date has passed: its written `revisit_by`, or the
+    /// backstop date of its `revisit_when` (`entry::revisit_date`).
     RevisitDue {
         #[serde(serialize_with = "key_as_str")]
         entry: Key,
         revisit_by: NaiveDate,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        revisit_when: Option<String>,
     },
     /// A live non-terminal entry (open, blocked or deferred) cites a target closed after the
     /// entry's `status_since`. Only forward relation labels count: a backward label
@@ -192,8 +195,19 @@ impl Finding {
     fn unescaped_line(&self) -> String {
         let detail = match self {
             Finding::EntryInvalid { entry, problem } => format!("{entry} — {problem}"),
-            Finding::RevisitDue { entry, revisit_by } => {
+            Finding::RevisitDue {
+                entry,
+                revisit_by,
+                revisit_when: None,
+            } => {
                 format!("{entry} — revisit_by {revisit_by} has passed")
+            }
+            Finding::RevisitDue {
+                entry,
+                revisit_by,
+                revisit_when: Some(when),
+            } => {
+                format!("{entry} — revisit when {when}: due {revisit_by}")
             }
             Finding::CitedTargetClosed {
                 entry,
@@ -230,9 +244,9 @@ impl Finding {
             // The third element is empty: one entry's problems keep the order `validate_entry`
             // returned them in (a fixed order), because `check` sorts stably.
             Finding::EntryInvalid { entry, .. } => (0, entry.as_str(), String::new()),
-            Finding::RevisitDue { entry, revisit_by } => {
-                (1, entry.as_str(), revisit_by.to_string())
-            }
+            Finding::RevisitDue {
+                entry, revisit_by, ..
+            } => (1, entry.as_str(), revisit_by.to_string()),
             Finding::CitedTargetClosed { entry, target, .. } => {
                 (2, entry.as_str(), target.as_str().to_string())
             }
@@ -310,10 +324,17 @@ fn check_entry(
     let Some(class) = class_of(&collection.schema, meta) else {
         return;
     };
-    if let Some(revisit_by) = revisit_due(class, meta.revisit_by, today) {
+    let revisit = revisit_date(
+        meta.revisit_by,
+        meta.revisit_when.as_deref(),
+        meta.status_since,
+        collection.schema.stale_after_days,
+    );
+    if let Some(revisit_by) = revisit_due(class, revisit, today) {
         out.push(Finding::RevisitDue {
             entry: entry.key.clone(),
             revisit_by,
+            revisit_when: meta.revisit_when.clone(),
         });
     }
     if class != StatusClass::Terminal {

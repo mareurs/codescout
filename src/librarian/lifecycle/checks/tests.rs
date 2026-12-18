@@ -197,7 +197,8 @@ fn each_check_fires_on_its_case() {
     }));
     assert!(f.contains(&Finding::RevisitDue {
         entry: k("2026-10-01-waits"),
-        revisit_by: d("2026-11-01")
+        revisit_by: d("2026-11-01"),
+        revisit_when: None,
     }));
     assert!(f.contains(&Finding::TerminalInLiveDir {
         entry: k("2026-10-01-fixed-long-ago"),
@@ -497,6 +498,7 @@ fn one_of_each() -> [Finding; 8] {
         Finding::RevisitDue {
             entry: k("2026-10-01-waits"),
             revisit_by: d("2026-11-01"),
+            revisit_when: None,
         },
         Finding::CitedTargetClosed {
             entry: k("2026-10-01-cites"),
@@ -1267,7 +1269,8 @@ fn revisit_due_is_strictly_before_today() {
         of_kind(&day_before, is_revisit_due),
         [&Finding::RevisitDue {
             entry: k("2026-10-01-e"),
-            revisit_by: d("2026-11-10")
+            revisit_by: d("2026-11-10"),
+            revisit_when: None,
         }]
     );
 }
@@ -1285,8 +1288,48 @@ fn a_deferred_entry_with_a_passed_revisit_by_is_due() {
         of_kind(&f, is_revisit_due),
         [&Finding::RevisitDue {
             entry: k("2026-10-01-e"),
-            revisit_by: d("2026-11-01")
+            revisit_by: d("2026-11-01"),
+            revisit_when: None,
         }]
+    );
+}
+
+/// Breaks if the check misses an event wait past its backstop, or its line drops the phrase or
+/// changes the line of a written date.
+#[test]
+fn revisit_due_names_the_phrase() {
+    let ledger = LEDGER.replace(
+        "review_every: 30d\n",
+        "review_every: 30d\nstale_after: 30d\n",
+    );
+    let f = run(vec![
+        doc("docs/boxes/l/l/readme.md", &ledger),
+        doc(
+            "docs/boxes/l/l/2026-10-01-e.md",
+            &entry("waiting", "revisit_when: a Windows host exists\n", ""),
+        ),
+    ]);
+    let due = of_kind(&f, is_revisit_due);
+    assert_eq!(
+        due,
+        [&Finding::RevisitDue {
+            entry: k("2026-10-01-e"),
+            revisit_by: d("2026-10-31"),
+            revisit_when: Some("a Windows host exists".into()),
+        }]
+    );
+    assert!(
+        due[0]
+            .to_string()
+            .contains("2026-10-01-e — revisit when a Windows host exists: due 2026-10-31"),
+        "{}",
+        due[0]
+    );
+    let written = revisit_findings(LEDGER, "waiting", "2026-11-10");
+    let line = of_kind(&written, is_revisit_due)[0].to_string();
+    assert!(
+        line.contains("2026-10-01-e — revisit_by 2026-11-10 has passed"),
+        "{line}"
     );
 }
 

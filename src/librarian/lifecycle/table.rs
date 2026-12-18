@@ -12,7 +12,7 @@ use serde::{Serialize, Serializer};
 use serde_json::Value;
 
 use super::address::{Address, CollectionPath};
-use super::entry::class_of;
+use super::entry::{class_of, revisit_date};
 use super::schema::StatusClass;
 use super::tree::LifecycleTree;
 use crate::librarian::identity::key::Key;
@@ -33,7 +33,12 @@ pub struct EntryRow {
     pub class: Option<StatusClass>,
     pub created: NaiveDate,
     pub closed: Option<NaiveDate>,
+    /// The one revisit date ([`revisit_date`]): the written `revisit_by`, else the backstop date of
+    /// an entry that names only its event.
     pub revisit_by: Option<NaiveDate>,
+    /// The event the entry waits on, as written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revisit_when: Option<String>,
     pub archived: bool,
     /// Every non-reserved extra frontmatter key of the entry, as read: declared in the
     /// collection schema or not.
@@ -77,7 +82,13 @@ pub fn rows(
                     class: class_of(&c.schema, &e.meta),
                     created: e.meta.created,
                     closed: e.meta.closed,
-                    revisit_by: e.meta.revisit_by,
+                    revisit_by: revisit_date(
+                        e.meta.revisit_by,
+                        e.meta.revisit_when.as_deref(),
+                        e.meta.status_since,
+                        c.schema.stale_after_days,
+                    ),
+                    revisit_when: e.meta.revisit_when.clone(),
                     archived: e.archived,
                     fields: e.meta.fields.clone(),
                 })
@@ -507,6 +518,7 @@ mod tests {
             created: crate::librarian::lifecycle::testkit::d("2026-10-01"),
             closed: None,
             revisit_by: None,
+            revisit_when: None,
             archived: false,
             fields: Default::default(),
         };

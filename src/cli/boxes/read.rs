@@ -22,7 +22,7 @@ use crate::error::RecoverableError;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
-use crate::librarian::lifecycle::entry::{class_of, revisit_due};
+use crate::librarian::lifecycle::entry::{class_of, revisit_date, revisit_due};
 pub(crate) use crate::librarian::lifecycle::listing::{rows, unparsed_only, unread_json, Row};
 use crate::librarian::lifecycle::log::LogEvent;
 use crate::librarian::lifecycle::ranking::{hint, rank_key, rank_values, EntryTimes};
@@ -736,7 +736,7 @@ pub(super) fn list_in(
                     ranking,
                     fields,
                     &row.node.meta.status,
-                    &EntryTimes::of_meta(&row.node.meta),
+                    &EntryTimes::of_meta(&row.node.meta, node.schema.stale_after_days),
                     &row.node.meta.fields,
                 ),
             )
@@ -790,7 +790,7 @@ pub(super) fn list_in(
                 let values = rank_values(
                     ranking,
                     fields,
-                    &EntryTimes::of_meta(&row.node.meta),
+                    &EntryTimes::of_meta(&row.node.meta, node.schema.stale_after_days),
                     &row.node.meta.fields,
                 );
                 if !values.is_empty() {
@@ -825,7 +825,7 @@ pub(super) fn list_in(
             let values = rank_values(
                 ranking,
                 fields,
-                &EntryTimes::of_meta(&row.node.meta),
+                &EntryTimes::of_meta(&row.node.meta, node.schema.stale_after_days),
                 &row.node.meta.fields,
             );
             let values = if values.is_empty() {
@@ -1127,7 +1127,16 @@ fn show_in(
     if changed > 0 {
         metadata["anchors_changed"] = json!(changed);
     }
-    if let Some(revisit_by) = node.meta.revisit_by {
+    if let Some(when) = &node.meta.revisit_when {
+        metadata["revisit_when"] = json!(when);
+    }
+    let revisit = revisit_date(
+        node.meta.revisit_by,
+        node.meta.revisit_when.as_deref(),
+        node.meta.status_since,
+        loaded.node().schema.stale_after_days,
+    );
+    if let Some(revisit_by) = revisit {
         metadata["revisit_by"] = json!(revisit_by);
         if class_of(&loaded.node().schema, &node.meta)
             .and_then(|class| revisit_due(class, Some(revisit_by), today))

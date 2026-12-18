@@ -33,8 +33,8 @@ pub const SCOPE: &str = "this collection, and the entries it cites in other fold
 pub enum HotReason {
     /// Its status class is `open`.
     Open,
-    /// It is `blocked` or `deferred` and its `revisit_by` is before today; the date is
-    /// `row.revisit_by`.
+    /// It is `blocked` or `deferred` and its revisit date (`row.revisit_by`: written, or the
+    /// backstop of `revisit_when`) is before today.
     RevisitDue,
     /// It is a decision in force that has gone suspect and its status is not live (a `done`
     /// decision): the thing it rested on changed after it was carried out. `HotEntry::suspect`
@@ -86,8 +86,8 @@ pub struct HotView {
     /// parse is not an entry of the tree, so it is counted in neither `live` nor `unclassified`
     /// (the CLI reports `problems` for it).
     pub live: usize,
-    /// Live entries the view cannot judge: an undeclared status, or no `revisit_by` on a blocked
-    /// or deferred entry.
+    /// Live entries the view cannot judge: an undeclared status, or neither `revisit_by` nor
+    /// `revisit_when` on a blocked or deferred entry.
     pub unclassified: usize,
     /// The collection's `hot_cap`; `None` means no cap.
     pub cap: Option<u32>,
@@ -298,7 +298,19 @@ pub fn render_markdown(view: &HotView) -> String {
             }
             HotReason::RevisitDue => {
                 let due = e.row.revisit_by.map(|d| d.to_string()).unwrap_or_default();
-                let _ = write!(out, "{}, revisit was due {due}", e.row.status);
+                match &e.row.revisit_when {
+                    Some(when) => {
+                        let _ = write!(
+                            out,
+                            "{}, revisit when: {} (due {due})",
+                            e.row.status,
+                            cell(when)
+                        );
+                    }
+                    None => {
+                        let _ = write!(out, "{}, revisit was due {due}", e.row.status);
+                    }
+                }
             }
             HotReason::Suspect => {
                 let _ = write!(out, "{} since {}", e.row.status, e.row.status_since);
@@ -329,7 +341,7 @@ pub fn render_markdown(view: &HotView) -> String {
     if view.unclassified > 0 {
         let _ = writeln!(
             out,
-            "({} live entries cannot be judged: an undeclared status, or no revisit_by on a blocked or deferred entry)",
+            "({} live entries cannot be judged: an undeclared status, or neither revisit_by nor revisit_when on a blocked or deferred entry)",
             view.unclassified
         );
     }
@@ -738,7 +750,7 @@ hot view: l (docs/boxes/l/l): 2 of 3 hot, 4 live. Scope: this collection, and th
 - [[due]] t: waiting, revisit was due 2026-11-01
 - [[old-stale]] t: open since 2026-09-01, STALE 71d
 (1 more hot entries hidden by hot_cap 2, 0 of them flagged)
-(1 live entries cannot be judged: an undeclared status, or no revisit_by on a blocked or deferred entry)
+(1 live entries cannot be judged: an undeclared status, or neither revisit_by nor revisit_when on a blocked or deferred entry)
 ";
         assert_eq!(render_markdown(&v), expected);
 
@@ -988,6 +1000,91 @@ hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection, and th
             keys(&view(&rank("created"), &entries)),
             ["e", "c", "a", "d", "b"]
         );
+    }
+
+    /// Breaks if an entry that names only its event never falls due (no backstop), falls due on
+    /// the wrong day, is counted as unjudged, or its line drops the phrase.
+    #[test]
+    fn an_entry_waiting_on_an_event_falls_due_after_stale_after() {
+        let when = "revisit_when: a Windows host exists\n";
+        let v = view(
+            &readme("stale_after: 30d\n"),
+            &[
+                // 2026-10-11 + 30 days = 2026-11-10, before today (2026-11-11): due.
+                ("a-due", entry("waiting", "2026-10-11", "2026-10-11", when)),
+                // 2026-10-12 + 30 days = today: not yet due.
+                (
+                    "b-not-yet",
+                    entry("waiting", "2026-10-12", "2026-10-12", when),
+                ),
+            ],
+        );
+        assert_eq!(keys(&v), ["a-due"]);
+        assert_eq!(v.entries[0].reason, HotReason::RevisitDue);
+        assert_eq!(v.entries[0].row.revisit_by, Some(d("2026-11-10")));
+        assert_eq!(
+            v.entries[0].row.revisit_when.as_deref(),
+            Some("a Windows host exists")
+        );
+        assert_eq!(v.unclassified, 0);
+        let text = render_markdown(&v);
+        assert!(
+            text.contains("waiting, revisit when: a Windows host exists (due 2026-11-10)"),
+            "{text}"
+        );
+        // No stale_after: the backstop is 90 days, so the same entry is not due yet.
+        let v = view(
+            &readme(""),
+            &[("a", entry("waiting", "2026-10-11", "2026-10-11", when))],
+        );
+        assert!(v.entries.is_empty());
+        assert_eq!(v.unclassified, 0);
+    }
+
+    /// Breaks if the backstop overrides a written date.
+    #[test]
+    fn with_both_keys_the_written_date_decides() {
+        let v = view(
+            &readme("stale_after: 30d\n"),
+            &[(
+                "a",
+                entry(
+                    "waiting",
+                    "2026-11-01",
+                    "2026-11-01",
+                    "revisit_by: 2026-11-05\nrevisit_when: x\n",
+                ),
+            )],
+        );
+        assert_eq!(keys(&v), ["a"]);
+        let text = render_markdown(&v);
+        assert!(
+            text.contains("waiting, revisit when: x (due 2026-11-05)"),
+            "{text}"
+        );
+    }
+
+    /// Breaks if ranking by `revisit_by` ignores the backstop date of an event wait.
+    #[test]
+    fn rank_by_revisit_by_orders_an_event_wait_by_its_backstop() {
+        let entries = [
+            (
+                "a-written",
+                entry(
+                    "waiting",
+                    "2026-09-01",
+                    "2026-09-01",
+                    "revisit_by: 2026-11-08\n",
+                ),
+            ),
+            // 2026-10-06 + 30 days = 2026-11-05.
+            (
+                "b-event",
+                entry("waiting", "2026-10-06", "2026-10-06", "revisit_when: y\n"),
+            ),
+        ];
+        let v = view(&readme("stale_after: 30d\nrank: [revisit_by]\n"), &entries);
+        assert_eq!(keys(&v), ["b-event", "a-written"]);
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use chrono::{Datelike, NaiveDate};
 use serde_json::Value;
 
-use super::entry::{parse_date, EntryMeta};
+use super::entry::{parse_date, revisit_date, EntryMeta};
 use super::schema::{FieldType, RankTerm, Ranking, RANK_TIME_FIELDS};
 use super::table::EntryRow;
 
@@ -29,13 +29,19 @@ impl EntryTimes {
         }
     }
 
-    /// The times of a parsed entry.
-    pub fn of_meta(meta: &EntryMeta) -> Self {
+    /// The times of a parsed entry in a collection whose `stale_after` is `stale_after_days`:
+    /// `revisit_by` is the one revisit date ([`revisit_date`]).
+    pub fn of_meta(meta: &EntryMeta, stale_after_days: Option<u32>) -> Self {
         Self {
             created: meta.created,
             status_since: meta.status_since,
             closed: meta.closed,
-            revisit_by: meta.revisit_by,
+            revisit_by: revisit_date(
+                meta.revisit_by,
+                meta.revisit_when.as_deref(),
+                meta.status_since,
+                stale_after_days,
+            ),
         }
     }
 

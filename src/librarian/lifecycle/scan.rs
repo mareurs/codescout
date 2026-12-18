@@ -486,6 +486,7 @@ mod tests {
         assert!(report.findings.contains(&Finding::RevisitDue {
             entry: k("2026-10-01-waits"),
             revisit_by: d("2026-11-01"),
+            revisit_when: None,
         }));
         assert!(report.skipped.is_empty());
     }
@@ -1028,6 +1029,7 @@ mod tests {
             findings: vec![Finding::RevisitDue {
                 entry: k("2026-10-01-waits"),
                 revisit_by: d("2026-11-01"),
+                revisit_when: None,
             }],
             skipped: vec![SkippedDoc {
                 rel_path: "gone.md".into(),
