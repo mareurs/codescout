@@ -21,3 +21,7 @@ Reproduction: in a collection made from the `issues` template (statuses `blocked
 - row 650791 · call:box runtime/open-issue-work-queue/edit · - · 2026-12-18 15:42:21.689 · exit code 2: `old` and `new` change the body, `title`, `fields` and `status` change the frontmatter; give one kind of change per call
 - row 650790 · call:box runtime/open-issue-work-queue/edit · - · 2026-12-18 15:42:17.588 · exit code 2: the entry cannot be updated: status "blocked" takes no revisit_by date or revisit_when event, remove it, because no status of this collection is blocked or deferred, the classes that take
 - row 650788 · call:box runtime/open-issue-work-queue/block · - · 2026-12-18 15:42:12.254 · exit code 2: box runtime/open-issue-work-queue has no verb "block"; its verbs: none; core verbs: add, check, close, decisions, edit, end, find, help, list, now, promote, reaffirm, show, supersede, tim
+
+## Now
+
+Fixed in 56acc0d49: the refusal now names the class the status has ("this collection gives it the class open") and the readme fix. The issues template still maps blocked to open; that mapping is unchanged. fixed-verified waits on scripts/friction-probe.py.

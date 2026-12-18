@@ -19,3 +19,7 @@ tool: box
 **Why it matters:** a verb that writes and then prints the commit line leaves no trace of its success when the caller's timeout cuts it after the write.
 
 **Suggested fix:** print the path and the commit line on stderr right after the `doc(update)`, before the re-read that checks for a duplicate FR-N; or make the re-read cheaper so the verb ends well under 30 s.
+
+## Now
+
+Fixed in 56acc0d49: admit prints the path and the commit line on stderr right after its write, before the re-read, so a timeout no longer loses it. The re-read is not faster. fixed-verified waits on scripts/friction-probe.py.

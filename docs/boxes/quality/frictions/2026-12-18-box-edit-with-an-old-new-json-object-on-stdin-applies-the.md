@@ -16,3 +16,7 @@ tool: box
 ## Evidence (auto)
 
 - row 636745 · call:box runtime/residuals/close · - · 2026-12-18 06:40:01.380 · exit code 2: `--text` needs a field and a source: --text FIELD SOURCE (`-` is stdin)
+
+## Now
+
+Fixed in 56acc0d49: edit <entry> - with no other change prints 'note: read `-` as the JSON object on stdin'; checked with the released binary on 2026-12-18. fixed-verified waits on scripts/friction-probe.py.

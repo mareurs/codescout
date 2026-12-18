@@ -20,3 +20,7 @@ No detail given.
 ## Closed
 
 Triage 2026-12-18: duplicate of 2026-12-18-box-verbs-do-not-share-one-vocabulary-292-grammar-refusals (FR-19, the text-form class). Inline --old T --new T works; the --text old literal refusal does not point to it, which the FR-19 plan should add.
+
+## Now
+
+56acc0d49: a --text file that cannot be read now names the inline flag (`--old <text>`); checked with the released binary on 2026-12-18. The FR-19 one-vocabulary work is not affected.
