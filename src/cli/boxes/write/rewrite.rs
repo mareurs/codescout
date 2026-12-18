@@ -2561,6 +2561,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn close_says_what_it_read_of_a_lone_dash_and_of_text_body_in_json() {
+        for args in [
+            &["cache", "done", "--text", "-"][..],
+            &["cache", "done", "--text", "body", "-"][..],
+        ] {
+            let r = box_with_cache(GOAL_AND_NOW);
+            let door = FakeDoor::new(&r);
+            let out = noted_through(&door, RewriteVerb::Close, args, "why\n", true).await;
+            assert_eq!(out.code, 0, "{args:?}: {out:?}");
+            let v: Value = serde_json::from_str(&out.stdout).unwrap();
+            assert_eq!(v["done"], true, "{args:?}: {v}");
+            assert_eq!(
+                v["notes"].as_array().map(Vec::len),
+                Some(1),
+                "{args:?}: {v}"
+            );
+            assert!(
+                file_text(&r, CACHE).ends_with("## Closed\n\nwhy\n"),
+                "{args:?}: the reason is the text"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn close_refuses_a_lone_text_that_two_readings_fit_and_writes_nothing() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("why.md");
+        std::fs::write(&file, "x").unwrap();
+        let path = file.to_str().unwrap();
+        for lone in ["{\"text\":\"x\"}", "@in.json", path, "--encoded"] {
+            for json in [false, true] {
+                let args = ["cache", "done", "--text", lone];
+                let out = noted_through(&door, RewriteVerb::Close, &args, "why\n", json).await;
+                assert_eq!(out.code, 2, "{lone}: {out:?}");
+                assert!(!out.stdout.contains("note:"), "{lone}: {out:?}");
+            }
+        }
+        assert_eq!(
+            file_text(&r, CACHE),
+            GOAL_AND_NOW_FILE,
+            "nothing was written"
+        );
+        assert_eq!(door.calls(), Vec::<Value>::new(), "the door was not asked");
+    }
+
+    #[tokio::test]
     async fn now_still_reads_a_lone_dash_as_its_text() {
         let r = box_with_cache(GOAL_AND_NOW);
         let door = FakeDoor::new(&r);

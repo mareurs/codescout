@@ -271,8 +271,10 @@ pub(super) const TEXT_FIELD_NAMES: [&str; 3] = ["body", "reason", "text"];
 ///    `single` is read as `single`, with a note. Three arguments.
 /// 3. no `single`: refused, as before.
 /// 4. `--text -`: stdin, as the one field.
-/// 5. a lone field name, and 6. a lone path that exists: refused, for two readings fit.
-/// 7. otherwise the text itself, as the one field, with a note that names the form to use.
+/// 5. a lone field name, a lone JSON object or `@path`, and 6. a lone path that exists: refused,
+///    for two readings fit.
+/// 7. otherwise the text itself, as the one field, with a note that names the form to use (and not
+///    the text, so the note is shorter than the refusal it replaces).
 pub(super) fn text_arg_for(
     args: &[String],
     i: usize,
@@ -327,6 +329,12 @@ pub(super) fn text_arg_for(
             "`--text {v}` has no source; give `--text {s} -` and the text on stdin"
         ));
     }
+    if is_json_arg(v) {
+        return Err(format!(
+            "a lone `--text` that starts with `{{` or `@` is the JSON input, not text; give \
+             `--text {s} -` with the text on stdin, and the JSON as its own argument"
+        ));
+    }
     if std::path::Path::new(v).exists() {
         return Err(format!(
             "`--text {v}` could be a file or the text itself; give `--text {s} {v}` to read the \
@@ -334,8 +342,7 @@ pub(super) fn text_arg_for(
         ));
     }
     notes.push(format!(
-        "read `--text \"{}\"` as the {s}; next time: `--text {s} -` with the text on stdin",
-        super::read::clipped(v)
+        "read `--text <text>` as the {s}; next time: `--text {s} -` with the text on stdin"
     ));
     Ok((
         TextArg {
@@ -3017,6 +3024,17 @@ mod tests {
     }
 
     #[test]
+    fn text_arg_for_refuses_a_lone_json_object_and_a_lone_at_path() {
+        for lone in ["{\"tags\":[\"x\"]}", " {\"a\":1}", "@in.json"] {
+            let (got, notes) = text_for(&["--text", lone], Some("body"));
+            let err = got.expect_err(lone);
+            assert!(err.contains("JSON"), "{lone}: {err}");
+            assert!(err.contains("`--text body -`"), "{lone}: {err}");
+            assert!(notes.is_empty(), "{notes:?}");
+        }
+    }
+
+    #[test]
     fn text_arg_for_without_a_single_field_keeps_todays_refusal() {
         let today = "`--text` needs a field and a source: --text FIELD SOURCE (`-` is stdin)";
         for args in [&["--text", "-"][..], &["--text", "a text"], &["--text"]] {
@@ -3090,14 +3108,83 @@ mod tests {
         assert_eq!(lines[0], "2026-11-21-cache-policy", "{out:?}");
         assert_eq!(lines.len(), 2, "one answer line and one note: {out:?}");
         assert!(
-            lines[1].starts_with("note: read `--text \"a body\"` as the body"),
+            lines[1].starts_with("note: read `--text <text>` as the body"),
             "{out:?}"
         );
         assert!(lines[1].contains("next time: `--text body -`"), "{out:?}");
-        // `--json`: the same note, as one item of `notes`.
-        let out = add_noted(&door, &args, "", true).await;
+        assert!(
+            !lines[1].contains("a body"),
+            "the note does not echo the text: {out:?}"
+        );
+        // `--json`: the same note, as one item of `notes`, on an add that was done (a fresh title:
+        // a live entry of the same title would refuse the add and still carry the note).
+        let json_args = [
+            "--title",
+            "Other policy",
+            "--kind",
+            "finding",
+            "--text",
+            "a body",
+            "{\"tags\":[\"x\"]}",
+        ];
+        let out = add_noted(&door, &json_args, "", true).await;
+        assert_eq!(out.code, 0, "{out:?}");
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["done"], true, "{v}");
+        assert!(
+            v["key"]
+                .as_str()
+                .is_some_and(|k| k.ends_with("-other-policy")),
+            "{v}"
+        );
+        assert_eq!(door.calls().len(), 2, "both adds reached the door");
         assert_eq!(v["notes"].as_array().map(Vec::len), Some(1), "{v}");
+    }
+
+    #[tokio::test]
+    async fn add_refuses_a_lone_text_that_two_readings_fit_and_files_nothing() {
+        let r = box_k(&["finding", "question"], false);
+        let door = FakeDoor::new(&r);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.md");
+        std::fs::write(&file, "x").unwrap();
+        let path = file.to_str().unwrap();
+        // A JSON object and an `@path` are the JSON input, a path that exists may be read as a
+        // file, and a flag is no text: each leaves two readings or none, so each is refused.
+        for (lone, words) in [
+            ("{\"tags\":[\"x\"]}", "JSON"),
+            ("@in.json", "JSON"),
+            (path, "could be a file or the text itself"),
+            ("--encoded", "needs a field and a source"),
+        ] {
+            for json in [false, true] {
+                let args = ["--title", "T", "--kind", "finding", "--text", lone];
+                let out = add_noted(&door, &args, "", json).await;
+                assert_eq!(out.code, 2, "{lone}: {out:?}");
+                assert!(out.stdout.contains(words), "{lone}: {out:?}");
+                assert!(!out.stdout.contains("note:"), "{lone}: {out:?}");
+            }
+        }
+        assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was filed");
+        assert!(files_of_box_k(&r).iter().all(|f| f == "readme.md"));
+    }
+
+    #[tokio::test]
+    async fn add_with_a_lone_text_dash_and_json_on_stdin_is_still_refused() {
+        let r = box_k(&["finding", "question"], false);
+        let door = FakeDoor::new(&r);
+        // No title and no JSON argument: the JSON is read from stdin, and `--text -` is a second
+        // reader of it.
+        let out = add_noted(
+            &door,
+            &["--text", "-"],
+            "{\"title\":\"T\",\"kind\":\"finding\"}",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("both read stdin"), "{out:?}");
+        assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was filed");
     }
 
     #[tokio::test]
@@ -6918,6 +7005,104 @@ mod tests {
         let a = decision_args(true, &strings(&["old", "--text", "body", "-"]), &mut notes).unwrap();
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(a.texts.len(), 1);
+    }
+
+    /// `reaffirm` as [`reaffirm`] runs it up to the box function, through `door`, with the notes of the
+    /// parse added to the answer.
+    async fn reaffirm_noted(door: &FakeDoor, args: &[&str], stdin: &str, json: bool) -> Outcome {
+        let mut notes = Vec::new();
+        let parsed = decision_args(false, &strings(args), &mut notes)
+            .map_err(Refusal::from)
+            .and_then(|a| {
+                let reason = reason_of_args(&a, &mut stdin.as_bytes())?;
+                Ok((a.names[0].clone(), a.anchors, reason))
+            });
+        match parsed {
+            Ok((entry, anchors, reason)) => {
+                let out = reaffirm_with(door, "k", &entry, &anchors, reason.as_deref(), json).await;
+                super::super::read::with_notes(out, &notes, json)
+            }
+            Err(r) => refused(json, &r),
+        }
+    }
+
+    #[tokio::test]
+    async fn reaffirm_says_what_it_read_of_its_text_in_text_and_in_json() {
+        for (args, stdin, note) in [
+            (
+                &["keep-a", "--text", "-"][..],
+                "measured again\n",
+                "--text reason -",
+            ),
+            (
+                &["keep-a", "--text", "body", "-"][..],
+                "measured again\n",
+                "`--text body`",
+            ),
+            (
+                &["keep-a", "--text", "measured again"][..],
+                "",
+                "next time: `--text reason -`",
+            ),
+        ] {
+            for json in [false, true] {
+                let r = decision_box();
+                let rel = decision_entry(
+                    &r,
+                    "2026-11-01-keep-a",
+                    "Keep a",
+                    &a_rs_anchor(),
+                    "We keep a.\n",
+                );
+                committed(&r);
+                let door = FakeDoor::new(&r);
+                let out = reaffirm_noted(&door, args, stdin, json).await;
+                assert_eq!(out.code, 0, "{args:?}: {out:?}");
+                let text = std::fs::read_to_string(r.path().join(&rel)).unwrap();
+                assert!(text.contains("measured again"), "{args:?}: {text}");
+                if json {
+                    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                    assert_eq!(v["done"], true, "{args:?}: {v}");
+                    let notes = v["notes"].as_array().expect("notes");
+                    assert_eq!(notes.len(), 1, "{args:?}: {v}");
+                    assert!(notes[0].as_str().unwrap().contains(note), "{args:?}: {v}");
+                } else {
+                    assert!(out.stdout.starts_with("2026-11-01-keep-a\n"), "{out:?}");
+                    let lines: Vec<&str> = out
+                        .stdout
+                        .lines()
+                        .filter(|l| l.starts_with("note: "))
+                        .collect();
+                    assert_eq!(lines.len(), 1, "{args:?}: {out:?}");
+                    assert!(lines[0].contains(note), "{args:?}: {out:?}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn reaffirm_refuses_a_lone_text_that_two_readings_fit_and_writes_nothing() {
+        let r = decision_box();
+        let rel = decision_entry(
+            &r,
+            "2026-11-01-keep-a",
+            "Keep a",
+            &a_rs_anchor(),
+            "We keep a.\n",
+        );
+        committed(&r);
+        let before = std::fs::read_to_string(r.path().join(&rel)).unwrap();
+        let door = FakeDoor::new(&r);
+        for lone in ["{\"reason\":\"x\"}", "@in.json", "reason", "--encoded"] {
+            let out = reaffirm_noted(&door, &["keep-a", "--text", lone], "x\n", false).await;
+            assert_eq!(out.code, 2, "{lone}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{lone}: {out:?}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(&rel)).unwrap(),
+            before
+        );
+        assert!(door.anchors().is_empty(), "the door was not asked");
     }
 
     #[tokio::test]

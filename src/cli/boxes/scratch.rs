@@ -2040,6 +2040,22 @@ mod tests {
             run_in(&words, false, true, session, &mut "".as_bytes(), &place).await
         }
 
+        /// [`T::call_json`] with `stdin`.
+        async fn call_json_stdin(&self, session: &Session, words: &[&str], stdin: &str) -> Outcome {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            let dir_of = |id: &str| {
+                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
+            };
+            let rec = Recorder::none();
+            let place = Place {
+                root: self.checkout.path(),
+                dir_of: &dir_of,
+                rec: &rec,
+                today: today(),
+            };
+            run_in(&words, false, true, session, &mut stdin.as_bytes(), &place).await
+        }
+
         /// `add --title <title>` as `id`; the key it printed.
         async fn add(&self, id: &str, title: &str) -> String {
             let out = self
@@ -3166,6 +3182,65 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.contains("has no source"), "{out:?}");
         assert_eq!(std::fs::read(t.entry_path("s-1", &third)).unwrap(), before);
+    }
+
+    // mutation: `close` keeps its note out of the `--json` answer.
+    #[tokio::test]
+    async fn scratch_close_says_what_it_read_of_its_text_in_json() {
+        let t = T::new();
+        for args in [&["--text", "-"][..], &["--text", "body", "-"][..]] {
+            let key = t.add("s-1", "Open").await;
+            let mut words = vec!["close", key.as_str(), "dropped"];
+            words.extend_from_slice(args);
+            let out = t.call_json_stdin(&session("s-1"), &words, "gone\n").await;
+            assert_eq!(out.code, 0, "{args:?}: {out:?}");
+            let v: Value = serde_json::from_str(&out.stdout).unwrap();
+            assert_eq!(v["done"], true, "{args:?}: {v}");
+            assert_eq!(
+                v["notes"].as_array().map(Vec::len),
+                Some(1),
+                "{args:?}: {v}"
+            );
+            let text = std::fs::read_to_string(t.entry_path("s-1", &key)).unwrap();
+            assert!(text.ends_with("## Closed\n\ngone\n"), "{args:?}: {text}");
+        }
+    }
+
+    // mutation: a lone `--text` that is JSON, a path or a flag is read as the text.
+    #[tokio::test]
+    async fn scratch_refuses_a_lone_text_that_two_readings_fit_and_writes_nothing() {
+        let t = T::new();
+        let key = t.add("s-1", "Open").await;
+        let before = std::fs::read(t.entry_path("s-1", &key)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("why.md");
+        std::fs::write(&file, "x").unwrap();
+        let path = file.to_str().unwrap();
+        for lone in ["{\"reason\":\"x\"}", "@in.json", path, "--encoded"] {
+            let out = t
+                .call(
+                    &session("s-1"),
+                    &["close", &key, "done", "--text", lone],
+                    "x\n",
+                )
+                .await;
+            assert_eq!(out.code, 2, "{lone}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{lone}: {out:?}");
+            assert_eq!(std::fs::read(t.entry_path("s-1", &key)).unwrap(), before);
+            let out = t
+                .call(
+                    &session("s-1"),
+                    &["add", "--title", "Never", "--text", lone],
+                    "x\n",
+                )
+                .await;
+            assert_eq!(out.code, 2, "{lone}: {out:?}");
+        }
+        assert_eq!(
+            t.loaded("s-1").node().entries.len(),
+            1,
+            "no entry was added"
+        );
     }
 
     // mutation: `add` refuses a lone literal after `--text`, or loses its note.

@@ -2023,6 +2023,83 @@ mod tests {
         assert!(!target.contains("Cache everything."), "{target}");
     }
 
+    /// [`promote`] up to the box functions, through `door`, with the notes of the parse added to the
+    /// answer.
+    async fn run_noted(
+        door: &dyn DocDoor,
+        key: &str,
+        args: &[&str],
+        stdin: &str,
+        json: bool,
+    ) -> Outcome {
+        let mut notes = Vec::new();
+        match parse(&strings(args), &mut stdin.as_bytes(), &mut notes) {
+            Ok(parsed) => {
+                let out = promote_in(door, key, &parsed, json).await;
+                super::super::read::with_notes(out, &notes, json)
+            }
+            Err(r) => refused(json, &r),
+        }
+    }
+
+    #[tokio::test]
+    async fn promote_says_what_it_read_of_its_text_in_text_and_in_json() {
+        for (args, stdin) in [
+            (&["cache", "--to", "t", "--text", "-"][..], "From stdin.\n"),
+            (&["cache", "--to", "t", "--text", "From stdin."][..], ""),
+        ] {
+            for json in [false, true] {
+                let r = boxes();
+                let door = PromoteDoor::new(&r);
+                let out = run_noted(&door, "s", args, stdin, json).await;
+                assert_eq!(out.code, 0, "{args:?}: {out:?}");
+                if json {
+                    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                    assert_eq!(v["done"], true, "{args:?}: {v}");
+                    assert_eq!(
+                        v["notes"].as_array().map(Vec::len),
+                        Some(1),
+                        "{args:?}: {v}"
+                    );
+                } else {
+                    let lines: Vec<&str> = out
+                        .stdout
+                        .lines()
+                        .filter(|l| l.starts_with("note: "))
+                        .collect();
+                    assert_eq!(lines.len(), 1, "{args:?}: {out:?}");
+                    assert!(lines[0].contains("--text body -"), "{args:?}: {out:?}");
+                }
+                let name = files_of(&r, "t")
+                    .into_iter()
+                    .find(|f| f != "readme.md")
+                    .expect("the new entry");
+                let target = text_of(&r, &format!("docs/boxes/t/t/{name}"));
+                assert!(target.contains("From stdin."), "{args:?}: {target}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn promote_refuses_a_lone_text_that_two_readings_fit_and_writes_nothing() {
+        let r = boxes();
+        let door = PromoteDoor::new(&r);
+        let source_before = text_of(&r, SRC);
+        let target_before = files_of(&r, "t");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("body.md");
+        std::fs::write(&file, "x").unwrap();
+        let path = file.to_str().unwrap();
+        for lone in ["{\"body\":\"x\"}", "@in.json", path, "--encoded", "body"] {
+            let args = ["cache", "--to", "t", "--text", lone];
+            let out = run_noted(&door, "s", &args, "x\n", false).await;
+            assert_eq!(out.code, 2, "{lone}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{lone}: {out:?}");
+        }
+        assert_eq!(text_of(&r, SRC), source_before);
+        assert_eq!(files_of(&r, "t"), target_before);
+    }
+
     #[tokio::test]
     async fn promote_validates_the_targets_field_flags_before_writing() {
         let r = boxes();
