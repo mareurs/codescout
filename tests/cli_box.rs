@@ -3852,15 +3852,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new/new", "--title", "T"][..],
-            "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)",
+            "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
         ),
         (
             &["new", "worklog", "help/help", "--title", "T"][..],
-            "the box name \"help\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)",
+            "the box name \"help\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
         ),
         (
             &["new", "worklog", "scratch/scratch", "--title", "T"][..],
-            "the box name \"scratch\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)",
+            "the box name \"scratch\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -5658,7 +5658,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline); give another name",
+        "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline); give another name",
         "{v}"
     );
 }
@@ -6892,7 +6892,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the box name \"{key}\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)"
+                "NOT DONE — the box name \"{key}\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)"
             )),
             "{shown}"
         );
@@ -9432,7 +9432,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the box name \"flush\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)"
+            "NOT DONE — the box name \"flush\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)"
         ),
         "{shown}"
     );

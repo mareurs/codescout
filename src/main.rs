@@ -334,6 +334,9 @@ enum Commands {
     /// in about 4,000 bytes (the rest waits for the next call).
     /// `codescout box help changes` prints its usage.
     ///
+    /// `codescout box target [--json]` names the branch finished work merges into: the `target` of
+    /// table `[branch]` in `.codescout/box/roles.toml`, else the branch `origin/HEAD` names, else none.
+    ///
     /// `codescout box migrate [--mapping <file>] [--apply] [--json]` moves the old tracker layout
     /// `docs/trackers/<lifecycle>/<key>/` to `docs/boxes/<box>/<key>/` and rewrites its citations.
     /// Without `--apply` it is a dry run that writes nothing; `--apply` commits nothing and prints

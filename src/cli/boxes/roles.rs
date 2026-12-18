@@ -48,6 +48,19 @@ pub fn load(root: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The override `target` of table `[branch]`: the branch finished work merges into, when the
+/// project names it here instead of leaving it to `origin/HEAD`. A missing or unreadable file, a
+/// file that is not TOML, and a value that is not a non-empty string hold none.
+pub fn target_override(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join(ROLES_FILE)).ok()?;
+    let table = toml::from_str::<toml::Table>(&text).ok()?;
+    let toml::Value::Table(branch) = table.get("branch")? else {
+        return None;
+    };
+    let name = branch.get("target")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// `args` with a role in the key slot replaced by its address; for `new`, the role in the target
 /// slot. A call with no role, or whose key a live box holds, is returned as it came.
 pub fn apply(mut args: BoxArgs, root: &Path) -> BoxArgs {
@@ -142,6 +155,23 @@ mod tests {
             apply(call("recon", "add", &[]), none.path()).key.as_deref(),
             Some("recon")
         );
+    }
+
+    // mutation: `target_override` reads table `[roles]`, or returns a value that is not a string.
+    #[test]
+    fn the_target_override_is_the_string_of_table_branch() {
+        let dir = repo("[branch]\ntarget = \" dev \"\n[roles]\ntarget = \"a/b\"\n");
+        assert_eq!(target_override(dir.path()).as_deref(), Some("dev"));
+        for none in [
+            "[roles]\ntarget = \"a/b\"\n",
+            "[branch]\ntarget = 3\n",
+            "[branch]\ntarget = \"\"\n",
+            "[branch]\nother = \"dev\"\n",
+            "not toml at all [",
+        ] {
+            assert_eq!(target_override(repo(none).path()), None, "{none}");
+        }
+        assert_eq!(target_override(tempfile::tempdir().unwrap().path()), None);
     }
 
     #[test]

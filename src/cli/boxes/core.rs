@@ -165,6 +165,7 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box new    make a collection, and its box, from a template (codescout box help new)\n",
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box changes  entries added, edited, moved or removed since this session last asked (codescout box help changes)\n",
+    "  codescout box target  the branch finished work merges into (codescout box help target)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
     "  codescout box scratch add|list|promote  this session's notes, outside git\n",
     "  codescout box migrate  move the old docs/trackers layout to docs/boxes (codescout box help migrate)\n",
@@ -404,6 +405,9 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     }
     if key.is_none() && verb == "changes" {
         return Ok(super::changes::USAGE.to_string());
+    }
+    if key.is_none() && verb == "target" {
+        return Ok(super::target::USAGE.to_string());
     }
     if key.is_none() && verb == "at" {
         return Ok(super::at::AT_USAGE.to_string());

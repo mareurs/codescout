@@ -96,6 +96,7 @@ pub mod run_verb;
 mod scratch;
 mod script_index;
 mod skeleton;
+mod target;
 pub mod templates;
 pub mod timeline;
 mod topics;
@@ -342,6 +343,11 @@ fn show(
             help(json, root, None, Some("changes"))
         }
         (Some("changes"), verb) => changes::run(root, &root_view_args(args, verb), json, session),
+        // `target` is a reserved key too: the branch finished work merges into.
+        (Some("target"), _) if target::asks_for_help(args) => {
+            help(json, root, None, Some("target"))
+        }
+        (Some("target"), verb) => target::run(root, &root_view_args(args, verb), json),
         (Some("new"), None) => Ok(new::list(root, json)),
         // A make is async and runs in `run` (`make_run`), never here: `evaluate` is not async.
         (Some("new"), Some(_)) => Ok(not_done(
@@ -771,7 +777,9 @@ pub(super) fn is_read_only_json(args: &BoxArgs) -> bool {
         (args.key.as_deref(), args.verb.as_deref()),
         (None, None)
             | (
-                Some("decisions" | "timeline" | "changes" | "check" | "help" | "umbrella"),
+                Some(
+                    "decisions" | "timeline" | "changes" | "target" | "check" | "help" | "umbrella"
+                ),
                 _
             )
             | (Some(_), None)
@@ -806,7 +814,7 @@ fn wants_json(args: &BoxArgs) -> bool {
 }
 
 /// Whether the key of the call is `flush`, `help`, `migrate`, `mv`, `new`, `decisions`, `timeline`,
-/// `changes` or `umbrella`: the
+/// `changes`, `target` or `umbrella`: the
 /// binary's own commands, which take no box. Everything that follows such a key is the binary's, so
 /// a `--json` among it counts.
 fn is_root_command(args: &BoxArgs) -> bool {
@@ -821,6 +829,7 @@ fn is_root_command(args: &BoxArgs) -> bool {
                 | "decisions"
                 | "timeline"
                 | "changes"
+                | "target"
                 | "umbrella"
         )
     )
@@ -1408,6 +1417,15 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             (Some("changes"), verb) => (
                 None,
                 "changes",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
+            // `target` is the binary's own command too, with no box key.
+            (Some("target"), _) if target::asks_for_help(args) => {
+                (None, "help", vec!["target".to_string()])
+            }
+            (Some("target"), verb) => (
+                None,
+                "target",
                 verb.map(str::to_string).into_iter().chain(rest()).collect(),
             ),
             (Some("new"), verb) => (

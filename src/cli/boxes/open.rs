@@ -1281,11 +1281,13 @@ fn state_python(python: &str) -> String {
 }
 
 /// The one `state:` line of the root view. The repository and the branch are cut to
-/// [`NAME_BYTES`], the head to [`HEAD_BYTES`], the Python environment to [`PROBLEM_BYTES`].
+/// [`NAME_BYTES`], the target branch to [`TARGET_BYTES`], the head to [`HEAD_BYTES`], the Python
+/// environment to [`PROBLEM_BYTES`]. `target` is the text of [`super::target::state_text`].
 #[allow(clippy::too_many_arguments)]
 fn state_line(
     repository: &str,
     branch: &str,
+    target: &str,
     head: &str,
     dirty: &str,
     version: &str,
@@ -1294,10 +1296,11 @@ fn state_line(
     topics: usize,
 ) -> String {
     format!(
-        "state: repository: {}; branch: {}; head: {}; dirty paths: {dirty}; \
+        "state: repository: {}; branch: {}; target: {}; head: {}; dirty paths: {dirty}; \
          codescout: {version}; {}; os: {os}; memory topics: {topics}\n",
         one_line_bytes(repository, NAME_BYTES),
         one_line_bytes(branch, NAME_BYTES),
+        one_line_bytes(target, TARGET_BYTES),
         one_line_bytes(head, HEAD_BYTES),
         state_python(python)
     )
@@ -1344,6 +1347,8 @@ const TOPIC_BYTES: usize = 40;
 const LIST_NAME_BYTES: usize = 30;
 /// The longest repository or branch name of the state line, in bytes.
 const NAME_BYTES: usize = 60;
+/// The longest target of the state line (`<branch> (<source>)`), in bytes.
+const TARGET_BYTES: usize = 100;
 /// The longest head of the state line, in bytes.
 const HEAD_BYTES: usize = 40;
 /// The longest path of a `box missing:` line, in bytes.
@@ -1407,6 +1412,8 @@ struct RootFacts {
     index: Option<String>,
     repository: String,
     branch: String,
+    /// The target branch as the state line says it ([`super::target::state_text`]).
+    target: String,
     head: String,
     dirty: Option<usize>,
     python: String,
@@ -1456,6 +1463,7 @@ fn gather_root(
         .unwrap_or_else(|| repo_name::suggest(root))
         .to_string();
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or("unknown".into());
+    let target = super::target::state_text(root);
     let head = git(root, &["rev-parse", "--short", "HEAD"]).unwrap_or("unknown".into());
     let dirty = git(root, &["status", "--porcelain"]).map(|s| s.lines().count());
     let python = match exe {
@@ -1471,6 +1479,7 @@ fn gather_root(
         index,
         repository,
         branch,
+        target,
         head,
         dirty,
         python,
@@ -1700,6 +1709,7 @@ fn root_tail(f: &RootFacts, root: &Path) -> String {
     tail.push_str(&state_line(
         &f.repository,
         &f.branch,
+        &f.target,
         &f.head,
         &dirty,
         f.version,
@@ -3541,6 +3551,7 @@ mod tests {
         let line = state_line(
             &"r".repeat(2000),
             &"b".repeat(2000),
+            &"t".repeat(2000),
             "abc",
             "3",
             "0.15.0",
@@ -3552,6 +3563,49 @@ mod tests {
         assert!(line.starts_with("state: repository: "), "{line}");
         assert!(line.contains("…"), "{line}");
         assert!(line.ends_with("memory topics: 5\n"), "{line}");
+    }
+
+    /// The text of the root view of the repository `t`.
+    fn root_view_of(t: &T) -> String {
+        open_root_in(
+            t.repo.path(),
+            Err("no binary in a unit test"),
+            NaiveDate::from_ymd_opt(2026, 12, 18).unwrap(),
+            false,
+            None,
+        )
+        .unwrap()
+        .stdout
+    }
+
+    // mutation: the state line leaves the target out, or names it without its source.
+    #[test]
+    fn the_state_line_names_the_target_branch() {
+        use super::super::target::tests::fixture;
+        let f = fixture(true, true, None);
+        let view = root_view_of(&f.t);
+        assert!(view.contains("target: dev (origin/HEAD);"), "{view}");
+    }
+
+    // mutation: the state line hides an override that is not the branch `origin/HEAD` names.
+    #[test]
+    fn the_state_line_says_when_the_override_differs() {
+        use super::super::target::tests::fixture;
+        let f = fixture(true, true, Some("[branch]\ntarget = \"main\"\n"));
+        let view = root_view_of(&f.t);
+        assert!(
+            view.contains("target: main (override; origin/HEAD is dev);"),
+            "{view}"
+        );
+    }
+
+    // mutation: the state line says nothing when no branch is the target.
+    #[test]
+    fn the_state_line_says_when_there_is_no_target() {
+        use super::super::target::tests::fixture;
+        let f = fixture(false, true, None);
+        let view = root_view_of(&f.t);
+        assert!(view.contains("target: none;"), "{view}");
     }
 
     #[test]

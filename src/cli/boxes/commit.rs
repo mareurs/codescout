@@ -75,7 +75,7 @@ impl<'a> Git<'a> {
 
 impl Git<'_> {
     /// Run `git -C <root> <args>`; `index` becomes `GIT_INDEX_FILE`. An error is a failure to start.
-    fn run(&self, args: &[&str], index: Option<&Path>) -> Result<Output> {
+    pub(super) fn run(&self, args: &[&str], index: Option<&Path>) -> Result<Output> {
         self.command(args, index).output().context("cannot run git")
     }
 
@@ -126,7 +126,7 @@ impl Git<'_> {
         cmd
     }
 
-    fn succeeds(&self, args: &[&str], index: Option<&Path>) -> Result<bool> {
+    pub(super) fn succeeds(&self, args: &[&str], index: Option<&Path>) -> Result<bool> {
         Ok(self.run(args, index)?.status.success())
     }
 }
