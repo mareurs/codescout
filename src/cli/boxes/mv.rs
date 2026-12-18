@@ -161,7 +161,7 @@ pub(super) struct Plan {
     pub(super) from: Address,
     pub(super) to: Address,
     /// The readme of the destination box, when the box is new.
-    box_made: Option<String>,
+    pub(super) box_made: Option<String>,
     /// The group folders of the source path that the move leaves empty, deepest first.
     groups_removed: Vec<String>,
     /// The generated readme stub of the source box, when nothing else is left in it.
@@ -263,13 +263,25 @@ pub(super) fn files_below(dir: &Path) -> Vec<String> {
     out
 }
 
+/// Whether the file `rel`, at `source` and at `target`, may stay one file when a folder moves into
+/// a folder that holds it: only a collection's `readme.md`, and only when both copies hold the same
+/// bytes.
+pub(super) fn same_readme(rel: &str, source: &Path, target: &Path) -> bool {
+    rel == "readme.md"
+        && matches!(
+            (std::fs::read(source), std::fs::read(target)),
+            (Ok(a), Ok(b)) if a == b
+        )
+}
+
 /// The refusal of a move of the folder `from` into the folder `to` that exists, when a file is
-/// in both (each named by its path in `to`).
+/// in both (each named by its path in `to`); a `readme.md` of the same bytes on both sides is one.
 fn refuse_shared_files(root: &Path, from: &str, to: &str) -> Result<(), String> {
     let theirs: BTreeSet<String> = files_below(&root.join(to)).into_iter().collect();
     let both: Vec<String> = files_below(&root.join(from))
         .into_iter()
         .filter(|f| theirs.contains(f))
+        .filter(|f| !same_readme(f, &root.join(from).join(f), &root.join(to).join(f)))
         .map(|f| format!("{to}/{f}"))
         .collect();
     if both.is_empty() {
@@ -294,6 +306,11 @@ fn move_folder(root: &Path, from: &str, to: &str) -> Result<()> {
     for rel in files_below(&source) {
         let dest = target.join(&rel);
         if std::fs::symlink_metadata(&dest).is_ok() {
+            if same_readme(&rel, &source.join(&rel), &dest) {
+                std::fs::remove_file(source.join(&rel))
+                    .with_context(|| format!("cannot remove {from}/{rel}"))?;
+                continue;
+            }
             anyhow::bail!("{to}/{rel} exists: it is not overwritten");
         }
         if let Some(parent) = dest.parent() {
@@ -304,6 +321,28 @@ fn move_folder(root: &Path, from: &str, to: &str) -> Result<()> {
     }
     remove_empty_tree(&source);
     Ok(())
+}
+
+/// Old and new texts, each pair one rewrite.
+type Pairs = Vec<(String, String)>;
+
+/// What a move from `from` to `to` rewrites: the path and the address, and the readme key when it
+/// changes.
+fn rewrite_pairs(from: &Address, to: &Address) -> (Pairs, Pairs) {
+    let paths = vec![(from.dir(), to.dir()), (from.to_string(), to.to_string())];
+    let keys = if from.readme_key() == to.readme_key() {
+        Vec::new()
+    } else {
+        vec![(from.readme_key().to_string(), to.readme_key().to_string())]
+    };
+    (paths, keys)
+}
+
+/// Whether `text` names the place of `from` in a way a move to `to` rewrites or lists by hand.
+pub(super) fn mentions(text: &str, from: &Address, to: &Address) -> bool {
+    let (paths, keys) = rewrite_pairs(from, to);
+    let found = rewrite_body(text, &paths, &keys);
+    found.count > 0 || !found.frontmatter_lines.is_empty()
 }
 
 /// Read the call and the checkout into a plan, or the one-line reason it cannot be one.
@@ -406,12 +445,7 @@ pub(super) fn plan_scoped(
         }
     }
 
-    let paths = vec![(from.dir(), to.dir()), (from.to_string(), to.to_string())];
-    let keys = if from.readme_key() == to.readme_key() {
-        Vec::new()
-    } else {
-        vec![(from.readme_key().to_string(), to.readme_key().to_string())]
-    };
+    let (paths, keys) = rewrite_pairs(&from, &to);
     let mut edits = Vec::new();
     let mut by_hand = Vec::new();
     let read: Vec<String> = match scope {

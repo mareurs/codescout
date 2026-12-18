@@ -2,11 +2,13 @@
 //! moves that `<ref>` recorded in `docs/boxes/moves.toml`, with the plan of `box mv`, so the branch
 //! merges into `<ref>` with no layout conflict.
 //!
-//! The records are read in order, each against the layout the due moves before it leave, so a
-//! chain (`a -> b`, then `b -> c`) replays in one run. A record is due when its source folder is
-//! there and its destination is not, or holds none of the source's files (they move in one by
-//! one). A file on both sides refuses the run. Any other record is skipped: its move is done here,
-//! or its collection is not on this branch. The due test reads folders, never a record's id.
+//! A record that this branch's own map holds at the same place with the same id is done here and
+//! skipped. Every other record is read in order, against the layout the due moves before it
+//! leave, so a chain (`a -> b`, then `b -> c`) replays in one run. It is due when its source folder
+//! is there and its destination is not, or holds none of the source's files (they move in one by
+//! one; a `readme.md` of the same bytes on both sides stays one). Another file on both sides
+//! refuses the run. Any other record is skipped: its collection is not on this branch. A box a
+//! move makes gets `<ref>`'s readme when `<ref>` has one.
 //!
 //! Citations are rewritten only in the files this branch changed since its merge base with
 //! `<ref>`, and in the moved collection: a file the branch did not touch merges to `<ref>`'s
@@ -17,7 +19,7 @@
 //! commit line. It never appends a record. `box mv`'s limit (the tip of the target) is not read.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
@@ -26,10 +28,12 @@ use super::migrate::{
 };
 use super::moves::{self, MoveRecord, MOVES_FILE};
 use super::mv::{self, files_below, plan_scoped, Plan};
+use super::names::STATE_DIR;
 use super::target::resolve_target;
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::lifecycle::address::{parse_target, Address, Target};
+use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::util::text::shell_quote;
 
 /// The usage of `codescout box relayout`, the answer of every spelling of its help.
@@ -38,17 +42,20 @@ pub const RELAYOUT_USAGE: &str = concat!(
     "  Replay on this branch the collection moves <ref> recorded in docs/boxes/moves.toml, as box mv\n",
     "  makes them, so the branch merges into <ref> with no layout conflict. <ref> defaults to the\n",
     "  target branch (codescout box target).\n",
-    "  A record is due when its collection is here and its destination is not, or holds none of its\n",
-    "  files (they move in one by one; a file on both sides is refused and named). Records are read\n",
-    "  in order, so a chain of moves replays in one run. Any other record is skipped.\n",
+    "  A record this branch's own moves.toml holds at the same place is skipped. Any other record is\n",
+    "  due when its collection is here and its destination is not, or holds none of its files (they\n",
+    "  move in one by one; a readme.md of the same bytes stays one; another file on both sides is\n",
+    "  refused and named). Records are read in order, so a chain of moves replays in one run.\n",
+    "  A box a move makes gets <ref>'s readme when <ref> has one.\n",
     "  Citations are rewritten only in the files this branch changed since its merge base with\n",
     "  <ref>, and in the moved collections. What box mv lists by hand is listed, never refused.\n",
-    "  A dry run (the default) lists the due moves and writes nothing. --apply moves them, writes\n",
-    "  <ref>'s moves.toml, commits nothing and prints the commit line.\n",
+    "  A dry run (the default) lists the due moves and their rewrites, and writes nothing. --apply\n",
+    "  moves them, writes <ref>'s moves.toml, commits nothing and prints the commit line.\n",
     "  Refused: a moves.toml at <ref> that does not parse, and (--apply) a path it writes that holds\n",
     "  uncommitted changes.\n",
     "  --json  {\"ref\", \"due\": [{\"id\", \"from\", \"to\"}], \"skipped\", \"rewrites\" (files),\n",
-    "          \"by_hand\": [[path, line or null]], \"applied\", \"commit\"}\n",
+    "          \"rewritten\": [[path, citations]], \"by_hand\": [[path, line or null]], \"applied\",\n",
+    "          \"derived_index\", \"commit\"}\n",
 );
 
 /// The short usage a refusal of the words names.
@@ -170,40 +177,62 @@ fn address(text: &str, rref: &str) -> Result<Address, String> {
     }
 }
 
-/// The folders of the checkout as the due moves before a record leave them: the files of a folder
-/// are read from the disk the first time it is asked for.
+/// The files of a folder: each path relative to it, and where that file is on the disk now.
+type Files = BTreeMap<String, PathBuf>;
+
+/// The folders of the checkout as the due moves before a record leave them. A folder is read from
+/// the disk the first time it is asked for.
 struct Layout<'a> {
     root: &'a Path,
-    folders: BTreeMap<String, Option<BTreeSet<String>>>,
+    folders: BTreeMap<String, Option<Files>>,
 }
 
 impl Layout<'_> {
-    /// The files below `dir` (relative to it), or `None` when the folder is not there.
-    fn files(&mut self, dir: &str) -> Option<BTreeSet<String>> {
+    /// The files below `dir`, or `None` when the folder is not there.
+    fn files(&mut self, dir: &str) -> Option<Files> {
         let root = self.root;
         self.folders
             .entry(dir.to_string())
             .or_insert_with(|| {
                 let path = root.join(dir);
-                path.is_dir()
-                    .then(|| files_below(&path).into_iter().collect())
+                path.is_dir().then(|| {
+                    files_below(&path)
+                        .into_iter()
+                        .map(|f| {
+                            let at = path.join(&f);
+                            (f, at)
+                        })
+                        .collect()
+                })
             })
             .clone()
     }
 }
 
 /// The records of `recs` that are due in the checkout `root`, in order, and how many are skipped;
-/// or the refusal of a record that is no address, or of files on both sides of a move. Each record
-/// is read against the layout the due moves before it leave.
-fn due_moves(root: &Path, recs: &[MoveRecord], rref: &str) -> Result<(Vec<Due>, usize), String> {
+/// or the refusal of a record that is no address, or of files on both sides of a move. A record
+/// that `ours` (this branch's own map) holds at the same place with the same id is done here and
+/// skipped. Any other record is read against the layout the due moves before it leave.
+fn due_moves(
+    root: &Path,
+    recs: &[MoveRecord],
+    ours: &[MoveRecord],
+    rref: &str,
+) -> Result<(Vec<Due>, usize), String> {
     let mut layout = Layout {
         root,
         folders: BTreeMap::new(),
     };
     let mut changed: BTreeSet<String> = BTreeSet::new();
     let (mut due, mut skipped, mut both) = (Vec::new(), 0, Vec::new());
-    for rec in recs {
+    for (index, rec) in recs.iter().enumerate() {
         let (from, to) = (address(&rec.from, rref)?, address(&rec.to, rref)?);
+        // The folder test alone would read a collection made later at the old address as the one
+        // that moved.
+        if ours.get(index).is_some_and(|o| o.id == rec.id) {
+            skipped += 1;
+            continue;
+        }
         let (from_dir, to_dir) = (from.dir(), to.dir());
         let source = match layout.files(&from_dir) {
             Some(source) if from_dir != to_dir => source,
@@ -215,8 +244,9 @@ fn due_moves(root: &Path, recs: &[MoveRecord], rref: &str) -> Result<(Vec<Due>, 
         let there = layout.files(&to_dir);
         if let Some(there) = &there {
             let shared: Vec<String> = source
-                .intersection(there)
-                .map(|f| format!("{to_dir}/{f}"))
+                .iter()
+                .filter(|(f, at)| there.get(*f).is_some_and(|t| !mv::same_readme(f, at, t)))
+                .map(|(f, _)| format!("{to_dir}/{f}"))
                 .collect();
             if !shared.is_empty() {
                 both.extend(shared);
@@ -225,7 +255,9 @@ fn due_moves(root: &Path, recs: &[MoveRecord], rref: &str) -> Result<(Vec<Due>, 
         }
         let chained = changed.contains(&from_dir) || changed.contains(&to_dir);
         let mut merged = there.clone().unwrap_or_default();
-        merged.extend(source);
+        for (f, at) in source {
+            merged.entry(f).or_insert(at);
+        }
         layout.folders.insert(from_dir.clone(), None);
         layout.folders.insert(to_dir.clone(), Some(merged));
         changed.insert(from_dir);
@@ -293,6 +325,39 @@ fn touched_by(plan: &Plan) -> Touched {
     touched
 }
 
+/// The paths the due moves of `steps` may write, known before any write: the map; the folder,
+/// state folder and box readme of each side of every due move; what the plan of each move that is
+/// not chained writes; and, for a chained move, each changed file that names its source. A file
+/// that names an address between two links of a chain is read by no plan made before the run.
+fn guarded(root: &Path, changed: &BTreeSet<String>, steps: &[(&Due, Option<Plan>)]) -> Touched {
+    let mut guard = Touched::default();
+    guard.files.insert(MOVES_FILE.to_string());
+    for (d, plan) in steps {
+        for side in [&d.from, &d.to] {
+            guard.dirs.insert(side.dir());
+            guard
+                .dirs
+                .insert(format!("{STATE_DIR}/{}/{}", side.box_key, side.collection));
+            guard
+                .files
+                .insert(format!("{BOXES_DIR}/{}/readme.md", side.box_key));
+        }
+        match plan {
+            Some(plan) => guard.extend(touched_by(plan)),
+            None => {
+                for path in changed {
+                    let names_it = std::fs::read_to_string(root.join(path))
+                        .is_ok_and(|text| mv::mentions(&text, &d.from, &d.to));
+                    if names_it {
+                        guard.files.insert(path.clone());
+                    }
+                }
+            }
+        }
+    }
+    guard
+}
+
 /// The paths of `dirty` that `touched` holds, sorted, once each.
 fn held(dirty: &[String], touched: &Touched) -> Vec<String> {
     dirty
@@ -302,6 +367,16 @@ fn held(dirty: &[String], touched: &Touched) -> Vec<String> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+/// The commit line of a relayout to `rref` that wrote `touched`.
+fn commit_line(root: &Path, rref: &str, touched: &Touched) -> Result<String, String> {
+    let subject = format!("docs(boxes): relayout to {rref}'s layout");
+    let message = format!(
+        "git commit -m {} --",
+        shell_quote(&subject).unwrap_or_else(|| "'docs(boxes): relayout'".to_string())
+    );
+    commit_line_for(root, touched, &message, false)
 }
 
 /// `codescout box relayout` in the checkout `root`, with the words after `relayout`.
@@ -348,9 +423,14 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
     } else {
         None
     };
-    // A map that does not parse is refused: read as empty, it would say nothing is due.
-    let recs = match moves::moves_at(root, &rref) {
-        Ok(recs) => recs,
+    // One read of `<ref>`'s map: the records replayed are the records of the text written. A map
+    // that does not parse is refused: read as empty, it would say nothing is due.
+    let (text, recs) = match moves::map_at(root, &rref) {
+        Ok(map) => map,
+        Err(e) => return super::not_done(json, &one_line(&e)),
+    };
+    let ours = match moves::read_map(root) {
+        Ok(ours) => ours,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
     let changed = match changed_since_base(root, &rref) {
@@ -365,7 +445,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
             )
         }
     };
-    let (due, skipped) = match due_moves(root, &recs, &rref) {
+    let (due, skipped) = match due_moves(root, &recs, &ours, &rref) {
         Ok(found) => found,
         Err(why) => return super::not_done(json, &why),
     };
@@ -389,18 +469,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         Ok(dirty) => dirty,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
-    let mut guarded = Touched::default();
-    guarded.files.insert(MOVES_FILE.to_string());
-    for (d, plan) in &steps {
-        match plan {
-            Some(plan) => guarded.extend(touched_by(plan)),
-            None => {
-                guarded.dirs.insert(d.from.dir());
-                guarded.dirs.insert(d.to.dir());
-            }
-        }
-    }
-    let held_now = held(&dirty, &guarded);
+    let held_now = held(&dirty, &guarded(root, &changed, &steps));
     if !held_now.is_empty() {
         return refused(
             json,
@@ -413,10 +482,6 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
             &[],
         );
     }
-    let text = match moves::map_text_at(root, &rref) {
-        Ok(text) => text,
-        Err(e) => return super::not_done(json, &one_line(&e)),
-    };
     let here = std::fs::read(root.join(MOVES_FILE)).ok();
     if due.is_empty()
         && text
@@ -432,59 +497,54 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
     let mut touched = Touched::default();
     touched.files.insert(MOVES_FILE.to_string());
     let mut done: Vec<(&Due, Option<Plan>)> = Vec::new();
+    let stop = |touched: &Touched, applied: usize, wrote: bool, reason: String| {
+        let commit = wrote.then(|| commit_line(root, &rref, touched));
+        stopped(json, applied, due.len(), &reason, commit)
+    };
     for (n, d) in due.iter().enumerate() {
         let plan = match plan_of(root, &changed, d) {
             Ok(plan) => plan,
-            Err(why) => return stopped(json, n, due.len(), &why),
+            Err(why) => return stop(&touched, n, n > 0, why),
         };
-        // A chained move's paths are known only now: they are held against the paths that were
-        // dirty before the run.
+        // A backstop: the guard above already holds every path a chained move writes.
         let held_late = held(&dirty, &touched_by(&plan));
         if !held_late.is_empty() {
-            return stopped(
-                json,
-                n,
-                due.len(),
-                &format!(
-                    "{} -> {}: {} path(s) it writes held uncommitted changes before the run: {}",
-                    d.rec.from,
-                    d.rec.to,
-                    held_late.len(),
-                    named(&held_late)
-                ),
+            let why = format!(
+                "{} -> {}: {} path(s) it writes held uncommitted changes before the run: {}",
+                d.rec.from,
+                d.rec.to,
+                held_late.len(),
+                named(&held_late)
             );
-        }
-        if let Err(e) = mv::apply(root, &plan) {
-            return stopped(
-                json,
-                n,
-                due.len(),
-                &format!("{} -> {}: {e:#}", d.rec.from, d.rec.to),
-            );
+            return stop(&touched, n, n > 0, why);
         }
         touched.extend(touched_by(&plan));
+        if let Err(e) = mv::apply(root, &plan) {
+            let why = format!("{} -> {}: {e:#}", d.rec.from, d.rec.to);
+            return stop(&touched, n, true, why);
+        }
+        // A box the move makes gets `<ref>`'s readme when `<ref>` has one, so an edit `<ref>` made
+        // to it after its move merges with no conflict.
+        if let Some(readme) = &plan.box_made {
+            if let Ok(bytes) = git(root, &["show", &format!("{rref}:{readme}")]) {
+                if let Err(e) = std::fs::write(root.join(readme), bytes) {
+                    let why = format!("cannot write {readme}: {e}");
+                    return stop(&touched, n + 1, true, why);
+                }
+            }
+        }
         done.push((d, Some(plan)));
     }
     if let Some(text) = &text {
         if let Err(e) = std::fs::write(root.join(MOVES_FILE), text) {
-            return stopped(
-                json,
-                due.len(),
-                due.len(),
-                &format!("cannot write {MOVES_FILE}: {e}"),
-            );
+            let why = format!("cannot write {MOVES_FILE}: {e}");
+            return stop(&touched, due.len(), !due.is_empty(), why);
         }
     }
     let derived = refresh_derived(root).await;
-    let subject = format!("docs(boxes): relayout to {rref}'s layout");
-    let message = format!(
-        "git commit -m {} --",
-        shell_quote(&subject).unwrap_or_else(|| "'docs(boxes): relayout'".to_string())
-    );
-    let commit = commit_line_for(root, &touched, &message, false);
     let applied = Applied {
         derived,
-        commit: Some(commit),
+        commit: Some(commit_line(root, &rref, &touched)),
     };
     render(json, &rref, &done, skipped, Some(applied))
 }
@@ -496,18 +556,31 @@ struct Applied {
     commit: Option<Result<String, String>>,
 }
 
-/// The failure of an apply that stopped after `applied` of `of` moves.
-fn stopped(json: bool, applied: usize, of: usize, reason: &str) -> Outcome {
+/// The failure of an apply that stopped after `applied` of `of` moves, with the commit line of
+/// what it wrote (`None`: it wrote nothing).
+fn stopped(
+    json: bool,
+    applied: usize,
+    of: usize,
+    reason: &str,
+    commit: Option<Result<String, String>>,
+) -> Outcome {
+    let commit = commit.map(|c| c.unwrap_or_else(|why| format!("by hand: {why}")));
     let stdout = if json {
         format!(
             "{}\n",
-            json!({"done": false, "failed": reason, "applied": applied, "due": of})
+            json!({"done": false, "failed": reason, "applied": applied, "due": of, "commit": commit})
         )
     } else {
-        format!(
-            "failed: {reason}\n{applied} of {of} move(s) applied; what was written stays: commit it, \
-             then run codescout box relayout again: it takes up where this run stopped\n"
-        )
+        let mut out = format!("failed: {reason}\n{applied} of {of} move(s) applied");
+        match &commit {
+            Some(line) => out.push_str(&format!(
+                "; what was written stays: commit it, then run codescout box relayout again, which \
+                 takes up where this run stopped\ncommit: {line}\n"
+            )),
+            None => out.push_str("; nothing was written\n"),
+        }
+        out
     };
     Outcome { code: 1, stdout }
 }
@@ -532,9 +605,10 @@ fn render(
     applied: Option<Applied>,
 ) -> Outcome {
     let plans = || steps.iter().filter_map(|(_, plan)| plan.as_ref());
-    let rewritten: BTreeSet<&str> = plans()
-        .flat_map(|p| p.edits.iter().map(|e| e.rel.as_str()))
-        .collect();
+    let mut rewritten: BTreeMap<&str, usize> = BTreeMap::new();
+    for edit in plans().flat_map(|p| p.edits.iter()) {
+        *rewritten.entry(edit.rel.as_str()).or_default() += edit.count;
+    }
     let by_hand: BTreeSet<(String, String)> =
         plans().flat_map(|p| p.by_hand.iter().cloned()).collect();
     let commit = applied
@@ -550,6 +624,7 @@ fn render(
                 .collect::<Vec<_>>(),
             "skipped": skipped,
             "rewrites": rewritten.len(),
+            "rewritten": rewritten.iter().map(|(p, n)| json!([p, n])).collect::<Vec<_>>(),
             "by_hand": by_hand.iter().map(|(at, why)| place(at, why)).collect::<Vec<_>>(),
             "applied": applied.is_some(),
             "derived_index": applied.as_ref().and_then(|a| a.derived.clone()),
@@ -565,25 +640,38 @@ fn render(
         steps.len()
     );
     for (d, plan) in steps {
-        let how = match plan {
-            Some(p) => {
-                let citations: usize = p.edits.iter().map(|e| e.count).sum();
-                format!(
-                    "{} file(s) rewritten ({citations} citation(s))",
-                    p.edits.len()
-                )
-            }
-            None => "planned once the move before it is applied".to_string(),
-        };
         let into = if d.into_existing {
             "; into the folder there, file by file"
         } else {
             ""
         };
+        let Some(p) = plan else {
+            out.push_str(&format!(
+                "due {} -> {} ({}): its rewrites are known once the move before it is applied{into}\n",
+                d.rec.from, d.rec.to, d.rec.id
+            ));
+            continue;
+        };
+        let citations: usize = p.edits.iter().map(|e| e.count).sum();
         out.push_str(&format!(
-            "due {} -> {} ({}): {how}{into}\n",
-            d.rec.from, d.rec.to, d.rec.id
+            "due {} -> {} ({}): {} file(s) rewritten ({citations} citation(s)){into}\n",
+            d.rec.from,
+            d.rec.to,
+            d.rec.id,
+            p.edits.len()
         ));
+        for edit in p.edits.iter().take(SHOWN) {
+            out.push_str(&format!(
+                "rewrite {}: {} citation(s)\n",
+                edit.rel, edit.count
+            ));
+        }
+        if p.edits.len() > SHOWN {
+            out.push_str(&format!(
+                "rewrite and {} more file(s); --json lists them all\n",
+                p.edits.len() - SHOWN
+            ));
+        }
     }
     for (at, why) in by_hand.iter().take(SHOWN) {
         out.push_str(&format!("by hand {at}: {why}\n"));
@@ -819,7 +907,7 @@ mod tests {
                 .contains("due codescout/recon -> codescout/ops/recon (",)
                 && out
                     .stdout
-                    .contains("planned once the move before it is applied"),
+                    .contains("its rewrites are known once the move before it is applied"),
             "{}",
             out.stdout
         );
@@ -959,6 +1047,7 @@ mod tests {
             assert_eq!(out.code, 2, "{}", out.stdout);
             assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
             assert!(out.stdout.contains(MOVES_FILE), "{}", out.stdout);
+            assert!(out.stdout.contains("does not parse"), "{}", out.stdout);
             assert!(out.stdout.contains("dev"), "{}", out.stdout);
             assert_eq!(out.stdout.trim_end().lines().count(), 1, "{}", out.stdout);
         }
@@ -1006,6 +1095,232 @@ mod tests {
             out.stdout
         );
         assert!(r.join("docs/boxes/runtime/recon").is_dir());
+    }
+
+    // mutation: the dry run prints counts only, drops the cap of box mv's list, or JSON loses the
+    // path and the count of each rewrite.
+    #[tokio::test]
+    async fn a_dry_run_lists_each_rewrite_as_box_mv_does() {
+        let f = behind(false).await;
+        let r = f.t.repo.path();
+        put(r, "docs/notes.md", "Read [[runtime-recon]].\n");
+        for n in 0..11 {
+            put(
+                r,
+                &format!("docs/more/n{n:02}.md"),
+                "See [[runtime-recon]].\n",
+            );
+        }
+        commit_all(r, "work: citations");
+        let out = run(r, &[]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let s = &out.stdout;
+        assert!(
+            s.contains("due runtime/recon -> codescout/recon (")
+                && s.contains("): 13 file(s) rewritten"),
+            "{s}"
+        );
+        assert!(
+            s.contains("rewrite docs/more/n00.md: 1 citation(s)\n"),
+            "{s}"
+        );
+        assert_eq!(s.matches("\nrewrite docs/").count(), 10, "{s}");
+        assert!(
+            s.contains("rewrite and 3 more file(s); --json lists them all\n"),
+            "{s}"
+        );
+        let v = parse(&run(r, &["--json"]).await);
+        assert_eq!(v["rewrites"], 13, "{v}");
+        let rewritten = v["rewritten"].as_array().unwrap();
+        assert_eq!(rewritten.len(), 13, "{v}");
+        assert!(
+            rewritten.contains(&serde_json::json!(["docs/notes.md", 1])),
+            "{v}"
+        );
+        assert!(
+            rewritten.contains(&serde_json::json!(["docs/boxes/runtime/recon/e1.md", 2])),
+            "{v}"
+        );
+    }
+
+    // mutation: the guard before any write leaves out a changed file that names only the address
+    // between two links of a chain, so the run stops after the first move with files written.
+    #[tokio::test]
+    async fn a_dirty_file_naming_the_middle_of_a_chain_is_refused_before_any_write() {
+        let f = behind(true).await;
+        let r = f.t.repo.path();
+        put(r, "docs/mid.md", "Next: [[codescout-recon]].\n");
+        commit_all(r, "work: a citation of the middle address");
+        put(r, "docs/mid.md", "Next: [[codescout-recon]], edited.\n");
+        let out = run(r, &["--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(out.stdout.contains("docs/mid.md"), "{}", out.stdout);
+        assert!(r.join("docs/boxes/runtime/recon/e1.md").is_file());
+        assert!(!r.join("docs/boxes/codescout").exists());
+        assert!(!r.join(MOVES_FILE).exists());
+        assert_eq!(
+            read(r, "docs/mid.md"),
+            "Next: [[codescout-recon]], edited.\n"
+        );
+    }
+
+    // mutation: a run that stopped after writing prints no commit line, or one when it wrote
+    // nothing.
+    #[test]
+    fn a_stopped_run_prints_the_commit_line_of_what_it_wrote() {
+        let line = "git ls-files -z -dmo --exclude-standard -- a | xargs -0 git add -- && git commit -m x -- a";
+        let out = stopped(false, 1, 2, "a -> b: boom", Some(Ok(line.to_string())));
+        assert_eq!(out.code, 1);
+        assert!(
+            out.stdout.starts_with("failed: a -> b: boom\n1 of 2"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains(&format!("\ncommit: {line}\n")),
+            "{}",
+            out.stdout
+        );
+        let out = stopped(true, 1, 2, "boom", Some(Ok(line.to_string())));
+        assert_eq!(parse(&out)["commit"], line);
+        let out = stopped(false, 0, 2, "boom", None);
+        assert!(!out.stdout.contains("commit:"), "{}", out.stdout);
+        assert!(out.stdout.contains("nothing was written"), "{}", out.stdout);
+    }
+
+    // mutation: a box the move makes gets the generated stub while the target edited its readme,
+    // so the merge into the target conflicts on it (add/add).
+    #[tokio::test]
+    async fn a_box_the_move_makes_takes_the_targets_readme() {
+        let f = behind(false).await;
+        let r = f.t.repo.path();
+        f.t.g(&["checkout", "-q", "dev"]);
+        let edited =
+            "---\nkind: box\ntitle: Codescout\n---\n\n# Codescout\n\nWhat this box is for.\n";
+        put(r, "docs/boxes/codescout/readme.md", edited);
+        commit_all(r, "dev: the box readme");
+        f.t.g(&["checkout", "-q", "work"]);
+        let out = run(r, &["--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(read(r, "docs/boxes/codescout/readme.md"), edited);
+        commit_by_the_printed_line(&f, &out);
+        let merged =
+            f.t.git()
+                .run(&["merge", "--no-edit", "-q", "dev"], None)
+                .unwrap();
+        assert!(
+            merged.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&merged.stdout),
+            String::from_utf8_lossy(&merged.stderr)
+        );
+        assert_eq!(f.t.g(&["status", "--porcelain"]), "");
+        assert_eq!(read(r, "docs/boxes/codescout/readme.md"), edited);
+        // The merge took the branch's readme as it is: no conflict, no change.
+        assert_eq!(
+            f.t.g(&["diff", "dev", "--", "docs/boxes/codescout/readme.md"]),
+            ""
+        );
+    }
+
+    // mutation: the due test reads folders only, so a collection the target made later at an old
+    // address is moved into the collection that left it.
+    #[tokio::test]
+    async fn a_record_this_branchs_own_map_holds_is_skipped() {
+        let f = behind(false).await;
+        let r = f.t.repo.path();
+        f.t.g(&["checkout", "-q", "dev"]);
+        // A new collection at the old address, with the readme the moved one has.
+        put(
+            r,
+            "docs/boxes/runtime/recon/readme.md",
+            "---\nkind: collection\ntitle: Recon\n---\n",
+        );
+        put(
+            r,
+            "docs/boxes/runtime/recon/n1.md",
+            "---\nkind: entry\ntitle: New\n---\n\nSee [[runtime-recon]].\n",
+        );
+        put(r, "docs/later.md", "The new one: [[runtime-recon]].\n");
+        commit_all(r, "dev: a new collection at the old address");
+        f.t.g(&["checkout", "-q", "-b", "after", "dev"]);
+        put(
+            r,
+            "docs/later.md",
+            "The new one: [[runtime-recon]], mine.\n",
+        );
+        commit_all(r, "after: an edit");
+        let v = parse(&run(r, &["--to", "dev", "--json"]).await);
+        assert_eq!(v["due"], serde_json::json!([]), "{v}");
+        assert_eq!(v["skipped"], 1, "{v}");
+        let out = run(r, &["--to", "dev", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(out.stdout.contains("no move is due"), "{}", out.stdout);
+        assert!(r.join("docs/boxes/runtime/recon/n1.md").is_file());
+        assert!(!r.join("docs/boxes/codescout/recon/n1.md").exists());
+        assert_eq!(
+            read(r, "docs/later.md"),
+            "The new one: [[runtime-recon]], mine.\n"
+        );
+        assert_eq!(f.t.g(&["status", "--porcelain"]), "");
+    }
+
+    // mutation: a branch with no map of its own is refused, or skips every record.
+    #[tokio::test]
+    async fn a_branch_with_no_map_falls_back_to_the_folder_test() {
+        let f = behind(false).await;
+        let r = f.t.repo.path();
+        assert!(!r.join(MOVES_FILE).exists(), "the branch has no map");
+        let out = run(r, &["--apply", "--json"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let v = parse(&out);
+        assert_eq!(v["due"].as_array().unwrap().len(), 1, "{v}");
+        assert_eq!(v["skipped"], 0, "{v}");
+        assert!(r.join("docs/boxes/codescout/recon/e1.md").is_file());
+        assert!(!r.join("docs/boxes/runtime/recon").exists());
+    }
+
+    // mutation: a readme.md on both sides is refused when the bytes are the same, or one of other
+    // bytes is overwritten or kept silently.
+    #[tokio::test]
+    async fn a_readme_on_both_sides_is_one_when_the_bytes_are_the_same() {
+        let same = "---\nkind: collection\ntitle: Recon\n---\n";
+        // The readme `box new` writes holds a lifetime and the entry kinds.
+        let made =
+            "---\nkind: collection\ntitle: Recon\nlifetime: ledger\nentry_kinds: [finding]\n---\n";
+        for (readme, ok) in [(same, true), (made, false)] {
+            let f = behind(false).await;
+            let r = f.t.repo.path();
+            put(r, "docs/boxes/codescout/recon/readme.md", readme);
+            put(
+                r,
+                "docs/boxes/codescout/recon/e9.md",
+                "---\nkind: entry\ntitle: Nine\n---\n\nmine\n",
+            );
+            commit_all(r, "work: the destination, made here");
+            let out = run(r, &["--apply"]).await;
+            assert_eq!(read(r, "docs/boxes/codescout/recon/readme.md"), readme);
+            if ok {
+                assert_eq!(out.code, 0, "{}", out.stdout);
+                for e in ["e1.md", "e2.md", "e9.md"] {
+                    assert!(
+                        r.join("docs/boxes/codescout/recon").join(e).is_file(),
+                        "{e}"
+                    );
+                }
+                assert!(!r.join("docs/boxes/runtime/recon").exists());
+            } else {
+                assert_eq!(out.code, 2, "{}", out.stdout);
+                assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+                assert!(
+                    out.stdout.contains("docs/boxes/codescout/recon/readme.md"),
+                    "{}",
+                    out.stdout
+                );
+                assert!(r.join("docs/boxes/runtime/recon/e1.md").is_file());
+            }
+        }
     }
 
     // mutation: a spelling of the help is not routed to the usage of `relayout`.
