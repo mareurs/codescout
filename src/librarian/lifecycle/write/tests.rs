@@ -131,6 +131,7 @@ fn input<'a>(kind: &'a str, title: &'a str) -> NewEntry<'a> {
         tags: Vec::new(),
         valid: None,
         revisit_by: None,
+        revisit_when: None,
         fields: BTreeMap::new(),
         body: None,
     }
@@ -425,7 +426,7 @@ fn a_refused_revisit_by_names_the_statuses_that_take_one() {
     let text = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
     assert_eq!(
         text,
-        ["status \"open\" takes no revisit_by date; remove revisit_by, or give the entry a status that takes one: parked, waiting"]
+        ["status \"open\" takes no revisit_by date or revisit_when event; remove it, or give the entry a status that takes one: parked, waiting"]
     );
 }
 
@@ -443,7 +444,7 @@ fn a_refused_revisit_by_says_when_no_status_of_the_collection_takes_one() {
     let text = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
     assert_eq!(
         text,
-        ["status \"open\" takes no revisit_by date; remove revisit_by, because no status of this collection is blocked or deferred, the classes that take one"]
+        ["status \"open\" takes no revisit_by date or revisit_when event; remove it, because no status of this collection is blocked or deferred, the classes that take one"]
     );
     // The same text on a change of status and on a bare `revisit_by`.
     let stored = new_entry(
@@ -1778,6 +1779,122 @@ fn revisit_by_alone_in_the_past_is_refused() {
         upd(&doc_with("waiting", Some(x()), None), &spec).unwrap_err(),
         vec![WriteProblem::RevisitPast(past)]
     );
+}
+
+// ---- revisit_when ----------------------------------------------------------------------------
+
+fn when_spec<'a>(status: Option<&'a str>, phrase: &'a str) -> UpdateSpec<'a> {
+    UpdateSpec {
+        status,
+        revisit_when: Some(phrase),
+        ..UpdateSpec::default()
+    }
+}
+
+/// Breaks if blocking still demands a date when the agent names the event it waits on.
+#[test]
+fn blocking_with_only_revisit_when_writes_it() {
+    let m = meta(
+        &upd(
+            &doc("open"),
+            &when_spec(Some("waiting"), "the operator rules"),
+        )
+        .unwrap(),
+    );
+    assert_eq!(m.status, "waiting");
+    assert_eq!(m.revisit_when.as_deref(), Some("the operator rules"));
+    assert_eq!(m.revisit_by, None);
+}
+
+#[test]
+fn blocking_with_neither_is_revisit_missing() {
+    let spec = UpdateSpec {
+        status: Some("waiting"),
+        ..UpdateSpec::default()
+    };
+    assert_eq!(
+        invalid(&upd(&doc("open"), &spec).unwrap_err()),
+        vec![EntryProblem::RevisitMissing {
+            status: "waiting".into()
+        }]
+    );
+}
+
+/// Breaks if a move between two waiting classes drops the event, or a move out of them keeps a
+/// stale event or date.
+#[test]
+fn blocked_to_deferred_keeps_revisit_when_and_leaving_removes_both_keys() {
+    let waiting = upd(&doc("open"), &when_spec(Some("waiting"), "e")).unwrap();
+    let parked = UpdateSpec {
+        status: Some("parked"),
+        ..UpdateSpec::default()
+    };
+    assert_eq!(
+        meta(&upd(&waiting, &parked).unwrap())
+            .revisit_when
+            .as_deref(),
+        Some("e")
+    );
+    let both = upd(&doc_with("waiting", Some(x()), None), &when_spec(None, "e")).unwrap();
+    for target in ["open", "fixed"] {
+        let spec = UpdateSpec {
+            status: Some(target),
+            ..UpdateSpec::default()
+        };
+        for stored in [&waiting, &both] {
+            let text = upd(stored, &spec).unwrap();
+            let m = meta(&text);
+            assert_eq!((m.revisit_by, m.revisit_when), (None, None), "{target}");
+            assert!(
+                !text.lines().any(|l| l.starts_with("revisit_when:")),
+                "{target}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn revisit_when_alone_on_an_open_entry_is_revisit_not_needed() {
+    assert_eq!(
+        upd(&doc("open"), &when_spec(None, "e")).unwrap_err(),
+        vec![not_needed("open")]
+    );
+}
+
+/// Breaks if a phrase given alone re-dates the status, drops the written date, or logs nothing
+/// (or logs a phrase that did not change).
+#[test]
+fn revisit_when_alone_on_a_waiting_entry_sets_it_and_logs_an_edit() {
+    let stored = doc_with("waiting", Some(x()), None);
+    let text = upd(&stored, &when_spec(None, "a Windows host exists")).unwrap();
+    let m = meta(&text);
+    assert_eq!(m.revisit_when.as_deref(), Some("a Windows host exists"));
+    assert_eq!(m.revisit_by, Some(x()));
+    assert_eq!(m.status_since, d0());
+    assert_eq!(edited(&text), ["revisit_when"]);
+    let again = upd(&text, &when_spec(None, "a Windows host exists")).unwrap();
+    assert_eq!(log_of(&again), log_of(&text));
+}
+
+#[test]
+fn new_entry_blocked_with_revisit_when_is_valid_and_open_with_it_is_refused() {
+    let mut i = input("friction", "Waits on an event");
+    i.status = Some("waiting");
+    i.revisit_when = Some("the operator rules");
+    let m = meta(&make(&i).unwrap().text);
+    assert_eq!(m.revisit_when.as_deref(), Some("the operator rules"));
+    assert_eq!(m.revisit_by, None);
+    i.status = Some("open");
+    assert!(make(&i).unwrap_err().contains(&not_needed("open")));
+}
+
+/// Breaks if `revisit_when` can be written as a declared field, around the checks of the write.
+#[test]
+fn revisit_when_given_as_a_field_is_reserved() {
+    let spec = with_fields(&[("revisit_when", Some(json!("e")))]);
+    assert!(upd(&doc_with("waiting", Some(x()), None), &spec)
+        .unwrap_err()
+        .contains(&WriteProblem::FieldReserved("revisit_when".into())));
 }
 
 #[test]

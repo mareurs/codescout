@@ -565,6 +565,7 @@ impl Scratch<'_> {
                 tags: Vec::new(),
                 valid: None,
                 revisit_by: None,
+                revisit_when: None,
                 fields: Default::default(),
                 body: body.as_deref(),
             },

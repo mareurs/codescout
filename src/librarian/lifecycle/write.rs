@@ -88,9 +88,9 @@ pub enum WriteProblem {
 /// one, or the reason none does (the readme declares no `blocked` or `deferred` status).
 fn revisit_not_needed_text(status: &str, takers: &[String]) -> String {
     if takers.is_empty() {
-        format!("status {status:?} takes no revisit_by date; remove revisit_by, because no status of this collection is blocked or deferred, the classes that take one")
+        format!("status {status:?} takes no revisit_by date or revisit_when event; remove it, because no status of this collection is blocked or deferred, the classes that take one")
     } else {
-        format!("status {status:?} takes no revisit_by date; remove revisit_by, or give the entry a status that takes one: {}", takers.join(", "))
+        format!("status {status:?} takes no revisit_by date or revisit_when event; remove it, or give the entry a status that takes one: {}", takers.join(", "))
     }
 }
 
@@ -238,6 +238,8 @@ pub struct NewEntry<'a> {
     /// The text after `**Valid:**`, e.g. `dated 2026-11-14`.
     pub valid: Option<&'a str>,
     pub revisit_by: Option<NaiveDate>,
+    /// The event a blocked or deferred entry waits on (`revisit_when`).
+    pub revisit_when: Option<&'a str>,
     pub fields: BTreeMap<String, Value>,
     /// `None` takes the collection template, else an empty body.
     pub body: Option<&'a str>,
@@ -360,7 +362,7 @@ pub fn change_status(
 ) -> Result<String, Vec<WriteProblem>> {
     read_entry(doc)?;
     let text = edit_doc(doc, |fm| {
-        apply_status(fm, schema, new_status, revisit_by, today, actor)
+        apply_status(fm, schema, new_status, revisit_by, None, today, actor)
     })?;
     reread(schema, &text)?;
     Ok(text)
@@ -379,12 +381,14 @@ fn not_of_kind(schema: &CollectionSchema, kind: &str, status: &str) -> Option<Wr
 /// The status step of `change_status` on a frontmatter, without the re-read: every refusal comes
 /// before any edit. The frontmatter must parse as an entry. Appends one log item, dated `today`:
 /// `Confirmed` when `new_status` is the entry's status, else `Changed`; an item equal to the last
-/// one is not appended again.
+/// one is not appended again. `revisit_when` (or the stored one) stands in for a date on a status
+/// that needs a revisit; leaving such a status removes both keys.
 fn apply_status(
     fm: &mut Frontmatter,
     schema: &CollectionSchema,
     new_status: &str,
     revisit_by: Option<NaiveDate>,
+    revisit_when: Option<&str>,
     today: NaiveDate,
     actor: &str,
 ) -> Result<(), Vec<WriteProblem>> {
@@ -426,15 +430,20 @@ fn apply_status(
         };
         return Err(vec![problem]);
     };
-    if !class.needs_revisit() && revisit_by.is_some() {
+    if !class.needs_revisit() && (revisit_by.is_some() || revisit_when.is_some()) {
         return Err(vec![revisit_not_needed(schema, new_status)]);
     }
+    let when = class
+        .needs_revisit()
+        .then(|| revisit_when.map(str::trim).or(meta.revisit_when.as_deref()))
+        .flatten();
     let revisit = if class.needs_revisit() {
         match revisit_by.or(meta.revisit_by) {
             Some(date) if date < today => {
                 return Err(vec![WriteProblem::RevisitPast(date)]);
             }
             Some(date) => Some(date),
+            None if when.is_some() => None,
             None => {
                 return Err(vec![WriteProblem::Invalid(vec![
                     EntryProblem::RevisitMissing {
@@ -455,8 +464,21 @@ fn apply_status(
     set_date(fm, "status_since", Some(today));
     set_date(fm, "closed", closed);
     set_date(fm, "revisit_by", revisit);
+    set_text(fm, "revisit_when", when.map(str::to_string));
     append_log(fm, line);
     Ok(())
+}
+
+/// Set `key` to `text`, or remove it for `None`.
+fn set_text(fm: &mut Frontmatter, key: &str, text: Option<String>) {
+    match text {
+        Some(text) => {
+            fm.extra.insert(key.to_string(), Value::String(text));
+        }
+        None => {
+            fm.extra.remove(key);
+        }
+    }
 }
 
 /// Append `line` to the `log` list of `fm`, creating the list when absent or null. A line equal
@@ -566,6 +588,24 @@ fn apply_revisit(
     set_date(fm, "revisit_by", Some(date));
     Ok(())
 }
+
+/// Name the event an entry waits on without a status write: the entry's own status must need a
+/// revisit. The one-line rule is the re-read's (`EntryError::BadRevisitWhen`).
+fn apply_revisit_when(
+    fm: &mut Frontmatter,
+    schema: &CollectionSchema,
+    phrase: &str,
+) -> Result<(), Vec<WriteProblem>> {
+    let meta = entry_of(fm)?;
+    let Some(class) = schema.statuses.get(&meta.status).copied() else {
+        return Err(vec![WriteProblem::StatusUndeclared(meta.status)]);
+    };
+    if !class.needs_revisit() {
+        return Err(vec![revisit_not_needed(schema, &meta.status)]);
+    }
+    set_text(fm, "revisit_when", Some(phrase.trim().to_string()));
+    Ok(())
+}
 /// Set or delete declared fields of an entry document. `Some(v)` sets a field; `None` and
 /// `Some(Value::Null)` delete it. Every refusal is collected before any edit: a reserved name
 /// (set or deleted) is `FieldReserved`, a table column being set is too, and an undeclared name being set is `FieldUndeclared`. An undeclared,
@@ -641,6 +681,8 @@ fn apply_fields(
 pub struct UpdateSpec<'a> {
     pub status: Option<&'a str>,
     pub revisit_by: Option<NaiveDate>,
+    /// The event the entry waits on; alone it is set without a status write, as `revisit_by` is.
+    pub revisit_when: Option<&'a str>,
     pub title: Option<&'a str>,
     pub tags: Option<Vec<String>>,
     /// `Some(None)` removes `valid`.
@@ -661,7 +703,8 @@ pub struct UpdateSpec<'a> {
 /// repairable here. An empty spec is `EmptyUpdate`. When the update writes the status, a log item
 /// is appended as `change_status` does, in the name of `actor`. Each of these that ends with
 /// another value appends one `Edited` item, in the name of `actor` and in this order: a
-/// `revisit_by` given without a status, each field of `fields` (a deleted field counts), the
+/// `revisit_by` given without a status, a `revisit_when` given without a status, each field of
+/// `fields` (a deleted field counts), the
 /// `title`, the `valid`. `tags` append none, and a value set to what it was appends none.
 pub fn update_entry(
     doc: &str,
@@ -672,6 +715,7 @@ pub fn update_entry(
 ) -> Result<String, Vec<WriteProblem>> {
     if spec.status.is_none()
         && spec.revisit_by.is_none()
+        && spec.revisit_when.is_none()
         && spec.title.is_none()
         && spec.tags.is_none()
         && spec.valid.is_none()
@@ -687,22 +731,41 @@ pub fn update_entry(
         let mut problems = Vec::new();
         let mut collect = |step: Result<(), Vec<WriteProblem>>| {
             if let Err(found) = step {
-                problems.extend(found);
+                for problem in found {
+                    // A date and an event refused for the same status give one refusal.
+                    if !problems.contains(&problem) {
+                        problems.push(problem);
+                    }
+                }
             }
         };
         let mut edited: Vec<String> = Vec::new();
         match (spec.status, spec.revisit_by) {
-            (Some(status), revisit_by) => {
-                collect(apply_status(fm, schema, status, revisit_by, today, actor))
-            }
-            (None, Some(date)) => {
-                let was = fm.extra.get("revisit_by").cloned();
-                collect(apply_revisit(fm, schema, date, today));
-                if fm.extra.get("revisit_by") != was.as_ref() {
-                    edited.push("revisit_by".to_string());
+            (Some(status), revisit_by) => collect(apply_status(
+                fm,
+                schema,
+                status,
+                revisit_by,
+                spec.revisit_when,
+                today,
+                actor,
+            )),
+            (None, by) => {
+                if let Some(date) = by {
+                    let was = fm.extra.get("revisit_by").cloned();
+                    collect(apply_revisit(fm, schema, date, today));
+                    if fm.extra.get("revisit_by") != was.as_ref() {
+                        edited.push("revisit_by".to_string());
+                    }
+                }
+                if let Some(phrase) = spec.revisit_when {
+                    let was = fm.extra.get("revisit_when").cloned();
+                    collect(apply_revisit_when(fm, schema, phrase));
+                    if fm.extra.get("revisit_when") != was.as_ref() {
+                        edited.push("revisit_when".to_string());
+                    }
                 }
             }
-            (None, None) => {}
         }
         let mut edits = spec.fields.clone();
         if edits.remove("entry_kind").is_some() {
@@ -814,7 +877,10 @@ pub fn render_entry(
     }
     match class {
         None => problems.push(WriteProblem::StatusUndeclared(status.to_string())),
-        Some(c) if !c.needs_revisit() && input.revisit_by.is_some() => {
+        Some(c)
+            if !c.needs_revisit()
+                && (input.revisit_by.is_some() || input.revisit_when.is_some()) =>
+        {
             problems.push(revisit_not_needed(schema, status));
         }
         Some(_) => {
@@ -923,6 +989,9 @@ pub fn render_entry(
     }
     if let Some(date) = input.revisit_by {
         extra.insert("revisit_by".into(), iso(date));
+    }
+    if let Some(phrase) = input.revisit_when {
+        extra.insert("revisit_when".into(), Value::String(phrase.trim().into()));
     }
     if let Some(valid) = input.valid {
         extra.insert("valid".into(), Value::String(valid.into()));

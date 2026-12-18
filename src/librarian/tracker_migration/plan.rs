@@ -750,6 +750,7 @@ fn plan_entry(
         tags: Vec::new(),
         valid: None,
         revisit_by: dates.revisit_by,
+        revisit_when: None,
         fields,
         body: Some(body),
     };

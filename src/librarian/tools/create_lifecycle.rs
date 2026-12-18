@@ -315,6 +315,7 @@ pub(super) async fn entry_mode(
             tags: a.tags.clone(),
             valid: input.valid,
             revisit_by: input.revisit_by,
+            revisit_when: None,
             fields,
             body: a.body.as_deref(),
         },

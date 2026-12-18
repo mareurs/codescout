@@ -189,6 +189,7 @@ pub(super) fn entry_update(
     let spec = UpdateSpec {
         status: patch.status.as_deref(),
         revisit_by: extra.revisit_by,
+        revisit_when: None,
         title: patch.title.as_deref(),
         tags: patch.tags.clone(),
         valid: extra.valid,
