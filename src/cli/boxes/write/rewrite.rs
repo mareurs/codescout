@@ -2,6 +2,7 @@
 //! [`lands_elsewhere`], the check that the box functions can reach the entry a write names (they
 //! are given its key). The module doc of the parent has the grammar and the output.
 
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -20,9 +21,9 @@ use super::super::record::{
     changed_files, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes,
 };
 use super::{
-    attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg, no_value_note,
-    pending_answer_with, project_flag, refusal_of, refused, size_fields, take_last, text_arg_for,
-    unknown_box, Flag, Refusal, Source,
+    attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg,
+    move_under_fields, no_value_note, pending_answer_with, project_flag, refusal_of, refused,
+    size_fields, take_last, text_arg_for, unknown_box, Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
@@ -344,16 +345,52 @@ fn not_for_verb(flag: &str, verb: &str) -> String {
     format!("`{flag}` is a flag of `edit`, not of `{verb}`; ignored")
 }
 
-/// The change that `obj` holds for `verb`, or the refusal of what breaks its contract.
-fn change_of(verb: RewriteVerb, obj: &Map<String, Value>) -> Result<Change, Refusal> {
+/// The keys of an `edit` object.
+const EDIT_KEYS: [&str; 5] = ["old", "new", "title", "fields", "status"];
+
+/// The names of the fields the box `key` declares: empty when its schema cannot be loaded, so a
+/// readme that cannot be read changes no call that needs none of them.
+fn declared_names(root: &Path, key: &str) -> BTreeSet<String> {
+    load_collection_lenient(root, key)
+        .map(|loaded| loaded.schema().fields.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// The change that `obj` holds for `verb`, or the refusal of what breaks its contract. The
+/// JSON readings of `close` (a `body` is the reason) and of `edit` (a declared field, `revisit_by`
+/// or `revisit_when` at the top level is moved under `fields`, [`move_under_fields`]) come first; each
+/// puts one line on `notes`. A key they do not read is refused.
+fn change_of(
+    verb: RewriteVerb,
+    obj: &Map<String, Value>,
+    declared: &BTreeSet<String>,
+    notes: &mut Vec<String>,
+) -> Result<Change, Refusal> {
     let (allowed, keys): (&[&str], &str) = match verb {
         RewriteVerb::Now => (&["text", "body"], "text (or body)"),
         RewriteVerb::Edit => (
-            &["old", "new", "title", "fields", "status"],
+            &EDIT_KEYS,
             "old, new (the body), or title, fields, status (the frontmatter)",
         ),
         RewriteVerb::Close => (&["status", "text", "reason"], "status, text (or reason)"),
     };
+    let mut read = obj.clone();
+    match verb {
+        RewriteVerb::Edit => move_under_fields(&mut read, allowed, declared, notes)?,
+        RewriteVerb::Close => {
+            let given = |name: &str| read.get(name).is_some_and(|v| !v.is_null());
+            if given("body") && !given("text") && !given("reason") {
+                if let Some(body) = read.remove("body") {
+                    read.insert("reason".to_string(), body);
+                    notes.push(
+                        "read `body` as `reason`: `close` takes its text as `reason`".to_string(),
+                    );
+                }
+            }
+        }
+        RewriteVerb::Now => {}
+    }
+    let obj = &read;
     if let Some(other) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
         let hint = match verb {
             RewriteVerb::Close => {
@@ -567,7 +604,16 @@ pub(super) fn rewrite_args(
         None
     } else {
         match input_of(&src, stdin) {
-            Ok(obj) => Some(change_of(verb, &obj)?),
+            Ok(obj) => {
+                // The readme is read only for a key `edit` may have to move under `fields`.
+                let declared = match verb {
+                    RewriteVerb::Edit if obj.keys().any(|k| !EDIT_KEYS.contains(&k.as_str())) => {
+                        declared_names(root, key)
+                    }
+                    _ => BTreeSet::new(),
+                };
+                Some(change_of(verb, &obj, &declared, notes)?)
+            }
             Err(r) if !a.attach.is_empty() && nothing_to_change && r.reason == none_given => None,
             Err(r) => return Err(r),
         }
@@ -2374,7 +2420,7 @@ mod tests {
     /// `now` or `close` through `door` as [`now`] and [`close`] run it, with the notes of the parse
     /// added to the answer.
     async fn noted_through(
-        door: &FakeDoor,
+        door: &dyn DocDoor,
         verb: RewriteVerb,
         args: &[&str],
         stdin: &str,
@@ -2525,6 +2571,216 @@ mod tests {
                 "{args:?}: the reason is the text"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn close_reads_a_json_body_as_the_reason() {
+        let note = "read `body` as `reason`: `close` takes its text as `reason`";
+        let json_in = r#"{"status": "done", "body": "why"}"#;
+        // Text mode: the answer, the file and the one `note:` line.
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = noted_through(&door, RewriteVerb::Close, &["cache", json_in], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = file_text(&r, CACHE);
+        assert!(text.contains("\nstatus: done\n"), "{text}");
+        assert!(text.ends_with("## Closed\n\nwhy\n"), "{text}");
+        assert_eq!(note_lines(&out), [format!("note: {note}")], "{out:?}");
+        // `--json`: the same close, and the note as the one item of `notes`.
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = noted_through(&door, RewriteVerb::Close, &["cache", json_in], "", true).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["done"], true, "{v}");
+        assert_eq!(v["notes"], json!([note]), "{v}");
+        assert!(
+            file_text(&r, CACHE).ends_with("## Closed\n\nwhy\n"),
+            "the body is the reason"
+        );
+    }
+
+    #[tokio::test]
+    async fn close_still_refuses_a_json_body_next_to_a_reason_and_writes_nothing() {
+        // Two readings fit (`body` as the reason, or `reason` as it): refuse as before.
+        for json_in in [
+            r#"{"status": "done", "body": "a", "reason": "b"}"#,
+            r#"{"status": "done", "body": "a", "text": "b"}"#,
+        ] {
+            for json in [false, true] {
+                let r = box_with_cache(GOAL_AND_NOW);
+                let door = FakeDoor::new(&r);
+                let out =
+                    noted_through(&door, RewriteVerb::Close, &["cache", json_in], "", json).await;
+                assert_eq!(out.code, 2, "{json_in} {json}: {out:?}");
+                assert!(
+                    out.stdout.contains("`body` is not a key of `close`"),
+                    "{json_in}: {out:?}"
+                );
+                assert!(!out.stdout.contains("note:"), "{json_in}: {out:?}");
+                assert_eq!(file_text(&r, CACHE), GOAL_AND_NOW_FILE, "{json_in}");
+                assert_eq!(door.calls(), Vec::<Value>::new(), "{json_in}: no door call");
+            }
+        }
+    }
+
+    /// The readme of the box `k` of the librarian-door tests below: it declares the field `confidence`
+    /// and the statuses `open`, `blocked` (which takes a `revisit_by` or a `revisit_when`) and `done`.
+    const FIELDS_README: &str = "---\nkind: collection\ntitle: k\nlifetime: ledger\nentry_kinds: [finding, decision]\nstatuses: {open: open, blocked: blocked, done: terminal}\nfields: {confidence: {type: scalar}}\ninitial_status: open\n---\nThe readme body.\n";
+
+    /// A checkout of the box `k` ([`FIELDS_README`]) with the entry `lock-wait` (status `open`); a
+    /// test opens a [`LibrarianDoor`] over its context, which writes through the real box functions.
+    fn lock_wait_session() -> super::super::super::door::worktree_testkit::Session {
+        use super::super::super::door::worktree_testkit::{
+            session_with_readme, LOCK_WAIT, LOCK_WAIT_TEXT,
+        };
+        session_with_readme(FIELDS_README, &[(LOCK_WAIT, LOCK_WAIT_TEXT)])
+    }
+
+    /// The text of the entry `lock-wait` as the door's checkout holds it.
+    fn lock_wait_text(door: &LibrarianDoor) -> String {
+        use super::super::super::door::worktree_testkit::LOCK_WAIT;
+        std::fs::read_to_string(door.root().join(LOCK_WAIT)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn edit_moves_a_declared_field_at_the_top_level_under_fields() {
+        let note = "moved `confidence` under `fields`";
+        let json_in = r#"{"confidence": "high"}"#;
+        for json in [false, true] {
+            let s = lock_wait_session();
+            let door = LibrarianDoor::new(&s.ctx).unwrap();
+            let out = noted_through(&door, RewriteVerb::Edit, &["lock", json_in], "", json).await;
+            assert_eq!(out.code, 0, "{json}: {out:?}");
+            let text = lock_wait_text(&door);
+            assert!(text.contains("confidence: high"), "{json}: {text}");
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert_eq!(v["notes"], json!([note]), "{v}");
+            } else {
+                assert_eq!(note_lines(&out), [format!("note: {note}")], "{out:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn edit_moves_a_top_level_revisit_by_under_fields() {
+        let note = "moved `revisit_by` under `fields`";
+        let json_in = r#"{"status": "blocked", "revisit_by": "2027-03-17"}"#;
+        for json in [false, true] {
+            let s = lock_wait_session();
+            let door = LibrarianDoor::new(&s.ctx).unwrap();
+            let out = noted_through(&door, RewriteVerb::Edit, &["lock", json_in], "", json).await;
+            assert_eq!(out.code, 0, "{json}: {out:?}");
+            let text = lock_wait_text(&door);
+            assert!(text.contains("\nstatus: blocked\n"), "{json}: {text}");
+            assert!(text.contains("revisit_by: 2027-03-17"), "{json}: {text}");
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert_eq!(v["notes"], json!([note]), "{v}");
+            } else {
+                assert_eq!(note_lines(&out), [format!("note: {note}")], "{out:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn edit_moves_a_top_level_revisit_when_under_fields() {
+        let note = "moved `revisit_when` under `fields`";
+        let json_in = r#"{"status": "blocked", "revisit_when": "a second host exists"}"#;
+        for json in [false, true] {
+            let s = lock_wait_session();
+            let door = LibrarianDoor::new(&s.ctx).unwrap();
+            let out = noted_through(&door, RewriteVerb::Edit, &["lock", json_in], "", json).await;
+            assert_eq!(out.code, 0, "{json}: {out:?}");
+            let text = lock_wait_text(&door);
+            assert!(text.contains("\nstatus: blocked\n"), "{json}: {text}");
+            assert!(
+                text.contains("revisit_when: a second host exists"),
+                "{json}: {text}"
+            );
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert_eq!(v["notes"], json!([note]), "{v}");
+            } else {
+                assert_eq!(note_lines(&out), [format!("note: {note}")], "{out:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn edit_still_refuses_an_undeclared_top_level_key_and_writes_nothing() {
+        use super::super::super::door::worktree_testkit::snapshot;
+        // `bogus` is declared nowhere; next to a declared field nothing is moved either.
+        for json_in in [
+            r#"{"bogus": "x"}"#,
+            r#"{"confidence": "high", "bogus": "x"}"#,
+            r#"{"status": "blocked", "revisit_by": "2027-03-17", "bogus": "x"}"#,
+        ] {
+            for json in [false, true] {
+                let s = lock_wait_session();
+                let door = LibrarianDoor::new(&s.ctx).unwrap();
+                let before = snapshot(door.root());
+                let out =
+                    noted_through(&door, RewriteVerb::Edit, &["lock", json_in], "", json).await;
+                assert_eq!(out.code, 2, "{json_in} {json}: {out:?}");
+                assert!(
+                    out.stdout.contains("`bogus` is not a key of `edit`"),
+                    "{json_in}: {out:?}"
+                );
+                assert!(!out.stdout.contains("note:"), "{json_in}: {out:?}");
+                assert_eq!(snapshot(door.root()), before, "{json_in}: nothing written");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn edit_refuses_a_field_given_both_at_the_top_and_under_fields() {
+        use super::super::super::door::worktree_testkit::snapshot;
+        for json_in in [
+            r#"{"confidence": "a", "fields": {"confidence": "b"}}"#,
+            r#"{"status": "blocked", "revisit_by": "2027-03-17", "fields": {"revisit_by": "2027-04-01"}}"#,
+        ] {
+            for json in [false, true] {
+                let s = lock_wait_session();
+                let door = LibrarianDoor::new(&s.ctx).unwrap();
+                let before = snapshot(door.root());
+                let out =
+                    noted_through(&door, RewriteVerb::Edit, &["lock", json_in], "", json).await;
+                assert_eq!(out.code, 2, "{json_in} {json}: {out:?}");
+                assert!(
+                    out.stdout
+                        .contains("both at the top level and under `fields`"),
+                    "{json_in}: {out:?}"
+                );
+                assert_eq!(snapshot(door.root()), before, "{json_in}: nothing written");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn edit_of_a_box_whose_schema_cannot_be_loaded_reads_no_field_move() {
+        // The box `none` has no readme: no declared key is known, so a top-level `confidence` is an
+        // unknown key as it was before the readings.
+        let s = lock_wait_session();
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let Err(err) = rewrite_args(
+            door.root(),
+            "none",
+            RewriteVerb::Edit,
+            &strings(&["lock", r#"{"confidence": "high"}"#]),
+            &mut "".as_bytes(),
+            &mut Vec::new(),
+        ) else {
+            panic!("the call is refused");
+        };
+        assert!(
+            err.reason.contains("`confidence` is not a key of `edit`"),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]

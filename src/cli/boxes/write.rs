@@ -818,22 +818,75 @@ struct AddEntry {
     hidden: bool,
 }
 
+/// The keys an entry object of `add` may hold, as [`ENTRY_KEYS`] lists them.
+const ENTRY_KEY_NAMES: [&str; 8] = [
+    "entry_kind",
+    "kind",
+    "title",
+    "body",
+    "status",
+    "fields",
+    "tags",
+    "distinct_from",
+];
+
+/// A declared field, or `revisit_by` or `revisit_when`, given at the top level of the object of
+/// `add` or `edit` (`own` are the keys the verb has itself): moved under `fields`, where the verb
+/// reads it, with one `notes` line for each. A key that is also under `fields` is refused: the
+/// reading never overwrites. A key that is neither is left in `obj` for the caller to refuse.
+pub(super) fn move_under_fields(
+    obj: &mut Map<String, Value>,
+    own: &[&str],
+    declared: &BTreeSet<String>,
+    notes: &mut Vec<String>,
+) -> Result<(), Refusal> {
+    let moving: Vec<String> = obj
+        .keys()
+        .filter(|k| {
+            !own.contains(&k.as_str())
+                && (declared.contains(*k) || matches!(k.as_str(), "revisit_by" | "revisit_when"))
+        })
+        .cloned()
+        .collect();
+    let Some(first) = moving.first() else {
+        return Ok(());
+    };
+    let mut fields = match obj.remove("fields") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(m)) => m,
+        Some(_) => {
+            return Err(Refusal::new(format!(
+                "`fields` must be a JSON object to take `{first}`"
+            )))
+        }
+    };
+    if let Some(twice) = moving.iter().find(|k| fields.contains_key(*k)) {
+        return Err(Refusal::new(format!(
+            "`{twice}` is given both at the top level and under `fields`; give it once"
+        )));
+    }
+    for key in moving {
+        if let Some(value) = obj.remove(&key) {
+            notes.push(format!("moved `{key}` under `fields`"));
+            fields.insert(key, value);
+        }
+    }
+    obj.insert("fields".to_string(), Value::Object(fields));
+    Ok(())
+}
+
 /// The entry of `obj`, or the refusal of what breaks the contract of `add`: a key that is not one of
-/// the entry's keys, and a field that is missing, empty or not a string.
-fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
-    if let Some(other) = obj.keys().find(|k| {
-        !matches!(
-            k.as_str(),
-            "entry_kind"
-                | "kind"
-                | "title"
-                | "body"
-                | "status"
-                | "fields"
-                | "tags"
-                | "distinct_from"
-        )
-    }) {
+/// the entry's keys, and a field that is missing, empty or not a string. A declared field or a revisit
+/// key at the top level is read as under `fields` first ([`move_under_fields`]).
+fn entry_of(
+    obj: &Map<String, Value>,
+    declared: &BTreeSet<String>,
+    notes: &mut Vec<String>,
+) -> Result<AddEntry, Refusal> {
+    let mut read = obj.clone();
+    move_under_fields(&mut read, &ENTRY_KEY_NAMES, declared, notes)?;
+    let obj = &read;
+    if let Some(other) = obj.keys().find(|k| !ENTRY_KEY_NAMES.contains(&k.as_str())) {
         return Err(Refusal::new(format!(
             "`{other}` is not a key of an entry; the keys are: {ENTRY_KEYS}"
         )));
@@ -917,7 +970,8 @@ fn parse(
     let a = add_args(args, declared, notes)?;
     let mut input = input_of(&a.source(), stdin)?;
     merge_field_flags(&mut input, a.fields.clone())?;
-    let mut entry = entry_of(&input)?;
+    let names: BTreeSet<String> = declared.keys().cloned().collect();
+    let mut entry = entry_of(&input, &names, notes)?;
     entry.anchors = a.anchors;
     if !a.attach.is_empty() {
         entry.attach = super::files::check_sources(root, &a.attach)?;
@@ -4001,6 +4055,173 @@ mod tests {
             "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, tags, distinct_from\n"
         );
         assert!(door.calls().is_empty(), "nothing is filed");
+    }
+
+    /// [`add_through`] for a collection that declares `confidence`, with the notes of the parse added
+    /// to the answer, as [`add`] adds them.
+    async fn add_declaring(door: &dyn DocDoor, input: &str, json: bool) -> Outcome {
+        let declared = BTreeMap::from([("confidence".to_string(), FieldType::Scalar)]);
+        let mut parse_notes = Vec::new();
+        let mut notes = Vec::new();
+        let mut reason = String::new();
+        let out = match parse(
+            door.root(),
+            &strings(&[input]),
+            &declared,
+            &mut "".as_bytes(),
+            &mut parse_notes,
+        ) {
+            Ok(entry) => {
+                let out = file(
+                    door,
+                    "k",
+                    &entry,
+                    json,
+                    &mut notes,
+                    &mut reason,
+                    &Recorder::none(),
+                )
+                .await;
+                super::super::read::with_notes(out, &parse_notes, json)
+            }
+            Err(r) => refused(json, &r),
+        };
+        out
+    }
+
+    #[tokio::test]
+    async fn add_moves_a_declared_field_under_fields() {
+        let note = "moved `confidence` under `fields`";
+        let input = r#"{"title": "T", "kind": "finding", "body": "b", "confidence": "high"}"#;
+        for json in [false, true] {
+            let r = box_k(&["finding"], false);
+            let door = FakeDoor::new(&r);
+            let out = add_declaring(&door, input, json).await;
+            assert_eq!(out.code, 0, "{json}: {out:?}");
+            assert_eq!(
+                create_call(&door)["extra"]["confidence"],
+                "high",
+                "{json}: the field is filed"
+            );
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert_eq!(v["notes"], json!([note]), "{v}");
+            } else {
+                let notes: Vec<&str> = out
+                    .stdout
+                    .lines()
+                    .filter(|l| l.starts_with("note: "))
+                    .collect();
+                assert_eq!(notes, [format!("note: {note}")], "{out:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn add_moves_a_top_level_revisit_by_under_fields() {
+        let note = "moved `revisit_by` under `fields`";
+        let input = r#"{"title": "T", "kind": "finding", "body": "b", "status": "blocked", "revisit_by": "2099-01-01"}"#;
+        for json in [false, true] {
+            let r = box_k(&["finding"], false);
+            let door = FakeDoor::new(&r);
+            let out = add_declaring(&door, input, json).await;
+            assert_eq!(out.code, 0, "{json}: {out:?}");
+            let create = create_call(&door);
+            assert_eq!(create["status"], "blocked", "{json}: {create}");
+            assert_eq!(
+                create["extra"]["revisit_by"], "2099-01-01",
+                "{json}: {create}"
+            );
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert_eq!(v["notes"], json!([note]), "{v}");
+            } else {
+                let notes: Vec<&str> = out
+                    .stdout
+                    .lines()
+                    .filter(|l| l.starts_with("note: "))
+                    .collect();
+                assert_eq!(notes, [format!("note: {note}")], "{out:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn add_moves_a_top_level_revisit_when_under_fields() {
+        let note = "moved `revisit_when` under `fields`";
+        let input = r#"{"title": "T", "kind": "finding", "body": "b", "status": "blocked", "revisit_when": "a host exists"}"#;
+        for json in [false, true] {
+            let r = box_k(&["finding"], false);
+            let door = FakeDoor::new(&r);
+            let out = add_declaring(&door, input, json).await;
+            assert_eq!(out.code, 0, "{json}: {out:?}");
+            let create = create_call(&door);
+            assert_eq!(
+                create["extra"]["revisit_when"], "a host exists",
+                "{json}: {create}"
+            );
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert_eq!(v["notes"], json!([note]), "{v}");
+            } else {
+                let notes: Vec<&str> = out
+                    .stdout
+                    .lines()
+                    .filter(|l| l.starts_with("note: "))
+                    .collect();
+                assert_eq!(notes, [format!("note: {note}")], "{out:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn add_still_refuses_an_undeclared_top_level_key_and_files_nothing() {
+        for input in [
+            r#"{"title": "T", "kind": "finding", "bogus": "x"}"#,
+            r#"{"title": "T", "kind": "finding", "confidence": "high", "bogus": "x"}"#,
+            r#"{"title": "T", "kind": "finding", "revisit_by": "2099-01-01", "bogus": "x"}"#,
+        ] {
+            for json in [false, true] {
+                let r = box_k(&["finding"], false);
+                let before = files_of_box_k(&r);
+                let door = FakeDoor::new(&r);
+                let out = add_declaring(&door, input, json).await;
+                assert_eq!(out.code, 2, "{input} {json}: {out:?}");
+                assert!(
+                    out.stdout.contains("`bogus` is not a key of an entry"),
+                    "{input}: {out:?}"
+                );
+                assert!(!out.stdout.contains("note:"), "{input}: {out:?}");
+                assert!(door.calls().is_empty(), "{input}: nothing is filed");
+                assert_eq!(files_of_box_k(&r), before, "{input}: no file changed");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn add_refuses_a_field_given_both_at_the_top_and_under_fields() {
+        for input in [
+            r#"{"title": "T", "kind": "finding", "confidence": "a", "fields": {"confidence": "b"}}"#,
+            r#"{"title": "T", "kind": "finding", "revisit_by": "2099-01-01", "fields": {"revisit_by": "2099-02-02"}}"#,
+        ] {
+            for json in [false, true] {
+                let r = box_k(&["finding"], false);
+                let before = files_of_box_k(&r);
+                let door = FakeDoor::new(&r);
+                let out = add_declaring(&door, input, json).await;
+                assert_eq!(out.code, 2, "{input} {json}: {out:?}");
+                assert!(
+                    out.stdout
+                        .contains("both at the top level and under `fields`"),
+                    "{input}: {out:?}"
+                );
+                assert!(door.calls().is_empty(), "{input}: nothing is filed");
+                assert_eq!(files_of_box_k(&r), before, "{input}: no file changed");
+            }
+        }
     }
 
     /// `git <args>` in `dir`, with the variables that redirect git removed and an identity.
