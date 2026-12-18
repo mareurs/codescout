@@ -2,6 +2,8 @@
 kind: entry
 status: inbox
 title: The work-streams readme sends a reader to `## Now` first, and 3 of the 4 entries have no `## Now`
+tags:
+- hooks
 created: 2026-11-21
 entry_kind: friction
 friction_kind: wrong-guidance
