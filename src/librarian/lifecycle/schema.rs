@@ -261,6 +261,10 @@ pub struct CollectionSchema {
     pub kind_required: BTreeMap<String, BTreeSet<String>>,
     /// Natural verb to the status it sets; empty when `types` is.
     pub verbs: BTreeMap<String, String>,
+    /// Alias word to the declared status it names (`status_aliases`); empty when the readme has
+    /// none. No alias equals a declared status or a natural verb (see
+    /// [`CollectionSchema::status_named`]).
+    pub status_aliases: BTreeMap<String, String>,
 }
 
 /// The `files` contract of one entry kind: which files an entry folder must hold.
@@ -277,6 +281,18 @@ pub struct FileContract {
 }
 
 impl CollectionSchema {
+    /// The declared status `word` names, and whether it was an alias: a declared status names
+    /// itself (`false`), an alias names its target (`true`); `None` when it names none. The match
+    /// is exact.
+    pub fn status_named<'a>(&'a self, word: &'a str) -> Option<(&'a str, bool)> {
+        if let Some((declared, _)) = self.statuses.get_key_value(word) {
+            return Some((declared.as_str(), false));
+        }
+        self.status_aliases
+            .get(word)
+            .map(|target| (target.as_str(), true))
+    }
+
     /// The template the readme names, with the entry types the box holds: what decides which
     /// sections of the template the box inherits. `None` when the readme names no template.
     pub fn template_with_types(&self) -> Option<(&str, &[String])> {
@@ -520,9 +536,11 @@ pub const KEY_HINTS: &str = "hints";
 pub const KEY_FILES: &str = "files";
 /// The readme key that lists the tags an entry may carry; absent, a tag is free text.
 pub const KEY_ENTRY_TAGS: &str = "entry_tags";
+/// The readme key that maps an alias word to a declared status; absent, no alias.
+pub const KEY_STATUS_ALIASES: &str = "status_aliases";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 29] = [
+pub const SCHEMA_KEYS: [&str; 30] = [
     KEY_LIFETIME,
     KEY_TYPE,
     KEY_TYPES,
@@ -552,6 +570,7 @@ pub const SCHEMA_KEYS: [&str; 29] = [
     KEY_HINTS,
     KEY_FILES,
     KEY_ENTRY_TAGS,
+    KEY_STATUS_ALIASES,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -1114,6 +1133,66 @@ fn parse_ranking(
     ranking
 }
 
+/// `status_aliases`: a map of an alias word to a declared status; absent is empty. An alias that
+/// points at no declared status, equals a declared status or equals a natural verb of the
+/// collection's types (`verbs`) is malformed. `declared` is `None` when `statuses` is itself
+/// malformed, which is reported on its own.
+fn parse_status_aliases(
+    fm: &Frontmatter,
+    declared: Option<&[String]>,
+    verbs: &BTreeMap<String, String>,
+    errs: &mut Vec<SchemaError>,
+) -> BTreeMap<String, String> {
+    let mut aliases = BTreeMap::new();
+    let Some(v) = present(fm, KEY_STATUS_ALIASES) else {
+        return aliases;
+    };
+    let Some(map) = v.as_object() else {
+        errs.push(malformed(
+            KEY_STATUS_ALIASES,
+            "`status_aliases` must map an alias word to a declared status",
+        ));
+        return aliases;
+    };
+    for (alias, target) in map {
+        let Some(target) = target.as_str() else {
+            errs.push(malformed(
+                KEY_STATUS_ALIASES,
+                format!("`status_aliases` must map an alias word to a declared status: {alias} does not map to a string"),
+            ));
+            continue;
+        };
+        let mut refused = false;
+        if declared.is_some_and(|d| d.iter().any(|s| s == alias)) {
+            errs.push(malformed(
+                KEY_STATUS_ALIASES,
+                format!("{alias} is a declared status, so it cannot be an alias"),
+            ));
+            refused = true;
+        }
+        if verbs.contains_key(alias) {
+            errs.push(malformed(
+                KEY_STATUS_ALIASES,
+                format!(
+                    "{alias} is a natural verb of the collection's types, so it cannot be an alias"
+                ),
+            ));
+            refused = true;
+        }
+        if declared.is_some_and(|d| !d.iter().any(|s| s == target)) {
+            errs.push(malformed(
+                KEY_STATUS_ALIASES,
+                format!("{alias} points at {target}, which is not among the declared statuses"),
+            ));
+            refused = true;
+        }
+        if !refused {
+            aliases.insert(alias.clone(), target.to_string());
+        }
+    }
+    aliases
+}
+
 /// A JSON number that is a whole number from 1 to `u32::MAX`.
 fn parse_candidate_min(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
     parse_count(fm, KEY_CANDIDATE_MIN, errs)
@@ -1287,6 +1366,13 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
         &mut errs,
     );
 
+    let status_aliases = parse_status_aliases(
+        fm,
+        statuses.as_ref().map(|(declared, _)| declared.as_slice()),
+        &facts.verbs,
+        &mut errs,
+    );
+
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
     if let Some(lifetime) = lifetime {
@@ -1344,6 +1430,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             kind_initial: facts.kind_initial,
             kind_required: facts.kind_required,
             verbs: facts.verbs,
+            status_aliases,
         }),
         _ => Err(errs),
     }
@@ -1560,9 +1647,160 @@ mod tests {
 
     #[test]
     fn schema_keys_hold_files_and_collection_readme_keeps_it() {
-        assert_eq!(SCHEMA_KEYS.len(), 29);
+        assert_eq!(SCHEMA_KEYS.len(), 30);
         assert_eq!(SCHEMA_KEYS[27], "files");
         assert_eq!(KEY_FILES, "files");
+        assert_eq!(SCHEMA_KEYS[29], "status_aliases");
+        assert_eq!(KEY_STATUS_ALIASES, "status_aliases");
+    }
+
+    /// The `status_aliases` refusals of a readme: the `detail` of each `Malformed` under that key.
+    fn alias_refusals(extra: &str) -> Vec<String> {
+        let errs = parse_schema(&fm(&format!("{LEDGER}{extra}"))).expect_err(extra);
+        errs.into_iter()
+            .filter_map(|e| match e {
+                SchemaError::Malformed {
+                    key: "status_aliases",
+                    detail,
+                } => Some(detail),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn status_aliases_are_read_and_named() {
+        let s = parse_schema(&fm(&format!(
+            "{LEDGER}status_aliases: {{done: fixed, shelved: parked}}\n"
+        )))
+        .unwrap();
+        assert_eq!(s.status_aliases["done"], "fixed");
+        assert_eq!(s.status_aliases["shelved"], "parked");
+        assert_eq!(s.status_named("done"), Some(("fixed", true)));
+        assert_eq!(s.status_named("shelved"), Some(("parked", true)));
+        assert_eq!(s.status_named("fixed"), Some(("fixed", false)));
+        assert_eq!(s.status_named("x"), None);
+        // Aliases are compared exactly, like the statuses.
+        assert_eq!(s.status_named("Done"), None);
+        assert_eq!(s.status_named("FIXED"), None);
+    }
+
+    #[test]
+    fn an_absent_or_empty_status_aliases_map_is_no_alias() {
+        let absent = parse_schema(&fm(LEDGER)).unwrap();
+        let empty = parse_schema(&fm(&format!("{LEDGER}status_aliases: {{}}\n"))).unwrap();
+        assert!(absent.status_aliases.is_empty());
+        assert_eq!(empty, absent);
+        assert_eq!(empty.status_named("done"), None);
+        assert_eq!(empty.status_named("open"), Some(("open", false)));
+    }
+
+    #[test]
+    fn an_alias_to_an_undeclared_status_is_refused() {
+        let found = alias_refusals("status_aliases: {done: finished}\n");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("done") && found[0].contains("finished"),
+            "{found:?}"
+        );
+        assert!(
+            found[0].contains("not among the declared statuses"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn an_alias_that_shadows_a_declared_status_is_refused() {
+        let found = alias_refusals("status_aliases: {parked: fixed}\n");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("parked") && found[0].contains("declared status"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn an_alias_that_shadows_a_natural_verb_is_refused() {
+        // A `task` collection: `block` is a natural verb of the type, setting `blocked`.
+        let task = |aliases: &str| {
+            parse_schema(&fm(&format!(
+                "title: R\nlifetime: ledger\ntype: task\nstatus_aliases: {aliases}\n"
+            )))
+        };
+        let errs = task("{block: done}").unwrap_err();
+        let details: Vec<String> = errs
+            .into_iter()
+            .filter_map(|e| match e {
+                SchemaError::Malformed {
+                    key: "status_aliases",
+                    detail,
+                } => Some(detail),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(details.len(), 1, "{details:?}");
+        assert!(
+            details[0].contains("block") && details[0].contains("natural verb"),
+            "{details:?}"
+        );
+        // `done` is both a natural verb and a declared status of the type: still refused.
+        assert!(task("{done: dropped}").is_err());
+        // An alias that is neither is read.
+        let s = task("{finished: done}").unwrap();
+        assert_eq!(s.status_named("finished"), Some(("done", true)));
+        assert_eq!(s.status_named("done"), Some(("done", false)));
+    }
+
+    #[test]
+    fn status_aliases_must_be_a_map_of_strings() {
+        for bad in ["[done, fixed]", "done", "{done: [fixed]}", "{done: 3}"] {
+            let found = alias_refusals(&format!("status_aliases: {bad}\n"));
+            assert_eq!(found.len(), 1, "{bad}: {found:?}");
+            assert!(found[0].contains("must map"), "{bad}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn every_refusal_of_status_aliases_is_reported_together() {
+        let found = alias_refusals("status_aliases: {a: nope, parked: fixed, ok: fixed}\n");
+        assert_eq!(found.len(), 2, "{found:?}");
+    }
+
+    #[test]
+    fn collection_readme_keeps_status_aliases() {
+        use crate::librarian::lifecycle::collection::collection_readme;
+        let extra = |v: serde_json::Value| -> BTreeMap<String, Value> {
+            v.as_object().unwrap().clone().into_iter().collect()
+        };
+        let extra = extra(serde_json::json!({
+            "lifetime": "ledger",
+            "entry_kinds": ["friction"],
+            "statuses": {"open": "open", "fixed": "terminal"},
+            "initial_status": "open",
+            "status_aliases": {"done": "fixed", "closed": "fixed"}
+        }));
+        let text = collection_readme("Frictions", &extra, "").unwrap();
+        assert!(text.contains("status_aliases:"), "{text}");
+        let (reread, _) = crate::markdown::frontmatter::parse(&text).unwrap();
+        let reread = reread.unwrap();
+        let schema = parse_schema(&reread).unwrap();
+        assert_eq!(schema.status_aliases["done"], "fixed", "{text}");
+        assert_eq!(schema.status_aliases["closed"], "fixed", "{text}");
+        assert_eq!(schema.status_named("closed"), Some(("fixed", true)));
+        // A second round trip is stable.
+        let again = collection_readme("Frictions", &reread.extra, "").unwrap();
+        assert_eq!(again, text);
+        // A bad alias is refused by the same call.
+        let mut bad = extra.clone();
+        bad.insert("status_aliases".into(), serde_json::json!({"done": "nope"}));
+        let errs = collection_readme("Frictions", &bad, "").unwrap_err();
+        assert!(errs.iter().any(|e| matches!(
+            e,
+            SchemaError::Malformed {
+                key: "status_aliases",
+                ..
+            }
+        )));
     }
 
     #[test]
@@ -1674,8 +1912,8 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_twenty_nine_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 29);
+    fn schema_keys_has_thirty_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 30);
         assert_eq!(SCHEMA_KEYS[0], "lifetime");
         assert_eq!(SCHEMA_KEYS[1], "type");
         assert_eq!(SCHEMA_KEYS[2], "types");
