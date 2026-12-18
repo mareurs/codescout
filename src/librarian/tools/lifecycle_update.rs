@@ -39,15 +39,17 @@ fn refuse(text: impl Into<String>) -> anyhow::Error {
 /// The `extra` of a patch, split as `update_entry` takes it.
 struct ExtraParts<'a> {
     revisit_by: Option<NaiveDate>,
+    revisit_when: Option<&'a str>,
     valid: Option<Option<&'a str>>,
     fields: BTreeMap<String, Option<Value>>,
 }
 
-/// Split `extra`: `revisit_by` (an ISO date) and `valid` (a string, or null to remove it) by
-/// name, every other key a declared-field edit, where a null deletes.
+/// Split `extra`: `revisit_by` (an ISO date), `revisit_when` (text) and `valid` (a string, or null
+/// to remove it) by name, every other key a declared-field edit, where a null deletes.
 fn split_extra(extra: Option<&BTreeMap<String, Value>>) -> Result<ExtraParts<'_>> {
     let mut parts = ExtraParts {
         revisit_by: None,
+        revisit_when: None,
         valid: None,
         fields: BTreeMap::new(),
     };
@@ -61,6 +63,12 @@ fn split_extra(extra: Option<&BTreeMap<String, Value>>) -> Result<ExtraParts<'_>
                     )
                 })?;
                 parts.revisit_by = Some(date);
+            }
+            "revisit_when" => {
+                let phrase = value.as_str().ok_or_else(|| {
+                    refuse("extra.revisit_when is not text; pass the event the entry waits on")
+                })?;
+                parts.revisit_when = Some(phrase);
             }
             "valid" => {
                 parts.valid =
@@ -189,7 +197,7 @@ pub(super) fn entry_update(
     let spec = UpdateSpec {
         status: patch.status.as_deref(),
         revisit_by: extra.revisit_by,
-        revisit_when: None,
+        revisit_when: extra.revisit_when,
         title: patch.title.as_deref(),
         tags: patch.tags.clone(),
         valid: extra.valid,

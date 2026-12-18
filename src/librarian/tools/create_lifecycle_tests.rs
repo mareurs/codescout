@@ -383,6 +383,41 @@ async fn a_blocked_entry_takes_revisit_by_from_extra() {
     assert!(text.contains("\narea: core\n"), "{text}");
 }
 
+/// Breaks if the create path files `revisit_when` as a declared field (refused as reserved) or
+/// drops it, so a blocked entry that names its event cannot be created.
+#[tokio::test]
+async fn a_blocked_entry_takes_revisit_when_from_extra() {
+    let tmp = checkout(&[(README, &ledger())]);
+    let ctx = mk_ctx(tmp.path());
+    let mut args = pick_x(json!({"revisit_when": "the operator rules", "area": "core"}));
+    args["status"] = json!("waiting");
+
+    call(&ctx, args).await.unwrap();
+
+    let text = std::fs::read_to_string(tmp.path().join(pick_x_rel())).unwrap();
+    assert!(text.contains("\nstatus: waiting\n"), "{text}");
+    assert!(
+        text.contains("\nrevisit_when: the operator rules\n"),
+        "{text}"
+    );
+    assert!(!text.contains("\nrevisit_by:"), "{text}");
+}
+
+#[tokio::test]
+async fn a_revisit_when_that_is_not_text_is_refused() {
+    let tmp = checkout(&[(README, &ledger())]);
+    let ctx = mk_ctx(tmp.path());
+    let mut args = pick_x(json!({"revisit_when": 7}));
+    args["status"] = json!("waiting");
+
+    let text = refusal(&ctx, args).await;
+
+    assert!(
+        text.contains("extra.revisit_when is not text; pass the event the entry waits on"),
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn a_past_revisit_by_is_refused() {
     let tmp = checkout(&[(README, &ledger())]);

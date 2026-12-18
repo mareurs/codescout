@@ -501,21 +501,22 @@ impl Scratch<'_> {
                         i += 1;
                     }
                     word if write::revisit_flag(word).is_some() => {
-                        let (date, used) =
-                            match (write::revisit_flag(word).flatten(), args.get(i + 1)) {
-                                (Some(date), _) => (Some(date), 1),
-                                (None, Some(next)) if !next.starts_with("--") => {
-                                    (Some(next.as_str()), 2)
-                                }
-                                _ => (None, 1),
-                            };
+                        let (key, inline) =
+                            write::revisit_flag(word).expect("matched by the guard");
+                        let (date, used) = match (inline, args.get(i + 1)) {
+                            (Some(date), _) => (Some(date), 1),
+                            (None, Some(next)) if !next.starts_with("--") => {
+                                (Some(next.as_str()), 2)
+                            }
+                            _ => (None, 1),
+                        };
                         match date.filter(|d| !d.trim().is_empty()) {
                             Some(date) => notes.push(format!(
-                                "ignored `--revisit_by {}`: a scratch entry has no date and expires {SCRATCH_TTL_DAYS} days after the session stops; to keep a date, file the entry in a box: `codescout box <box> add --status <blocked or deferred status> --revisit_by {}`",
+                                "ignored `--{key} {}`: a scratch entry has no revisit and expires {SCRATCH_TTL_DAYS} days after the session stops; to keep it, file the entry in a box: `codescout box <box> add --status <blocked or deferred status> --{key} {}`",
                                 read::clipped(date),
                                 read::clipped(date)
                             )),
-                            None => notes.push(write::no_value_note("--revisit_by")),
+                            None => notes.push(write::no_value_note(&format!("--{key}"))),
                         }
                         i += used;
                     }
@@ -2265,7 +2266,7 @@ mod tests {
             assert_eq!(ignored.len(), 1, "{words:?}: {out:?}");
             assert!(
                 ignored[0].starts_with(
-                    "note: ignored `--revisit_by 2027-01-01`: a scratch entry has no date and expires 14 days after the session stops"
+                    "note: ignored `--revisit_by 2027-01-01`: a scratch entry has no revisit and expires 14 days after the session stops"
                 ),
                 "{words:?}: {}",
                 ignored[0]

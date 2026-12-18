@@ -619,6 +619,40 @@ async fn revisit_by_through_extra_redates_a_blocked_entry() {
     assert_one_remedy(&text);
 }
 
+/// Breaks if `revisit_when` through `extra` is taken as a declared field (refused as reserved)
+/// instead of naming the event of a blocked entry.
+#[tokio::test]
+async fn revisit_when_through_extra_names_the_event_of_a_blocked_entry() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let soon = today().checked_add_days(Days::new(3)).unwrap();
+    let blocked = entry(&format!(
+        "kind: entry\nentry_kind: decision\ntitle: Pick X\nstatus: waiting\n\
+         status_since: 2026-11-01\ncreated: 2026-11-01\nrevisit_by: {soon}\n"
+    ));
+    let id = seed(tmp.path(), ENTRY, &blocked);
+
+    update(
+        &ctx,
+        &id,
+        json!({"extra": {"revisit_when": "a Windows host exists"}}),
+    )
+    .await
+    .unwrap();
+
+    let text = read(tmp.path(), ENTRY);
+    assert!(
+        has_line(&text, "revisit_when: a Windows host exists"),
+        "{text}"
+    );
+    assert!(has_line(&text, &format!("revisit_by: {soon}")), "{text}");
+    let text = refusal(&ctx, &id, json!({"extra": {"revisit_when": ["a"]}})).await;
+    assert!(
+        text.contains("extra.revisit_when is not text; pass the event the entry waits on"),
+        "{text}"
+    );
+}
+
 /// A collection readme, a file below a box folder that places with an error, and a legacy
 /// flat tracker all take the generic path: each ends byte-identical to a twin outside
 /// `docs/boxes/` given the same patch, a status no schema declares included.

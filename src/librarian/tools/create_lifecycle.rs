@@ -38,13 +38,14 @@ use crate::markdown::frontmatter::{self, Frontmatter};
 /// The catalog kind, and the frontmatter `kind`, of an entry.
 const ENTRY_KIND: &str = "entry";
 
-/// The arguments of an entry create, checked and split: `extra` gives up `revisit_by` and
-/// `valid` by name, and the rest of it are the declared fields.
+/// The arguments of an entry create, checked and split: `extra` gives up `revisit_by`,
+/// `revisit_when` and `valid` by name, and the rest of it are the declared fields.
 struct EntryArgs<'a> {
     collection: &'a str,
     entry_kind: &'a str,
     title: &'a str,
     revisit_by: Option<NaiveDate>,
+    revisit_when: Option<&'a str>,
     valid: Option<&'a str>,
     fields: BTreeMap<String, Value>,
 }
@@ -108,6 +109,16 @@ fn entry_args<'a>(collection: &'a str, a: &'a Args) -> Result<EntryArgs<'a>> {
             ))
         }
     };
+    let revisit_when = match a.extra.get("revisit_when") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.as_str()),
+        Some(_) => {
+            return Err(refuse(
+                "extra.revisit_when is not text; pass the event the entry waits on",
+            ))
+        }
+    };
+    fields.remove("revisit_when");
     let valid =
         match a.extra.get("valid") {
             None | Some(Value::Null) => None,
@@ -123,6 +134,7 @@ fn entry_args<'a>(collection: &'a str, a: &'a Args) -> Result<EntryArgs<'a>> {
         entry_kind,
         title,
         revisit_by,
+        revisit_when,
         valid,
         fields,
     })
@@ -315,7 +327,7 @@ pub(super) async fn entry_mode(
             tags: a.tags.clone(),
             valid: input.valid,
             revisit_by: input.revisit_by,
-            revisit_when: None,
+            revisit_when: input.revisit_when,
             fields,
             body: a.body.as_deref(),
         },

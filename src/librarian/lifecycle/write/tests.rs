@@ -952,7 +952,7 @@ fn a_reserved_name_refusal_names_the_reserved_set_and_never_advises_declaring_it
             assert!(!text.contains("doc("), "no tool named: {text}");
             assert!(
                 text.contains("written by the write path")
-                    && text.contains("status, revisit_by, title, tags, valid")
+                    && text.contains("status, revisit_by, revisit_when, title, tags, valid")
                     && text.contains("cannot be set as a field"),
                 "{text}"
             );

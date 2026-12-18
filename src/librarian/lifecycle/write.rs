@@ -74,7 +74,7 @@ pub enum WriteProblem {
     StatusNotLoggable(String),
     #[error("{}", stored_status_not_loggable_text(.0))]
     StoredStatusNotLoggable(String),
-    #[error("the update changes nothing; pass at least one of status, revisit_by, title, tags, valid or fields")]
+    #[error("the update changes nothing; pass at least one of status, revisit_by, revisit_when, title, tags, valid or fields")]
     EmptyUpdate,
     #[error("entry_kind is fixed: an update cannot change it; remove entry_kind from the update")]
     KindFixed,
@@ -124,7 +124,7 @@ fn field_reserved_text(name: &str) -> String {
     }
     let reserved = names.join(", ");
     format!(
-        "field {name:?} is a reserved name and cannot be set as a field (reserved: {reserved}); use another name for a field, because status, revisit_by, title, tags, valid are written by the write path and the other reserved names are kept by it"
+        "field {name:?} is a reserved name and cannot be set as a field (reserved: {reserved}); use another name for a field, because status, revisit_by, revisit_when, title, tags, valid are written by the write path and the other reserved names are kept by it"
     )
 }
 

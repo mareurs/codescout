@@ -477,21 +477,25 @@ pub(super) fn consume_field_flag(
     Some(used)
 }
 
-/// `arg` as the `--revisit_by` flag of `add` (`--revisit-by` and the `=` form too), and its value
-/// when it is the `=` form. `revisit_by` is a reserved name, so no collection declares it as a field
-/// and [`field_flag`] never reads it.
-pub(super) fn revisit_flag(arg: &str) -> Option<Option<&str>> {
+/// `arg` as a revisit flag of `add`: `--revisit_by` or `--revisit_when` (`-` for `_` and the `=`
+/// form too), as the key it sets and its value when it is the `=` form. Both are reserved names, so
+/// no collection declares them as fields and [`field_flag`] never reads them.
+pub(super) fn revisit_flag(arg: &str) -> Option<(&'static str, Option<&str>)> {
     let flag = arg.strip_prefix("--")?;
     let (name, value) = match flag.split_once('=') {
         Some((name, value)) => (name, Some(value)),
         None => (flag, None),
     };
-    (name.eq_ignore_ascii_case("revisit_by") || name.eq_ignore_ascii_case("revisit-by"))
-        .then_some(value)
+    let name = name.replace('-', "_").to_ascii_lowercase();
+    ["revisit_by", "revisit_when"]
+        .into_iter()
+        .find(|key| *key == name)
+        .map(|key| (key, value))
 }
 
 /// Read the arguments of `add`. `--<field> V` or `--<field>=V` sets a field of `declared`;
-/// `--revisit_by D` sets the field `revisit_by` of the entry, which no collection declares. A flag
+/// `--revisit_by D` and `--revisit_when E` set those keys of the entry, which no collection
+/// declares. A flag
 /// given twice keeps its last value (a list field keeps each), a flag without its value
 /// and any other argument are ignored; each says so in `notes`. `--project` (a flag of `box`,
 /// which goes before the key and is moved there when it names a directory), a `--text` without its
@@ -542,20 +546,26 @@ fn add_args(
             }
             "--project" => return Err(project_flag("add")),
             _ if revisit_flag(arg).is_some() => {
-                let (word, used) = match (revisit_flag(arg).flatten(), args.get(i + 1)) {
+                let (key, inline) = revisit_flag(arg).expect("matched by the guard");
+                let (word, used) = match (inline, args.get(i + 1)) {
                     (Some(word), _) => (Some(word), 1),
                     (None, Some(next)) if !next.starts_with("--") => (Some(next.as_str()), 2),
                     _ => (None, 1),
                 };
                 match word.filter(|w| !w.trim().is_empty()) {
                     Some(word) => {
-                        take_field(&mut a.fields, "revisit_by", &FieldType::Date, word, notes);
+                        let ty = if key == "revisit_by" {
+                            FieldType::Date
+                        } else {
+                            FieldType::Scalar
+                        };
+                        take_field(&mut a.fields, key, &ty, word, notes);
                         notes.push(format!(
-                            "read `--revisit_by {}` as `fields.revisit_by`",
+                            "read `--{key} {}` as `fields.{key}`",
                             super::read::clipped(word)
                         ));
                     }
-                    None => notes.push(no_value_note("--revisit_by")),
+                    None => notes.push(no_value_note(&format!("--{key}"))),
                 }
                 i += used;
             }
@@ -4066,6 +4076,68 @@ mod tests {
         let create = create_call(&door);
         assert_eq!(create["status"], "blocked", "{create}");
         assert_eq!(create["extra"]["revisit_by"], "2099-01-01", "{create}");
+    }
+
+    /// Breaks if `--revisit_when` is dropped as an unknown flag: the agent that named the event gets
+    /// an entry without it, and a refusal for the missing date.
+    #[test]
+    fn a_revisit_when_flag_is_read_as_the_field_and_says_so() {
+        let notes_of = |a: &[&str]| {
+            let mut notes = Vec::new();
+            let parsed = add_args(&strings(a), &BTreeMap::new(), &mut notes).unwrap();
+            (parsed, notes)
+        };
+        for flag in ["--revisit_when", "--revisit-when"] {
+            let (a, n) = notes_of(&["--title", "T", flag, "a host exists"]);
+            assert_eq!(
+                a.fields.get("revisit_when"),
+                Some(&json!("a host exists")),
+                "{flag}"
+            );
+            assert_eq!(
+                n,
+                ["read `--revisit_when a host exists` as `fields.revisit_when`"],
+                "{flag}"
+            );
+        }
+        let (a, _) = notes_of(&["--revisit_when=x", "--title", "T"]);
+        assert_eq!(a.fields.get("revisit_when"), Some(&json!("x")));
+        let (a, n) = notes_of(&["--title", "T", "--revisit_when"]);
+        assert!(a.fields.get("revisit_when").is_none());
+        assert_eq!(n, [no_value_note("--revisit_when")]);
+    }
+
+    #[tokio::test]
+    async fn add_with_a_revisit_when_flag_files_a_blocked_entry() {
+        let r = box_k(&["finding"], false);
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--kind",
+                "finding",
+                "--status",
+                "blocked",
+                "--revisit_when",
+                "a Windows host exists",
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let create = create_call(&door);
+        assert_eq!(create["status"], "blocked", "{create}");
+        assert_eq!(
+            create["extra"]["revisit_when"], "a Windows host exists",
+            "{create}"
+        );
     }
 
     #[tokio::test]
