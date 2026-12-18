@@ -1861,19 +1861,54 @@ fn revisit_when_alone_on_an_open_entry_is_revisit_not_needed() {
     );
 }
 
-/// Breaks if a phrase given alone re-dates the status, drops the written date, or logs nothing
-/// (or logs a phrase that did not change).
+/// Breaks if a phrase given alone keeps a stored date that would decide the revisit over it, re-dates
+/// the status, or logs nothing (or logs a phrase that did not change).
 #[test]
-fn revisit_when_alone_on_a_waiting_entry_sets_it_and_logs_an_edit() {
+fn revisit_when_alone_on_a_waiting_entry_replaces_the_date_and_logs_both() {
     let stored = doc_with("waiting", Some(x()), None);
     let text = upd(&stored, &when_spec(None, "a Windows host exists")).unwrap();
     let m = meta(&text);
     assert_eq!(m.revisit_when.as_deref(), Some("a Windows host exists"));
-    assert_eq!(m.revisit_by, Some(x()));
+    assert_eq!(m.revisit_by, None);
     assert_eq!(m.status_since, d0());
-    assert_eq!(edited(&text), ["revisit_when"]);
+    assert_eq!(edited(&text), ["revisit_by", "revisit_when"]);
     let again = upd(&text, &when_spec(None, "a Windows host exists")).unwrap();
     assert_eq!(log_of(&again), log_of(&text));
+}
+
+/// Breaks if re-blocking on an event is refused for a stored date that has passed: the agent that
+/// names the event would have to invent a new date.
+#[test]
+fn reblocking_with_revisit_when_replaces_a_past_stored_date() {
+    let stored = doc_with("waiting", Some(d("2026-11-10")), None);
+    let m = meta(&upd(&stored, &when_spec(Some("waiting"), "e")).unwrap());
+    assert_eq!((m.revisit_by, m.revisit_when.as_deref()), (None, Some("e")));
+}
+
+/// Breaks if a date and an event given together lose one, or a new date drops the stored event.
+#[test]
+fn a_date_given_with_or_after_an_event_keeps_both() {
+    let both = UpdateSpec {
+        status: Some("waiting"),
+        revisit_by: Some(x()),
+        revisit_when: Some("e"),
+        ..UpdateSpec::default()
+    };
+    let text = upd(&doc("open"), &both).unwrap();
+    let m = meta(&text);
+    assert_eq!(
+        (m.revisit_by, m.revisit_when.as_deref()),
+        (Some(x()), Some("e"))
+    );
+    let redate = UpdateSpec {
+        revisit_by: Some(y()),
+        ..UpdateSpec::default()
+    };
+    let m = meta(&upd(&text, &redate).unwrap());
+    assert_eq!(
+        (m.revisit_by, m.revisit_when.as_deref()),
+        (Some(y()), Some("e"))
+    );
 }
 
 #[test]

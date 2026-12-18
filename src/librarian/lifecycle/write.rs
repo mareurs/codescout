@@ -437,8 +437,14 @@ fn apply_status(
         .needs_revisit()
         .then(|| revisit_when.map(str::trim).or(meta.revisit_when.as_deref()))
         .flatten();
+    // An event given without a date replaces the stored date, which would decide over it.
+    let stored_by = if revisit_when.is_some() {
+        None
+    } else {
+        meta.revisit_by
+    };
     let revisit = if class.needs_revisit() {
-        match revisit_by.or(meta.revisit_by) {
+        match revisit_by.or(stored_by) {
             Some(date) if date < today => {
                 return Err(vec![WriteProblem::RevisitPast(date)]);
             }
@@ -590,11 +596,13 @@ fn apply_revisit(
 }
 
 /// Name the event an entry waits on without a status write: the entry's own status must need a
-/// revisit. The one-line rule is the re-read's (`EntryError::BadRevisitWhen`).
+/// revisit. Unless `keep_date`, the stored `revisit_by` is removed, as it would decide over the
+/// event. The one-line rule is the re-read's (`EntryError::BadRevisitWhen`).
 fn apply_revisit_when(
     fm: &mut Frontmatter,
     schema: &CollectionSchema,
     phrase: &str,
+    keep_date: bool,
 ) -> Result<(), Vec<WriteProblem>> {
     let meta = entry_of(fm)?;
     let Some(class) = schema.statuses.get(&meta.status).copied() else {
@@ -602,6 +610,9 @@ fn apply_revisit_when(
     };
     if !class.needs_revisit() {
         return Err(vec![revisit_not_needed(schema, &meta.status)]);
+    }
+    if !keep_date {
+        set_date(fm, "revisit_by", None);
     }
     set_text(fm, "revisit_when", Some(phrase.trim().to_string()));
     Ok(())
@@ -751,19 +762,19 @@ pub fn update_entry(
                 actor,
             )),
             (None, by) => {
+                let was_by = fm.extra.get("revisit_by").cloned();
+                let was_when = fm.extra.get("revisit_when").cloned();
                 if let Some(date) = by {
-                    let was = fm.extra.get("revisit_by").cloned();
                     collect(apply_revisit(fm, schema, date, today));
-                    if fm.extra.get("revisit_by") != was.as_ref() {
-                        edited.push("revisit_by".to_string());
-                    }
                 }
                 if let Some(phrase) = spec.revisit_when {
-                    let was = fm.extra.get("revisit_when").cloned();
-                    collect(apply_revisit_when(fm, schema, phrase));
-                    if fm.extra.get("revisit_when") != was.as_ref() {
-                        edited.push("revisit_when".to_string());
-                    }
+                    collect(apply_revisit_when(fm, schema, phrase, by.is_some()));
+                }
+                if fm.extra.get("revisit_by") != was_by.as_ref() {
+                    edited.push("revisit_by".to_string());
+                }
+                if fm.extra.get("revisit_when") != was_when.as_ref() {
+                    edited.push("revisit_when".to_string());
                 }
             }
         }

@@ -77,10 +77,10 @@ fn core_call(status: &str, class: StatusClass) -> (&'static str, Vec<String>) {
 
 /// How the natural verb `verb` of the collection `address` is called, and the core call it is read
 /// as: what a call that named no entry is refused with, and what its help answers. A status that
-/// needs a `revisit_by` shows how to give it.
+/// needs a revisit shows how to give it: the event (`revisit_when`) or a date (`revisit_by`).
 pub(super) fn usage(address: &str, verb: &str, status: &str, class: StatusClass) -> String {
     let rest = if class.needs_revisit() {
-        r#"'{"fields":{"revisit_by":"YYYY-MM-DD"}}'"#
+        r#"'{"fields":{"revisit_when":"<the event>"}}' or '{"fields":{"revisit_by":"YYYY-MM-DD"}}'"#
     } else {
         "…"
     };

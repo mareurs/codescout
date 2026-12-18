@@ -1635,7 +1635,7 @@ fn already_closed(entry: &Entry) -> anyhow::Error {
         format!(
             "`edit` changes what a closed entry says; a status change of a closed entry is \
              codescout call doc '{{\"action\":\"update\",\"id\":\"{}\",\"patch\":{{\"status\":\"…\"}}}}', \
-             and a blocked status also takes \"extra\":{{\"revisit_by\":\"YYYY-MM-DD\"}} in that object",
+             and a blocked status also takes \"extra\":{{\"revisit_when\":\"<the event>\"}} or \"extra\":{{\"revisit_by\":\"YYYY-MM-DD\"}} in that object",
             entry.id
         ),
     )

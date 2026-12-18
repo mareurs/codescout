@@ -199,6 +199,7 @@ pub(crate) fn compact(metadata: &Value) -> Option<String> {
         "verified",
         "status_since",
         "status_confirmed",
+        "revisit_when",
         "revisit_by",
         "anchors_changed",
         "edited_since_verification",

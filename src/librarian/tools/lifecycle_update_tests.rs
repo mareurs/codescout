@@ -645,7 +645,8 @@ async fn revisit_when_through_extra_names_the_event_of_a_blocked_entry() {
         has_line(&text, "revisit_when: a Windows host exists"),
         "{text}"
     );
-    assert!(has_line(&text, &format!("revisit_by: {soon}")), "{text}");
+    // An event given without a date replaces the stored date, which would decide over it.
+    assert!(!has_line(&text, &format!("revisit_by: {soon}")), "{text}");
     let text = refusal(&ctx, &id, json!({"extra": {"revisit_when": ["a"]}})).await;
     assert!(
         text.contains("extra.revisit_when is not text; pass the event the entry waits on"),

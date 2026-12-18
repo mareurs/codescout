@@ -895,7 +895,7 @@ mod tests {
         assert!(!r.path().join("stub.sh.record").exists(), "nothing ran");
     }
 
-    // mutation: the usage of a verb that sets a blocked status leaves out its date.
+    // mutation: the usage of a verb that sets a blocked status leaves out the event or the date.
     #[test]
     fn the_usage_of_a_verb_that_needs_a_date_shows_how_to_give_it() {
         let r = typed_repo("title: T\nlifetime: ledger\ntype: task\n", &[]);
@@ -904,6 +904,7 @@ mod tests {
         assert_eq!(
             reason,
             "`block` takes the entry first: codescout box bugs/bugs block <entry> \
+             '{\"fields\":{\"revisit_when\":\"<the event>\"}}' or \
              '{\"fields\":{\"revisit_by\":\"YYYY-MM-DD\"}}' (read as `edit <entry> --status blocked`)"
         );
     }

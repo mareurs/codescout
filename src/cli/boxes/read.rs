@@ -3612,6 +3612,30 @@ mod tests {
         );
     }
 
+    /// Breaks if the text `show` of an entry that waits on an event drops the phrase, so the
+    /// backstop date reads as a date someone wrote.
+    #[test]
+    fn show_names_the_event_an_entry_waits_on() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\nstale_after: 30d\n---\nThe readme body.\n",
+        );
+        r.write(
+            "docs/boxes/k/k/2026-11-05-w.md",
+            "---\nentry_kind: f\ntitle: Waits\nstatus: waiting\nstatus_since: 2026-11-05\n\
+             created: 2026-11-05\nrevisit_when: a Windows host exists\n---\nbody\n",
+        );
+        let out = show_of(&r, &["w"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("revisit_when=a Windows host exists · revisit_by=2026-12-05"),
+            "{}",
+            out.stdout
+        );
+    }
+
     #[test]
     fn show_without_a_now_section_prints_the_short_body() {
         let r = Repo::new();

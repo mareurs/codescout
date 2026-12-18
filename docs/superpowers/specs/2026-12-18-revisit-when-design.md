@@ -1,9 +1,9 @@
 ---
 anchors:
 - src/librarian/lifecycle/entry.rs#revisit_due sha256:627c880324e4e3e7b11138eb8fbbfd84f648db58f1f981f88ef68a796e8e6f05
-- src/librarian/lifecycle/entry.rs#validate_entry sha256:1702e6ff526f36783f57ab5be2edce6787119e2c7d81d7f3e3809bcef73d55a0
-- src/librarian/lifecycle/hot_view.rs sha256:ff8a8599f7d3b34787427717918082b3467c215c64df36a75b0612a528e43dca
-- src/cli/boxes/write.rs#revisit_flag sha256:3ece6dfa60a1bd741340bb4bd40cffb829a0ed5a4205b11fc2005c48fa010d72
+- src/librarian/lifecycle/entry.rs#validate_entry sha256:e1b12fb3771223fe2223d36f4290ef57b62b5ec33302d5875b1bf51690696665
+- src/librarian/lifecycle/hot_view.rs sha256:93a2e274b3ffe1e769c3d557eb6d1ad9b09226b7668a65f3006de7c810ec2318
+- src/cli/boxes/write.rs#revisit_flag sha256:f425ac35dd58f33f684483356e2c0451ab7bac1b75e84761c9c7f02a4492b3c3
 ---
 
 # revisit_when: a blocked or deferred entry may wait on an event — design
@@ -74,6 +74,8 @@ ADRs are event phrases. A picked date reads as a commitment that nobody made.
   note `read --revisit_when ... as fields.revisit_when`, mirroring `revisit_flag`. The JSON forms of
   `add`, `edit` and the block transition accept it in `fields`, as they accept `revisit_by`.
   `RevisitPast` stays a check on a written date only; a computed date in the past is due, not an error.
+  An event given without a date in the same write (a status write or the event alone) replaces the
+  stored `revisit_by`, which would otherwise decide over it; a date given alone keeps the stored event.
 - **Display.** Hot view: `blocked, revisit when: <phrase> (due <date>)`, in place of
   `revisit was due <date>` for an entry whose date is computed. `check`: `<entry> — revisit when
   <phrase>: due <date>`. JSON gains `revisit_when` and keeps `revisit_by` as the date it used.
