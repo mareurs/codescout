@@ -21,3 +21,7 @@ tool: box new
 **Already fixed (verified 2026-12-17):** commit 322d03b6e of 2026-12-15, `fix(box): report template header problems together`, in `templates::parse`. Reproduced with the installed binary on a template readme that holds `kind`, `title`, `lifetime` and no `summary`: one refusal named `kind`, `title` not allowed | `summary` required | the three missing schema keys. Not yet re-measured with scripts/friction-probe.py.
 
 **Wanted:** the refusal lists every problem of the template at once (the not-allowed keys and the missing required ones), as `check` lists all its findings.
+
+## Now
+
+Triage 2026-12-18: fixed in HEAD by 322d03b6e (reproduced: one call lists every problem of the template readme). Waits on a friction-probe re-measurement for fixed-verified.

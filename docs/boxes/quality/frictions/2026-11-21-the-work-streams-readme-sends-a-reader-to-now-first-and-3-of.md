@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: inbox
+status: not-a-friction
 title: The work-streams readme sends a reader to `## Now` first, and 3 of the 4 entries have no `## Now`
 tags:
 - hooks
+closed: 2026-12-18
 created: 2026-11-21
 entry_kind: friction
 friction_kind: wrong-guidance
 log:
 - '2026-11-21 inbox created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-12-18 inbox -> not-a-friction codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 session: 150acfa9-7af0-461a-b307-7948c276939a
 severity: low
-status_since: 2026-11-21
+status_since: 2026-12-18
 tool: box
 ---
 
@@ -36,3 +38,7 @@ tool: box
 ## Now
 
 On 2026-12-09, `codescout box runtime/work-streams list --status open --json` returned six entries. Calling `show --json` for each found three without `Now`: collection hot view, lifecycle line, and session channel. Filled those three handoffs with dated Git and live CLI evidence. Repeating the same commands returned `section: "Now"` and nonempty text for all six open entries. This checks the current collection and leaves the entry in the inbox pending measurement of live recovery.
+
+## Closed
+
+Triage 2026-12-18: the work-streams readme no longer promises a ## Now section (readme.md:26-28: keep these when the stream has them), and read_file lists the headings, so recovery is one exact call.

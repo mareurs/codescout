@@ -21,3 +21,7 @@ tool: pre-commit moved-path check
 **Fixed 2026-12-17:** branch `fix/friction-wave-5`, commit 13c84fc25, merged into experiments at 378b707c8. The scan matches `<key>.md` for a box entry and `<folder>/readme.md` for a readme (any other file keeps the bare stem), and it lists the first 20 citers and counts the rest. Tests: three cases in tests/hooks-discrimination.sh section 12. Not yet re-measured with scripts/friction-probe.py.
 
 **Wanted:** the check skips a `[[key]]` citation of a box entry whose key did not change, and does not match on a basename such as `readme.md`; or it says how many citers are path citations.
+
+## Now
+
+Triage 2026-12-18: fixed in HEAD by 13c84fc25 (scripts/pre-commit-orphaned-citations.sh:84-91 matches <key>.md and <folder>/readme.md; LIMIT=20). Waits on a friction-probe re-measurement for fixed-verified.

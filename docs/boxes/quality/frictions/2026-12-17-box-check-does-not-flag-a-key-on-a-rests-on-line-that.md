@@ -21,3 +21,7 @@ tool: codescout box check
 **Fixed in 14d6010dd (not the wanted dangling-key finding, by design):** the scope line of check now says a [[key]] of this repository is not checked and names `codescout call librarian '{"action":"link_scan"}'`, which already reports dangling keys (counts.dangling) and rests_on_unresolvable. A second checker inside box check would be a second way (IRON LAW A).
 
 **Wanted:** `check` reports a Rests on key that resolves to no entry in the project (or names the scope it does check).
+
+## Now
+
+Triage 2026-12-18: 14d6010dd is in HEAD: box check says 'Not checked: that a [[key]] of this repository names an entry' and points to librarian link_scan, which reports dangling keys. A second checker inside check is not planned (IRON LAW A). Waits on a friction-probe re-measurement for fixed-verified.

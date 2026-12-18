@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: inbox
+status: wontfix
 title: No skill teaches an agent what the boxes are, which templates exist, and how to list, open and read the hot view
 tags:
 - box-skill
 - hooks
+closed: 2026-12-18
 created: 2026-11-28
 entry_kind: friction
 friction_kind: discoverability
 log:
 - '2026-11-28 inbox created codescout:b1974e03-2885-488c-90f1-3dca296e4b17'
+- '2026-12-18 inbox -> wontfix codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 severity: low
-status_since: 2026-11-28
+status_since: 2026-12-18
 tool: codescout box
 ---
 
@@ -34,3 +36,7 @@ tool: codescout box
 - Not measured: whether agents pick the right box, Codex and agy sessions, the subagent start text.
 
 A skill is not supported by this: the guide an agent can already load was asked for in 9 of 81 sessions.
+
+## Closed
+
+Triage 2026-12-18: the entry's own 2026-12-16 measurement (93% of interactive sessions call box) concludes that a skill is not supported; adr is a built-in template now (box help new).

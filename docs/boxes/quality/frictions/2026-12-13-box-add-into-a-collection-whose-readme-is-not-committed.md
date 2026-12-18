@@ -26,3 +26,7 @@ Expected one of: refuse before writing (exit 2, NOT DONE, with the readme commit
 ## Evidence (auto)
 
 - row 577762 · call:box knowledge/horizon/add · - · 2026-12-13 09:34:52.878 · exit code 2: the new entry docs/boxes/knowledge/horizon/2026-12-13-a-write-names-the-version-it-read-and-a-stale-write-is.md has the key "2026-12-13-a-write-names-the-version-it-read-and-a-stale-write
+
+## Now
+
+Triage 2026-12-18: fixed in HEAD by 15eb151d7 (reproduced: add prints 'not committed: ... commit it first, with its entries'). Waits on a friction-probe re-measurement for fixed-verified. Side note: that line leaves out an uncommitted box-level readme.

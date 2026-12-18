@@ -28,3 +28,7 @@ tool: box
 ## Evidence (auto)
 
 - row 601612 · run_command · - · 2026-12-14 11:24:31.521 · the JSON argument is in double quotes, so the shell runs backticks and expands `$` in it before codescout reads it: {\"fields\":{\"ships\":\"$v\"}}" 2>&1 | — hint: Put the body after the command with 
+
+## Now
+
+Triage 2026-12-18: the hint half is fixed in HEAD by 771663b35 (merged 8e12eced0). Still open, waiting on an operator ruling: one edit that sets a field on many entries (IRON LAW A argues against a second way).

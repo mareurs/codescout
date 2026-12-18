@@ -29,3 +29,7 @@ tool: edit_file
 
 - row 600784 · read_file · - · 2026-12-14 10:20:57.320 · no headings found in file — hint: The file contains no Markdown headings to navigate
 - row 600175 · memory · - · 2026-12-14 10:18:04.838 · `read` with `box` searches box `knowledge/reference` and needs `query` — hint: pass query=…, or list the entries with `codescout box knowledge/reference list` and read one at its path
+
+## Now
+
+Triage 2026-12-18: the message half is fixed in HEAD by aca44f756 (the stuck reason prints the commit line). Still open: flush refuses a same-session edit_file after add, and the add answer says only 'pending' (record.rs:25). Close the message half after a friction-probe re-measurement.
