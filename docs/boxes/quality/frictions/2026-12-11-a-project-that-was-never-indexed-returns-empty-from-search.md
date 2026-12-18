@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: A project that was never indexed returns empty from search_by_description and nothing says why
 tags:
 - index
+closed: 2026-12-18
 created: 2026-12-11
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-11 inbox created codescout:9bc9a030-9ee0-45b0-b9d1-9848f413bdb5'
+- '2026-12-18 inbox -> fixed-verified codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 session: 9bc9a030-9ee0-45b0-b9d1-9848f413bdb5
 severity: low
-status_since: 2026-12-11
+status_since: 2026-12-18
 tool: search_by_description
 ---
 
@@ -32,3 +34,7 @@ Open: one call (id 14452, 2026-12-04 12:08) returned results with no index; not 
 ## Now
 
 2026-12-13, checked on HEAD: the codescout side says why. An empty `search_by_description` on a project with no chunks returns "No chunks are indexed under project id `X` ... Run codescout index." (`empty_result_scope_hint`, `src/tools/semantic/semantic_search.rs`), and `workspace(activate)` prints an `index:` line (`up_to_date` here; `not_indexed` for a never-indexed project). The hint arrives only after the first empty call, so the gap is the early signal: the SessionStart line in claude-plugins `6a584b88`, which is not pushed or released. Nothing is left to change in this repository; keep the entry until that line ships and a never-indexed project's calls are counted again.
+
+## Closed
+
+Re-measured 2026-12-18: fix claude-plugins 6a584b88 (release 1.27.7, installed) plus codescout 310f37a32 (empty-result hint). Replay in a never-indexed scratch repo: search_by_description answers with the not-indexed hint, not a silent empty list.
