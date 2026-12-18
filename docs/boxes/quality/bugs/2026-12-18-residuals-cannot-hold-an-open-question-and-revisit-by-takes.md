@@ -52,8 +52,8 @@ The refusal names no next step that keeps the entry a question (no kind mapping,
 - `revisit_by` is read as a date in 37 source files under `src/`: a change of its type reaches all of them.
 - 29 live frictions of `quality/frictions` concern box verbs (11 fixing, 18 inbox); `2026-12-17-box-add-ignores-revisit-by-and-edit-refuses-revisit-by-on` (fixing, `11b07c27d`) is the closest. Not read one by one yet.
 
-**Fix:** not started.
+**Fix:** partial, `da6181f8b` (2026-12-18). Point 1 is met by the root ledger, not by a new kind in the residuals template: `question` joins `PROMOTE_TARGETS` (`src/cli/boxes/scratch.rs`) with the target `runtime/runtime`, whose template declares it, so `scratch promote <q>` with no `--to` files it there, and the root view sweep promotes an open question of a dead session there in place of letting it expire. Point 3: a promote refused for a kind the target does not declare adds one line, `promote <key> --to <to> --kind a|b files it there as that kind`, plus `; with no --to it goes to <default>` when the default target declares the kind (JSON: key `hint`). Not done: point 2 (`revisit_when`), which waits on a decision by the operator; the companion start text (claude-plugins `scratch-pointer.mjs`) still names only `friction` and `residual` as promoted, which stays true; the 29 box-verb frictions are not read one by one.
 
-**Tests added:** none yet.
+**Tests added:** `promote_with_no_to_files_a_question_in_the_root_ledger`, `a_kind_the_target_does_not_declare_is_refused_with_the_kind_flag_and_the_default` (a hand mutation that names a default which does not take the kind fails it), `the_root_view_promotes_an_open_question_of_a_dead_session_to_the_root_ledger`, and a question case in `a_missing_default_collection_leaves_the_entry_open`. Gate green on the worktree (FMT, CLIPPY, LEAN, DEFAULT exit 0; Python 3489 passed).
 
-**Resume:** decide the shape of `revisit_when` (field type, how a cited key is resolved, what the hot view prints), then add the kind to the template and the trigger to `revisit_due` with tests.
+**Resume:** point 2 only. The measured demand (Measured section) has no case of a wait on another entry and 10 blocked entries that wait on the operator: decide whether `revisit_when` is worth its reach (37 files read `revisit_by`) or a free-text `waits_on` shown by the hot view is enough.
