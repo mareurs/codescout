@@ -30,7 +30,7 @@ Decisions about the system, with their alternatives and what they cost. Not here
 ## Kinds and statuses
 
 - A `decision` is `accepted`, then `superseded` (another replaces it, through `supersede`) or `dropped` (withdrawn, the body says why).
-- A `proposal` is `proposed`, then `adopted` (name the decision with `**Adopted as:** [[key]]`) or `dropped`. File it with `add --kind proposal --status proposed` and a `revisit_by` date in the JSON: `{"fields": {"revisit_by": "YYYY-MM-DD"}}`.
+- A `proposal` is `proposed`, then `adopted` (name the decision with `**Adopted as:** [[key]]`) or `dropped`. File it with `add --kind proposal --status proposed` and a `revisit_when` event or a `revisit_by` date in the JSON: `{"fields": {"revisit_when": "<what decides it>"}}`.
 
 ## Anchors
 

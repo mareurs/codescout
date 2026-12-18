@@ -25,7 +25,7 @@ Work that a finished step or plan leaves undone.
 The verbs below follow `codescout box <key>`.
 
 - `add --title "..."` files it `open`.
-- `take <entry>`: you work on it. `block <entry> '{"fields":{"revisit_by":"YYYY-MM-DD"}}'`: it waits; the body says on what.
+- `take <entry>`: you work on it. `block <entry> '{"fields":{"revisit_when":"<the event>"}}'` (or `revisit_by`, a date): it waits; with no date it falls due after `stale_after`, else 90 days.
 - `done <entry> --text reason -`: finished; the reason names the commit. `drop <entry> --text reason -`: it will not be done.
 - Another entry covers it: `close <entry> superseded`.
 

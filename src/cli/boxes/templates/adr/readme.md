@@ -23,7 +23,7 @@ Decisions about the system, with their alternatives and what they cost.
 
 The verbs below follow `codescout box <key>`.
 
-- `add --title "..."` files it `accepted`. A proposal: add `--status proposed '{"fields":{"revisit_by":"YYYY-MM-DD"}}'`, later `accept <entry>`.
+- `add --title "..."` files it `accepted`. A proposal: add `--status proposed --revisit_when "<what decides it>"` (or `--revisit_by YYYY-MM-DD`), later `accept <entry>`.
 - `adopt <entry> --text reason -`: carried into another entry; the reason is `**Adopted as:** [[key]]`. `drop <entry> --text reason -`: withdrawn.
 - A decision that replaces one: `supersede <old> --title "..."`.
 - Anchor a decision that code implements: `--anchor <path>` or `<path>#<symbol>`. After you checked that it still holds: `reaffirm <entry>`.

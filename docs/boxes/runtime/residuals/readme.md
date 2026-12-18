@@ -57,7 +57,7 @@ One entry per fact.
 
 ## Statuses
 
-`blocked` waits on something the entry names and needs a `revisit_by` date. `wontfix` closes an entry that nobody will act on. `dropped` withdraws a decision that no successor replaces.
+`blocked` waits on something the entry names: `revisit_when` names the event, or `revisit_by` gives a date. `wontfix` closes an entry that nobody will act on. `dropped` withdraws a decision that no successor replaces.
 
 ## Before you send a residual to an agent in a worktree
 
