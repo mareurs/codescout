@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: box add into a collection whose readme is not committed writes the entry, exits 0, and leaves it uncommitted
+closed: 2026-12-18
 created: 2026-12-13
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-13 inbox created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 - '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
+- '2026-12-18 fixing -> fixed-verified codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 38ed83f7-5955-40ee-8f5d-796e0e9241e6
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-18
 tool: box
 ---
 
@@ -30,3 +32,7 @@ Expected one of: refuse before writing (exit 2, NOT DONE, with the readme commit
 ## Now
 
 Triage 2026-12-18: fixed in HEAD by 15eb151d7 (reproduced: add prints 'not committed: ... commit it first, with its entries'). Waits on a friction-probe re-measurement for fixed-verified. Side note: that line leaves out an uncommitted box-level readme.
+
+## Closed
+
+Replayed 2026-12-18 on the installed binary in a throwaway repository: `box b/one add` into a collection whose readme was not committed printed `not committed: ... git add -- <readme> <entry> && git commit -m '...' -- <readme> <entry>`. I ran that line as printed: it committed the readme and the entry (2 files changed) with no further refusal.

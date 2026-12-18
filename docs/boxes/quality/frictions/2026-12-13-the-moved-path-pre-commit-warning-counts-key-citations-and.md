@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: The moved-path pre-commit warning counts [[key]] citations and readme.md basenames, so a clean box mv commit prints 55 KB of false citers
+closed: 2026-12-18
 created: 2026-12-13
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-13 inbox created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 - '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
+- '2026-12-18 fixing -> fixed-verified codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 38ed83f7-5955-40ee-8f5d-796e0e9241e6
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-18
 tool: pre-commit moved-path check
 ---
 
@@ -25,3 +27,7 @@ tool: pre-commit moved-path check
 ## Now
 
 Triage 2026-12-18: fixed in HEAD by 13c84fc25 (scripts/pre-commit-orphaned-citations.sh:84-91 matches <key>.md and <folder>/readme.md; LIMIT=20). Waits on a friction-probe re-measurement for fixed-verified.
+
+## Closed
+
+Replayed 2026-12-18 on the current tree: `bash tests/hooks-discrimination.sh` ran the real pre-commit hook against throwaway git repositories and ended `passed=468 failed=0`. Its section 12 holds the cases of fix 13c84fc25 (an ancestor of HEAD): a moved entry cited by its key is not a citer, a bare `readme.md` mention is not a citer of a moved readme, and a list of more than 20 prints `and 5 more`. This is a replay of the fix's own regression suite, not an organic sighting.
