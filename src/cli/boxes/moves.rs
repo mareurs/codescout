@@ -16,17 +16,22 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::NaiveDate;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::commit::Git;
 use super::target::resolve_target;
+use crate::cli::hot_view::one_line;
 
 pub(crate) use crate::librarian::lifecycle::layout::MOVES_FILE;
 
-/// The folders whose commits a branch may hold and still run `box mv`: the boxes and the
-/// configuration of `codescout` itself.
+/// The folders a box commit touches: the boxes and the configuration of `codescout` itself.
 const INSIDE: [&str; 2] = ["docs/boxes/", ".codescout/"];
+
+/// What git said on stderr, on one line.
+fn said(stderr: &[u8]) -> String {
+    one_line(&anyhow!("{}", String::from_utf8_lossy(stderr)))
+}
 
 /// One move of a collection: where it was, where it went and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +41,31 @@ pub(crate) struct MoveRecord {
     pub from: String,
     /// The address it has now.
     pub to: String,
+    /// Read from a quoted string or a TOML date (`date = 2026-12-01`); written as a quoted string.
+    #[serde(deserialize_with = "date_of_toml")]
     pub date: NaiveDate,
+}
+
+/// A date as the map holds it: `"2026-12-01"`, or the TOML date `2026-12-01` (a time of day or an
+/// offset is no date here).
+fn date_of_toml<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<NaiveDate, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Text(String),
+        Native(toml::value::Datetime),
+    }
+    let text = match Raw::deserialize(d)? {
+        Raw::Text(text) => text,
+        Raw::Native(dt) if dt.time.is_none() && dt.offset.is_none() => dt.to_string(),
+        Raw::Native(dt) => {
+            return Err(serde::de::Error::custom(format!(
+                "{dt} is not a date: write year-month-day"
+            )))
+        }
+    };
+    text.parse::<NaiveDate>()
+        .map_err(|e| serde::de::Error::custom(format!("{text:?} is not a date: {e}")))
 }
 
 /// The file as TOML sees it: the array of tables `[[move]]`.
@@ -81,7 +110,7 @@ pub(crate) fn moves_at(root: &Path, rev: &str) -> Result<Vec<MoveRecord>> {
     if out.status.success() {
         let text = String::from_utf8(out.stdout)
             .map_err(|_| anyhow!("{MOVES_FILE} at {rev} is not UTF-8"))?;
-        return parse_moves(&text).with_context(|| format!("at {rev}"));
+        return parse_moves(&text).with_context(|| format!("{MOVES_FILE} at {rev}"));
     }
     if git.succeeds(
         &[
@@ -94,21 +123,29 @@ pub(crate) fn moves_at(root: &Path, rev: &str) -> Result<Vec<MoveRecord>> {
     )? {
         return Ok(Vec::new());
     }
-    bail!(
-        "cannot read {MOVES_FILE} at {rev}: {}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    )
+    bail!("cannot read {MOVES_FILE} at {rev}: {}", said(&out.stderr))
+}
+
+/// The text of the map in the working tree; none when the file is missing.
+fn read_text(root: &Path) -> Result<String> {
+    match std::fs::read_to_string(root.join(MOVES_FILE)) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => bail!("cannot read {MOVES_FILE}: {e}"),
+    }
+}
+
+/// The records of the map in the working tree, in file order; none when the file is missing. A
+/// file that does not parse is an error that names it.
+pub(crate) fn read_map(root: &Path) -> Result<Vec<MoveRecord>> {
+    parse_moves(&read_text(root)?)
 }
 
 /// Append `rec` to the map in the working tree, after the records it holds, making the file when
 /// it is missing. A file that holds text which does not parse is left as it is: an error.
 pub(crate) fn append_move(root: &Path, rec: &MoveRecord) -> Result<()> {
     let path = root.join(MOVES_FILE);
-    let mut text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => bail!("cannot read {MOVES_FILE}: {e}"),
-    };
+    let mut text = read_text(root)?;
     parse_moves(&text)?;
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
@@ -132,8 +169,8 @@ pub(crate) fn move_id(from: &str, to: &str, date: NaiveDate) -> String {
 
 /// Whether `box mv --apply` may run in the checkout `root`: `Ok(Err(reason))` when it may not.
 /// With no target branch there is no limit. With one, `HEAD` must hold the target and every
-/// commit of `<target>..HEAD` must touch only `docs/boxes/` and `.codescout/`, so a move is made
-/// from the tip of the target. A target that cannot be told (an unreadable roles file) refuses,
+/// commit of `<target>..HEAD` must be a box commit ([`is_box_commit`]), so a move is made from the
+/// tip of the target. A target that cannot be told (an unreadable roles file) refuses,
 /// with that reason: an unknown target is not "no target".
 pub(crate) fn move_allowed(root: &Path) -> Result<std::result::Result<(), String>> {
     let target = match resolve_target(root) {
@@ -159,7 +196,7 @@ pub(crate) fn move_allowed(root: &Path) -> Result<std::result::Result<(), String
         _ => {
             return Ok(Err(format!(
                 "{lead}: cannot compare this branch with it ({})",
-                String::from_utf8_lossy(&held.stderr).trim()
+                said(&held.stderr)
             )))
         }
     }
@@ -181,31 +218,38 @@ pub(crate) fn move_allowed(root: &Path) -> Result<std::result::Result<(), String
     if !log.status.success() {
         return Ok(Err(format!(
             "{lead}: cannot list the commits of this branch ({})",
-            String::from_utf8_lossy(&log.stderr).trim()
+            said(&log.stderr)
         )));
     }
     let text = String::from_utf8_lossy(&log.stdout);
-    let (mut outside, mut open) = (0usize, false);
-    let mut counted = false;
+    let mut commits: Vec<Vec<&str>> = Vec::new();
     for line in text.lines() {
         if line.starts_with('\0') {
-            (open, counted) = (true, false);
-        } else if open
-            && !line.is_empty()
-            && !counted
-            && !INSIDE.iter().any(|p| line.starts_with(p))
-        {
-            outside += 1;
-            counted = true;
+            commits.push(Vec::new());
+        } else if let (false, Some(paths)) = (line.is_empty(), commits.last_mut()) {
+            paths.push(line);
         }
     }
-    if outside > 0 {
+    let refused = commits.iter().filter(|paths| !is_box_commit(paths)).count();
+    if refused > 0 {
         return Ok(Err(format!(
-            "{lead}: this branch holds {outside} commit(s) outside docs/boxes and .codescout; \
-             move the collection on a branch cut from {target}"
+            "{lead}: this branch holds {refused} commit(s) that are not box commits (a box commit \
+             holds paths under docs/boxes and .codescout, and .md files elsewhere when it changes \
+             {MOVES_FILE}); move the collection on a branch cut from {target}"
         )));
     }
     Ok(Ok(()))
+}
+
+/// Whether a commit that touches `paths` is one a branch may hold and still run `box mv`: every
+/// path lies under `docs/boxes/` or `.codescout/`; or the commit changes [`MOVES_FILE`] and every
+/// path outside those folders is a markdown file (the citations a move rewrites).
+fn is_box_commit(paths: &[&str]) -> bool {
+    let inside = |p: &str| INSIDE.iter().any(|dir| p.starts_with(dir));
+    let moves = paths.contains(&MOVES_FILE);
+    paths
+        .iter()
+        .all(|p| inside(p) || (moves && p.to_ascii_lowercase().ends_with(".md")))
 }
 
 #[cfg(test)]
@@ -285,6 +329,54 @@ mod tests {
         assert_eq!(moves_at(root, "HEAD~1").unwrap(), vec![]);
         // A rev that does not exist is an error, not an empty map.
         assert!(moves_at(root, "no-such-branch").is_err());
+    }
+
+    // mutation: a date written as a TOML date (a backfill script writes that) is refused, or a
+    // time of day is read as a date.
+    #[test]
+    fn a_date_may_be_a_string_or_a_toml_date_and_is_written_as_a_string() {
+        let text = |date: &str| {
+            format!("[[move]]\nid = \"a\"\nfrom = \"x/y\"\nto = \"z/y\"\ndate = {date}\n")
+        };
+        for date in ["\"2026-12-01\"", "2026-12-01"] {
+            let recs = parse_moves(&text(date)).unwrap();
+            assert_eq!(recs[0].date, d("2026-12-01"), "{date}");
+        }
+        for bad in [
+            "2026-12-01T10:00:00",
+            "2026-12-01T10:00:00Z",
+            "\"soon\"",
+            "12",
+        ] {
+            let err = parse_moves(&text(bad)).unwrap_err().to_string();
+            assert!(err.contains(MOVES_FILE), "{bad}: {err}");
+        }
+        let written = render(&parse_moves(&text("2026-12-01")).unwrap()).unwrap();
+        assert!(written.contains("date = \"2026-12-01\""), "{written}");
+    }
+
+    // mutation: the context of an unparsable map at a rev drops the file name.
+    #[test]
+    fn an_unparsable_map_at_a_rev_names_the_file_and_the_rev() {
+        let f = fixture(true, true, None);
+        f.t.write(MOVES_FILE, "[[move]\n");
+        f.t.g(&["add", "-A"]);
+        f.t.g(&["commit", "-q", "-m", "broken map"]);
+        let err = moves_at(f.t.repo.path(), "HEAD").unwrap_err();
+        let plain = err.to_string();
+        assert!(
+            plain.contains(MOVES_FILE) && plain.contains("HEAD"),
+            "{plain}"
+        );
+    }
+
+    // mutation: a multi-line stderr of git breaks the one-line refusal.
+    #[test]
+    fn what_git_said_is_one_line() {
+        assert_eq!(
+            said(b"fatal: a\n  hint: b\n\nhint: c\n"),
+            "fatal: a hint: b hint: c"
+        );
     }
 
     // mutation: the id hashes other text than the two addresses and the date, or is not 12 chars.
@@ -374,8 +466,58 @@ mod tests {
         t.g(&["commit", "-q", "-m", "mixed"]);
         assert_eq!(
             refusal(t),
-            "box mv runs only from the tip of dev: this branch holds 2 commit(s) outside \
-             docs/boxes and .codescout; move the collection on a branch cut from dev"
+            "box mv runs only from the tip of dev: this branch holds 2 commit(s) that are not box \
+             commits (a box commit holds paths under docs/boxes and .codescout, and .md files \
+             elsewhere when it changes docs/boxes/moves.toml); move the collection on a branch \
+             cut from dev"
+        );
+    }
+
+    // mutation: a commit that records a move and rewrites markdown outside the boxes (CLAUDE.md,
+    // a spec) counts as code, so the second move of a series is refused.
+    #[test]
+    fn a_commit_that_changes_the_map_may_rewrite_markdown_elsewhere() {
+        let f = fixture(true, true, None);
+        let t = &f.t;
+        t.g(&["checkout", "-q", "-b", "work", "dev"]);
+        t.write("docs/boxes/moves.toml", "x\n");
+        t.write("CLAUDE.md", "cites\n");
+        t.write("docs/superpowers/specs/a.MD", "cites\n");
+        t.write("docs/boxes/runtime/recon/e.md", "x\n");
+        t.g(&["add", "-A"]);
+        t.g(&["commit", "-q", "-m", "a move"]);
+        assert_eq!(move_allowed(t.repo.path()).unwrap(), Ok(()));
+    }
+
+    // mutation: any markdown commit is allowed, whether or not it records a move.
+    #[test]
+    fn a_markdown_commit_that_records_no_move_is_refused() {
+        let f = fixture(true, true, None);
+        let t = &f.t;
+        t.g(&["checkout", "-q", "-b", "work", "dev"]);
+        commit(t, "CLAUDE.md");
+        let why = refusal(t);
+        assert!(
+            why.contains("holds 1 commit(s) that are not box commits"),
+            "{why}"
+        );
+    }
+
+    // mutation: a commit that changes the map is allowed whatever else it holds.
+    #[test]
+    fn a_commit_that_changes_the_map_and_one_file_that_is_not_markdown_is_refused() {
+        let f = fixture(true, true, None);
+        let t = &f.t;
+        t.g(&["checkout", "-q", "-b", "work", "dev"]);
+        t.write("docs/boxes/moves.toml", "x\n");
+        t.write("CLAUDE.md", "cites\n");
+        t.write("src/a.rs", "fn a() {}\n");
+        t.g(&["add", "-A"]);
+        t.g(&["commit", "-q", "-m", "a move and code"]);
+        let why = refusal(t);
+        assert!(
+            why.contains("holds 1 commit(s) that are not box commits"),
+            "{why}"
         );
     }
 

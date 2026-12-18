@@ -459,14 +459,8 @@ pub(super) async fn mv(root: &Path, words: &[String], help: bool, json: bool) ->
         Err(e) => return super::not_done(json, &one_line(&e)),
     }
     // A map that does not parse stays as it is, so it is refused before anything moves.
-    match std::fs::read_to_string(root.join(MOVES_FILE)) {
-        Ok(text) => {
-            if let Err(e) = moves::parse_moves(&text) {
-                return super::not_done(json, &one_line(&e));
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return super::not_done(json, &format!("cannot read {MOVES_FILE}: {e}")),
+    if let Err(e) = moves::read_map(root) {
+        return super::not_done(json, &one_line(&e));
     }
     // The lock is held: plan again, so the plan is of the files as they stand now.
     let planned = match plan(root, from, to) {
@@ -730,6 +724,11 @@ mod tests {
             "src/x.rs",
             "const P: &str = \"docs/boxes/runtime/recon\";\n",
         );
+        put(
+            r,
+            "CLAUDE.md",
+            "See [[runtime-recon]], runtime/recon and [[runtime-probes]], runtime/probes.\n",
+        );
         put(r, ".codescout/audit/log.md", "docs/boxes/runtime/recon\n");
         put(r, ".codescout/box/state/runtime/recon/state.json", "{}");
     }
@@ -884,6 +883,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 ".codescout/box/roles.toml",
+                "CLAUDE.md",
                 "docs/boxes/codescout/readme.md",
                 "docs/boxes/codescout/recon/e1.md",
                 "docs/boxes/codescout/recon/e2.md",
@@ -1377,23 +1377,41 @@ mod tests {
         let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
         assert_eq!(out.code, 2, "{}", out.stdout);
         assert!(out.stdout.contains("NOT DONE"), "{}", out.stdout);
-        assert!(out.stdout.contains("dev"), "{}", out.stdout);
+        assert!(
+            out.stdout.starts_with(
+                "NOT DONE — box mv runs only from the tip of dev: this branch holds 1 commit(s) \
+                 that are not box commits"
+            ),
+            "{}",
+            out.stdout
+        );
         assert!(r.join("docs/boxes/runtime/recon").is_dir(), "nothing moved");
         assert!(!r.join(MOVES_FILE).exists());
     }
 
-    // mutation: an earlier box-only commit (a `box mv` commit) counts as code.
+    // mutation: a move commit counts as code because it rewrites a citation in CLAUDE.md, so the
+    // second move of a series is refused.
     #[tokio::test]
-    async fn a_box_only_series_off_the_target_tip_may_move() {
+    async fn a_series_of_moves_with_citation_rewrites_off_the_target_tip_may_move() {
         let f = on_target(true);
         let r = f.t.repo.path();
         f.t.g(&["checkout", "-q", "-b", "work", "dev"]);
-        let out = run(r, &["runtime/probes", "ops", "--apply"]).await;
-        assert_eq!(out.code, 0, "{}", out.stdout);
-        commit_all(r, "docs(boxes): move runtime/probes to ops/probes");
-        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
-        assert_eq!(out.code, 0, "{}", out.stdout);
-        assert_eq!(records(r).len(), 2);
+        for (from, to) in [
+            ("runtime/probes", "ops"),
+            ("runtime/recon", "codescout"),
+            ("ops/probes", "quality"),
+        ] {
+            let out = run(r, &[from, to, "--apply"]).await;
+            assert_eq!(out.code, 0, "{from} -> {to}: {}", out.stdout);
+            commit_all(r, &format!("docs(boxes): move {from} to {to}"));
+            let touched = f.t.g(&["show", "--name-only", "--format=", "HEAD"]);
+            assert!(
+                touched.lines().any(|l| l == "CLAUDE.md"),
+                "the move commit rewrites a citation outside docs/boxes: {touched}"
+            );
+        }
+        assert_eq!(records(r).len(), 3);
+        assert!(read(r, "CLAUDE.md").contains("[[quality-probes]]"));
     }
 
     // mutation: a repository with no target is limited anyway.
