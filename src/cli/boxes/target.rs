@@ -45,27 +45,27 @@ pub(crate) struct TargetBranch {
 const REMOTE: &str = "origin";
 
 /// The branch `refs/remotes/origin/HEAD` names, as a plain name (`dev`); `None` when the ref is
-/// missing or is not a symbolic ref. An error is a failure to start `git`.
+/// missing, is not a symbolic ref or points outside `refs/remotes/origin/`. The full ref is read:
+/// `--short` answers `remotes/origin/dev` when a local branch `origin/dev` exists. An error is a
+/// failure to start `git`.
 fn origin_head_name(git: &Git) -> Result<Option<String>> {
-    let out = git.run(
-        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-        None,
-    )?;
+    let out = git.run(&["symbolic-ref", "refs/remotes/origin/HEAD"], None)?;
     if !out.status.success() {
         return Ok(None);
     }
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let name = text
-        .strip_prefix(&format!("{REMOTE}/"))
-        .unwrap_or(&text)
-        .to_string();
-    Ok((!name.is_empty()).then_some(name))
+        .strip_prefix(&format!("refs/remotes/{REMOTE}/"))
+        .map(str::to_string);
+    Ok(name.filter(|n| !n.is_empty()))
 }
 
 /// The target branch of the repository at `root`; `None` when neither the override nor
-/// `origin/HEAD` names one. An error is a failure to start `git`.
+/// `origin/HEAD` names one. An error is a roles file that exists and cannot be read or does not
+/// parse (the answer would otherwise fall through to `origin/HEAD` as if the project had said
+/// nothing), or a failure to start `git`.
 pub(crate) fn resolve_target(root: &Path) -> Result<Option<TargetBranch>> {
-    if let Some(branch) = roles::target_override(root) {
+    if let Some(branch) = roles::target_override(root)? {
         return Ok(Some(TargetBranch {
             branch,
             source: TargetSource::Override,
@@ -124,7 +124,7 @@ pub(super) fn state_text(root: &Path) -> String {
     match resolve_target(root) {
         Ok(Some(t)) => describe(root, &t),
         Ok(None) => "none".to_string(),
-        Err(_) => "unknown".to_string(),
+        Err(e) => format!("unknown ({e:#})"),
     }
 }
 
@@ -159,7 +159,15 @@ pub(super) fn run(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
             &format!("target takes no argument but --json, got {word:?}"),
         ));
     }
-    let target = resolve_target(root)?;
+    let target = match resolve_target(root) {
+        Ok(target) => target,
+        Err(e) => {
+            return Ok(super::not_done(
+                json,
+                &format!("the target is unknown: {e:#}"),
+            ))
+        }
+    };
     let stdout = match (&target, json) {
         (Some(t), true) => format!(
             "{}\n",
@@ -271,6 +279,73 @@ pub(super) mod tests {
     fn no_override_and_no_origin_head_is_none() {
         let f = fixture(false, true, None);
         assert_eq!(resolve_target(f.t.repo.path()).unwrap(), None);
+    }
+
+    // mutation: `resolve_target` strips `origin/` from the `--short` form of `origin/HEAD`, which
+    // reads `remotes/origin/dev` when a local branch `origin/dev` exists.
+    #[test]
+    fn a_local_branch_named_origin_dev_does_not_change_what_origin_head_names() {
+        let f = fixture(true, false, None);
+        f.t.g(&["branch", "origin/dev"]);
+        let t = resolve_target(f.t.repo.path()).unwrap().unwrap();
+        assert_eq!(t.branch, "origin/dev");
+        assert_eq!(t.source, TargetSource::OriginHead);
+        f.t.g(&["branch", "dev"]);
+        let t = resolve_target(f.t.repo.path()).unwrap().unwrap();
+        assert_eq!(t.branch, "dev");
+    }
+
+    // mutation: a roles file that does not parse is read as "no override", so the answer falls
+    // through to `origin/HEAD` (or to "none, no override") as if the project had said nothing.
+    #[test]
+    fn a_roles_file_that_does_not_parse_makes_the_target_unknown_and_says_why() {
+        let f = fixture(true, true, Some("[branch\ntarget = \"main\"\n"));
+        let root = f.t.repo.path();
+        let err = resolve_target(root).unwrap_err().to_string();
+        assert!(
+            err.contains(".codescout/box/roles.toml does not parse"),
+            "{err}"
+        );
+        let state = state_text(root);
+        assert!(
+            state.starts_with("unknown (.codescout/box/roles.toml does not parse"),
+            "{state}"
+        );
+        for json in [false, true] {
+            let out = the_verb(&f, json);
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(out.stdout.contains("the target is unknown"), "{out:?}");
+            assert!(out.stdout.contains(".codescout/box/roles.toml"), "{out:?}");
+            assert!(!out.stdout.contains("none"), "{out:?}");
+        }
+        // Without an origin/HEAD the answer is the same, not "none".
+        let bare = fixture(false, true, Some("[branch\n"));
+        assert!(resolve_target(bare.t.repo.path()).is_err());
+    }
+
+    // mutation: `is_uninitialized_box_read` does not exempt `target`, so `box target --json` is
+    // refused with "no boxes in this repository" in a repository that has none.
+    #[test]
+    fn target_json_is_not_refused_in_a_repository_with_no_boxes() {
+        let dir = tempfile::tempdir().unwrap();
+        let call = |key: &str| BoxArgs {
+            key: Some(key.into()),
+            verb: None,
+            args: Vec::new(),
+            project: None,
+            json: true,
+            help: false,
+            root_form: false,
+        };
+        assert!(!crate::cli::boxes::is_uninitialized_box_read(
+            &call("target"),
+            dir.path()
+        ));
+        // The same call under a key that reads boxes is refused: the exemption is for `target` only.
+        assert!(crate::cli::boxes::is_uninitialized_box_read(
+            &call("changes"),
+            dir.path()
+        ));
     }
 
     // mutation: an override that equals the branch `origin/HEAD` names is reported as differing.

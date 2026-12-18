@@ -792,7 +792,7 @@ pub(super) fn is_read_only_json(args: &BoxArgs) -> bool {
 
 /// Whether `args` reads box/collection contents under `--json` in an uninitialized repository
 /// (neither `docs/boxes/` nor `.codescout/` exists). Calls that do not require an initialized
-/// repository (such as `help`, `new`, `umbrella`) return `false`.
+/// repository (such as `help`, `new`, `target`, `umbrella`) return `false`.
 fn is_uninitialized_box_read(args: &BoxArgs, root: &Path) -> bool {
     if !is_read_only_json(args)
         || args.help
@@ -804,8 +804,10 @@ fn is_uninitialized_box_read(args: &BoxArgs, root: &Path) -> bool {
     {
         return false;
     }
-    !matches!(args.key.as_deref(), Some("help" | "new" | "umbrella"))
-        && !matches!(args.verb.as_deref(), Some("help"))
+    !matches!(
+        args.key.as_deref(),
+        Some("help" | "new" | "target" | "umbrella")
+    ) && !matches!(args.verb.as_deref(), Some("help"))
 }
 
 fn wants_json(args: &BoxArgs) -> bool {
