@@ -1632,7 +1632,8 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     } else {
         pending::sweep(&args, &cwd).await
     };
-    // The root view only: the friction and residual entries of the scratch boxes of the sessions
+    // The root view only: the open entries of a kind with a default target (friction, residual,
+    // question) in the scratch boxes of the sessions
     // that are gone go to their targets before the view reads the scratch boxes.
     let promoted_lines = if read_only_json {
         Vec::new()

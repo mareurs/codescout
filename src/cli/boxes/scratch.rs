@@ -20,6 +20,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
 
 use super::liveness::Liveness;
+use super::new::ROOT_LEDGER;
 use super::read::{self, resolve, rows};
 use super::record::Recorder;
 use super::templates;
@@ -68,8 +69,13 @@ const MAX_KEY_SUFFIX: u32 = 100;
 const NO_SESSION: &str = "no session id (CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>";
 
 /// The target of a kind when `promote` is given no `--to`: a bare collection name, or the role of
-/// that name in `.codescout/box/roles.toml`.
-const PROMOTE_TARGETS: &[(&str, &str)] = &[("friction", "frictions"), ("residual", "residuals")];
+/// that name in `.codescout/box/roles.toml`; or an address (`question` goes to the root ledger,
+/// whose template declares it).
+const PROMOTE_TARGETS: &[(&str, &str)] = &[
+    ("friction", "frictions"),
+    ("residual", "residuals"),
+    ("question", ROOT_LEDGER),
+];
 
 /// A field the destination wants that `promote` fills when the destination declares it and the call
 /// gave none: kind, field, value.
@@ -85,7 +91,7 @@ const USAGE: &str = concat!(
     "  list            the open entries (--all: every entry); also with no verb\n",
     "  show <entry> [--full]\n",
     "  close <entry> done|dropped [--text reason -]\n",
-    "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction and residual have a default target; --<field> V goes to the destination\n",
+    "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual and question have a default target; --<field> V goes to the destination\n",
     "  end             remove the box; every entry closed or promoted first\n",
     "  --session <id>  on any verb but add: the box of another session\n",
 );
@@ -319,9 +325,13 @@ fn no_target_text(root: &Path, kind: &str) -> Option<String> {
         .ok()
         .and_then(|to| target_collections(root, &to));
     found.is_none().then(|| {
-        format!(
-            "no target for {kind} here: promote it with --to <box>/<collection>, or set [roles] {role} = \"<box>/<collection>\" in .codescout/box/roles.toml"
-        )
+        if role.contains('/') {
+            format!("no target for {kind} here: {role} is missing; promote it with --to <box>/<collection>")
+        } else {
+            format!(
+                "no target for {kind} here: promote it with --to <box>/<collection>, or set [roles] {role} = \"<box>/<collection>\" in .codescout/box/roles.toml"
+            )
+        }
     })
 }
 
@@ -460,7 +470,7 @@ impl Scratch<'_> {
 
     /// `add --title T [--kind K] [--text body SOURCE]`: one entry, under the first free key. `root` is
     /// the checkout of the call: the box records it when this add makes the box ([`Scratch::ensure`]),
-    /// and a friction or residual is answered with a line when that checkout has no target for it.
+    /// and a kind of [`PROMOTE_TARGETS`] is answered with a line when that checkout has no target for it.
     fn add(
         &self,
         args: &[String],
@@ -852,9 +862,14 @@ impl Scratch<'_> {
         let out = self
             .promote_entry(&found, &to, kind.as_deref(), &fields, place, Mover::Agent)
             .await?;
-        // A refusal carries no notes, as the target's own refusal never did.
+        // A refusal carries no notes, as the target's own refusal never did; a target that does not
+        // declare the kind adds the call that files it.
         Ok(if out.code == 2 {
-            out
+            let kind = kind.as_deref().unwrap_or(&found.kind);
+            match kind_hint(place.root, &found.key, &to, kind) {
+                Some(hint) => with_hint(out, &hint, self.json),
+                None => out,
+            }
         } else {
             read::with_notes(out, &notes, self.json)
         })
@@ -1141,6 +1156,53 @@ fn target_collections(root: &Path, to: &str) -> Option<Vec<LoadedCollection>> {
     (!found.is_empty()).then_some(found)
 }
 
+/// The entry kinds the collections of `to` declare, in order and once each; `None` when `to` loads
+/// no collection.
+fn declared_kinds(root: &Path, to: &str) -> Option<Vec<String>> {
+    let mut kinds: Vec<String> = Vec::new();
+    for collection in target_collections(root, to)? {
+        for kind in &collection.schema().entry_kinds {
+            if !kinds.contains(kind) {
+                kinds.push(kind.clone());
+            }
+        }
+    }
+    Some(kinds)
+}
+
+/// The line a refused `promote` of the scratch entry `key` gets when its target `to` declares
+/// kinds and `kind` is not one of them: the `--kind` form that files it there, and the default
+/// target of `kind` when that one declares it. `None` when the refusal has another cause.
+fn kind_hint(root: &Path, key: &str, to: &str, kind: &str) -> Option<String> {
+    let declared = declared_kinds(root, to)?;
+    if declared.is_empty() || declared.iter().any(|k| k == kind) {
+        return None;
+    }
+    let mut line = format!(
+        "promote {key} --to {to} --kind {} files it there as that kind",
+        declared.join("|")
+    );
+    if let Ok(default) = target_of(root, kind, None) {
+        if declared_kinds(root, &default).is_some_and(|d| d.iter().any(|k| k == kind)) {
+            line.push_str(&format!("; with no --to it goes to {default}"));
+        }
+    }
+    Some(line)
+}
+
+/// The refusal `out` with the line `hint`: a second line of the text, or the key `hint` of the JSON.
+fn with_hint(mut out: Outcome, hint: &str, json: bool) -> Outcome {
+    if json {
+        out.stdout = with_keys(&out.stdout, &[("hint", json!(hint))]);
+    } else {
+        if !out.stdout.ends_with('\n') {
+            out.stdout.push('\n');
+        }
+        out.stdout.push_str(&format!("{hint}\n"));
+    }
+    out
+}
+
 /// The key of the entry of `targets` that holds the `**Promoted from:**` line of the scratch entry
 /// `found` of session `id`: the entry a run filed before it stopped. Only the entries with the title
 /// of `found` are read.
@@ -1297,7 +1359,7 @@ fn report_in(
         .collect()
 }
 
-/// The step of the root view that promotes the open `friction` and `residual` entries of the scratch
+/// The step of the root view that promotes the open `friction`, `residual` and `question` entries of the scratch
 /// boxes of the sessions that are gone, into the checkout of the call, before the view reads the
 /// boxes ([`promote_dead_in`], worded by [`promote_lines`]). Any other call gets no line.
 pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) -> Vec<String> {
@@ -1947,6 +2009,22 @@ mod tests {
             run_in(&words, false, false, session, &mut stdin.as_bytes(), &place).await
         }
 
+        /// [`T::call`] with `--json`.
+        async fn call_json(&self, session: &Session, words: &[&str]) -> Outcome {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            let dir_of = |id: &str| {
+                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
+            };
+            let rec = Recorder::none();
+            let place = Place {
+                root: self.checkout.path(),
+                dir_of: &dir_of,
+                rec: &rec,
+                today: today(),
+            };
+            run_in(&words, false, true, session, &mut "".as_bytes(), &place).await
+        }
+
         /// `add --title <title>` as `id`; the key it printed.
         async fn add(&self, id: &str, title: &str) -> String {
             let out = self
@@ -2500,6 +2578,115 @@ mod tests {
         assert!(out.stdout.contains("frictions"), "{out:?}");
         assert_eq!(std::fs::read(t.entry_path("s-1", &key)).unwrap(), before);
         assert_eq!(status_of(&t, "s-1", &key), "open");
+
+        // The target of a question is an address, not a role: no `[roles]` line names it.
+        let question = add_kind(&t, "question", "Keep X?").await;
+        let out = t.call(&session("s-1"), &["promote", &question], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!("{ROOT_LEDGER} is missing")),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("[roles]"), "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &question), "open");
+    }
+
+    // mutation: drop `question` from `PROMOTE_TARGETS`, or aim it at a collection other than the
+    // root ledger.
+    #[tokio::test]
+    async fn promote_with_no_to_files_a_question_in_the_root_ledger() {
+        let t = T::new();
+        collection_at(&t, ROOT_LEDGER, "note, question", "");
+        t.commit_all();
+        let key = add_kind(&t, "question", "Keep X or move it to its own kind?").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
+        assert!(target.contains("\nentry_kind: question\n"), "{target}");
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: drop the hint, name a kind the target does not declare, or name the default
+    // target when the call already aims at it.
+    #[tokio::test]
+    async fn a_kind_the_target_does_not_declare_is_refused_with_the_kind_flag_and_the_default() {
+        let t = T::new();
+        collection_at(&t, "runtime/residuals", "residual, limit", "");
+        collection_at(&t, ROOT_LEDGER, "note, question", "");
+        t.commit_all();
+        let key = add_kind(&t, "question", "Keep X?").await;
+        let before = std::fs::read(t.entry_path("s-1", &key)).unwrap();
+        let out = t
+            .call(
+                &session("s-1"),
+                &["promote", &key, "--to", "runtime/residuals"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\npromote {key} --to runtime/residuals --kind residual|limit files it there as that kind; with no --to it goes to {ROOT_LEDGER}\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(std::fs::read(t.entry_path("s-1", &key)).unwrap(), before);
+        assert_eq!(status_of(&t, "s-1", &key), "open");
+
+        // A kind with no default target: the hint names only the kind flag.
+        let note = t.add("s-1", "A plain note").await;
+        let out = t
+            .call(
+                &session("s-1"),
+                &["promote", &note, "--to", "runtime/residuals"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\npromote {note} --to runtime/residuals --kind residual|limit files it there as that kind\n"
+            )),
+            "{out:?}"
+        );
+
+        // In JSON the hint is a key of the refusal.
+        let out = t
+            .call_json(
+                &session("s-1"),
+                &["promote", &key, "--to", "runtime/residuals"],
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        let v: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+        assert!(
+            v["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("--kind residual|limit")),
+            "{v}"
+        );
+
+        // A default target that does not take the kind is not named.
+        let u = T::new();
+        collection_at(&u, "runtime/residuals", "residual", "");
+        collection_at(&u, ROOT_LEDGER, "note", "");
+        u.commit_all();
+        let key = add_kind(&u, "question", "Keep Y?").await;
+        let out = u
+            .call(
+                &session("s-1"),
+                &["promote", &key, "--to", "runtime/residuals"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("--kind residual files it there"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("with no --to"), "{out:?}");
     }
 
     // mutation: read `--to=<addr>` as a field, so the default target takes the entry.
@@ -3963,6 +4150,27 @@ mod promote_dead_tests {
                 .map(|p| std::fs::read_to_string(p).unwrap())
                 .collect()
         }
+    }
+
+    // mutation: leave `question` out of the kinds the root view promotes, or aim it at a
+    // collection other than the root ledger.
+    #[tokio::test]
+    async fn the_root_view_promotes_an_open_question_of_a_dead_session_to_the_root_ledger() {
+        let p = P::new();
+        p.collection(ROOT_LEDGER, "note, question", "commit: new-entries\n");
+        p.commit_all();
+        let question = p.add("gone-1", "question", "Keep X?").await;
+        let rec = Recorder::new(Some("caller-1".to_string()), None);
+        let lines = p.promote(Some("caller-1"), &dead, &rec).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &question), "promoted");
+        let filed = p.filed(ROOT_LEDGER);
+        assert_eq!(filed.len(), 1, "{filed:?}");
+        assert!(
+            filed[0].contains("\nentry_kind: question\n"),
+            "{}",
+            filed[0]
+        );
     }
 
     // mutation: promote every open entry whatever its kind, skip the residual, leave the source open,

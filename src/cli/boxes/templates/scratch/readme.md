@@ -26,10 +26,10 @@ Notes of one agent session, outside git. Nothing here is committed. While the se
 
 - `note`: a fact or a measurement you need later in this session.
 - `todo`: work you will do or hand over.
-- `question`: something to settle; close it with the answer.
+- `question`: something to settle; close it with the answer, or `promote` files it in the root ledger `runtime/runtime` for whoever must answer.
 - `ruling`: a decision. Promote it before the session ends, or it is lost: `codescout box scratch promote <entry> --to <box>/<collection>`.
 - `plan`: the steps of this session; close `done` or `dropped`; a plan left open is not shown to later sessions.
 - `friction`: a call cost you a turn or a codescout surface misled you; `promote` files it in `frictions`.
 - `residual`: work you leave undone; `promote` files it in `residuals`.
 
-A `friction` or `residual` open when the session is gone is promoted by the next `codescout box` in the main checkout, an hour after the last write, where the repository has a `frictions`/`residuals` target.
+A `friction`, `residual` or `question` open when the session is gone is promoted by the next `codescout box` in the main checkout, an hour after the last write, where the repository has its target (`frictions`, `residuals`, the root ledger).
