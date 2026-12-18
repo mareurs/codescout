@@ -345,19 +345,23 @@ fn value_of(args: &[String], i: usize) -> Result<String, String> {
         .ok_or_else(|| format!("`{}` needs a value", args[i]))
 }
 
-/// The `--text <field> <source>` at `args[i]` for the one field `field`: the text it reads.
-fn text_of(args: &[String], i: usize, field: &str, stdin: &mut dyn Read) -> Result<String, String> {
-    let (Some(given), Some(source)) = (args.get(i + 1), args.get(i + 2)) else {
+/// The `--text <field> <source>` at `args[i]` for the one field `field`: the text it reads and the
+/// number of arguments it took. `--text -` alone is `--text <field> -` ([`write::text_flag`]).
+fn text_of(
+    args: &[String],
+    i: usize,
+    field: &str,
+    stdin: &mut dyn Read,
+    notes: &mut Vec<String>,
+) -> Result<(String, usize), String> {
+    let (text, used) = write::text_flag(args, i, field, notes)?;
+    if text.field != field {
         return Err(format!(
-            "`--text` needs a field and a source: --text {field} - (`-` is stdin)"
-        ));
-    };
-    if given != field {
-        return Err(format!(
-            "this verb takes `--text {field} <source>`, not the field {given:?}; give --text {field} -"
+            "this verb takes `--text {field} <source>`, not the field {:?}; give --text {field} -",
+            text.field
         ));
     }
-    read_source(source, stdin)
+    Ok((read_source(&text.source, stdin)?, used))
 }
 
 impl Scratch<'_> {
@@ -482,8 +486,9 @@ impl Scratch<'_> {
                         i += 2;
                     }
                     "--text" => {
-                        body = Some(text_of(args, i, "body", stdin)?);
-                        i += 3;
+                        let (text, used) = text_of(args, i, "body", stdin, &mut notes)?;
+                        body = Some(text);
+                        i += used;
                     }
                     word if title.is_none() && !word.starts_with('-') => {
                         notes.push(format!("read {word:?} as the title"));
@@ -673,14 +678,17 @@ impl Scratch<'_> {
     fn close(&self, args: &[String], stdin: &mut dyn Read) -> Result<Outcome, anyhow::Error> {
         let mut words = Vec::new();
         let mut reason = None;
+        let mut notes = Vec::new();
         let mut i = 0;
         while i < args.len() {
             if args[i] == "--text" {
-                match text_of(args, i, "reason", stdin) {
-                    Ok(text) => reason = Some(text),
+                match text_of(args, i, "reason", stdin, &mut notes) {
+                    Ok((text, used)) => {
+                        reason = Some(text);
+                        i += used;
+                    }
                     Err(why) => return Ok(not_done(self.json, &why)),
                 }
-                i += 3;
             } else {
                 words.push(args[i].as_str());
                 i += 1;
@@ -739,7 +747,11 @@ impl Scratch<'_> {
         } else {
             format!("{} {status}\n", found.key)
         };
-        Ok(Outcome { code: 0, stdout })
+        Ok(read::with_notes(
+            Outcome { code: 0, stdout },
+            &notes,
+            self.json,
+        ))
     }
 
     /// `promote <entry> [--to <box>/<collection>] [--kind K] [--<field> V]...`: the entry, whole,
@@ -2588,6 +2600,57 @@ mod tests {
                 .filter(|e| e.as_ref().unwrap().file_name() != "readme.md")
                 .count();
         assert_eq!(filed_entries, 0, "nothing filed");
+    }
+
+    /// `--text -` with no field is the body of `add` and the reason of `close`: the text of each verb has
+    /// one field, and `-` is stdin.
+    // mutation: `text_of` refuses a `--text` that has no source, or reads the dash as the field.
+    #[tokio::test]
+    async fn text_dash_alone_is_the_one_text_of_add_and_close() {
+        let t = T::new();
+        let s = session("s-1");
+        let out = t
+            .call(
+                &s,
+                &["add", "--title", "Plan", "--text", "-"],
+                "the body from stdin\n",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap().to_string();
+        let text = std::fs::read_to_string(t.entry_path("s-1", &key)).unwrap();
+        assert!(text.contains("the body from stdin"), "{text}");
+        assert!(
+            out.stdout.contains("--text -") && out.stdout.contains("--text body -"),
+            "the answer says what it understood: {out:?}"
+        );
+        let out = t
+            .call(
+                &s,
+                &["close", &key, "done", "--text", "-"],
+                "fixed in abc\n",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = std::fs::read_to_string(t.entry_path("s-1", &key)).unwrap();
+        assert!(text.contains("fixed in abc"), "{text}");
+    }
+
+    /// A dash that is followed by a source is still a field: it is refused as before, and nothing is
+    /// read from stdin in its place.
+    // mutation: the lone-dash test drops its "nothing follows" condition.
+    #[tokio::test]
+    async fn text_dash_followed_by_a_source_is_still_a_field() {
+        let t = T::new();
+        let out = t
+            .call(
+                &session("s-1"),
+                &["add", "--title", "Plan", "--text", "-", "notes.txt"],
+                "x",
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("not the field"), "{out:?}");
     }
 
     // mutation: forward `--text body -` or `--title X` to the destination's `add`.

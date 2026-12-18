@@ -49,7 +49,7 @@ use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
     consume_field_flag, context_of, ignored_note, lands_elsewhere, no_value_note, project_flag,
-    refusal_of, refused, take_last, text_arg, unknown_box, Refusal,
+    refusal_of, refused, take_last, text_flag, unknown_box, Refusal,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
@@ -123,7 +123,7 @@ fn parse(
         }
         match arg {
             "--text" => {
-                let text = text_arg(args, i)?;
+                let (text, used) = text_flag(args, i, "body", notes)?;
                 if text.field != "body" {
                     notes.push(format!(
                         "ignored `--text {}`: the only text of `promote` is `body`",
@@ -135,7 +135,7 @@ fn parse(
                     }
                     body_source = Some(text.source);
                 }
-                i += 3;
+                i += used;
             }
             "--project" => return Err(Refusal::new(project_flag("promote"))),
             flag if flag.starts_with("--") => {
