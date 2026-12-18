@@ -1,19 +1,24 @@
 ---
 kind: entry
-status: inbox
+status: open
 title: 'box verbs do not share one vocabulary: 292 grammar refusals in 7 days across 22 projects (kind, --text form, keys, verbs, flags, status words)'
 tags:
 - box-skill
 created: 2026-12-18
 entry_kind: friction
+fr: FR-19
 friction_kind: other
 log:
 - '2026-12-18 inbox created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
+- '2026-12-18 inbox -> open codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
+- '2026-12-18 edited:fr codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 session: ed4fc7b4-ee55-4681-b51b-c8fc01684e32
 severity: med
 status_since: 2026-12-18
 tool: box
 ---
+
+## FR-19 — box verbs do not share one vocabulary: 292 grammar refusals in 7 days across 22 projects (kind, --text form, keys, verbs, flags, status words)
 
 An agent learns the form of one box verb and carries it to the next. Each verb refuses a word another verb takes: `add` takes `--text body -` and `frictions note` takes `--body "<text>"`, but `close` wants `--text reason -`; a ledger `add` and `promote` want `--kind` where the agent was taught none; a status word of one collection (`done`, `wontfix`) is refused by another; `done` is a status, not a verb. Every refusal names the fix, so each costs about one call; the cost is the count.
 
