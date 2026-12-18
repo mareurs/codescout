@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: rustfmt on src/main.rs can reformat peers' module files; no per-file formatter was at hand, so a git status check followed
+closed: 2026-12-18
 created: 2026-11-23
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-23 inbox created codescout:d3ccfbaf-052e-486b-b7ba-85efdd13a9ab'
+- '2026-12-18 inbox -> fixed-verified codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 session: d3ccfbaf-052e-486b-b7ba-85efdd13a9ab
 severity: low
-status_since: 2026-11-23
+status_since: 2026-12-18
 tool: run_command
 ---
 
@@ -27,3 +29,7 @@ Verified on 2026-12-10 in a temporary Cargo project. The manual command printed 
 The refusal now prints `rustfmt --edition 2021 --config skip_children=true -- <paths>` once ownership is settled. The regression executes the emitted command and checks the named file was formatted and that the unlisted module retained its exact bytes. This was verified on rustfmt 1.10.0-stable.
 
 Commit `6de42b69fdb0166ebb64ec8510cdf9870753d9fb`, stable patch-id `f72fc194d42761be266f57d9000bea82fbbb4bc0`. `bash tests/fmt-mine.sh` and `./scripts/gate.sh --check` passed. This is a local verification.
+
+## Closed
+
+Re-measured 2026-12-18: fix 6de42b69f is an ancestor of experiments and of installed bb40a5ffc. Replay: tests/fmt-mine.sh (throwaway cargo projects) runs the printed rustfmt command against a peer module and passes.
