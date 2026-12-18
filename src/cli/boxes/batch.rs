@@ -471,14 +471,15 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
         if pair[1].pre != pair[0].post {
             return Verdict::Stuck(format!(
                 "a record's pre does not match the previous post, so a write to {path} is \
-                 missing from the records; commit the path by hand to settle it"
+                 missing from the records; {}",
+                read_then_commit(path)
             ));
         }
     }
     if *head != first.pre {
         return Verdict::Stuck(format!(
-            "HEAD holds a version of {path} this chain did not start from; commit the path by \
-             hand to settle it"
+            "HEAD holds a version of {path} this chain did not start from; {}",
+            read_then_commit(path)
         ));
     }
     if *work != last.post {
@@ -487,17 +488,31 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
                 "{path} was deleted after its last record; commit the deletion by hand to settle \
                  it, or restore the file with `git cat-file -p {post} > {path}`"
             ),
-            _ => {
-                let file = super::promote::quoted(path);
-                let message = super::promote::quoted(&format!("docs: {path}"));
-                format!(
-                    "the working file changed after its last record; commit {path} by hand to \
-                     settle it: git add -- {file} && git commit -m {message} -- {file}"
-                )
-            }
+            _ => format!(
+                "the working file changed after its last record; commit {path} by hand to \
+                 settle it: {}",
+                commit_by_hand(path)
+            ),
         });
     }
     Verdict::Eligible
+}
+
+/// The one line that commits `path` alone: `git add -- <path> && git commit -m <message> -- <path>`.
+fn commit_by_hand(path: &str) -> String {
+    let file = super::promote::quoted(path);
+    let message = super::promote::quoted(&format!("docs: {path}"));
+    format!("git add -- {file} && git commit -m {message} -- {file}")
+}
+
+/// The way out of a chain that HEAD or a gap leaves stuck: the working file may hold a write the
+/// records do not explain (a peer's), so the diff is read before the hand commit.
+fn read_then_commit(path: &str) -> String {
+    format!(
+        "read `git diff -- {}`, then commit the path by hand to settle it: {}",
+        super::promote::quoted(path),
+        commit_by_hand(path)
+    )
 }
 
 /// Rewrite each session file without the records of `paths`; a file left with no record is
@@ -676,6 +691,29 @@ mod tests {
             "{reason}"
         );
         assert!(reason.contains("commit the path by hand"), "{reason}");
+    }
+
+    // A chain stuck on HEAD or on a gap is settled by a hand commit after the caller reads the diff:
+    // both reasons print the diff to read and the line to run, so the way out is two calls.
+    // docs/boxes/quality/frictions/2026-12-18-box-flush-leaves-stuck-an-entry-whose-head-version-came-from.md
+    #[test]
+    fn a_chain_stuck_on_head_or_on_a_gap_prints_the_diff_and_the_line_that_commits_it() {
+        let peer = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1))]);
+        let gap = chain(vec![
+            rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1)),
+            rec("d/a.md", id("zz"), id("a3"), "s1", &at(2)),
+        ]);
+        for reason in [
+            stuck(judge(&peer, &id("peer"), &id("a1"), &never)),
+            stuck(judge(&gap, &Blob::Absent, &id("a3"), &never)),
+        ] {
+            assert!(reason.contains("read `git diff -- d/a.md`"), "{reason}");
+            assert!(
+                reason.contains("git add -- d/a.md && git commit -m")
+                    && reason.ends_with("-- d/a.md"),
+                "the reason must print the line to run: {reason}"
+            );
+        }
     }
 
     #[test]

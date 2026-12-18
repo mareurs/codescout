@@ -13,7 +13,8 @@ entry holds the same number, this entry takes the next one (at most three tries,
 naming both entries).
 
 The verb does not commit: the box commit step takes new files only. It prints the path and the two
-commands to run: `git add -- <path>` and `git commit -m "..." -- <path>`.
+commands to run: `git add -- <path>` and `git commit -m "..." -- <path>`. Right after its first write
+it also prints the commit line on stderr, so a caller's timeout during the re-read does not lose it.
 A refusal prints `NOT DONE — <reason>` and exits 2.
 """
 import argparse
@@ -155,10 +156,20 @@ def admit(argv):
     fr = next_fr(docs)
     body = f"## {fr} — {target['title']}\n\n{target['body']}"
     patch = {"status": "open", "extra": {"fr": fr}, "body": body}
+    path = note.relative(target_row, root)
     tries = 0
     while True:
         tries += 1
         codescout.doc.update(id=note.ref_of(target), patch=patch)
+        if tries == 1:
+            # The re-read below can take seconds on a large collection: a caller's timeout that cuts
+            # it still leaves the line that commits the write.
+            print(
+                f"admit: wrote {path} as {fr}; if this call is cut off, commit it with: "
+                f'git add -- {path} && git commit -m "docs(frictions): {key} is {fr}" -- {path}',
+                file=sys.stderr,
+                flush=True,
+            )
         docs = numbered_docs(root)
         rivals = [d for d in docs if key_of(d) != key and fr in tokens(d)]
         if not rivals:
@@ -173,7 +184,6 @@ def admit(argv):
         body = FR_HEADING.sub(f"## {fr} — ", body, count=1)
         patch = {"extra": {"fr": fr}, "body": body}
 
-    path = note.relative(target_row, root)
     print(f"admitted {key} as {fr}")
     print(f"path: {path}")
     print("commit it with:")

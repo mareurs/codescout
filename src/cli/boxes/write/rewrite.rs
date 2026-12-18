@@ -294,6 +294,20 @@ fn rewrite_flags(
                 a.words = Some(rest.join(" "));
                 notes.push("read the words after the status as the reason".to_string());
             }
+            RewriteVerb::Edit
+                if rest == ["-"]
+                    && a.json.is_none()
+                    && a.texts.is_empty()
+                    && a.tag.is_empty()
+                    && a.untag.is_empty()
+                    && [&a.old, &a.new, &a.status, &a.title]
+                        .iter()
+                        .all(|v| v.is_none()) =>
+            {
+                // `-` is stdin in the whole box CLI, and with no other change given `edit`
+                // reads its JSON object from there.
+                notes.push("read `-` as the JSON object on stdin".to_string());
+            }
             RewriteVerb::Edit => notes.push(ignored_note(
                 &rest,
                 "`edit` changes the body with --old and --new, or the frontmatter with a JSON \
@@ -3915,6 +3929,93 @@ mod tests {
         )
         .await;
         assert_eq!(out.code, 2, "{out:?}");
+    }
+
+    // A lone `-` after the entry is stdin, as in the whole box CLI: when nothing else gives the
+    // change, the JSON object is read from there, and the note says so instead of "ignored -".
+    // docs/boxes/quality/frictions/2026-12-18-box-edit-with-an-old-new-json-object-on-stdin-applies-the.md
+    #[tokio::test]
+    async fn edit_with_a_lone_dash_reads_the_json_on_stdin_and_says_so() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "-"],
+            "{\"old\": \"keep me\", \"new\": \"via stdin\"}\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(file_text(&r, CACHE).contains("via stdin"));
+        let notes_of = |args: &[&str]| {
+            let mut notes = Vec::new();
+            rewrite_flags(RewriteVerb::Edit, &strings(args), &mut notes).unwrap();
+            notes
+        };
+        assert_eq!(
+            notes_of(&["cache", "-"]),
+            ["read `-` as the JSON object on stdin"]
+        );
+        // With the change given another way, stdin is not read: the `-` is ignored, and says so.
+        for args in [
+            &["cache", "--old", "a", "--new", "b", "-"][..],
+            &["cache", "{\"title\": \"T\"}", "-"],
+            &["cache", "--tag", "x", "-"],
+        ] {
+            let notes = notes_of(args);
+            assert!(
+                notes.len() == 1 && notes[0].starts_with("ignored -:"),
+                "{args:?}: {notes:?}"
+            );
+        }
+    }
+
+    // `--text FIELD SOURCE` reads SOURCE as a file. A text given there inline is a path that does
+    // not exist: the refusal names the flag that takes the text inline.
+    // docs/boxes/quality/frictions/2026-12-18-box-edit-a-body-fix-needs-text-old-and-text-new-each-a-file.md
+    #[tokio::test]
+    async fn a_text_given_inline_to_text_is_refused_naming_the_inline_flag() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &[
+                "cache", "--text", "old", "keep me", "--text", "new", "via text",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("cannot read the `--text` source `keep me`"),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout
+                .contains("to give the old inline, pass `--old <text>`"),
+            "{out:?}"
+        );
+        assert_eq!(file_text(&r, CACHE), GOAL_AND_NOW_FILE);
+        // `close`: the reason is given inline as the words after the status.
+        let out = rewrite_through(
+            &door,
+            "close",
+            &["cache", "done", "--text", "reason", "no longer needed"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("to give the reason inline, write it as the words after the status"),
+            "{out:?}"
+        );
+        assert_eq!(file_text(&r, CACHE), GOAL_AND_NOW_FILE);
     }
 
     // mutation: a refusal after `prepare_hidden` appended the line says nothing of `.gitignore`.

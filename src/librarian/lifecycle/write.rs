@@ -49,9 +49,12 @@ pub enum WriteProblem {
     FieldReserved(String),
     #[error("field {0:?} is required by the collection readme and cannot be removed; give it another value instead")]
     FieldKept(String),
-    #[error("{}", revisit_not_needed_text(.status, .takers))]
+    #[error("{}", revisit_not_needed_text(.status, *.misnamed, .takers))]
     RevisitNotNeeded {
         status: String,
+        /// The class of `status` when its name is a class that takes a revisit (`blocked`,
+        /// `deferred`) and the readme gives it another one; `None` otherwise.
+        misnamed: Option<&'static str>,
         /// The statuses of the collection that take a `revisit_by`, in name order.
         takers: Vec<String>,
     },
@@ -85,19 +88,29 @@ pub enum WriteProblem {
 }
 
 /// The text of `RevisitNotNeeded`: the statuses that do take a date, so the next call is the right
-/// one, or the reason none does (the readme declares no `blocked` or `deferred` status).
-fn revisit_not_needed_text(status: &str, takers: &[String]) -> String {
-    if takers.is_empty() {
-        format!("status {status:?} takes no revisit_by date or revisit_when event; remove it, because no status of this collection is blocked or deferred, the classes that take one")
-    } else {
-        format!("status {status:?} takes no revisit_by date or revisit_when event; remove it, or give the entry a status that takes one: {}", takers.join(", "))
+/// one, or the reason none does (the readme declares no `blocked` or `deferred` status). A status
+/// named like a class it does not have (`blocked: open`) is told its class, or the reason reads as
+/// a contradiction.
+fn revisit_not_needed_text(status: &str, misnamed: Option<&str>, takers: &[String]) -> String {
+    let head = format!("status {status:?} takes no revisit_by date or revisit_when event");
+    match (misnamed, takers.is_empty()) {
+        (Some(class), true) => format!("{head}: this collection gives it the class {class}, and only the classes blocked and deferred take one; remove it, or give {status} the class blocked or deferred in the collection readme"),
+        (Some(class), false) => format!("{head}: this collection gives it the class {class}, and only the classes blocked and deferred take one; remove it, or give the entry a status that takes one: {}", takers.join(", ")),
+        (None, true) => format!("{head}; remove it, because no status of this collection is blocked or deferred, the classes that take one"),
+        (None, false) => format!("{head}; remove it, or give the entry a status that takes one: {}", takers.join(", ")),
     }
 }
 
 /// `RevisitNotNeeded` for `status`, with the statuses of `schema` that take a `revisit_by`.
 fn revisit_not_needed(schema: &CollectionSchema, status: &str) -> WriteProblem {
+    let class = schema.statuses.get(status).copied();
+    let misnamed = StatusClass::parse(status)
+        .filter(|named| named.needs_revisit() && Some(*named) != class)
+        .and(class)
+        .map(StatusClass::word);
     WriteProblem::RevisitNotNeeded {
         status: status.to_string(),
+        misnamed,
         takers: schema
             .statuses
             .iter()

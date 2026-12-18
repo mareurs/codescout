@@ -322,6 +322,29 @@ def test_admit_prints_the_pathspec_commit_and_does_not_commit(world, monkeypatch
     assert "subprocess" not in vars(world.verb)
 
 
+def test_admit_prints_the_commit_line_on_stderr_before_it_reads_the_collection_again(
+    world, monkeypatch, capsys
+):
+    # A caller's timeout that cuts the verb after its write, during the re-read that checks for a
+    # second holder of the number, still leaves the line that commits the entry.
+    # docs/boxes/quality/frictions/2026-12-18-frictions-admit-ran-past-30-s-on-a-230-entry-collection-and.md
+    class Cut(Exception):
+        pass
+
+    def cut(**filters):
+        raise Cut()
+
+    world.add("2026-11-21-new", status="inbox", body=GOOD_BODY, title="Mine")
+    world.after_update = lambda id: monkeypatch.setattr(world.doc, "find_iter", cut)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    with pytest.raises(Cut):
+        world.verb.main(["2026-11-21-new"])
+    err = capsys.readouterr().err
+    path = f"{BOX_DIR}/2026-11-21-new.md"
+    assert f"wrote {path} as FR-1" in err, err
+    assert f'git add -- {path} && git commit -m "docs(frictions): 2026-11-21-new is FR-1" -- {path}' in err, err
+
+
 def test_the_module_docstring_first_line_is_the_box_description(world):
     first = world.verb.__doc__.splitlines()[0]
     assert first == (

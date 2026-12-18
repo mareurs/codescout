@@ -677,13 +677,39 @@ fn input_of(src: &Source<'_>, stdin: &mut dyn Read) -> Result<Map<String, Value>
     }
     let mut value = Value::Object(obj);
     for text in src.texts {
-        let body = read_source(&text.source, stdin)?;
+        let body = read_source(&text.source, stdin).map_err(|reason| Refusal {
+            hint: inline_hint(src, &text.field, &text.source),
+            reason,
+        })?;
         apply_text(&mut value, &text.field, body, &text.source)?;
     }
     match value {
         Value::Object(obj) => Ok(obj),
         _ => unreachable!("the input stays an object"),
     }
+}
+
+/// The hint of a `--text FIELD SOURCE` whose file cannot be read, when the verb takes FIELD inline:
+/// a text given there inline is read as a path, so the hint names the flag that takes it as written.
+/// `None` for stdin (`-`) and for a field no flag of the verb gives.
+fn inline_hint(src: &Source<'_>, field: &str, source: &str) -> Option<String> {
+    if source == "-" {
+        return None;
+    }
+    let field = field.strip_prefix('/').unwrap_or(field);
+    let flag = src
+        .flags
+        .iter()
+        .find(|f| f.key == field || f.alias == Some(field))?;
+    let how = if flag.flag.starts_with("--") {
+        format!("pass `{} <text>`", flag.flag)
+    } else {
+        format!("write it as {}", flag.flag)
+    };
+    Some(format!(
+        "`--text {field} SOURCE` reads SOURCE as a file, or stdin for `-`; to give the {field} \
+         inline, {how}"
+    ))
 }
 
 /// The keys an entry object of `add` may hold.
