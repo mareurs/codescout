@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'revisit_when: no test pins the u32::MAX overflow of an event wait in the hot view or check'
+closed: 2026-12-18
 created: 2026-12-18
 direction: box
 entry_kind: residual
 log:
 - '2026-12-18 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-18 open -> done codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 source: final review of revisit-when (merged 7038fa19e)
 status_since: 2026-12-18
 ---
@@ -18,3 +20,7 @@ Related: in `src/librarian/lifecycle/hot_view.rs` (near line 196) such an entry 
 Also untested: a blank or multi-line `revisit_when` given through `box add --revisit_when` (the parse test covers the reader only).
 
 Done when a hot-view test and a `check` test pin the overflow case, the hot view counts an event wait with no computable date apart from an entry with neither key (or says why), and a CLI test refuses a blank phrase.
+
+## Closed
+
+Fixed in 95150c7ae (gate green).
