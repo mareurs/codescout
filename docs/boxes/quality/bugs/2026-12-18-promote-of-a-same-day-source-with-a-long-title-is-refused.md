@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'promote of a same-day source with a long title is refused: the ''(from <box>)'' suffix goes into the title, and the 60-byte slug cut drops it from the key'
+closed: 2026-12-18
 created: 2026-12-18
 entry_kind: bug
 log:
 - '2026-12-18 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-18 open -> fixed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 related:
 - '2026-12-15-box-promote-drops-the-source-s-own-field-values-when-the'
 severity: low
@@ -19,3 +21,7 @@ status_since: 2026-12-18
 **Fix shape:** put the suffix on the slug (keep the slug under the cap with the suffix), and correct the help line.
 
 **Friction:** [[2026-12-15-box-promote-drops-the-source-s-own-field-values-when-the]] (its field half is fixed; this is the same-day half). Found by the triage of 2026-12-18 (reproduced by a triage agent in a scratch repo; the cause read in code by this session).
+
+## Closed
+
+Fixed in e7f21475e: promote cuts the title at a word, marked with an ellipsis, so the slug keeps the -from-<box> suffix and its own key.

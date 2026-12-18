@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'A --project box write says ''pending: committed at the end of the turn'', but no Stop hook flushes a project other than the cwd''s, so the entry stays uncommitted'
+closed: 2026-12-18
 created: 2026-12-18
 entry_kind: bug
 log:
 - '2026-12-18 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-18 open -> fixed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 related:
 - '2026-12-18-a-project-write-says-pending-committed-at-the-end-of-the'
 - '2026-12-18-a-read-only-box-collection-help-verb-call-sweeps-and-commits'
@@ -21,3 +23,7 @@ unverified: the hook path (box-flush-stop.mjs checkouts(cwd)) was read by a tria
 **Fix shape:** S: when the target root is not the cwd's repository, the answer names `codescout box --project <root> flush` in place of the end-of-turn promise. M: the Stop hook also flushes the foreign roots this session wrote to.
 
 **Frictions:** [[2026-12-18-a-project-write-says-pending-committed-at-the-end-of-the]], [[2026-12-18-a-read-only-box-collection-help-verb-call-sweeps-and-commits]].
+
+## Closed
+
+Fixed in 7174b1d4b and e7f21475e (merged 16e67ac12): a write into another repository names codescout box --project <root> flush, for door verbs and script verbs. A linked worktree keeps the plain line.
