@@ -91,7 +91,7 @@ def test_body_teaches_how_to_file_a_proposal_and_how_to_amend():
     assert "template: adr" in head
     _, body = _split(TEMPLATE)
     assert "`add --kind proposal --status proposed`" in body
-    assert '`{"fields": {"revisit_by": "YYYY-MM-DD"}}`' in body
+    assert '`{"fields": {"revisit_when": "<event>"}}` (or `revisit_by`, a date)' in body
     assert "a dated paragraph under `## Amendments`, with the reason." in body
 
 

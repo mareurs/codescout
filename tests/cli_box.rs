@@ -15466,8 +15466,8 @@ fn a_natural_verb_refused_for_a_missing_date_shows_the_form_that_gives_it() {
         let fx = typed_ledger(readme);
         let key = file_item(&fx, kind, "Waits", "Later.\n", &[]);
         let form = format!(
-            "codescout box work/items {verb} <entry> '{{\"fields\":{{\"revisit_by\":\"YYYY-MM-DD\"}}}}' \
-             (read as `edit <entry> --status {status}`)"
+            "codescout box work/items {verb} <entry> '{{\"fields\":{{\"revisit_when\":\"<the event>\"}}}}' \
+             or '{{\"fields\":{{\"revisit_by\":\"YYYY-MM-DD\"}}}}' (read as `edit <entry> --status {status}`)"
         );
 
         let stdout = refused_unchanged(&fx, &key, &[verb, &key]);
