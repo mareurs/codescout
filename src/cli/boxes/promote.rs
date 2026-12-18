@@ -498,6 +498,27 @@ fn target_refused(
     r
 }
 
+/// The title of a promoted entry whose source title is already taken today: `<title> (from <box>)`.
+/// A key is a slug cut at `SLUG_MAX`, so a long title would lose the suffix and keep the source's
+/// key. The title loses words from its end, marked with `…`, until its slug still ends with the
+/// slug of the suffix.
+fn promoted_title(title: &str, from: &str) -> String {
+    use crate::librarian::lifecycle::naming::slug;
+    let suffix = format!("(from {from})");
+    let tail = slug(&suffix).unwrap_or_default();
+    let words: Vec<&str> = title.split_whitespace().collect();
+    for n in (0..=words.len()).rev() {
+        let cut = if n < words.len() { "…" } else { "" };
+        let candidate = format!("{}{cut} {suffix}", words[..n].join(" "))
+            .trim_start()
+            .to_string();
+        if slug(&candidate).is_some_and(|s| s.ends_with(&tail)) {
+            return candidate;
+        }
+    }
+    suffix
+}
+
 /// The refusal for a source that could not be closed after the target was written: the source is
 /// unchanged, the target entry exists, and the command that finishes the job is named, as the last
 /// line of the hint. A second `promote` would meet the duplicate title of the target entry.
@@ -956,7 +977,7 @@ async fn deliver(
                     if args.title.is_some() || !refusal.reason.contains("give a title") {
                         return Err(refusal.into());
                     }
-                    let retitled = format!("{} (from {key})", source.title);
+                    let retitled = promoted_title(&source.title, key);
                     let again = NewBoxEntry {
                         title: &retitled,
                         ..new
@@ -966,7 +987,8 @@ async fn deliver(
                         .map_err(|e| target_refused(e, args, &source, root, key, to))?;
                     notes.push(format!(
                         "the new entry has the title of the source, so its key is the key that \
-                         exists; filed it as {:?}, and `edit` changes the title",
+                         exists; filed it as {:?}; `edit <entry> --title` restores the full \
+                         title and keeps the key",
                         super::read::clipped(&retitled)
                     ));
                     (created, retitled)
@@ -2136,6 +2158,35 @@ mod tests {
         .await;
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(text_of(&r, SRC), before);
+    }
+
+    /// The suffix of a promoted title must reach the key: a title whose slug fills `SLUG_MAX` loses
+    /// the suffix at the cut, the key equals the source's, and the promote is refused.
+    /// docs/boxes/quality/bugs/2026-12-18-promote-of-a-same-day-source-with-a-long-title-is-refused.md
+    #[test]
+    fn a_promoted_title_keeps_its_suffix_in_the_slug() {
+        use crate::librarian::lifecycle::naming::{slug, SLUG_MAX};
+        // A short title is kept whole.
+        assert_eq!(
+            promoted_title("short one", "s1/one"),
+            "short one (from s1/one)"
+        );
+        // A long one is cut at a word, marked, and its slug ends with the suffix.
+        let long =
+            "box verbs do not share one vocabulary across every verb of the core and scripts";
+        assert!(
+            slug(long).unwrap().len() >= SLUG_MAX - 5,
+            "precondition: a long title"
+        );
+        let title = promoted_title(long, "s1/one");
+        assert!(title.ends_with("… (from s1/one)"), "{title}");
+        assert!(
+            long.starts_with(title.trim_end_matches("… (from s1/one)")),
+            "{title}"
+        );
+        let key = slug(&title).unwrap();
+        assert!(key.ends_with("-from-s1-one"), "{key}");
+        assert_ne!(key, slug(long).unwrap());
     }
 
     #[tokio::test]
