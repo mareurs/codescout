@@ -2296,6 +2296,73 @@ mod tests {
         );
     }
 
+    /// Breaks if a scratch `add` takes the event of `--revisit_when` for a title or a second loose
+    /// word, or names `--revisit_by` in the note: the agent would copy the wrong flag into `box add`.
+    #[tokio::test]
+    async fn add_with_a_revisit_when_says_a_scratch_entry_has_no_revisit_and_keeps_the_title() {
+        let t = T::new();
+        for words in [
+            &[
+                "add",
+                "--revisit_when",
+                "the Windows host is up",
+                "--title",
+                "T",
+            ][..],
+            &[
+                "add",
+                "--title",
+                "T",
+                "--revisit_when=the Windows host is up",
+            ][..],
+            &[
+                "add",
+                "--title",
+                "T",
+                "--revisit-when",
+                "the Windows host is up",
+            ][..],
+        ] {
+            let out = t.call(&session("s-1"), words, "").await;
+            assert_eq!(out.code, 0, "{words:?}: {out:?}");
+            let ignored: Vec<&str> = out
+                .stdout
+                .lines()
+                .filter(|l| l.starts_with("note: ignored"))
+                .collect();
+            assert_eq!(ignored.len(), 1, "{words:?}: {out:?}");
+            assert!(
+                ignored[0].starts_with(
+                    "note: ignored `--revisit_when the Windows host is up`: a scratch entry has no revisit and expires 14 days after the session stops"
+                ),
+                "{words:?}: {}",
+                ignored[0]
+            );
+            assert!(
+                ignored[0].contains("--revisit_when the Windows host is up`")
+                    && !ignored[0].contains("--revisit_by"),
+                "the note names the flag the agent gave: {}",
+                ignored[0]
+            );
+            let key = out.stdout.lines().next().unwrap();
+            let text = std::fs::read_to_string(t.entry_path("s-1", key)).unwrap();
+            assert!(text.contains("\ntitle: T\n"), "{words:?}: {text}");
+        }
+        let out = t
+            .call(
+                &session("s-1"),
+                &["add", "--title", "U", "--revisit_when"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("note: `--revisit_when` had no value; ignored"),
+            "{out:?}"
+        );
+    }
+
     #[tokio::test]
     async fn no_session_id_is_refused_with_worklog() {
         let t = T::new();
