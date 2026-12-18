@@ -438,8 +438,12 @@ pub enum SchemaError {
         types: Vec<String>,
     },
 }
-/// The serialised keys of [`super::table::EntryRow`], in row order. A declared field may not
-/// take one of these names (`table_columns_match_the_serialised_row` keeps the list honest).
+/// The keys that [`super::table::EntryRow`] always serialises, in row order. A declared field may
+/// not take one of these names (`table_columns_match_the_serialised_row` keeps the list honest).
+/// `revisit_by` is the date the revisit falls due: the written one, else the backstop of a
+/// `revisit_when` event (`entry::revisit_date`). The row serialises `revisit_when` only when the
+/// entry names an event, so the list leaves it out; it is reserved (`entry::RESERVED`), so no
+/// declared field takes it either.
 pub const TABLE_COLUMNS: &[&str] = &[
     "key",
     "entry_kind",
