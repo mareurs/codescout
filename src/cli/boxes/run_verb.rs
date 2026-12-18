@@ -42,6 +42,7 @@ use super::record::{
     record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
 use super::{core, natural};
+use crate::cli::hot_view::Outcome;
 use crate::cli::py::signals::Watch;
 use crate::cli::tee::{reason_of, stdout_and_stderr_are_one_file, Sink, Tee};
 use crate::librarian::identity::key::Key;
@@ -478,16 +479,22 @@ pub(super) fn run_and_commit(
     rec: &Recorder,
     reason: &mut String,
 ) -> Result<i32> {
-    run_and_commit_to(
-        exe,
-        root,
-        key,
-        verb,
-        args,
-        rec,
-        &mut std::io::stderr(),
-        reason,
-    )
+    let mut said = Vec::new();
+    let code = run_and_commit_to(exe, root, key, verb, args, rec, &mut said, reason);
+    // The commit step of a repository other than the cwd's names the flush to run: no hook of
+    // this turn commits it ([`super::with_foreign_pending`]).
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let foreign = super::foreign_project(Some(root), &cwd, root);
+    let said = super::with_foreign_pending(
+        Outcome {
+            code: 0,
+            stdout: String::from_utf8_lossy(&said).into_owned(),
+        },
+        foreign.as_deref(),
+        false,
+    );
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), said.stdout.as_bytes());
+    code
 }
 
 /// [`run_and_commit`] printing what the commit step did to `out`.

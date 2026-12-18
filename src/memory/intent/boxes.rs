@@ -1487,11 +1487,28 @@ pub(crate) async fn box_now(
 ) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Write).await?;
     let entry = find_entry(&bx, subject)?;
+    // What the replaced section held when it held more than the new text: `now` replaces the whole
+    // section, so the caller says what went, and git still has it.
+    let mut replaced = None;
     let bytes = rewrite(door, &bx, &entry, None, |body| {
-        Ok(replace_section(body, &entry_section(body, "Now"), content)?.content)
+        let change = replace_section(body, &entry_section(body, "Now"), content)?;
+        let old = change
+            .old_section
+            .split_once('\n')
+            .map_or("", |(_, rest)| rest)
+            .trim();
+        if old.len() > content.trim().len() {
+            let paragraphs = old.split("\n\n").filter(|p| !p.trim().is_empty()).count();
+            replaced = Some((paragraphs, old.len()));
+        }
+        Ok(change.content)
     })
     .await?;
-    Ok(written(&bx, &entry, Some(bytes)))
+    let mut answer = written(&bx, &entry, Some(bytes));
+    if let Some((paragraphs, old_bytes)) = replaced {
+        answer["replaced_now"] = json!({ "paragraphs": paragraphs, "bytes": old_bytes });
+    }
+    Ok(answer)
 }
 
 /// The subject that names the entry section `name` (`Now`, `Closed`) where the entry has it. The

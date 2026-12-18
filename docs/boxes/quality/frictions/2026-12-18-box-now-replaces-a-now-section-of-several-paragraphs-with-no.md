@@ -18,3 +18,5 @@ tool: box
 **Recovery:** `git checkout -- <path>`, append the line to the section by hand, commit by pathspec: four calls.
 
 **Suggested fix:** when the replaced section holds more than the new text, print one note naming what was removed ("replaced a Now section of 4 paragraphs, 1046 bytes; the old text is in HEAD"), or take `--append` to add a paragraph.
+
+**Fixed in e7f21475e (2026-12-18):** `now` prints `note: replaced a Now section of N paragraphs (B bytes) with M bytes; ... git diff -- <path> shows what it removed` when the old section was longer than the new text. A `--append` flag is not added. Open nit: the note says "1 paragraphs".
