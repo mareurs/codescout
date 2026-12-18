@@ -622,6 +622,20 @@ pub(super) fn entry_sessions(meta: &crate::librarian::lifecycle::entry::EntryMet
     out
 }
 
+/// The session that created the entry: the id in the actor `codescout:<id>` of the entry's first
+/// `created` log item. `None` when there is no such item, the actor is not a codescout session, or
+/// the id is empty or `anonymous`.
+pub(super) fn entry_created_by(
+    meta: &crate::librarian::lifecycle::entry::EntryMeta,
+) -> Option<String> {
+    let item = meta
+        .log
+        .iter()
+        .find(|item| matches!(item.event, LogEvent::Created { .. }))?;
+    let id = item.actor.strip_prefix("codescout:")?;
+    (!id.is_empty() && id != "anonymous").then(|| id.to_string())
+}
+
 /// Read an entry file on disk, returning `(file_bytes, parsed_body)`.
 pub(super) fn read_entry_body_and_bytes(root: &Path, rel_path: &str) -> (usize, Option<String>) {
     let Ok(raw) = std::fs::read_to_string(root.join(rel_path)) else {
@@ -767,6 +781,7 @@ pub(super) fn list_in(
                     "bytes": bytes,
                     "now": now,
                     "sessions": sessions,
+                    "created_by": entry_created_by(&row.node.meta),
                     "summary": summary,
                 });
                 if opts.full {
@@ -1151,6 +1166,7 @@ fn show_in(
             "body": body,
             "now": now,
             "sessions": sessions,
+            "created_by": entry_created_by(&node.meta),
             "summary": summary,
             "section": section,
             "text": text,
@@ -3121,6 +3137,7 @@ mod tests {
                 "bytes": entry0["bytes"],
                 "now": null,
                 "sessions": [],
+                "created_by": null,
                 "summary": null,
             })
         );
@@ -3203,6 +3220,66 @@ mod tests {
         ));
         assert_eq!(shown["anchors"], serde_json::json!([a1, a2]), "{shown}");
         assert_eq!(shown["body"], "**When:** on start.\n", "{shown}");
+    }
+
+    #[test]
+    fn list_and_show_json_name_the_session_that_created_the_entry() {
+        let r = Repo::new();
+        r.ledger("k");
+        let entry = |name: &str, log: &str| {
+            r.write(
+                &format!("docs/boxes/k/k/2026-11-05-{name}.md"),
+                &format!(
+                    "---\nentry_kind: f\ntitle: {name}\nstatus: open\nstatus_since: 2026-11-05\n\
+                     created: 2026-11-05\n{log}---\nBody.\n"
+                ),
+            );
+        };
+        let id = "ea917d3d-8f7c-4625-b8b4-cc837616ca48";
+        entry(
+            "agent",
+            &format!(
+                "log:\n- '2026-11-05 open created codescout:{id}'\n\
+                 - '2026-11-05 open confirmed codescout:other'\n"
+            ),
+        );
+        entry(
+            "anonymous",
+            "log:\n- '2026-11-05 open created codescout:anonymous'\n",
+        );
+        entry("operator", "log:\n- '2026-11-05 open created operator'\n");
+        entry("nolog", "");
+        entry(
+            "nocreated",
+            "log:\n- '2026-11-05 open confirmed codescout:x'\n",
+        );
+        let expected = [
+            ("agent", serde_json::json!(id)),
+            ("anonymous", serde_json::Value::Null),
+            ("operator", serde_json::Value::Null),
+            ("nolog", serde_json::Value::Null),
+            ("nocreated", serde_json::Value::Null),
+        ];
+
+        let listed = parse(&call(&r, Some("k"), Some("list"), &[], false, true));
+        let entries = listed["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), expected.len(), "{listed}");
+        for (name, want) in &expected {
+            let e = entries
+                .iter()
+                .find(|e| e["key"] == format!("2026-11-05-{name}").as_str())
+                .unwrap_or_else(|| panic!("{name} listed: {listed}"));
+            assert_eq!(&e["created_by"], want, "list {name}: {e}");
+            assert_eq!(e["sessions"], serde_json::json!([]), "list {name}: {e}");
+
+            let shown = parse(&call(&r, Some("k"), Some("show"), &[name], false, true));
+            assert_eq!(&shown["created_by"], want, "show {name}: {shown}");
+            assert_eq!(
+                shown["sessions"],
+                serde_json::json!([]),
+                "show {name}: {shown}"
+            );
+        }
     }
 
     #[test]
@@ -4025,6 +4102,7 @@ mod tests {
                 "body": "## Goal\n\ng\n\n## Now\n\nnow text\n\n## Notes\n\nn\n",
                 "now": "now text",
                 "sessions": [],
+                "created_by": null,
                 "summary": "g",
                 "section": "Now",
                 "text": "now text",
