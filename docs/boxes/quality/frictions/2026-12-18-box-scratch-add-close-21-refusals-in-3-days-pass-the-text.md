@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: inbox
+status: duplicate
 title: 'box scratch add/close: 21 refusals in 3 days pass the text inline after --text; the reworded message still costs each a second call'
+closed: 2026-12-18
 created: 2026-12-18
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-18 inbox created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
+- '2026-12-18 inbox -> duplicate codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 session: ed4fc7b4-ee55-4681-b51b-c8fc01684e32
 severity: low
 status_since: 2026-12-18
@@ -26,3 +28,7 @@ The body-on-close shape is one burst: one session sent 39 closes in 4 s (13:10:2
 **The open case is the inline shape.** 2026-11-26-box-close-a-wrong-text-form-says-not-a-key-of-close-and was closed fixed-verified by 83de0ec42 with a better message, and its closing note said: "an agent that writes the text inline still pays the second call." That is what the rows show: 21 second calls in 3 days, in 14 sessions. The guess is not random: `frictions note` takes a literal `--body "..."`, while `scratch add` and every `close` take only `--text FIELD SOURCE`, so an agent that learned one verb fails on the other. The session-start scratch pointer of codescout-companion (`hooks/scratch-pointer.mjs`) shows `scratch add --kind ... --title T` with no body flag and no close form at all, so nothing shows the agent the form before its first call.
 
 **Suggested fix (one way, not two):** either (a) every box write verb takes the literal form that `frictions note` takes (`--body "..."` for add, `--reason "..."` for close), or (b) `frictions note` drops `--body` and the scratch pointer text shows `--text body -` and `close <entry> done --text reason -`. Measure the inline shape again one week after the fix, with the predicate above.
+
+## Closed
+
+One case of FR-19 (2026-12-18-box-verbs-do-not-share-one-vocabulary-292-grammar-refusals): box verbs do not share one vocabulary. The case is listed there and its count is in the FR-19 query; a fix and its re-measure go through FR-19.
