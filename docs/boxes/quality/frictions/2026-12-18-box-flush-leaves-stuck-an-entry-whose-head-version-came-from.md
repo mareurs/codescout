@@ -1,0 +1,20 @@
+---
+kind: entry
+status: inbox
+title: box flush leaves 'stuck' an entry whose HEAD version came from a commit outside the box chain; the diff holds only the caller's write
+created: 2026-12-18
+entry_kind: friction
+friction_kind: other
+log:
+- '2026-12-18 inbox created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
+session: ed4fc7b4-ee55-4681-b51b-c8fc01684e32
+severity: low
+status_since: 2026-12-18
+tool: box
+---
+
+**What happened (2026-12-18):** one session closed 9 entries of a `commit: batched` collection and edited 3, then ran `codescout box flush` twice. 6 of the 12 writes came back `stuck`: five with "HEAD holds a version of <path> this chain did not start from; commit the path by hand to settle it", one with "a record's pre does not match the previous post, so a write to <path> is missing from the records". In each case the last commit of the file was a hand commit or a repository-wide scrub commit (days before), and `git diff -- <path>` held only this session's change (status, log line, closing section). Each was committed by hand after reading the diff.
+
+**Cost:** one diff read and one hand commit per stuck path, plus the doubt whether a peer's write is mixed in.
+
+**Suggested fix:** when the working-tree diff of a stuck path against HEAD equals the session's own recorded write, commit it as a normal flush does; keep `stuck` for a diff that holds more than the records explain. Print the path's last commit in the stuck line so the caller sees why.
