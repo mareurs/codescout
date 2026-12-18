@@ -32,3 +32,7 @@ In a temporary checkout the verb filed the expected multiline body from each sou
 `box new` now names the local lock files that Git sees as untracked. The note points to path-scoped staging. In a separate temporary checkout the emitted commands committed the two readmes and the `.hidden/` rule while all four locks stayed untracked. A second run with effective local excludes omitted the note. Both Rust configurations in `scripts/gate.sh --check` passed. Fix `f3c643d8d` (patch-id `d68cef5dcf84869a79b6292c3c86938662671232`).
 
 Activation owns the lock-file excludes under [[2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and]]. The index opt-in still requires a committed root `.gitignore` line and the regression test checks that a refusal leaves no lock files.
+
+## Now
+
+Re-measured 2026-12-18, part fixed. Fixed: box new names untracked local lock files (f3c643d8d, src/cli/boxes/new.rs:1230), and frictions note takes --text body SOURCE (0166195f0; 14 'unrecognized arguments' errors before, 0 after). Still open, the main ask: in a fresh git repository with one empty commit, the installed binary bb40a5ffc answers 'codescout box new --project <dir> adr consumer/design --title T' with 'NOT DONE — this checkout has not opted in to the derived index ... commit the line /.codescout/derived.db* in its root .gitignore, then repeat the call' (exit 2). The first box write does not add the line itself.
