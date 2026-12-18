@@ -20,3 +20,7 @@ kat:3386633, 2026-12-14 (ask_session answer, as_of 16:03Z; not verified by this 
 ## Evidence (auto)
 
 - row 603870 · call:box · - · 2026-12-14 14:09:52.516 · exit code 2: find --meaning searches one box; give its key: codescout box <key> find --meaning <text>
+
+## Now
+
+Re-measured 2026-12-18, part fixed. Fixed: find --meaning with no key or over a box of several collections (bef9d0334, src/cli/boxes/read.rs:2197): the refusal 'find --meaning searches one box' fell from 5 of 35 calls to 0 of 92, and 82 of 83 keyless calls succeeded; the door 'codescout call search_by_description' exists (4586a018c). Not shown fixed: the title's 'ranks 0 entries' part. No commit names it; today's replay ranks the title match first with 55232 of 56956 chunks on the current model, which a reindex alone would also give; call:box rows store no output, so the case cannot be counted. Close after a replay on an index with stale vectors, or drop that part.

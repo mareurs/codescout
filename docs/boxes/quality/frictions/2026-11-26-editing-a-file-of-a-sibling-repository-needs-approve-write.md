@@ -34,3 +34,7 @@ tool: edit_code / edit_file
 - row 468895 · edit_file · edit_stale_match · 2026-11-26 14:59:23.633 · old_string not found in <path> Nearest content at lines 309-314: f"The reloaded bodies ({len(body_text):,} bytes) are in `{rel}` — they are NO
 - row 468880 · edit_code · write_scope_denied · 2026-11-26 14:58:54.017 · write denied: '<path>' is outside the project root. Call approve_write(path="<path>") fir
 - row 468704 · read_file · il1_read_overlaps_symbol · 2026-11-26 14:46:59.984 · source range overlaps named symbol(s): 'loaded_skills', 'scan_from_event' — hint: Use symbols(name='loaded_skills', include_body=true) to read the body directly. Pass force=true to read the raw line r
+
+## Now
+
+Re-measured 2026-12-18, part fixed. Fixed: a held write now says "nothing was written: '<path>' is outside the project root" with no wrote_to or abs_path (4cf8b9827, src/tools/core/write_ack.rs:144); approve_write is retired (a4fb31280), so one remedy is left. Both are in experiments and in installed bb40a5ffc; usage.db: 3 misleading answers before, 0 after (17 of 18 @ack_ replays succeeded). Still open, ask (2): the grant is the file's parent directory (write_ack.rs:124-127), and no grant covers the root of a sibling repository, so each new directory of the same sibling repository asks for its own handle and grant.
