@@ -96,6 +96,8 @@ Update 2026-11-14: the first branch above is settled, the row is written before 
 
 Update 2026-11-14 (after `01a93680a`): the diagnostics are in place. On the next failure of one of these five tests, read the failing test's captured output first. `rows_for(<tool>): no row after 5.3 s; last read error: …; usage-dropped-rows.log: …` separates the cases: a read error means the read failed; `absent` with `none, every read succeeded…` means the row was never written and the recorder did not report a failed write; a logged `database is locked` line means the write was dropped. Keep that output in the bug before anything else.
 
+Update 2026-12-18: not reproduced on HEAD bb40a5ffc under load. The five tests passed in the whole `--lib` suite (13305 tests) pinned to four cores with 64 `yes` loops (0 failed, 3822 s), and in 3 more loaded iterations of the five alone. That is weak evidence for a failure that came in 2 of 35 unloaded iterations (about 6% each): four clean iterations would pass about 79% of the time at that rate. The entry stays open. The diagnostics of `01a93680a` are the instrument; the next failure of one of the five decides it. Read its captured output first.
+
 ## References
 
 - `src/server/exit_rows_tests.rs`: `rows_for`, `assert_one_row`

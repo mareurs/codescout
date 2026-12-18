@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: wontfix
 title: eight lib tests fail when the suite runs on cores oversubscribed 16 to 1, each through a wall-clock window or a subprocess deadline
+closed: 2026-12-18
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-18 open -> wontfix codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-12-18
 unverified: 'The migrate fix and the seven attribution test fixes are measured. The mutation check for a missing env detects six of the seven attribution tests. For the many-dirty-files test I measured a different mutant: a 1 ms scan timeout makes the hardened test fail 2 of 2. I did not run the missing-env mutant against it, and the old test was not run against the timeout mutant. The LSP test: 1 failure in 3 loaded runs before the change, 0 in 28 after, but the before sample is three runs, the cause of the slow request is unknown, and it is not shown that the new timeout branch ever ran. The scan floor rests on the assumption that history files are append-only; it was checked on one machine only, by the last 200 lines of each file. The history cache and the policy-loop change were shown equal to the old code on this machine''s corpus only, in one frozen run each (the harness sorts gaps, so it cannot see a change in gap order); the 374-gap difference between separate runs was attributed to drift but not traced. The timings were measured on a shared machine under load, one to a few runs each: the policy loop''s 22% is two runs per version. The Rust caller was run end to end once (18.5 s, one sample under load), not as a distribution. The new attribution columns have no data yet, and why hints stopped on 2026-10-20 is unknown. The whole gate was not rerun after rustfmt changed three files; the format check, usage:: and run_command::attribution were. normalize now compares path case exactly, which Windows Path.relative_to did not; Windows support of this engine is unproven. The peer''s sighting of four tests failing once at normal load was not re-checked. Commit 421b0f896 used --no-verify on the user''s approval after a hook flagged output.rs; its checks were run by hand. Join of 2026-11-14 (538 rows, 558 background jobs, 2026-11-07 to 2026-11-14): the slow and timed-out scans cluster where three or more heavy background jobs overlapped (76% of 25 rows above 15 s, against 15% of 344 rows with none and 18% of 169 with one or two), but that is a correlation on one machine and one project; foreground load leaves no record, a job counts as one however heavy, the job records carry a server pid and I did not map pids to sessions (so some counted jobs may belong to the scanning session itself), no scan was run without load, and six stale unfinished job records were left out.'
 ---
 
@@ -258,3 +260,9 @@ All six `timed_out` rows in the range overlapped at least one recorded heavy job
 
 ## References
 - `docs/issues/2026-10-31-a-timed-out-filter-test-fails-in-the-loaded-gate-and-passes-alone.md`
+
+## Closed
+
+Not reproduced on HEAD bb40a5ffc (2026-12-18), under the filing's own load. The whole `--lib` suite (`--no-default-features`, 13305 tests) ran pinned to four cores (60-63) with 64 `yes` loops: 13305 passed, 0 failed, 13 slow, 3822 s. The filing: 5394 tests, 1600 s, 8 failed. All 8 named tests passed, in 0.2 s to 6 s in the full run. A targeted loaded run of the 8 tests plus the 5 usage-row tests of the sibling entry (3 iterations, same load) passed 13 of 13 each time; the LSP test took 48 s once, in the first cold iteration (the request limit is 30 s), and 5.8 s after.
+
+Limits. One full run, as in the filing; the filing ran older code. No cause was found or removed, so `wontfix` here means "not reproducible at the filing's own load", not "fixed". The 8 tests still depend on a clock or a subprocess. If one fails in the gate, file a new entry with its output. A loaded scan on 2026-12-17 (32 loops, `--lib`, 13222 tests) failed only two other tests, fixed in 5441a59ef.
