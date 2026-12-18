@@ -22,12 +22,13 @@ pub const KEY_ARCHIVED: &str = "archived";
 
 /// Frontmatter keys the lifecycle reads itself (`archived` is read by the tree); every other
 /// `extra` key is a declared-field candidate and lands in `EntryMeta::fields`.
-pub(crate) const RESERVED: [&str; 9] = [
+pub(crate) const RESERVED: [&str; 10] = [
     "entry_kind",
     "status_since",
     "created",
     "closed",
     "revisit_by",
+    "revisit_when",
     "valid",
     KEY_ARCHIVED,
     KEY_LOG,
@@ -62,6 +63,9 @@ pub struct EntryMeta {
     pub created: NaiveDate,
     pub closed: Option<NaiveDate>,
     pub revisit_by: Option<NaiveDate>,
+    /// The event a blocked or deferred entry waits on, one trimmed line; with no `revisit_by`, the
+    /// entry falls due on the backstop date of [`revisit_date`].
+    pub revisit_when: Option<String>,
     pub valid: Option<Validity>,
     pub tags: Vec<String>,
     /// The entry's `log` items, oldest first; empty when the key is absent or null.
@@ -84,6 +88,9 @@ pub enum EntryError {
     BadDate { field: &'static str, value: String },
     #[error("`valid` is not a validity: {0:?}")]
     BadValidity(String),
+    /// `revisit_when` is not one non-empty line of text.
+    #[error("`revisit_when` must be one non-empty line, the event the entry waits on: {0:?}")]
+    BadRevisitWhen(String),
     #[error("{0}")]
     BadLog(String),
     /// An item of `anchors` does not read as an anchor: the number is its 1-based position.
@@ -164,6 +171,18 @@ pub fn parse_entry(fm: &Frontmatter) -> Result<EntryMeta, Vec<EntryError>> {
     };
     let closed = optional_date("closed");
     let revisit_by = optional_date("revisit_by");
+    let revisit_when = match present(fm, "revisit_when") {
+        None => None,
+        Some(Value::String(s)) if !s.trim().is_empty() && !s.contains(['\n', '\r']) => {
+            Some(s.trim().to_string())
+        }
+        Some(v) => {
+            errs.push(EntryError::BadRevisitWhen(
+                scalar_text(v).unwrap_or_else(|| v.to_string()),
+            ));
+            None
+        }
+    };
 
     let valid = match present(fm, "valid") {
         None => None,
@@ -258,6 +277,7 @@ pub fn parse_entry(fm: &Frontmatter) -> Result<EntryMeta, Vec<EntryError>> {
                 created,
                 closed,
                 revisit_by,
+                revisit_when,
                 valid,
                 tags: fm.tags.clone(),
                 log,
@@ -292,7 +312,7 @@ pub enum EntryProblem {
         /// The statuses of the kind's type, sorted.
         allowed: Vec<String>,
     },
-    #[error("status {status:?} needs a revisit_by date")]
+    #[error("status {status:?} needs a revisit_by date or a revisit_when event")]
     RevisitMissing { status: String },
     #[error("status {status:?} is terminal but the entry has no closed date")]
     ClosedMissing { status: String },
@@ -346,6 +366,27 @@ pub fn revisit_due(
         return None;
     }
     revisit_by.filter(|by| *by < today)
+}
+
+/// Days after `status_since` that an entry waiting on an event (`revisit_when`, no `revisit_by`)
+/// falls due when its collection declares no `stale_after`.
+pub const REVISIT_WHEN_BACKSTOP_DAYS: u32 = 90;
+
+/// The one revisit date of an entry: `revisit_by` when written; else, for an entry that names the
+/// event it waits on, `status_since` plus the collection's `stale_after` days (or
+/// [`REVISIT_WHEN_BACKSTOP_DAYS`]); else none. A date past the calendar's end is none: never due.
+pub fn revisit_date(
+    revisit_by: Option<NaiveDate>,
+    revisit_when: Option<&str>,
+    status_since: NaiveDate,
+    stale_after_days: Option<u32>,
+) -> Option<NaiveDate> {
+    if revisit_by.is_some() {
+        return revisit_by;
+    }
+    revisit_when?;
+    let days = stale_after_days.unwrap_or(REVISIT_WHEN_BACKSTOP_DAYS);
+    status_since.checked_add_days(chrono::Days::new(days.into()))
 }
 
 /// Whether `v` has the shape `ty` declares.
@@ -424,7 +465,7 @@ pub fn validate_entry(schema: &CollectionSchema, meta: &EntryMeta) -> Vec<EntryP
                     allowed,
                 });
             }
-            if class.needs_revisit() && meta.revisit_by.is_none() {
+            if class.needs_revisit() && meta.revisit_by.is_none() && meta.revisit_when.is_none() {
                 probs.push(EntryProblem::RevisitMissing { status: status() });
             }
             match (class == StatusClass::Terminal, meta.closed.is_some()) {
@@ -526,6 +567,82 @@ mod tests {
         assert_eq!(due(StatusClass::Blocked, None), None);
         // A deferred entry is subject to the same strict boundary.
         assert_eq!(due(StatusClass::Deferred, Some("2026-11-11")), None);
+    }
+
+    /// Breaks if the backstop is dropped (an event wait never falls due), if the written date stops
+    /// winning over the phrase, or if a huge `stale_after` overflows into a panic.
+    #[test]
+    fn revisit_date_takes_the_written_date_then_the_backstop() {
+        let since = d("2026-11-01");
+        assert_eq!(
+            revisit_date(Some(d("2026-12-01")), Some("x"), since, Some(30)),
+            Some(d("2026-12-01"))
+        );
+        assert_eq!(
+            revisit_date(Some(d("2026-11-20")), None, since, Some(30)),
+            Some(d("2026-11-20"))
+        );
+        assert_eq!(
+            revisit_date(None, Some("x"), since, Some(30)),
+            Some(d("2026-12-01"))
+        );
+        assert_eq!(
+            revisit_date(None, Some("x"), since, None),
+            Some(d("2027-01-30"))
+        );
+        assert_eq!(revisit_date(None, None, since, Some(30)), None);
+        assert_eq!(revisit_date(None, Some("x"), since, Some(u32::MAX)), None);
+    }
+
+    /// Breaks if a blocked entry still needs a date when it names the event it waits on, or if
+    /// the phrase leaks into the declared-field candidates.
+    #[test]
+    fn a_blocked_entry_with_only_revisit_when_is_valid() {
+        let s = schema();
+        let waiting = parse_entry(&fm(&format!(
+            "{BASE}status: waiting\nrevisit_when: the operator rules on X\n"
+        )))
+        .unwrap();
+        assert_eq!(validate_entry(&s, &waiting), vec![]);
+        assert_eq!(
+            waiting.revisit_when.as_deref(),
+            Some("the operator rules on X")
+        );
+        assert!(!waiting.fields.contains_key("revisit_when"));
+    }
+
+    #[test]
+    fn a_blocked_entry_with_neither_key_is_revisit_missing() {
+        let s = schema();
+        let waiting = parse_entry(&fm(&format!("{BASE}status: waiting\n"))).unwrap();
+        let probs = validate_entry(&s, &waiting);
+        assert_eq!(
+            probs,
+            vec![EntryProblem::RevisitMissing {
+                status: "waiting".into()
+            }]
+        );
+        let text = probs[0].to_string();
+        assert!(
+            text.contains("revisit_by") && text.contains("revisit_when"),
+            "{text}"
+        );
+    }
+
+    /// Breaks if a blank or multi-line phrase is accepted as a wait that names nothing.
+    #[test]
+    fn a_blank_or_multiline_revisit_when_is_malformed() {
+        for bad in ["'  '", "\"a\\nb\"", "[a, b]"] {
+            let errs = parse_entry(&fm(&format!(
+                "{BASE}status: waiting\nrevisit_when: {bad}\n"
+            )))
+            .unwrap_err();
+            assert!(
+                errs.iter()
+                    .any(|e| matches!(e, EntryError::BadRevisitWhen(_))),
+                "{bad}: {errs:?}"
+            );
+        }
     }
 
     #[test]
