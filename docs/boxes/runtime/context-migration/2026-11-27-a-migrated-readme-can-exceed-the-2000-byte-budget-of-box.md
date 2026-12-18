@@ -8,7 +8,9 @@ log:
 - '2026-11-27 open created codescout:dfa4dc75-9d90-4fe6-8335-ab8f20db6a07'
 - '2026-12-17 open -> blocked codescout:post-release-d16'
 - '2026-12-17 edited:title codescout:post-release-d16'
-revisit_by: 2027-01-15
+- '2026-12-18 edited:revisit_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-18 edited:revisit_when codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+revisit_when: the operator decides whether trackers check or apply reports the readme body size
 status_since: 2026-12-17
 ---
 

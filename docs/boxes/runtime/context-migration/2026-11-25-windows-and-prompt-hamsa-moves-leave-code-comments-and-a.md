@@ -7,7 +7,9 @@ entry_kind: residual
 log:
 - '2026-11-25 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-12-17 open -> blocked codescout:post-release-d16'
-revisit_by: 2027-01-15
+- '2026-12-18 edited:revisit_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-18 edited:revisit_when codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+revisit_when: the next edit of each commented file, or the E8 sweep
 status_since: 2026-12-17
 ---
 

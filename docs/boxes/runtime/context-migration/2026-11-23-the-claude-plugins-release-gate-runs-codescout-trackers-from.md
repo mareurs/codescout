@@ -7,7 +7,9 @@ entry_kind: friction
 log:
 - '2026-11-23 open created codescout:aac04bfc-277b-441d-9a77-fb82cd05d632'
 - '2026-12-17 open -> blocked codescout:post-release-d16'
-revisit_by: 2027-01-15
+- '2026-12-18 edited:revisit_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-18 edited:revisit_when codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+revisit_when: the operator decides whether the claude-plugins release gate pins a minimum codescout build
 status_since: 2026-12-17
 ---
 

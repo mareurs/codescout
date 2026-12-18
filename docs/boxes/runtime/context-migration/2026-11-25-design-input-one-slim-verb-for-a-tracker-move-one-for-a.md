@@ -7,7 +7,9 @@ entry_kind: lesson
 log:
 - '2026-11-25 open created codescout:166477e8-bb8f-48f9-9305-fb2060dc9977'
 - '2026-12-17 open -> blocked codescout:post-release-d16'
-revisit_by: 2027-01-15
+- '2026-12-18 edited:revisit_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-18 edited:revisit_when codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+revisit_when: the operator decides on trackers move, a first-word status map and sidecar carry
 status_since: 2026-12-17
 ---
 
