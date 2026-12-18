@@ -776,6 +776,8 @@ pub(super) async fn rewrite(
     }
     // The size of the entry against the cap of its box, which `now` and `edit` name in their answer.
     let mut size = Value::Null;
+    // `now` replaces the whole section: when that removed more than it wrote, the answer says so.
+    let mut now_notes: Vec<String> = Vec::new();
     let (entry_key, rel) = match change {
         Some(change) => {
             let done = match change {
@@ -824,6 +826,19 @@ pub(super) async fn rewrite(
             };
             if matches!(change, Change::Now { .. } | Change::Edit { .. }) {
                 size = size_fields(&answer);
+            }
+            if let (Change::Now { text }, Some(old)) = (&change, answer.get("replaced_now")) {
+                let path = located.as_ref().map_or_else(
+                    || located_by(root, &answer).1,
+                    |(_, rel)| rel.clone(),
+                );
+                now_notes.push(format!(
+                    "replaced a Now section of {} paragraphs ({} bytes) with {} bytes; `now` \
+                     replaces the whole section, and `git diff -- {path}` shows what it removed",
+                    old["paragraphs"],
+                    old["bytes"],
+                    text.trim().len()
+                ));
             }
             // A set that moved the status says so after the key, as `provenance` does; a `ref`
             // value it read as a bare key is named on a line of its own.
@@ -923,10 +938,11 @@ pub(super) async fn rewrite(
         // `Commit` is for new files: a changed entry is never committed here.
         Step::Line | Step::Commit(_) => changed(json, key, verb, &entry_key, &rels, size),
     };
-    match &attach {
+    let out = match &attach {
         Some(step) => with_files(out, json, step, key, &entry_key, &rel, true, batched),
         None => out,
-    }
+    };
+    super::super::read::with_notes(out, &now_notes, json)
 }
 
 /// The answer of an `edit` that changed no entry file: the key of the entry, as [`changed`] puts it
@@ -1561,8 +1577,14 @@ mod tests {
             format!("M {CACHE}")
         );
         // `--json` carries the same line.
-        let out =
-            rewrite_through(&door, "now", &["cache", "{\"text\": \"again\"}"], "", true).await;
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["cache", "{\"text\": \"again, longer\"}"],
+            "",
+            true,
+        )
+        .await;
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(
             v,
@@ -3968,6 +3990,50 @@ mod tests {
                 notes.len() == 1 && notes[0].starts_with("ignored -:"),
                 "{args:?}: {notes:?}"
             );
+        }
+    }
+
+    // `now` replaces the whole section. A shorter text than the one it replaces may delete recorded
+    // history, so the answer says what it removed and where to see it.
+    // docs/boxes/quality/frictions/2026-12-18-box-now-replaces-a-now-section-of-several-paragraphs-with-no.md
+    #[tokio::test]
+    async fn now_that_replaces_a_longer_section_says_what_it_removed() {
+        const HISTORY: &str = "## Goal\n\nkeep me\n\n## Now\n\nreplayed on day one, commit abc\n\nreplayed on day two, commit def\n";
+        let r = box_with_cache(HISTORY);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "now", &["cache", "short"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "note: replaced a Now section of 2 paragraphs (64 bytes) with 5 bytes; `now` replaces the whole section, and `git diff -- {CACHE}` shows what it removed"
+            )),
+            "{out:?}"
+        );
+        // Under `--json` the note is a field of the object.
+        let r = box_with_cache(HISTORY);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "now", &["cache", "short"], "", true).await;
+        let v: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+        assert!(
+            v["notes"][0]
+                .as_str()
+                .unwrap()
+                .starts_with("replaced a Now section of 2 paragraphs"),
+            "{v}"
+        );
+        // A text as long as the old one or longer, and a section that did not exist: no note.
+        for (body, text) in [
+            (
+                HISTORY,
+                "a new state that is longer than the two paragraphs of history it replaces",
+            ),
+            ("## Goal\n\nkeep me\n", "short"),
+        ] {
+            let r = box_with_cache(body);
+            let door = FakeDoor::new(&r);
+            let out = rewrite_through(&door, "now", &["cache", text], "", false).await;
+            assert_eq!(out.code, 0, "{out:?}");
+            assert!(!out.stdout.contains("note: replaced"), "{text}: {out:?}");
         }
     }
 

@@ -5585,7 +5585,14 @@ mod tests {
         let r = batched_box_with_cache(GOAL_AND_NOW);
         let head = git(r.path(), &["rev-parse", "HEAD"]);
         let door = FakeDoor::new(&r);
-        let out = rewrite_through(&door, "now", &["cache", "{\"text\": \"x\"}"], "", false).await;
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["cache", "{\"text\": \"fresh state\"}"],
+            "",
+            false,
+        )
+        .await;
         assert_eq!(
                 out.stdout,
                 format!(
@@ -5607,7 +5614,7 @@ mod tests {
             &door,
             &rec("s1"),
             "now",
-            &["cache", "{\"text\": \"x\"}"],
+            &["cache", "{\"text\": \"fresh state\"}"],
             "",
             false,
         )

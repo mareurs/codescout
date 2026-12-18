@@ -283,6 +283,51 @@ fn project_root(args: &BoxArgs, cwd: &Path) -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))
 }
 
+/// The root of a `--project` that is another repository than the cwd's, else `None`. The Stop hook
+/// flushes every checkout of the cwd's repository (they share one git common dir), so only another
+/// repository stays unflushed at the end of the turn.
+fn foreign_project(project: Option<&Path>, cwd: &Path, root: &Path) -> Option<PathBuf> {
+    project?;
+    let here = crate::librarian::lifecycle::resident::checkout_id(cwd).ok();
+    let there = crate::librarian::lifecycle::resident::checkout_id(root).ok()?;
+    (here.as_deref() != Some(there.as_str())).then(|| root.to_path_buf())
+}
+
+/// A batched write into a foreign repository prints the flush to run in place of the plain pending
+/// line, since no hook of this turn commits that repository. Under `--json` the command is the
+/// `flush` key.
+fn with_foreign_pending(mut out: Outcome, foreign: Option<&Path>, json: bool) -> Outcome {
+    let Some(root) = foreign else { return out };
+    let command = format!(
+        "codescout box --project {} flush",
+        promote::quoted(&root.to_string_lossy())
+    );
+    if json {
+        if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(out.stdout.trim()) {
+            if v["pending"] == json!(true) {
+                v["flush"] = json!(command);
+                out.stdout = format!("{v}\n");
+            }
+        }
+        return out;
+    }
+    let line = format!(
+        "pending: no hook of this turn commits the repository of --project; run {command}\n"
+    );
+    out.stdout = out
+        .stdout
+        .split_inclusive('\n')
+        .map(|l| {
+            if l.trim_end_matches('\n') == record::PENDING {
+                line.clone()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    out
+}
+
 fn show(
     args: &BoxArgs,
     root: &Path,
@@ -1669,6 +1714,12 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         )
     };
     done.outcome = with_reading(done.outcome, reading, wants_json(&args));
+    if args.project.is_some() && done.outcome.stdout.contains("pending") {
+        let foreign = resolved_root
+            .as_deref()
+            .and_then(|r| foreign_project(args.project.as_deref(), &cwd, r));
+        done.outcome = with_foreign_pending(done.outcome, foreign.as_deref(), wants_json(&args));
+    }
     pending::attach(&args, &mut done.outcome, &sweep_lines);
     pending::attach_lines(&args, &mut done.outcome, "skeleton", &skeleton_lines);
     pending::attach_lines(
@@ -1950,6 +2001,82 @@ mod tests {
         assert_eq!(out.code, 0, "find after the move: {}", out.stdout);
         assert!(out.stdout.contains("okapi-sighting-note"), "{}", out.stdout);
         assert!(out.stdout.contains("harness/evals/old"), "{}", out.stdout);
+    }
+
+    // A `--project` write into another repository: no Stop hook of this session flushes it, so the
+    // pending line names the flush to run. A linked worktree of the same repository is flushed by
+    // the hook (it flushes every checkout of the cwd's repository) and keeps the plain line.
+    // docs/boxes/quality/bugs/2026-12-18-a-project-box-write-says-pending-committed-at-the-end-of-the.md
+    #[test]
+    fn a_project_write_into_another_repository_names_the_flush_to_run() {
+        let git = |dir: &Path, args: &[&str]| {
+            let mut cmd = std::process::Command::new("git");
+            cmd.current_dir(dir)
+                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+                .args(args);
+            for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+                cmd.env_remove(var);
+            }
+            assert!(cmd.status().unwrap().success(), "git {args:?}");
+        };
+        let here = Repo::new();
+        let there = Repo::new();
+        let root = there.path();
+        let given = Some(Path::new("elsewhere"));
+        assert_eq!(
+            foreign_project(given, here.path(), root).as_deref(),
+            Some(root)
+        );
+        assert_eq!(
+            foreign_project(None, here.path(), root),
+            None,
+            "no --project"
+        );
+        assert_eq!(
+            foreign_project(given, root, root),
+            None,
+            "the same checkout"
+        );
+        git(root, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        let linked = tempfile::tempdir().unwrap();
+        let wt = linked.path().join("wt");
+        git(root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        assert_eq!(foreign_project(given, &wt, root), None, "a linked worktree");
+
+        let command = format!(
+            "codescout box --project {} flush",
+            promote::quoted(&root.to_string_lossy())
+        );
+        let pending = |stdout: String| Outcome { code: 0, stdout };
+        let out = with_foreign_pending(
+            pending(format!("2026-12-18-a\n{}\n", record::PENDING)),
+            Some(root),
+            false,
+        );
+        assert_eq!(
+            out.stdout,
+            format!(
+                "2026-12-18-a\npending: no hook of this turn commits the repository of --project; run {command}\n"
+            )
+        );
+        let out = with_foreign_pending(
+            pending("{\"done\":true,\"pending\":true}\n".into()),
+            Some(root),
+            true,
+        );
+        let v: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+        assert_eq!(v["flush"], serde_json::json!(command), "{v}");
+        // Not foreign, or nothing pending: the answer is unchanged.
+        let plain = format!("2026-12-18-a\n{}\n", record::PENDING);
+        assert_eq!(
+            with_foreign_pending(pending(plain.clone()), None, false).stdout,
+            plain
+        );
+        let committed = "{\"done\":true,\"commit\":\"git add\"}\n".to_string();
+        assert_eq!(
+            with_foreign_pending(pending(committed.clone()), Some(root), true).stdout,
+            committed
+        );
     }
 
     /// `box list <collection>` is what an agent types after `git branch list` or `ls <dir>`. The word
