@@ -337,7 +337,7 @@ fn source_of(root: &Path, key: &str, entry: &str) -> Result<Source, Refusal> {
     }
     let all = rows(&loaded);
     let row = resolve(&all, entry, key).map_err(Refusal::new)?;
-    if let Some(r) = lands_elsewhere(&all, row) {
+    if let Some(r) = lands_elsewhere(row) {
         return Err(r);
     }
     let (entry_key, status) = (row.node.key.as_str(), &row.node.meta.status);
@@ -1104,7 +1104,7 @@ async fn deliver(
         Placed::File(_) => stay = files,
         _ => {}
     }
-    box_close_with(door, key, &source.title, PROMOTED, Some(&line), &planned)
+    box_close_with(door, key, &source.key, PROMOTED, Some(&line), &planned)
         .await
         .map_err(|e| {
             let parts: Vec<&str> = filed.iter().skip(1).map(|f| f.rel.as_str()).collect();

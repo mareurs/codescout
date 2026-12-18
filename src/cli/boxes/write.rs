@@ -18,8 +18,8 @@
 //!
 //! `now <entry>`, `edit <entry>` and `close <entry> <status>` change an entry that exists. The entry
 //! is named as `show` names it ([`resolve`]: a key, a fragment of a key or of the title; a tie is
-//! refused and listed), and the box function is given its title, so a write that would reach
-//! another entry than the one named (two entries of one title, an archived entry) is refused first
+//! refused and listed), and the box function is given its key, which names it even when another
+//! entry has its title; an archived entry, which no box function reaches, is refused first
 //! ([`lands_elsewhere`]). `now` takes `--text body -` (raw) or `{"text": …}`; `edit` takes
 //! `--old T --new T` or `{"old": …, "new": …}` for the body, or `{"title": …, "fields": {…},
 //! "status": …}` (or `--status S`) for the frontmatter (a `null` field is deleted; `status` is one
