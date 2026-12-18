@@ -166,15 +166,18 @@ def scan_paths(
     for rel in paths:
         m_path = path_re.search(rel)
         if m_path:
-            violations.append(f"path {rel}: matches private token")
+            violations.append(f"path {rel}: matches private token `{m_path.group(0)}`")
 
         raw = _read_staged_blob(root, rel) if staged else _read_tracked_bytes(root, rel)
         if raw is None or b"\x00" in raw:
             continue
         text = raw.decode("utf-8", errors="replace")
         for lineno, line in enumerate(text.splitlines(), 1):
-            if content_re.search(line):
-                violations.append(f"content {rel}:{lineno}: matches private token")
+            m_line = content_re.search(line)
+            if m_line:
+                violations.append(
+                    f"content {rel}:{lineno}: matches private token `{m_line.group(0)}`"
+                )
                 # Report at most 5 hits per file to keep output concise.
                 if sum(1 for v in violations if v.startswith(f"content {rel}:")) >= 5:
                     break
