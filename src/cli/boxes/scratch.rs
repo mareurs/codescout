@@ -26,7 +26,7 @@ use super::record::Recorder;
 use super::templates;
 use super::{not_done, write, BoxArgs, Session};
 use crate::cli::hot_view::{one_line, Outcome};
-use crate::cli::text_fields::read_source;
+use crate::cli::text_fields::read_text;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::box_folder::box_keys;
 use crate::librarian::lifecycle::collection::{
@@ -355,19 +355,23 @@ fn value_of(args: &[String], i: usize) -> Result<String, String> {
         .ok_or_else(|| format!("`{}` needs a value", args[i]))
 }
 
-/// The `--text <field> <source>` at `args[i]` for the one field `field`: the text it reads.
-fn text_of(args: &[String], i: usize, field: &str, stdin: &mut dyn Read) -> Result<String, String> {
-    let (Some(given), Some(source)) = (args.get(i + 1), args.get(i + 2)) else {
+/// The `--text` at `args[i]` for the one field `field`, read as every box verb reads it
+/// ([`write::text_arg_for`]): the text it reads and how many arguments it took.
+fn text_of(
+    args: &[String],
+    i: usize,
+    field: &'static str,
+    notes: &mut Vec<String>,
+    stdin: &mut dyn Read,
+) -> Result<(String, usize), String> {
+    let (arg, used) = write::text_arg_for(args, i, Some(field), notes)?;
+    if arg.field != field {
         return Err(format!(
-            "`--text` needs a field and a source: --text {field} - (`-` is stdin)"
-        ));
-    };
-    if given != field {
-        return Err(format!(
-            "this verb takes `--text {field} <source>`, not the field {given:?}; give --text {field} -"
+            "this verb takes `--text {field} <source>`, not the field {:?}; give --text {field} -",
+            arg.field
         ));
     }
-    read_source(source, stdin)
+    Ok((read_text(&arg, stdin)?, used))
 }
 
 impl Scratch<'_> {
@@ -492,8 +496,9 @@ impl Scratch<'_> {
                         i += 2;
                     }
                     "--text" => {
-                        body = Some(text_of(args, i, "body", stdin)?);
-                        i += 3;
+                        let (text, used) = text_of(args, i, "body", &mut notes, stdin)?;
+                        body = Some(text);
+                        i += used;
                     }
                     word if title.is_none() && !word.starts_with('-') => {
                         notes.push(format!("read {word:?} as the title"));
@@ -685,14 +690,17 @@ impl Scratch<'_> {
     fn close(&self, args: &[String], stdin: &mut dyn Read) -> Result<Outcome, anyhow::Error> {
         let mut words = Vec::new();
         let mut reason = None;
+        let mut notes = Vec::new();
         let mut i = 0;
         while i < args.len() {
             if args[i] == "--text" {
-                match text_of(args, i, "reason", stdin) {
-                    Ok(text) => reason = Some(text),
+                match text_of(args, i, "reason", &mut notes, stdin) {
+                    Ok((text, used)) => {
+                        reason = Some(text);
+                        i += used;
+                    }
                     Err(why) => return Ok(not_done(self.json, &why)),
                 }
-                i += 3;
             } else {
                 words.push(args[i].as_str());
                 i += 1;
@@ -751,7 +759,11 @@ impl Scratch<'_> {
         } else {
             format!("{} {status}\n", found.key)
         };
-        Ok(Outcome { code: 0, stdout })
+        Ok(read::with_notes(
+            Outcome { code: 0, stdout },
+            &notes,
+            self.json,
+        ))
     }
 
     /// `promote <entry> [--to <box>/<collection>] [--kind K] [--<field> V]...`: the entry, whole,
@@ -794,15 +806,16 @@ impl Scratch<'_> {
                     }
                 }
                 "--text" => {
-                    if let Err(why) = write::text_arg(args, i) {
-                        return Ok(not_done(self.json, &why));
-                    }
+                    let used = match write::text_arg_for(args, i, None, &mut Vec::new()) {
+                        Ok((_, used)) => used,
+                        Err(why) => return Ok(not_done(self.json, &why)),
+                    };
                     notes.push(format!(
                         "ignored `--text {} {}`: a scratch entry is promoted whole",
                         read::clipped(&args[i + 1]),
                         read::clipped(&args[i + 2])
                     ));
-                    i += 3;
+                    i += used;
                 }
                 _ if wanted.is_none() && !arg.starts_with('-') => {
                     wanted = Some(arg.to_string());
@@ -3104,6 +3117,91 @@ mod tests {
         let out = t.call(&session("s-1"), &["end"], "").await;
         assert_eq!(out.code, 0, "{out:?}");
         assert!(!t.dir("s-1").exists(), "the box is removed");
+    }
+
+    // mutation: `close` reads `--text body -` as the field `body` and refuses, or drops the note.
+    #[tokio::test]
+    async fn scratch_close_reads_text_body_dash_as_the_reason() {
+        let t = T::new();
+        let key = t.add("s-1", "Open").await;
+        let out = t
+            .call(
+                &session("s-1"),
+                &["close", &key, "dropped", "--text", "body", "-"],
+                "gone\n",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = std::fs::read_to_string(t.entry_path("s-1", &key)).unwrap();
+        assert!(text.ends_with("## Closed\n\ngone\n"), "{text}");
+        let notes: Vec<&str> = out
+            .stdout
+            .lines()
+            .filter(|l| l.starts_with("note: "))
+            .collect();
+        assert_eq!(notes.len(), 1, "{out:?}");
+        assert!(
+            notes[0].contains("`--text body`") && notes[0].contains("`--text reason`"),
+            "{out:?}"
+        );
+        // A lone `-` is the reason too, and a lone field name has no source.
+        let other = t.add("s-1", "Other").await;
+        let out = t
+            .call(
+                &session("s-1"),
+                &["close", &other, "done", "--text", "-"],
+                "ok\n",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let third = t.add("s-1", "Third").await;
+        let before = std::fs::read(t.entry_path("s-1", &third)).unwrap();
+        let out = t
+            .call(
+                &session("s-1"),
+                &["close", &third, "done", "--text", "reason"],
+                "x\n",
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("has no source"), "{out:?}");
+        assert_eq!(std::fs::read(t.entry_path("s-1", &third)).unwrap(), before);
+    }
+
+    // mutation: `add` refuses a lone literal after `--text`, or loses its note.
+    #[tokio::test]
+    async fn scratch_add_takes_a_lone_literal_body() {
+        let t = T::new();
+        // The first add of a session makes the box and says so: start from a box that exists.
+        t.add("s-1", "Seed").await;
+        let out = t
+            .call(
+                &session("s-1"),
+                &["add", "--title", "Plain", "--text", "a body"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap().to_string();
+        let text = std::fs::read_to_string(t.entry_path("s-1", &key)).unwrap();
+        assert!(text.contains("a body"), "{text}");
+        let notes: Vec<&str> = out
+            .stdout
+            .lines()
+            .filter(|l| l.starts_with("note: "))
+            .collect();
+        assert_eq!(notes.len(), 1, "{out:?}");
+        assert!(notes[0].contains("next time: `--text body -`"), "{out:?}");
+        // `--json`: the same note, as an item of `notes`.
+        let out = t
+            .call_json(
+                &session("s-1"),
+                &["add", "--title", "Json", "--text", "a body"],
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["notes"].as_array().map(Vec::len), Some(1), "{v}");
     }
 
     // mutation: ignore `--session`, or read it for `add` too.

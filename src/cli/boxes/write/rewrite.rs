@@ -21,7 +21,7 @@ use super::super::record::{
 };
 use super::{
     attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg, no_value_note,
-    pending_answer_with, project_flag, refusal_of, refused, size_fields, take_last, text_arg,
+    pending_answer_with, project_flag, refusal_of, refused, size_fields, take_last, text_arg_for,
     unknown_box, Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
@@ -144,13 +144,6 @@ struct RewriteArgs {
     untag: Vec<String>,
 }
 
-/// Whether the `--text` at `args[i]` is `--text -`: the dash and nothing after it that could be a
-/// source (the end of the arguments, or the next flag).
-fn lone_dash_text(args: &[String], i: usize) -> bool {
-    args.get(i + 1).is_some_and(|a| a == "-")
-        && args.get(i + 2).is_none_or(|next| next.starts_with("--"))
-}
-
 /// Read the arguments of `verb`: the entry, the status after it (`close`), `--old`, `--new` and
 /// `--status` (`edit`), `--text`, `--encoded` and one JSON object. A repeated `--old` and `--new` are
 /// further pairs of the body edit, and a different number of the two is refused; any other flag given
@@ -210,18 +203,15 @@ fn rewrite_flags(
                 }
                 i += 1;
             }
-            "--text" if matches!(verb, RewriteVerb::Now) && lone_dash_text(args, i) => {
-                // `--text -` with no source: the text of `now` has one field, `body`, and `-` is stdin.
-                a.texts.push(TextArg {
-                    field: "body".to_string(),
-                    source: "-".to_string(),
-                });
-                notes.push("read `--text -` as `--text body -`: the text on stdin".to_string());
-                i += 2;
-            }
             "--text" => {
-                a.texts.push(text_arg(args, i)?);
-                i += 3;
+                let single = match verb {
+                    RewriteVerb::Now => Some("body"),
+                    RewriteVerb::Close => Some("reason"),
+                    RewriteVerb::Edit => None,
+                };
+                let (text, used) = text_arg_for(args, i, single, notes)?;
+                a.texts.push(text);
+                i += used;
             }
             _ if is_attach(arg) => {
                 let (path, used) = attach_arg(args, i, notes);
@@ -283,6 +273,7 @@ fn rewrite_flags(
                     a.texts.push(TextArg {
                         field: "body".to_string(),
                         source: "-".to_string(),
+                        inline: false,
                     });
                     notes.push("read `-` as the text on stdin".to_string());
                 } else {
@@ -2435,6 +2426,162 @@ mod tests {
             "nothing was written"
         );
         assert_eq!(door.calls(), Vec::<Value>::new(), "the door was not asked");
+    }
+
+    /// `now` or `close` through `door` as [`now`] and [`close`] run it, with the notes of the parse
+    /// added to the answer.
+    async fn noted_through(
+        door: &FakeDoor,
+        verb: RewriteVerb,
+        args: &[&str],
+        stdin: &str,
+        json: bool,
+    ) -> Outcome {
+        let mut parse_notes = Vec::new();
+        match rewrite_args(
+            door.root(),
+            "k",
+            verb,
+            &strings(args),
+            &mut stdin.as_bytes(),
+            &mut parse_notes,
+        ) {
+            Ok(rw) => {
+                let out = rewrite(door, "k", &rw, json, &Recorder::none(), &mut Vec::new()).await;
+                super::super::super::read::with_notes(out, &parse_notes, json)
+            }
+            Err(r) => refused(json, &r),
+        }
+    }
+
+    /// The lines of `out` that are notes.
+    fn note_lines(out: &Outcome) -> Vec<&str> {
+        out.stdout
+            .lines()
+            .filter(|l| l.starts_with("note: "))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn close_reads_a_lone_text_dash_as_the_reason() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = noted_through(
+            &door,
+            RewriteVerb::Close,
+            &["cache", "done", "--text", "-"],
+            "why\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = file_text(&r, CACHE);
+        assert!(text.contains("\nstatus: done\n"), "{text}");
+        assert!(text.ends_with("## Closed\n\nwhy\n"), "{text}");
+        let notes = note_lines(&out);
+        assert_eq!(notes.len(), 1, "{out:?}");
+        assert!(notes[0].contains("--text reason -"), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn close_reads_text_body_dash_as_the_reason() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = noted_through(
+            &door,
+            RewriteVerb::Close,
+            &["cache", "done", "--text", "body", "-"],
+            "why\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            file_text(&r, CACHE).ends_with("## Closed\n\nwhy\n"),
+            "the reason is the text"
+        );
+        let notes = note_lines(&out);
+        assert_eq!(notes.len(), 1, "{out:?}");
+        assert!(
+            notes[0].contains("`--text body`") && notes[0].contains("`--text reason`"),
+            "{out:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn close_takes_a_lone_literal_as_the_reason_and_says_so_in_json() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = noted_through(
+            &door,
+            RewriteVerb::Close,
+            &["cache", "done", "--text", "probe finished"],
+            "",
+            true,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        let notes = v["notes"].as_array().expect("notes");
+        assert_eq!(notes.len(), 1, "{v}");
+        assert!(
+            notes[0]
+                .as_str()
+                .unwrap()
+                .contains("next time: `--text reason -`"),
+            "{v}"
+        );
+        assert!(
+            file_text(&r, CACHE).ends_with("## Closed\n\nprobe finished\n"),
+            "the literal is the reason, as it was given"
+        );
+    }
+
+    #[tokio::test]
+    async fn close_refuses_a_lone_field_name_and_writes_nothing() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        for word in ["reason", "body", "text"] {
+            let out = noted_through(
+                &door,
+                RewriteVerb::Close,
+                &["cache", "done", "--text", word],
+                "why\n",
+                false,
+            )
+            .await;
+            assert_eq!(out.code, 2, "{word}: {out:?}");
+            assert!(out.stdout.contains("has no source"), "{word}: {out:?}");
+        }
+        assert_eq!(
+            file_text(&r, CACHE),
+            GOAL_AND_NOW_FILE,
+            "nothing was written"
+        );
+    }
+
+    #[tokio::test]
+    async fn now_still_reads_a_lone_dash_as_its_text() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = noted_through(
+            &door,
+            RewriteVerb::Now,
+            &["cache", "--text", "-"],
+            "fresh state\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = file_text(&r, CACHE);
+        assert!(text.contains("## Now\n\nfresh state\n"), "{text}");
+        assert!(!text.contains("old state"), "{text}");
+        let notes = note_lines(&out);
+        assert_eq!(notes.len(), 1, "{out:?}");
+        assert_eq!(
+            notes[0], "note: read `--text -` as `--text body -`",
+            "{out:?}"
+        );
     }
 
     #[test]

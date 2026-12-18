@@ -16,8 +16,10 @@ use std::io::Read;
 pub(crate) struct TextArg {
     /// A bare top-level key or a JSON Pointer.
     pub(crate) field: String,
-    /// `-` (stdin) or a file path.
+    /// `-` (stdin) or a file path; with `inline`, the text itself.
     pub(crate) source: String,
+    /// `source` is the text itself, not a place to read it from.
+    pub(crate) inline: bool,
 }
 
 /// The first control character the guard found.
@@ -39,7 +41,10 @@ const KEYS_SHOWN: usize = 10;
 
 /// Refuse a second reader of stdin, by name, before anything is read.
 pub(crate) fn check_stdin_use(input_is_stdin: bool, texts: &[TextArg]) -> Result<(), String> {
-    let stdin_texts: Vec<&TextArg> = texts.iter().filter(|t| t.source == "-").collect();
+    let stdin_texts: Vec<&TextArg> = texts
+        .iter()
+        .filter(|t| !t.inline && t.source == "-")
+        .collect();
     if input_is_stdin {
         if let Some(text) = stdin_texts.first() {
             return Err(format!(
@@ -80,6 +85,15 @@ pub(crate) fn read_source(source: &str, stdin: &mut dyn Read) -> Result<String, 
             e.utf8_error().valid_up_to()
         )
     })
+}
+
+/// The text of `arg`: the text itself when it is `inline`, else what [`read_source`] reads.
+pub(crate) fn read_text(arg: &TextArg, stdin: &mut dyn Read) -> Result<String, String> {
+    if arg.inline {
+        Ok(arg.source.clone())
+    } else {
+        read_source(&arg.source, stdin)
+    }
 }
 
 /// The normalized JSON Pointer a `--text` field names (`body` and `/body` both give `/body`),
@@ -508,10 +522,12 @@ mod tests {
             TextArg {
                 field: "body".into(),
                 source: "-".into(),
+                inline: false,
             },
             TextArg {
                 field: "/patch/x".into(),
                 source: "-".into(),
+                inline: false,
             },
         ];
         let err = check_stdin_use(false, &texts).expect_err("two stdin sources");
@@ -523,6 +539,7 @@ mod tests {
         let texts = vec![TextArg {
             field: "body".into(),
             source: "-".into(),
+            inline: false,
         }];
         let err = check_stdin_use(true, &texts).expect_err("input and text both read stdin");
         assert!(err.contains("body"), "{err}");
@@ -534,16 +551,19 @@ mod tests {
             TextArg {
                 field: "body".into(),
                 source: "-".into(),
+                inline: false,
             },
             TextArg {
                 field: "x".into(),
                 source: "x.md".into(),
+                inline: false,
             },
         ];
         assert!(check_stdin_use(false, &one).is_ok());
         let files = vec![TextArg {
             field: "body".into(),
             source: "b.md".into(),
+            inline: false,
         }];
         assert!(check_stdin_use(true, &files).is_ok());
         assert!(check_stdin_use(true, &[]).is_ok());

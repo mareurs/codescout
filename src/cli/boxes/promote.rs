@@ -49,10 +49,10 @@ use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
     consume_field_flag, context_of, ignored_note, lands_elsewhere, no_value_note, project_flag,
-    refusal_of, refused, take_last, text_arg, unknown_box, Refusal,
+    refusal_of, refused, take_last, text_arg_for, unknown_box, Refusal,
 };
 use crate::cli::hot_view::Outcome;
-use crate::cli::text_fields::read_source;
+use crate::cli::text_fields::read_text;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, resolve as address_of};
 use crate::librarian::lifecycle::entry::{missing_required_entry_fields, validate_entry_fields};
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
@@ -123,7 +123,7 @@ fn parse(
         }
         match arg {
             "--text" => {
-                let text = text_arg(args, i)?;
+                let (text, used) = text_arg_for(args, i, Some("body"), notes)?;
                 if text.field != "body" {
                     notes.push(format!(
                         "ignored `--text {}`: the only text of `promote` is `body`",
@@ -133,9 +133,9 @@ fn parse(
                     if body_source.is_some() {
                         notes.push("`--text body` was given twice; used the last".to_string());
                     }
-                    body_source = Some(text.source);
+                    body_source = Some(text);
                 }
-                i += 3;
+                i += used;
             }
             "--project" => return Err(Refusal::new(project_flag("promote"))),
             flag if flag.starts_with("--") => {
@@ -202,7 +202,7 @@ fn parse(
         )),
     };
     let body = match body_source {
-        Some(source) => Some(read_source(&source, stdin).map_err(Refusal::new)?),
+        Some(text) => Some(read_text(&text, stdin).map_err(Refusal::new)?),
         None => None,
     };
     Ok(PromoteArgs {
@@ -1992,6 +1992,34 @@ mod tests {
         let target = text_of(&r, "docs/boxes/t/t/2026-11-22-cache-rule.md");
         assert!(target.contains("title: \"Cache rule\""), "{target}");
         assert!(target.contains("Always cache.\n"), "{target}");
+        assert!(!target.contains("Cache everything."), "{target}");
+    }
+
+    #[tokio::test]
+    async fn promote_reads_a_lone_text_dash_as_the_body() {
+        let r = boxes();
+        let door = PromoteDoor::new(&r);
+        let mut notes = Vec::new();
+        let parsed = parse(
+            &strings(&["cache", "--to", "t", "--text", "-"]),
+            &mut "From stdin.\n".as_bytes(),
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(parsed.body.as_deref(), Some("From stdin.\n"));
+        assert_eq!(notes, ["read `--text -` as `--text body -`"]);
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to", "t", "--text", "-"],
+            "From stdin.\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap();
+        let target = text_of(&r, &format!("docs/boxes/t/t/{key}.md"));
+        assert!(target.contains("From stdin.\n"), "{target}");
         assert!(!target.contains("Cache everything."), "{target}");
     }
 

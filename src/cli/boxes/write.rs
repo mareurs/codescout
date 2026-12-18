@@ -67,7 +67,7 @@ use super::run_verb::{commit_reason, conclude, files_in, VerbRun};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::cli::text_fields::{
     apply_text, check_stdin_use, find_control_escape, guard_refusal, parse_error_hint, read_source,
-    TextArg,
+    read_text, TextArg,
 };
 use crate::error::RecoverableError;
 use crate::librarian::identity::key::Key;
@@ -258,17 +258,93 @@ struct Source<'a> {
     none_given: &'static str,
 }
 
-/// The `--text FIELD SOURCE` at `args[i]`, or why it is refused.
-pub(super) fn text_arg(args: &[String], i: usize) -> Result<TextArg, String> {
-    let (Some(field), Some(source)) = (args.get(i + 1), args.get(i + 2)) else {
-        return Err(
-            "`--text` needs a field and a source: --text FIELD SOURCE (`-` is stdin)".to_string(),
-        );
+/// The names a `--text` field takes for the text of a verb: the one text of `add`, `now` and
+/// `promote` is `body`, that of `close` and `reaffirm` is `reason`.
+pub(super) const TEXT_FIELD_NAMES: [&str; 3] = ["body", "reason", "text"];
+
+/// The `--text` at `args[i]`, read by one grammar for every verb, and how many arguments it took.
+/// `single` is the one text field of the verb, when it has one. The forms, in this order, with
+/// `next` = `args[i + 2]` and "a source" = present, no flag and no JSON argument:
+///
+/// 1. no `args[i + 1]`: refused.
+/// 2. `next` is a source: `--text FIELD SOURCE`; a field of [`TEXT_FIELD_NAMES`] other than
+///    `single` is read as `single`, with a note. Three arguments.
+/// 3. no `single`: refused, as before.
+/// 4. `--text -`: stdin, as the one field.
+/// 5. a lone field name, and 6. a lone path that exists: refused, for two readings fit.
+/// 7. otherwise the text itself, as the one field, with a note that names the form to use.
+pub(super) fn text_arg_for(
+    args: &[String],
+    i: usize,
+    single: Option<&'static str>,
+    notes: &mut Vec<String>,
+) -> Result<(TextArg, usize), String> {
+    let needs =
+        || "`--text` needs a field and a source: --text FIELD SOURCE (`-` is stdin)".to_string();
+    let Some(v) = args.get(i + 1) else {
+        return Err(needs());
     };
-    Ok(TextArg {
-        field: field.clone(),
-        source: source.clone(),
-    })
+    let is_source = |a: &String| !a.starts_with("--") && !is_json_arg(a);
+    if let Some(source) = args.get(i + 2).filter(|a| is_source(a)) {
+        let mut field = v.clone();
+        if let Some(s) = single {
+            if field != s && TEXT_FIELD_NAMES.contains(&field.as_str()) {
+                notes.push(format!(
+                    "read `--text {field}` as `--text {s}`: `{s}` is the one text of this verb"
+                ));
+                field = s.to_string();
+            }
+        }
+        return Ok((
+            TextArg {
+                field,
+                source: source.clone(),
+                inline: false,
+            },
+            3,
+        ));
+    }
+    let Some(s) = single else {
+        return Err(needs());
+    };
+    if v == "-" {
+        notes.push(format!("read `--text -` as `--text {s} -`"));
+        return Ok((
+            TextArg {
+                field: s.to_string(),
+                source: "-".to_string(),
+                inline: false,
+            },
+            2,
+        ));
+    }
+    if v.starts_with("--") {
+        // A flag is not the text: `--text --encoded` has lost its text.
+        return Err(needs());
+    }
+    if TEXT_FIELD_NAMES.contains(&v.as_str()) {
+        return Err(format!(
+            "`--text {v}` has no source; give `--text {s} -` and the text on stdin"
+        ));
+    }
+    if std::path::Path::new(v).exists() {
+        return Err(format!(
+            "`--text {v}` could be a file or the text itself; give `--text {s} {v}` to read the \
+             file, or `--text {s} -` with the text on stdin"
+        ));
+    }
+    notes.push(format!(
+        "read `--text \"{}\"` as the {s}; next time: `--text {s} -` with the text on stdin",
+        super::read::clipped(v)
+    ));
+    Ok((
+        TextArg {
+            field: s.to_string(),
+            source: v.clone(),
+            inline: true,
+        },
+        2,
+    ))
 }
 
 /// The target after the `--anchor` at `args[i]`, or why it is refused.
@@ -524,8 +600,9 @@ fn add_args(
                 i += 2;
             }
             "--text" => {
-                a.texts.push(text_arg(args, i)?);
-                i += 3;
+                let (text, used) = text_arg_for(args, i, Some("body"), notes)?;
+                a.texts.push(text);
+                i += used;
             }
             "--anchor" => {
                 a.anchors.push(anchor_arg(args, i)?);
@@ -677,7 +754,7 @@ fn input_of(src: &Source<'_>, stdin: &mut dyn Read) -> Result<Map<String, Value>
     }
     let mut value = Value::Object(obj);
     for text in src.texts {
-        let body = read_source(&text.source, stdin)?;
+        let body = read_text(text, stdin)?;
         apply_text(&mut value, &text.field, body, &text.source)?;
     }
     match value {
@@ -1733,8 +1810,10 @@ fn decision_args(
                 i += 2;
             }
             "--text" => {
-                a.texts.push(text_arg(args, i)?);
-                i += 3;
+                let single = if supersede { None } else { Some("reason") };
+                let (text, used) = text_arg_for(args, i, single, notes)?;
+                a.texts.push(text);
+                i += used;
             }
             "--anchor" => {
                 a.anchors.push(anchor_arg(args, i)?);
@@ -2837,6 +2916,206 @@ mod tests {
         assert_eq!(v["path"], "docs/boxes/k/k/2026-11-22-other.md", "{v}");
         // A `--text` source is raw: its tab and CR reach the door as they are.
         assert_eq!(door.calls()[1]["body"], "raw\ttab\r\n");
+    }
+
+    /// `text_arg_for` over `args` read from the first argument, with the notes it made.
+    fn text_for(
+        args: &[&str],
+        single: Option<&'static str>,
+    ) -> (Result<(TextArg, usize), String>, Vec<String>) {
+        let mut notes = Vec::new();
+        let got = text_arg_for(&strings(args), 0, single, &mut notes);
+        (got, notes)
+    }
+
+    #[test]
+    fn text_arg_for_reads_a_lone_dash_as_the_one_field() {
+        let (got, notes) = text_for(&["--text", "-"], Some("reason"));
+        let (arg, used) = got.unwrap();
+        assert_eq!(arg.field, "reason");
+        assert_eq!(arg.source, "-");
+        assert!(!arg.inline);
+        assert_eq!(used, 2);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("--text reason -"), "{notes:?}");
+        // A flag after it is no source: the dash is still alone.
+        let (got, _) = text_for(&["--text", "-", "--encoded"], Some("reason"));
+        assert_eq!(got.unwrap().1, 2);
+    }
+
+    #[test]
+    fn text_arg_for_takes_a_lone_literal_as_the_one_field() {
+        let (got, notes) = text_for(&["--text", "probe finished"], Some("reason"));
+        let (arg, used) = got.unwrap();
+        assert_eq!(arg.field, "reason");
+        assert_eq!(arg.source, "probe finished");
+        assert!(arg.inline);
+        assert_eq!(used, 2);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("next time: `--text reason -`"),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn text_arg_for_does_not_read_a_json_object_as_a_source() {
+        let (got, notes) = text_for(&["--text", "a body", "{\"fields\":{}}"], Some("body"));
+        let (arg, used) = got.unwrap();
+        assert_eq!(arg.source, "a body");
+        assert!(arg.inline);
+        assert_eq!(used, 2);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        // Nor a file given as `@path`.
+        let (got, _) = text_for(&["--text", "a body", "@in.json"], Some("body"));
+        assert_eq!(got.unwrap().1, 2);
+    }
+
+    #[test]
+    fn text_arg_for_moves_another_text_field_to_the_one_field() {
+        let (got, notes) = text_for(&["--text", "body", "-"], Some("reason"));
+        let (arg, used) = got.unwrap();
+        assert_eq!(arg.field, "reason");
+        assert_eq!(arg.source, "-");
+        assert!(!arg.inline);
+        assert_eq!(used, 3);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("`--text body`"), "{notes:?}");
+        assert!(notes[0].contains("`--text reason`"), "{notes:?}");
+        // The field the verb has is read as given, and says nothing.
+        let (got, notes) = text_for(&["--text", "reason", "-"], Some("reason"));
+        assert_eq!(got.unwrap().0.field, "reason");
+        assert!(notes.is_empty(), "{notes:?}");
+        // A field that is no text name (a pointer) is the caller's own choice.
+        let (got, notes) = text_for(&["--text", "/fields/x", "-"], Some("reason"));
+        assert_eq!(got.unwrap().0.field, "/fields/x");
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn text_arg_for_refuses_a_lone_field_name() {
+        for name in TEXT_FIELD_NAMES {
+            let (got, notes) = text_for(&["--text", name], Some("body"));
+            let err = got.expect_err(name);
+            assert!(err.contains("has no source"), "{name}: {err}");
+            assert!(err.contains("`--text body -`"), "{name}: {err}");
+            assert!(notes.is_empty(), "{notes:?}");
+        }
+    }
+
+    #[test]
+    fn text_arg_for_refuses_a_lone_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.md");
+        std::fs::write(&file, "x").unwrap();
+        let path = file.to_str().unwrap();
+        let (got, notes) = text_for(&["--text", path], Some("body"));
+        let err = got.expect_err("a path that exists");
+        assert!(err.contains("could be a file or the text itself"), "{err}");
+        assert!(err.contains(&format!("--text body {path}")), "{err}");
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn text_arg_for_without_a_single_field_keeps_todays_refusal() {
+        let today = "`--text` needs a field and a source: --text FIELD SOURCE (`-` is stdin)";
+        for args in [&["--text", "-"][..], &["--text", "a text"], &["--text"]] {
+            let (got, notes) = text_for(args, None);
+            assert_eq!(got.expect_err("no single field"), today, "{args:?}");
+            assert!(notes.is_empty(), "{notes:?}");
+        }
+        // With a single field, no argument after `--text` is the same refusal.
+        let (got, _) = text_for(&["--text"], Some("body"));
+        assert_eq!(got.expect_err("nothing after"), today);
+        // A flag is no text.
+        let (got, _) = text_for(&["--text", "--encoded"], Some("body"));
+        assert_eq!(got.expect_err("a flag"), today);
+        // The two-argument form is read as before, with no single field.
+        let (got, notes) = text_for(&["--text", "body", "-"], None);
+        let (arg, used) = got.unwrap();
+        assert_eq!(
+            (arg.field.as_str(), arg.source.as_str(), used),
+            ("body", "-", 3)
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    /// `add` as [`add`] runs it after the context is open, with the notes of the parse added to the
+    /// answer.
+    async fn add_noted(door: &dyn DocDoor, args: &[&str], stdin: &str, json: bool) -> Outcome {
+        let mut parse_notes = Vec::new();
+        match parse(
+            door.root(),
+            &strings(args),
+            &BTreeMap::new(),
+            &mut stdin.as_bytes(),
+            &mut parse_notes,
+        ) {
+            Ok(entry) => {
+                let out = file(
+                    door,
+                    "k",
+                    &entry,
+                    json,
+                    &mut Vec::<u8>::new(),
+                    &mut String::new(),
+                    &Recorder::none(),
+                )
+                .await;
+                super::super::read::with_notes(out, &parse_notes, json)
+            }
+            Err(r) => refused(json, &r),
+        }
+    }
+
+    #[tokio::test]
+    async fn add_takes_a_lone_literal_body_and_keeps_the_json_after_it() {
+        let r = box_k(&["finding", "question"], false);
+        let door = FakeDoor::new(&r);
+        let args = [
+            "--title",
+            "Cache policy",
+            "--kind",
+            "finding",
+            "--text",
+            "a body",
+            "{\"tags\":[\"x\"]}",
+        ];
+        let out = add_noted(&door, &args, "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let call = &door.calls()[0];
+        assert_eq!(call["body"], "a body", "{call}");
+        assert_eq!(call["tags"], json!(["x"]), "the JSON is still read: {call}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines[0], "2026-11-21-cache-policy", "{out:?}");
+        assert_eq!(lines.len(), 2, "one answer line and one note: {out:?}");
+        assert!(
+            lines[1].starts_with("note: read `--text \"a body\"` as the body"),
+            "{out:?}"
+        );
+        assert!(lines[1].contains("next time: `--text body -`"), "{out:?}");
+        // `--json`: the same note, as one item of `notes`.
+        let out = add_noted(&door, &args, "", true).await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["notes"].as_array().map(Vec::len), Some(1), "{v}");
+    }
+
+    #[tokio::test]
+    async fn add_with_two_stdin_sources_is_still_refused() {
+        let r = box_k(&["finding", "question"], false);
+        let door = FakeDoor::new(&r);
+        for text in [
+            &["--text", "-", "--text", "body", "-"][..],
+            &["--text", "body", "-", "--text", "reason", "-"],
+        ] {
+            let mut args = vec!["--title", "T", "--kind", "finding"];
+            args.extend_from_slice(text);
+            let out = add_noted(&door, &args, "b\n", false).await;
+            assert_eq!(out.code, 2, "{args:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+            assert!(out.stdout.contains("both read stdin"), "{out:?}");
+        }
+        assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was filed");
     }
 
     /// The box `k` of the kind `finding` whose readme sets `entry_cap: cap`.
@@ -6611,6 +6890,34 @@ mod tests {
         .unwrap();
         let r = reason_of_args(&a, &mut "  \n".as_bytes()).unwrap_err();
         assert!(r.reason.contains("the reason is empty"), "{r:?}");
+    }
+
+    #[test]
+    fn reaffirm_reads_its_text_by_the_one_grammar_and_supersede_keeps_its_two_arguments() {
+        for (args, stdin) in [
+            (&["e", "--text", "-"][..], "still holds\n"),
+            (&["e", "--text", "body", "-"][..], "still holds\n"),
+            (&["e", "--text", "still holds\n"][..], ""),
+        ] {
+            let mut notes = Vec::new();
+            let a = decision_args(false, &strings(args), &mut notes).unwrap();
+            assert_eq!(notes.len(), 1, "{args:?}: {notes:?}");
+            assert_eq!(
+                reason_of_args(&a, &mut stdin.as_bytes())
+                    .unwrap()
+                    .as_deref(),
+                Some("still holds\n"),
+                "{args:?}"
+            );
+        }
+        // `supersede` has no one text field: its `--text` keeps the field-and-source form.
+        let err = decision_args(true, &strings(&["old", "--text", "-"]), &mut Vec::new())
+            .expect_err("a lone dash on supersede");
+        assert!(err.contains("needs a field and a source"), "{err}");
+        let mut notes = Vec::new();
+        let a = decision_args(true, &strings(&["old", "--text", "body", "-"]), &mut notes).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(a.texts.len(), 1);
     }
 
     #[tokio::test]

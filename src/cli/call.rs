@@ -47,7 +47,7 @@ use serde_json::{json, Value};
 
 use crate::cli::text_fields::{
     apply_text, check_stdin_use, field_pointer, find_control_escape, guard_refusal,
-    parse_error_hint, read_source, TextArg,
+    parse_error_hint, read_text, TextArg,
 };
 use crate::cli::{open_ctx, read_at_or_stdin, write_lock, CommonOpts};
 use crate::engines::coordinator::{Emitted, PostCtx};
@@ -327,7 +327,7 @@ fn fill_text_fields(
         seen.push((pointer, text));
     }
     for text in texts {
-        let body = read_source(&text.source, stdin)?;
+        let body = read_text(text, stdin)?;
         filled.push(apply_text(input, &text.field, body, &text.source)?);
     }
     Ok(())
@@ -1049,6 +1049,7 @@ async fn outcome_inner(args: &CallArgs, action: &mut Option<String>) -> Outcome 
         .map(|[field, source]| TextArg {
             field: field.clone(),
             source: source.clone(),
+            inline: false,
         })
         .collect();
     // Before anything is read: stdin has one reader.
@@ -2078,6 +2079,7 @@ mod server_family_tests {
         let by_text = [TextArg {
             field: "project_id".into(),
             source: "-".into(),
+            inline: false,
         }];
         assert!(needs_member_list(r#"{"query":"x"}"#, &by_text));
     }
