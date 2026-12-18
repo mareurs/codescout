@@ -82,4 +82,8 @@ before this instance existed, as a predicted gap; this is its first measured occ
 
 **Index row:** | F-5 | 2026-09-11 | high | process | open | a merge kills the RELEASE.md ladder, and the ladder's own precheck returns the green answer for a rung that can never be pushed |
 
+## Now
+
+Re-checked 2026-12-18 in a scratch repository (plain `git`, a bare origin and two clones). Half 1 holds and needs no merge: with a peer's commit on `origin/main`, a sha of mine has `git rev-list --count origin/main..<sha>` = 1 and `git merge-base --is-ancestor origin/main <sha>` false, and `git push origin <sha>:refs/heads/main` is refused as non-fast-forward. Half 2 holds as git semantics: after `git merge origin/main` and one more commit, my pre-merge commit still has count 1 and is not a fast-forward target. `docs/RELEASE.md` § *the ladder* now states both: the count is necessary and not sufficient, so also require `merge-base --is-ancestor`; the ladder needs a linear stack. A grep for `is-ancestor` in `.githooks`, `scripts/pre-push*` and `.git/hooks/pre-push` found nothing, and I did not change the hook. Not decided, and the operator's: what a divergence does (abandon the ladder and ask for one authorisation, or reconcile by rebase). The entry stays open for that.
+
 **Promoted from:** [[2026-09-11-a-merge-kills-the-release-md-ladder-and-the-ladder-s-own]]

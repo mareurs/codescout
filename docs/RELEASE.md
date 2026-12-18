@@ -431,7 +431,13 @@ hook teaches `--no-verify`.*
   commits above yours, and so does taking a rung out of order. `git rev-list --count
   origin/<branch>..<your-sha>` must be `1` — check it *before* the push, not after: the push
   output tells you what happened, the count tells you what is about to, and only the second
-  can stop you.
+  can stop you. The count is necessary and not sufficient: it still says `1` when
+  `origin/<branch>` has moved and is no longer an ancestor of your sha, and the push is then
+  refused as non-fast-forward. Also require `git merge-base --is-ancestor origin/<branch>
+  <your-sha>` to succeed. The ladder needs a linear stack: a merge that reconciles a divergence
+  puts every commit below it out of reach as a fast-forward target, so the smallest unit left
+  to publish is the merge with everything under it, and the operator is asked for it (entry
+  `2026-12-17-a-merge-kills-the-release-md-ladder-and-the-ladder-s-own`).
 - **A pusher who owns NOTHING in the range has no rung, and the refspec advice above is not
   merely inapplicable to them — it points at the hazard.** `<your-sha>` has no binding, so a
   reader in that state reaches for `git push origin <branch>`, which is the one form that
