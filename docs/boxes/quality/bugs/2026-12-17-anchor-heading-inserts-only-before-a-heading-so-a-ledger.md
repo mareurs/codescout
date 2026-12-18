@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: wontfix
 title: '`anchor_heading` inserts only *before* a heading, so a ledger that appends at the end cannot use the server-writes path'
+closed: 2026-12-18
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-18 open -> wontfix codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: med
-status_since: 2026-12-17
+status_since: 2026-12-18
 ---
 
 ## F-4 — `anchor_heading` inserts only *before* a heading, so a ledger that appends at the end cannot use the server-writes path
@@ -56,3 +58,9 @@ Contrast [[F-1]], which shipped this path.
 **Index row:** | F-4 | 2026-08-18 | med | librarian-api | open | `anchor_heading` inserts only *before* a heading, so a ledger that appends at the end cannot use the server-writes path |
 
 **Promoted from:** [[2026-08-18-anchor-heading-inserts-only-before-a-heading-so-a-ledger]]
+
+## Closed
+
+Not built, on measured disuse (2026-12-18, HEAD e08935f22). The defect is real in the code: `anchor_heading` (`src/librarian/tools/append_entry.rs`) inserts the new section before the named heading and has no way to say "at the end". But the path is dead. `usage.db` holds 43 `doc` calls with `action: append_entry` and an `anchor_heading` key: 32 as `call:doc`, 11 as `doc`, all in 2026-11, the last on 2026-11-24, the day after the one-tracker-model design (2026-11-23). In 2026-12 there are 9 `append_entry` calls and none carries `anchor_heading`. Both ledgers the entry names (`docs/trackers/prompt-hamsa-audit-log.md`, `docs/trackers/prompt-surface-compaction-session-log.md`) are gone as flat files; a box keeps one file per entry, so there is no "end of the ledger" to append at. A sentinel (`anchor_heading: "$end"`) would add a schema value and about 40 characters of tool text to a path nobody calls, which costs laws A and D of the iron law for no caller.
+
+Reopen if: a flat ledger with prose sections is written through `append_entry` again, or a caller meets the refusal that asks for `title`, `body` and `anchor_heading` together on a ledger with no trailing heading. The workaround stays the two-step path in the Workaround section. Not checked: the 13 flat files still in `docs/trackers/` for a ledger that would need this.
