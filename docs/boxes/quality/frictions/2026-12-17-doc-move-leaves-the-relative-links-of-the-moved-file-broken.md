@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: inbox
+status: duplicate
 title: doc(move) leaves the relative links of the moved file broken and rewrites no relative citation
+closed: 2026-12-18
 created: 2026-12-17
 entry_kind: friction
 log:
 - '2026-12-17 inbox created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-18 inbox -> duplicate codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-18
 ---
 
 **What happened:** `doc(move)` of a flat tracker from `docs/trackers/` to `docs/research/` mints a new id and rewrites key citations only (`key_citations_rewritten: []` in every move). It does not rewrite the relative markdown links inside the moved file, and it does not rewrite relative or path citations in other files. It only lists them in `inbound_path_citations`.
@@ -19,3 +21,7 @@ status_since: 2026-12-17
 **Wanted:** one move verb that does the whole job and checks that every relative link of the moved file and of each citing file still resolves.
 
 **Promoted from:** [[2026-11-25-doc-move-leaves-the-relative-links-of-the-moved-file-broken]]
+
+## Closed
+
+Defect filed as quality/bugs 2026-12-18-doc-move-leaves-the-relative-links-of-the-moved-file-and-of; the bug tracks the fix and its re-measure.
