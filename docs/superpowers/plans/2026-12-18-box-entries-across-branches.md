@@ -76,7 +76,7 @@
   - `pub(crate) fn parse_moves(text: &str) -> anyhow::Result<Vec<MoveRecord>>` — TOML array of tables `[[move]]`; empty text → empty vec; any other parse failure → error naming `docs/boxes/moves.toml`
   - `pub(crate) fn moves_at(root: &Path, rev: &str) -> anyhow::Result<Vec<MoveRecord>>` — `git show <rev>:docs/boxes/moves.toml`; a missing file at that rev → empty vec
   - `pub(crate) fn append_move(root: &Path, rec: &MoveRecord) -> anyhow::Result<()>`
-  - `pub(crate) fn move_id(from: &str, to: &str, date: NaiveDate) -> String` — first 12 hex chars of SHA-256 of `"{from}\n{to}\n{date}"`
+  - `pub(crate) fn move_id(index: usize, from: &str, to: &str, date: NaiveDate) -> String` — first 12 hex chars of SHA-256 of `"{index}\n{from}\n{to}\n{date}"`, `index` the record's 0-based place in the map (a unique id for each record, also for A→B, B→A, A→B on one day)
   - `pub(crate) fn move_allowed(root: &Path) -> anyhow::Result<Result<(), String>>` — `Ok(Err(reason))` when refused
 
 - [ ] **Step 1: Write the failing tests**:

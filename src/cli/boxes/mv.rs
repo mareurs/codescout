@@ -458,10 +458,12 @@ pub(super) async fn mv(root: &Path, words: &[String], help: bool, json: bool) ->
         Ok(Err(why)) => return super::not_done(json, &why),
         Err(e) => return super::not_done(json, &one_line(&e)),
     }
-    // A map that does not parse stays as it is, so it is refused before anything moves.
-    if let Err(e) = moves::read_map(root) {
-        return super::not_done(json, &one_line(&e));
-    }
+    // A map that does not parse stays as it is, so it is refused before anything moves. The new
+    // record's index is the count of the records before it.
+    let index = match moves::read_map(root) {
+        Ok(recs) => recs.len(),
+        Err(e) => return super::not_done(json, &one_line(&e)),
+    };
     // The lock is held: plan again, so the plan is of the files as they stand now.
     let planned = match plan(root, from, to) {
         Ok(planned) => planned,
@@ -508,7 +510,7 @@ pub(super) async fn mv(root: &Path, words: &[String], help: bool, json: bool) ->
     let date = chrono::Utc::now().date_naive();
     let (from, to) = (planned.from.to_string(), planned.to.to_string());
     let record = MoveRecord {
-        id: move_id(&from, &to, date),
+        id: move_id(index, &from, &to, date),
         from,
         to,
         date,
@@ -1283,7 +1285,7 @@ mod tests {
             "the box-only destination is resolved"
         );
         assert!(rec.date == before || rec.date == after, "{}", rec.date);
-        assert_eq!(rec.id, move_id(&rec.from, &rec.to, rec.date));
+        assert_eq!(rec.id, move_id(0, &rec.from, &rec.to, rec.date));
         let commit = out
             .stdout
             .lines()
@@ -1302,7 +1304,8 @@ mod tests {
         assert!(!r.join(MOVES_FILE).exists());
     }
 
-    // mutation: the second record replaces the first, or a group is left out of an address.
+    // mutation: the second record replaces the first, a group is left out of an address, or the
+    // second id is made with the index of the first.
     #[tokio::test]
     async fn a_second_move_appends_after_the_first() {
         let dir = fixture(false);
@@ -1312,6 +1315,8 @@ mod tests {
         commit_all(r, "first move");
         let out = run(r, &["runtime/ops/recon", "codescout", "--apply"]).await;
         assert_eq!(out.code, 0, "{}", out.stdout);
+        let second = &records(r)[1];
+        assert_eq!(second.id, move_id(1, &second.from, &second.to, second.date));
         let addresses: Vec<(String, String)> =
             records(r).into_iter().map(|m| (m.from, m.to)).collect();
         assert_eq!(

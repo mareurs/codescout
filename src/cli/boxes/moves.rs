@@ -3,7 +3,8 @@
 //!
 //! ```toml
 //! [[move]]
-//! id = "5965ff2ed7e9"        # the first 12 hex chars of SHA-256("{from}\n{to}\n{date}")
+//! id = "ba8573e38eae"        # the first 12 hex chars of SHA-256("{index}\n{from}\n{to}\n{date}"),
+//!                            # index: the record's 0-based place in the file
 //! from = "runtime/recon"     # full addresses, as `Address` displays them (groups included)
 //! to = "codescout/recon"
 //! date = "2026-12-18"
@@ -161,9 +162,11 @@ pub(crate) fn append_move(root: &Path, rec: &MoveRecord) -> Result<()> {
     std::fs::write(&path, text).with_context(|| format!("cannot write {MOVES_FILE}"))
 }
 
-/// The id of a move: the first 12 hex chars of SHA-256 over `"{from}\n{to}\n{date}"`.
-pub(crate) fn move_id(from: &str, to: &str, date: NaiveDate) -> String {
-    let digest = Sha256::digest(format!("{from}\n{to}\n{date}").as_bytes());
+/// The id of a move: the first 12 hex chars of SHA-256 over `"{index}\n{from}\n{to}\n{date}"`,
+/// where `index` is the record's 0-based place in the map. The index keeps the id of each record
+/// unique, also for a move there and back on one day.
+pub(crate) fn move_id(index: usize, from: &str, to: &str, date: NaiveDate) -> String {
+    let digest = Sha256::digest(format!("{index}\n{from}\n{to}\n{date}").as_bytes());
     hex::encode(digest)[..12].to_string()
 }
 
@@ -379,14 +382,31 @@ mod tests {
         );
     }
 
-    // mutation: the id hashes other text than the two addresses and the date, or is not 12 chars.
+    // mutation: the id hashes other text than the index, the two addresses and the date, or is not
+    // 12 chars.
     #[test]
-    fn the_id_is_twelve_hex_chars_of_the_sha256_of_from_to_and_date() {
-        // printf 'runtime/recon\ncodescout/recon\n2026-12-18' | sha256sum
+    fn the_id_is_twelve_hex_chars_of_the_sha256_of_index_from_to_and_date() {
+        // printf '0\nruntime/recon\ncodescout/recon\n2026-12-18' | sha256sum
         assert_eq!(
-            move_id("runtime/recon", "codescout/recon", d("2026-12-18")),
-            "5965ff2ed7e9"
+            move_id(0, "runtime/recon", "codescout/recon", d("2026-12-18")),
+            "ba8573e38eae"
         );
+    }
+
+    // mutation: the index is left out of the id, so a move back and forth on one day repeats an id.
+    #[test]
+    fn a_move_there_back_and_there_again_on_one_day_gets_three_ids() {
+        let day = d("2026-12-18");
+        let ids = [
+            move_id(0, "a/x", "b/x", day),
+            move_id(1, "b/x", "a/x", day),
+            move_id(2, "a/x", "b/x", day),
+        ];
+        assert_ne!(ids[0], ids[1]);
+        assert_ne!(ids[1], ids[2]);
+        assert_ne!(ids[0], ids[2]);
+        // printf '2\na/x\nb/x\n2026-12-18' | sha256sum
+        assert_eq!(ids[2], "011b2e7a422d");
     }
 
     // mutation: an append rewrites the file, drops an earlier record, or leaves no separator.
