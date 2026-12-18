@@ -263,11 +263,12 @@ pub(super) fn files_below(dir: &Path) -> Vec<String> {
     out
 }
 
-/// Whether the file `rel`, at `source` and at `target`, may stay one file when a folder moves into
-/// a folder that holds it: only a collection's `readme.md`, and only when both copies hold the same
-/// bytes.
-pub(super) fn same_readme(rel: &str, source: &Path, target: &Path) -> bool {
-    rel == "readme.md"
+/// Whether `source` and `target` are two regular files of the same bytes, so a folder that moves
+/// into a folder that holds its file may keep one copy. A symbolic link is never one.
+pub(super) fn same_file(source: &Path, target: &Path) -> bool {
+    let regular = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    regular(source)
+        && regular(target)
         && matches!(
             (std::fs::read(source), std::fs::read(target)),
             (Ok(a), Ok(b)) if a == b
@@ -275,13 +276,13 @@ pub(super) fn same_readme(rel: &str, source: &Path, target: &Path) -> bool {
 }
 
 /// The refusal of a move of the folder `from` into the folder `to` that exists, when a file is
-/// in both (each named by its path in `to`); a `readme.md` of the same bytes on both sides is one.
+/// in both with other bytes (each named by its path in `to`).
 fn refuse_shared_files(root: &Path, from: &str, to: &str) -> Result<(), String> {
     let theirs: BTreeSet<String> = files_below(&root.join(to)).into_iter().collect();
     let both: Vec<String> = files_below(&root.join(from))
         .into_iter()
         .filter(|f| theirs.contains(f))
-        .filter(|f| !same_readme(f, &root.join(from).join(f), &root.join(to).join(f)))
+        .filter(|f| !same_file(&root.join(from).join(f), &root.join(to).join(f)))
         .map(|f| format!("{to}/{f}"))
         .collect();
     if both.is_empty() {
@@ -295,8 +296,8 @@ fn refuse_shared_files(root: &Path, from: &str, to: &str) -> Result<(), String> 
 }
 
 /// Move the folder `from` to `to` (both relative to `root`): one rename when `to` is not there,
-/// else file by file into it (a file already there is never overwritten), and the folders of
-/// `from` it empties go.
+/// else file by file into it (a file already there is never overwritten; one of the same bytes
+/// stays, and the copy in `from` goes), and the folders of `from` it empties go.
 fn move_folder(root: &Path, from: &str, to: &str) -> Result<()> {
     let (source, target) = (root.join(from), root.join(to));
     if !target.exists() {
@@ -306,7 +307,7 @@ fn move_folder(root: &Path, from: &str, to: &str) -> Result<()> {
     for rel in files_below(&source) {
         let dest = target.join(&rel);
         if std::fs::symlink_metadata(&dest).is_ok() {
-            if same_readme(&rel, &source.join(&rel), &dest) {
+            if same_file(&source.join(&rel), &dest) {
                 std::fs::remove_file(source.join(&rel))
                     .with_context(|| format!("cannot remove {from}/{rel}"))?;
                 continue;

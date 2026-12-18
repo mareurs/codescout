@@ -6,7 +6,7 @@
 //! skipped. Every other record is read in order, against the layout the due moves before it
 //! leave, so a chain (`a -> b`, then `b -> c`) replays in one run. It is due when its source folder
 //! is there and its destination is not, or holds none of the source's files (they move in one by
-//! one; a `readme.md` of the same bytes on both sides stays one). Another file on both sides
+//! one; a file of the same bytes on both sides stays one). A file of other bytes on both sides
 //! refuses the run. Any other record is skipped: its collection is not on this branch. A box a
 //! move makes gets `<ref>`'s readme when `<ref>` has one.
 //!
@@ -44,7 +44,7 @@ pub const RELAYOUT_USAGE: &str = concat!(
     "  target branch (codescout box target).\n",
     "  A record this branch's own moves.toml holds at the same place is skipped. Any other record is\n",
     "  due when its collection is here and its destination is not, or holds none of its files (they\n",
-    "  move in one by one; a readme.md of the same bytes stays one; another file on both sides is\n",
+    "  move in one by one; a file of the same bytes on both sides stays one; one of other bytes is\n",
     "  refused and named). Records are read in order, so a chain of moves replays in one run.\n",
     "  A box a move makes gets <ref>'s readme when <ref> has one.\n",
     "  Citations are rewritten only in the files this branch changed since its merge base with\n",
@@ -53,9 +53,11 @@ pub const RELAYOUT_USAGE: &str = concat!(
     "  moves them, writes <ref>'s moves.toml, commits nothing and prints the commit line.\n",
     "  Refused: a moves.toml at <ref> that does not parse, and (--apply) a path it writes that holds\n",
     "  uncommitted changes.\n",
-    "  --json  {\"ref\", \"due\": [{\"id\", \"from\", \"to\"}], \"skipped\", \"rewrites\" (files),\n",
+    "  --json  {\"ref\", \"due\": [{\"id\", \"from\", \"to\", \"chained\"}], \"skipped\", \"rewrites\" (files),\n",
     "          \"rewritten\": [[path, citations]], \"by_hand\": [[path, line or null]], \"applied\",\n",
     "          \"derived_index\", \"commit\"}\n",
+    "          chained: an earlier due move changes its folders, so a dry run leaves its rewrites\n",
+    "          out of rewrites and rewritten.\n",
 );
 
 /// The short usage a refusal of the words names.
@@ -165,6 +167,10 @@ struct Due {
     /// An earlier due move of this run changes one of its folders, so it is planned only once that
     /// move is applied.
     chained: bool,
+    /// The files that are at the source and at the destination with the same bytes: the place of
+    /// each copy now, and the one that stays. Every plan of the run reads them, so the copies get
+    /// the same rewrites and are still the same when one of them goes.
+    twins: Vec<String>,
 }
 
 /// The address `text` of a record of the map at `rref`, or the refusal that names it.
@@ -245,13 +251,24 @@ fn due_moves(
         if let Some(there) = &there {
             let shared: Vec<String> = source
                 .iter()
-                .filter(|(f, at)| there.get(*f).is_some_and(|t| !mv::same_readme(f, at, t)))
+                .filter(|(f, at)| there.get(*f).is_some_and(|t| !mv::same_file(at, t)))
                 .map(|(f, _)| format!("{to_dir}/{f}"))
                 .collect();
             if !shared.is_empty() {
                 both.extend(shared);
                 continue;
             }
+        }
+        let mut twins = Vec::new();
+        for (f, at) in &source {
+            let Some(other) = there.as_ref().and_then(|t| t.get(f)) else {
+                continue;
+            };
+            twins.push(format!("{to_dir}/{f}"));
+            twins.extend([at, other].into_iter().filter_map(|p| {
+                let rel = p.strip_prefix(root).ok()?;
+                Some(rel.to_string_lossy().into_owned())
+            }));
         }
         let chained = changed.contains(&from_dir) || changed.contains(&to_dir);
         let mut merged = there.clone().unwrap_or_default();
@@ -268,6 +285,7 @@ fn due_moves(
             to,
             into_existing: there.is_some(),
             chained,
+            twins,
         });
     }
     if !both.is_empty() {
@@ -433,7 +451,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         Ok(ours) => ours,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
-    let changed = match changed_since_base(root, &rref) {
+    let mut changed = match changed_since_base(root, &rref) {
         Ok(changed) => changed,
         Err(e) => {
             return super::not_done(
@@ -449,6 +467,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         Ok(found) => found,
         Err(why) => return super::not_done(json, &why),
     };
+    changed.extend(due.iter().flat_map(|d| d.twins.iter().cloned()));
     // The plan of each move that no earlier move of the run changes; a chained move is planned
     // when the moves before it are applied.
     let mut steps: Vec<(&Due, Option<Plan>)> = Vec::new();
@@ -620,7 +639,9 @@ fn render(
             "ref": rref,
             "due": steps
                 .iter()
-                .map(|(d, _)| json!({"id": d.rec.id, "from": d.rec.from, "to": d.rec.to}))
+                .map(|(d, _)| {
+                    json!({"id": d.rec.id, "from": d.rec.from, "to": d.rec.to, "chained": d.chained})
+                })
                 .collect::<Vec<_>>(),
             "skipped": skipped,
             "rewrites": rewritten.len(),
@@ -895,11 +916,15 @@ mod tests {
     }
 
     // mutation: a chain is planned against the checkout as it stood before the run, so the
-    // second move of the chain is skipped.
+    // second move of the chain is skipped; or the JSON dry run does not mark the move whose
+    // rewrites it has not counted.
     #[tokio::test]
     async fn a_chain_of_moves_replays_in_one_run() {
         let f = behind(true).await;
         let r = f.t.repo.path();
+        let v = parse(&run(r, &["--json"]).await);
+        assert_eq!(v["due"][0]["chained"], false, "{v}");
+        assert_eq!(v["due"][1]["chained"], true, "{v}");
         let out = run(r, &[]).await;
         assert_eq!(out.code, 0, "{}", out.stdout);
         assert!(
@@ -1281,26 +1306,52 @@ mod tests {
         assert!(!r.join("docs/boxes/runtime/recon").exists());
     }
 
+    /// The readme `codescout box new <template> <key> --title Recon` writes, made by the code the
+    /// verb runs (`door_input`, then `collection_readme`).
+    fn box_new_readme(template: &str, key: &str) -> String {
+        let t = super::super::templates::builtin()
+            .into_iter()
+            .find(|t| t.name == template)
+            .unwrap_or_else(|| panic!("the built-in template {template}"));
+        let args = super::super::new::NewArgs {
+            key: Some(key.to_string()),
+            title: "Recon".to_string(),
+            owner: None,
+            exit_when: None,
+        };
+        let (_, v) = super::super::new::door_input(&t, &args).unwrap();
+        let extra: BTreeMap<String, serde_json::Value> =
+            serde_json::from_value(v["extra"].clone()).unwrap();
+        crate::librarian::lifecycle::collection::collection_readme(
+            "Recon",
+            &extra,
+            v["body"].as_str().unwrap(),
+        )
+        .unwrap()
+    }
+
     // mutation: a readme.md on both sides is refused when the bytes are the same, or one of other
     // bytes is overwritten or kept silently.
     #[tokio::test]
     async fn a_readme_on_both_sides_is_one_when_the_bytes_are_the_same() {
-        let same = "---\nkind: collection\ntitle: Recon\n---\n";
-        // The readme `box new` writes holds a lifetime and the entry kinds.
-        let made =
-            "---\nkind: collection\ntitle: Recon\nlifetime: ledger\nentry_kinds: [finding]\n---\n";
-        for (readme, ok) in [(same, true), (made, false)] {
+        let source = box_new_readme("worklog", "runtime/recon");
+        let same = box_new_readme("worklog", "codescout/recon");
+        let other = box_new_readme("issues", "codescout/recon");
+        assert_eq!(source, same, "one template, one readme");
+        assert_ne!(source, other, "two templates, two readmes");
+        for (readme, ok) in [(&same, true), (&other, false)] {
             let f = behind(false).await;
             let r = f.t.repo.path();
+            put(r, "docs/boxes/runtime/recon/readme.md", &source);
             put(r, "docs/boxes/codescout/recon/readme.md", readme);
             put(
                 r,
                 "docs/boxes/codescout/recon/e9.md",
                 "---\nkind: entry\ntitle: Nine\n---\n\nmine\n",
             );
-            commit_all(r, "work: the destination, made here");
+            commit_all(r, "work: both readmes made by box new");
             let out = run(r, &["--apply"]).await;
-            assert_eq!(read(r, "docs/boxes/codescout/recon/readme.md"), readme);
+            assert_eq!(&read(r, "docs/boxes/codescout/recon/readme.md"), readme);
             if ok {
                 assert_eq!(out.code, 0, "{}", out.stdout);
                 for e in ["e1.md", "e2.md", "e9.md"] {
@@ -1320,6 +1371,29 @@ mod tests {
                 );
                 assert!(r.join("docs/boxes/runtime/recon/e1.md").is_file());
             }
+        }
+    }
+
+    // mutation: only a readme.md may stay one, so an identical entry is refused; or the copy at the
+    // destination is left out of the rewrite, so the two differ once the source is rewritten and
+    // the run stops half done.
+    #[tokio::test]
+    async fn an_identical_entry_on_both_sides_stays_one() {
+        for committed in [true, false] {
+            let f = behind(false).await;
+            let r = f.t.repo.path();
+            // e1 cites its own collection, so the move rewrites it.
+            let e1 = read(r, "docs/boxes/runtime/recon/e1.md");
+            put(r, "docs/boxes/codescout/recon/e1.md", &e1);
+            if committed {
+                commit_all(r, "work: the same entry at the destination");
+            }
+            let out = run(r, &["--apply"]).await;
+            assert_eq!(out.code, 0, "committed={committed}: {}", out.stdout);
+            let kept = read(r, "docs/boxes/codescout/recon/e1.md");
+            assert!(kept.contains("See [[codescout-recon:R-2]]"), "{kept}");
+            assert!(r.join("docs/boxes/codescout/recon/e2.md").is_file());
+            assert!(!r.join("docs/boxes/runtime/recon").exists());
         }
     }
 
