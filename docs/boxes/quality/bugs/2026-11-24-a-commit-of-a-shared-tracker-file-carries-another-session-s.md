@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: mitigated
 title: A commit of a shared tracker file carries another session's uncommitted edits to it, and no pre-commit check names the file's other writers
+closed: 2026-12-18
 created: 2026-11-24
 entry_kind: bug
 log:
 - '2026-11-24 open created codescout:be5c3984-2bd4-45c8-897a-3b17ba6e951e'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+- '2026-12-18 open -> mitigated codescout:9d56d5a3-7ff3-49d2-aed8-b677b149a1e1'
 severity: med
-status_since: 2026-11-24
+status_since: 2026-12-18
 ---
 
 **Summary:** A session that commits a shared file by path commits every other session's uncommitted edits to that file as well. Both pre-commit guards pass, so the commit holds peer work and its message names none of it. Every session that appends to a tracker on a shared checkout is exposed.
@@ -31,3 +33,7 @@ status_since: 2026-11-24
 **Tests added:** none.
 
 **Resume:** Read Candidate remedies in the parent file, then prototype the advisory in `scripts/pre-commit-run.sh` on top of `bundled/file-provenance.py`.
+
+## Closed
+
+Mitigated by the move to one file per box entry (operator, 2026-12-18): same-file commit pairs of two sessions within 60 min on docs/trackers/ went 21 (W47), 28 (W48), then 0 in every week from W49 (measured by files/2026-12-18-bl-95-commit-of-a-shared-tracker-file-carries-a-peer-s-edits/exposure.py of runtime/open-issue-work-queue). The mechanism stays for box entries and code: [[2026-12-18-a-box-entry-or-code-file-edited-by-two-live-sessions-can]].
