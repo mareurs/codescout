@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: 'doc(action="read") is refused with a list of fifteen actions and no twin: the agent guesses the verb of another tool'
+closed: 2026-12-18
 created: 2026-12-17
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-17 inbox created codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 - '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
+- '2026-12-18 fixing -> fixed-verified codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: b979af4a-f3a8-4f06-8bc8-df209a3f70e3
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-18
 tool: doc
 ---
 
@@ -25,3 +27,7 @@ tool: doc
 
 - row 625212 · run_command · - · 2026-12-17 10:39:29.041 · the heredoc `<<EOF` is unquoted, so the shell runs backticks and expands `$` in its body before codescout reads it — hint: Put the body after the command with a quoted delimiter, and keep the JSON in 
 - row 625158 · call:doc · unknown_enum_value · 2026-12-17 10:21:13.611 · unknown action 'read' — expected one of: find, get, create, update, move, delete, link, graph, state_at, append_entry, update_entry, rekey_prefix, event_create, event_list, augment
+
+## Closed
+
+Replayed 2026-12-18 on the installed binary (target/release/codescout, built after merge ae5a0b73f): `codescout call doc '{"action":"read","id":"x"}'` answers `unknown action 'read' — did you mean `get`? expected one of: find, get, create, ...`. The guard still refuses `read`. Regression: an_unknown_action_with_a_known_twin_names_the_twin.

@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: 'box show: agents write <collection>/<entry> show, show <collection> <entry>, read/get adr <entry>, and the refusal names no corrected call'
+closed: 2026-12-18
 created: 2026-12-15
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-15 inbox created codescout:a5e0a5d8-272a-495c-b0fb-f7cdc17533f8'
 - '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
+- '2026-12-18 fixing -> fixed-verified codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: a5e0a5d8-272a-495c-b0fb-f7cdc17533f8
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-18
 tool: box
 ---
 
@@ -30,3 +32,7 @@ tool: box
 - row 617197 · call:box bugs/show · - · 2026-12-15 10:18:15.117 · exit code 2: no entry matches "2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals" among the 315 searched (live, terminal and archived); list them with `codescout box bugs list --
 - row 617059 · call:box knowledge/adr/show · - · 2026-12-15 10:12:58.788 · exit code 2: no entry matches "2026-11-26-t-41-the-two-il-3-guards-need-no-change-both-are-already-off" among the 39 searched (live, terminal and archived); list them with `codescout box knowledge/adr
 - row 617041 · call:box · - · 2026-12-15 10:12:27.099 · exit code 2: no entry matches "codescout/pika/2026-11-08-name-the-predicate-on-il3-refusals-warn-on-a-trimmer-pipe" in runtime/runtime (45 live, terminal and archived entries searched); use `codescout
+
+## Closed
+
+Replayed 2026-12-18 on the installed binary: `codescout box show quality/frictions <entry>` and `codescout box quality/frictions/<entry> show` both print the entry (status, title, path). Neither is refused any more.
