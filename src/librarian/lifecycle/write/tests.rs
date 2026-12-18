@@ -411,6 +411,7 @@ fn a_blocked_or_deferred_status_needs_revisit_by() {
 fn not_needed(status: &str) -> WriteProblem {
     WriteProblem::RevisitNotNeeded {
         status: status.into(),
+        misnamed: None,
         takers: vec!["parked".into(), "waiting".into()],
     }
 }
@@ -468,6 +469,36 @@ fn a_refused_revisit_by_says_when_no_status_of_the_collection_takes_one() {
             .to_string()
             .ends_with("the classes that take one"),
         "{refused:?}"
+    );
+}
+
+/// Breaks if a status named like a class it does not have (`blocked: open`, as the `issues`
+/// template declares it) is refused with "no status of this collection is blocked", which reads as
+/// a contradiction: the text must name the class the status has, and the readme fix.
+/// docs/boxes/quality/frictions/2026-12-18-a-collection-whose-status-is-named-blocked-but-has-class.md
+#[test]
+fn a_refused_revisit_on_a_status_named_like_another_class_names_its_class() {
+    let schema = parse_schema(&fm(
+        "title: F\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, blocked: open, done: terminal}\ninitial_status: open\nkey_style: dated\n",
+    ))
+    .unwrap();
+    let mut i = input("friction", "Waits");
+    i.status = Some("blocked");
+    i.revisit_by = Some(d("2026-12-01"));
+    let problems = new_entry(&schema, DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err();
+    let text = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        text,
+        ["status \"blocked\" takes no revisit_by date or revisit_when event: this collection gives it the class open, and only the classes blocked and deferred take one; remove it, or give blocked the class blocked or deferred in the collection readme"]
+    );
+    // A status whose name is no class word keeps the plain text.
+    i.status = Some("open");
+    let problems = new_entry(&schema, DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err();
+    assert!(
+        problems[0]
+            .to_string()
+            .ends_with("because no status of this collection is blocked or deferred, the classes that take one"),
+        "{problems:?}"
     );
 }
 

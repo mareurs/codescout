@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: 'box add then edit_file on the same entry: flush refuses with ''stuck'' and the entry needs a hand commit'
+closed: 2026-12-18
 created: 2026-12-14
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-14 inbox created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 - '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
+- '2026-12-18 fixing -> fixed-verified codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 5096a360-12a5-4ffd-b225-3ed00704000f
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-18
 tool: edit_file
 ---
 
@@ -33,3 +35,7 @@ tool: edit_file
 ## Now
 
 Triage 2026-12-18: the message half is fixed in HEAD by aca44f756 (the stuck reason prints the commit line). Still open: flush refuses a same-session edit_file after add, and the add answer says only 'pending' (record.rs:25). Close the message half after a friction-probe re-measurement.
+
+## Closed
+
+Replayed 2026-12-18 on the installed binary, with a batched collection (commit: batched): box add, then a hand edit of the entry file, then `box flush`. The answer is `stuck: <file>: the working file changed after its last record; commit <file> by hand to settle it: git add -- <file> && git commit -m 'docs: <file>' -- <file>`. I ran that line as printed; the next `box flush` answered `dropped the records of 1 paths the working tree already matches`. Nothing stays stuck.

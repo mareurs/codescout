@@ -1,6 +1,6 @@
 //! The verbs that change an entry that exists: `codescout box <key> now`, `edit` and `close`, and
-//! [`lands_elsewhere`], the check that the entry a write names is the entry the box functions
-//! reach. The module doc of the parent has the grammar and the output.
+//! [`lands_elsewhere`], the check that the box functions can reach the entry a write names (they
+//! are given its key). The module doc of the parent has the grammar and the output.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ use crate::cli::text_fields::TextArg;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::schema::CommitMode;
 use crate::memory::intent::boxes::{
-    box_close_with, box_edit_all, box_now, box_set_with_tags, linked_worktree, normalise, DocDoor,
+    box_close_with, box_edit_all, box_now, box_set_with_tags, linked_worktree, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -284,6 +284,20 @@ fn rewrite_flags(
             RewriteVerb::Close => {
                 a.words = Some(rest.join(" "));
                 notes.push("read the words after the status as the reason".to_string());
+            }
+            RewriteVerb::Edit
+                if rest == ["-"]
+                    && a.json.is_none()
+                    && a.texts.is_empty()
+                    && a.tag.is_empty()
+                    && a.untag.is_empty()
+                    && [&a.old, &a.new, &a.status, &a.title]
+                        .iter()
+                        .all(|v| v.is_none()) =>
+            {
+                // `-` is stdin in the whole box CLI, and with no other change given `edit`
+                // reads its JSON object from there.
+                notes.push("read `-` as the JSON object on stdin".to_string());
             }
             RewriteVerb::Edit => notes.push(ignored_note(
                 &rest,
@@ -617,50 +631,21 @@ pub(super) fn rewrite_args(
     })
 }
 
-/// The refusal for the entry `row` when a write on it would reach another entry or none. The box
-/// functions find an entry by its normalised title, live ones before closed ones, and archived
-/// entries are not theirs to find, so the entry that `resolve` chose is written only when that
-/// search ends on it. The hint names what can make the title name `row` alone: a live entry can
-/// be closed, a closed one only retitled (closing the live entry that shares its title leaves two
-/// closed ones, which are a tie too).
-pub(in super::super) fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Option<Refusal> {
+/// The refusal for the entry `row` when a write cannot reach it: an archived entry is not the box
+/// functions' to find. A live or closed entry is reached by its key, which names it even when
+/// another entry has its title.
+pub(in super::super) fn lands_elsewhere(row: &Row<'_>) -> Option<Refusal> {
     let key = row.node.key.as_str();
-    if row.node.archived {
-        return Some(Refusal::new(format!(
+    row.node.archived.then(|| {
+        Refusal::new(format!(
             "the entry {key} is archived; a write changes the entries that are not in archive/"
-        )));
-    }
-    let title = normalise(&row.node.meta.title);
-    let same: Vec<&Row<'_>> = all
-        .iter()
-        .filter(|r| !r.node.archived && normalise(&r.node.meta.title) == title)
-        .collect();
-    let live: Vec<&Row<'_>> = same.iter().copied().filter(|r| r.live).collect();
-    let found = if live.is_empty() { &same } else { &live };
-    if found.len() == 1 && found[0].node.key == row.node.key {
-        return None;
-    }
-    let others: Vec<&str> = same
-        .iter()
-        .filter(|r| r.node.key != row.node.key)
-        .map(|r| r.node.key.as_str())
-        .collect();
-    let remedy = if row.live {
-        "retitle or close all but one of them"
-    } else {
-        "retitle one of them"
-    };
-    Some(Refusal::new(format!(
-        "the entry {key} has the title {:?}, which {} also has: a write finds its entry by title, \
-         so it would not reach {key}; {remedy} so that the title names one entry",
-        row.node.meta.title,
-        others.join(", ")
-    )))
+        ))
+    })
 }
 
 /// `now`, `edit` or `close` (`rw.change`) on the entry of the box `key` that `rw.entry` names, through
 /// `door`. The entry is named as `show` names it ([`resolve`]: a key, a fragment of a key or a
-/// title), and the box function ([`box_now`], [`box_edit_all`], [`box_set`], [`box_close_with`]) is given its title.
+/// title), and the box function ([`box_now`], [`box_edit_all`], [`box_set`], [`box_close_with`]) is given its key.
 /// `close` of an entry that is closed already is refused by [`box_close_with`], naming its status.
 /// A box that cannot be read whole is left to the box function, which refuses it in its own words.
 /// Nothing is committed: the answer is the key of the entry and the one `git add … && git commit …`
@@ -689,7 +674,7 @@ pub(super) async fn rewrite(
                 Ok(row) => row,
                 Err(why) => return refused(json, &Refusal::new(why)),
             };
-            if let Some(r) = lands_elsewhere(&all, row) {
+            if let Some(r) = lands_elsewhere(row) {
                 return refused(json, &r);
             }
             // A batched box records the write, so the blob the file holds now is read before the
@@ -704,8 +689,10 @@ pub(super) async fn rewrite(
                         .then(|| batch::blob_of(root, &row.node.rel_path));
                     (loaded.dir.clone(), node.schema.clone(), pre)
                 });
+            // The box functions are given the key: it names this entry even when another entry
+            // has its title.
             (
-                row.node.meta.title.clone(),
+                row.node.key.to_string(),
                 Some((row.node.key.to_string(), row.node.rel_path.clone())),
                 plan,
                 Some((
@@ -1275,13 +1262,6 @@ mod tests {
         r
     }
 
-    /// What `now` on `entry` says on stdout.
-    async fn now_says(door: &FakeDoor, entry: &str) -> String {
-        rewrite_through(door, "now", &[entry, "{\"text\": \"x\"}"], "", false)
-            .await
-            .stdout
-    }
-
     /// The body of the entry file `rel` of `r`, as the cap measures it: what follows the frontmatter.
     fn body_len_of(r: &Repo, rel: &str) -> usize {
         let text = file_text(r, rel);
@@ -1751,60 +1731,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_write_that_would_land_on_another_entry_than_the_one_named_is_refused() {
-        // The box functions find an entry by its title. Two live entries of one title: the key names
-        // one of them, but the title is a tie, so the write is refused and names both.
+    async fn a_write_to_an_archived_entry_is_refused_and_a_closed_entry_is_written() {
+        // The box functions are given the key; an archived entry is not theirs to find.
         let r = box_k(&["finding"], false);
-        entry_with(
-            &r,
-            "2026-11-05-cache-a",
-            "Cache policy",
-            "open",
-            false,
-            GOAL_AND_NOW,
-        );
-        entry_with(
-            &r,
-            "2026-11-04-cache-b",
-            "Cache policy",
-            "open",
-            false,
-            GOAL_AND_NOW,
-        );
-        // A closed entry whose title a live entry holds too: a write on the closed one would land on
-        // the live one.
-        entry_with(
-            &r,
-            "2026-10-01-old-draft",
-            "Retry budget",
-            "done",
-            false,
-            GOAL_AND_NOW,
-        );
-        entry_with(
-            &r,
-            "2026-11-02-retry",
-            "Retry budget",
-            "open",
-            false,
-            GOAL_AND_NOW,
-        );
-        // An archived entry cannot be written.
         entry_with(&r, "2026-09-01-gone", "Gone", "open", true, GOAL_AND_NOW);
         let door = FakeDoor::new(&r);
-        for (wanted, says) in [
-            ("2026-11-05-cache-a", "2026-11-04-cache-b"),
-            ("2026-10-01-old-draft", "2026-11-02-retry"),
-            ("2026-09-01-gone", "is archived"),
-        ] {
-            let out =
-                rewrite_through(&door, "now", &[wanted, "{\"text\": \"x\"}"], "", false).await;
-            assert_eq!(out.code, 2, "{wanted}: {out:?}");
-            assert!(out.stdout.starts_with("NOT DONE — "), "{wanted}: {out:?}");
-            assert!(out.stdout.contains(says), "{wanted}: {out:?}");
-        }
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["2026-09-01-gone", "{\"text\": \"x\"}"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("is archived"), "{out:?}");
         assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was written");
-        // A closed entry that no live entry shares a title with can still be written.
         entry_with(
             &r,
             "2026-10-02-closed",
@@ -2724,7 +2667,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn close_never_lands_on_another_entry_than_the_one_named() {
+    async fn close_of_a_fragment_that_fits_two_entries_or_of_an_archived_entry_writes_nothing() {
         let r = box_k(&["finding"], false);
         for (name, title) in [
             ("2026-11-05-cache-a", "Cache policy"),
@@ -2741,14 +2684,6 @@ mod tests {
             )
         };
         let before = files(&r);
-        // Two live entries of one title: the title is a tie, and the refusal names the other one.
-        let out = rewrite_through(&door, "close", &["2026-11-05-cache-a", "done"], "", false).await;
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(
-            out.stdout
-                .contains("the entry 2026-11-05-cache-a has the title \"Cache policy\", which 2026-11-04-cache-b also has"),
-            "{out:?}"
-        );
         // A fragment that fits two entries lists them and writes nothing.
         let out = rewrite_through(&door, "close", &["cache", "done"], "", false).await;
         assert_eq!(out.code, 2, "{out:?}");
@@ -2791,60 +2726,100 @@ mod tests {
         assert_eq!(file_text(&r, closed), closed_before);
     }
 
+    // mutation: pass the title to the box functions again, or let the title search win over the key.
     #[tokio::test]
-    async fn the_hint_of_a_write_that_lands_elsewhere_names_only_what_can_work() {
+    async fn a_write_by_key_reaches_each_of_two_live_entries_of_one_title() {
         let r = box_k(&["finding"], false);
-        for (name, title, status) in [
-            ("2026-11-05-cache-a", "Cache policy", "open"),
-            ("2026-11-04-cache-b", "Cache policy", "open"),
+        for name in ["2026-11-05-cache-a", "2026-11-04-cache-b"] {
+            entry_with(&r, name, "Cache policy", "open", false, GOAL_AND_NOW);
+        }
+        let door = FakeDoor::new(&r);
+        let (a, b) = (
+            "docs/boxes/k/k/2026-11-05-cache-a.md",
+            "docs/boxes/k/k/2026-11-04-cache-b.md",
+        );
+        let b_before = file_text(&r, b);
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["2026-11-05-cache-a", "{\"text\": \"Reached by key.\"}"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            file_text(&r, a).contains("Reached by key."),
+            "{}",
+            file_text(&r, a)
+        );
+        assert_eq!(file_text(&r, b), b_before, "the other entry is untouched");
+        let r2 = box_k(&["finding"], false);
+        for name in ["2026-11-05-cache-a", "2026-11-04-cache-b"] {
+            entry_with(&r2, name, "Cache policy", "open", false, GOAL_AND_NOW);
+        }
+        let door = FakeDoor::new(&r2);
+        let a_before = file_text(&r2, a);
+        let out = rewrite_through(&door, "close", &["2026-11-04-cache-b", "done"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(file_text(&r2, b).contains("\nstatus: done\n"));
+        assert_eq!(file_text(&r2, a), a_before, "the other entry is untouched");
+    }
+
+    // mutation: refuse a write to an entry whose title another entry has, or reach a closed entry
+    // of a tie through the live one.
+    #[tokio::test]
+    async fn a_write_by_key_reaches_an_entry_of_a_tie_live_or_closed() {
+        let r = box_k(&["finding"], false);
+        let names = [
             ("2026-10-01-old-draft", "Retry budget", "done"),
             ("2026-11-02-retry", "Retry budget", "open"),
             ("2026-10-02-old-one", "Old title", "done"),
             ("2026-10-03-old-two", "Old title", "done"),
-        ] {
+        ];
+        for (name, title, status) in names {
             entry_with(&r, name, title, status, false, GOAL_AND_NOW);
         }
         let door = FakeDoor::new(&r);
-        // A live entry that shares its title with another live one: closing the others works.
-        let said = now_says(&door, "2026-11-05-cache-a").await;
-        assert!(
-            said.contains("retitle or close all but one of them"),
-            "{said}"
-        );
-        // A closed entry that shares its title with a live one: closing the live one leaves two
-        // closed entries of that title, which are a tie again, so only retitling works.
-        let said = now_says(&door, "2026-10-01-old-draft").await;
-        assert!(said.contains("2026-11-02-retry"), "{said}");
-        assert!(said.contains("retitle one of them"), "{said}");
-        assert!(!said.contains("close all but one"), "{said}");
-        // Two closed entries of one title are a tie, and they cannot be closed again either.
-        let said = now_says(&door, "2026-10-02-old-one").await;
-        assert!(said.contains("retitle one of them"), "{said}");
-        assert!(!said.contains("close all but one"), "{said}");
-        assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was written");
+        for key in ["2026-10-01-old-draft", "2026-10-03-old-two"] {
+            let others: Vec<(String, String)> = names
+                .iter()
+                .filter(|(k, _, _)| *k != key)
+                .map(|(k, _, _)| {
+                    let rel = format!("docs/boxes/k/k/{k}.md");
+                    let text = file_text(&r, &rel);
+                    (rel, text)
+                })
+                .collect();
+            let out =
+                rewrite_through(&door, "now", &[key, "{\"text\": \"Moved on.\"}"], "", false).await;
+            assert_eq!(out.code, 0, "{key}: {out:?}");
+            assert!(
+                file_text(&r, &format!("docs/boxes/k/k/{key}.md")).contains("Moved on."),
+                "{key}"
+            );
+            for (rel, text) in others {
+                assert_eq!(file_text(&r, &rel), text, "{key}: {rel} is untouched");
+            }
+        }
     }
 
-    // mutation: let `lands_elsewhere` count archived entries, or prefer closed entries to live ones.
+    // mutation: let `lands_elsewhere` pass an archived entry, or let the box functions' search
+    // prefer a title over the key it is given.
     #[test]
-    fn lands_elsewhere_agrees_with_the_search_of_the_box_functions_for_every_title_shape() {
+    fn the_box_functions_reach_every_entry_by_its_key_and_lands_elsewhere_refuses_only_archived() {
         use crate::memory::intent::boxes::title_lands_on;
         let r = box_k(&["finding"], false);
         for (name, title, status, archived) in [
-            // Two live entries with one title: a tie.
             ("2026-11-05-cache-a", "Cache policy", "open", false),
             ("2026-11-04-cache-b", "Cache policy", "open", false),
-            // A closed entry and a live one: the live one is found, the closed one is not.
             ("2026-10-01-old-draft", "Retry budget", "done", false),
             ("2026-11-02-retry", "Retry budget", "open", false),
-            // Two closed entries: a tie.
             ("2026-10-02-old-one", "Old title", "done", false),
             ("2026-10-03-old-two", "Old title", "done", false),
-            // A title of one entry, live and closed.
-            ("2026-11-06-solo", "Solo", "open", false),
-            ("2026-10-04-only-closed", "Only closed", "done", false),
-            // An archived entry beside a live one, and an archived entry alone: neither is theirs.
+            // A key that is the title of another entry: the key wins.
+            ("2026-11-06-solo", "2026-11-05-cache-a", "open", false),
             ("2026-09-01-cache-old", "Cache policy", "open", true),
-            ("2026-09-02-archived-only", "Archived only", "open", true),
         ] {
             entry_with(&r, name, title, status, archived, GOAL_AND_NOW);
         }
@@ -2859,33 +2834,17 @@ mod tests {
             .iter()
             .map(|(path, title, live)| (path.as_str(), title.as_str(), *live))
             .collect();
-        let mut reached = Vec::new();
         for row in &all {
-            let box_functions = !row.node.archived
-                && matches!(
-                    title_lands_on(&table, &row.node.meta.title),
-                    Ok(path) if path == row.node.rel_path
+            let key = row.node.key.as_str();
+            assert_eq!(lands_elsewhere(row).is_some(), row.node.archived, "{key}");
+            if !row.node.archived {
+                assert_eq!(
+                    title_lands_on(&table, key).ok().as_deref(),
+                    Some(row.node.rel_path.as_str()),
+                    "{key}: the box functions reach another entry by its key"
                 );
-            assert_eq!(
-                lands_elsewhere(&all, row).is_none(),
-                box_functions,
-                "{}: the command line and the box functions disagree on where a write lands",
-                row.node.key
-            );
-            if box_functions {
-                reached.push(row.node.key.to_string());
             }
         }
-        reached.sort();
-        assert_eq!(
-            reached,
-            [
-                "2026-10-04-only-closed",
-                "2026-11-02-retry",
-                "2026-11-06-solo"
-            ],
-            "the table has both outcomes"
-        );
     }
 
     // mutation: give a tie of closed entries the live remedy again, or call a missing title "no live entry".
@@ -4165,6 +4124,93 @@ mod tests {
         )
         .await;
         assert_eq!(out.code, 2, "{out:?}");
+    }
+
+    // A lone `-` after the entry is stdin, as in the whole box CLI: when nothing else gives the
+    // change, the JSON object is read from there, and the note says so instead of "ignored -".
+    // docs/boxes/quality/frictions/2026-12-18-box-edit-with-an-old-new-json-object-on-stdin-applies-the.md
+    #[tokio::test]
+    async fn edit_with_a_lone_dash_reads_the_json_on_stdin_and_says_so() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "-"],
+            "{\"old\": \"keep me\", \"new\": \"via stdin\"}\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(file_text(&r, CACHE).contains("via stdin"));
+        let notes_of = |args: &[&str]| {
+            let mut notes = Vec::new();
+            rewrite_flags(RewriteVerb::Edit, &strings(args), &mut notes).unwrap();
+            notes
+        };
+        assert_eq!(
+            notes_of(&["cache", "-"]),
+            ["read `-` as the JSON object on stdin"]
+        );
+        // With the change given another way, stdin is not read: the `-` is ignored, and says so.
+        for args in [
+            &["cache", "--old", "a", "--new", "b", "-"][..],
+            &["cache", "{\"title\": \"T\"}", "-"],
+            &["cache", "--tag", "x", "-"],
+        ] {
+            let notes = notes_of(args);
+            assert!(
+                notes.len() == 1 && notes[0].starts_with("ignored -:"),
+                "{args:?}: {notes:?}"
+            );
+        }
+    }
+
+    // `--text FIELD SOURCE` reads SOURCE as a file. A text given there inline is a path that does
+    // not exist: the refusal names the flag that takes the text inline.
+    // docs/boxes/quality/frictions/2026-12-18-box-edit-a-body-fix-needs-text-old-and-text-new-each-a-file.md
+    #[tokio::test]
+    async fn a_text_given_inline_to_text_is_refused_naming_the_inline_flag() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &[
+                "cache", "--text", "old", "keep me", "--text", "new", "via text",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("cannot read the `--text` source `keep me`"),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout
+                .contains("to give the old inline, pass `--old <text>`"),
+            "{out:?}"
+        );
+        assert_eq!(file_text(&r, CACHE), GOAL_AND_NOW_FILE);
+        // `close`: the reason is given inline as the words after the status.
+        let out = rewrite_through(
+            &door,
+            "close",
+            &["cache", "done", "--text", "reason", "no longer needed"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("to give the reason inline, write it as the words after the status"),
+            "{out:?}"
+        );
+        assert_eq!(file_text(&r, CACHE), GOAL_AND_NOW_FILE);
     }
 
     // mutation: a refusal after `prepare_hidden` appended the line says nothing of `.gitignore`.

@@ -380,6 +380,80 @@ fn own_body(template_body: &str) -> String {
     format!("{}\n", parts.join("\n\n"))
 }
 
+/// The note of a template whose text names a collection other than `address`: the new box keeps the
+/// template's intro and inherits its other sections when it opens ([`super::readme::compose`]), so
+/// its view would send a writer to that collection. `None` when the text names no other one.
+fn foreign_address_note(template_body: &str, address: &Address) -> Option<String> {
+    let own = address.to_string();
+    let sections = split_sections(template_body);
+    let parts = std::iter::once(("the intro".to_string(), sections.intro.as_str())).chain(
+        sections
+            .sections
+            .iter()
+            .map(|s| (format!("## {}", s.heading), s.text.as_str())),
+    );
+    let mut named: Vec<String> = Vec::new();
+    let mut places: Vec<String> = Vec::new();
+    for (place, text) in parts {
+        let found: Vec<String> = addresses_in(text)
+            .into_iter()
+            .filter(|a| *a != own)
+            .collect();
+        if found.is_empty() {
+            continue;
+        }
+        places.push(place);
+        for a in found {
+            if !named.contains(&a) {
+                named.push(a);
+            }
+        }
+    }
+    let (last, rest) = places.split_last()?;
+    let places = if rest.is_empty() {
+        last.clone()
+    } else {
+        format!("{} and {last}", rest.join(", "))
+    };
+    let named = named
+        .iter()
+        .map(|a| format!("`codescout box {a}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "the template names {named} in {places}, not {own}; the box shows that text when it \
+         opens: write {places} in its readme for {own}"
+    ))
+}
+
+/// The collection addresses that `codescout box [--project P] <box>/<collection>` names in `text`, in
+/// order, each once. A placeholder (`<box>/<collection>`) and a verb (`check`) are not addresses.
+fn addresses_in(text: &str) -> Vec<String> {
+    const CALL: &str = "codescout box ";
+    let mut found: Vec<String> = Vec::new();
+    for (i, _) in text.match_indices(CALL) {
+        let mut words = text[i + CALL.len()..].split_whitespace();
+        let mut word = words.next();
+        if word == Some("--project") {
+            words.next();
+            word = words.next();
+        }
+        let Some(word) = word else { continue };
+        let word = word.trim_end_matches(['`', '"', '\'', ',', '.', ';', ':', ')']);
+        let is_address = word.contains('/')
+            && word.split('/').all(|part| {
+                !part.is_empty()
+                    && part.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'
+                    })
+            });
+        if is_address && !found.iter().any(|f| f == word) {
+            found.push(word.to_string());
+        }
+    }
+    found
+}
+
 /// The target `box new` reads from the key given for `t`: an address, or a bare name, which is the
 /// collection in the template's default box, or both box and collection when the template names
 /// none. The note says what a default of the template added, when one did.
@@ -1210,6 +1284,7 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
         ));
     }
     notes.extend(left_out_note(&template.left_out));
+    notes.extend(foreign_address_note(&template.body, &address));
     // The key gate reads the key-space file from the index, so a change of it that is not
     // committed yet goes into the commit of the box.
     let mut also_commit: Vec<String> = if key_space_uncommitted(&root) {
@@ -1946,6 +2021,32 @@ mod tests {
         let body = own_body("# T\n\n## Rules\nr\n\n## entry template \nSkeleton.\n");
         assert!(body.contains("Skeleton."), "{body}");
         assert!(!body.contains("## Rules"), "{body}");
+    }
+
+    // A template grown from one collection names that collection in its text. The new box inherits
+    // the sections when it opens, so its view would send a writer to the source: `box new` says so.
+    // docs/boxes/quality/frictions/2026-12-18-box-new-from-a-template-a-grown-box-inherits-every-template.md
+    #[test]
+    fn a_template_that_names_another_collection_is_named_in_a_note() {
+        let to = address_of("ops/lessons").unwrap();
+        let body = "# Lessons\n\nThe one inbox, `codescout box harness/lessons`.\n\n## How\n\nRun `codescout box --project . harness/lessons add --kind lesson`.\n\n## Statuses\n\n`open`, `done`.\n\n## Entry template\n\n**Rule:** <x>\n";
+        assert_eq!(
+            foreign_address_note(body, &to).as_deref(),
+            Some(
+                "the template names `codescout box harness/lessons` in the intro and ## How, not \
+                 ops/lessons; the box shows that text when it opens: write the intro and ## How in \
+                 its readme for ops/lessons"
+            )
+        );
+        // The new collection's own address, a placeholder and a verb name no other collection.
+        for own in [
+            "Run `codescout box ops/lessons add`.",
+            "Run `codescout box <box>/<collection> add`.",
+            "Run `codescout box check`.",
+        ] {
+            let body = format!("# L\n\n## How\n\n{own}\n");
+            assert_eq!(foreign_address_note(&body, &to), None, "{own}");
+        }
     }
 
     #[test]

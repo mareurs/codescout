@@ -1299,8 +1299,7 @@ pub(crate) async fn box_rewrite(
 /// moved to a date that is not past but not set to null, and an event given without a date replaces
 /// it), and refuses a reserved name (`status`, `created`, `entry_kind`, …)
 /// and a title that is not one line with a slug. A title that another live entry has is refused here,
-/// as `add` refuses it, because a write finds its entry by title and two live entries of one title
-/// can no longer be reached. The file keeps its name when the title changes, so the key of the entry
+/// as `add` refuses it, so that a title names one entry (a key names one either way). The file keeps its name when the title changes, so the key of the entry
 /// stays. A `status` is one the box declares and does not class terminal (`close` moves an entry to
 /// a terminal one), for an entry that is not closed; `doc(update)` logs the move, or `<status>
 /// confirmed` when the entry has that status already, and a blocked status also needs its
@@ -1898,27 +1897,27 @@ pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> R
     find_entry(&bx, subject).map(|e| e.path)
 }
 
-/// The entry of the box folder whose normalised title equals the normalised `subject`, among the
-/// entries that are not archived. A live match wins over terminal ones, as it does in
+/// The entry of the box folder that `subject` names, among the entries that are not archived: the
+/// entry whose key (its file stem, as `box list` prints it) is `subject`, else the entries whose
+/// normalised title equals the normalised `subject`. A key names one entry even when another entry
+/// has its title. Among title matches a live one wins over terminal ones, as it does in
 /// `cli::boxes::read::resolve`, so a closed entry is still found (`close` refuses it, naming its
 /// status, and `now` replaces its `Now`) while no live entry has its title. No match is refused
 /// with the nearest live titles and the box; two matches of the same liveness are refused naming
-/// both paths. When no title matches, a `subject` equal to an entry's key (its file stem, as
-/// `box list` prints it) names that entry.
+/// both paths.
 fn find_entry(bx: &BoxInfo, subject: &str) -> Result<Entry> {
     let wanted = normalise(subject);
+    let key = subject.trim();
+    let key = key.strip_suffix(".md").unwrap_or(key);
     let (mut hits, mut others): (Vec<Entry>, Vec<Entry>) = bx
         .entries
         .iter()
         .cloned()
-        .partition(|e| normalise(&e.title) == wanted);
+        .partition(|e| Path::new(&e.path).file_stem().and_then(|s| s.to_str()) == Some(key));
     if hits.is_empty() {
-        // No title matches: the subject may be the key `box list` prints, the file stem.
-        let key = subject.trim();
-        let key = key.strip_suffix(".md").unwrap_or(key);
         (hits, others) = others
             .into_iter()
-            .partition(|e| Path::new(&e.path).file_stem().and_then(|s| s.to_str()) == Some(key));
+            .partition(|e| normalise(&e.title) == wanted);
     }
     let (mut live, terminal): (Vec<Entry>, Vec<Entry>) = hits.into_iter().partition(|e| e.live);
     let (mut hits, which) = if live.is_empty() {

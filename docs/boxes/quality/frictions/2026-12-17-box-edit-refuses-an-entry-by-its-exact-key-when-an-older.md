@@ -14,3 +14,7 @@ tool: box
 ---
 
 No detail given.
+
+## Now
+
+Fixed in 34ba61ebf (bug [[2026-12-18-two-live-entries-with-one-title-cannot-be-told-apart-edit]]): a write by exact key now reaches an entry whose title another entry has. Checked with the released binary in a scratch repo on 2026-12-18. fixed-verified waits on a scripts/friction-probe.py re-measurement.

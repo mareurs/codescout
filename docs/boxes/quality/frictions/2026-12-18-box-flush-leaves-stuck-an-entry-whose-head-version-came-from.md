@@ -18,3 +18,7 @@ tool: box
 **Cost:** one diff read and one hand commit per stuck path, plus the doubt whether a peer's write is mixed in.
 
 **Suggested fix:** when the working-tree diff of a stuck path against HEAD equals the session's own recorded write, commit it as a normal flush does; keep `stuck` for a diff that holds more than the records explain. Print the path's last commit in the stuck line so the caller sees why.
+
+## Now
+
+Partly fixed in 56acc0d49: both stuck reasons print `git diff -- <path>` to read and the one commit line. Still open: auto-commit when the diff equals the records, and the path's last commit in the line (judge() is pure, no git access).

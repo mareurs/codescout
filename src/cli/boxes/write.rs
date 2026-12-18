@@ -18,8 +18,8 @@
 //!
 //! `now <entry>`, `edit <entry>` and `close <entry> <status>` change an entry that exists. The entry
 //! is named as `show` names it ([`resolve`]: a key, a fragment of a key or of the title; a tie is
-//! refused and listed), and the box function is given its title, so a write that would reach
-//! another entry than the one named (two entries of one title, an archived entry) is refused first
+//! refused and listed), and the box function is given its key, which names it even when another
+//! entry has its title; an archived entry, which no box function reaches, is refused first
 //! ([`lands_elsewhere`]). `now` takes `--text body -` (raw) or `{"text": …}`; `edit` takes
 //! `--old T --new T` or `{"old": …, "new": …}` for the body, or `{"title": …, "fields": {…},
 //! "status": …}` (or `--status S`) for the frontmatter (a `null` field is deleted; `status` is one
@@ -761,13 +761,39 @@ fn input_of(src: &Source<'_>, stdin: &mut dyn Read) -> Result<Map<String, Value>
     }
     let mut value = Value::Object(obj);
     for text in src.texts {
-        let body = read_text(text, stdin)?;
+        let body = read_text(text, stdin).map_err(|reason| Refusal {
+            hint: inline_hint(src, &text.field, &text.source),
+            reason,
+        })?;
         apply_text(&mut value, &text.field, body, &text.source)?;
     }
     match value {
         Value::Object(obj) => Ok(obj),
         _ => unreachable!("the input stays an object"),
     }
+}
+
+/// The hint of a `--text FIELD SOURCE` whose file cannot be read, when the verb takes FIELD inline:
+/// a text given there inline is read as a path, so the hint names the flag that takes it as written.
+/// `None` for stdin (`-`) and for a field no flag of the verb gives.
+fn inline_hint(src: &Source<'_>, field: &str, source: &str) -> Option<String> {
+    if source == "-" {
+        return None;
+    }
+    let field = field.strip_prefix('/').unwrap_or(field);
+    let flag = src
+        .flags
+        .iter()
+        .find(|f| f.key == field || f.alias == Some(field))?;
+    let how = if flag.flag.starts_with("--") {
+        format!("pass `{} <text>`", flag.flag)
+    } else {
+        format!("write it as {}", flag.flag)
+    };
+    Some(format!(
+        "`--text {field} SOURCE` reads SOURCE as a file, or stdin for `-`; to give the {field} \
+         inline, {how}"
+    ))
 }
 
 /// The keys an entry object of `add` may hold.

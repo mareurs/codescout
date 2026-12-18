@@ -78,6 +78,25 @@ def test_refuses_staged_content_match_and_emits_tail(tmp_path: Path) -> None:
     assert "This is one rule in a sequence." in res.stderr
 
 
+def test_a_refusal_names_the_token_it_matched_and_no_other(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "doc.md").write_text("See SecretProj for details.\n", encoding="utf-8")
+    bad = repo / "docs" / "2026-12-17-codenamex-notes.md"
+    bad.parent.mkdir(parents=True)
+    bad.write_text("completely clean body\n", encoding="utf-8")
+    _git(repo, "add", "doc.md", str(bad.relative_to(repo)))
+
+    res = _run_guard(
+        repo, env_extra={"CODESCOUT_PRIVATE_TOKENS": "secretproj,codenamex,unrelatedtok"}
+    )
+    assert res.returncode == 1
+    assert "content doc.md:1: matches private token `SecretProj`" in res.stderr, res.stderr
+    assert "docs/2026-12-17-codenamex-notes.md: matches private token `codenamex`" in res.stderr, (
+        res.stderr
+    )
+    assert "unrelatedtok" not in res.stderr, res.stderr
+
+
 def test_refuses_staged_path_match_even_with_clean_content(tmp_path: Path) -> None:
     repo = _init_repo(tmp_path)
     bad = repo / "docs" / "2026-12-17-secretproj-notes.md"

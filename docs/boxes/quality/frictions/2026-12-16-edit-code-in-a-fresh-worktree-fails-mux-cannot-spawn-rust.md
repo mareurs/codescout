@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: 'edit_code in a fresh worktree fails: mux cannot spawn rust-analyzer (ENOENT), and the hint talks about locks and orphaned LSPs'
+closed: 2026-12-18
 created: 2026-12-16
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-16 inbox created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
 - '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
+- '2026-12-18 fixing -> fixed-verified codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 session: 28c74d07-82b2-4a16-82e4-2beddb82a7ad
 severity: med
-status_since: 2026-12-17
+status_since: 2026-12-18
 tool: edit_code
 ---
 
@@ -30,3 +32,7 @@ Same day, same cause: `./scripts/gate.sh` went red with 8 tests (lean and defaul
 ## Evidence (auto)
 
 - row 621477 · edit_code · mux_startup_fail · 2026-12-16 17:40:51.304 · mux startup failed for rust: mux process failed to start: Error: failed to spawn LSP server: rust-analyzer Caused by: No such file or directory (os error 2) — hint: Check that another codescout mux is
+
+## Closed
+
+Replayed 2026-12-18 on the installed binary and the running server: a fresh linked worktree of a throwaway cargo project, edit_code replace of `hello` with `workspace` pinned to the worktree. Answer: status ok, checked syntax and symbols. The file changed in the worktree only (the main checkout kept its old body). usage.db lsp_events row 19910: language rust, reason new_session, outcome success, at the time of the call. Limit: the project is tiny and the language server may have started from a shared mux, so this does not prove a large project.

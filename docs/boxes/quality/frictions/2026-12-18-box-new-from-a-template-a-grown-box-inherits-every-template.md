@@ -18,3 +18,7 @@ tool: box
 **What I did:** wrote the four sections into the new readme by hand, so `compose` inherits none.
 
 **Suggested fix:** the box-layout skill's `new:` step for a box candidate says to check the composed view (`codescout box <address>`) for inherited sections that name another box, or `box new` warns when the template body names a collection address other than the new one.
+
+## Now
+
+Fixed in 56acc0d49: box new prints a note naming each section of the template that names another <box>/<collection>; checked with the released binary on 2026-12-18 (context-map template into other/map). fixed-verified waits on scripts/friction-probe.py.

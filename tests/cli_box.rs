@@ -6328,7 +6328,7 @@ fn decisions_lists_the_decisions_in_force_with_their_state() {
          - [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n\
          \x20   anchor src/lib.rs#beta changed (the file has uncommitted edits)\n\
          - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n\
-         next, for a changed anchor: commit the file, then refresh existing anchors with codescout box <box> reaffirm <entry>\n"
+         next, for a changed anchor: commit the file, then refresh existing anchors with codescout box <box> reaffirm <entry> --text reason - (stdin says what changed; it is kept, dated, under Reaffirmed)\n"
     );
     // `--json` carries the same facts.
     let out = boxed(&fx, &["l", "decisions", "--json"]);
