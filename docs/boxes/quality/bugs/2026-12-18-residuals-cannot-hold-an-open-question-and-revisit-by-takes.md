@@ -42,6 +42,16 @@ The refusal names no next step that keeps the entry a question (no kind mapping,
 
 **Evidence:** the refusal text above, quoted from a session on 2026-12-18; the template file and `revisit_due` read at `b7b319adb`.
 
+**Measured (2026-12-18, at `cd58e9f18`):**
+- Reproduced in a fresh repository with the claude-plugins residuals readme: the refusal above, word for word. The refusal does not name `--kind`.
+- Correction: `promote` takes `--kind K` since `2d9526287` (2026-12-14). `promote <e> --to runtime/residuals --kind residual` moves the entry in one call, exit 0. Point 3 of Wanted is only the hint in the refusal.
+- No residuals collection in the umbrella declares `question` (codescout: residual, measurement, finding, script, decision; the sibling repository of the symptom: residual, limit, deferred; two more siblings: residual). The root ledger `runtime/runtime` declares `question` in codescout and in two sibling repositories; `PROMOTE_TARGETS` (`src/cli/boxes/scratch.rs:72`) gives `question` no default target.
+- Demand: 3 of 641 scratch entries on this machine (created 2026-12-06 to 2026-12-18; older boxes expired) are `question`: 1 real (session 6f8626b7 in the sibling repository of the symptom, filed there by hand as a residual), 1 a hypothesis to check, 1 my reproduction. `usage.db` of codescout and of that sibling: 1 real promote refusal for a kind (2026-12-18 09:39).
+- Questions hide in `blocked`: 10 of the 14 blocked entries in codescout say "Waits on the operator" (all 10 in `runtime/context-migration`, each with the same picked `revisit_by` 2027-01-15). The other blocked entries wait on an event (a Windows host, a macOS lane, 20 Codex episodes); 2 say their date was picked by the session. None waits on another entry to close.
+- Triggers in prose: 29 of 40 ADRs have **Revisit-when:**; the 28 filled ones are event phrases (a measurement, a second user, a tool change), none a date and none an entry key.
+- `revisit_by` is read as a date in 37 source files under `src/`: a change of its type reaches all of them.
+- 29 live frictions of `quality/frictions` concern box verbs (11 fixing, 18 inbox); `2026-12-17-box-add-ignores-revisit-by-and-edit-refuses-revisit-by-on` (fixing, `11b07c27d`) is the closest. Not read one by one yet.
+
 **Fix:** not started.
 
 **Tests added:** none yet.
