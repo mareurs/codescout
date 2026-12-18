@@ -193,7 +193,8 @@ pub fn hot_view(
                     ));
                 } else {
                     // An entry that a flag judged is listed below with its reason: it is not unjudged.
-                    if row.revisit_by.is_none() && flag.is_none() {
+                    // An event wait whose backstop overflows has no date, but names its event.
+                    if row.revisit_by.is_none() && row.revisit_when.is_none() && flag.is_none() {
                         unclassified += 1;
                     }
                     if let Some(why) = flag {
@@ -1038,6 +1039,26 @@ hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection, and th
             &[("a", entry("waiting", "2026-10-11", "2026-10-11", when))],
         );
         assert!(v.entries.is_empty());
+        assert_eq!(v.unclassified, 0);
+    }
+
+    /// Breaks if an event wait whose backstop overflows the calendar is listed as due, or counted
+    /// as unclassified: it names its event, so the footer's "neither key" would be false.
+    #[test]
+    fn an_event_wait_whose_backstop_overflows_is_neither_due_nor_unclassified() {
+        let v = view(
+            &readme("stale_after: 4294967295d\n"),
+            &[(
+                "a",
+                entry(
+                    "waiting",
+                    "2020-01-01",
+                    "2020-01-01",
+                    "revisit_when: a Windows host exists\n",
+                ),
+            )],
+        );
+        assert!(keys(&v).is_empty(), "{:?}", keys(&v));
         assert_eq!(v.unclassified, 0);
     }
 

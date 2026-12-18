@@ -82,7 +82,7 @@ impl StatusClass {
         }
     }
 
-    /// `blocked` and `deferred` entries must carry a `revisit_by` date.
+    /// `blocked` and `deferred` entries must carry a `revisit_by` date or a `revisit_when` event.
     pub fn needs_revisit(self) -> bool {
         matches!(self, StatusClass::Blocked | StatusClass::Deferred)
     }

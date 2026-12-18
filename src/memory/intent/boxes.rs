@@ -1294,9 +1294,10 @@ pub(crate) async fn box_rewrite(
 }
 /// Sets the `title`, the declared `fields` and the `status` of the live entry titled `subject`, without
 /// touching its body. A declared field set to `null` is deleted. The box's own rules decide what is
-/// accepted: `doc(update)` checks every name and value against the readme's `fields`, accepts `valid` and
-/// `revisit_by` too (`revisit_by` can be moved to a date that is not past, only for a status that
-/// has one, and cannot be deleted), and refuses a reserved name (`status`, `created`, `entry_kind`, …)
+/// accepted: `doc(update)` checks every name and value against the readme's `fields`, accepts `valid`,
+/// `revisit_by` and `revisit_when` too (only for a status that needs a revisit: `revisit_by` can be
+/// moved to a date that is not past but not set to null, and an event given without a date replaces
+/// it), and refuses a reserved name (`status`, `created`, `entry_kind`, …)
 /// and a title that is not one line with a slug. A title that another live entry has is refused here,
 /// as `add` refuses it, because a write finds its entry by title and two live entries of one title
 /// can no longer be reached. The file keeps its name when the title changes, so the key of the entry

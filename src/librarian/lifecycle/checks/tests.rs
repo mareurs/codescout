@@ -1333,6 +1333,23 @@ fn revisit_due_names_the_phrase() {
     );
 }
 
+/// Breaks if an event wait whose backstop overflows the calendar is reported due, or panics.
+#[test]
+fn an_event_wait_whose_backstop_overflows_is_never_due() {
+    let ledger = LEDGER.replace(
+        "review_every: 30d\n",
+        "review_every: 30d\nstale_after: 4294967295d\n",
+    );
+    let f = run(vec![
+        doc("docs/boxes/l/l/readme.md", &ledger),
+        doc(
+            "docs/boxes/l/l/2026-10-01-e.md",
+            &entry("waiting", "revisit_when: a Windows host exists\n", ""),
+        ),
+    ]);
+    assert!(of_kind(&f, is_revisit_due).is_empty(), "{f:?}");
+}
+
 /// An open ledger entry whose `status_since` is `since`, citing `body`, and the bug file
 /// (closed 2026-10-06); the `CitedTargetClosed` findings of that tree.
 fn cited_findings(since: &str, body: &str) -> Vec<Finding> {

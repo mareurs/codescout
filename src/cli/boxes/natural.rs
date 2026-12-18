@@ -5,8 +5,8 @@
 //! a call once, before the dispatch reads it, as [`super::roles::apply`] does: a terminal target is
 //! `close <entry> <status>`, any other `edit <entry> --status <status>`, and the answer says which
 //! one it was read as. The rewritten call is checked as that core verb checks it and by nothing
-//! else, so a status the type of the entry's kind does not hold, or one that needs a `revisit_by`,
-//! is refused there. A natural verb that names no entry is not rewritten: its refusal and its help
+//! else, so a status the type of the entry's kind does not hold, or one that needs a revisit
+//! (`revisit_by` or `revisit_when`) given without one, is refused there. A natural verb that names no entry is not rewritten: its refusal and its help
 //! show [`usage`].
 
 use std::path::Path;
@@ -19,7 +19,7 @@ use crate::librarian::lifecycle::collection::resolve;
 use crate::librarian::lifecycle::schema::StatusClass;
 
 /// What a rewritten natural verb says about itself: the line that says what it was read as, and
-/// the usage of the verb when its target status needs a `revisit_by`, which a refusal of the
+/// the usage of the verb when its target status needs a revisit, which a refusal of the
 /// rewritten call shows ([`super::with_reading`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Reading {

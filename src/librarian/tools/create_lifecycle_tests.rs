@@ -418,6 +418,23 @@ async fn a_revisit_when_that_is_not_text_is_refused() {
     );
 }
 
+/// Breaks if a blank or multi-line phrase is written: the entry would wait on no event, and the
+/// re-read of the file would refuse what the create path accepted.
+#[tokio::test]
+async fn a_blank_or_multiline_revisit_when_is_refused_and_writes_nothing() {
+    for bad in ["   ", "a\nb"] {
+        let tmp = checkout(&[(README, &ledger())]);
+        let ctx = mk_ctx(tmp.path());
+        let mut args = pick_x(json!({"revisit_when": bad}));
+        args["status"] = json!("waiting");
+
+        let text = refusal(&ctx, args).await;
+
+        assert!(text.contains("revisit_when"), "{bad:?}: {text}");
+        assert!(!tmp.path().join(pick_x_rel()).exists(), "{bad:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_past_revisit_by_is_refused() {
     let tmp = checkout(&[(README, &ledger())]);
