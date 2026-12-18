@@ -25,3 +25,5 @@ status_since: 2026-12-01
 **Expected:** a command that writes a few dozen files should not spend half a minute on fixed work, and a loop of moves should not pay a full refresh per call.
 
 **Where to look:** the refresh that follows a write (per-call process start plus derived-index refresh) and the phase of `apply` before it writes. A per-phase timing line in the `--json` output of `apply` would settle it.
+
+Checked 2026-12-18 (HEAD 7637856d0), not reproduced. `usage.db` logs the `run_command` calls that ran `codescout trackers apply` with a mapping: 1577 ms on 2026-11-20 and 216 ms on 2026-11-28 (the latest; the short one may be a refusal). None is logged after 2026-11-28, and the 39 to 52 s of 2026-12-01 are not among the logged calls, so they ran another way or in another checkout. A new measurement needs a mapping and a flat tracker, and `apply` deletes its sources, so run it on a scratch checkout with a timing line before reading anything into it. Nothing was changed.
