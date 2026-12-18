@@ -1,10 +1,10 @@
 ---
 anchors:
 - src/librarian/lifecycle/entry.rs#revisit_due sha256:627c880324e4e3e7b11138eb8fbbfd84f648db58f1f981f88ef68a796e8e6f05
-- src/librarian/lifecycle/write.rs#apply_status sha256:ea432164630db91938cf8197387c63be2954b0ad5ffa7e3570f66f4f6b3f69ef
-- src/librarian/lifecycle/write.rs#update_entry sha256:f081a55d75c1744271b296351cdb352b576328cc22348533014f1677e82efeef
-- src/librarian/lifecycle/table.rs#rows sha256:2c588e5cb0800667de6ca747ca27398cb1856e9e1af8baae185c744a3da0eefc
-- src/librarian/tools/lifecycle_update.rs#split_extra sha256:6076b807acfb9c01772ae92d4af135f788745c3ec149770822ce8a5b9b06df8f
+- src/librarian/lifecycle/write.rs#apply_status sha256:11c29b57da20e1733f5fe004a89c1ff9366139fe72eefe143efa38891efb5a69
+- src/librarian/lifecycle/write.rs#update_entry sha256:a0db9bfb2c15cd4f8be73d7f066b5bcb7a327028bda956a7efb8da7f27427993
+- src/librarian/lifecycle/table.rs#rows sha256:a204fae58ad2195f7eb99559469b00543b971998688ab322bf4d6e98156849ce
+- src/librarian/tools/lifecycle_update.rs#split_extra sha256:e1541acef4968c8c32718b34d6d9ec1abfb2b889d2ebafc1709aee4386d7e1e8
 ---
 
 # revisit_when Implementation Plan
