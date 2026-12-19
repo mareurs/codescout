@@ -242,6 +242,9 @@ pub struct CollectionSchema {
     /// The entry kinds the box judges by their anchors (`check`, the hot view, the open view and
     /// `decisions`). Empty means the default: `decision` only (see [`CollectionSchema::judged`]).
     pub judged_kinds: Vec<String>,
+    /// The kind of an `add` that names none, from the readme key `default_kind`; one of `entry_kinds`.
+    /// `None` when the key is absent (see [`CollectionSchema::default_kind`]).
+    pub default_kind: Option<String>,
     /// What the readme says about the order of a listing: `rank`, `sink` and `hints`.
     pub ranking: Ranking,
     /// The files an entry of a kind must own, keyed by entry kind; empty when the readme has no
@@ -301,9 +304,13 @@ impl CollectionSchema {
             .map(|name| (name, self.types.as_slice()))
     }
 
-    /// The kind of an entry that names none: the first of `entry_kinds` when the readme names one
-    /// type, else the only entry kind when there is one, else `None`.
+    /// The kind of an entry that names none: the readme's `default_kind` when it sets one, else the
+    /// first of `entry_kinds` when the readme names one type, else the only entry kind when there is
+    /// one, else `None`.
     pub fn default_kind(&self) -> Option<&str> {
+        if let Some(kind) = self.default_kind.as_deref() {
+            return Some(kind);
+        }
         match (self.types.len(), self.entry_kinds.as_slice()) {
             (1, [first, ..]) => Some(first),
             (_, [only]) => Some(only),
@@ -538,6 +545,9 @@ pub const KEY_FILES: &str = "files";
 pub const KEY_ENTRY_TAGS: &str = "entry_tags";
 /// The readme key that maps an alias word to a declared status; absent, no alias.
 pub const KEY_STATUS_ALIASES: &str = "status_aliases";
+/// The readme key that names the entry kind of an `add` that gives none; absent, a box of several
+/// kinds asks for one.
+pub const KEY_DEFAULT_KIND: &str = "default_kind";
 
 /// The words `codescout box` reads as `show` when one stands in the verb slot. They live here, not
 /// in the CLI, so that `status_aliases` can refuse them without the schema depending on the CLI.
@@ -548,7 +558,7 @@ pub const READ_WORDS: [&str; 4] = ["read", "get", "view", "cat"];
 pub const README_WORDS: [&str; 2] = ["readme", "--readme"];
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 30] = [
+pub const SCHEMA_KEYS: [&str; 31] = [
     KEY_LIFETIME,
     KEY_TYPE,
     KEY_TYPES,
@@ -579,6 +589,7 @@ pub const SCHEMA_KEYS: [&str; 30] = [
     KEY_FILES,
     KEY_ENTRY_TAGS,
     KEY_STATUS_ALIASES,
+    KEY_DEFAULT_KIND,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -893,6 +904,30 @@ fn parse_kind_list(
         }
     }
     kinds
+}
+
+/// The kind of a kind-less `add` from the readme key `default_kind`: absent is `None`; a value that is
+/// not a string, or a kind that `entry_kinds` does not declare, is malformed (`declared` is `None` when
+/// `entry_kinds` itself is malformed, which is reported on its own).
+fn parse_default_kind(
+    fm: &Frontmatter,
+    declared: Option<&[String]>,
+    errs: &mut Vec<SchemaError>,
+) -> Option<String> {
+    let kind = optional_string(fm, KEY_DEFAULT_KIND, errs)?;
+    match declared {
+        Some(declared) if !declared.contains(&kind) => {
+            errs.push(malformed(
+                KEY_DEFAULT_KIND,
+                format!(
+                    "{kind} is not among the declared entry kinds ({})",
+                    declared.join(", ")
+                ),
+            ));
+            None
+        }
+        _ => Some(kind),
+    }
 }
 
 /// A name an entry folder may own: flat, so no `/`, no `\` (sha256sum escapes such names), no
@@ -1384,6 +1419,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
         &mut errs,
     );
     let judged_kinds = parse_kind_list(fm, KEY_JUDGED_KINDS, entry_kinds.as_deref(), &mut errs);
+    let default_kind = parse_default_kind(fm, entry_kinds.as_deref(), &mut errs);
     let ranking = parse_ranking(
         fm,
         &fields,
@@ -1453,6 +1489,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             memory_kinds,
             shared_anchor_kinds,
             judged_kinds,
+            default_kind,
             ranking,
             files,
             entry_tags,
@@ -1678,7 +1715,7 @@ mod tests {
 
     #[test]
     fn schema_keys_hold_files_and_collection_readme_keeps_it() {
-        assert_eq!(SCHEMA_KEYS.len(), 30);
+        assert_eq!(SCHEMA_KEYS.len(), 31);
         assert_eq!(SCHEMA_KEYS[27], "files");
         assert_eq!(KEY_FILES, "files");
         assert_eq!(SCHEMA_KEYS[29], "status_aliases");
@@ -2001,8 +2038,9 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_thirty_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 30);
+    fn schema_keys_has_thirty_one_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 31);
+        assert_eq!(SCHEMA_KEYS.last(), Some(&"default_kind"));
         assert_eq!(SCHEMA_KEYS[0], "lifetime");
         assert_eq!(SCHEMA_KEYS[1], "type");
         assert_eq!(SCHEMA_KEYS[2], "types");
@@ -2776,6 +2814,41 @@ mod tests {
         };
         assert_eq!(legacy("[finding]").default_kind(), Some("finding"));
         assert_eq!(legacy("[finding, question]").default_kind(), None);
+    }
+
+    #[test]
+    fn a_readme_default_kind_stands_in_for_a_kind_less_add() {
+        let two = |extra: &str| {
+            schema_of(&format!(
+                "entry_kinds: [decision, proposal]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n{extra}"
+            ))
+        };
+        assert_eq!(
+            two("default_kind: decision").default_kind(),
+            Some("decision")
+        );
+        assert_eq!(
+            two("default_kind: proposal").default_kind(),
+            Some("proposal")
+        );
+        assert_eq!(two("").default_kind(), None, "no key, no default");
+    }
+
+    #[test]
+    fn a_default_kind_the_readme_does_not_declare_is_malformed() {
+        let errs = parse_schema(&fm(
+            "title: R\nlifetime: ledger\nentry_kinds: [decision, proposal]\nstatuses: {open: open, done: terminal}\ninitial_status: open\ndefault_kind: note\n",
+        ))
+        .unwrap_err();
+        let text = errs
+            .iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("; ");
+        assert!(
+            text.contains("default_kind") && text.contains("note") && text.contains("decision"),
+            "names the key, the kind and the declared kinds: {text}"
+        );
     }
 
     #[test]

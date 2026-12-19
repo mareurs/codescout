@@ -6,6 +6,7 @@ commit: new-entries
 entry_kinds:
 - decision
 - proposal
+default_kind: decision
 fields:
   confidence:
     type: enum

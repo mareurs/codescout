@@ -13,6 +13,7 @@ entry_kinds:
 - script
 - decision
 - measurement
+default_kind: note
 fields:
   topics:
     type: list
