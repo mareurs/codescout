@@ -121,6 +121,7 @@ pub(crate) const READ_SCHEMA_VERSION: u64 = 1;
 use crate::util::self_exe::self_exe;
 
 pub use self::core::Session;
+pub use merge_entry::merge_driver;
 pub use names::{plain_name, verbs, Verb};
 pub use open::ROOT_INDEX;
 
@@ -337,15 +338,18 @@ fn show(
             json,
             "a relayout runs in `run`, not in `evaluate`: nothing is read or moved here",
         )),
-        // `merge-entry` is a git merge driver: it runs in `run` (`merge_entry::merge_entry_run`),
-        // ahead of every step that reads or writes the repository; its help is answered here.
+        // `merge-entry` is a git merge driver: the entry of the program answers it
+        // ([`merge_driver`]), ahead of the argument parser and of this dispatch.
         (Some("merge-entry"), _) if merge_entry::asks_for_help(args) => {
             help(json, root, None, Some("merge-entry"))
         }
-        (Some("merge-entry"), _) => Ok(not_done(
-            json,
-            "a merge-entry runs in `run`, not in `evaluate`: nothing is read or merged here",
-        )),
+        (Some("merge-entry"), _) => Ok(Outcome {
+            code: merge_entry::FAILED,
+            ..not_done(
+                json,
+                "a merge-entry runs at the entry of the program: nothing is read or merged here",
+            )
+        }),
         // `new` is a reserved key too: `codescout box new` lists the templates, and its help in any
         // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
         (Some("new"), _) if new_asks_for_help(args) => help(json, root, None, Some("new")),
@@ -1435,8 +1439,8 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
                 "relayout",
                 verb.map(str::to_string).into_iter().chain(rest()).collect(),
             ),
-            // `merge-entry` is the binary's own command too, with no box key. Only its help is
-            // recorded: a merge writes nothing but its result.
+            // `merge-entry` is the binary's own command too, with no box key. A call typed with
+            // that key is answered before this ([`merge_driver`]) and leaves no row.
             (Some("merge-entry"), _) if merge_entry::asks_for_help(args) => {
                 (None, "help", vec!["merge-entry".to_string()])
             }
@@ -1646,17 +1650,6 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         let mut stdout = std::io::stdout();
         let _ = stdout.write_all(out.stdout.as_bytes());
         let _ = stdout.flush();
-        if out.code != 0 {
-            std::process::exit(out.code);
-        }
-        return Ok(());
-    }
-    // `merge-entry` runs in the middle of a git merge, so it takes none of the steps below either:
-    // it writes its result file and nothing else. Its text goes to stderr, because stdout belongs
-    // to the git command that called it (`git merge-tree` prints the tree there).
-    if merge_entry::is_merge(&args) {
-        let out = merge_entry::merge_entry_run(&args, &cwd);
-        eprint!("{}", out.stdout);
         if out.code != 0 {
             std::process::exit(out.code);
         }

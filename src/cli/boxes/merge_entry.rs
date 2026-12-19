@@ -15,7 +15,9 @@
 //! frontmatter that parses; a conflict of a key puts the markers around the key, inside the
 //! frontmatter, so no box verb reads the entry before a human has chosen a value.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -40,12 +42,14 @@ pub const MERGE_ENTRY_USAGE: &str = concat!(
     "  log: the union of both sides, each line once, the added ones by date. So a line one side\n",
     "  corrected or removed comes back.\n",
     "  status, status_since, closed: from the side that changed the status last; when both sides\n",
-    "  changed it to the same status, from the earlier change.\n",
+    "  changed it to the same status, from the earlier change, or the later one when the entry was\n",
+    "  opened again between them. A conflict when both changed on one date, or when one side set them\n",
+    "  with no log line that says so and the other side changed them too.\n",
     "  Any other key: three-way. Body: git merge-file; when both sides only appended, both texts are\n",
     "  kept, <ours> first, and one ## Closed section stays last.\n",
     "  A file that is no box entry is merged by git merge-file.\n",
-    "  Exit 0: clean. Exit 1: conflict, with markers (a key's markers stand in the frontmatter).\n",
-    "  Exit 2: NOT DONE, the reason on stderr and <ours> unchanged; git reports a conflict.\n",
+    "  Exit: 0 clean; 1 conflict; 129 failed (<ours> is unchanged, git stops the merge).\n",
+    "  The markers of a key stand in the frontmatter; a binary file has none and keeps <ours>.\n",
 );
 
 /// The short usage a refusal of the words names.
@@ -57,10 +61,10 @@ const STATE_KEYS: [&str; 3] = ["status", "closed", "status_since"];
 /// The heading of the section that says why an entry was closed.
 const CLOSED: &str = "Closed";
 
-/// Whether the call is `codescout box merge-entry` with no word that asks for its help.
-pub(super) fn is_merge(args: &BoxArgs) -> bool {
-    args.key.as_deref() == Some("merge-entry") && !asks_for_help(args)
-}
+/// The exit code of a merge that did not happen. Git reads a driver's code above 128 as an error of
+/// the driver: it stops the merge and leaves the work tree as it was. Every code from 1 to 128 is a
+/// conflict to git, whose file a human then finds without markers.
+pub(super) const FAILED: i32 = 129;
 
 /// Whether the call asks for the help of `merge-entry`: `--help` the parser took, or `--help` or
 /// `-h` among the words after it.
@@ -74,49 +78,115 @@ pub(super) fn asks_for_help(args: &BoxArgs) -> bool {
                 .any(|a| super::is_help_word(a)))
 }
 
-/// Run `codescout box merge-entry`, its paths taken from `cwd`. It writes `<ours>` and nothing else.
-/// The code is the contract with git: `0` clean, `1` conflict. The text is empty then; a refusal
-/// (`2`) holds its reason, and `<ours>` is as it was.
-pub(super) fn merge_entry_run(args: &BoxArgs, cwd: &Path) -> Outcome {
-    let json = super::wants_json(args);
-    let words: Vec<&String> = args
-        .verb
-        .iter()
-        .chain(args.args.iter())
-        .filter(|w| *w != "--json")
-        .collect();
+/// Answer the program's arguments `args` when they are a call of `codescout box merge-entry`: the
+/// exit code, after the text is printed. `None` for any other call.
+///
+/// The entry of the program asks this first, before its argument parser, its runtime and its log
+/// can fail with a code of their own: this command exits 0 (clean, or its help), 1 (conflict) or
+/// [`FAILED`], a panic included. A merge writes `<ours>` and nothing else. Its text goes to stderr,
+/// because stdout belongs to the git command that called it (`git merge-tree` prints the tree there).
+pub fn merge_driver(args: &[OsString]) -> Option<i32> {
+    drive(args, answer)
+}
+
+/// [`merge_driver`], with the step that answers as a parameter.
+fn drive(args: &[OsString], answer: impl Fn(&[&OsString], &Path) -> Outcome) -> Option<i32> {
+    let words = merge_words(args)?;
+    // The hook runs before the program unwinds or aborts, so the release profile, which aborts,
+    // exits with this code too.
+    std::panic::set_hook(Box::new(|panic| {
+        let _ = writeln!(std::io::stderr(), "NOT DONE — merge-entry broke: {panic}");
+        std::process::exit(FAILED);
+    }));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+    let out = answer(&words, &cwd);
+    let text = out.stdout.as_bytes();
+    let _ = if out.code == 0 {
+        std::io::stdout().write_all(text)
+    } else {
+        std::io::stderr().write_all(text)
+    };
+    Some(out.code)
+}
+
+/// The words of a call of `codescout box merge-entry`: the flags before the key, then all that
+/// follows it. `None` for any other call.
+fn merge_words(args: &[OsString]) -> Option<Vec<&OsString>> {
+    let mut rest = args.iter().skip(1);
+    if rest.next()? != "box" {
+        return None;
+    }
+    let mut words = Vec::new();
+    loop {
+        let word = rest.next()?;
+        if word == "merge-entry" {
+            words.extend(rest);
+            return Some(words);
+        }
+        if !word.to_string_lossy().starts_with('-') {
+            return None;
+        }
+        words.push(word);
+        if word == "--project" {
+            rest.next()?;
+        }
+    }
+}
+
+/// The answer to the words of a call, its paths taken from `cwd`. The text of a merge is empty; that
+/// of anything else but the help says why there are no markers, and `<ours>` is as it was.
+fn answer(words: &[&OsString], cwd: &Path) -> Outcome {
+    if words.iter().any(|w| *w == "--help" || *w == "-h") {
+        let json = words.iter().any(|w| *w == "--json");
+        return Outcome {
+            code: 0,
+            stdout: super::help_stdout(json, MERGE_ENTRY_USAGE.to_string()),
+        };
+    }
+    let refused = |code: i32, why: &str| Outcome {
+        code,
+        ..super::not_done(false, why)
+    };
     let (base, ours, theirs, path) = match words[..] {
         [base, ours, theirs] => (base, ours, theirs, None),
-        [base, ours, theirs, path] => (base, ours, theirs, Some(path.as_str())),
-        _ => return super::not_done(json, &format!("three files are needed: {SHORT_USAGE}")),
+        [base, ours, theirs, path] => (base, ours, theirs, Some(path.to_string_lossy())),
+        _ => return refused(FAILED, &format!("three files are needed: {SHORT_USAGE}")),
     };
+    if [base, ours, theirs]
+        .iter()
+        .any(|w| w.to_string_lossy().starts_with('-'))
+    {
+        return refused(FAILED, &format!("no flag is taken: {SHORT_USAGE}"));
+    }
+    let path = path.as_deref();
     match merge_files(&cwd.join(base), &cwd.join(ours), &cwd.join(theirs), path) {
         Ok(clean) => Outcome {
             code: i32::from(!clean),
             stdout: String::new(),
         },
-        Err(why) => {
-            let kept = path.unwrap_or(ours);
-            super::not_done(json, &format!("{why}; {kept} is unchanged"))
+        Err((code, why)) => {
+            let kept = path.map_or_else(|| ours.to_string_lossy(), Into::into);
+            refused(code, &format!("{why}; {kept} is unchanged"))
         }
     }
 }
 
-/// Merge the three files into `ours`; whether the result is clean. On an error nothing is written.
-/// The error names the entry by `path`, where git gave it: the files are then temporary ones, whose
-/// names say nothing.
+/// Merge the three files into `ours`; whether the result is clean. On an error, which is an exit code
+/// and its reason, nothing is written. The reason names the entry by `path`, where git gave it: the
+/// files are then temporary ones, whose names say nothing.
 fn merge_files(
     base: &Path,
     ours: &Path,
     theirs: &Path,
     path: Option<&str>,
-) -> Result<bool, String> {
+) -> Result<bool, (i32, String)> {
     let named = |version: &str, file: &Path| match path {
         Some(path) => format!("the {version} version of {path}"),
         None => file.display().to_string(),
     };
     let read = |version: &str, file: &Path| {
-        std::fs::read(file).map_err(|e| format!("cannot read {}: {e}", named(version, file)))
+        std::fs::read(file)
+            .map_err(|e| (FAILED, format!("cannot read {}: {e}", named(version, file))))
     };
     let (b, o, t) = (
         read("base", base)?,
@@ -136,10 +206,24 @@ fn merge_files(
             let merged = merge_entry(b, o, t);
             (merged.text.into_bytes(), merged.clean)
         }
-        None => git_merge_file(base, ours, theirs)?,
+        None if [&b, &o, &t].into_iter().any(|bytes| is_binary(bytes)) => {
+            // As git itself does: a conflict, with the version of the target kept.
+            let name = path.map_or_else(|| ours.display().to_string(), str::to_string);
+            return Err((
+                1,
+                format!("{name} is a binary file, which takes no markers"),
+            ));
+        }
+        None => git_merge_file(base, ours, theirs).map_err(|why| (FAILED, why))?,
     };
-    replace_file(ours, &bytes).map_err(|e| format!("cannot write {}: {e}", named("ours", ours)))?;
+    replace_file(ours, &bytes)
+        .map_err(|e| (FAILED, format!("cannot write {}: {e}", named("ours", ours))))?;
     Ok(clean)
+}
+
+/// Whether git takes `bytes` for a binary file: a NUL among the first 8000.
+fn is_binary(bytes: &[u8]) -> bool {
+    bytes.iter().take(8000).any(|b| *b == 0)
 }
 
 /// Replace `path` by a rename, so a write that fails half way leaves the old bytes. Not
@@ -559,44 +643,81 @@ impl Logs {
             theirs: log_lines(theirs.part(KEY_LOG))?,
         })
     }
+
+    /// The lines of the base that a side still has, then the lines the sides added, each once, by
+    /// date and the target's first on one date. The lines of one side keep their order, so a line
+    /// with no date stays below the line above it.
+    fn union(&self) -> Vec<&LogLine> {
+        let (in_base, in_ours, in_theirs) = (ids(&self.base), ids(&self.ours), ids(&self.theirs));
+        let mut merged: Vec<&LogLine> = self
+            .base
+            .iter()
+            .filter(|l| in_ours.contains(&l.id()) || in_theirs.contains(&l.id()))
+            .collect();
+        let mut from_theirs = self
+            .theirs
+            .iter()
+            .filter(|l| !in_base.contains(&l.id()) && !in_ours.contains(&l.id()))
+            .peekable();
+        for line in self.ours.iter().filter(|l| !in_base.contains(&l.id())) {
+            while let Some(earlier) = from_theirs.next_if(|l| l.date < line.date) {
+                merged.push(earlier);
+            }
+            merged.push(line);
+        }
+        merged.extend(from_theirs);
+        merged
+    }
 }
 
 fn ids(lines: &[LogLine]) -> HashSet<(&str, usize)> {
     lines.iter().map(LogLine::id).collect()
 }
 
-/// The last status change among the lines `side` added after `base`: its date and its new status.
-/// `None` when it added none, or only changes that `other` added too.
-fn last_change<'a>(
+/// The status changes among the lines `side` added after `base`, in its order: the line, its date,
+/// the status it leaves and the status it gives.
+fn added_changes<'a>(
     base: &[LogLine],
     side: &'a [LogLine],
-    other: &[LogLine],
-) -> Option<(NaiveDate, &'a str)> {
-    let (base, other) = (ids(base), ids(other));
-    let changes: Vec<_> = side
-        .iter()
+) -> Vec<(&'a LogLine, NaiveDate, &'a str, &'a str)> {
+    let base = ids(base);
+    side.iter()
         .filter(|l| !base.contains(&l.id()))
         .filter_map(|l| match l.item.as_ref()? {
             LogItem {
                 date,
-                event: LogEvent::Changed { to, .. },
+                event: LogEvent::Changed { from, to },
                 ..
-            } => Some((l.id(), *date, to.as_str())),
+            } => Some((l, *date, from.as_str(), to.as_str())),
             _ => None,
         })
-        .collect();
-    if changes.iter().all(|(id, ..)| other.contains(id)) {
-        return None;
-    }
-    changes.last().map(|&(_, date, to)| (date, to))
+        .collect()
+}
+
+/// Whether a line `side` added gives the status `doc` has: the last status change does. With no base
+/// every line is an added one, and the `created` line of an entry that never moved does too.
+fn explained(doc: &Doc, base: Option<&Doc>, logs: &Logs, side: &[LogLine]) -> bool {
+    let changed = added_changes(&logs.base, side).last().map(|c| c.3);
+    let created = || {
+        side.iter().find_map(|l| match &l.item.as_ref()?.event {
+            LogEvent::Created { status } => Some(status.as_str()),
+            _ => None,
+        })
+    };
+    let given = changed.or_else(|| base.is_none().then(created).flatten());
+    given.is_some() && doc.value("status").and_then(Value::as_str) == given
 }
 
 /// The side whose `status`, `status_since` and `closed` hold; `None` is a conflict.
 ///
-/// A side that changed the status after the base wins over one that did not. When both did, to one
-/// status, the earlier change holds (the later is a second close of a closed entry); to different
-/// ones, the later, and on one date neither. When no log line decides, the three keys are merged
-/// three-way as one value.
+/// A side whose three keys are those of the base changed nothing, and the other one holds. When both
+/// changed them, the log decides ([`Logs`]), so each side needs a line that gives its status: a
+/// state set by hand against another change is a conflict. Then:
+///
+/// - Two ends in one status: the earlier change holds, because the later is a second close of a
+///   closed entry. When a line after the earlier one leaves that status, the later one holds.
+/// - Two different ends: the later change holds, and on one date neither.
+/// - A side that only added changes the other one added too did not change the status itself.
 fn state_of<'d, 'a>(
     base: Option<&Doc>,
     ours: &'d Doc<'a>,
@@ -604,64 +725,56 @@ fn state_of<'d, 'a>(
     logs: Option<&Logs>,
 ) -> Option<&'d Doc<'a>> {
     let same = |x: &Doc, y: &Doc| STATE_KEYS.iter().all(|k| x.value(k) == y.value(k));
-    if same(ours, theirs) {
+    if same(ours, theirs) || base.is_some_and(|b| same(theirs, b)) {
         return Some(ours);
     }
-    let changes = logs.map(|l| {
-        (
-            last_change(&l.base, &l.ours, &l.theirs),
-            last_change(&l.base, &l.theirs, &l.ours),
-        )
-    });
-    match changes {
-        Some((Some(_), None)) => Some(ours),
-        Some((None, Some(_))) => Some(theirs),
-        Some((Some((o_date, o_to)), Some((t_date, t_to)))) => {
-            let (first, last) = if t_date < o_date {
-                (theirs, ours)
-            } else {
-                (ours, theirs)
-            };
-            if o_to == t_to {
-                Some(first)
-            } else if o_date == t_date {
-                None
-            } else {
-                Some(last)
-            }
-        }
-        _ => match base {
-            Some(b) if same(theirs, b) => Some(ours),
-            Some(b) if same(ours, b) => Some(theirs),
-            _ => None,
-        },
+    if base.is_some_and(|b| same(ours, b)) {
+        return Some(theirs);
     }
+    let logs = logs?;
+    if !explained(ours, base, logs, &logs.ours) || !explained(theirs, base, logs, &logs.theirs) {
+        return None;
+    }
+    let last_own = |side, other: &[LogLine]| {
+        let (changes, other) = (added_changes(&logs.base, side), ids(other));
+        let own = changes.iter().any(|(l, ..)| !other.contains(&l.id()));
+        own.then(|| changes.last().copied()).flatten()
+    };
+    let (o, t) = match (
+        last_own(&logs.ours, &logs.theirs),
+        last_own(&logs.theirs, &logs.ours),
+    ) {
+        (Some(o), Some(t)) => (o, t),
+        (Some(_), None) => return Some(ours),
+        (None, Some(_)) => return Some(theirs),
+        (None, None) => return None,
+    };
+    if o.3 != t.3 {
+        return match o.1.cmp(&t.1) {
+            Ordering::Greater => Some(ours),
+            Ordering::Less => Some(theirs),
+            Ordering::Equal => None,
+        };
+    }
+    // In the order of the merged log, where the target's lines of one date come first.
+    let union = logs.union();
+    let at = |line: &LogLine| union.iter().position(|l| l.id() == line.id());
+    let (first, last, from) = if at(t.0) < at(o.0) {
+        (theirs, ours, at(t.0)?)
+    } else {
+        (ours, theirs, at(o.0)?)
+    };
+    let left = union[from..].iter().any(|l| {
+        matches!(&l.item, Some(LogItem { event: LogEvent::Changed { from, to }, .. })
+            if from == o.3 && to != o.3)
+    });
+    Some(if left { last } else { first })
 }
 
-/// The text of the merged log: the lines of the base that a side still has, then the lines the
-/// sides added, each once, by date and the target's first on one date. The lines of one side keep
-/// their order, so a line with no date stays below the line above it. `ours` is the target's log
-/// text, whose spelling and indent stay.
+/// The text of the merged log ([`Logs::union`]). `ours` is the target's log text, whose spelling and
+/// indent stay.
 fn merge_log(logs: &Logs, ours: &str) -> String {
-    let (in_base, in_ours, in_theirs) = (ids(&logs.base), ids(&logs.ours), ids(&logs.theirs));
-    let mut merged: Vec<&LogLine> = logs
-        .base
-        .iter()
-        .filter(|l| in_ours.contains(&l.id()) || in_theirs.contains(&l.id()))
-        .collect();
-    let mut from_theirs = logs
-        .theirs
-        .iter()
-        .filter(|l| !in_base.contains(&l.id()) && !in_ours.contains(&l.id()))
-        .peekable();
-    for line in logs.ours.iter().filter(|l| !in_base.contains(&l.id())) {
-        while let Some(earlier) = from_theirs.next_if(|l| l.date < line.date) {
-            merged.push(earlier);
-        }
-        merged.push(line);
-    }
-    merged.extend(from_theirs);
-
+    let merged = logs.union();
     if merged
         .iter()
         .map(|l| l.id())
@@ -1224,6 +1337,163 @@ mod tests {
         assert_eq!(sides(&text), ("status: known\n", "status: parked\n"));
     }
 
+    /// The open entry moved to `status` on `date`, its log ending in `log`.
+    fn moved_to(status: &str, date: &str, log: &[&str]) -> String {
+        let keys = open_keys()
+            .replace("status: open", &format!("status: {status}"))
+            .replace("status_since: 2026-12-01", &format!("status_since: {date}"));
+        entry(&keys, log, "")
+    }
+
+    /// The merge conflicts in both orders, and the markers show the whole state of both sides.
+    fn states_conflict(base: &str, one: &str, other: &str) -> String {
+        let keys = |text: &str| -> Vec<String> {
+            let state = |l: &&str| STATE_KEYS.iter().any(|k| l.starts_with(&format!("{k}:")));
+            text.lines().filter(state).map(str::to_string).collect()
+        };
+        let mut first = String::new();
+        for (ours, theirs) in [(other, one), (one, other)] {
+            first = conflict(base, ours, theirs);
+            let (o, t) = sides(&first);
+            for (shown, side) in [(o, ours), (t, theirs)] {
+                for line in keys(side) {
+                    let shared = first.lines().filter(|l| **l == line).count() == 1;
+                    assert!(shown.contains(&line) || shared, "{line}\n{first}");
+                }
+            }
+        }
+        first
+    }
+
+    // mutation: a status set by hand loses to the transition of the other side, with a clean exit.
+    #[test]
+    fn a_hand_set_state_against_a_change_conflicts() {
+        let base = entry(open_keys(), &[CREATED], "");
+        let doing = change("2026-12-12", "open", "doing", "theirs");
+        let theirs = moved_to("doing", "2026-12-12", &[CREATED, &doing]);
+        // No log line at all.
+        let ours = entry(&closed_keys("fixed", "2026-12-13"), &[CREATED], "");
+        states_conflict(&base, &ours, &theirs);
+        // A line the parser rejects explains nothing, and stays in the log.
+        let line = "2026-12-13 open → fixed by hand";
+        let ours = entry(&closed_keys("fixed", "2026-12-13"), &[CREATED, line], "");
+        let text = states_conflict(&base, &ours, &theirs);
+        assert!(text.contains(&format!("- '{line}'\n")), "{text}");
+        assert!(text.contains(&format!("- '{doing}'\n")), "{text}");
+        // Both set by hand.
+        states_conflict(&base, &ours, &moved_to("parked", "2026-12-12", &[CREATED]));
+    }
+
+    // mutation: any added transition explains the status, whatever status it gives.
+    #[test]
+    fn a_hand_set_state_after_a_logged_change_conflicts() {
+        let base = entry(open_keys(), &[CREATED], "");
+        let doing = change("2026-12-10", "open", "doing", "ours");
+        let ours = entry(&closed_keys("fixed", "2026-12-14"), &[CREATED, &doing], "");
+        let parked = change("2026-12-12", "open", "parked", "theirs");
+        let theirs = moved_to("parked", "2026-12-12", &[CREATED, &parked]);
+        states_conflict(&base, &ours, &theirs);
+    }
+
+    // mutation: a side whose state is the one of the base counts as set by hand, because no line
+    // of the base explains it.
+    #[test]
+    fn an_unexplained_state_of_the_base_is_not_set_by_hand() {
+        let base = entry(&closed_keys("fixed", "2026-12-01"), &[CREATED], "");
+        let open = change("2026-12-05", "fixed", "open", "theirs");
+        let reopened = moved_to("open", "2026-12-05", &[CREATED, &open]);
+        for (ours, theirs) in [(&base, &reopened), (&reopened, &base)] {
+            assert_eq!(clean(&base, ours, theirs), reopened);
+        }
+    }
+
+    // mutation: a state set by hand is a conflict, or is dropped, where the other side left the
+    // state alone.
+    #[test]
+    fn a_hand_set_state_holds_when_the_other_side_left_it_alone() {
+        let base = entry(open_keys(), &[CREATED], "\nBody.\n");
+        let closed = entry(&closed_keys("fixed", "2026-12-13"), &[CREATED], "\nBody.\n");
+        let edit = "2026-12-12 edited:title codescout:theirs";
+        let edited = entry(open_keys(), &[CREATED, edit], "\nBody.\n\nMore.\n");
+        let want = entry(
+            &closed_keys("fixed", "2026-12-13"),
+            &[CREATED, edit],
+            "\nBody.\n\nMore.\n",
+        );
+        for (ours, theirs) in [(&closed, &edited), (&edited, &closed)] {
+            let text = clean(&base, ours, theirs);
+            for key in STATE_KEYS {
+                assert_eq!(value(&text, key), value(&want, key), "{text}");
+            }
+            assert_eq!(log_of(&text), [CREATED, edit]);
+            assert_eq!(body_of(&text), body_of(&want));
+        }
+    }
+
+    // mutation: with no base, the `created` line of an entry does not explain its status, so a
+    // plain open entry conflicts with its fixed twin; or a hand-set status is taken as explained.
+    #[test]
+    fn with_no_base_the_created_line_explains_the_status() {
+        let open = entry(open_keys(), &[CREATED], "");
+        let fix = change("2026-12-10", "open", "fixed", "theirs");
+        let fixed = entry(&closed_keys("fixed", "2026-12-10"), &[CREATED, &fix], "");
+        for (ours, theirs) in [(&open, &fixed), (&fixed, &open)] {
+            let text = clean("", ours, theirs);
+            assert_eq!(value(&text, "status").as_deref(), Some("fixed"));
+        }
+        let hand = moved_to("parked", "2026-12-12", &[CREATED]);
+        states_conflict("", &hand, &fixed);
+    }
+
+    // mutation: the earlier of two closes holds although the entry was opened again after it, or any
+    // change after it counts as a reopen.
+    #[test]
+    fn a_reopen_between_two_closes_keeps_the_later_close() {
+        let base = entry(open_keys(), &[CREATED], "");
+        let one = entry(
+            &closed_keys("fixed", "2026-12-11"),
+            &[CREATED, &change("2026-12-11", "open", "fixed", "one")],
+            "",
+        );
+        let again = |reopened: &str| {
+            entry(
+                &closed_keys("fixed", "2026-12-13"),
+                &[
+                    CREATED,
+                    &change("2026-12-10", "open", "fixed", "two"),
+                    &change(reopened, "fixed", "open", "two"),
+                    &change("2026-12-13", "open", "fixed", "two"),
+                ],
+                "",
+            )
+        };
+        let closed = |ours: &str, theirs: &str| {
+            let text = clean(&base, ours, theirs);
+            assert_eq!(value(&text, "status").as_deref(), Some("fixed"));
+            assert_eq!(value(&text, "closed"), value(&text, "status_since"));
+            value(&text, "closed").unwrap()
+        };
+        let two = again("2026-12-12");
+        assert_eq!(closed(&one, &two), "2026-12-13");
+        assert_eq!(closed(&two, &one), "2026-12-13");
+        // Reopened on the day of the other close: the target's lines of that day come first.
+        let two = again("2026-12-11");
+        assert_eq!(closed(&one, &two), "2026-12-13");
+        assert_eq!(closed(&two, &one), "2026-12-11");
+        // A change after the first close that leaves another status is no reopen.
+        let slow = entry(
+            &closed_keys("fixed", "2026-12-13"),
+            &[
+                CREATED,
+                &change("2026-12-12", "open", "doing", "two"),
+                &change("2026-12-13", "doing", "fixed", "two"),
+            ],
+            "",
+        );
+        assert_eq!(closed(&one, &slow), "2026-12-11");
+        assert_eq!(closed(&slow, &one), "2026-12-11");
+    }
+
     // ---- the other keys ----
 
     fn with_key(line: &str) -> String {
@@ -1629,17 +1899,8 @@ mod tests {
     // ---- the command ----
 
     fn run_on(dir: &Path, names: &[&str]) -> Outcome {
-        let args = BoxArgs {
-            key: Some("merge-entry".to_string()),
-            verb: names.first().map(|s| s.to_string()),
-            args: names.iter().skip(1).map(|s| s.to_string()).collect(),
-            project: None,
-            json: false,
-            help: false,
-            root_form: false,
-        };
-        assert!(is_merge(&args));
-        merge_entry_run(&args, dir)
+        let words: Vec<OsString> = names.iter().map(OsString::from).collect();
+        answer(&words.iter().collect::<Vec<_>>(), dir)
     }
 
     fn files(base: &[u8], ours: &[u8], theirs: &[u8]) -> tempfile::TempDir {
@@ -1739,12 +2000,12 @@ mod tests {
                 ["missing", "ours", "theirs", "p"],
             ] {
                 let out = run_on(dir.path(), &names);
-                assert_eq!(out.code, 2, "{}", out.stdout);
+                assert_eq!(out.code, 129, "{}", out.stdout);
                 assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
                 assert_eq!(std::fs::read(dir.path().join("ours")).unwrap(), bytes);
             }
             let out = run_on(dir.path(), &["base", "ours"]);
-            assert_eq!(out.code, 2);
+            assert_eq!(out.code, 129);
             assert!(
                 out.stdout
                     .contains("codescout box merge-entry <base> <ours> <theirs>"),
@@ -1752,10 +2013,70 @@ mod tests {
                 out.stdout
             );
         }
-        // A NUL makes `git merge-file` fail: nothing is written.
+        // No markers fit in a binary file: a conflict, with the target's version kept.
         let dir = files(b"a\0\n", b"b\0\n", b"c\0\n");
-        assert_eq!(run_on(dir.path(), &NAMES).code, 2);
+        let out = run_on(dir.path(), &NAMES);
+        assert_eq!(out.code, 1);
+        assert!(
+            out.stdout.contains("docs/boxes/l/l/a.md is a binary file"),
+            "{}",
+            out.stdout
+        );
         assert_eq!(std::fs::read(dir.path().join("ours")).unwrap(), b"b\0\n");
+    }
+
+    // mutation: a panic of the driver keeps the 101 of the language, which git reads as a conflict.
+    // The child process is this test again: the step that panics is handed in here, so the program
+    // holds no way to make one.
+    #[test]
+    fn a_panic_exits_129() {
+        const CHILD: &str = "CODESCOUT_TEST_MERGE_ENTRY_PANIC";
+        if std::env::var_os(CHILD).is_some() {
+            let args = ["codescout", "box", "merge-entry"].map(OsString::from);
+            drive(&args, |_, _| panic!("the lamp broke"));
+            unreachable!();
+        }
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg("cli::boxes::merge_entry::tests::a_panic_exits_129")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(129), "{stderr}");
+        assert!(
+            stderr.contains("NOT DONE — merge-entry broke: "),
+            "{stderr}"
+        );
+        assert!(stderr.contains("the lamp broke"), "{stderr}");
+    }
+
+    // mutation: another call is taken for a merge, or a call of the driver goes to the parser.
+    #[test]
+    fn the_words_of_a_merge_are_read_before_the_parser() {
+        let words = |line: &str| {
+            let args: Vec<OsString> = line.split(' ').map(OsString::from).collect();
+            let words = merge_words(&args)?;
+            let words: Vec<_> = words.iter().map(|w| w.to_string_lossy()).collect();
+            Some(words.join(" "))
+        };
+        for (line, want) in [
+            ("codescout box merge-entry b o t", Some("b o t")),
+            ("codescout box merge-entry", Some("")),
+            ("codescout box --json merge-entry b", Some("--json b")),
+            (
+                "codescout box --project x merge-entry b",
+                Some("--project b"),
+            ),
+            ("codescout box help merge-entry", None),
+            ("codescout box --project merge-entry", None),
+            ("codescout box quality/bugs find merge-entry", None),
+            ("codescout box", None),
+            ("codescout merge-entry b o t", None),
+            ("codescout", None),
+        ] {
+            assert_eq!(words(line).as_deref(), want, "{line}");
+        }
     }
 
     // mutation: a refusal names the temporary files of git where the entry's path is known, or
@@ -1792,6 +2113,7 @@ mod tests {
             "docs/boxes/**/*.md merge=box-entry",
             "git config merge.box-entry.driver \"codescout box merge-entry %O %A %B %P\"",
             "corrected or removed comes back",
+            "  Exit: 0 clean; 1 conflict; 129 failed",
         ] {
             assert!(MERGE_ENTRY_USAGE.contains(line), "{MERGE_ENTRY_USAGE}");
         }

@@ -503,6 +503,12 @@ fn parse_env_kv(s: &str) -> Result<(String, String), String> {
 /// that waits for a graceful exit waited for ever (docs/trackers/codescout-usage-frictions.md U-63).
 /// Two seconds is long enough for tasks that are about to finish and short enough not to be noticed.
 fn main() -> Result<()> {
+    // First of all: git reads the exit code of its merge driver, and an error of the steps below (1,
+    // 2 or 101) would tell it that the merge ended in a conflict.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let Some(code) = codescout::cli::boxes::merge_driver(&args) {
+        std::process::exit(code);
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

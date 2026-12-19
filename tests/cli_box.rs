@@ -15881,25 +15881,43 @@ fn lamp_entry(keys: &str, notes: &str) -> String {
     format!("---\nkind: entry\n{keys}---\n\nThe lamp flickers.\n{notes}")
 }
 
-// mutation: git does not reach the driver, the driver writes to stdout (the tree id of
-// `git merge-tree` is the first line there) or to another file, or a conflict exits 0.
-#[test]
-fn git_merge_tree_runs_the_driver() {
-    let fx = fixture();
-    let dir = fx.state.path().join("repo");
-    std::fs::create_dir_all(dir.join("docs/boxes/l/l")).unwrap();
-    let driver = format!(
-        "merge.box-entry.driver='{}' box merge-entry %O %A %B %P",
-        env!("CARGO_BIN_EXE_codescout")
-    );
-    let git = |args: &[&str]| -> Output {
+/// A repository whose box entries are merged by `driver`, on the branch `target`.
+struct MergeRepo {
+    fx: Fixture,
+    dir: std::path::PathBuf,
+    driver: String,
+}
+
+impl MergeRepo {
+    const FILE: &'static str = "docs/boxes/l/l/a lamp.md";
+
+    /// `words` are what git puts after `codescout box merge-entry`.
+    fn new(words: &str) -> MergeRepo {
+        let fx = fixture();
+        let dir = fx.state.path().join("repo");
+        std::fs::create_dir_all(dir.join("docs/boxes/l/l")).unwrap();
+        let driver = format!(
+            "merge.box-entry.driver='{}' box merge-entry {words}",
+            env!("CARGO_BIN_EXE_codescout")
+        );
+        let repo = MergeRepo { fx, dir, driver };
+        repo.ok(&["init", "-q", "-b", "target"]);
+        std::fs::write(
+            repo.dir.join(".gitattributes"),
+            "docs/boxes/**/*.md merge=box-entry\n",
+        )
+        .unwrap();
+        repo
+    }
+
+    fn git(&self, args: &[&str]) -> Output {
         let mut cmd = Command::new("git");
-        cmd.args(["-c", &driver, "-c", "commit.gpgsign=false"])
+        cmd.args(["-c", &self.driver, "-c", "commit.gpgsign=false"])
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
             .args(args)
-            .current_dir(&dir)
-            .env("HOME", fx.state.path())
-            .env("XDG_STATE_HOME", fx.state.path())
+            .current_dir(&self.dir)
+            .env("HOME", self.fx.state.path())
+            .env("XDG_STATE_HOME", self.fx.state.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1");
         for var in [
@@ -15913,51 +15931,175 @@ fn git_merge_tree_runs_the_driver() {
             cmd.env_remove(var);
         }
         cmd.output().unwrap()
-    };
-    let ok = |args: &[&str]| -> String {
-        let out = git(args);
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.git(args);
         assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
         text(&out.stdout).trim().to_string()
-    };
-    let file = "docs/boxes/l/l/a lamp.md";
-    let commit = |content: &str| {
-        std::fs::write(dir.join(file), content).unwrap();
-        ok(&["add", "-A"]);
-        ok(&["commit", "-q", "-m", "c"]);
-    };
-    ok(&["init", "-q", "-b", "target"]);
-    std::fs::write(
-        dir.join(".gitattributes"),
-        "docs/boxes/**/*.md merge=box-entry\n",
-    )
-    .unwrap();
-    commit(&lamp_entry("status: open\n", ""));
-    ok(&["checkout", "-q", "-b", "work"]);
-    commit(&lamp_entry("status: open\n", "\nTheirs.\n"));
-    ok(&["checkout", "-q", "-b", "other", "target"]);
-    commit(&lamp_entry("status: open\narea: attic\n", "\nOther.\n"));
-    ok(&["checkout", "-q", "target"]);
-    commit(&lamp_entry("status: open\narea: hall\n", "\nOurs.\n"));
+    }
 
-    let out = git(&["merge-tree", "--write-tree", "target", "work"]);
+    fn commit(&self, content: &str) {
+        std::fs::write(self.dir.join(Self::FILE), content).unwrap();
+        self.ok(&["add", "-A"]);
+        self.ok(&["commit", "-q", "-m", "c"]);
+    }
+}
+
+// mutation: git does not reach the driver, the driver writes to stdout (the tree id of
+// `git merge-tree` is the first line there) or to another file, or a conflict exits 0.
+#[test]
+fn git_merge_tree_runs_the_driver() {
+    let r = MergeRepo::new("%O %A %B %P");
+    r.commit(&lamp_entry("status: open\n", ""));
+    r.ok(&["checkout", "-q", "-b", "work"]);
+    r.commit(&lamp_entry("status: open\n", "\nTheirs.\n"));
+    r.ok(&["checkout", "-q", "-b", "other", "target"]);
+    r.commit(&lamp_entry("status: open\narea: attic\n", "\nOther.\n"));
+    r.ok(&["checkout", "-q", "target"]);
+    r.commit(&lamp_entry("status: open\narea: hall\n", "\nOurs.\n"));
+
+    let out = r.git(&["merge-tree", "--write-tree", "target", "work"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let tree = stdout.lines().next().unwrap();
-    let merged = ok(&["show", &format!("{tree}:{file}")]);
+    let merged = r.ok(&["show", &format!("{tree}:{}", MergeRepo::FILE)]);
     let want = lamp_entry("status: open\narea: hall\n", "\nOurs.\n\nTheirs.\n");
     assert_eq!(merged, want.trim_end());
-    assert_eq!(ok(&["status", "--porcelain"]), "", "no file is left behind");
+    assert_eq!(r.ok(&["status", "--porcelain"]), "", "no file is left");
 
-    let out = git(&["merge-tree", "--write-tree", "target", "other"]);
+    let out = r.git(&["merge-tree", "--write-tree", "target", "other"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{stdout}{}", text(&out.stderr));
     assert!(stdout.contains("CONFLICT (content)"), "{stdout}");
     let tree = stdout.lines().next().unwrap();
-    let merged = ok(&["show", &format!("{tree}:{file}")]);
+    let merged = r.ok(&["show", &format!("{tree}:{}", MergeRepo::FILE)]);
     assert!(
         merged.contains("<<<<<<< ours\narea: hall\n=======\narea: attic\n>>>>>>> theirs\n"),
         "{merged}"
     );
+}
+
+// mutation: a failure exits 128 or less, which git reads as a conflict: the file then has no
+// markers, and `git commit -a` drops the side that was not merged.
+#[test]
+fn git_merge_stops_when_the_driver_fails() {
+    // The third file does not exist.
+    let r = MergeRepo::new("%O %A %B.gone %P");
+    r.commit(&lamp_entry("status: open\n", ""));
+    r.ok(&["checkout", "-q", "-b", "work"]);
+    r.commit(&lamp_entry("status: open\n", "\nTheirs.\n"));
+    r.ok(&["checkout", "-q", "target"]);
+    r.commit(&lamp_entry("status: open\n", "\nOurs.\n"));
+    let head = r.ok(&["rev-parse", "HEAD"]);
+
+    let out = r.git(&["merge", "--no-edit", "work"]);
+    let stderr = text(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("NOT DONE — cannot read the theirs version of docs/boxes/l/l/a lamp.md"),
+        "{stderr}"
+    );
+    assert_eq!(r.ok(&["status", "--porcelain"]), "", "{stderr}");
+    assert!(!r.dir.join(".git/MERGE_HEAD").exists(), "{stderr}");
+    assert_eq!(r.ok(&["rev-parse", "HEAD"]), head);
+}
+
+// mutation: a failure or a usage error exits with the 2 of a box verb or of the argument parser, a
+// binary file stops the merge, or the help does not exit 0. (The exit of a panic is tested in
+// `merge_entry.rs`: no input of this binary is known to make one.)
+#[test]
+fn merge_entry_exits_0_1_or_129() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = fixture();
+    let temp = |name: &str, bytes: &[u8]| std::fs::write(fx.root.join(name), bytes).unwrap();
+    let at = |name: &str| std::fs::read(fx.root.join(name)).unwrap();
+    let low = lamp_entry("status: open\n", "");
+    let high = lamp_entry("status: open\narea: hall\n", "");
+    temp("b", low.as_bytes());
+    temp("t", high.as_bytes());
+    let reset = || temp("o", low.as_bytes());
+    let check = |args: &[&str], want: i32| -> Output {
+        let out = boxed(&fx, args);
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(want), "{args:?}: {stderr}");
+        if want != 0 {
+            assert_eq!(text(&out.stdout), "", "{args:?}");
+            assert!(stderr.contains("NOT DONE — "), "{args:?}: {stderr}");
+        }
+        out
+    };
+
+    reset();
+    check(&["merge-entry", "b", "o", "t", "a.md"], 0);
+    assert_eq!(at("o"), high.as_bytes());
+
+    reset();
+    for args in [
+        // A file that is not there.
+        &["merge-entry", "b", "o", "gone", "a.md"][..],
+        &["merge-entry", "b", "gone", "t"],
+        // Wrong arguments, the ones the argument parser would refuse included.
+        &["merge-entry"],
+        &["merge-entry", "b", "o"],
+        &["merge-entry", "b", "o", "t", "a.md", "more"],
+        &["merge-entry", "--bogus", "o", "t"],
+        &["merge-entry", "b", "o", "t", "a.md", "--project"],
+        &["merge-entry", "--project"],
+        &["--bogus", "merge-entry", "b", "o", "t"],
+        &["--json", "merge-entry", "b", "o", "t"],
+        &["--project", ".", "merge-entry", "b", "o", "t"],
+    ] {
+        check(args, 129);
+        assert_eq!(at("o"), low.as_bytes(), "{args:?}");
+    }
+
+    // A folder that takes no new file: the result cannot be written.
+    let locked = fx.root.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("o"), &low).unwrap();
+    let mode = |m: u32| std::fs::set_permissions(&locked, PermissionsExt::from_mode(m)).unwrap();
+    mode(0o555);
+    let is_locked = std::fs::write(locked.join("probe"), "").is_err(); // root writes anyway
+    if is_locked {
+        check(&["merge-entry", "b", "locked/o", "t"], 129);
+    }
+    mode(0o755);
+    if is_locked {
+        assert_eq!(at("locked/o"), low.as_bytes());
+    }
+
+    // A binary file that is no entry.
+    for (name, bytes) in [("bb", b"a\0"), ("bo", b"b\0"), ("bt", b"c\0")] {
+        temp(name, bytes);
+    }
+    let out = check(&["merge-entry", "bb", "bo", "bt", "a.png"], 1);
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("a.png is a binary file"), "{stderr}");
+    assert_eq!(at("bo"), b"b\0");
+
+    for args in [
+        &["merge-entry", "--help"][..],
+        &["merge-entry", "-h"],
+        &["merge-entry", "b", "o", "--help", "--project"],
+        &["--help", "merge-entry"],
+        &["help", "merge-entry"],
+    ] {
+        let stdout = text(&check(args, 0).stdout);
+        assert!(
+            stdout.contains("codescout box merge-entry <base>"),
+            "{stdout}"
+        );
+    }
+
+    // A path that is not UTF-8.
+    reset();
+    let mut cmd = box_command(&fx, &fx.root, None, &["merge-entry", "b", "o", "t"]);
+    cmd.arg(std::ffi::OsStr::from_bytes(b"docs/\xff.md"));
+    assert_eq!(cmd.output().unwrap().status.code(), Some(0));
+    assert_eq!(at("o"), high.as_bytes());
 }
 
 // mutation: the merge goes through the steps of a box call (the skeleton, the sweep, the usage
@@ -15994,7 +16136,7 @@ fn merge_entry_writes_its_result_and_nothing_else() {
         )
     };
     let out = run("missing");
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(129));
     assert_eq!(text(&out.stdout), "");
     let stderr = text(&out.stderr);
     assert!(stderr.contains("NOT DONE — cannot read "), "{stderr}");
