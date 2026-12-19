@@ -220,7 +220,8 @@ pub(super) fn held_once(held: impl Fn(&str) -> bool) -> impl Fn(&str) -> bool {
 
 /// What a flush would do with `chain` against the commit `base` and the working file: the one
 /// judgment of the flush and of the views. A path that cannot be read is stuck, with a reason that
-/// says so. `work_blob` reads the working file: a flush passes [`batch::blob_of`], which writes the
+/// says so. A stuck reason that sends the caller to the diff also names the path's last commit
+/// ([`batch::naming_last_commit`]), because [`batch::judge`] is pure and cannot ask git. `work_blob` reads the working file: a flush passes [`batch::blob_of`], which writes the
 /// object, so a recorded `post` that gc removed from the store is rewritten from the file (the
 /// bytes are the same, which is what the judge just checked); a view and the sweep pre-check pass
 /// [`batch::blob_read`] and write nothing.
@@ -233,7 +234,12 @@ pub(super) fn verdict_of(
 ) -> Verdict {
     let path = &chain.path;
     match (batch::head_blob(root, base, path), work_blob(root, path)) {
-        (Ok(head), Ok(work)) => batch::judge(chain, &head, &work, held),
+        (Ok(head), Ok(work)) => match batch::judge(chain, &head, &work, held) {
+            Verdict::Stuck(why) => Verdict::Stuck(batch::naming_last_commit(why, path, || {
+                batch::last_commit(root, base, path)
+            })),
+            other => other,
+        },
         (Err(e), _) | (_, Err(e)) => Verdict::Stuck(format!(
             "{path} cannot be read ({e:#}); replace or remove {path} to settle it"
         )),
@@ -1508,6 +1514,12 @@ mod tests {
             report.stuck[0].1.contains("HEAD holds a version"),
             "{report:?}"
         );
+        // It names the commit that put the version there, before the diff to read: here the peer's.
+        let why = &report.stuck[0].1;
+        let at = why
+            .find(&format!("the last commit of {OLD} is "))
+            .unwrap_or_else(|| panic!("{why}"));
+        assert!(why[at..].contains(" peer; read `git diff -- "), "{why}");
         assert_eq!(show(&t, OLD), "peer");
         assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
     }

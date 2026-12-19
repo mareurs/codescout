@@ -523,6 +523,50 @@ fn read_then_commit(path: &str) -> String {
     )
 }
 
+/// `why` with the last commit of `path` named in it, in front of the `git diff` the reason sends the caller
+/// to read. A stuck chain comes from a commit that the records do not explain; without it the caller
+/// reads a diff and a hand commit line and cannot tell whose commit that is (a hand commit, a scrub, a
+/// peer's). Only a reason that sends the caller to the diff is changed: a hold's reason has no use for it,
+/// and `last` is not asked for it. [`judge`] is pure and cannot ask git, so the caller asks.
+pub(super) fn naming_last_commit(
+    why: String,
+    path: &str,
+    last: impl FnOnce() -> Option<String>,
+) -> String {
+    const READ: &str = "; read `git diff -- ";
+    let Some(at) = why.find(READ) else {
+        return why;
+    };
+    match last() {
+        Some(commit) => format!(
+            "{}; the last commit of {path} is {commit}{}",
+            &why[..at],
+            &why[at..]
+        ),
+        None => why,
+    }
+}
+
+/// The last commit of `path` reachable from `base`, as `<short id> <date> <subject>` (the line cut at 72
+/// characters), or `None` when the path has no commit there or git fails.
+pub(super) fn last_commit(root: &Path, base: &str, path: &str) -> Option<String> {
+    let out = git(root)
+        .args(["log", "-1", "--format=%h %cs %s", base, "--", path])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if line.is_empty() {
+        return None;
+    }
+    Some(match line.char_indices().nth(72) {
+        Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
+        None => line,
+    })
+}
+
 /// Rewrite each session file without the records of `paths`; a file left with no record is
 /// deleted, and its torn lines with it (the flush that reads them has named them already). In a
 /// file that keeps a record, a line that does not parse stays. A file with no record of `paths` is
@@ -718,6 +762,47 @@ mod tests {
         let held = |_: &str| true;
         let reason = stuck(judge(&c, &id("a2"), &id("a3"), &held));
         assert!(reason.contains("the hold of session"), "{reason}");
+    }
+
+    #[test]
+    fn a_stuck_reason_that_sends_to_the_diff_names_the_last_commit_before_it() {
+        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1))]);
+        let asked = std::cell::Cell::new(0);
+        let last = || {
+            asked.set(asked.get() + 1);
+            Some("abc1234 2026-12-10 docs: scrub".to_string())
+        };
+        // HEAD off the chain: the commit is named, in front of the diff to read.
+        let why = stuck(judge(&c, &id("peer"), &id("a1"), &never));
+        let named = naming_last_commit(why.clone(), "d/a.md", last);
+        assert!(
+            named.contains(
+                "did not start from; the last commit of d/a.md is abc1234 2026-12-10 docs: scrub; \
+                 read `git diff -- "
+            ),
+            "{named}"
+        );
+        // Nothing else of the reason moves.
+        assert_eq!(
+            named.replace(
+                "; the last commit of d/a.md is abc1234 2026-12-10 docs: scrub",
+                ""
+            ),
+            why
+        );
+        // A hold's reason has no diff to read: it stays as it is, and git is not asked.
+        let held = |_: &str| true;
+        let why = stuck(judge(&c, &id("a1"), &id("a1x"), &held));
+        assert!(why.contains("the hold of session"), "{why}");
+        assert_eq!(naming_last_commit(why.clone(), "d/a.md", last), why);
+        assert_eq!(
+            asked.get(),
+            1,
+            "git is asked once, for the reason that reads the diff"
+        );
+        // A path with no commit there leaves the reason as it was.
+        let why = stuck(judge(&c, &id("peer"), &id("a1"), &never));
+        assert_eq!(naming_last_commit(why.clone(), "d/a.md", || None), why);
     }
 
     #[test]
