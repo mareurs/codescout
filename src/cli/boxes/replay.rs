@@ -318,7 +318,8 @@ fn merge_base(root: &Path, rref: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&base).trim().to_string())
 }
 
-/// The files this branch changed since the commit `base`, the ones it deleted too.
+/// The files this branch changed since the commit `base`, the ones it deleted too, named from
+/// `root`; a file outside `root` is left out.
 fn changed_since(root: &Path, base: &str) -> anyhow::Result<BTreeSet<String>> {
     let diff = git(
         root,
@@ -327,6 +328,7 @@ fn changed_since(root: &Path, base: &str) -> anyhow::Result<BTreeSet<String>> {
             "--name-only",
             "-z",
             "--no-renames",
+            "--relative",
             base,
             "HEAD",
             "--",
@@ -348,7 +350,8 @@ impl Held {
     }
 }
 
-/// Every file of the commit `rev`. A tree git cannot read is an error, so a path that is not in
+/// Every file of the commit `rev` below `root`, named from `root`: `ls-tree` lists the folder it
+/// runs in. A tree git cannot read is an error, so a path that is not in
 /// the answer is not in the commit.
 fn files_at(root: &Path, rev: &str) -> anyhow::Result<BTreeMap<String, Held>> {
     let listed = git(root, &["ls-tree", "-r", "-z", rev])?;
@@ -838,7 +841,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         // A box the move makes gets `<ref>`'s readme when `<ref>` has one, so an edit `<ref>` made
         // to it after its move merges with no conflict.
         if let Some(readme) = &plan.box_made {
-            if let Ok(bytes) = git(root, &["show", &format!("{rref}:{readme}")]) {
+            if let Ok(bytes) = git(root, &["show", &format!("{rref}:./{readme}")]) {
                 if let Err(e) = std::fs::write(root.join(readme), bytes) {
                     let why = format!("cannot write {readme}: {e}");
                     return stop(&touched, n + 1, true, why);
@@ -1157,6 +1160,52 @@ mod tests {
         assert_eq!(v["ref"], "dev", "the target is the default ref: {v}");
         assert_eq!(v["applied"], false, "{v}");
         assert_eq!(v["commit"], serde_json::Value::Null, "{v}");
+    }
+
+    // mutation: the target's map, its box readme or the changes of this branch are read from the
+    // top of the repository, so in a subdirectory nothing is due, a citation of this branch stays, a
+    // dirty file is not seen, or the box the move makes has a readme of its own.
+    #[tokio::test]
+    async fn a_project_in_a_subdirectory_follows_the_target() {
+        let f = target::tests::fixture(true, true, None);
+        let top = f.t.repo.path();
+        put(top, ".git/info/exclude", "/sub/.codescout/write.lock*\n");
+        let r = &top.join("sub");
+        fill(r, false);
+        commit_all(top, "layout");
+        f.t.g(&["branch", "-f", "dev", "HEAD"]);
+        f.t.g(&["branch", "work"]);
+        f.t.g(&["checkout", "-q", "dev"]);
+        let words = ["runtime/recon", "codescout", "--apply"].map(String::from);
+        let out = mv::mv(r, &words, false, false).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let readme = "docs/boxes/codescout/readme.md";
+        let edited = format!("{}\nEdited on dev.\n", read(r, readme));
+        put(r, readme, &edited);
+        commit_all(top, "docs(boxes): move");
+        f.t.g(&["checkout", "-q", "work"]);
+        put(r, "docs/notes.md", "Read [[runtime-recon]].\n");
+        commit_all(top, "work");
+        let out = run(r, &[]).await;
+        assert!(
+            out.stdout
+                .starts_with("relayout to dev: 1 move(s) due, 0 skipped\n"),
+            "{}",
+            out.stdout
+        );
+        // A file the run writes and that holds an uncommitted change stops it.
+        put(r, "docs/notes.md", "Read [[runtime-recon]] now.\n");
+        let out = run(r, &["--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("docs/notes.md"), "{}", out.stdout);
+        commit_all(top, "work: now");
+        let out = run(r, &["--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/codescout/recon/e1.md").is_file());
+        assert!(!r.join("docs/boxes/runtime/recon").exists());
+        assert_eq!(read(r, "docs/notes.md"), "Read [[codescout-recon]] now.\n");
+        assert_eq!(read(r, readme), edited);
+        assert_eq!(moves::read_map(r).unwrap().len(), 1);
     }
 
     // mutation: the apply appends a record or writes a map of its own, or an entry the branch

@@ -129,6 +129,19 @@ impl Git<'_> {
     pub(super) fn succeeds(&self, args: &[&str], index: Option<&Path>) -> Result<bool> {
         Ok(self.run(args, index)?.status.success())
     }
+
+    /// The folder of this value below the top of the repository, with a final `/`; empty at the
+    /// top. git prints the paths of `log`, `diff` and `status` from the top.
+    pub(super) fn prefix(&self) -> Result<String> {
+        let out = self.run(&["rev-parse", "--show-prefix"], None)?;
+        anyhow::ensure!(
+            out.status.success(),
+            "git rev-parse --show-prefix failed: {}",
+            said(&out)
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(text.strip_suffix('\n').unwrap_or(&text).to_string())
+    }
 }
 
 /// What `git` said, stdout then stderr, trimmed: the hook's output is in there.

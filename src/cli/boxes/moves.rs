@@ -120,25 +120,19 @@ pub(crate) fn map_at(root: &Path, rev: &str) -> Result<(Option<String>, Vec<Move
     Ok((Some(text), recs))
 }
 
-/// The text of the map at the git revision `rev`, as `git show` gives it; `None` when the
-/// revision has no map. A revision git cannot resolve is an error.
+/// The text of the map at the git revision `rev`, as `git show` gives it; `None` when the tree of
+/// the revision has no map. A revision git cannot resolve, and a map it cannot read, are errors.
+/// The `./` reads the path from `root`, which can be a folder below the top of the repository.
 fn map_text_at(root: &Path, rev: &str) -> Result<Option<String>> {
     let git = Git::new(root);
-    let out = git.run(&["show", &format!("{rev}:{MOVES_FILE}")], None)?;
+    let out = git.run(&["show", &format!("{rev}:./{MOVES_FILE}")], None)?;
     if out.status.success() {
         let text = String::from_utf8(out.stdout)
             .map_err(|_| anyhow!("{MOVES_FILE} at {rev} is not UTF-8"))?;
         return Ok(Some(text));
     }
-    if git.succeeds(
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{rev}^{{commit}}"),
-        ],
-        None,
-    )? {
+    let listed = git.run(&["ls-tree", rev, "--", MOVES_FILE], None)?;
+    if listed.status.success() && listed.stdout.is_empty() {
         return Ok(None);
     }
     bail!("cannot read {MOVES_FILE} at {rev}: {}", said(&out.stderr))
@@ -241,16 +235,25 @@ pub(crate) fn move_allowed(root: &Path) -> Result<std::result::Result<(), String
             said(&log.stderr)
         )));
     }
+    // git names each path from the top of the repository; `None` is a path outside `root`, which
+    // no box commit of this project holds.
+    let prefix = git.prefix()?;
     let text = String::from_utf8_lossy(&log.stdout);
-    let mut commits: Vec<Vec<&str>> = Vec::new();
+    let mut commits: Vec<Option<Vec<&str>>> = Vec::new();
     for line in text.lines() {
         if line.starts_with('\0') {
-            commits.push(Vec::new());
-        } else if let (false, Some(paths)) = (line.is_empty(), commits.last_mut()) {
-            paths.push(line);
+            commits.push(Some(Vec::new()));
+        } else if let (false, Some(commit)) = (line.is_empty(), commits.last_mut()) {
+            match (line.strip_prefix(&prefix), commit.as_mut()) {
+                (Some(path), Some(paths)) => paths.push(path),
+                _ => *commit = None,
+            }
         }
     }
-    let refused = commits.iter().filter(|paths| !is_box_commit(paths)).count();
+    let refused = commits
+        .iter()
+        .filter(|paths| !paths.as_ref().is_some_and(|p| is_box_commit(p)))
+        .count();
     if refused > 0 {
         return Ok(Err(format!(
             "{lead}: this branch holds {refused} commit(s) that are not box commits (a box commit \
@@ -277,6 +280,7 @@ mod tests {
     use super::super::commit::tests::T;
     use super::super::target::tests::fixture;
     use super::*;
+    use std::path::PathBuf;
 
     fn d(s: &str) -> NaiveDate {
         s.parse().unwrap()
@@ -373,6 +377,55 @@ mod tests {
         }
         let written = render(&parse_moves(&text("2026-12-01")).unwrap()).unwrap();
         assert!(written.contains("date = \"2026-12-01\""), "{written}");
+    }
+
+    /// A project in the folder `sub` of the repository of `fixture`, with the map of `recs`
+    /// committed there.
+    fn in_a_subdirectory(recs: &[MoveRecord]) -> (super::super::target::tests::Fixture, PathBuf) {
+        let f = fixture(true, true, None);
+        f.t.write(&format!("sub/{MOVES_FILE}"), &render(recs).unwrap());
+        f.t.g(&["add", "-A"]);
+        f.t.g(&["commit", "-q", "-m", "map of sub"]);
+        let root = f.t.repo.path().join("sub");
+        (f, root)
+    }
+
+    // mutation: the map is asked for as `<rev>:docs/...`, which git reads from the top of the
+    // repository, so the map of a project in a subdirectory reads as absent.
+    #[test]
+    fn a_map_of_a_project_in_a_subdirectory_is_read() {
+        let recs = [rec("a", "x/y", "z/y", "2026-12-18")];
+        let (f, root) = in_a_subdirectory(&recs);
+        assert_eq!(moves_at(&root, "HEAD").unwrap(), recs);
+        assert_eq!(moves_at(&root, "HEAD~1").unwrap(), vec![]);
+        assert_eq!(moves_at(f.t.repo.path(), "HEAD").unwrap(), vec![]);
+    }
+
+    // mutation: a map whose object git cannot read is taken for a revision with no map.
+    #[test]
+    fn a_map_git_cannot_read_is_not_an_absent_one() {
+        let f = fixture(true, true, None);
+        let map = render(&[rec("a", "x/y", "z/y", "2026-12-18")]).unwrap();
+        f.t.write(MOVES_FILE, &map);
+        f.t.g(&["add", "-A"]);
+        f.t.g(&["commit", "-q", "-m", "map"]);
+        let oid = f.t.g(&["rev-parse", &format!("HEAD:{MOVES_FILE}")]);
+        let object = format!(".git/objects/{}/{}", &oid[..2], &oid[2..]);
+        std::fs::remove_file(f.t.repo.path().join(object)).unwrap();
+        let err = moves_at(f.t.repo.path(), "HEAD").unwrap_err().to_string();
+        assert!(err.contains(MOVES_FILE) && err.contains("HEAD"), "{err}");
+    }
+
+    // mutation: the paths of a commit are read from the top of the repository, so a box commit of
+    // a project in a subdirectory is no box commit, or the boxes of another project pass for ours.
+    #[test]
+    fn a_box_commit_of_a_project_in_a_subdirectory_allows_a_move() {
+        let (f, root) = in_a_subdirectory(&[]);
+        f.t.g(&["branch", "-f", "dev", "HEAD"]);
+        commit(&f.t, "sub/docs/boxes/l/l/e.md");
+        assert_eq!(move_allowed(&root).unwrap(), Ok(()));
+        commit(&f.t, "docs/boxes/l/l/e.md");
+        assert!(move_allowed(&root).unwrap().is_err());
     }
 
     // mutation: the context of an unparsable map at a rev drops the file name.

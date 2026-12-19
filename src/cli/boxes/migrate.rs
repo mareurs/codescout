@@ -48,6 +48,7 @@ use anyhow::{anyhow, Context, Result};
 use chrono::NaiveDate;
 use serde_json::json;
 
+use super::commit::Git;
 use super::names::{is_tool_cache, OLD_SCRIPTS_DIR, SCRIPTS_DIR, STATE_DIR};
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
@@ -443,12 +444,14 @@ pub(super) fn fields(bytes: &[u8]) -> Vec<Result<String, String>> {
         .collect()
 }
 
-/// The paths `git status` reports as changed against `HEAD` or the index, both sides of a rename.
+/// The paths below `root` that `git status` reports as changed against `HEAD` or the index, both
+/// sides of a rename, named from `root` (git names them from the top of the repository).
 pub(super) fn dirty_paths(root: &Path) -> Result<Vec<String>> {
     let out = git(
         root,
         &["status", "--porcelain=v1", "-z", "--untracked-files=no"],
     )?;
+    let prefix = Git::new(root).prefix()?;
     let mut paths = Vec::new();
     let mut fields = fields(&out).into_iter();
     while let Some(field) = fields.next() {
@@ -461,7 +464,10 @@ pub(super) fn dirty_paths(root: &Path) -> Result<Vec<String>> {
             }
         }
     }
-    Ok(paths)
+    Ok(paths
+        .iter()
+        .filter_map(|p| p.strip_prefix(&prefix).map(str::to_string))
+        .collect())
 }
 
 /// What a run read from the checkout.
