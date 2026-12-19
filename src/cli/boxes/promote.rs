@@ -683,6 +683,9 @@ fn moved_files_as_planned(
 /// contract, the hash lines the target entry will hold.
 #[derive(Default)]
 struct TargetPlan {
+    /// The kind the pre-flight chose: the kind the filing writes, so the two never differ. `None`
+    /// when the target box could not be read (the filing words its refusal).
+    kind: Option<String>,
     planned: Vec<PlannedFile>,
     hashes: Option<super::files::HashPlan>,
     fields: Option<Value>,
@@ -772,8 +775,25 @@ fn target_planned(
         Err(error) => return Err(refusal_of(error.into())),
     };
     let schema = target.schema();
-    let kind = match args.kind.as_deref().or_else(|| schema.default_kind()) {
-        Some(kind) if schema.entry_kinds.iter().any(|declared| declared == kind) => kind,
+    // The order of choice: `--kind`; the kind of the source entry when the target declares it; the
+    // default kind of the target. Two readings that differ are never guessed between: `--kind` wins.
+    let declares = |kind: &str| schema.entry_kinds.iter().any(|declared| declared == kind);
+    let from_source = args.kind.is_none() && declares(&source.kind);
+    let chosen = if from_source {
+        Some(source.kind.as_str())
+    } else {
+        args.kind.as_deref().or_else(|| schema.default_kind())
+    };
+    let mut notes = Vec::new();
+    let kind = match chosen {
+        Some(kind) if declares(kind) => {
+            // Said only when the source kind changed the answer: a target whose default kind is
+            // the source kind would have filed it as it is.
+            if from_source && schema.default_kind() != Some(kind) {
+                notes.push(format!("took the kind `{kind}` of the source entry"));
+            }
+            kind
+        }
         unsettled => {
             let choices = schema.entry_kinds.join(", ");
             let reason = match unsettled {
@@ -791,7 +811,6 @@ fn target_planned(
             });
         }
     };
-    let mut notes = Vec::new();
     let fields = target_fields(schema, kind, &args.field_flags, &source.fields, &mut notes)?;
     let planned =
         moved_files_as_planned(root, parent_of(&source.rel), files, schema.files.get(kind));
@@ -826,6 +845,7 @@ fn target_planned(
         None
     };
     Ok(TargetPlan {
+        kind: Some(kind.to_string()),
         planned,
         hashes,
         fields,
@@ -959,7 +979,7 @@ async fn deliver(
             let title = args.title.as_deref().unwrap_or(&source.title);
             let body = with_provenance(args.body.as_deref().unwrap_or(&source.body), &source.key);
             let new = NewBoxEntry {
-                kind: args.kind.as_deref(),
+                kind: target.kind.as_deref().or(args.kind.as_deref()),
                 title,
                 body: &body,
                 status: None,
@@ -3739,6 +3759,157 @@ mod tests {
         let (out, _, filed) = promote_into_typed("type: task", &[]).await;
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(filed, [json!({"entry_kind": "task", "severity": null})]);
+    }
+
+    /// The note of a promotion that took the kind of [`SRC`] (`finding`).
+    const SOURCE_KIND_NOTE: &str = "took the kind `finding` of the source entry";
+
+    /// The `entry_kind` of each entry the box `box_key` holds, read from the files on disk.
+    fn kinds_filed(r: &Repo, box_key: &str) -> Vec<String> {
+        files_of(r, box_key)
+            .into_iter()
+            .filter(|name| name != "readme.md")
+            .map(|name| {
+                text_of(r, &format!("docs/boxes/{box_key}/{box_key}/{name}"))
+                    .lines()
+                    .find_map(|line| line.strip_prefix("entry_kind: "))
+                    .expect("an entry_kind line")
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// [`boxes`] and the box `f`, which declares the kind of [`SRC`] (`finding`) and `lesson`, and
+    /// so has no default kind.
+    fn boxes_with_f() -> Repo {
+        let r = boxes();
+        readme(&r, "f", "lesson, finding", "open: open, done: terminal");
+        r
+    }
+
+    /// The `note:` lines of a text answer.
+    fn note_lines(stdout: &str) -> Vec<String> {
+        stdout
+            .lines()
+            .filter(|l| l.starts_with("note: "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    // mutation: `target_planned` stops reading `source.kind`, or `deliver` files with `args.kind`.
+    #[tokio::test]
+    async fn promote_takes_the_source_kind_the_target_declares() {
+        for json in [false, true] {
+            let r = boxes_with_f();
+            let door = PromoteDoor::new(&r);
+            let out = run(&door, "s", &["cache", "--to", "f"], "", json).await;
+            assert_eq!(out.code, 0, "json={json}: {out:?}");
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert_eq!(v["notes"], json!([SOURCE_KIND_NOTE]), "{v}");
+            } else {
+                assert_eq!(
+                    note_lines(&out.stdout),
+                    [format!("note: {SOURCE_KIND_NOTE}")],
+                    "{out:?}"
+                );
+            }
+            // The written kind, read from the file, is the planned kind.
+            assert_eq!(kinds_filed(&r, "f"), ["finding"], "json={json}");
+            assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
+        }
+    }
+
+    #[tokio::test]
+    async fn promote_without_kind_still_refuses_when_the_target_lacks_the_source_kind() {
+        let r = boxes();
+        let door = PromoteDoor::new(&r);
+        let (source_before, target_before) = (text_of(&r, SRC), files_of(&r, "m"));
+        let reason = "no entry kind was given, and box `m` declares 2 entry kinds: a, b";
+        let hint = "pass `--kind <kind>` with one of the declared kinds";
+        for json in [false, true] {
+            let out = run(&door, "s", &["cache", "--to", "m"], "", json).await;
+            assert_eq!(out.code, 2, "json={json}: {out:?}");
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(
+                    v,
+                    json!({"done": false, "not_done": reason, "hint": hint}),
+                    "{v}"
+                );
+            } else {
+                assert_eq!(out.stdout, format!("NOT DONE — {reason}\n{hint}\n"));
+            }
+            assert_eq!(text_of(&r, SRC), source_before);
+            assert_eq!(files_of(&r, "m"), target_before);
+            assert!(door.actions().is_empty(), "{out:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_explicit_kind_wins_over_the_source_kind() {
+        for json in [false, true] {
+            let r = boxes_with_f();
+            let door = PromoteDoor::new(&r);
+            let out = run(
+                &door,
+                "s",
+                &["cache", "--to", "f", "--kind", "lesson"],
+                "",
+                json,
+            )
+            .await;
+            assert_eq!(out.code, 0, "json={json}: {out:?}");
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert!(v.get("notes").is_none(), "{v}");
+            } else {
+                assert_eq!(note_lines(&out.stdout), Vec::<String>::new(), "{out:?}");
+            }
+            assert_eq!(kinds_filed(&r, "f"), ["lesson"], "json={json}");
+        }
+    }
+
+    // The kind is the same with or without the source kind: nothing was repaired, so nothing is said.
+    #[tokio::test]
+    async fn promote_says_nothing_when_the_default_kind_is_the_source_kind() {
+        for json in [false, true] {
+            let r = boxes();
+            readme(&r, "g", "finding", "open: open, done: terminal");
+            let door = PromoteDoor::new(&r);
+            let out = run(&door, "s", &["cache", "--to", "g"], "", json).await;
+            assert_eq!(out.code, 0, "json={json}: {out:?}");
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert!(v.get("notes").is_none(), "{v}");
+            } else {
+                assert_eq!(note_lines(&out.stdout), Vec::<String>::new(), "{out:?}");
+            }
+            assert_eq!(kinds_filed(&r, "g"), ["finding"], "json={json}");
+        }
+    }
+
+    // A source kind the target does not declare is no reading: the default kind of the target
+    // stays, with no note.
+    #[tokio::test]
+    async fn promote_files_the_default_kind_when_the_target_lacks_the_source_kind() {
+        for json in [false, true] {
+            let r = boxes();
+            let door = PromoteDoor::new(&r);
+            let out = run(&door, "s", &["cache", "--to", "t"], "", json).await;
+            assert_eq!(out.code, 0, "json={json}: {out:?}");
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert!(v.get("notes").is_none(), "{v}");
+            } else {
+                assert_eq!(note_lines(&out.stdout), Vec::<String>::new(), "{out:?}");
+            }
+            assert_eq!(kinds_filed(&r, "t"), ["lesson"], "json={json}");
+        }
     }
 
     /// The key and the path of the entry a promotion of [`SRC`] to `t` files (the test door's day).
