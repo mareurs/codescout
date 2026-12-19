@@ -900,12 +900,15 @@ pub(super) async fn rewrite(
                     || located_by(root, &answer).1,
                     |(_, rel)| rel.clone(),
                 );
+                let counted = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
+                let paragraphs = old["paragraphs"].as_u64().unwrap_or(0) as usize;
+                let old_bytes = old["bytes"].as_u64().unwrap_or(0) as usize;
                 now_notes.push(format!(
-                    "replaced a Now section of {} paragraphs ({} bytes) with {} bytes; `now` \
+                    "replaced a Now section of {} ({}) with {}; `now` \
                      replaces the whole section, and `git diff -- {path}` shows what it removed",
-                    old["paragraphs"],
-                    old["bytes"],
-                    text.trim().len()
+                    counted(paragraphs, "paragraph"),
+                    counted(old_bytes, "byte"),
+                    counted(text.trim().len(), "byte")
                 ));
             }
             // A set that moved the status says so after the key, as `provenance` does; a `ref`
@@ -4502,6 +4505,15 @@ mod tests {
                 .unwrap()
                 .starts_with("replaced a Now section of 2 paragraphs"),
             "{v}"
+        );
+        // The nouns agree with the numbers: one paragraph, one byte.
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "now", &["cache", "x"], "", false).await;
+        assert!(
+            out.stdout
+                .contains("note: replaced a Now section of 1 paragraph (9 bytes) with 1 byte; "),
+            "{out:?}"
         );
         // A text as long as the old one or longer, and a section that did not exist: no note.
         for (body, text) in [

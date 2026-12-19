@@ -20,3 +20,7 @@ unverified: reproduced by a triage agent on 2026-12-18, not re-run by the filer
 **Fix shape:** M: rank `--meaning` with the same ranker as `search_by_description`, or add an exact-title boost.
 
 **Friction:** [[2026-12-14-box-find-meaning-ranks-0-entries-for-a-query-that-matches-an]] (its Now says "not reproduced"; it reproduces today).
+
+**Cause, verified 2026-12-19 (the triage reading above is wrong):** `--meaning` does rank with the same index as `search_by_description`. The entry was left out because its chunks had no vector from the current embedding model (the page footer said "1898 of 57106 chunks have none, so this page either leaves them out or ranks them by a vector an earlier embedding model made"). The entry was edited and closed on 2026-12-18, so its chunks were among them. `codescout call librarian '{"action":"reindex","scope":"project"}'` embedded 1622 chunks; the same `find --meaning "<exact title>" --limit 5` then ranks the entry first. `search_by_description` found it earlier because it fuses a keyword rank with the vector rank.
+
+**What stays open:** a page that leaves out chunks without a vector says so in a footer line at the end, after the rows, and the agent that reads the top 5 does not read it. Fix shape (M): when the page leaves out chunks, `--meaning` fuses the keyword rank for them, or embeds the entries it is about to rank, or puts the warning before the rows.
