@@ -98,6 +98,33 @@ def test_apply_rewrites_the_path_the_stem_and_the_id_in_the_body(world, monkeypa
     )
 
 
+def test_apply_says_how_many_documents_it_will_write_before_the_first_write(world, monkeypatch, capsys):
+    doc(world, "a.md", f"See `{OLD}`.\n")
+    doc(world, "b.md", f"And `{OLD}` and `{OLD}`.\n")
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    lines = out.splitlines()
+    assert code == 0
+    # A call killed half way leaves this line and the `rewrote` lines before it: the reader sees the
+    # target and what was written (bug 2026-12-18-box-repoint-apply-with-many-skipped-documents).
+    assert lines[0] == "writing 2 document(s), 3 citation(s)"
+    assert [line.split(":")[0] for line in lines[1:3]] == ["rewrote a.md", "rewrote b.md"]
+
+
+def test_a_dry_run_and_a_run_that_changes_nothing_print_no_writing_line(world, monkeypatch, capsys):
+    doc(world, "a.md", f"See `{OLD}`.\n")
+    _, out = run(world, monkeypatch, capsys, {"moves": MOVES})
+    assert "writing" not in out
+    world.rows.clear()
+    doc(world, "c.md", "Cites nothing.\n")
+    _, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    assert "writing" not in out and "nothing to repoint" in out
+
+
+def test_the_help_says_how_long_apply_can_take_and_that_a_rerun_is_safe(world):
+    text = world.verb.__doc__
+    assert "timeout_secs" in text and "30 s" in text and "safe to run again" in text
+
+
 def test_the_frontmatter_is_never_rewritten_and_is_reported(world, monkeypatch, capsys):
     doc(world, "plan.md", "No citation here.\n", front=f"kind: plan\nrelated:\n- {OLD}\n")
     code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})

@@ -22,6 +22,12 @@ needs a path that only the author can choose). Archived documents are not read.
 
 Output: one line per document, then a summary. A refusal prints `NOT DONE — <reason>`, exit 2.
 
+Duration: a dry run reads every live document (7 s in this repository), and `apply` also writes each
+one through the door, so a repository with many documents can take longer than the 30 s default of
+`run_command`: pass `timeout_secs` of 300. A call that dies half way is safe to run again, because
+a rewritten citation no longer matches: the rerun rewrites only what is left. `apply` prints
+`writing N document(s)` before the first write, then one `rewrote` line per document as it is written.
+
 Maintain it as any verb (see `.codescout/harness.md`, "Add a verb"): its test is
 `docs/boxes/scripts/tests/test_repoint.py`.
 """
@@ -161,6 +167,8 @@ def run():
             replaced += count
         if notes:
             flagged.append((abs_path, notes))
+    if apply and changed:
+        print(f"writing {len(changed)} document(s), {replaced} citation(s)")
     for row, abs_path, new_body, count in changed:
         if apply:
             codescout.doc.update(id=row.get("id") or row["key"], patch={"body": new_body})
