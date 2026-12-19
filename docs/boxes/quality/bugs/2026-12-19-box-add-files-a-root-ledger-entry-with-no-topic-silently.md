@@ -27,4 +27,6 @@ status_since: 2026-12-19
 
 **Wanted (a proposal, not decided):** one place for the rule. Either `add` to the root ledger refuses an entry with no topic and names `--topics T` plus the topics in use (the same list the root view shows), or the rule is dropped from `check`. A refusal at `add` costs one retry at the moment the agent knows the subject; a red `check` costs a later session a turn of archaeology.
 
+**Constraint (operator, 2026-12-19):** the fix lives in codescout, not in each project's instructions. Do not ask projects to add `--topics` to the commands in their CLAUDE.md; `add` itself must lead the agent to a topic.
+
 **Evidence:** the reproduction above, run on 2026-12-19.
