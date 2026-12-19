@@ -10,10 +10,16 @@
 //! refuses the run. Any other record is skipped: its collection is not on this branch. A box a
 //! move makes gets `<ref>`'s readme when `<ref>` has one.
 //!
+//! A file of a moved collection that this branch did not change goes the way of `<ref>`
+//! ([`Settled`]): it takes the bytes `<ref>` has where the last move leaves it, and goes when
+//! `<ref>` has nothing there. A rewrite of this branch's own would conflict with an edit `<ref>`
+//! made after its move. Nothing is lost: only bytes that `HEAD` holds are replaced or removed.
+//!
 //! Citations are rewritten only in the files this branch changed since its merge base with
-//! `<ref>`, and in the moved collections: any other file merges to `<ref>`'s version, which
-//! `<ref>` already rewrote. Every move of the run reads the same files, at the place the moves
-//! before it left them ([`Scope`]). What `box mv` lists by hand is listed, never refused.
+//! `<ref>`, and in the other files of the moved collections (untracked ones too): any other file
+//! merges to `<ref>`'s version, which `<ref>` already rewrote. Every move of the run reads the same
+//! files, at the place the moves before it left them ([`Scope`]). What `box mv` lists by hand is
+//! listed, never refused.
 //!
 //! `--apply` takes the project write lock, refuses while a path it writes holds uncommitted
 //! changes, runs each due move, writes `<ref>`'s map byte for byte, commits nothing and prints the
@@ -22,6 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use serde_json::json;
 
 use super::migrate::{
@@ -48,15 +55,22 @@ pub const RELAYOUT_USAGE: &str = concat!(
     "  move in one by one; a file of the same bytes on both sides stays one; one of other bytes is\n",
     "  refused and named). Records are read in order, so a chain of moves replays in one run.\n",
     "  A box a move makes gets <ref>'s readme when <ref> has one.\n",
-    "  Citations are rewritten only in the files this branch changed since its merge base with\n",
-    "  <ref>, and in the moved collections. What box mv lists by hand is listed, never refused.\n",
+    "  A file of a moved collection that this branch did not change since its merge base with <ref>\n",
+    "  takes <ref>'s version, or is left out when <ref> removed it (the collection's readme stays).\n",
+    "  One this branch edited and <ref> removed is kept, and listed as a conflict for you to settle\n",
+    "  in the merge.\n",
+    "  Citations are rewritten only in the files this branch changed, and in the other files of the\n",
+    "  moved collections. What box mv lists by hand is listed, never refused.\n",
     "  A dry run (the default) lists the due moves and their rewrites, and writes nothing. --apply\n",
     "  moves them, writes <ref>'s moves.toml, commits nothing and prints the commit line.\n",
     "  Refused: a moves.toml at <ref> that does not parse, and (--apply) a path it writes that holds\n",
     "  uncommitted changes.\n",
     "  --json  {\"ref\", \"due\": [{\"id\", \"from\", \"to\", \"chained\"}], \"skipped\", \"rewrites\" (files),\n",
-    "          \"rewritten\": [[path, citations]], \"by_hand\": [[path, line or null]], \"applied\",\n",
-    "          \"derived_index\", \"commit\"}\n",
+    "          \"rewritten\": [[path, citations]], \"by_hand\": [[path, line or null]],\n",
+    "          \"from_ref\" (count of the unchanged files that take <ref>'s version),\n",
+    "          \"left_out\": [path] (removed on <ref>, unchanged here),\n",
+    "          \"conflicts\": [path] (removed on <ref>, edited here),\n",
+    "          \"applied\", \"derived_index\", \"commit\"}\n",
     "          Paths are those of before the run, also after --apply.\n",
     "          chained: an earlier due move changes its folders, so a dry run leaves its rewrites\n",
     "          out of rewrites and rewritten.\n",
@@ -298,10 +312,14 @@ fn due_moves(
     Ok((due, skipped))
 }
 
-/// The files this branch changed since its merge base with `rref`.
-fn changed_since_base(root: &Path, rref: &str) -> anyhow::Result<BTreeSet<String>> {
+/// The merge base of this branch and `rref`.
+fn merge_base(root: &Path, rref: &str) -> anyhow::Result<String> {
     let base = git(root, &["merge-base", "HEAD", rref])?;
-    let base = String::from_utf8_lossy(&base).trim().to_string();
+    Ok(String::from_utf8_lossy(&base).trim().to_string())
+}
+
+/// The files this branch changed since the commit `base`, the ones it deleted too.
+fn changed_since(root: &Path, base: &str) -> anyhow::Result<BTreeSet<String>> {
     let diff = git(
         root,
         &[
@@ -309,7 +327,7 @@ fn changed_since_base(root: &Path, rref: &str) -> anyhow::Result<BTreeSet<String
             "--name-only",
             "-z",
             "--no-renames",
-            &base,
+            base,
             "HEAD",
             "--",
         ],
@@ -317,9 +335,180 @@ fn changed_since_base(root: &Path, rref: &str) -> anyhow::Result<BTreeSet<String
     Ok(fields(&diff).into_iter().flatten().collect())
 }
 
-/// The files every plan of the run reads for a mention: the ones this branch changed and the ones
-/// of the moved collections. Each is held by its path now, with its path before the run (two when
-/// a move kept one of two identical files).
+/// What a commit holds at a path: the mode of git, and the object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Held {
+    mode: String,
+    oid: String,
+}
+
+impl Held {
+    fn is_regular(&self) -> bool {
+        self.mode.starts_with("100")
+    }
+}
+
+/// Every file of the commit `rev`. A tree git cannot read is an error, so a path that is not in
+/// the answer is not in the commit.
+fn files_at(root: &Path, rev: &str) -> anyhow::Result<BTreeMap<String, Held>> {
+    let listed = git(root, &["ls-tree", "-r", "-z", rev])?;
+    // A name that is not UTF-8 is left out: no path of the run can be equal to it.
+    fields(&listed)
+        .into_iter()
+        .flatten()
+        .map(|line| {
+            let (what, path) = line
+                .split_once('\t')
+                .with_context(|| format!("cannot read a line of git ls-tree {rev}: {line:?}"))?;
+            let mut words = what.split(' ');
+            match (words.next(), words.next(), words.next()) {
+                (Some(mode), Some(_), Some(oid)) => Ok((
+                    path.to_string(),
+                    Held {
+                        mode: mode.to_string(),
+                        oid: oid.to_string(),
+                    },
+                )),
+                _ => anyhow::bail!("cannot read a line of git ls-tree {rev}: {line:?}"),
+            }
+        })
+        .collect()
+}
+
+/// The paths of `files` whose bytes on the disk are the ones `HEAD` holds. `git status` is not
+/// asked: it hides an edit of a path marked `--assume-unchanged`.
+fn same_as_head<'a>(
+    root: &Path,
+    files: &BTreeMap<&'a str, &Held>,
+) -> anyhow::Result<BTreeSet<&'a str>> {
+    let mut same = BTreeSet::new();
+    let mut regular: Vec<(&str, &str)> = Vec::new();
+    for (&path, held) in files {
+        let at = root.join(path);
+        let on_disk = std::fs::symlink_metadata(&at)
+            .with_context(|| format!("cannot read {path}"))?
+            .file_type();
+        if held.is_regular() && on_disk.is_file() {
+            regular.push((path, &held.oid));
+        } else if held.mode == "120000" && on_disk.is_symlink() {
+            let target = std::fs::read_link(&at).with_context(|| format!("cannot read {path}"))?;
+            let bytes = git(root, &["cat-file", "blob", &held.oid])?;
+            if target.to_string_lossy().as_bytes() == bytes {
+                same.insert(path);
+            }
+        }
+    }
+    for some in regular.chunks(1000) {
+        let mut args = vec!["hash-object", "--"];
+        args.extend(some.iter().map(|(path, _)| *path));
+        let ids = String::from_utf8_lossy(&git(root, &args)?).into_owned();
+        same.extend(
+            some.iter()
+                .zip(ids.lines())
+                .filter(|((_, oid), id)| oid == id)
+                .map(|((path, _), _)| *path),
+        );
+    }
+    Ok(same)
+}
+
+/// The files of the moved collections whose end `<ref>` settles, and the ones it leaves to a
+/// human. "Place" is where the last move of the run leaves a file.
+#[derive(Default)]
+struct Settled {
+    /// The paths before the run of the files that take `<ref>`'s version or go: no move rewrites
+    /// them.
+    files: BTreeSet<String>,
+    /// Each place that gets `<ref>`'s version, with its object when the bytes are other ones.
+    take: BTreeMap<String, Option<String>>,
+    /// The places of the files that go.
+    remove: BTreeSet<String>,
+    /// The paths before the run of the files that go.
+    left_out: BTreeSet<String>,
+    /// The paths before the run of the files this branch changed and `<ref>` removed.
+    conflicts: BTreeSet<String>,
+}
+
+/// Settle the files of the collections `due` moves against `<ref>`; `base` is the merge base.
+/// Two files of the same bytes that end at one place are settled together: the place is this
+/// branch's when one of them is.
+fn settle(root: &Path, rref: &str, base: &str, due: &[Due]) -> anyhow::Result<Settled> {
+    let mut settled = Settled::default();
+    if due.is_empty() {
+        return Ok(settled);
+    }
+    let (at_base, here, there) = (
+        files_at(root, base)?,
+        files_at(root, "HEAD")?,
+        files_at(root, rref)?,
+    );
+    let mut places: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for file in due.iter().flat_map(|d| &d.files) {
+        let place = due.iter().fold(file.clone(), |at, d| {
+            moved(&at, &d.from.dir(), &d.to.dir()).unwrap_or(at)
+        });
+        places.entry(place).or_default().insert(file);
+    }
+    let unchanged: BTreeMap<&str, &Held> = places
+        .values()
+        .flatten()
+        .filter_map(|&f| {
+            let held = here.get(f)?;
+            (at_base.get(f) == Some(held)).then_some((f, held))
+        })
+        .collect();
+    let untouched = same_as_head(root, &unchanged)?;
+    let readmes: BTreeSet<String> = due
+        .iter()
+        .map(|d| format!("{}/readme.md", d.to.dir()))
+        .collect();
+    for (place, files) in places {
+        let ours = files.iter().any(|f| !untouched.contains(f));
+        let owned = || files.iter().map(|f| f.to_string());
+        match there.get(&place) {
+            Some(theirs) => {
+                // A link is never written through: one that differs stays this branch's.
+                let takes = |f: &&str| {
+                    here.get(*f)
+                        .is_some_and(|h| h == theirs || (h.is_regular() && theirs.is_regular()))
+                };
+                if ours || !files.iter().all(takes) {
+                    continue;
+                }
+                settled.files.extend(owned());
+                let other = !files
+                    .iter()
+                    .all(|f| here.get(*f).is_some_and(|h| h.oid == theirs.oid));
+                settled
+                    .take
+                    .insert(place, other.then(|| theirs.oid.clone()));
+            }
+            None if readmes.contains(&place) => {}
+            None if ours => settled.conflicts.extend(
+                files
+                    .iter()
+                    .filter(|f| at_base.contains_key(**f))
+                    .map(|f| f.to_string()),
+            ),
+            None => {
+                settled.files.extend(owned());
+                settled.left_out.extend(owned());
+                settled.remove.insert(place);
+            }
+        }
+    }
+    Ok(settled)
+}
+
+/// `path` after the folder `from` moved to `to`; `None` when it is not below `from`.
+fn moved(path: &str, from: &str, to: &str) -> Option<String> {
+    let rest = path.strip_prefix(from).filter(|r| r.starts_with('/'))?;
+    Some(format!("{to}{rest}"))
+}
+
+/// The files every plan of the run reads for a mention: the ones this branch changed, and the ones
+/// of the moved collections that `<ref>` does not settle. Each is held by its path now, with its
+/// path before the run (two when a move kept one of two identical files).
 struct Scope(BTreeMap<String, BTreeSet<String>>);
 
 impl Scope {
@@ -337,10 +526,7 @@ impl Scope {
     /// path again: that is the place of another collection when a later move takes it.
     fn follow(&mut self, from: &str, to: &str) {
         for (path, before) in std::mem::take(&mut self.0) {
-            let path = match path.strip_prefix(from).filter(|rest| rest.starts_with('/')) {
-                Some(rest) => format!("{to}{rest}"),
-                None => path,
-            };
+            let path = moved(&path, from, to).unwrap_or(path);
             self.0.entry(path).or_default().extend(before);
         }
     }
@@ -519,8 +705,10 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         Ok(ours) => ours,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
-    let changed = match changed_since_base(root, &rref) {
-        Ok(changed) => changed,
+    let found = merge_base(root, &rref)
+        .and_then(|base| changed_since(root, &base).map(|changed| (base, changed)));
+    let (base, changed) = match found {
+        Ok(found) => found,
         Err(e) => {
             return super::not_done(
                 json,
@@ -535,10 +723,25 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         Ok(found) => found,
         Err(why) => return super::not_done(json, &why),
     };
+    let settled = match settle(root, &rref, &base, &due) {
+        Ok(settled) => settled,
+        Err(e) => {
+            return super::not_done(
+                json,
+                &format!(
+                    "cannot compare the moved files with {rref}: {}",
+                    one_line(&e)
+                ),
+            )
+        }
+    };
+    // A path the branch deleted is no file: a move would carry it onto a live one.
     let mut scope = Scope::new(
         changed
             .into_iter()
-            .chain(due.iter().flat_map(|d| d.files.iter().cloned())),
+            .filter(|p| std::fs::symlink_metadata(root.join(p)).is_ok())
+            .chain(due.iter().flat_map(|d| d.files.iter().cloned()))
+            .filter(|p| !settled.files.contains(p)),
     );
     // The plan of each move that no earlier move of the run changes; a chained move is planned
     // when the moves before it are applied.
@@ -558,7 +761,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
             .iter()
             .map(|(d, plan)| (*d, plan.as_ref().map(|p| scope.report(p))))
             .collect();
-        return render(json, &rref, &steps, skipped, None);
+        return render(json, &rref, &steps, skipped, &settled, None);
     }
     let dirty = match dirty_paths(root) {
         Ok(dirty) => dirty,
@@ -587,7 +790,21 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
             derived: None,
             commit: None,
         };
-        return render(json, &rref, &[], skipped, Some(nothing));
+        return render(json, &rref, &[], skipped, &settled, Some(nothing));
+    }
+    // Read before the first write: a version git cannot read stops the run whole.
+    let mut theirs: Vec<(&String, Vec<u8>)> = Vec::new();
+    for (place, oid) in &settled.take {
+        let Some(oid) = oid else { continue };
+        match git(root, &["cat-file", "blob", oid]) {
+            Ok(bytes) => theirs.push((place, bytes)),
+            Err(e) => {
+                return super::not_done(
+                    json,
+                    &format!("cannot read {place} at {rref}: {}", one_line(&e)),
+                )
+            }
+        }
     }
     let mut touched = Touched::default();
     touched.files.insert(MOVES_FILE.to_string());
@@ -634,6 +851,22 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
             scope.follow(from, to);
         }
     }
+    // Every place lies in the destination of a move, which `touched` holds.
+    for (place, bytes) in &theirs {
+        if let Err(e) = std::fs::write(root.join(place), bytes) {
+            let why = format!("cannot write {place}: {e}");
+            return stop(&touched, due.len(), true, why);
+        }
+    }
+    for place in &settled.remove {
+        let at = root.join(place);
+        if let Err(e) = std::fs::remove_file(&at) {
+            let why = format!("cannot remove {place}: {e}");
+            return stop(&touched, due.len(), true, why);
+        }
+        // It takes an empty folder only.
+        let _ = at.parent().map(std::fs::remove_dir);
+    }
     if let Some(text) = &text {
         if let Err(e) = std::fs::write(root.join(MOVES_FILE), text) {
             let why = format!("cannot write {MOVES_FILE}: {e}");
@@ -645,7 +878,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         derived,
         commit: Some(commit_line(root, &rref, &touched)),
     };
-    render(json, &rref, &done, skipped, Some(applied))
+    render(json, &rref, &done, skipped, &settled, Some(applied))
 }
 
 /// What an apply did after the moves: the derived index and the commit line (`None`: nothing was
@@ -684,11 +917,23 @@ fn stopped(
     Outcome { code: 1, stdout }
 }
 
+/// Add `lines` to `out`, each after `label`: the first [`SHOWN`], then how many more there are.
+fn list(out: &mut String, label: &str, lines: impl ExactSizeIterator<Item = String>) {
+    let more = lines.len().saturating_sub(SHOWN);
+    for line in lines.take(SHOWN) {
+        out.push_str(&format!("{label} {line}\n"));
+    }
+    if more > 0 {
+        out.push_str(&format!("{label} and {more} more; --json lists them all\n"));
+    }
+}
+
 fn render(
     json: bool,
     rref: &str,
     steps: &[(&Due, Option<Report>)],
     skipped: usize,
+    settled: &Settled,
     applied: Option<Applied>,
 ) -> Outcome {
     let reports = || steps.iter().filter_map(|(_, report)| report.as_ref());
@@ -714,6 +959,9 @@ fn render(
             "rewrites": rewritten.len(),
             "rewritten": rewritten.iter().map(|(p, n)| json!([p, n])).collect::<Vec<_>>(),
             "by_hand": by_hand.iter().map(|(path, line, _)| json!([path, line])).collect::<Vec<_>>(),
+            "from_ref": settled.take.len(),
+            "left_out": settled.left_out,
+            "conflicts": settled.conflicts,
             "applied": applied.is_some(),
             "derived_index": applied.as_ref().and_then(|a| a.derived.clone()),
             "commit": commit,
@@ -758,16 +1006,34 @@ fn render(
             ));
         }
     }
-    for (path, line, why) in by_hand.iter().take(SHOWN) {
-        let line = line.map_or_else(String::new, |n| format!(":{n}"));
-        out.push_str(&format!("by hand {path}{line}: {why}\n"));
-    }
-    if by_hand.len() > SHOWN {
+    if !settled.take.is_empty() {
         out.push_str(&format!(
-            "by hand and {} more; --json lists them all\n",
-            by_hand.len() - SHOWN
+            "{} file(s) this branch did not change take {rref}'s version\n",
+            settled.take.len()
         ));
     }
+    let left_out = settled.left_out.iter();
+    list(
+        &mut out,
+        "left out",
+        left_out.map(|p| format!("{p}: removed on {rref}, untouched here")),
+    );
+    let conflicts = settled.conflicts.iter();
+    list(
+        &mut out,
+        "conflict",
+        conflicts.map(|p| {
+            format!("{p}: removed on {rref}, changed here; kept, for you to settle in the merge")
+        }),
+    );
+    list(
+        &mut out,
+        "by hand",
+        by_hand.iter().map(|(path, line, why)| {
+            let line = line.map_or_else(String::new, |n| format!(":{n}"));
+            format!("{path}{line}: {why}")
+        }),
+    );
     let summary = match (&applied, &commit) {
         (None, _) if steps.is_empty() => {
             format!("no move is due: this branch has {rref}'s layout; a dry run, nothing written")
@@ -1155,6 +1421,9 @@ mod tests {
     async fn by_hand_items_are_reported_and_do_not_refuse() {
         let f = behind(false).await;
         let r = f.t.repo.path();
+        let e1 = format!("{}\nmine\n", read(r, "docs/boxes/runtime/recon/e1.md"));
+        put(r, "docs/boxes/runtime/recon/e1.md", &e1);
+        commit_all(r, "work: an edit of e1");
         let out = run(r, &["--apply", "--json"]).await;
         assert_eq!(out.code, 0, "{}", out.stdout);
         let v = parse(&out);
@@ -1200,6 +1469,8 @@ mod tests {
         let f = behind(false).await;
         let r = f.t.repo.path();
         put(r, "docs/notes.md", "Read [[runtime-recon]].\n");
+        let e1 = format!("{}\nmine\n", read(r, "docs/boxes/runtime/recon/e1.md"));
+        put(r, "docs/boxes/runtime/recon/e1.md", &e1);
         for n in 0..11 {
             put(
                 r,
@@ -1507,8 +1778,8 @@ mod tests {
         }
     }
 
-    // mutation: a move reads the files of its own collection only, so a line of an entry the
-    // branch never touched gets one of `<ref>`'s two rewrites, and the merge conflicts on it.
+    // mutation: an entry the branch never touched keeps its old citations, or gets one of `<ref>`'s
+    // two rewrites of a line, so the merge conflicts on it.
     #[tokio::test]
     async fn an_untouched_entry_gets_every_rewrite_the_target_made() {
         let cites =
@@ -1534,6 +1805,449 @@ mod tests {
         for entry in ["recon/e9.md", "bugs/b9.md"] {
             assert!(read(r, &format!("docs/boxes/codescout/{entry}"))
                 .contains("See [[codescout-recon]] and [[codescout-bugs]]."));
+        }
+    }
+
+    /// The two moves of the tests of what `<ref>` did after its moves.
+    const TWO: [(&str, &str); 2] = [
+        ("runtime/recon", "codescout"),
+        ("quality/bugs", "codescout"),
+    ];
+
+    /// An entry of 40 lines that ends with `body`.
+    fn long_entry(body: &str) -> String {
+        let lines: String = (0..40)
+            .map(|n| format!("Line {n} tells the fact {}.\n", n * 7919))
+            .collect();
+        format!("---\nkind: entry\ntitle: Nine\n---\n\n{lines}\n{body}")
+    }
+
+    /// Commit on `dev` the text of each path (`None`: the file goes), and go back to the branch.
+    fn on_dev(f: &target::tests::Fixture, files: &[(&str, Option<&str>)]) {
+        f.t.g(&["checkout", "-q", "dev"]);
+        for (path, text) in files {
+            match text {
+                Some(text) => put(f.t.repo.path(), path, text),
+                None => std::fs::remove_file(f.t.repo.path().join(path)).unwrap(),
+            }
+        }
+        commit_all(f.t.repo.path(), "dev: edits after the moves");
+        f.t.g(&["checkout", "-q", "work"]);
+    }
+
+    /// Merge `dev`: whether git finds it clean, and what it says.
+    fn merge_dev(f: &target::tests::Fixture) -> (bool, String) {
+        let merged = f.t.git().run(&["merge", "--no-edit", "dev"], None).unwrap();
+        let said = [merged.stdout, merged.stderr].concat();
+        (
+            merged.status.success(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    }
+
+    // mutation: an entry the branch never touched gets the branch's own rewrite, so an edit `<ref>`
+    // made after its move on the citing line, or directly below it, conflicts; or the file is
+    // reported as a rewrite.
+    #[tokio::test]
+    async fn an_untouched_entry_takes_the_targets_version() {
+        type Edit = fn(&str) -> String;
+        let edited: Edit = |t| t.replace("is open", "is fixed");
+        let appended: Edit = |t| format!("{t}- log: fixed\n");
+        for (case, body, edit) in [
+            ("edited", "See [[runtime-recon:R-1]] is open.\n", edited),
+            ("appended", "See [[runtime-recon:R-1]].\n", appended),
+            ("own", "See [[quality-bugs:R-1]].\n", appended),
+        ] {
+            let entry = long_entry(body);
+            let f = behind_moves(&[("docs/boxes/quality/bugs/b9.md", &entry)], &TWO).await;
+            let r = f.t.repo.path();
+            let b9 = "docs/boxes/codescout/bugs/b9.md";
+            let moved =
+                f.t.git()
+                    .run(&["show", &format!("dev:{b9}")], None)
+                    .unwrap();
+            let theirs = edit(&String::from_utf8(moved.stdout).unwrap());
+            on_dev(&f, &[(b9, Some(&theirs))]);
+            put(r, "docs/work.md", "# Work\n");
+            commit_all(r, "work: another file");
+            let dry_text = run(r, &[]).await.stdout;
+            let dry = parse(&run(r, &["--json"]).await);
+            let out = run(r, &["--apply"]).await;
+            assert_eq!(out.code, 0, "{case}: {}", out.stdout);
+            assert_eq!(read(r, b9), theirs, "{case}");
+            // e1, e2 and the readme of recon; b1, b9 and the readme of bugs.
+            assert_eq!(dry["from_ref"], 6, "{case}: {dry}");
+            assert_eq!(dry["rewrites"], 0, "{case}: {dry}");
+            for field in ["rewritten", "by_hand", "left_out", "conflicts"] {
+                assert_eq!(dry[field], serde_json::json!([]), "{case} {field}: {dry}");
+            }
+            for text in [&dry_text, &out.stdout] {
+                assert!(
+                    text.contains("\n6 file(s) this branch did not change take dev's version\n"),
+                    "{case}: {text}"
+                );
+                assert!(!text.contains("rewrite docs/"), "{case}: {text}");
+            }
+            commit_by_the_printed_line(&f, &out);
+            assert_eq!(f.t.g(&["status", "--porcelain"]), "", "{case}");
+            let (clean, said) = merge_dev(&f);
+            assert!(clean, "{case}: {said}");
+            assert_eq!(read(r, b9), theirs, "{case}");
+        }
+    }
+
+    // mutation: an entry the branch edited or added takes `<ref>`'s version too, so the branch's
+    // text is lost.
+    #[tokio::test]
+    async fn a_changed_entry_keeps_the_branchs_text() {
+        let entry = long_entry("See [[runtime-recon:R-1]].\n");
+        let f = behind_moves(&[("docs/boxes/quality/bugs/b9.md", &entry)], &TWO).await;
+        let r = f.t.repo.path();
+        let theirs = long_entry("See [[codescout-recon:R-1]], dev's.\n");
+        on_dev(
+            &f,
+            &[
+                ("docs/boxes/codescout/bugs/b9.md", Some(&theirs)),
+                ("docs/boxes/codescout/bugs/n1.md", Some(&theirs)),
+            ],
+        );
+        let mine = long_entry("See [[runtime-recon:R-1]], mine.\n");
+        put(r, "docs/boxes/quality/bugs/b9.md", &mine);
+        put(r, "docs/boxes/quality/bugs/n1.md", &mine);
+        commit_all(r, "work: an edit and an entry");
+        let dry = parse(&run(r, &["--json"]).await);
+        let out = run(r, &["--apply", "--json"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        for entry in ["b9", "n1"] {
+            assert_eq!(
+                read(r, &format!("docs/boxes/codescout/bugs/{entry}.md")),
+                long_entry("See [[codescout-recon:R-1]], mine.\n"),
+                "{entry}"
+            );
+        }
+        for v in [&dry, &parse(&out)] {
+            assert_eq!(
+                v["rewritten"],
+                serde_json::json!([
+                    ["docs/boxes/quality/bugs/b9.md", 1],
+                    ["docs/boxes/quality/bugs/n1.md", 1]
+                ]),
+                "{v}"
+            );
+            assert_eq!(v["from_ref"], 5, "{v}");
+            assert_eq!(v["conflicts"], serde_json::json!([]), "{v}");
+        }
+    }
+
+    // mutation: a file git does not track counts as one the branch did not change, so its only
+    // copy is overwritten or removed; also when it is the copy of a tracked file at the
+    // destination; or a move reads the files of its own collection only.
+    #[tokio::test]
+    async fn an_untracked_file_is_never_overwritten_or_removed() {
+        let f = behind_moves(&[], &TWO).await;
+        let r = f.t.repo.path();
+        let there = "docs/boxes/codescout/recon";
+        on_dev(
+            &f,
+            &[
+                (&format!("{there}/u1.md"), Some("dev's\n")),
+                (&format!("{there}/e2.md"), Some("dev's\n")),
+                (&format!("{there}/e1.md"), None),
+            ],
+        );
+        let mine = "See [[runtime-recon]] and [[quality-bugs]].\n";
+        put(r, "docs/boxes/runtime/recon/u1.md", mine);
+        put(r, "docs/boxes/runtime/recon/u2.md", mine);
+        for copied in ["e1.md", "e2.md"] {
+            let text = read(r, &format!("docs/boxes/runtime/recon/{copied}"));
+            put(r, &format!("{there}/{copied}"), &text);
+        }
+        let dry = parse(&run(r, &["--json"]).await);
+        let out = run(r, &["--apply", "--json"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        for new in ["u1.md", "u2.md"] {
+            assert_eq!(
+                read(r, &format!("{there}/{new}")),
+                "See [[codescout-recon]] and [[codescout-bugs]].\n",
+                "{new}"
+            );
+        }
+        assert!(read(r, &format!("{there}/e1.md")).contains("See [[codescout-recon:R-2]]"));
+        assert!(read(r, &format!("{there}/e2.md")).ends_with("\nbody\n"));
+        for v in [&dry, &parse(&out)] {
+            assert_eq!(v["from_ref"], 3, "b1 and the two readmes: {v}");
+            assert_eq!(v["left_out"], serde_json::json!([]), "{v}");
+            // The merge base has e1, and `dev` removed it: what stays here is for a human.
+            assert_eq!(
+                v["conflicts"],
+                serde_json::json!(["docs/boxes/runtime/recon/e1.md"]),
+                "{v}"
+            );
+        }
+    }
+
+    // mutation: `<ref>`'s version is looked for where one move of a chain puts the file, not where
+    // the last one leaves it, or the dry run cannot count the files of a chain.
+    #[tokio::test]
+    async fn an_untouched_entry_of_a_chain_takes_the_targets_version_at_its_end() {
+        let f = behind(true).await;
+        let r = f.t.repo.path();
+        let end = "docs/boxes/codescout/ops/recon/e1.md";
+        let theirs =
+            "---\nkind: entry\ntitle: One\n---\n\nSee [[codescout-ops-recon:R-2]], fixed.\n";
+        // And a new collection at the middle address, with another e1.
+        on_dev(
+            &f,
+            &[
+                (end, Some(theirs)),
+                ("docs/boxes/codescout/recon/e1.md", Some("another\n")),
+            ],
+        );
+        put(r, "docs/work.md", "# Work\n");
+        commit_all(r, "work: another file");
+        let dry = parse(&run(r, &["--json"]).await);
+        let out = run(r, &["--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(read(r, end), theirs);
+        assert_eq!(dry["from_ref"], 3, "{dry}");
+        assert!(
+            out.stdout
+                .contains("\n3 file(s) this branch did not change take dev's version\n"),
+            "{}",
+            out.stdout
+        );
+        commit_by_the_printed_line(&f, &out);
+        let (clean, said) = merge_dev(&f);
+        assert!(clean, "{said}");
+        assert_eq!(read(r, end), theirs);
+    }
+
+    // mutation: an untouched entry `<ref>` removed stays, so the merge stops on a rename/delete; or
+    // it goes and the output does not name it, or the list has no cap, or the commit line leaves
+    // the removal out.
+    #[tokio::test]
+    async fn an_untouched_entry_the_target_removed_is_left_out() {
+        let names: Vec<String> = (10..22).map(|n| format!("x{n}.md")).collect();
+        let old: Vec<String> = names
+            .iter()
+            .map(|n| format!("docs/boxes/runtime/recon/{n}"))
+            .collect();
+        let new: Vec<String> = names
+            .iter()
+            .map(|n| format!("docs/boxes/codescout/recon/{n}"))
+            .collect();
+        let entry = long_entry("See [[runtime-recon]].\n");
+        let base: Vec<(&str, &str)> = old.iter().map(|p| (p.as_str(), entry.as_str())).collect();
+        let f = behind_moves(&base, &TWO).await;
+        let r = f.t.repo.path();
+        let gone: Vec<(&str, Option<&str>)> = new.iter().map(|p| (p.as_str(), None)).collect();
+        on_dev(&f, &gone);
+        put(r, "docs/work.md", "# Work\n");
+        commit_all(r, "work: another file");
+        let dry_text = run(r, &[]).await.stdout;
+        let dry = parse(&run(r, &["--json"]).await);
+        assert!(r.join(&old[0]).is_file(), "a dry run writes nothing");
+        let out = run(r, &["--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(dry["left_out"], serde_json::json!(old), "{dry}");
+        assert_eq!(dry["conflicts"], serde_json::json!([]), "{dry}");
+        assert_eq!(dry["rewrites"], 0, "{dry}");
+        for text in [&dry_text, &out.stdout] {
+            assert!(
+                text.contains(&format!(
+                    "\nleft out {}: removed on dev, untouched here\n",
+                    old[0]
+                )),
+                "{text}"
+            );
+            assert_eq!(text.matches("\nleft out docs/").count(), 10, "{text}");
+            assert!(
+                text.contains("\nleft out and 2 more; --json lists them all\n"),
+                "{text}"
+            );
+        }
+        for path in old.iter().chain(&new) {
+            assert!(!r.join(path).exists(), "{path}");
+        }
+        commit_by_the_printed_line(&f, &out);
+        assert_eq!(f.t.g(&["status", "--porcelain"]), "");
+        let (clean, said) = merge_dev(&f);
+        assert!(clean, "{said}");
+        assert!(!r.join(&new[0]).exists());
+    }
+
+    // mutation: an entry the branch edited goes with `<ref>`'s removal, or stays and is not named,
+    // though the merge stops on it; or one the branch added is named or removed.
+    #[tokio::test]
+    async fn a_changed_entry_the_target_lacks_is_kept() {
+        let entry = long_entry("See [[runtime-recon:R-1]].\n");
+        let b9 = "docs/boxes/quality/bugs/b9.md";
+        let f = behind_moves(&[(b9, &entry)], &TWO).await;
+        let r = f.t.repo.path();
+        on_dev(&f, &[("docs/boxes/codescout/bugs/b9.md", None)]);
+        let mine = long_entry("See [[runtime-recon:R-1]], mine.\n");
+        put(r, b9, &mine);
+        put(
+            r,
+            "docs/boxes/quality/bugs/n1.md",
+            "See [[quality-bugs]].\n",
+        );
+        commit_all(r, "work: an edit and an entry");
+        let dry_text = run(r, &[]).await.stdout;
+        let dry = parse(&run(r, &["--json"]).await);
+        let out = run(r, &["--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(
+            read(r, "docs/boxes/codescout/bugs/b9.md"),
+            long_entry("See [[codescout-recon:R-1]], mine.\n")
+        );
+        assert_eq!(
+            read(r, "docs/boxes/codescout/bugs/n1.md"),
+            "See [[codescout-bugs]].\n"
+        );
+        assert_eq!(dry["conflicts"], serde_json::json!([b9]), "{dry}");
+        assert_eq!(dry["left_out"], serde_json::json!([]), "{dry}");
+        assert_eq!(dry["rewrites"], 2, "{dry}");
+        for text in [&dry_text, &out.stdout] {
+            assert!(
+                text.contains(&format!("\nconflict {b9}: removed on dev, changed here")),
+                "{text}"
+            );
+            assert_eq!(text.matches("\nconflict ").count(), 1, "{text}");
+        }
+        commit_by_the_printed_line(&f, &out);
+        let (clean, said) = merge_dev(&f);
+        assert!(
+            !clean && said.contains("CONFLICT (rename/delete)"),
+            "{said}"
+        );
+        assert!(!said.contains("n1.md"), "n1 is no conflict: {said}");
+    }
+
+    // mutation: the readme of the collection is removed as an entry is, so the folder that moved
+    // is no collection.
+    #[tokio::test]
+    async fn the_collection_readme_stays_when_the_target_lacks_it() {
+        let f = behind(false).await;
+        let r = f.t.repo.path();
+        on_dev(&f, &[("docs/boxes/codescout/recon/readme.md", None)]);
+        let out = run(r, &["--apply", "--json"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/codescout/recon/readme.md").is_file());
+        let v = parse(&out);
+        for field in ["left_out", "conflicts"] {
+            assert_eq!(v[field], serde_json::json!([]), "{field}: {v}");
+        }
+        assert_eq!(v["from_ref"], 2, "{v}");
+    }
+
+    // mutation: a failed read of `<ref>`'s files is taken as "not there", so the entries of the
+    // folder git cannot read are removed; or a version that cannot be read stops the run with
+    // files written.
+    #[tokio::test]
+    async fn files_of_the_target_that_git_cannot_read_stop_the_run() {
+        for lost in [
+            "dev:docs/boxes/codescout/recon",
+            "dev:docs/boxes/codescout/recon/e1.md",
+        ] {
+            let f = behind(false).await;
+            let r = f.t.repo.path();
+            let id = f.t.g(&["rev-parse", lost]);
+            let id = id.trim();
+            std::fs::remove_file(r.join(".git/objects").join(&id[..2]).join(&id[2..])).unwrap();
+            let out = run(r, &["--apply"]).await;
+            assert_eq!(out.code, 2, "{lost}: {}", out.stdout);
+            assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+            assert!(out.stdout.contains("dev"), "{}", out.stdout);
+            assert_eq!(out.stdout.trim_end().lines().count(), 1, "{}", out.stdout);
+            for e in ["e1.md", "e2.md", "readme.md"] {
+                assert!(r.join("docs/boxes/runtime/recon").join(e).is_file(), "{e}");
+            }
+            assert!(!r.join("docs/boxes/codescout").exists(), "{lost}");
+        }
+    }
+
+    // mutation: "unchanged" is read from the commits alone, so an edit that `git status` is told
+    // not to show, which no commit holds, is overwritten or removed.
+    #[tokio::test]
+    async fn a_file_whose_bytes_head_does_not_hold_is_kept() {
+        let f = behind(false).await;
+        let r = f.t.repo.path();
+        on_dev(
+            &f,
+            &[
+                ("docs/boxes/codescout/recon/e1.md", Some("dev's\n")),
+                ("docs/boxes/codescout/recon/e2.md", None),
+            ],
+        );
+        for e in ["e1.md", "e2.md"] {
+            let path = format!("docs/boxes/runtime/recon/{e}");
+            f.t.g(&["update-index", "--assume-unchanged", &path]);
+            put(r, &path, "mine\n");
+        }
+        assert_eq!(f.t.g(&["status", "--porcelain"]), "");
+        let out = run(r, &["--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        for e in ["e1.md", "e2.md"] {
+            let path = format!("docs/boxes/codescout/recon/{e}");
+            assert_eq!(read(r, &path), "mine\n", "{e}");
+        }
+    }
+
+    // mutation: a link the branch did not change is written through, so the file it names gets
+    // `<ref>`'s bytes of the link.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_untouched_link_is_not_written_through() {
+        let f = behind(false).await;
+        let r = f.t.repo.path();
+        let (here, there) = ("docs/boxes/runtime/recon", "docs/boxes/codescout/recon");
+        // The merge base holds the links, so both branches start again from a commit with them.
+        for link in ["l1.md", "l2.md"] {
+            std::os::unix::fs::symlink("e2.md", r.join(here).join(link)).unwrap();
+        }
+        commit_all(r, "base: two links");
+        f.t.g(&["checkout", "-q", "-B", "dev"]);
+        let words = ["runtime/recon", "codescout", "--apply"].map(String::from);
+        assert_eq!(mv::mv(r, &words, false, false).await.code, 0);
+        for link in ["l1.md", "l2.md"] {
+            std::fs::remove_file(r.join(there).join(link)).unwrap();
+        }
+        std::os::unix::fs::symlink("e1.md", r.join(there).join("l1.md")).unwrap();
+        commit_all(r, "dev: the move, one link to another file, one link gone");
+        f.t.g(&["checkout", "-q", "work"]);
+        let e2 = read(r, &format!("{here}/e2.md"));
+        let out = run(r, &["--apply", "--json"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(read(r, &format!("{there}/e2.md")), e2);
+        let link = std::fs::read_link(r.join(there).join("l1.md")).unwrap();
+        assert_eq!(link, Path::new("e2.md"));
+        assert!(std::fs::symlink_metadata(r.join(there).join("l2.md")).is_err());
+        assert_eq!(
+            parse(&out)["left_out"],
+            serde_json::json!([format!("{here}/l2.md")])
+        );
+    }
+
+    // mutation: a path the branch deleted stays in the scope and follows a move onto a live file,
+    // so the apply reports a file that was not there.
+    #[tokio::test]
+    async fn a_file_the_branch_carried_itself_is_reported_once() {
+        let e3 = "---\nkind: entry\ntitle: Three\n---\n\nSee [[quality-bugs]] here.\n";
+        let f = behind_moves(&[("docs/boxes/runtime/recon/e3.md", e3)], &TWO).await;
+        let r = f.t.repo.path();
+        let carried = "docs/boxes/codescout/recon/e3.md";
+        std::fs::create_dir_all(r.join("docs/boxes/codescout/recon")).unwrap();
+        f.t.g(&["mv", "docs/boxes/runtime/recon/e3.md", carried]);
+        commit_all(r, "work: carried by hand");
+        let dry = parse(&run(r, &["--json"]).await);
+        let out = run(r, &["--apply", "--json"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let wrote = parse(&out);
+        assert!(read(r, carried).contains("See [[codescout-bugs]] here."));
+        assert_eq!(dry["rewritten"], serde_json::json!([[carried, 1]]), "{dry}");
+        for field in ["rewrites", "rewritten", "by_hand", "from_ref"] {
+            assert_eq!(dry[field], wrote[field], "{field}");
         }
     }
 
