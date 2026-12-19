@@ -1503,7 +1503,7 @@ pub(super) mod tests {
             lines[0].ends_with(&format!("left in the working tree: {NEW}")),
             "{why}"
         );
-        assert!(lines[1].contains(&format!("mv -n -- ")), "{why}");
+        assert!(lines[1].contains("mv -n -- "), "{why}");
         assert!(lines[1].contains(&format!("{main}/{NEW}")), "{why}");
         assert!(
             lines[1].contains(&format!("git -C {main} commit ")),
