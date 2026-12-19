@@ -356,6 +356,18 @@ fn declared_names(root: &Path, key: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+/// The status the box `key` declares that `word` is an alias of (`status_aliases`), or `None`: a
+/// declared status is never swapped, and a readme that cannot be read, a key that names no one
+/// collection, or a word that is neither a status nor an alias leaves the word to the core, whose
+/// refusal (the statuses, or the schema error of a bad alias map) stays as it was.
+fn aliased_status(root: &Path, key: &str, word: &str) -> Option<String> {
+    let loaded = load_collection_lenient(root, key).ok()?;
+    match loaded.schema().status_named(word) {
+        Some((target, true)) => Some(target.to_string()),
+        _ => None,
+    }
+}
+
 /// The change that `obj` holds for `verb`, or the refusal of what breaks its contract. The
 /// JSON readings of `close` (a `body` is the reason) and of `edit` (a declared field, `revisit_by`
 /// or `revisit_when` at the top level is moved under `fields`, [`move_under_fields`]) come first; each
@@ -659,6 +671,25 @@ pub(super) fn rewrite_args(
         )),
         (change, _) => change,
     };
+    // The one point where a status word reaches the core, whichever way it was given (after the
+    // entry, `--status`, the `status` of a JSON object): an alias the readme declares is swapped
+    // for its target, and the core judges the target.
+    let mut change = change;
+    if let Some(
+        Change::Close { status, .. }
+        | Change::Set {
+            status: Some(status),
+            ..
+        },
+    ) = &mut change
+    {
+        if let Some(target) = aliased_status(root, key, status) {
+            notes.push(format!(
+                "read the status `{status}` as `{target}` (an alias box `{key}` declares)"
+            ));
+            *status = target;
+        }
+    }
     let mut attach = Vec::new();
     if !a.attach.is_empty() {
         attach = check_sources(root, &a.attach)?;
@@ -4627,5 +4658,239 @@ mod tests {
             out.stdout.contains("one kind of change per call"),
             "{out:?}"
         );
+    }
+
+    /// The readme of the box `k` with a status alias map: `working` is open, `fixed` and `shipped`
+    /// are terminal; `done` and `finished` are aliases of terminal statuses, `going` of an open one.
+    const ALIAS_README: &str = "---\nkind: collection\ntitle: k\nlifetime: ledger\nentry_kinds: [finding, decision]\nstatuses: {open: open, working: open, fixed: terminal, shipped: terminal}\nstatus_aliases: {done: fixed, going: working, finished: shipped}\ninitial_status: open\n---\nThe readme body.\n";
+
+    /// A checkout of the box `k` over `readme` with the entry `lock-wait` (status `open`).
+    fn lock_wait_with(readme: &str) -> super::super::super::door::worktree_testkit::Session {
+        use super::super::super::door::worktree_testkit::{
+            session_with_readme, LOCK_WAIT, LOCK_WAIT_TEXT,
+        };
+        session_with_readme(readme, &[(LOCK_WAIT, LOCK_WAIT_TEXT)])
+    }
+
+    fn alias_note(alias: &str, target: &str) -> String {
+        format!("read the status `{alias}` as `{target}` (an alias box `k` declares)")
+    }
+
+    /// `verb` with `args` in both modes over a fresh [`ALIAS_README`] checkout: each leg is exit 0,
+    /// `done`, the one note, and the entry holding `status`.
+    async fn assert_alias_read(verb: RewriteVerb, args: &[&str], alias: &str, target: &str) {
+        let note = alias_note(alias, target);
+        for json in [false, true] {
+            let s = lock_wait_with(ALIAS_README);
+            let door = LibrarianDoor::new(&s.ctx).unwrap();
+            let out = noted_through(&door, verb, args, "", json).await;
+            assert_eq!(out.code, 0, "{args:?} {json}: {out:?}");
+            let text = lock_wait_text(&door);
+            assert!(
+                text.contains(&format!("\nstatus: {target}\n")),
+                "{args:?} {json}: {text}"
+            );
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{args:?}: {v}");
+                assert_eq!(v["notes"], json!([note]), "{args:?}: {v}");
+            } else {
+                assert_eq!(
+                    note_lines(&out),
+                    [format!("note: {note}")],
+                    "{args:?}: {out:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn close_reads_a_declared_alias_as_its_status() {
+        assert_alias_read(RewriteVerb::Close, &["lock", "done"], "done", "fixed").await;
+    }
+
+    #[tokio::test]
+    async fn edit_status_reads_a_declared_alias() {
+        assert_alias_read(
+            RewriteVerb::Edit,
+            &["lock", "--status", "going"],
+            "going",
+            "working",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn close_and_edit_read_an_alias_given_as_the_json_status() {
+        assert_alias_read(
+            RewriteVerb::Close,
+            &["lock", r#"{"status": "done"}"#],
+            "done",
+            "fixed",
+        )
+        .await;
+        assert_alias_read(
+            RewriteVerb::Edit,
+            &["lock", r#"{"status": "going"}"#],
+            "going",
+            "working",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn close_with_no_alias_map_still_refuses_and_lists_the_statuses() {
+        use super::super::super::door::worktree_testkit::snapshot;
+        // `finished` is no status of the box and, with no alias map, no alias either; with a map
+        // it is still no status and no alias for `bogus`.
+        for (readme, word, listed) in [
+            (
+                FIELDS_README,
+                "finished",
+                "close with a terminal status: done",
+            ),
+            (
+                ALIAS_README,
+                "bogus",
+                "close with a terminal status: fixed, shipped",
+            ),
+        ] {
+            for json in [false, true] {
+                let s = lock_wait_with(readme);
+                let door = LibrarianDoor::new(&s.ctx).unwrap();
+                let before = snapshot(door.root());
+                let out = noted_through(&door, RewriteVerb::Close, &["lock", word], "", json).await;
+                assert_eq!(out.code, 2, "{word} {json}: {out:?}");
+                assert!(
+                    out.stdout
+                        .contains(&format!("`{word}` is not a status that box `k` declares"))
+                        && out.stdout.contains(listed),
+                    "{word} {json}: the refusal lists the statuses: {out:?}"
+                );
+                assert!(!out.stdout.contains("note:"), "{word} {json}: {out:?}");
+                assert!(
+                    !out.stdout.contains("an alias box"),
+                    "{word} {json}: {out:?}"
+                );
+                assert_eq!(
+                    snapshot(door.root()),
+                    before,
+                    "{word} {json}: nothing written"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_declared_status_is_not_swapped_and_prints_no_note() {
+        for (verb, args, target) in [
+            (RewriteVerb::Close, &["lock", "fixed"][..], "fixed"),
+            (
+                RewriteVerb::Edit,
+                &["lock", "--status", "working"][..],
+                "working",
+            ),
+            (
+                RewriteVerb::Close,
+                &["lock", r#"{"status": "shipped"}"#][..],
+                "shipped",
+            ),
+        ] {
+            for json in [false, true] {
+                let s = lock_wait_with(ALIAS_README);
+                let door = LibrarianDoor::new(&s.ctx).unwrap();
+                let out = noted_through(&door, verb, args, "", json).await;
+                assert_eq!(out.code, 0, "{args:?} {json}: {out:?}");
+                assert!(!out.stdout.contains("note:"), "{args:?} {json}: {out:?}");
+                if json {
+                    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                    assert_eq!(v["done"], true, "{args:?}: {v}");
+                    assert!(
+                        v.get("notes").is_none_or(|n| n == &json!([])),
+                        "{args:?}: {v}"
+                    );
+                }
+                let text = lock_wait_text(&door);
+                assert!(
+                    text.contains(&format!("\nstatus: {target}\n")),
+                    "{args:?} {json}: {text}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_alias_of_the_wrong_class_is_refused_by_the_core_and_nothing_is_written() {
+        use super::super::super::door::worktree_testkit::snapshot;
+        // `done` names the terminal `fixed`: `edit --status` takes no terminal status. `going`
+        // names the open `working`: `close` takes only a terminal one.
+        for (verb, args, refusal) in [
+            (
+                RewriteVerb::Edit,
+                &["lock", "--status", "done"][..],
+                "fixed is terminal; use close",
+            ),
+            (
+                RewriteVerb::Edit,
+                &["lock", r#"{"status": "done"}"#][..],
+                "fixed is terminal; use close",
+            ),
+            (
+                RewriteVerb::Close,
+                &["lock", "going"][..],
+                "`working` is a `open` status of box `k`, not a terminal one",
+            ),
+            (
+                RewriteVerb::Close,
+                &["lock", r#"{"status": "going"}"#][..],
+                "`working` is a `open` status of box `k`, not a terminal one",
+            ),
+        ] {
+            for json in [false, true] {
+                let s = lock_wait_with(ALIAS_README);
+                let door = LibrarianDoor::new(&s.ctx).unwrap();
+                let before = snapshot(door.root());
+                let out = noted_through(&door, verb, args, "", json).await;
+                assert_eq!(out.code, 2, "{args:?} {json}: {out:?}");
+                assert!(out.stdout.contains(refusal), "{args:?} {json}: {out:?}");
+                assert_eq!(
+                    snapshot(door.root()),
+                    before,
+                    "{args:?} {json}: nothing written"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_readme_with_a_bad_alias_map_still_refuses_writes_with_the_schema_error() {
+        use super::super::super::door::worktree_testkit::snapshot;
+        let bad = ALIAS_README.replace("done: fixed", "done: nowhere");
+        for (verb, args) in [
+            (RewriteVerb::Close, &["lock", "done"][..]),
+            (RewriteVerb::Close, &["lock", "fixed"][..]),
+            (RewriteVerb::Edit, &["lock", "--status", "going"][..]),
+        ] {
+            for json in [false, true] {
+                let s = lock_wait_with(&bad);
+                let door = LibrarianDoor::new(&s.ctx).unwrap();
+                let before = snapshot(door.root());
+                let out = noted_through(&door, verb, args, "", json).await;
+                assert_eq!(out.code, 2, "{args:?} {json}: {out:?}");
+                assert!(
+                    out.stdout.contains("status_aliases"),
+                    "{args:?} {json}: {out:?}"
+                );
+                assert!(
+                    !out.stdout.contains("an alias box"),
+                    "{args:?} {json}: {out:?}"
+                );
+                assert_eq!(
+                    snapshot(door.root()),
+                    before,
+                    "{args:?} {json}: nothing written"
+                );
+            }
+        }
     }
 }
