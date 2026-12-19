@@ -1,16 +1,20 @@
 ---
 kind: entry
-status: open
+status: landed
 title: trackers apply refuses a record with no status unless status_none is set, even when an override gives it a status
+anchors:
+- src/librarian/tracker_migration/mapping.rs sha256:0006ec67fe089fceb8b0ec517023dfbcb4b4462e41cf28385264e2a419984b8a
+claimed_by: codescout:53442150-b8fe-42da-8e11-5db8672645c2
 created: 2026-12-18
 entry_kind: bug
 log:
 - '2026-12-18 open created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
+- '2026-12-19 open -> taken codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-19 edited:claimed_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-19 taken -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 severity: low
-status_since: 2026-12-18
+status_since: 2026-12-19
 unverified: not reproduced on HEAD at filing; taken from the friction
-anchors:
-- src/librarian/tracker_migration/mapping.rs sha256:0006ec67fe089fceb8b0ec517023dfbcb4b4462e41cf28385264e2a419984b8a
 ---
 
 **From friction:** 2026-12-17-trackers-apply-refuses-a-record-with-no-status-unless-status
@@ -34,7 +38,7 @@ Code read only.
 Drop the records that have an override status from `no_status` before the check, or make the refusal say that an override does not satisfy it.
 
 ## Tests added
-None; add a case of a record with an override status and no `status_none`.
+`an_override_status_satisfies_a_record_with_no_status` in mapping.rs: one record with an override status is not listed, one with an override that has no status still is, and with every record covered no `status_none` is needed. The refusal text of `records_with_no_status_need_status_none` changed.
 
 ## Resume
-Apply the fix and add the test.
+Fixed in b3e4c0fdc (merge de84038d6): `source_problems` skips a record that has `overrides.<name>.status`, and the refusal reads "need status_none, or overrides.<name>.status for each: <records>". Gate green; with the filter removed the new test fails. Not run: `trackers apply` itself on a real mapping (the unit check is the one `apply` calls). A record named by a fixed stem has an override key that differs from its `no_status` name (token, else title); that case is still refused, as before.
