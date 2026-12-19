@@ -37,7 +37,8 @@ pub const MERGE_ENTRY_USAGE: &str = concat!(
     "  <ours>. Git calls it, once it is set up:\n",
     "    .gitattributes (in the repository):  docs/boxes/**/*.md merge=box-entry\n",
     "    once per clone:  git config merge.box-entry.driver \"codescout box merge-entry %O %A %B %P\"\n",
-    "  log: the lines of both sides, each once, the added ones by date.\n",
+    "  log: the union of both sides, each line once, the added ones by date. So a line one side\n",
+    "  corrected or removed comes back.\n",
     "  status, status_since, closed: from the side that changed the status last; when both sides\n",
     "  changed it to the same status, from the earlier change.\n",
     "  Any other key: three-way. Body: git merge-file; when both sides only appended, both texts are\n",
@@ -84,25 +85,44 @@ pub(super) fn merge_entry_run(args: &BoxArgs, cwd: &Path) -> Outcome {
         .chain(args.args.iter())
         .filter(|w| *w != "--json")
         .collect();
-    let (base, ours, theirs) = match words[..] {
-        [base, ours, theirs] | [base, ours, theirs, _] => (base, ours, theirs),
+    let (base, ours, theirs, path) = match words[..] {
+        [base, ours, theirs] => (base, ours, theirs, None),
+        [base, ours, theirs, path] => (base, ours, theirs, Some(path.as_str())),
         _ => return super::not_done(json, &format!("three files are needed: {SHORT_USAGE}")),
     };
-    match merge_files(&cwd.join(base), &cwd.join(ours), &cwd.join(theirs)) {
+    match merge_files(&cwd.join(base), &cwd.join(ours), &cwd.join(theirs), path) {
         Ok(clean) => Outcome {
             code: i32::from(!clean),
             stdout: String::new(),
         },
-        Err(why) => super::not_done(json, &format!("{why}; {ours} is unchanged")),
+        Err(why) => {
+            let kept = path.unwrap_or(ours);
+            super::not_done(json, &format!("{why}; {kept} is unchanged"))
+        }
     }
 }
 
 /// Merge the three files into `ours`; whether the result is clean. On an error nothing is written.
-fn merge_files(base: &Path, ours: &Path, theirs: &Path) -> Result<bool, String> {
-    let read = |path: &Path| {
-        std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+/// The error names the entry by `path`, where git gave it: the files are then temporary ones, whose
+/// names say nothing.
+fn merge_files(
+    base: &Path,
+    ours: &Path,
+    theirs: &Path,
+    path: Option<&str>,
+) -> Result<bool, String> {
+    let named = |version: &str, file: &Path| match path {
+        Some(path) => format!("the {version} version of {path}"),
+        None => file.display().to_string(),
     };
-    let (b, o, t) = (read(base)?, read(ours)?, read(theirs)?);
+    let read = |version: &str, file: &Path| {
+        std::fs::read(file).map_err(|e| format!("cannot read {}: {e}", named(version, file)))
+    };
+    let (b, o, t) = (
+        read("base", base)?,
+        read("ours", ours)?,
+        read("theirs", theirs)?,
+    );
     let texts = match (
         std::str::from_utf8(&b),
         std::str::from_utf8(&o),
@@ -118,11 +138,14 @@ fn merge_files(base: &Path, ours: &Path, theirs: &Path) -> Result<bool, String> 
         }
         None => git_merge_file(base, ours, theirs)?,
     };
-    replace_file(ours, &bytes).map_err(|e| format!("cannot write {}: {e}", ours.display()))?;
+    replace_file(ours, &bytes).map_err(|e| format!("cannot write {}: {e}", named("ours", ours)))?;
     Ok(clean)
 }
 
-/// Replace `path` by a rename, so a write that fails half way leaves the old bytes.
+/// Replace `path` by a rename, so a write that fails half way leaves the old bytes. Not
+/// `util::fs::atomic_write`: that one takes text, and the bytes of a file that is no entry may not be
+/// UTF-8; it also runs the checks and the records of an agent's own write (protected files, the
+/// write observer), and this is a temporary file of git.
 fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let mode = std::fs::metadata(path)?.permissions();
@@ -686,7 +709,8 @@ fn merge_body(base: Option<&str>, ours: &str, theirs: &str) -> Merged {
 struct Outline {
     /// The byte offset of each `## Closed` line.
     closed: Vec<usize>,
-    /// The byte offset of the last `# ` or `## ` line.
+    /// The byte offset of the last heading of level 1 or 2: a `# ` or `## ` line, or the line above
+    /// an underline of `=` or `-`.
     last_heading: Option<usize>,
     /// Whether a code fence is open at the end.
     open_fence: bool,
@@ -696,6 +720,8 @@ impl Outline {
     fn of(body: &str) -> Outline {
         let mut fence = FenceState::new();
         let (mut closed, mut last_heading, mut at) = (Vec::new(), None, 0);
+        // The line above, when it holds text an underline can make a heading of.
+        let mut above: Option<usize> = None;
         for line in body.split_inclusive('\n') {
             let text = line.trim_end();
             let is_fence = fence.feed(text.trim_start());
@@ -706,6 +732,13 @@ impl Outline {
                 if text.starts_with("## ") || text.starts_with("# ") {
                     last_heading = Some(at);
                 }
+                // With no text above it, a row of `-` is a thematic break.
+                if above.is_some() && is_underline(text) {
+                    last_heading = above;
+                }
+                above = (!text.is_empty()).then_some(at);
+            } else {
+                above = None;
             }
             at += line.len();
         }
@@ -715,6 +748,13 @@ impl Outline {
             open_fence: fence.in_fence(),
         }
     }
+}
+
+/// Whether `line` is a row of `=` or of `-` that underlines a heading, indented by 3 spaces at most.
+fn is_underline(line: &str) -> bool {
+    let row = line.trim_start_matches(' ');
+    let only = |c: char| row.chars().all(|r| r == c);
+    line.len() - row.len() < 4 && !row.is_empty() && (only('=') || only('-'))
 }
 
 /// The text `side` holds after `base` (a base body with its trailing whitespace trimmed); `None`
@@ -768,8 +808,9 @@ fn join_appended(base: &str, ours: &str, theirs: &str) -> Option<String> {
 }
 
 /// `ours`, then `theirs`. A blank line stands between them when one stands above either, or with
-/// `apart`. A text that only goes on from the other one (a commit picked across) holds it already,
-/// so the longer one is the result.
+/// `apart`. When one text starts with the whole of the other (a commit picked across, then more),
+/// the longer one is the result. Only such a prefix is seen: equal text anywhere else, or two texts
+/// that start alike and then both go on, is kept twice.
 fn join_texts(ours: &str, theirs: &str, apart: bool) -> String {
     /// The blank lines above the text of `s`, and that text with no newline at its end.
     fn cut(s: &str) -> (usize, &str) {
@@ -1427,6 +1468,37 @@ mod tests {
         assert_eq!(body_of(&text), format!("{base}\nOurs.\n\nTheirs.\n"));
     }
 
+    // mutation: a heading made by an underline is not seen, so the closed text of the other side
+    // lands under it.
+    #[test]
+    fn an_underlined_heading_after_closed_conflicts() {
+        let theirs = bodied(&format!("{BODY}\n## Closed\n\nTheirs.\n"));
+        for line in ["---------", "===", "  ---  "] {
+            let ours = bodied(&format!(
+                "{BODY}\n## Closed\n\nOurs.\n\nFollow-up\n{line}\nMore.\n"
+            ));
+            conflict(&bodied(BODY), &ours, &theirs);
+            conflict(&bodied(BODY), &theirs, &ours);
+        }
+    }
+
+    // mutation: a thematic break, or a row of dashes in a code fence, counts as a heading.
+    #[test]
+    fn a_thematic_break_after_closed_is_text() {
+        let theirs = bodied(&format!("{BODY}\n## Closed\n\nTheirs.\n"));
+        for rest in [
+            "Ours.\n\n---\n\nMore.",
+            "Ours.\n```\nrow\n---\n```\n---\n\nMore.",
+        ] {
+            let ours = bodied(&format!("{BODY}\n## Closed\n\n{rest}\n"));
+            let text = clean(&bodied(BODY), &ours, &theirs);
+            assert_eq!(
+                body_of(&text),
+                format!("{BODY}\n## Closed\n\n{rest}\n\nTheirs.\n")
+            );
+        }
+    }
+
     // mutation: two `## Closed` sections that git puts at two places without a conflict pass as
     // clean.
     #[test]
@@ -1669,7 +1741,6 @@ mod tests {
                 let out = run_on(dir.path(), &names);
                 assert_eq!(out.code, 2, "{}", out.stdout);
                 assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
-                assert!(out.stdout.contains("missing"), "{}", out.stdout);
                 assert_eq!(std::fs::read(dir.path().join("ours")).unwrap(), bytes);
             }
             let out = run_on(dir.path(), &["base", "ours"]);
@@ -1687,12 +1758,40 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("ours")).unwrap(), b"b\0\n");
     }
 
-    // mutation: the setup lines leave the help, or the root help does not name the command.
+    // mutation: a refusal names the temporary files of git where the entry's path is known, or
+    // names no file where it is not.
+    #[test]
+    fn a_refusal_names_the_entry_when_git_gave_its_path() {
+        let low = with_key("severity: low\n");
+        let dir = files(low.as_bytes(), low.as_bytes(), low.as_bytes());
+        let path = "docs/boxes/l/l/a.md";
+        for (names, version) in [
+            (["gone", "ours", "theirs", path], "base"),
+            (["base", "gone", "theirs", path], "ours"),
+            (["base", "ours", "gone", path], "theirs"),
+        ] {
+            let said = run_on(dir.path(), &names).stdout;
+            let want = format!("NOT DONE — cannot read the {version} version of {path}: ");
+            assert!(said.starts_with(&want), "{said}");
+            assert!(
+                said.ends_with(&format!("; {path} is unchanged\n")),
+                "{said}"
+            );
+            assert!(!said.contains("gone"), "{said}");
+        }
+        let said = run_on(dir.path(), &["base", "ours", "gone"]).stdout;
+        assert!(said.starts_with("NOT DONE — cannot read "), "{said}");
+        assert!(said.contains("gone: "), "{said}");
+        assert!(said.ends_with("; ours is unchanged\n"), "{said}");
+    }
+
+    // mutation: the setup lines or the rule of the log leave the help, or the root help does not name the command.
     #[test]
     fn the_help_names_the_setup() {
         for line in [
             "docs/boxes/**/*.md merge=box-entry",
             "git config merge.box-entry.driver \"codescout box merge-entry %O %A %B %P\"",
+            "corrected or removed comes back",
         ] {
             assert!(MERGE_ENTRY_USAGE.contains(line), "{MERGE_ENTRY_USAGE}");
         }

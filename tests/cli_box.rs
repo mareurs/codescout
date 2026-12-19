@@ -15998,7 +15998,10 @@ fn merge_entry_writes_its_result_and_nothing_else() {
     assert_eq!(text(&out.stdout), "");
     let stderr = text(&out.stderr);
     assert!(stderr.contains("NOT DONE — cannot read "), "{stderr}");
-    assert!(stderr.contains("o is unchanged"), "{stderr}");
+    assert!(
+        stderr.contains("; docs/boxes/l/l/a.md is unchanged"),
+        "{stderr}"
+    );
     assert_eq!(
         std::fs::read_to_string(fx.root.join("o")).unwrap(),
         closed("done")
