@@ -22,3 +22,5 @@ tool: box
 ## Now
 
 Partly fixed in 56acc0d49: both stuck reasons print `git diff -- <path>` to read and the one commit line. Still open: auto-commit when the diff equals the records, and the path's last commit in the line (judge() is pure, no git access).
+
+**Partly fixed (2026-12-19, the merge of stuck-auto):** a flush commits a chain whose HEAD is the first `pre` or any `pre` or `post` of its records, with no gap, no hold and the working file equal to the last `post` (a hand commit of a state the session had written). Checked with the real binary in a scratch repo: write, hand commit, write, flush: committed. HEAD on a commit that is on no point of the chain (a peer line): still stuck. Not fixed: a stuck chain whose HEAD is on no point of the chain, which the friction describes (a hand or scrub commit days before); I could not show that this is the case of the 6 stuck paths. Open: the path's last commit in the stuck line.
