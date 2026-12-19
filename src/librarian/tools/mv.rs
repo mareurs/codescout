@@ -161,6 +161,93 @@ struct KeyRewrite {
     skipped: Option<String>,
 }
 
+/// What the path half of a move did to the other files, for the response.
+#[derive(Debug, Default)]
+struct InboundFix {
+    /// Repo-relative path and the number of citations and links rewritten in it, in path order.
+    rewritten: Vec<(String, usize)>,
+    /// Repo-relative path and why it was not edited. The move stands.
+    failed: Vec<(String, String)>,
+}
+
+/// Point the path citations and the relative links of the live markdown files among `citing` at the
+/// new path of the moved file ([`crate::librarian::lifecycle::relayout::rewrite_moved_path`]).
+///
+/// A file is edited when it is a markdown file of the key space that the checkout lists (the
+/// candidates of the key half, so a local entry file is never edited), it is not the moved file, and
+/// it is no record ([`crate::librarian::classify::is_record`]): a record keeps the old path. Runs
+/// AFTER the rename, so nothing here may undo it: a refused file is listed and the rest go on. A
+/// file whose frontmatter names the old path is listed as failed too, with its lines, and the body is
+/// still rewritten.
+fn fix_inbound_paths(
+    roots: &[std::path::PathBuf],
+    root: &std::path::Path,
+    rules: &[crate::librarian::classify::CompiledRule],
+    citing: &[String],
+    old_rel: &str,
+    new_rel: &str,
+    new_full: &std::path::Path,
+) -> InboundFix {
+    let mut out = InboundFix::default();
+    let Ok(space) = crate::librarian::identity::key_space::load(root) else {
+        return out;
+    };
+    let Ok(candidates) =
+        crate::librarian::lifecycle::scan::key_space_markdown_candidates(root, &space)
+    else {
+        return out;
+    };
+    let moved = new_full.canonicalize().ok();
+    let door = crate::librarian::read_door::ReadDoor::new(roots.to_vec());
+    for path in citing {
+        let full = root.join(path);
+        if !candidates.contains(path)
+            || path == old_rel
+            || path == new_rel
+            || (moved.is_some() && full.canonicalize().ok() == moved)
+            || crate::librarian::classify::is_record(rules, path)
+            || !full.exists()
+        {
+            continue;
+        }
+        let text = match door
+            .text_for_write(&full)
+            .map_err(crate::librarian::read_door::ReadError::into_anyhow)
+        {
+            Ok(t) => t,
+            Err(e) => {
+                out.failed.push((path.clone(), said_of(e)));
+                continue;
+            }
+        };
+        let fixed = crate::librarian::lifecycle::relayout::rewrite_moved_path(
+            &text, path, old_rel, new_rel,
+        );
+        if !fixed.frontmatter_lines.is_empty() {
+            let lines: Vec<String> = fixed
+                .frontmatter_lines
+                .iter()
+                .map(|n| n.to_string())
+                .collect();
+            out.failed.push((
+                path.clone(),
+                format!(
+                    "the old path is in the frontmatter (line {}): edit it by hand",
+                    lines.join(", ")
+                ),
+            ));
+        }
+        if fixed.count == 0 {
+            continue;
+        }
+        match crate::librarian::util::write_catalogued_file(roots, &full, &fixed.text) {
+            Ok(()) => out.rewritten.push((path.clone(), fixed.count)),
+            Err(e) => out.failed.push((path.clone(), said_of(e))),
+        }
+    }
+    out
+}
+
 /// What the link half of a move did to the moved file, for the response.
 #[derive(Debug, Default)]
 struct LinkFix {
@@ -607,6 +694,22 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         Err(_) => KeyRewrite::default(),
     };
 
+    // THE PATH HALF: the live markdown files that cite the old path or link to it, pointed at the new
+    // one (`fix_inbound_paths`). Records and files outside the key space keep the old path. Run after
+    // the key half, which has rewritten some of the same files: each reads the file from disk.
+    let inbound = match (&citing_files, new_full.strip_prefix(&root_path)) {
+        (Some(files), Ok(new_rel)) => fix_inbound_paths(
+            &roots,
+            &root_path,
+            &ctx.rules,
+            files,
+            &target.rel_path,
+            &to_forward_slash(new_rel),
+            &new_full,
+        ),
+        _ => InboundFix::default(),
+    };
+
     Ok(json!({
         // The key half of the move (`rewrite_key_citations`). `old_key` and `new_key` are `null`
         // when that side's path has no key (a name outside `^[a-z0-9]+(-[a-z0-9]+)*$`).
@@ -630,19 +733,36 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "key_rewrite_skipped": key_rewrite.skipped,
         // The relative links of the moved file that the move broke, pointed at their targets again
         // (`fix_outbound_links`); `outbound_links_failed` is the reason the write door refused the
-        // file, `null` when it did not. Links of OTHER files to the moved file are not edited: they
-        // are the files of `inbound_path_citations`.
+        // file, `null` when it did not. The links of OTHER files to the moved file are the path half
+        // (`path_citations_rewritten`).
         "outbound_links_rewritten": links.rewritten,
         "outbound_links_failed": links.failed,
-        // The files the key rewrite edited, other than the moved file itself, as absolute paths like
+        // The files the key half and the path half edited, other than the moved file itself, as absolute paths like
         // `stage_together`. They go in the same commit as the move: a caller who follows
         // `stage_together` alone commits the move without them, and on a shared index a peer's
         // commit then takes them up.
         "stage_also": key_rewrite
             .rewritten
             .iter()
+            .chain(&inbound.rewritten)
             .map(|(path, _)| to_forward_slash(&root_path.join(path)))
             .filter(|abs| *abs != to_forward_slash(&new_full))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        // The live files whose path citations and relative links to the old path were pointed at the
+        // new one, and the files that could not be: the write door refused them, or the old path is
+        // in their frontmatter, which is never edited. Records and files outside the key space are
+        // in neither list: `inbound_citations_recorded` names the records.
+        "path_citations_rewritten": inbound
+            .rewritten
+            .iter()
+            .map(|(path, count)| json!({ "path": path, "count": count }))
+            .collect::<Vec<_>>(),
+        "path_citations_failed": inbound
+            .failed
+            .iter()
+            .map(|(path, error)| json!({ "path": path, "error": error }))
             .collect::<Vec<_>>(),
         "old_abs_path": to_forward_slash(&old_full),
         "new_abs_path": to_forward_slash(&new_full),
@@ -1475,6 +1595,91 @@ mod tests {
             names(&result, "inbound_path_citations").contains(&"docs/a.md".to_string()),
             "the live file is listed with the others: {}",
             result["inbound_path_citations"]
+        );
+    }
+
+    /// THE INBOUND HALF of the bug of 2026-12-18: the files that cite the moved file by path or link
+    /// to it kept the dead path, and the caller found them by hand. The live markdown files are
+    /// pointed at the new path now, a prose path citation and a relative link (from another folder
+    /// and from the same one, `#fragment` kept). Asserted on the BYTES of each file, with every file
+    /// that must stay: a record, a source file, and the frontmatter line, which is listed and never
+    /// edited.
+    #[tokio::test]
+    async fn the_live_files_that_cite_the_old_path_are_pointed_at_the_new_one() {
+        let (tmp, mut ctx) = cleared_fixture().await;
+        // The production rules, whose defaults make an archive folder hold records.
+        ctx.rules = Arc::new(crate::librarian::classify::default_rules().unwrap());
+        let old = "docs/issues/2026-09-13-example-bug.md";
+        let new = "docs/issues/archive/2026-09-13-example-bug.md";
+        write_citer(
+            &tmp,
+            "docs/a.md",
+            &format!("See {old} and [l](issues/2026-09-13-example-bug.md#f), [x](other.md).\n"),
+        );
+        write_citer(
+            &tmp,
+            "docs/issues/neighbour.md",
+            "See [n](2026-09-13-example-bug.md).\n",
+        );
+        write_citer(
+            &tmp,
+            "docs/b.md",
+            &format!("---\ntitle: B\nsee: {old}\n---\nBody {old}.\n"),
+        );
+        let record = format!("A record cites {old}.\n");
+        write_citer(&tmp, "docs/issues/archive/2026-01-01-old-bug.md", &record);
+        let source = format!("// BUG {old}\n");
+        write_citer(&tmp, "src/thing.rs", &source);
+
+        let result = move_to(&ctx, "2026-09-13-example-bug", new).await;
+
+        assert_eq!(
+            read_rel(&tmp, "docs/a.md"),
+            format!(
+                "See {new} and [l](issues/archive/2026-09-13-example-bug.md#f), [x](other.md).\n"
+            ),
+        );
+        assert_eq!(
+            read_rel(&tmp, "docs/issues/neighbour.md"),
+            "See [n](archive/2026-09-13-example-bug.md).\n"
+        );
+        assert_eq!(
+            read_rel(&tmp, "docs/b.md"),
+            format!("---\ntitle: B\nsee: {old}\n---\nBody {new}.\n"),
+            "the body is rewritten and the frontmatter is kept"
+        );
+        assert_eq!(
+            read_rel(&tmp, "docs/issues/archive/2026-01-01-old-bug.md"),
+            record
+        );
+        assert_eq!(read_rel(&tmp, "src/thing.rs"), source);
+        assert_eq!(
+            result["path_citations_rewritten"],
+            serde_json::json!([
+                { "path": "docs/a.md", "count": 2 },
+                { "path": "docs/b.md", "count": 1 },
+                { "path": "docs/issues/neighbour.md", "count": 1 },
+            ]),
+        );
+        assert_eq!(
+            result["path_citations_failed"],
+            serde_json::json!([{
+                "path": "docs/b.md",
+                "error": "the old path is in the frontmatter (line 3): edit it by hand"
+            }]),
+        );
+        let also = names(&result, "stage_also");
+        for rel in ["docs/a.md", "docs/b.md", "docs/issues/neighbour.md"] {
+            assert!(
+                also.iter().any(|p| p.ends_with(rel)),
+                "{rel} is staged with the move: {also:?}"
+            );
+        }
+        assert!(
+            !also
+                .iter()
+                .any(|p| p.ends_with("2026-01-01-old-bug.md") || p.ends_with("thing.rs")),
+            "{also:?}"
         );
     }
 

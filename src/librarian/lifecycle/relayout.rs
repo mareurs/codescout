@@ -776,6 +776,43 @@ pub(crate) fn rewrite_relative_links(text: &str, from: &str, to: &str) -> (Strin
     )
 }
 
+/// What [`rewrite_moved_path`] did to one file.
+pub(crate) struct MovedPathRewrite {
+    /// The text with the body rewritten and every frontmatter byte kept.
+    pub text: String,
+    /// The citations and relative links rewritten in the body.
+    pub count: usize,
+    /// The 1-based lines of the frontmatter that name the old path (left as they are).
+    pub frontmatter_lines: Vec<usize>,
+}
+
+/// The text of `file`, a document other than the moved one, with each citation of the old path
+/// `old` and each relative link to it pointed at `new`: a path citation (`docs/a/x.md`) and a
+/// relative link (`../a/x.md`, from the folder of `file`) both. A `#fragment` stays; a URL, an
+/// anchor and an absolute path are left alone, and so is the frontmatter, whose lines that name
+/// `old` are listed.
+pub(crate) fn rewrite_moved_path(text: &str, file: &str, old: &str, new: &str) -> MovedPathRewrite {
+    let paths = [(old.to_string(), new.to_string())];
+    let mut by_hand = Vec::new();
+    let (text, count) = rewrite_text(
+        &Rewriter::new(&paths, &[]),
+        &paths,
+        file,
+        file,
+        text,
+        &mut by_hand,
+    );
+    let frontmatter_lines = by_hand
+        .iter()
+        .filter_map(|(at, _)| at.rsplit_once(':')?.1.parse().ok())
+        .collect();
+    MovedPathRewrite {
+        text,
+        count,
+        frontmatter_lines,
+    }
+}
+
 /// The target of every inline link `](target)` and every reference definition `[id]: target` of
 /// `body`, with its byte offset.
 fn link_targets(body: &str) -> Vec<(usize, &str)> {

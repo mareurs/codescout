@@ -29,6 +29,8 @@ The checkout must have opted in to the derived index (`doc` writes are refused o
   "key_rewrite_skipped": null,
   "outbound_links_rewritten": 0,
   "outbound_links_failed": null,
+  "path_citations_rewritten": [],
+  "path_citations_failed": [],
   "stage_also": [],
   "old_abs_path": "/repo/docs/trackers/my-tracker.md",
   "new_abs_path": "/repo/docs/archive/my-tracker.md",
@@ -47,9 +49,10 @@ The checkout must have opted in to the derived index (`doc` writes are refused o
 
 1. Resolves the document over the derived index and refuses a call that cannot move it, before any change: a destination that is spelled outside the repository, passes through a link out of it, or exists; a source below a link directory that leaves the repository; a file that cannot be read as text; a `fixed` or `mitigated` bug moved under `archive/` without its fix anchor; a destination that is one of codescout's protected config files.
 2. Creates any missing parent directories, then renames the file without replacing: a file that appears at the destination after the check is refused, with the file still at the source.
-3. When the move changes the folder, points the relative links of the moved file at the places their targets are, from where the file now sits (`outbound_links_rewritten`; a `#fragment` stays, a URL, an anchor and an absolute path are left alone, and a file the write door refuses is named in `outbound_links_failed`). The links of other files to the moved file are not edited: see step 5.
+3. When the move changes the folder, points the relative links of the moved file at the places their targets are, from where the file now sits (`outbound_links_rewritten`; a `#fragment` stays, a URL, an anchor and an absolute path are left alone, and a file the write door refuses is named in `outbound_links_failed`). The links of other files to the moved file are edited by step 5.
 4. When the move changes the key, rewrites the `[[old-key]]` and `[[old-key:TOKEN]]` citations of the markdown documents of the checkout, the moved file included (`key_citations_rewritten`; a file the write door refuses is listed in `key_citations_failed`, and a rewrite that would be ambiguous is withheld with its reason in `key_rewrite_skipped`).
-5. Lists the files that mention the old path (`inbound_path_citations`): they are re-pointed by hand, in the same commit, except the records. `inbound_citations_recorded` names the listed files that are records: an archived document, a dated snapshot, or a path that a rule of `.codescout/librarian.toml` marks `time_scope = "dated_snapshot"` (any file type, so an audit log or a preregistration can be declared). A record states what was true when it was written: leave its old path as it is. A file that no rule matches is live.
+5. Points the path citations and the relative links of the other files at the new path (`path_citations_rewritten`, with a count per file; a `#fragment` stays). It edits a markdown file of the key space that the checkout lists and that is no record, and never a frontmatter: a file whose frontmatter names the old path, and a file the write door refuses, are named in `path_citations_failed`, for you to edit by hand. A file that is not markdown, such as source code, is not edited.
+6. Lists the files that mention the old path (`inbound_path_citations`), edited or not. `inbound_citations_recorded` names the listed files that are records: an archived document, a dated snapshot, or a path that a rule of `.codescout/librarian.toml` marks `time_scope = "dated_snapshot"` (any file type, so an audit log or a preregistration can be declared). A record states what was true when it was written: its old path stays. A file that no rule matches is live.
 
 Git sees a rename plus the edited citers: stage both halves of the move and every file in `stage_also` together (`stage_hint`).
 
