@@ -3,7 +3,7 @@
 //! [`BranchGuard`].
 
 use std::cell::{Cell, OnceCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::Result;
@@ -30,6 +30,8 @@ enum Spent {
     Yes(usize),
     /// git failed, for this reason: no proof either way.
     Unchecked(String),
+    /// The target names no commit here, so nothing can be compared with it.
+    NoTarget,
 }
 
 /// The drift guard of one command in the checkout `root`: it refuses a box commit on a spent branch
@@ -65,6 +67,7 @@ impl<'a> BranchGuard<'a> {
             .get_or_init(|| match spent_commits(self.root, target) {
                 Ok(0) => Spent::No,
                 Ok(n) => Spent::Yes(n),
+                Err(_) if !names_a_commit(self.root, target) => Spent::NoTarget,
                 Err(e) => Spent::Unchecked(one_line(&e)),
             })
     }
@@ -112,6 +115,9 @@ impl<'a> BranchGuard<'a> {
         let Place::Off { branch, target } = self.place() else {
             return Vec::new();
         };
+        if let (Spent::NoTarget, Some(why)) = (self.spent(target), self.unchecked()) {
+            return vec![why];
+        }
         let mut notes = vec![format!(
             "box: this checkout is on {branch}, not {target}; the entry travels with {branch}"
         )];
@@ -128,6 +134,10 @@ impl<'a> BranchGuard<'a> {
         match self.spent(target) {
             Spent::Unchecked(why) => Some(format!(
                 "box: whether {branch} is spent was not checked: {why}"
+            )),
+            Spent::NoTarget => Some(format!(
+                "box: the target branch {target} names no commit here, so whether {branch} is spent \
+                 was not checked"
             )),
             Spent::No | Spent::Yes(_) => None,
         }
@@ -188,6 +198,14 @@ fn is_linked(git: &Git) -> bool {
     }
 }
 
+/// Whether `target` names a commit in the repository at `root`.
+fn names_a_commit(root: &Path, target: &str) -> bool {
+    let commit = format!("{target}^{{commit}}");
+    Git::new(root)
+        .succeeds(&["rev-parse", "--verify", "--quiet", &commit], None)
+        .unwrap_or(false)
+}
+
 /// The note on the layout: how many moves of the target this checkout lacks, or the map that
 /// cannot be read (it is never taken for an empty one).
 fn layout_note(root: &Path, target: &str) -> Option<String> {
@@ -241,7 +259,7 @@ const PLAIN_DIFF: [&str; 8] = [
 const CODE: [&str; 2] = [":(top)", ":(exclude)docs/boxes"];
 
 /// The code commits of this branch when each of them has a twin on `target`; 0 when there is no
-/// code commit, no merge base, or one commit without a proven twin.
+/// code commit, no merge base, one commit without a proven twin, or a merge with code of its own.
 fn spent_commits(root: &Path, target: &str) -> Result<usize> {
     let git = Git::new(root);
     let found = git.run(&["merge-base", "HEAD", target], None)?;
@@ -254,8 +272,8 @@ fn spent_commits(root: &Path, target: &str) -> Result<usize> {
     let mut names = vec!["log", "--no-merges", "--full-history", "--format="];
     names.extend(["--name-only", "-z"]);
     names.extend(PLAIN_DIFF);
-    let ours = format!("{base}..HEAD");
-    names.extend([ours.as_str(), "--"]);
+    let range = format!("{base}..HEAD");
+    names.extend([range.as_str(), "--"]);
     names.extend(CODE);
     let names = stdout_of("log", git.run(&names, None)?)?;
     let files: BTreeSet<&[u8]> = names
@@ -265,20 +283,40 @@ fn spent_commits(root: &Path, target: &str) -> Result<usize> {
     if files.is_empty() {
         return Ok(0);
     }
-    let (commits, ours) = patch_ids(&git, &ours, &files)?;
+    let (commits, ours) = patch_ids(&git, &range, &files)?;
     let (_, theirs) = patch_ids(&git, &format!("{base}..{target}"), &files)?;
-    Ok(if all_twinned(commits, &ours, &theirs) {
-        commits
-    } else {
-        0
-    })
+    let spent = all_twinned(commits, ours, theirs) && !merges_add_code(&git, &range)?;
+    Ok(if spent { commits } else { 0 })
 }
 
-/// Whether each of `commits` commits, whose patch IDs are `ours`, has a twin among `theirs`. A
-/// commit with no patch ID has no proven twin.
-fn all_twinned(commits: usize, ours: &[String], theirs: &[String]) -> bool {
-    let theirs: BTreeSet<&String> = theirs.iter().collect();
-    commits > 0 && ours.len() == commits && ours.iter().all(|id| theirs.contains(id))
+/// Whether a merge commit of `range` holds code that none of its parents has: a conflict resolved by
+/// hand, or an edit made before the merge was committed. `--cc` prints those hunks alone. With no
+/// context, because two clean changes near each other would otherwise read as one hunk that is new.
+fn merges_add_code(git: &Git, range: &str) -> Result<bool> {
+    let mut args = vec!["log", "--merges", "--full-history", "--format="];
+    args.extend(["--cc", "-p", "-U0", "--inter-hunk-context=0"]);
+    args.extend(PLAIN_DIFF);
+    args.extend([range, "--"]);
+    args.extend(CODE);
+    Ok(!stdout_of("log", git.run(&args, None)?)?.is_empty())
+}
+
+/// Whether each of `commits` commits, whose patch IDs are `ours`, has a twin of its own among
+/// `theirs`: two commits with one ID need two. A commit with no patch ID has no proven twin.
+fn all_twinned(commits: usize, ours: Vec<String>, theirs: Vec<String>) -> bool {
+    let mut free: BTreeMap<String, usize> = BTreeMap::new();
+    for id in theirs {
+        *free.entry(id).or_default() += 1;
+    }
+    commits > 0
+        && ours.len() == commits
+        && ours.iter().all(|id| match free.get_mut(id) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                true
+            }
+            _ => false,
+        })
 }
 
 /// The commits of `range` that change one of `files` (paths from the top of the repository): how
@@ -290,9 +328,13 @@ fn patch_ids(git: &Git, range: &str, files: &BTreeSet<&[u8]>) -> Result<(usize, 
     args.extend(PLAIN_DIFF);
     args.extend([range, "--stdin"]);
     // The paths go through stdin, one a line: there is no limit on their number there. A name with
-    // a line break cannot, and then both sides compare every code file.
+    // a line break cannot, nor one that ends in a carriage return (git takes it for the line's
+    // end), and then both sides compare every code file.
     let mut paths = b"--\n".to_vec();
-    if files.iter().any(|f| f.contains(&b'\n')) {
+    if files
+        .iter()
+        .any(|f| f.contains(&b'\n') || f.ends_with(b"\r"))
+    {
         for spec in CODE {
             paths.extend([spec.as_bytes(), b"\n"].concat());
         }
@@ -480,11 +522,11 @@ pub(super) mod tests {
     #[test]
     fn a_code_commit_with_no_patch_id_is_unique() {
         let ids = |all: &[&str]| all.iter().map(|id| id.to_string()).collect::<Vec<_>>();
-        assert!(all_twinned(2, &ids(&["a", "b"]), &ids(&["b", "a", "c"])));
-        assert!(!all_twinned(3, &ids(&["a", "b"]), &ids(&["a", "b"])));
-        assert!(!all_twinned(2, &ids(&["a", "b"]), &ids(&["a"])));
-        assert!(!all_twinned(0, &[], &ids(&["a"])));
-        assert!(!all_twinned(1, &[], &[]));
+        assert!(all_twinned(2, ids(&["a", "b"]), ids(&["b", "a", "c"])));
+        assert!(!all_twinned(3, ids(&["a", "b"]), ids(&["a", "b"])));
+        assert!(!all_twinned(2, ids(&["a", "b"]), ids(&["a"])));
+        assert!(!all_twinned(0, Vec::new(), ids(&["a"])));
+        assert!(!all_twinned(1, Vec::new(), Vec::new()));
     }
 
     // mutation: two unrelated histories are an error, or spent.
@@ -607,11 +649,145 @@ pub(super) mod tests {
         assert_eq!(refusal_at(&root), None);
     }
 
+    /// On `work`: merge `dev`, which conflicts on line 1 of `code.txt`, and commit `text` as the
+    /// result of the merge.
+    fn merge_by_hand(root: &Path, text: &str) {
+        let merge = Git::new(root).run(&["merge", "--no-commit", "dev"], None);
+        assert!(!merge.unwrap().status.success(), "the merge conflicts");
+        std::fs::write(root.join("code.txt"), text).unwrap();
+        git_at(root, &["add", "code.txt"]);
+        git_at(root, &["commit", "-q", "-m", "merge by hand"]);
+    }
+
+    /// On `dev`: land line 5 as `fix`, with line 1 as `one`; back to `work`.
+    fn land_the_fix(root: &Path, one: &str) {
+        git_at(root, &["checkout", "-q", "dev"]);
+        commit_file(root, "code.txt", &lines(&[(1, one), (5, "fix")]));
+        git_at(root, &["checkout", "-q", "work"]);
+    }
+
+    // mutation: merge commits are left out of the check, so code written while a merge was resolved
+    // is lost with the branch.
+    #[test]
+    fn a_merge_with_code_of_its_own_is_unique() {
+        let f = repo_after(branch_off);
+        let root = f.t.repo.path();
+        for branch in ["dev", "work"] {
+            git_at(root, &["checkout", "-q", branch]);
+            commit_file(root, "code.txt", &lines(&[(1, branch)]));
+        }
+        merge_by_hand(root, &lines(&[(1, "dev"), (9, "glue()")]));
+        commit_file(
+            root,
+            "code.txt",
+            &lines(&[(1, "dev"), (5, "fix"), (9, "glue()")]),
+        );
+        // Both plain commits of the branch land; `glue()` does not.
+        git_at(root, &["checkout", "-q", "dev"]);
+        commit_file(root, "code.txt", &lines(&[(1, "line 1")]));
+        commit_file(root, "code.txt", &lines(&[(1, "work")]));
+        commit_file(root, "code.txt", &lines(&[(1, "dev")]));
+        git_at(root, &["checkout", "-q", "work"]);
+        land_the_fix(root, "dev");
+        assert_eq!(refusal_at(root), None);
+    }
+
+    // mutation: a file added in a merge that has no conflict is not seen; or the merges are asked
+    // for the project folder alone.
+    #[test]
+    fn a_file_added_in_a_merge_is_unique() {
+        for name in ["new.txt", "sub/new.txt", "docs/boxes/l/l/new.md"] {
+            let f = repo_after(branch_off);
+            let root = f.t.repo.path();
+            commit_file(root, "code.txt", &lines(&[(5, "fix")]));
+            git_at(root, &["checkout", "-q", "dev"]);
+            commit_file(root, "other.txt", "x\n");
+            git_at(root, &["checkout", "-q", "work"]);
+            git_at(root, &["merge", "-q", "--no-commit", "--no-ff", "dev"]);
+            f.t.write(name, "x\n");
+            git_at(root, &["add", name]);
+            git_at(root, &["commit", "-q", "-m", "merge and more"]);
+            land_the_fix(root, "line 1");
+            assert_eq!(
+                refusal_at(root).is_some(),
+                name.starts_with("docs/boxes/"),
+                "{name}"
+            );
+        }
+    }
+
+    // mutation: the result of a clean merge counts as code of the merge, so a branch that took the
+    // target in is never spent.
+    #[test]
+    fn a_clean_merge_is_no_code_of_the_branch() {
+        // The two sides change lines this far apart; nearer ones conflict.
+        for theirs in [7, 8, 9] {
+            let f = repo_after(branch_off);
+            let root = f.t.repo.path();
+            commit_file(root, "code.txt", &lines(&[(5, "fix")]));
+            git_at(root, &["checkout", "-q", "dev"]);
+            commit_file(root, "code.txt", &lines(&[(theirs, "theirs")]));
+            git_at(root, &["checkout", "-q", "work"]);
+            git_at(root, &["merge", "-q", "--no-edit", "dev"]);
+            git_at(root, &["checkout", "-q", "dev"]);
+            commit_file(root, "code.txt", &lines(&[(5, "fix"), (theirs, "theirs")]));
+            git_at(root, &["checkout", "-q", "work"]);
+            assert!(refusal_at(root).is_some(), "line {theirs}");
+        }
+    }
+
+    // mutation: the patch IDs are compared as a set, so one landed commit stands for two.
+    #[test]
+    fn one_twin_serves_one_commit() {
+        let f = repo_after(branch_off);
+        let root = f.t.repo.path();
+        let add = |after: &[usize]| {
+            (1..=9)
+                .map(|n| match after.contains(&n) {
+                    true => format!("line {n}\nlog()\n"),
+                    false => format!("line {n}\n"),
+                })
+                .collect::<String>()
+        };
+        commit_file(root, "code.txt", &add(&[2]));
+        commit_file(root, "code.txt", &add(&[2, 7]));
+        git_at(root, &["checkout", "-q", "dev"]);
+        commit_file(root, "code.txt", &add(&[2]));
+        git_at(root, &["checkout", "-q", "work"]);
+        assert_eq!(refusal_at(root), None);
+        git_at(root, &["checkout", "-q", "dev"]);
+        commit_file(root, "code.txt", &add(&[2, 7]));
+        git_at(root, &["checkout", "-q", "work"]);
+        assert!(refusal_at(root).unwrap().contains(" its 2 code commit(s)"));
+    }
+
+    // mutation: a target that names no commit gives a line for each question asked of it.
+    #[test]
+    fn a_target_that_is_not_there_is_said_in_one_line() {
+        let f = repo_after(spend);
+        let root = f.t.repo.path();
+        git_at(root, &["branch", "-q", "-D", "dev"]);
+        git_at(root, &["update-ref", "-d", "refs/remotes/origin/dev"]);
+        let why = "box: the target branch origin/dev names no commit here, so whether work is \
+                   spent was not checked\n";
+        assert_eq!(refusal_at(root), None);
+        assert_eq!(said_at(root), why);
+        // `box flush` prints this note alone.
+        let note = BranchGuard::new(root).unchecked().unwrap();
+        assert_eq!(format!("{note}\n"), why);
+    }
+
     // mutation: a name is passed as a pattern, or split at a space or a quote, so the commit of
     // that file is compared without it.
     #[test]
     fn a_file_with_any_name_is_compared() {
-        for name in [":a \"b\" 'c'.txt", "x*.txt", "two\nlines.txt", "\u{e4}.txt"] {
+        for name in [
+            ":a \"b\" 'c'.txt",
+            "x*.txt",
+            "two\nlines.txt",
+            "cr.txt\r",
+            "\u{e4}.txt",
+        ] {
             let f = repo_after(branch_off);
             let root = f.t.repo.path();
             for branch in ["dev", "work"] {
@@ -752,13 +928,17 @@ pub(super) mod tests {
     fn a_check_that_cannot_run_lets_the_commit_go_on_and_says_so() {
         let f = repo_after(spend);
         let root = f.t.repo.path();
-        f.t.write(roles::ROLES_FILE, "[branch]\ntarget = \"no-such\"\n");
+        // The old text of the file is gone, so no patch of it can be made.
+        let blob = git_at(root, &["rev-parse", "dev~2:code.txt"]);
+        let (dir, name) = blob.split_at(2);
+        std::fs::remove_file(root.join(".git/objects").join(dir).join(name)).unwrap();
         assert_eq!(refusal_at(root), None);
         let said = said_at(root);
         assert!(
-            said.contains("box: whether work is spent was not checked: git merge-base failed: "),
+            said.contains("box: whether work is spent was not checked: git log failed: "),
             "{said}"
         );
+        assert_eq!(said.lines().count(), 2, "{said}");
     }
 
     // mutation: `say` repeats a refusal the commit step gave, or says the entry travels with a
