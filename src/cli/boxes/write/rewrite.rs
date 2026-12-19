@@ -15,11 +15,11 @@ use super::super::files::{
     attach_step, check_destinations, check_sources, gitignore_dirty, hidden_in_worktree,
     prepare_hidden, root_relative_notes, with_gitignore_note, AttachStep,
 };
+use super::super::guard::BranchGuard;
 use super::super::read::{resolve, rows, Row};
 use super::super::record::{
     changed_files, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes,
 };
-use super::super::target::BranchGuard;
 use super::{
     attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg, no_value_note,
     pending_answer_with, project_flag, refusal_of, refused, size_fields, take_last, text_arg,

@@ -19,8 +19,8 @@ use serde::Serialize;
 
 use super::batch::{self, BatchRecord, Chain, RecordSet, Verdict, BATCH_DIR};
 use super::commit::{commit_blobs, head_moved, CommitOutcome, Git, StagedBlob};
+use super::guard::BranchGuard;
 use super::liveness::{liveness_from, Liveness};
-use super::target::BranchGuard;
 use super::{BoxArgs, Evaluated, Session};
 use crate::cli::hot_view::{one_line, Outcome};
 
@@ -978,7 +978,7 @@ mod tests {
     #[test]
     fn flush_refuses_on_a_spent_branch_and_keeps_the_records() {
         let t = repo();
-        super::super::target::tests::spend(t.repo.path());
+        super::super::guard::tests::spend(t.repo.path());
         let before = head(&t);
         add(&t, "s1", A, "a\n", 1);
         let records = file_text(&t, "s1");

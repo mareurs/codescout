@@ -59,12 +59,12 @@ use serde_json::{json, Map, Value};
 use super::batch::{self, Blob};
 use super::commit::refusal as new_file_refusal;
 use super::door::LibrarianDoor;
+use super::guard::BranchGuard;
 use super::read::{resolve, rows};
 use super::record::{
     commit_line, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
 use super::run_verb::{commit_reason, conclude, files_in, VerbRun};
-use super::target::BranchGuard;
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::cli::text_fields::{
     apply_text, check_stdin_use, find_control_escape, guard_refusal, parse_error_hint, read_source,
@@ -5556,7 +5556,7 @@ mod tests {
     #[tokio::test]
     async fn a_batched_write_on_a_spent_branch_is_refused_and_not_recorded() {
         let r = batched_box_with_cache(GOAL_AND_NOW);
-        crate::cli::boxes::target::tests::spend(r.path());
+        crate::cli::boxes::guard::tests::spend(r.path());
         let head = git(r.path(), &["rev-parse", "HEAD"]);
         let door = FakeDoor::new(&r);
         for json in [false, true] {

@@ -15,8 +15,8 @@ use std::process::{Command, Output};
 use anyhow::{Context, Result};
 
 use super::batch::Blob;
+use super::guard::BranchGuard;
 use super::run_verb::VerbRun;
-use super::target::BranchGuard;
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
@@ -1280,7 +1280,7 @@ pub(super) mod tests {
     #[test]
     fn commit_with_refuses_on_a_spent_branch_and_leaves_the_file() {
         let t = repo(true);
-        crate::cli::boxes::target::tests::spend(t.repo.path());
+        crate::cli::boxes::guard::tests::spend(t.repo.path());
         let before = t.state();
         let path = new_entry(&t, "a.md");
         let CommitOutcome::Failed { reason, paths } = t.commit(&[&path], &[]) else {

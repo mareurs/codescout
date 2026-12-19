@@ -14,9 +14,9 @@ use super::commit::{
     box_commit_vetoed, commit_new_entries, created_paths, new_entry_paths, CommitOutcome, Git,
     VETO_REASON,
 };
+use super::guard::BranchGuard;
 use super::liveness::{liveness_of, Liveness};
 use super::run_verb::VerbRun;
-use super::target::BranchGuard;
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::librarian::session_registry::{default_profile_dirs, RealProcProbe, SessionRegistry};
 use crate::util::text::shell_quote;

@@ -2973,7 +2973,7 @@ mod tests {
             "---\ntitle: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\ncommit: new-entries\n---\nThe readme body.\n",
         );
         t.commit_all();
-        crate::cli::boxes::target::tests::spend(t.checkout.path());
+        crate::cli::boxes::guard::tests::spend(t.checkout.path());
         let head = t.git(&["rev-parse", "HEAD"]);
         let key = t.add("s-1", "A note").await;
         let out = t

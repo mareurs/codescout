@@ -34,6 +34,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use super::commit::{created_paths, refusal, CommitOutcome};
+use super::guard::BranchGuard;
 use super::names::{
     box_script, box_state_dir, box_verbs, natural_verbs, plain_name, script, state_dir,
     target_name, verbs,
@@ -41,7 +42,6 @@ use super::names::{
 use super::record::{
     record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
-use super::target::BranchGuard;
 use super::{core, natural};
 use crate::cli::py::signals::Watch;
 use crate::cli::tee::{reason_of, stdout_and_stderr_are_one_file, Sink, Tee};
@@ -1510,7 +1510,7 @@ mod tests {
     #[test]
     fn the_files_of_a_script_verb_are_not_committed_on_a_spent_branch() {
         let t = batched_repo();
-        crate::cli::boxes::target::tests::spend(t.repo.path());
+        crate::cli::boxes::guard::tests::spend(t.repo.path());
         let tools = tempfile::tempdir().unwrap();
         let head = t.g(&["rev-parse", "HEAD"]);
         for (rec, file) in [(session("s1"), NEW_A), (Recorder::none(), NEW_B)] {
