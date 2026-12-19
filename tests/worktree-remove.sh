@@ -61,6 +61,12 @@
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
+# Each scan of the script is a bash loop over the fixture proc. Its default bound is 10 s, which a
+# busy machine crosses (64 busy loops on 4 cores: the initial scan timed out in 7 of 9 runs of the
+# suite, bug 2026-11-27-the-worktree-removal-gate-can-fail-on-its-final-process-scan). A case that
+# tests a timeout sets its own value, so the suite uses a wide bound for every other case.
+export WORKTREE_REMOVE_SCAN_TIMEOUT="${WORKTREE_REMOVE_SCAN_TIMEOUT:-60}"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${WORKTREE_REMOVE_SCRIPT:-$ROOT/scripts/worktree-remove.sh}"
 PASS=0
