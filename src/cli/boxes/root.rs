@@ -247,6 +247,61 @@ fn without_topic(loaded: &LoadedCollection) -> Vec<String> {
     keys
 }
 
+/// The topics the open entries of the root ledger of `root` hold, most held first and then by topic
+/// ([`open_topics`]); empty when the ledger cannot be loaded.
+pub(super) fn root_topics_in_use(root: &Path) -> Vec<(String, usize)> {
+    load_collection_lenient(root, ROOT_LEDGER)
+        .map(|loaded| open_topics(&loaded))
+        .unwrap_or_default()
+}
+
+/// The topics of the open entries of the ledger `loaded` with how many hold each, most held first.
+fn open_topics(loaded: &LoadedCollection) -> Vec<(String, usize)> {
+    let rows = table::rows(&loaded.tree, &loaded.address, false).unwrap_or_default();
+    let mut held: BTreeMap<String, usize> = BTreeMap::new();
+    for row in rows.iter().filter(|r| r.class == Some(StatusClass::Open)) {
+        let own: BTreeSet<String> = topics_in(&row.fields)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        for topic in own {
+            *held.entry(topic).or_default() += 1;
+        }
+    }
+    let mut topics: Vec<(String, usize)> = held.into_iter().collect();
+    topics.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    topics
+}
+
+/// The note that `add` prints after it filed an entry in the root ledger with no topic. `check` lists
+/// an open entry with no topic as a finding ([`without_topic`]), and nothing told the agent so at the
+/// moment it knew the subject. A refusal would break the decision that a box verb does what the agent
+/// meant: the entry is filed, and the note says how to give it a topic and which topics are in use
+/// (`in_use` from [`root_topics_in_use`]: at most [`NOTE_TOPICS`] of them, then how many more).
+pub(super) fn no_topic_note(in_use: &[(String, usize)]) -> String {
+    let mut named: Vec<String> = in_use
+        .iter()
+        .take(NOTE_TOPICS)
+        .map(|(topic, n)| format!("{topic} ({n})"))
+        .collect();
+    if in_use.len() > NOTE_TOPICS {
+        named.push(format!("and {} more", in_use.len() - NOTE_TOPICS));
+    }
+    let in_use = if named.is_empty() {
+        "no topic is in use yet".to_string()
+    } else {
+        format!("in use: {}", named.join(", "))
+    };
+    format!(
+        "filed with no topic, and `codescout box check` lists an open entry with no topic; give it one with \
+         `codescout box {ROOT_LEDGER} edit <entry> '{{\"fields\":{{\"topics\":[\"<topic>\"]}}}}'` ({in_use}); \
+         `--topics T` on add files it with one"
+    )
+}
+
+/// The topics `no_topic_note` names before it counts the rest.
+const NOTE_TOPICS: usize = 8;
+
 /// The old state folder of the box system. Its records of batched writes sit in `batched/`.
 const OLD_STATE_DIR: &str = ".codescout/state";
 
@@ -1092,6 +1147,48 @@ mod tests {
                     .to_vec(),
             }]
         );
+    }
+
+    #[test]
+    fn the_topics_in_use_are_those_of_the_open_entries_most_held_first() {
+        let mut entries = notes("g", 3, "2026-11-01", "gate");
+        entries.extend(notes("d", 1, "2026-11-01", "docs, gate"));
+        entries.extend(notes("x", 2, "2026-11-01", "Docs"));
+        // A closed entry and one with no topic hold nothing.
+        entries.push((
+            "c".to_string(),
+            ledger_entry("note", "done", "2026-11-01", "topics: [old]\n"),
+        ));
+        entries.push((
+            "n".to_string(),
+            ledger_entry("note", "open", "2026-11-01", ""),
+        ));
+        assert_eq!(
+            open_topics(&ledger("", &entries)),
+            [("gate".to_string(), 4), ("docs".to_string(), 3)]
+        );
+    }
+
+    #[test]
+    fn the_no_topic_note_names_the_fix_and_the_topics_in_use() {
+        let note = no_topic_note(&[("gate".to_string(), 4), ("docs".to_string(), 3)]);
+        assert!(
+            note.starts_with("filed with no topic, and `codescout box check`"),
+            "{note}"
+        );
+        assert!(
+            note.contains(
+                "`codescout box runtime/runtime edit <entry> '{\"fields\":{\"topics\":[\"<topic>\"]}}'`"
+            ),
+            "{note}"
+        );
+        assert!(note.contains("(in use: gate (4), docs (3))"), "{note}");
+        assert!(no_topic_note(&[]).contains("(no topic is in use yet)"));
+        // Past the limit the rest is counted, not listed.
+        let many: Vec<(String, usize)> = (0..11).map(|i| (format!("t{i}"), 1)).collect();
+        let note = no_topic_note(&many);
+        assert!(note.contains("t7 (1), and 3 more)"), "{note}");
+        assert!(!note.contains("t8"), "{note}");
     }
 
     #[test]

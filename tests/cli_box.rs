@@ -10081,6 +10081,8 @@ fn keyless_add_files_an_entry_in_runtime() {
             "Lock wait",
             "--kind",
             "question",
+            "--topics",
+            "demo",
             "--text",
             "body",
             "-",
@@ -10093,6 +10095,46 @@ fn keyless_add_files_an_entry_in_runtime() {
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert_eq!(format!("{}.md", stdout.trim_end()), entries[0], "{stdout}");
 }
+
+// mutation: drop the note after a root-ledger add (`filed_without_topic` in src/cli/boxes/write.rs); the
+// entry is then filed in silence and only a later `check` says it has no topic.
+#[test]
+fn keyless_add_without_a_topic_files_it_and_says_how_to_give_it_one() {
+    let fx = fixture();
+    opt_in(&fx);
+    runtime_box(&fx, &[]);
+    let add = |title: &str, extra: &[&str]| {
+        let mut words = vec!["add", "--title", title, "--kind", "question"];
+        words.extend_from_slice(extra);
+        words.extend_from_slice(&["--text", "body", "-"]);
+        let out = boxed_stdin(&fx, &words, "b\n");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    // With a topic the answer is the key and nothing else.
+    let with = add("With", &["--topics", "lock"]);
+    assert!(!with.contains("note:"), "{with}");
+    // Without one the entry is filed, the key is the first line, and one note follows it.
+    let without = add("Without", &[]);
+    let mut lines = without.lines();
+    let key = lines.next().unwrap().to_string();
+    let note = lines.next().unwrap_or_default();
+    assert!(
+        runtime_entries(&fx).contains(&format!("{key}.md")),
+        "{without}"
+    );
+    assert!(note.starts_with("note: filed with no topic"), "{without}");
+    assert!(note.contains("(in use: lock (1))"), "{without}");
+    assert_eq!(lines.next(), None, "{without}");
+    // The finding that `check` reports, and the way out that the note gives.
+    let check = text(&boxed(&fx, &["check"]).stdout);
+    assert!(check.contains("entries with no topic (1)"), "{check}");
+    let edit = boxed(&fx, &["edit", &key, r#"{"fields":{"topics":["lock"]}}"#]);
+    assert_eq!(edit.status.code(), Some(0), "{}", text(&edit.stderr));
+    let check = text(&boxed(&fx, &["check"]).stdout);
+    assert!(!check.contains("entries with no topic"), "{check}");
+}
+
 // mutation: drop `superseded: terminal` from the `runtime` template; the key-less `supersede` then
 // refuses with "box `runtime` does not declare the status `superseded`".
 #[test]
@@ -10105,7 +10147,8 @@ fn keyless_supersede_replaces_a_decision_of_runtime_and_reaffirm_keeps_one() {
         let out = boxed_stdin(
             &fx,
             &[
-                "add", "--title", title, "--kind", "decision", "--text", "body", "-",
+                "add", "--title", title, "--kind", "decision", "--topics", "demo", "--text",
+                "body", "-",
             ],
             "We decide.\n",
         );
@@ -10158,10 +10201,11 @@ fn runtime_add_is_the_same_write() {
         text(&out.stdout).trim_end().to_string()
     };
     let keyed = add(&[
-        "runtime", "add", "--title", "X", "--kind", "note", "--text", "body", &body,
+        "runtime", "add", "--title", "X", "--kind", "note", "--topics", "demo", "--text", "body",
+        &body,
     ]);
     let keyless = add(&[
-        "add", "--title", "Y", "--kind", "note", "--text", "body", &body,
+        "add", "--title", "Y", "--kind", "note", "--topics", "demo", "--text", "body", &body,
     ]);
     // Both land in the ledger's folder, with the same frontmatter keys.
     assert_eq!(runtime_entries(&fx), {
@@ -10274,6 +10318,8 @@ fn the_project_flag_names_the_repository_before_and_after_the_keyless_verb() {
             "T",
             "--kind",
             "note",
+            "--topics",
+            "demo",
             "--text",
             "body",
             &body,
@@ -10297,6 +10343,8 @@ fn the_project_flag_names_the_repository_before_and_after_the_keyless_verb() {
             "T2",
             "--kind",
             "note",
+            "--topics",
+            "demo",
             "--text",
             "body",
             &body,
@@ -10325,6 +10373,8 @@ fn the_project_flag_names_the_repository_before_and_after_the_keyless_verb() {
             "T3",
             "--kind",
             "note",
+            "--topics",
+            "demo",
             "--text",
             "body",
             &body,

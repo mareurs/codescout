@@ -34,6 +34,13 @@ pub fn topics_in(fields: &BTreeMap<String, Value>) -> Option<Vec<String>> {
     (!topics.is_empty()).then_some(topics)
 }
 
+/// [`topics_in`] for the `fields` object an entry is about to be filed with (`None` when it has no
+/// fields at all).
+pub fn topics_named(fields: Option<&Value>) -> Option<Vec<String>> {
+    let object = fields?.as_object()?;
+    topics_in(&object.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
 /// A topic as it is compared: trimmed and lowercased.
 pub fn normal(text: &str) -> String {
     text.trim().to_lowercase()

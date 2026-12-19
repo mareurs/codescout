@@ -1157,7 +1157,19 @@ pub async fn add(
         rec,
     )
     .await;
+    // A root-ledger entry with no topic is filed, and the note says what `check` will say about it.
+    if filed_without_topic(key, entry.fields.as_ref(), out.code) {
+        parse_notes.push(super::root::no_topic_note(
+            &super::root::root_topics_in_use(root),
+        ));
+    }
     Ok(super::read::with_notes(out, &parse_notes, json))
+}
+
+/// Whether an `add` with `code` filed an entry with the `fields` given in the root ledger `key`, and
+/// none of them is a topic: the case `codescout box check` reports later and the note names now.
+fn filed_without_topic(key: &str, fields: Option<&Value>, code: i32) -> bool {
+    code == 0 && key == super::new::ROOT_LEDGER && super::topics::topics_named(fields).is_none()
 }
 
 /// Days a memory without `--status` waits in its deferred status before its `revisit_by` falls due.
@@ -3020,6 +3032,30 @@ mod tests {
         assert_eq!(v["path"], "docs/boxes/k/k/2026-11-22-other.md", "{v}");
         // A `--text` source is raw: its tab and CR reach the door as they are.
         assert_eq!(door.calls()[1]["body"], "raw\ttab\r\n");
+    }
+
+    /// Breaks when the note is filed for a refused add, another collection, or an entry that has a topic.
+    #[test]
+    fn only_a_filed_root_ledger_entry_with_no_topic_gets_the_topic_note() {
+        let root = super::super::new::ROOT_LEDGER;
+        assert!(filed_without_topic(root, None, 0));
+        assert!(filed_without_topic(root, Some(&json!({"source": "x"})), 0));
+        assert!(filed_without_topic(root, Some(&json!({"topics": []})), 0));
+        assert!(filed_without_topic(
+            root,
+            Some(&json!({"topics": [" "]})),
+            0
+        ));
+        assert!(!filed_without_topic(
+            root,
+            Some(&json!({"topics": ["gate"]})),
+            0
+        ));
+        assert!(!filed_without_topic("frictions/frictions", None, 0));
+        assert!(
+            !filed_without_topic(root, None, 2),
+            "a refused add filed nothing"
+        );
     }
 
     /// `text_arg_for` over `args` read from the first argument, with the notes it made.
