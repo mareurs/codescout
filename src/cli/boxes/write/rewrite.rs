@@ -912,7 +912,7 @@ pub(super) async fn rewrite(
         };
     };
     let verb = change.verb().name();
-    guard.again(rec.redo(key, verb, entry, &entry_key));
+    guard.again(&rel, rec.redo(key, verb, entry, &entry_key));
     let step = match plan {
         Some((dir, schema, pre)) => {
             let landing = Landing {

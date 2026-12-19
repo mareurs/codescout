@@ -16300,6 +16300,13 @@ impl OnWork {
     /// Run the printed remedy as a shell script at `here`, `codescout` being the binary of this
     /// test; each command must succeed.
     fn follow(&self, remedy: &str) -> String {
+        let (ok, said) = self.try_follow(remedy);
+        assert!(ok, "{remedy}\n{said}");
+        said
+    }
+
+    /// [`OnWork::follow`] that may fail: whether `sh -e` ran to the end, and what it said.
+    fn try_follow(&self, remedy: &str) -> (bool, String) {
         let bin = self.fx.state.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let exe = bin.join("codescout");
@@ -16318,8 +16325,7 @@ impl OnWork {
         }
         let out = sh.env("PATH", path).output().unwrap();
         let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
-        assert!(out.status.success(), "{remedy}\n{said}");
-        said
+        (out.status.success(), said)
     }
 
     /// The checkout on `dev` once the remedy ran.
@@ -16562,7 +16568,8 @@ fn an_entry_that_is_not_on_the_target_is_named_by_its_key() {
 }
 
 // mutation: a verb that files one entry and changes another is run again whole, so the new entry is
-// there twice; or the change of the other entry is left out.
+// there twice; or the change of the other entry is left out; or the promoted entry is built from the
+// spent branch's copy of the source, without the target's text.
 #[test]
 fn a_write_of_both_kinds_lands_each_once() {
     for linked in [false, true] {
@@ -16595,6 +16602,7 @@ fn a_write_of_both_kinds_lands_each_once() {
         assert_eq!(said.matches(" is spent: ").count(), 1, "{said}");
         w.follow(&remedy_of(&said));
         assert_eq!(w.holding("m/m", "The retry budget").len(), 1, "{said}");
+        assert_eq!(w.holding("m/m", "Only on dev.").len(), 1, "{said}");
         let source = std::fs::read_to_string(w.dev().join(RETRIES)).unwrap();
         assert!(source.contains("status: promoted\n"), "{source}");
         assert!(source.contains("Only on dev."), "{source}");
@@ -16774,4 +16782,116 @@ fn assert_only_on_dev(w: &OnWork, said: &str) {
     assert!(!plain.contains("git commit"), "{said}");
     assert!(!plain.contains("git add"), "{said}");
     assert!(!plain.contains(" commit -m"), "{said}");
+}
+
+// mutation: the promotion is not run again on the target, so the files of the source stay behind
+// or move from the spent branch's copy; or a text from stdin is put on the printed line.
+#[test]
+fn a_promotion_whose_source_is_on_the_target_runs_again_there() {
+    const FILE: &str = "docs/boxes/l/l/files/2026-11-05-retries/trace.log";
+    for linked in [false, true] {
+        let w = on_work("", linked);
+        // The source has a file on both branches: a box commit, which leaves the branch spent.
+        let at = w.here.join(FILE);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "a trace\n").unwrap();
+        git(&w.here, &["add", "-A"]);
+        git(&w.here, &["commit", "-q", "-m", "a file of the entry"]);
+        w.on_dev(|at| {
+            std::fs::create_dir_all(at.join(FILE).parent().unwrap()).unwrap();
+            std::fs::write(at.join(FILE), "a trace\n").unwrap();
+        });
+        w.land();
+        let (code, said) = w.run(&["l", "promote", "retries", "--to", "m"], "");
+        assert_eq!(code, 0, "{said}");
+        let remedy = remedy_of(&said);
+        assert!(
+            remedy.contains("codescout box l promote 2026-11-05-retries --to m"),
+            "{said}"
+        );
+        assert!(!remedy.contains(" close "), "the promote closes it: {said}");
+        w.follow(&remedy);
+        let moved = w.holding("m/m", "Only on dev.");
+        assert_eq!(moved.len(), 1, "{said}");
+        let key = moved[0].strip_suffix(".md").unwrap();
+        let at = format!("docs/boxes/m/m/files/{key}/trace.log");
+        assert!(w.dev().join(&at).is_file(), "{at}\n{said}");
+        assert!(!w.dev().join(FILE).exists(), "{said}");
+        let source = std::fs::read_to_string(w.dev().join(RETRIES)).unwrap();
+        assert!(source.contains("status: promoted\n"), "{source}");
+        if linked {
+            w.nothing_left();
+        }
+    }
+    // A text from stdin cannot stand on the line.
+    let w = on_work("", false);
+    w.land();
+    let args = [
+        "l", "promote", "retries", "--to", "m", "--text", "body", "-",
+    ];
+    let (code, said) = w.run(&args, "The promoted text.\n");
+    assert_eq!(code, 0, "{said}");
+    let remedy = remedy_of(&said);
+    assert!(remedy.contains("with the same text"), "{said}");
+    assert!(
+        !remedy.lines().any(|l| l.starts_with("codescout")),
+        "{said}"
+    );
+}
+
+// mutation: the main checkout is left on its branch, or only a comment asks for the switch, so the
+// commands commit on that branch; or a switch that cannot run is passed over and files move.
+#[test]
+fn a_linked_worktree_switches_the_main_checkout_to_the_target_first() {
+    for dirty in [false, true] {
+        let w = on_work("commit: new-entries\n", true);
+        w.land();
+        let main = &w.fx.root;
+        git(main, &["checkout", "-q", "-b", "other"]);
+        std::fs::write(main.join("code.txt"), "one\nother\nthree\n").unwrap();
+        git(main, &["commit", "-q", "-am", "on other"]);
+        let heads = |w: &OnWork| {
+            (
+                git(&w.fx.root, &["rev-parse", "other"]),
+                git(&w.fx.root, &["rev-parse", "dev"]),
+            )
+        };
+        let before = heads(&w);
+        if dirty {
+            std::fs::write(main.join("code.txt"), "uncommitted\n").unwrap();
+        }
+        let add = [
+            "l",
+            "add",
+            "--kind",
+            "note",
+            "--title",
+            "Queue depth",
+            "--text",
+            "body",
+            "-",
+        ];
+        let (code, said) = w.run(&add, "The queue grows.\n");
+        assert_eq!(code, 1, "{said}");
+        let remedy = remedy_of(&said);
+        let (ok, ran) = w.try_follow(&remedy);
+        if dirty {
+            assert!(!ok, "the switch stops the run: {remedy}\n{ran}");
+            assert_eq!(heads(&w), before, "nothing committed: {ran}");
+            assert_eq!(git(main, &["branch", "--show-current"]), "other");
+            let left = git(&w.here, &["status", "--porcelain"]);
+            assert!(
+                left.starts_with("?? docs/boxes/l/l/"),
+                "the entry stays here: {left}"
+            );
+            continue;
+        }
+        assert!(ok, "{remedy}\n{ran}");
+        let files = w.holding("l/l", "The queue grows.");
+        assert_eq!(files.len(), 1, "{remedy}");
+        let rel = format!("docs/boxes/l/l/{}", files[0]);
+        assert!(!git(w.dev(), &["log", "-1", "--format=%s", "dev", "--", &rel]).is_empty());
+        assert_eq!(git(main, &["rev-parse", "other"]), before.0, "{remedy}");
+        w.nothing_left();
+    }
 }

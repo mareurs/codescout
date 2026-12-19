@@ -79,9 +79,20 @@ pub(super) struct BranchGuard<'a> {
     /// or could not say.
     held: OnceCell<Option<BTreeSet<String>>>,
     left: RefCell<Vec<(String, Way)>>,
-    redo: RefCell<Vec<Redo>>,
+    /// What makes the change of each entry path again.
+    redo: RefCell<Vec<(String, Redo)>>,
+    /// The write can be made again whole on the target, when the target has the entry `source`.
+    whole: RefCell<Option<Whole>>,
     /// The refusal was given whole, so nothing repeats the remedy.
     told: Cell<bool>,
+}
+
+/// A write that is undone here and made again on the target ([`BranchGuard::instead`]).
+struct Whole {
+    source: String,
+    redo: Redo,
+    /// The local files the write moved, `(new, old)`: they go back.
+    back: Vec<(String, String)>,
 }
 
 impl<'a> BranchGuard<'a> {
@@ -93,6 +104,7 @@ impl<'a> BranchGuard<'a> {
             held: OnceCell::new(),
             left: RefCell::default(),
             redo: RefCell::default(),
+            whole: RefCell::default(),
             told: Cell::new(false),
         }
     }
@@ -152,12 +164,33 @@ impl<'a> BranchGuard<'a> {
         }
     }
 
-    /// What makes a change of an entry again, for the remedy.
-    pub(super) fn again(&self, redo: Redo) {
+    /// What makes the change of the entry `rel` again, for the remedy.
+    pub(super) fn again(&self, rel: &str, redo: Redo) {
         let mut all = self.redo.borrow_mut();
-        if !all.contains(&redo) {
-            all.push(redo);
+        let pair = (rel.to_string(), redo);
+        if !all.contains(&pair) {
+            all.push(pair);
         }
+    }
+
+    /// The whole write is made again by `redo` on the target when the target has the entry `source`
+    /// and it held no other changes here: what the write changed is restored, what it made is
+    /// removed, and the local files in `back` (`(new, old)`) move back. Otherwise the remedy takes the
+    /// files over as they are.
+    pub(super) fn instead(&self, source: &str, redo: Redo, back: Vec<(String, String)>) {
+        *self.whole.borrow_mut() = Some(Whole {
+            source: source.to_string(),
+            redo,
+            back,
+        });
+    }
+
+    /// Whether the file `rel` held changes before the write: `Some(false)` when git said no, `None`
+    /// when nobody asked it.
+    fn held_before(&self, rel: &str) -> Option<bool> {
+        let below = format!("{rel}/");
+        let held = self.held.get().and_then(Option::as_ref)?;
+        Some(held.iter().any(|h| h == rel || h.starts_with(&below)))
     }
 
     /// Why a box commit is refused here, on one line and with no remedy: the branch is spent, or the
@@ -264,14 +297,17 @@ impl<'a> BranchGuard<'a> {
         };
         let (mut first, mut steps, mut by_hand) = (Vec::new(), Vec::new(), Vec::new());
         let (mut restore, mut commit, mut folders) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut patch, mut lost) = (Vec::new(), Vec::new());
+        let (mut patch, mut lost, mut restored) = (Vec::new(), Vec::new(), Vec::new());
+        // A main checkout on another branch is switched first: `sh -e` stops there when it cannot.
+        let mut switch_first = None;
         let dir = match &there {
             There::Switch => None,
             There::Checkout { dir, on } => {
-                if let Some((on, top)) = on {
-                    first.push(format!(
-                        "# {} is on {on}: switch it to {local} first",
-                        top.display()
+                if let Some((_, top)) = on {
+                    switch_first = Some(format!(
+                        "git -C {} switch {}",
+                        quoted_root(top),
+                        quoted(local)
                     ));
                 }
                 Some(dir.as_path())
@@ -282,20 +318,29 @@ impl<'a> BranchGuard<'a> {
                 )]
             }
         };
+        let whole = self.whole.borrow();
+        let whole = whole.as_ref().filter(|w| {
+            self.held_before(&w.source) == Some(false)
+                && is_in(&git, target, &path_there(&w.source, &moved))
+        });
+        let mut remove = Vec::new();
         for (rel, way) in self.left.borrow().iter() {
             let to = path_there(rel, &moved);
             let tracked = *way != Way::Hidden && is_in(&git, "HEAD", rel);
             if tracked {
-                let below = format!("{rel}/");
-                let holds = |held: &BTreeSet<String>| {
-                    held.iter().any(|h| h == rel || h.starts_with(&below))
+                let said = match self.held_before(rel) {
+                    Some(false) => None,
+                    Some(true) => Some("held uncommitted changes before this write"),
+                    None => Some("may hold changes from before this write"),
                 };
-                if self.held.get().and_then(Option::as_ref).is_none_or(holds) {
+                if let Some(said) = said {
                     by_hand.push(format!(
-                        "# {rel} held uncommitted changes before this write: carry its changes to \
-                         {local} by hand ({here} diff -- {})",
+                        "# {rel} {said}: carry its changes to {local} by hand ({here} diff -- {})",
                         quoted(rel)
                     ));
+                } else if whole.is_some() {
+                    restore.push(quoted(rel));
+                    restored.push(rel.clone());
                 } else if *way == Way::Carried {
                     commit.push(rel.clone());
                     if dir.is_some() {
@@ -303,9 +348,24 @@ impl<'a> BranchGuard<'a> {
                     }
                 } else {
                     restore.push(quoted(rel));
+                    restored.push(rel.clone());
                     if !is_in(&git, target, &to) {
                         lost.push((rel.clone(), to));
                     }
+                }
+                continue;
+            }
+            if let Some(whole) = whole {
+                // A file the write made goes; a local file it moved goes back.
+                match whole.back.iter().find(|(new, _)| new == rel) {
+                    Some((new, old)) => {
+                        let folder = self.root.join(old);
+                        let folder = folder.parent().unwrap_or(self.root);
+                        steps.push(format!("mkdir -p -- {}", quoted_root(folder)));
+                        steps.push(format!("mv -n -- {} {}", from(new), from(old)));
+                    }
+                    None if *way != Way::Hidden => remove.push(from(rel)),
+                    None => {}
                 }
                 continue;
             }
@@ -363,12 +423,18 @@ impl<'a> BranchGuard<'a> {
         if !restore.is_empty() {
             start.push(format!("{here} restore -- {}", restore.join(" ")));
         }
+        if !remove.is_empty() {
+            start.push(format!("rm -- {}", remove.join(" ")));
+        }
         // The files move before the switch, so git takes the folder they leave with it.
         start.extend(steps);
         if dir.is_none() && !(commit.is_empty() && restore.is_empty()) {
             start.push(format!("{here} switch {}", quoted(local)));
         }
         start.extend(commit_it);
+        if let (Some(switch), false) = (switch_first, start.is_empty()) {
+            start.insert(0, switch);
+        }
         if !start.is_empty() {
             first.push(start.join(" && "));
         }
@@ -385,7 +451,17 @@ impl<'a> BranchGuard<'a> {
                 None => (!at_root).then_some(self.root),
             };
             let known = lost.is_empty();
-            first.extend(self.redo.borrow().iter().map(|redo| {
+            let redo = self.redo.borrow();
+            // The verb runs again for each restored entry; a whole write runs once, for all of it.
+            let again: Vec<&Redo> = match whole {
+                Some(whole) => vec![&whole.redo],
+                None => redo
+                    .iter()
+                    .filter(|(rel, _)| restored.contains(rel))
+                    .map(|(_, redo)| redo)
+                    .collect(),
+            };
+            first.extend(again.into_iter().map(|redo| {
                 let line = redo.line(&moved, known);
                 match (run_in, line.strip_prefix("# ")) {
                     (None, _) => line,
@@ -1552,21 +1628,20 @@ pub(super) mod tests {
             "{why}"
         );
         assert!(!why.contains(" switch "), "{why}");
-        // With the main checkout on another branch the remedy goes there all the same.
+        // With the main checkout on another branch the remedy switches it first, so `sh -e` stops
+        // there when it cannot, before any file moves.
         git_at(&main, &["checkout", "-q", "-b", "other"]);
         let why = remedy_of_new(&dir.path().join("w/sub"));
+        let line = why.lines().nth(1).unwrap();
         assert!(
-            why.contains(&format!("{}/sub/{NEW}", main.display())),
+            line.starts_with(&format!("git -C {} switch dev && ", main.display())),
             "{why}"
         );
         assert!(
-            why.contains(&format!(
-                "# {} is on other: switch it to dev first",
-                main.display()
-            )),
+            line.contains(&format!("{}/sub/{NEW}", main.display())),
             "{why}"
         );
-        assert!(!why.contains("switch dev"), "{why}");
+        assert!(!why.contains("# "), "no step left to a comment: {why}");
     }
 
     // mutation: an edited file is committed on the branch, or carried over the text of the target.
@@ -1580,10 +1655,13 @@ pub(super) mod tests {
         let guard = BranchGuard::new(root);
         guard.before_write();
         std::fs::write(root.join(OLD), "new\n").unwrap();
-        guard.again(Redo::Line {
-            key: "l".into(),
-            words: vec!["close".into(), "2026-11-05-old".into(), "it's done".into()],
-        });
+        guard.again(
+            OLD,
+            Redo::Line {
+                key: "l".into(),
+                words: vec!["close".into(), "2026-11-05-old".into(), "it's done".into()],
+            },
+        );
         let why = guard
             .commit_line("l", "close", "2026-11-05-old", &[OLD])
             .unwrap_err();
@@ -1615,6 +1693,58 @@ pub(super) mod tests {
         let why = guard.refusal().unwrap();
         assert!(!why.contains(" restore "), "{why}");
         assert!(why.contains("by hand"), "{why}");
+        // Nobody asked git, so the text does not claim it did.
+        assert!(
+            why.contains(&format!("# {OLD} may hold changes from before this write")),
+            "{why}"
+        );
+        assert!(!why.contains("held uncommitted"), "{why}");
+    }
+
+    // mutation: the verb is run again for an entry that is carried by hand, so its change lands
+    // twice, or the run stops before the entries after it.
+    #[test]
+    fn an_entry_carried_by_hand_is_not_run_again() {
+        const OLD2: &str = "docs/boxes/l/l/2026-11-06-older.md";
+        let f = repo_after(|root| {
+            commit_file(root, OLD, "old\n");
+            commit_file(root, OLD2, "older\n");
+            spend(root);
+        });
+        let root = f.t.repo.path();
+        std::fs::write(root.join(OLD), "changed before\n").unwrap();
+        let guard = BranchGuard::new(root);
+        guard.before_write();
+        for rel in [OLD, OLD2] {
+            std::fs::write(root.join(rel), "superseded\n").unwrap();
+            let entry = stem(rel);
+            guard.again(
+                rel,
+                Redo::Line {
+                    key: "l".into(),
+                    words: vec!["close".into(), entry],
+                },
+            );
+        }
+        let why = guard
+            .commit_line("l", "supersede", "new", &[OLD, OLD2])
+            .unwrap_err();
+        assert!(
+            why.contains(&format!(
+                "# {OLD} held uncommitted changes before this write"
+            )),
+            "{why}"
+        );
+        assert!(why.contains(&format!(" restore -- {OLD2} && ")), "{why}");
+        assert!(
+            why.contains("codescout box l close 2026-11-06-older"),
+            "{why}"
+        );
+        assert!(
+            !why.contains("close 2026-11-05-old\n") && !why.ends_with("close 2026-11-05-old"),
+            "{why}"
+        );
+        assert_eq!(why.matches("codescout box ").count(), 1, "{why}");
     }
 
     // mutation: a target that cannot be told is read as "no target", so there is no guard, or the

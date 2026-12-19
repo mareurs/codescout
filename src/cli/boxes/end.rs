@@ -538,10 +538,13 @@ fn answer(
                 .map(|r| r.path.as_str()),
         )
         .collect();
-    guard.again(Redo::Line {
-        key: done.address.clone(),
-        words: vec!["end".into()],
-    });
+    guard.again(
+        &done.readme,
+        Redo::Line {
+            key: done.address.clone(),
+            words: vec!["end".into()],
+        },
+    );
     let line = guard
         .commit_line(&done.address, "ended", &today.to_string(), &paths)
         .map_err(|why| match guard.refuses() {

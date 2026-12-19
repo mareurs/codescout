@@ -47,7 +47,7 @@ use super::files::{
 };
 use super::guard::{BranchGuard, Redo};
 use super::read::{resolve, rows};
-use super::record::commit_line;
+use super::record::{commit_line, Recorder};
 use super::write::{
     consume_field_flag, context_of, ignored_note, lands_elsewhere, no_value_note, project_flag,
     refusal_of, refused, take_last, text_arg, unknown_box, Refusal,
@@ -224,6 +224,7 @@ pub async fn promote(
     args: &[String],
     json: bool,
     stdin: &mut dyn Read,
+    rec: &Recorder,
 ) -> Result<Outcome> {
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
@@ -236,23 +237,38 @@ pub async fn promote(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} promote")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    let out = promote_in(&door, key, &parsed, json, &mut std::io::stderr()).await;
+    let out = promote_in(&door, key, &parsed, json, &mut std::io::stderr(), rec).await;
     Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
 /// Promote the entry of the box `key` that `args.entry` names, through `door`. The notes of the
-/// drift guard go to `notes`.
+/// drift guard go to `notes`; `rec` knows the call, for the remedy of a spent branch.
 async fn promote_in(
     door: &dyn DocDoor,
     key: &str,
     args: &PromoteArgs,
     json: bool,
     notes: &mut dyn Write,
+    rec: &Recorder,
 ) -> Outcome {
     let guard = BranchGuard::new(door.root());
     guard.before_write();
     let out = match steps(door, key, args, &guard).await {
-        Ok(done) => super::read::with_notes(answer(json, key, &done, &guard), &done.notes, json),
+        Ok(done) => {
+            // The new entry comes wholly from the source and the call, so the target makes it
+            // again from its own copy of the source.
+            if let Placed::Entry { rel, .. } = &done.placed {
+                let back = done
+                    .moved
+                    .iter()
+                    .filter(|(_, new)| is_hidden(new, parent_of(rel)))
+                    .map(|(old, new)| (new.clone(), old.clone()))
+                    .collect();
+                let redo = rec.redo(key, "promote", &args.entry, &done.source.key);
+                guard.instead(&done.source.rel, redo, back);
+            }
+            super::read::with_notes(answer(json, key, &done, &guard), &done.notes, json)
+        }
         Err(Stop::Refused(r)) => return refused(json, &r),
         Err(Stop::Failed(r)) => Outcome {
             code: 1,
@@ -1508,7 +1524,7 @@ fn way_on(
     paths.extend(failed.filed.iter().map(|e| e.rel.as_str()));
     paths.extend(committed.iter().map(String::as_str));
     let guard = failed.guard;
-    guard.again(close_again(key, &source.key, line));
+    guard.again(&source.rel, close_again(key, &source.key, line));
     carry_moved(root, guard, &committed);
     match guard.commit_line(key, "promote", old, &paths) {
         Ok(git) => {
@@ -1584,7 +1600,7 @@ fn answer(json: bool, key: &str, done: &Done, guard: &BranchGuard<'_>) -> Outcom
         Placed::Entry { key, .. } => format!("**Promoted to:** [[{key}]]"),
         Placed::File(path) => format!("**Promoted to:** {path}"),
     };
-    guard.again(close_again(key, &source.key, &line));
+    guard.again(&source.rel, close_again(key, &source.key, &line));
     carry_moved(guard.root(), guard, committed);
     if let Placed::Entry { rel, .. } = placed {
         for (_, new) in moved
@@ -1869,7 +1885,9 @@ mod tests {
 
     async fn run(door: &dyn DocDoor, key: &str, args: &[&str], stdin: &str, json: bool) -> Outcome {
         match parse(&strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
-            Ok(parsed) => promote_in(door, key, &parsed, json, &mut Vec::new()).await,
+            Ok(parsed) => {
+                promote_in(door, key, &parsed, json, &mut Vec::new(), &Recorder::none()).await
+            }
             Err(r) => refused(json, &r),
         }
     }
@@ -2920,18 +2938,32 @@ mod tests {
     async fn promote_on_an_unknown_box_names_the_box_before_it_reads_the_arguments() {
         let r = boxes();
         // No `--to` and no entry: bad arguments that a box that is there would refuse in other words.
-        let out = promote(r.path(), "nosuch", &strings(&[]), false, &mut "".as_bytes())
-            .await
-            .unwrap();
+        let out = promote(
+            r.path(),
+            "nosuch",
+            &strings(&[]),
+            false,
+            &mut "".as_bytes(),
+            &Recorder::none(),
+        )
+        .await
+        .unwrap();
         assert_eq!(out.code, 2, "{out:?}");
         assert!(
             out.stdout
                 .starts_with("NOT DONE — no collection \"nosuch\" has a readme"),
             "{out:?}"
         );
-        let out = promote(r.path(), "s", &strings(&[]), false, &mut "".as_bytes())
-            .await
-            .unwrap();
+        let out = promote(
+            r.path(),
+            "s",
+            &strings(&[]),
+            false,
+            &mut "".as_bytes(),
+            &Recorder::none(),
+        )
+        .await
+        .unwrap();
         assert_eq!(out.code, 2, "{out:?}");
         assert!(!out.stdout.contains("no collection"), "{out:?}");
     }
@@ -3512,6 +3544,7 @@ mod tests {
             },
             false,
             &mut Vec::new(),
+            &Recorder::none(),
         )
         .await;
 
@@ -4337,7 +4370,7 @@ mod tests {
             body: None,
             field_flags: Vec::new(),
         };
-        let out = promote_in(&door, "k", &args, false, &mut Vec::new()).await;
+        let out = promote_in(&door, "k", &args, false, &mut Vec::new(), &Recorder::none()).await;
         assert_eq!(out.code, 2, "{out:?}");
         let main = crate::util::fs::to_forward_slash(&s.main);
         assert!(out.stdout.contains("linked worktree"), "{out:?}");
@@ -4350,7 +4383,7 @@ mod tests {
         assert_eq!(snapshot(&s.wt), wt_before, "nothing is written");
         // Without the local file, the committed file moves with the entry in the worktree.
         std::fs::remove_file(&hidden).unwrap();
-        let out = promote_in(&door, "k", &args, false, &mut Vec::new()).await;
+        let out = promote_in(&door, "k", &args, false, &mut Vec::new(), &Recorder::none()).await;
         assert_eq!(out.code, 0, "{out:?}");
         let new_key = out.stdout.lines().next().unwrap();
         assert_eq!(

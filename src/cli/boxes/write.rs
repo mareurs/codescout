@@ -2242,12 +2242,10 @@ async fn supersede_through(
     // The new decision goes to the target as it is, so each old one is closed there by hand:
     // `supersede` again would file a second one.
     for (b, rel) in &closed_files {
-        guard.again(close_as(
-            b,
-            &stem_of(rel),
-            SUPERSEDED,
-            &superseded_by_line(&new_stem),
-        ));
+        guard.again(
+            rel,
+            close_as(b, &stem_of(rel), SUPERSEDED, &superseded_by_line(&new_stem)),
+        );
     }
     let left = land_decision(&guard, root, "supersede", rec, notes, &reach, new, &touched);
     let wrote = new.is_some() || !touched.changed.is_empty();
@@ -2458,7 +2456,9 @@ async fn reaffirm_through(
     let reach = Reach::of(root, key, &files);
     let guard = BranchGuard::new(root);
     guard.before_write();
-    guard.again(rec.redo(key, "reaffirm", entry, &subject));
+    if let Some((_, rel)) = files.first() {
+        guard.again(rel, rec.redo(key, "reaffirm", entry, &subject));
+    }
     let mut written = Written::default();
     let result =
         box_reaffirm_tracked(door, key, &subject, Some(anchors), reason, &mut written).await;

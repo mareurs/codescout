@@ -354,11 +354,14 @@ fn commit_eligible(
                 .iter()
                 .filter(|_| c.records[0].pre != Blob::Absent)
             {
-                guard.again(Redo::Same {
-                    key: r.box_key.clone(),
-                    verb: r.verb.clone(),
-                    entry: stem(&c.path),
-                });
+                guard.again(
+                    &c.path,
+                    Redo::Same {
+                        key: r.box_key.clone(),
+                        verb: r.verb.clone(),
+                        entry: stem(&c.path),
+                    },
+                );
             }
         }
         report.failed = guard.refusal().map(|why| format!("{why}\n{RECORDS_GO}"));
