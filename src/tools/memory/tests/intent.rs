@@ -1128,14 +1128,12 @@ mod with_a_doc_tool {
             )
             .await
             .unwrap();
-        // No row is embedded in this fixture, so the search finds nothing; the answer still shows
-        // it went to that box's query (box_query's own tests pin its hits).
+        // No row is embedded in this fixture, so the vectors find nothing; the title of the entry
+        // holds the query, and that rank stands in for the missing vectors. The answer shows it
+        // went to that box's query (box_query's own tests pin its hits).
         assert_eq!(found["box"], json!("notes"), "{found}");
         assert_eq!(found["query"], json!("lock"), "{found}");
-        assert!(
-            found["note"].as_str().is_some_and(|n| n.contains("notes")),
-            "{found}"
-        );
+        assert_eq!(found["entries"][0]["title"], json!("Lock wait"), "{found}");
 
         let closed = Memory
             .call(

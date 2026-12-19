@@ -1201,7 +1201,77 @@ async fn ranked_entries(
         }
     }
     let full = page_full(&page, room);
+    // A store that lacks vectors for some chunks leaves their entries out of the page, however
+    // well the title matches: the titles of the boxes' entries stand in for the missing ranks.
+    let lacks_vectors = page["semantic_coverage"]["embedded"]
+        .as_u64()
+        .zip(page["semantic_coverage"]["chunks"].as_u64())
+        .is_some_and(|(embedded, chunks)| embedded < chunks);
+    if lacks_vectors {
+        let pool = boxes
+            .iter()
+            .enumerate()
+            .flat_map(|(at, bx)| bx.entries.iter().cloned().map(move |e| (at, e)))
+            .collect();
+        entries = fuse_title_rank(entries, pool, query);
+    }
     Ok((entries, full, page))
+}
+
+/// The ranked entries of a page whose store lacks vectors, with the entries of `pool` whose title
+/// shares the words of `query` fused in by reciprocal rank ([`ranked_entries`]).
+fn fuse_title_rank(
+    ranked: Vec<(usize, Entry)>,
+    pool: Vec<(usize, Entry)>,
+    query: &str,
+) -> Vec<(usize, Entry)> {
+    // The words of a text, lowercased, once each.
+    let words = |text: &str| -> std::collections::BTreeSet<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let wanted = words(query);
+    if wanted.is_empty() {
+        return ranked;
+    }
+    // The titles that hold at least this share of the query's words are the lexical list, best
+    // overlap first; a pool order breaks a tie.
+    const MIN_OVERLAP: f64 = 0.6;
+    let mut lexical: Vec<(f64, usize)> = pool
+        .iter()
+        .enumerate()
+        .filter_map(|(at, (_, entry))| {
+            let held = words(&entry.title);
+            let share =
+                wanted.iter().filter(|w| held.contains(*w)).count() as f64 / wanted.len() as f64;
+            (share >= MIN_OVERLAP).then_some((share, at))
+        })
+        .collect();
+    if lexical.is_empty() {
+        return ranked;
+    }
+    lexical.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    // Reciprocal rank fusion of the two lists, keyed by the file; the vector list comes first, so
+    // it wins a tie.
+    const K: f64 = 60.0;
+    let mut scored: Vec<(f64, (usize, Entry))> = Vec::new();
+    for (rank, item) in ranked.into_iter().enumerate() {
+        scored.push((1.0 / (K + rank as f64 + 1.0), item));
+    }
+    for (rank, (share, at)) in lexical.into_iter().enumerate() {
+        let item = pool[at].clone();
+        // The lexical list stands in for the vectors the store lacks, so a title that holds every
+        // word of the query counts double and a weaker overlap counts in proportion.
+        let gain = 2.0 * share / (K + rank as f64 + 1.0);
+        match scored.iter_mut().find(|(_, (_, e))| e.path == item.1.path) {
+            Some((score, _)) => *score += gain,
+            None => scored.push((gain, item)),
+        }
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scored.into_iter().map(|(_, item)| item).collect()
 }
 
 /// Reads the live entries already loaded from the box folder.
@@ -2390,6 +2460,46 @@ mod tests {
     use crate::librarian::derived_vectors::{DerivedVector, DerivedVectorStore};
     use crate::librarian::embedding::EmbeddingService;
     use crate::librarian::tools::TestToolContextBuilder;
+
+    /// A page whose store lacks vectors leaves out an entry whose title is the query. The fusion
+    /// puts that entry first; an entry that shares few words with the query does not enter.
+    /// docs/boxes/quality/bugs/2026-12-18-box-find-meaning-leaves-out-an-entry-whose-title-is-the.md
+    #[test]
+    fn an_exact_title_enters_a_page_that_the_store_left_it_out_of() {
+        let entry = |id: &str, title: &str| Entry {
+            id: id.to_string(),
+            title: title.to_string(),
+            status: "open".to_string(),
+            kind: String::new(),
+            path: format!("/r/{id}.md"),
+            live: true,
+            anchor_targets: Vec::new(),
+        };
+        let query = "box promote drops the source's own field values";
+        let vector = vec![
+            (0, entry("a", "box close prints a git line")),
+            (0, entry("b", "box scratch add refusals")),
+        ];
+        let pool = vec![
+            (0, entry("a", "box close prints a git line")),
+            (0, entry("b", "box scratch add refusals")),
+            (0, entry("exact", query)),
+            (0, entry("far", "box promote refuses a title")),
+        ];
+        let ids = |v: &[(usize, Entry)]| v.iter().map(|(_, e)| e.id.clone()).collect::<Vec<_>>();
+        let fused = fuse_title_rank(vector.clone(), pool.clone(), query);
+        assert_eq!(ids(&fused)[0], "exact", "{:?}", ids(&fused));
+        assert!(
+            !ids(&fused).contains(&"far".to_string()),
+            "{:?}",
+            ids(&fused)
+        );
+        // An entry on both lists is listed once.
+        assert_eq!(ids(&fused).iter().filter(|i| *i == "a").count(), 1);
+        // No title shares the words: the vector order stands.
+        let kept = fuse_title_rank(vector.clone(), pool, "zebra quantum");
+        assert_eq!(ids(&kept), ids(&vector));
+    }
     use crate::librarian::workspace::Root;
     use crate::tools::librarian_adapter::adapters_for;
     use crate::tools::{Tool, ToolContext};
