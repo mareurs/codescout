@@ -161,6 +161,59 @@ struct KeyRewrite {
     skipped: Option<String>,
 }
 
+/// What the link half of a move did to the moved file, for the response.
+#[derive(Debug, Default)]
+struct LinkFix {
+    /// The relative links of the moved file that now name the place their targets are.
+    rewritten: usize,
+    /// Why the file was not edited: the words of the read or write door's refusal. The move stands.
+    failed: Option<String>,
+}
+
+/// The words of a refusal of the read or write door, or the error as it is.
+fn said_of(e: anyhow::Error) -> String {
+    match e.downcast_ref::<super::LibrarianRecoverableError>() {
+        Some(refusal) => refusal.message.clone(),
+        None => format!("{e:#}"),
+    }
+}
+
+/// Point the relative links of the moved file at the places their targets are, from where the file
+/// landed ([`crate::librarian::lifecycle::relayout::rewrite_relative_links`]). A move that keeps the
+/// folder owes nothing, and the file is not read. Runs AFTER the rename, so nothing here may undo it.
+fn fix_outbound_links(
+    roots: &[std::path::PathBuf],
+    old_rel: &str,
+    new_rel: &str,
+    new_full: &std::path::Path,
+) -> LinkFix {
+    let mut out = LinkFix::default();
+    if std::path::Path::new(old_rel).parent() == std::path::Path::new(new_rel).parent() {
+        return out;
+    }
+    let door = crate::librarian::read_door::ReadDoor::new(roots.to_vec());
+    let text = match door
+        .text_for_write(new_full)
+        .map_err(crate::librarian::read_door::ReadError::into_anyhow)
+    {
+        Ok(text) => text,
+        Err(e) => {
+            out.failed = Some(said_of(e));
+            return out;
+        }
+    };
+    let (fixed, count) =
+        crate::librarian::lifecycle::relayout::rewrite_relative_links(&text, old_rel, new_rel);
+    if count == 0 {
+        return out;
+    }
+    match crate::librarian::util::write_catalogued_file(roots, new_full, &fixed) {
+        Ok(()) => out.rewritten = count,
+        Err(e) => out.failed = Some(said_of(e)),
+    }
+    out
+}
+
 /// Re-point the `[[oldkey]]` and `[[oldkey:TOKEN]]` citations of every markdown document in the
 /// key space after a move that changed the document's key.
 ///
@@ -296,10 +349,7 @@ fn rewrite_key_citations(
     }
 
     let door = crate::librarian::read_door::ReadDoor::new(roots.to_vec());
-    let said = |e: anyhow::Error| match e.downcast_ref::<super::LibrarianRecoverableError>() {
-        Some(refusal) => refusal.message.clone(),
-        None => format!("{e:#}"),
-    };
+    let said = said_of;
     for path in docs {
         let full = root.join(path);
         // A file that cannot be read as text cannot hold a citation the grammar can parse.
@@ -395,8 +445,9 @@ fn read_before_moving(
 /// refuses a checkout that has not opted in, before any change). `id` is the document's key (bare or
 /// `[[repo/key]]`), resolved over the checkout's derived index; the file is `<git root>/<rel_path>` of
 /// the session's own checkout, and a linked-worktree session moves its worktree's file. No byte of
-/// the file changes except its own `[[old-key]]` and
-/// `[[old-key:TOKEN]]` citations, and the answer names no 16-hex id.
+/// the file changes except its own `[[old-key]]` and `[[old-key:TOKEN]]` citations and, when the move
+/// changes its folder, the target of each relative link that the move breaks (`outbound_links_rewritten`),
+/// and the answer names no 16-hex id.
 ///
 /// Every refusal comes before the rename: a destination that is spelled outside the repository, or
 /// reaches outside it through a link, or exists; a source in a directory that is a link out of the
@@ -501,6 +552,20 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         return Err(e.into());
     }
 
+    // The moved file's own relative links: a link `(sibling.md)` read from the old folder names another
+    // file from the new one. Run right after the rename and before the key rewrite, which reads the
+    // file again, so both halves edit the text the other left. A file the write door refuses is
+    // reported in `outbound_links_failed`; the move stands.
+    let links = match new_full.strip_prefix(&root_path) {
+        Ok(new_rel) => fix_outbound_links(
+            &roots,
+            &target.rel_path,
+            &to_forward_slash(new_rel),
+            &new_full,
+        ),
+        Err(_) => LinkFix::default(),
+    };
+
     // Scanned AFTER the move, so it reads the tree the caller is about to commit rather
     // than the one they started from, and excludes the artifact's own new path — a file
     // carrying its former slug in a superseded note cites itself, which is not work.
@@ -563,6 +628,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .map(|(path, error)| json!({ "path": path, "error": error }))
             .collect::<Vec<_>>(),
         "key_rewrite_skipped": key_rewrite.skipped,
+        // The relative links of the moved file that the move broke, pointed at their targets again
+        // (`fix_outbound_links`); `outbound_links_failed` is the reason the write door refused the
+        // file, `null` when it did not. Links of OTHER files to the moved file are not edited: they
+        // are the files of `inbound_path_citations`.
+        "outbound_links_rewritten": links.rewritten,
+        "outbound_links_failed": links.failed,
         // The files the key rewrite edited, other than the moved file itself, as absolute paths like
         // `stage_together`. They go in the same commit as the move: a caller who follows
         // `stage_together` alone commits the move without them, and on a shared index a peer's
@@ -1345,6 +1416,72 @@ mod tests {
                 "count": 1
             }]),
         );
+    }
+
+    /// THE BUG THIS BLOCK EXISTS FOR (2026-12-18): a move to another folder left every relative link of
+    /// the moved file naming a file that does not exist there (11 links of a tracker moved from
+    /// `docs/trackers/` to `docs/research/`), and nothing in the answer said so. Asserted on the BYTES
+    /// of the moved file. A URL, an anchor and an absolute path are no relative link, a `#fragment`
+    /// stays, the frontmatter is kept, and a `[[key]]` citation is the key half's business.
+    #[tokio::test]
+    async fn the_relative_links_of_the_moved_file_are_pointed_at_their_targets_again() {
+        let (tmp, ctx) = fixture_at(
+            "docs/issues/2026-09-13-example-bug.md",
+            "aabbccdd11223399",
+            "# Example Bug\n\n\
+             See [a](other.md), [b](sub/y.md#frag), [c](https://example.com/z.md), [d](#top) and \
+             [e](/abs.md), and [[2026-09-13-example-bug]].\n\n\
+             [ref]: other.md\n",
+        )
+        .await;
+
+        let result = move_to(
+            &ctx,
+            "2026-09-13-example-bug",
+            "docs/research/2026-09-13-example-bug.md",
+        )
+        .await;
+
+        let moved = read_rel(&tmp, "docs/research/2026-09-13-example-bug.md");
+        assert!(
+            moved.contains(
+                "See [a](../issues/other.md), [b](../issues/sub/y.md#frag), \
+                 [c](https://example.com/z.md), [d](#top) and [e](/abs.md), \
+                 and [[2026-09-13-example-bug]]."
+            ),
+            "{moved}"
+        );
+        assert!(moved.contains("\n[ref]: ../issues/other.md\n"), "{moved}");
+        assert!(
+            moved.contains("id: ") && moved.contains("kind: bug"),
+            "the frontmatter survives the link rewrite: {moved}"
+        );
+        assert_eq!(result["outbound_links_rewritten"], 3);
+        assert!(result["outbound_links_failed"].is_null(), "{result}");
+    }
+
+    /// A rename inside one folder breaks no relative link, and the moved file is not even read for it.
+    #[tokio::test]
+    async fn a_move_within_one_folder_leaves_the_relative_links_alone() {
+        let body = "# Example Bug\n\nSee [a](other.md).\n";
+        let (tmp, ctx) = fixture_at(
+            "docs/issues/2026-09-13-example-bug.md",
+            "aabbccdd11223399",
+            body,
+        )
+        .await;
+
+        let result = move_to(
+            &ctx,
+            "2026-09-13-example-bug",
+            "docs/issues/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        let moved = read_rel(&tmp, "docs/issues/2026-09-13-renamed-bug.md");
+        assert!(moved.contains("See [a](other.md)."), "{moved}");
+        assert_eq!(result["outbound_links_rewritten"], 0);
+        assert!(result["outbound_links_failed"].is_null(), "{result}");
     }
 
     /// The destination's key may already name another document. Rewriting `[[oldkey]]` to it would

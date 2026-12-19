@@ -760,6 +760,22 @@ fn rewrite_text(
     (format!("{head}{new_body}"), count + links)
 }
 
+/// The text of the file at `from` that now sits at `to`, with each relative link that the move breaks
+/// pointed at the place its target is, from the place the file landed: the repair `box mv`, promote
+/// and repoint make when a file moves ([`rewrite_text`] with nothing else moving). A `#fragment` stays,
+/// a URL, an anchor and an absolute path are left alone, and so is the frontmatter. Returns the new
+/// text and the count of links rewritten; a move within one folder rewrites none.
+pub(crate) fn rewrite_relative_links(text: &str, from: &str, to: &str) -> (String, usize) {
+    rewrite_text(
+        &Rewriter::new(&[], &[]),
+        &[],
+        from,
+        to,
+        text,
+        &mut Vec::new(),
+    )
+}
+
 /// The target of every inline link `](target)` and every reference definition `[id]: target` of
 /// `body`, with its byte offset.
 fn link_targets(body: &str) -> Vec<(usize, &str)> {
