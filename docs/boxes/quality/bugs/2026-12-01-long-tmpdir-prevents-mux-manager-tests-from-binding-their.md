@@ -116,3 +116,21 @@ The operator should decide after someone measures `TMPDIR` on a real Mac.
 ## References
 
 - The fresh pilot and gate record exists only on the research branches, in commit `1023edc17` (`docs/research/2026-10-28-fresh-producer-status-pilot.md`); it is not on `experiments`. Read it with `git show 1023edc17:docs/research/2026-10-28-fresh-producer-status-pilot.md`.
+
+## Now
+
+Read-only re-check at the bytes, 2026-12-20, HEAD c1592d562 (branch experiments). Verdict: still mitigated, and the "Not done" note above understates what is left.
+
+The two tests named under "Not done" (`a_holder_that_dies_just_before_the_deadline_is_reported_gone_not_wedged`, `connect_to_mux_stops_waiting_when_the_lock_holder_dies`, both in `src/lsp/manager.rs`) never bind: they call `connect_to_mux` on a path that does not exist, and a connect error is one failed attempt in the retry loop. They are not a risk (read, not run).
+
+Tests that bind a Unix socket under `tempfile::tempdir()` and are not covered by `short_sock_dir()` or `test_mux_base()`. Lengths are arithmetic from the code (`tempdir()` adds `/.tmpXXXXXX`, 11 bytes; Linux `sun_path` limit 107), not measured. "Fits up to" is the longest TMPDIR that still binds.
+- `src/lsp/mux/process.rs:1305` (`mux.sock`, up to 87) and `:1350` (`mux-age.sock`, up to 83)
+- `src/lsp/client.rs:3486`, `:5952`, `:5985` (`mux.sock`, up to 87); `:5550`, `:5600` (`peer.sock`, up to 86); `:6035` (`init-peer.sock`, up to 81); `:4824` and `:5055` (rust-analyzer, skipped when it is missing)
+- `src/peer/server.rs:507`, `:563`, `:755`, `:785`, `:816`, `:881` and `src/peer/client.rs:118` (`peer.sock`, up to 86)
+- `src/cli/boxes/record.rs:368` (`messaging.sock`, up to 81), `src/util/fs.rs:3278` (`sock`, up to 91), `tests/mux_event_loop_cancel_repro.rs:118` (`m.sock`, up to 89)
+
+Spot-checked by reading: `process.rs:1305` and `peer/server.rs:507` put the socket under a `tempdir()`; `peer.sock` at an 88-byte TMPDIR is 109 bytes. The rest of the list is the verifier's reading and was not re-read.
+
+Exposure: the gate uses a TMPDIR of about 34 bytes and a typical macOS TMPDIR is about 49, so the failing range (about 81 to 91 bytes) is a setup the project does not use. The entry's earlier measurement filtered `lsp::manager` only, so these tests were never run at a long TMPDIR. Not re-run here.
+
+Not done: a run of the full test set at an 88-byte TMPDIR, and the change that would cover the list (`short_sock_dir()` or `test_mux_base()` in each).
