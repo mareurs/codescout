@@ -6,7 +6,7 @@ use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use super::commit::Git;
 use super::moves;
@@ -36,9 +36,8 @@ enum Spent {
 
 /// The drift guard of one command in the checkout `root`: it refuses a box commit on a spent branch
 /// ([`BranchGuard::spent_refusal`]) and says where the write goes ([`BranchGuard::say`]). A branch is
-/// spent when it holds at least one commit outside `docs/boxes` since it left the target, and each of
-/// them has a twin on the target: work that landed there as other commits, so the branch itself is
-/// not merged again. One value serves a whole command, so git is asked once, and only when a write
+/// spent when at least one of its commits outside `docs/boxes` landed on the target as another
+/// commit, and none of the rest is work the target lacks: the branch itself is not merged again. One value serves a whole command, so git is asked once, and only when a write
 /// needs the answer.
 pub(super) struct BranchGuard<'a> {
     root: &'a Path,
@@ -258,8 +257,14 @@ const PLAIN_DIFF: [&str; 8] = [
 /// from that folder, so a project below the top leaves out its own boxes and no others.
 const CODE: [&str; 2] = [":(top)", ":(exclude)docs/boxes"];
 
-/// The code commits of this branch when each of them has a twin on `target`; 0 when there is no
-/// code commit, no merge base, one commit without a proven twin, or a merge with code of its own.
+/// The code commits of this branch when it is spent; 0 when it is not: no commit landed on `target`,
+/// one has no proven twin there ([`paired`]), a merge holds code of its own, or there is no merge
+/// base.
+///
+/// What the comparison cannot see: a landed commit that the target reverted later still counts as
+/// landed; a squash of several commits reads as not spent; a branch rebased after its commits
+/// landed reads as copies, so it is not spent; one line added at another place of a file still
+/// matches.
 fn spent_commits(root: &Path, target: &str) -> Result<usize> {
     let git = Git::new(root);
     let found = git.run(&["merge-base", "HEAD", target], None)?;
@@ -283,10 +288,11 @@ fn spent_commits(root: &Path, target: &str) -> Result<usize> {
     if files.is_empty() {
         return Ok(0);
     }
-    let (commits, ours) = patch_ids(&git, &range, &files)?;
-    let (_, theirs) = patch_ids(&git, &format!("{base}..{target}"), &files)?;
-    let spent = all_twinned(commits, ours, theirs) && !merges_add_code(&git, &range)?;
-    Ok(if spent { commits } else { 0 })
+    let ours = changes(&git, &range, &files)?;
+    let theirs = changes(&git, &format!("{base}..{target}"), &files)?;
+    let found = paired(&ours, &theirs);
+    let spent = found.landed > 0 && found.unique == 0 && !merges_add_code(&git, &range)?;
+    Ok(if spent { ours.len() } else { 0 })
 }
 
 /// Whether a merge commit of `range` holds code that none of its parents has: a conflict resolved by
@@ -301,29 +307,67 @@ fn merges_add_code(git: &Git, range: &str) -> Result<bool> {
     Ok(!stdout_of("log", git.run(&args, None)?)?.is_empty())
 }
 
-/// Whether each of `commits` commits, whose patch IDs are `ours`, has a twin of its own among
-/// `theirs`: two commits with one ID need two. A commit with no patch ID has no proven twin.
-fn all_twinned(commits: usize, ours: Vec<String>, theirs: Vec<String>) -> bool {
-    let mut free: BTreeMap<String, usize> = BTreeMap::new();
-    for id in theirs {
-        *free.entry(id).or_default() += 1;
-    }
-    commits > 0
-        && ours.len() == commits
-        && ours.iter().all(|id| match free.get_mut(id) {
-            Some(n) if *n > 0 => {
-                *n -= 1;
-                true
-            }
-            _ => false,
-        })
+/// One commit: its patch ID, when it has one, and its committer date in seconds.
+struct Change {
+    id: Option<String>,
+    at: i64,
 }
 
-/// The commits of `range` that change one of `files` (paths from the top of the repository): how
-/// many, and the zero-context patch ID of each that has one. Zero context, because the lines around
-/// a change differ between a commit and its twin as soon as another edit landed beside it.
-fn patch_ids(git: &Git, range: &str, files: &BTreeSet<&[u8]>) -> Result<(usize, Vec<String>)> {
-    let mut args = vec!["log", "--no-merges", "--full-history", "--format=commit %H"];
+/// What the commits of a branch are to the target.
+#[derive(Default)]
+struct Paired {
+    /// Commits whose twin on the target is as new or newer: their change landed there.
+    landed: usize,
+    /// Commits whose twin is older: the branch took the change from the target.
+    copies: usize,
+    /// Commits with no twin of their own.
+    unique: usize,
+}
+
+/// Pair each commit of `ours` with one commit of `theirs` that has its patch ID, landings first: a
+/// copy never takes the twin of a landed commit. A commit with no patch ID has no proven twin.
+fn paired(ours: &[Change], theirs: &[Change]) -> Paired {
+    let mut by_id: BTreeMap<&str, (Vec<i64>, Vec<i64>)> = BTreeMap::new();
+    let mut found = Paired::default();
+    for c in ours {
+        match &c.id {
+            Some(id) => by_id.entry(id).or_default().0.push(c.at),
+            None => found.unique += 1,
+        }
+    }
+    for c in theirs {
+        if let Some(sides) = c.id.as_deref().and_then(|id| by_id.get_mut(id)) {
+            sides.1.push(c.at);
+        }
+    }
+    for (mut mine, mut twins) in by_id.into_values() {
+        mine.sort_unstable();
+        twins.sort_unstable();
+        // Both oldest first, each twin for the oldest commit that is left: the most landings.
+        let mut landed = 0;
+        for twin in &twins {
+            if mine.get(landed).is_some_and(|at| at <= twin) {
+                landed += 1;
+            }
+        }
+        let copies = (mine.len() - landed).min(twins.len() - landed);
+        found.landed += landed;
+        found.copies += copies;
+        found.unique += mine.len() - landed - copies;
+    }
+    found
+}
+
+/// The commits of `range` that change one of `files` (paths from the top of the repository), each
+/// with its zero-context patch ID. Zero context, because the lines around a change differ between a
+/// commit and its twin as soon as another edit landed beside it.
+fn changes(git: &Git, range: &str, files: &BTreeSet<&[u8]>) -> Result<Vec<Change>> {
+    let mut args = vec![
+        "log",
+        "--no-merges",
+        "--full-history",
+        "--format=commit %H %ct",
+    ];
     args.extend(["-p", "-U0", "--inter-hunk-context=0", "--full-index"]);
     args.extend(PLAIN_DIFF);
     args.extend([range, "--stdin"]);
@@ -344,17 +388,37 @@ fn patch_ids(git: &Git, range: &str, files: &BTreeSet<&[u8]>) -> Result<(usize, 
         }
     }
     let log = stdout_of("log", git.run_input(&args, None, &paths)?)?;
+    // Verbatim: an ID that leaves white space out takes a line inside a block for the same line
+    // after it.
+    let mut ids = ids_of(git, "--verbatim", &log)?;
     // Each line of a patch opens with another word or sign, so this one is the format's own.
-    let commits = log
-        .split(|b| *b == b'\n')
-        .filter(|line| line.starts_with(b"commit "))
-        .count();
-    let ids = git.run_input(&["patch-id", "--stable"], None, &log)?;
-    let ids = String::from_utf8_lossy(&stdout_of("patch-id", ids)?)
+    log.split(|b| *b == b'\n')
+        .filter_map(|line| line.strip_prefix(b"commit "))
+        .map(|line| {
+            let line = String::from_utf8_lossy(line);
+            let (sha, at) = line.split_once(' ').unwrap_or((&line, ""));
+            Ok(Change {
+                id: ids.remove(sha),
+                at: at.parse().context("git log gives no committer date")?,
+            })
+        })
+        .collect()
+}
+
+/// The patch IDs `git patch-id <option>` gives the patches of `log`, by commit.
+fn ids_of(git: &Git, option: &str, log: &[u8]) -> Result<BTreeMap<String, String>> {
+    let out = git.run_input(&["patch-id", option], None, log)?;
+    // git answers an option it does not know with its usage and this code.
+    anyhow::ensure!(
+        out.status.code() != Some(129),
+        "git patch-id does not know {option}"
+    );
+    let ids = String::from_utf8_lossy(&stdout_of("patch-id", out)?)
         .lines()
-        .filter_map(|line| line.split(' ').next().map(str::to_string))
+        .filter_map(|line| line.split_once(' '))
+        .map(|(id, sha)| (sha.to_string(), id.to_string()))
         .collect();
-    Ok((commits, ids))
+    Ok(ids)
 }
 
 /// The stdout of the run `out` of `git <verb>`, or an error with what git said.
@@ -518,15 +582,20 @@ pub(super) mod tests {
     }
 
     // mutation: a commit with no patch ID is left out of the comparison, so the others alone make
-    // the branch spent; or no code commit at all does.
+    // the branch spent; or it has a twin in a commit of the target that has none either.
     #[test]
     fn a_code_commit_with_no_patch_id_is_unique() {
-        let ids = |all: &[&str]| all.iter().map(|id| id.to_string()).collect::<Vec<_>>();
-        assert!(all_twinned(2, ids(&["a", "b"]), ids(&["b", "a", "c"])));
-        assert!(!all_twinned(3, ids(&["a", "b"]), ids(&["a", "b"])));
-        assert!(!all_twinned(2, ids(&["a", "b"]), ids(&["a"])));
-        assert!(!all_twinned(0, Vec::new(), ids(&["a"])));
-        assert!(!all_twinned(1, Vec::new(), Vec::new()));
+        let seen = |ids: &[Option<&str>]| -> Vec<Change> {
+            let id = |id: &Option<&str>| id.map(str::to_string);
+            ids.iter().map(|i| Change { id: id(i), at: 1 }).collect()
+        };
+        let got = paired(&seen(&[Some("a"), None]), &seen(&[Some("a"), None]));
+        assert_eq!((got.landed, got.copies, got.unique), (1, 0, 1));
+        let got = paired(
+            &seen(&[Some("a"), Some("b")]),
+            &seen(&[Some("b"), Some("a")]),
+        );
+        assert_eq!((got.landed, got.copies, got.unique), (2, 0, 0));
     }
 
     // mutation: two unrelated histories are an error, or spent.
@@ -759,6 +828,118 @@ pub(super) mod tests {
         commit_file(root, "code.txt", &add(&[2, 7]));
         git_at(root, &["checkout", "-q", "work"]);
         assert!(refusal_at(root).unwrap().contains(" its 2 code commit(s)"));
+    }
+
+    /// [`commit_file`] with the committer date `at` (seconds).
+    fn commit_at(root: &Path, at: u32, rel: &str, text: &str) {
+        commit_file(root, rel, text);
+        let out = std::process::Command::new("git")
+            .current_dir(root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false", "commit", "-q"])
+            .args(["--amend", "--no-edit", "--no-verify"])
+            .env("GIT_COMMITTER_DATE", format!("@{at} +0000"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    /// Commit `text` as `rel` on `work` at `ours` and on `dev` at `theirs`; leave `work` out.
+    fn twins(root: &Path, rel: &str, ours: u32, theirs: u32) {
+        commit_at(root, ours, rel, "same\n");
+        git_at(root, &["checkout", "-q", "dev"]);
+        commit_at(root, theirs, rel, "same\n");
+        git_at(root, &["checkout", "-q", "work"]);
+    }
+
+    // mutation: a commit copied from the target counts as one that landed there; or it counts as
+    // unique, so a landed commit beside it does not make the branch spent.
+    #[test]
+    fn a_copy_from_the_target_is_neither_landed_nor_unique() {
+        const DAY: u32 = 86_400;
+        let day = |n: u32| 1_700_000_000 + n * DAY;
+        let f = repo_after(branch_off);
+        let root = f.t.repo.path();
+        twins(root, "copied.txt", day(2), day(1));
+        assert_eq!(refusal_at(root), None, "copies only");
+        twins(root, "landed.txt", day(3), day(4));
+        assert!(refusal_at(root).is_some(), "a copy and a landed commit");
+        commit_at(root, day(5), "unique.txt", "x\n");
+        assert_eq!(
+            refusal_at(root),
+            None,
+            "a copy, a landed one and a unique one"
+        );
+
+        let f = repo_after(branch_off);
+        let root = f.t.repo.path();
+        twins(root, "copied.txt", day(2), day(1));
+        commit_at(root, day(5), "unique.txt", "x\n");
+        assert_eq!(refusal_at(root), None, "a copy and a unique commit");
+        // One second on both sides is a landing.
+        let f = repo_after(branch_off);
+        twins(f.t.repo.path(), "landed.txt", day(1), day(1));
+        assert!(refusal_at(f.t.repo.path()).is_some(), "equal dates");
+    }
+
+    // mutation: a twin goes to the first commit that asks, so a copy takes the twin of a landed
+    // commit; or one twin serves a landing and a copy.
+    #[test]
+    fn a_twin_serves_a_landing_before_a_copy() {
+        let seen = |dates: &[i64]| -> Vec<Change> {
+            let id = || Some("a".to_string());
+            dates
+                .iter()
+                .map(|at| Change { id: id(), at: *at })
+                .collect()
+        };
+        for (ours, theirs, count) in [
+            (&[5, 1][..], &[3, 2][..], (1, 1, 0)),
+            (&[1, 5][..], &[3][..], (1, 0, 1)),
+            (&[1, 2][..], &[2, 3][..], (2, 0, 0)),
+            (&[3, 1][..], &[1, 3][..], (2, 0, 0)),
+            (&[4, 5][..], &[1][..], (0, 1, 1)),
+            (&[][..], &[1][..], (0, 0, 0)),
+        ] {
+            let got = paired(&seen(ours), &seen(theirs));
+            assert_eq!(
+                (got.landed, got.copies, got.unique),
+                count,
+                "{ours:?} {theirs:?}"
+            );
+        }
+    }
+
+    // mutation: the patch IDs leave white space out, so a line that moved into another block reads
+    // as landed.
+    #[test]
+    fn a_line_at_another_indent_is_not_the_same_change() {
+        let f = repo_after(branch_off);
+        let root = f.t.repo.path();
+        let base = "if a {\n    b();\n}\nc();\n";
+        for branch in ["dev", "work"] {
+            git_at(root, &["checkout", "-q", branch]);
+            commit_file(root, "x.rs", base);
+        }
+        commit_file(root, "x.rs", "if a {\n    b();\n    log();\n}\nc();\n");
+        git_at(root, &["checkout", "-q", "dev"]);
+        commit_file(root, "x.rs", "if a {\n    b();\n}\nlog();\nc();\n");
+        git_at(root, &["checkout", "-q", "work"]);
+        assert_eq!(refusal_at(root), None);
+    }
+
+    // mutation: a git without the option gives no ID and no error, so every commit reads as unique
+    // and nobody is told that the check did not run.
+    #[test]
+    fn a_git_without_the_patch_id_option_is_an_error() {
+        let f = repo_after(spend);
+        let git = Git::new(f.t.repo.path());
+        let why = ids_of(&git, "--no-such-option", b"").unwrap_err();
+        assert_eq!(
+            one_line(&why),
+            "git patch-id does not know --no-such-option"
+        );
+        assert!(ids_of(&git, "--verbatim", b"").unwrap().is_empty());
     }
 
     // mutation: a target that names no commit gives a line for each question asked of it.
