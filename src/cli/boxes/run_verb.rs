@@ -537,6 +537,7 @@ pub(super) fn run_and_commit_to(
         lock: Lock::Take,
         guard: &guard,
     };
+    guard.wrote(&ran.created);
     let code = land(&landing, &ran, out, reason);
     if !ran.created.is_empty() {
         guard.say(out);
@@ -565,7 +566,14 @@ fn land(
         // The files are written: a record that failed is said with the lines that commit them,
         // never a `NOT DONE`.
         Step::NotRecorded(why) => {
-            say_not_recorded(out, landing.key, landing.verb, &why, &ran.created);
+            say_not_recorded(
+                out,
+                landing.guard,
+                landing.key,
+                landing.verb,
+                &why,
+                &ran.created,
+            );
             ran.code
         }
         Step::Line => ran.code,
@@ -643,6 +651,7 @@ pub(super) fn run_box_and_commit_to(
     // is the highest, so a failed step is never hidden by a later one that succeeds.
     let mut code = ran.code;
     let guard = BranchGuard::new(root);
+    guard.wrote(&ran.created);
     for (key, dir, schema) in &homes {
         let Some(paths) = groups.remove(dir.as_str()) else {
             continue;
@@ -700,6 +709,11 @@ fn say_failed_verb(ran: &VerbRun, out: &mut dyn std::io::Write) {
 /// is for the row).
 pub(super) fn commit_reason(result: &Result<CommitOutcome>) -> String {
     match result {
+        // One line: the remedy under a refusal of the drift guard is for the person.
+        Ok(CommitOutcome::Failed { reason, .. }) if super::guard::is_refusal(reason) => {
+            let first = reason.lines().next().unwrap_or_default();
+            format!("not committed: {first}")
+        }
         Ok(CommitOutcome::Failed { reason, .. }) => format!("not committed: {reason}"),
         Ok(CommitOutcome::CommitStands { reason, .. }) => {
             format!("commit step failed after the commit succeeded: {reason}")
@@ -1522,10 +1536,14 @@ mod tests {
                 reason.starts_with("not committed: work is spent: "),
                 "{reason}"
             );
-            assert_eq!(
-                out,
-                format!("{reason}\n  {file} (left in the working tree)\n")
+            assert_eq!(reason.lines().count(), 1, "a row is one line: {reason}");
+            assert!(
+                reason.ends_with(&format!("left in the working tree: {file}")),
+                "{reason}"
             );
+            let remedy = out.strip_prefix(&format!("{reason}\n")).expect(&out);
+            assert_eq!(remedy.lines().count(), 1, "{out}");
+            assert!(remedy.contains(" switch dev && "), "{out}");
         }
         assert_eq!(t.g(&["rev-parse", "HEAD"]), head);
         assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");

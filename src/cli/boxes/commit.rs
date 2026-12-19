@@ -75,10 +75,6 @@ impl<'a> Git<'a> {
 }
 
 impl Git<'_> {
-    pub(super) fn root(&self) -> &Path {
-        self.root
-    }
-
     /// Run `git -C <root> <args>`; `index` becomes `GIT_INDEX_FILE`. An error is a failure to start.
     pub(super) fn run(&self, args: &[&str], index: Option<&Path>) -> Result<Output> {
         self.command(args, index).output().context("cannot run git")
@@ -582,7 +578,10 @@ fn commit_with(
     if let Err((why, _)) = new_entry_paths(git.root, dir, run) {
         return no(why, &paths);
     }
-    if let Some(reason) = guard.spent_refusal() {
+    guard.wrote(&paths);
+    if let Some(reason) = guard.refusal() {
+        // The reason names the paths, with what takes them to the target.
+        let paths = Vec::new();
         return Ok(CommitOutcome::Failed { reason, paths });
     }
     // The commit this one is built on. Everything below reads it, never `HEAD` again: a peer's
@@ -1287,7 +1286,12 @@ pub(super) mod tests {
             panic!("the commit is refused");
         };
         assert!(reason.starts_with("work is spent: "), "{reason}");
-        assert_eq!(paths, vec![path.clone()]);
+        assert_eq!(paths, Vec::<String>::new(), "the reason names them");
+        let first = reason.lines().next().unwrap();
+        assert!(
+            first.ends_with(&format!("left in the working tree: {path}")),
+            "{reason}"
+        );
         assert_eq!(t.state(), before);
         assert!(t.repo.path().join(&path).is_file());
         // A verb that made no file wrote nothing to refuse.

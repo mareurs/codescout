@@ -690,6 +690,8 @@ pub(super) async fn rewrite(
     notes: &mut dyn Write,
 ) -> Outcome {
     let root = door.root();
+    let guard = BranchGuard::new(root);
+    guard.before_write();
     let entry = rw.entry.as_str();
     let change = rw.change.as_ref();
     let (subject, located, plan, held, current_tags) = match load_collection_lenient(root, key) {
@@ -784,6 +786,7 @@ pub(super) async fn rewrite(
                     key,
                     gitignore_added,
                     gitignore_dirty(root, gitignore_added),
+                    &guard,
                 ),
             );
         }
@@ -832,7 +835,7 @@ pub(super) async fn rewrite(
                 Err(e) => {
                     return refused(
                         json,
-                        &with_gitignore_note(refusal_of(e), key, gitignore_added, gitignore_dirty(root, gitignore_added)),
+                        &with_gitignore_note(refusal_of(e), key, gitignore_added, gitignore_dirty(root, gitignore_added), &guard),
                     )
                 }
             };
@@ -892,18 +895,24 @@ pub(super) async fn rewrite(
             gitignore_added,
         )
     });
-    let guard = BranchGuard::new(root);
+    if let Some(step) = &attach {
+        step.tell(&guard);
+    }
     let Some(change) = change else {
-        if attach.as_ref().is_some_and(|step| step.wrote) {
+        if attach
+            .as_ref()
+            .is_some_and(|step| step.wrote || !step.committed().is_empty())
+        {
             guard.say(notes);
         }
         let out = unchanged_answer(json, key, &entry_key, &rel);
         return match &attach {
-            Some(step) => with_files(out, json, step, key, &entry_key, &rel, false, true),
+            Some(step) => with_files(out, json, step, key, &entry_key, &rel, false, true, &guard),
             None => out,
         };
     };
     let verb = change.verb().name();
+    guard.again(rec.redo(key, verb, entry, &entry_key));
     let step = match plan {
         Some((dir, schema, pre)) => {
             let landing = Landing {
@@ -936,15 +945,22 @@ pub(super) async fn rewrite(
     let out = match step {
         Step::Pending => pending_answer_with(json, key, &entry_key, &rel, &size),
         Step::NotRecorded(why) => {
-            say_not_recorded(notes, key, verb, &why, std::slice::from_ref(&rel));
-            changed(json, key, verb, &entry_key, &rels, size)
+            // The answer names the files, with the line or the refusal.
+            let by_hand = match guard.refuses() {
+                true => &[][..],
+                false => std::slice::from_ref(&rel),
+            };
+            say_not_recorded(notes, &guard, key, verb, &why, by_hand);
+            changed(json, key, verb, &entry_key, &rels, size, &guard)
         }
         // `Commit` is for new files: a changed entry is never committed here.
-        Step::Line | Step::Commit(_) => changed(json, key, verb, &entry_key, &rels, size),
+        Step::Line | Step::Commit(_) => changed(json, key, verb, &entry_key, &rels, size, &guard),
     };
     guard.say(notes);
     match &attach {
-        Some(step) => with_files(out, json, step, key, &entry_key, &rel, true, batched),
+        Some(step) => with_files(
+            out, json, step, key, &entry_key, &rel, true, batched, &guard,
+        ),
         None => out,
     }
 }
@@ -979,12 +995,13 @@ fn with_files(
     rel: &str,
     entry_changed: bool,
     line_for_files: bool,
+    guard: &BranchGuard<'_>,
 ) -> Outcome {
     let failed = step.failed.as_ref();
     if let (Some(r), false) = (failed, entry_changed || step.wrote) {
         return refused(
             json,
-            &with_gitignore_note(r.clone(), key, step.gitignore, step.gitignore_dirty),
+            &with_gitignore_note(r.clone(), key, step.gitignore, step.gitignore_dirty, guard),
         );
     }
     let failed = failed.map(|r| match entry_changed {
@@ -997,7 +1014,7 @@ fn with_files(
         },
         false => r.clone(),
     });
-    let (lines, fields) = step.answer(key, entry_key, line_for_files);
+    let (lines, fields) = step.answer(key, entry_key, line_for_files, guard);
     let mut code = out.code;
     let stdout = if json {
         let mut done: Value = serde_json::from_str(out.stdout.trim_end()).unwrap_or(Value::Null);
@@ -1165,6 +1182,7 @@ mod tests {
         BATCHED_README, CACHE, GOAL_AND_NOW,
     };
     use super::*;
+    use crate::cli::boxes::guard::tests::no_guard;
     use crate::librarian::lifecycle::file_contract::PlannedFile;
     use crate::memory::intent::boxes::{box_close, box_set};
     use serde_json::json;
@@ -3924,6 +3942,7 @@ mod tests {
             CACHE,
             false,
             true,
+            &no_guard(),
         );
         assert_eq!(after.code, 1, "{after:?}");
         assert!(
@@ -3939,6 +3958,7 @@ mod tests {
             CACHE,
             false,
             true,
+            &no_guard(),
         );
         assert_eq!(before.code, 2, "{before:?}");
     }

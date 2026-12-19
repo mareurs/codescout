@@ -1,17 +1,22 @@
 //! The drift guard: it refuses a box commit on a spent branch and says when a checkout is off the
 //! target branch, or behind its box layout. Every command that writes a box makes one
-//! [`BranchGuard`].
+//! [`BranchGuard`], tells it what it wrote, and asks it for the line that commits that.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
 use super::commit::Git;
-use super::moves;
+use super::moves::{self, MoveRecord};
+use super::new::{is_at_root, quoted_root};
+use super::promote::quoted;
+use super::record::{commit_line, commit_line_from};
 use super::target::resolve_target;
 use crate::cli::hot_view::one_line;
+use crate::librarian::lifecycle::layout::BOXES_DIR;
+use crate::util::path_security::is_linked_worktree;
 
 /// Where a checkout stands against the target branch.
 enum Place {
@@ -34,16 +39,48 @@ enum Spent {
     NoTarget,
 }
 
+/// How a path a write left in the working tree gets to the target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// An entry: a new file is moved and committed there, a changed one is restored here and the
+    /// verb runs again there ([`Redo`]).
+    Entry,
+    /// A shared file this write changed beside the entry (`.gitignore`, a readme): the change itself
+    /// is carried over.
+    Carried,
+    /// A local file git ignores: it is moved and not committed.
+    Hidden,
+}
+
+/// What makes the change of an entry again on the target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Redo {
+    /// `codescout box <key> <words>`, whole.
+    Line { key: String, words: Vec<String> },
+    /// The verb `verb` on `entry` of the box `key`. The text of that call came from stdin or a file, so
+    /// no line can hold it.
+    Same {
+        key: String,
+        verb: String,
+        entry: String,
+    },
+}
+
 /// The drift guard of one command in the checkout `root`: it refuses a box commit on a spent branch
-/// ([`BranchGuard::spent_refusal`]) and says where the write goes ([`BranchGuard::say`]). A branch is
+/// ([`BranchGuard::refusal`]) and says where the write goes ([`BranchGuard::say`]). A branch is
 /// spent when at least one of its commits outside `docs/boxes` landed on the target as another
-/// commit, and none of the rest is work the target lacks: the branch itself is not merged again. One value serves a whole command, so git is asked once, and only when a write
-/// needs the answer.
+/// commit, and none of the rest is work the target lacks: the branch itself is not merged again.
+/// One value serves a whole command, so git is asked once, and only when a write needs the answer.
 pub(super) struct BranchGuard<'a> {
     root: &'a Path,
     place: OnceCell<Place>,
     spent: OnceCell<Spent>,
-    /// A commit step gave the refusal, so no note repeats it.
+    /// The tracked files that differed from `HEAD` before the write; `None` when git was not asked
+    /// or could not say.
+    held: OnceCell<Option<BTreeSet<String>>>,
+    left: RefCell<Vec<(String, Way)>>,
+    redo: RefCell<Vec<Redo>>,
+    /// The refusal was given whole, so nothing repeats the remedy.
     told: Cell<bool>,
 }
 
@@ -53,8 +90,15 @@ impl<'a> BranchGuard<'a> {
             root,
             place: OnceCell::new(),
             spent: OnceCell::new(),
+            held: OnceCell::new(),
+            left: RefCell::default(),
+            redo: RefCell::default(),
             told: Cell::new(false),
         }
+    }
+
+    pub(super) fn root(&self) -> &'a Path {
+        self.root
     }
 
     fn place(&self) -> &Place {
@@ -71,41 +115,287 @@ impl<'a> BranchGuard<'a> {
             })
     }
 
-    /// Why a box commit is refused here: the branch is spent, or the target cannot be told (an
-    /// unknown target is not "no target"). `None` lets the commit go on, also when git cannot answer.
-    pub(super) fn spent_refusal(&self) -> Option<String> {
-        let why = self.refusal_text();
-        self.told.set(self.told.get() || why.is_some());
-        why
+    /// Call it before a verb that changes a file which can exist already writes: on a spent branch
+    /// the remedy restores a changed file, and must know which ones held earlier changes.
+    pub(super) fn before_write(&self) {
+        if self.refuses() {
+            self.held.get_or_init(|| changed_files(self.root).ok());
+        }
     }
 
-    fn refusal_text(&self) -> Option<String> {
-        let (branch, target) = match self.place() {
-            Place::Quiet => return None,
-            Place::Unknown(why) => {
-                return Some(format!(
-                    "the target branch is unknown: {why}; the write stays in the working tree; \
-                     repair that, then file again"
-                ))
+    /// [`BranchGuard::before_write`] for a caller that knows no file held other changes.
+    pub(super) fn nothing_held(&self) {
+        let _ = self.held.set(Some(BTreeSet::new()));
+    }
+
+    /// The command wrote these entry files.
+    pub(super) fn wrote<S: AsRef<str>>(&self, rels: &[S]) {
+        for rel in rels {
+            self.leave(rel.as_ref(), Way::Entry);
+        }
+    }
+
+    /// The command changed the shared file `rel` beside its entry.
+    pub(super) fn carries(&self, rel: &str) {
+        self.leave(rel, Way::Carried);
+    }
+
+    /// The command made the local file `rel`, which git ignores.
+    pub(super) fn hides(&self, rel: &str) {
+        self.leave(rel, Way::Hidden);
+    }
+
+    fn leave(&self, rel: &str, way: Way) {
+        let mut left = self.left.borrow_mut();
+        if !left.iter().any(|(r, _)| r == rel) {
+            left.push((rel.to_string(), way));
+        }
+    }
+
+    /// What makes a change of an entry again, for the remedy.
+    pub(super) fn again(&self, redo: Redo) {
+        let mut all = self.redo.borrow_mut();
+        if !all.contains(&redo) {
+            all.push(redo);
+        }
+    }
+
+    /// Why a box commit is refused here, on one line and with no remedy: the branch is spent, or the
+    /// target cannot be told (an unknown target is not "no target"). `None` lets the commit go on,
+    /// also when git cannot answer.
+    pub(super) fn cause(&self) -> Option<String> {
+        match self.place() {
+            Place::Quiet => None,
+            Place::Unknown(why) => Some(format!("{UNKNOWN}: {why}")),
+            Place::Off { branch, target } => match self.spent(target) {
+                Spent::Yes(n) => Some(format!(
+                    "{branch}{SPENT}its {n} code commit(s) are all on {target}"
+                )),
+                Spent::No | Spent::Unchecked(_) | Spent::NoTarget => None,
+            },
+        }
+    }
+
+    /// Change the advice of each stuck path to commit it by hand where that commit is refused.
+    pub(super) fn settle_stuck(&self, stuck: &mut [(String, String)]) {
+        if stuck.is_empty() {
+            return;
+        }
+        let Some(cause) = self.cause() else { return };
+        for (path, why) in stuck {
+            if let Some((what, _)) = why.split_once("; commit ") {
+                *why = format!("{what}; {cause}: carry {path} to the target branch by hand");
             }
-            Place::Off { branch, target } => (branch, target),
+        }
+    }
+
+    pub(super) fn refuses(&self) -> bool {
+        self.cause().is_some()
+    }
+
+    /// The short cause of a refusal, for a list of causes.
+    pub(super) fn short_cause(&self) -> Option<&'static str> {
+        self.cause()?;
+        Some(match self.place() {
+            Place::Unknown(_) => "target branch unknown",
+            Place::Quiet | Place::Off { .. } => "branch spent",
+        })
+    }
+
+    /// The refusal of a box commit, or `None`: the first line says why and names what is left in the
+    /// working tree, the lines after it are the commands that take it to the target. A second call gives
+    /// the cause alone: the remedy covers everything the command wrote, once.
+    pub(super) fn refusal(&self) -> Option<String> {
+        let cause = self.cause()?;
+        if self.told.replace(true) {
+            return Some(cause);
+        }
+        let left = self.left.borrow();
+        let paths: Vec<&str> = left
+            .iter()
+            .filter(|(_, way)| *way != Way::Hidden)
+            .map(|(rel, _)| rel.as_str())
+            .collect();
+        let named = match paths.is_empty() {
+            true => "the write stays in the working tree".to_string(),
+            false => format!("left in the working tree: {}", paths.join(", ")),
         };
-        let Spent::Yes(n) = self.spent(target) else {
-            return None;
+        let Place::Off { target, .. } = self.place() else {
+            return Some(format!(
+                "{cause}; {named}; repair that file, then commit what is left"
+            ));
         };
-        let remedy = if is_linked(&Git::new(self.root)) {
-            format!(
-                "file the entry from the main checkout, or merge {branch} into {target} and remove \
-                 this worktree"
-            )
-        } else {
-            let local = target.strip_prefix("origin/").unwrap_or(target);
-            format!("switch to {local}, then file again")
+        let mut lines = vec![format!("{cause}; {named}")];
+        lines.extend(self.remedy(target));
+        Some(lines.join("\n"))
+    }
+
+    /// [`commit_line`] for the files `rels` the command wrote, or the refusal.
+    pub(super) fn commit_line(
+        &self,
+        key: &str,
+        verb: &str,
+        entry: &str,
+        rels: &[&str],
+    ) -> Result<String, String> {
+        self.wrote(rels);
+        match self.refusal() {
+            Some(why) => Err(why),
+            None => commit_line(key, verb, entry, rels),
+        }
+    }
+
+    /// The lines that take what is left to `target`: commands, and a comment for what no command can
+    /// do without the loss of a text.
+    fn remedy(&self, target: &str) -> Vec<String> {
+        let git = Git::new(self.root);
+        let local = target.strip_prefix("origin/").unwrap_or(target);
+        let there = there(&git, local);
+        let moved = moves_ahead(self.root, target);
+        let at_root = std::env::current_dir().is_ok_and(|cwd| is_at_root(self.root, &cwd));
+        let here = match at_root {
+            true => "git".to_string(),
+            false => format!("git -C {}", quoted_root(self.root)),
         };
-        Some(format!(
-            "{branch} is spent: its {n} code commit(s) are all on {target}; the write stays in the \
-             working tree; {remedy}"
-        ))
+        // A path of this checkout as a shell command outside git names it.
+        let from = |rel: &str| match at_root {
+            true => quoted(rel),
+            false => quoted_root(&self.root.join(rel)),
+        };
+        let (mut first, mut steps, mut by_hand) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut restore, mut commit, mut folders) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut patch, mut lost) = (Vec::new(), Vec::new());
+        let dir = match &there {
+            There::Switch => None,
+            There::Checkout { dir, on } => {
+                if let Some(on) = on {
+                    first.push(format!(
+                        "# {} is on {on}: switch it to {local} first",
+                        dir.display()
+                    ));
+                }
+                Some(dir.as_path())
+            }
+            There::Nowhere => {
+                return vec![format!(
+                    "# take what is left to a checkout on {local} and commit it there"
+                )]
+            }
+        };
+        for (rel, way) in self.left.borrow().iter() {
+            let to = path_there(rel, &moved);
+            let tracked = *way != Way::Hidden && is_in(&git, "HEAD", rel);
+            if tracked {
+                let below = format!("{rel}/");
+                let holds = |held: &BTreeSet<String>| {
+                    held.iter().any(|h| h == rel || h.starts_with(&below))
+                };
+                if self.held.get().and_then(Option::as_ref).is_none_or(holds) {
+                    by_hand.push(format!(
+                        "# {rel} held uncommitted changes before this write: carry its changes to \
+                         {local} by hand ({here} diff -- {})",
+                        quoted(rel)
+                    ));
+                } else if *way == Way::Carried {
+                    commit.push(rel.clone());
+                    if dir.is_some() {
+                        patch.push(quoted(rel));
+                    }
+                } else {
+                    restore.push(quoted(rel));
+                    if !is_in(&git, target, &to) {
+                        lost.push((rel.clone(), to));
+                    }
+                }
+                continue;
+            }
+            let taken = match dir {
+                Some(dir) => dir.join(&to).exists(),
+                None => is_in(&git, target, &to),
+            };
+            if taken {
+                by_hand.push(format!(
+                    "# {to} is on {local} already: carry the text of {rel} there by hand"
+                ));
+                continue;
+            }
+            // A switch brings an untracked file along; only a file whose folder moved has a step.
+            if dir.is_some() || to != *rel {
+                let dest = dir.map_or_else(|| PathBuf::from(&to), |dir| dir.join(&to));
+                let folder = dest.parent().unwrap_or(Path::new("")).to_path_buf();
+                if !folder.exists() && !folders.contains(&folder) {
+                    folders.push(folder);
+                }
+                steps.push(format!("mv -n -- {} {}", from(rel), quoted_root(&dest)));
+            }
+            if *way != Way::Hidden {
+                commit.push(to);
+            }
+        }
+        if !folders.is_empty() {
+            let all: Vec<String> = folders.iter().map(|f| quoted_root(f)).collect();
+            steps.insert(0, format!("mkdir -p -- {}", all.join(" ")));
+        }
+        if let (Some(dir), false) = (dir, patch.is_empty()) {
+            let all = patch.join(" ");
+            steps.push(format!(
+                "{here} diff --binary -- {all} | git -C {} apply",
+                quoted_root(dir)
+            ));
+            steps.push(format!("{here} restore -- {all}"));
+        }
+        let mut commit_it = None;
+        if !commit.is_empty() {
+            let rels: Vec<&str> = commit.iter().map(String::as_str).collect();
+            let (key, entry) = filed_as(&commit);
+            match commit_line(&key, "add", &entry, &rels) {
+                Ok(line) => {
+                    commit_it = Some(match (dir, at_root) {
+                        (Some(dir), _) => commit_line_from(&line, dir, Path::new(""), false),
+                        (None, true) => line,
+                        (None, false) => commit_line_from(&line, self.root, Path::new(""), false),
+                    })
+                }
+                Err(why) => by_hand.push(format!("# no commit line: {why}")),
+            }
+        }
+        let mut start = Vec::new();
+        if !restore.is_empty() {
+            start.push(format!("{here} restore -- {}", restore.join(" ")));
+        }
+        // The files move before the switch, so git takes the folder they leave with it.
+        start.extend(steps);
+        if dir.is_none() && !(commit.is_empty() && restore.is_empty()) {
+            start.push(format!("{here} switch {}", quoted(local)));
+        }
+        start.extend(commit_it);
+        if !start.is_empty() {
+            first.push(start.join(" && "));
+        }
+        if !restore.is_empty() {
+            for (rel, to) in &lost {
+                let entry = stem(rel);
+                first.push(format!(
+                    "# {to} is not on {local}: codescout box find {entry} names the box it is in \
+                     there"
+                ));
+            }
+            let run_in = match dir {
+                Some(dir) => Some(dir),
+                None => (!at_root).then_some(self.root),
+            };
+            let known = lost.is_empty();
+            first.extend(self.redo.borrow().iter().map(|redo| {
+                let line = redo.line(&moved, known);
+                match (run_in, line.strip_prefix("# ")) {
+                    (None, _) => line,
+                    (Some(dir), Some(words)) => format!("# in {}: {words}", dir.display()),
+                    (Some(dir), None) => format!("cd {} && {line}", quoted_root(dir)),
+                }
+            }));
+        }
+        first.extend(by_hand);
+        first
     }
 
     /// The notes of a write: the checkout is not on the target, the spent check did not run, and the
@@ -142,20 +432,184 @@ impl<'a> BranchGuard<'a> {
         }
     }
 
-    /// Print the notes of a write on `out`. A refusal no commit step gave (the write is left to a
-    /// commit line) takes the place of the first note: the entry does not travel anywhere.
+    /// Print the notes of a write on `out`. A refusal that no answer gave takes the place of the
+    /// first note: the entry does not travel anywhere.
     pub(super) fn say(&self, out: &mut dyn std::io::Write) {
         let mut notes = self.branch_notes();
-        if let Some(why) = self.refusal_text() {
+        if self.refuses() {
             notes.drain(..notes.len().min(1));
-            if !self.told.replace(true) {
-                notes.insert(0, format!("box: {why}"));
+            if !self.told.get() {
+                notes.splice(0..0, self.refusal().map(|why| format!("box: {why}")));
             }
         }
         for note in notes {
             let _ = writeln!(out, "{note}");
         }
     }
+}
+
+const SPENT: &str = " is spent: ";
+const UNKNOWN: &str = "the target branch is unknown";
+
+/// Whether `why`, the reason of a commit that did not happen, is a refusal of the guard.
+pub(super) fn is_refusal(why: &str) -> bool {
+    why.contains(SPENT) || why.contains(UNKNOWN)
+}
+
+impl Redo {
+    /// The line of the remedy: the command, or a comment when its text is not on it or the box of the
+    /// entry on the target is not `known`.
+    fn line(&self, moved: &[MoveRecord], known: bool) -> String {
+        match self {
+            Redo::Line { key, words } if known => {
+                let words: Vec<String> = words.iter().map(|w| quoted(w)).collect();
+                let key = quoted(&key_there(key, moved));
+                format!("codescout box {key} {}", words.join(" "))
+            }
+            Redo::Line { words, .. } => {
+                let words: Vec<String> = words.iter().map(|w| quoted(w)).collect();
+                format!("# then, in that box: {}", words.join(" "))
+            }
+            Redo::Same { key, verb, entry } => {
+                let of = match known {
+                    true => format!(" of box {}", key_there(key, moved)),
+                    false => String::new(),
+                };
+                format!("# then run the same `{verb}` on {entry}{of} again, with the same text")
+            }
+        }
+    }
+}
+
+/// Where the remedy takes a write.
+enum There {
+    /// This checkout, after a switch to the target.
+    Switch,
+    /// The project folder of another checkout; `on` is what it is on when that is not the target.
+    Checkout { dir: PathBuf, on: Option<String> },
+    /// No checkout of the repository has a working tree for it.
+    Nowhere,
+}
+
+/// Where a write goes to reach the branch `local`: the checkout that has it, else this one when it is
+/// the main checkout, else the main checkout.
+fn there(git: &Git, local: &str) -> There {
+    let said = |args: &[&str]| {
+        let out = git.run(args, None).ok().filter(|o| o.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let top = said(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
+    let top = Path::new(top.trim_end_matches('\n'));
+    let below = git.prefix().unwrap_or_default();
+    let listed = said(&["worktree", "list", "--porcelain", "-z"]).unwrap_or_default();
+    // One block a checkout, the main one first; a bare repository has no working tree.
+    let checkouts: Vec<(PathBuf, String)> = listed
+        .split("\0\0")
+        .filter(|block| !block.split('\0').any(|l| l == "bare"))
+        .filter_map(|block| {
+            let mut lines = block.split('\0');
+            let dir = PathBuf::from(lines.next()?.strip_prefix("worktree ")?);
+            let on = lines
+                .find_map(|l| l.strip_prefix("branch refs/heads/"))
+                .unwrap_or("no branch");
+            dir.is_dir().then(|| (dir, on.to_string()))
+        })
+        .collect();
+    let project = |dir: &Path| match below.as_str() {
+        "" => dir.to_path_buf(),
+        below => dir.join(below.trim_end_matches('/')),
+    };
+    let other = |dir: &Path| std::fs::canonicalize(dir).ok() != std::fs::canonicalize(top).ok();
+    if let Some((dir, _)) = checkouts.iter().find(|(d, on)| on == local && other(d)) {
+        return There::Checkout {
+            dir: project(dir),
+            on: None,
+        };
+    }
+    if !is_linked_worktree(top) {
+        return There::Switch;
+    }
+    match checkouts.iter().find(|(d, _)| !is_linked_worktree(d)) {
+        Some((dir, on)) => There::Checkout {
+            dir: project(dir),
+            on: Some(on.clone()),
+        },
+        None => There::Nowhere,
+    }
+}
+
+/// The tracked files of the project at `root` that differ from `HEAD`, staged or not.
+fn changed_files(root: &Path) -> Result<BTreeSet<String>> {
+    let git = Git::new(root);
+    let below = git.prefix()?;
+    let args = [
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=no",
+        "--no-renames",
+    ];
+    let out = stdout_of("status", git.run(&args, None)?)?;
+    Ok(String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter_map(|line| line.get(3..)?.strip_prefix(&below).map(str::to_string))
+        .collect())
+}
+
+/// Whether the revision `rev` holds the path `rel` of the project; a git that cannot say reads as no.
+fn is_in(git: &Git, rev: &str, rel: &str) -> bool {
+    git.succeeds(&["cat-file", "-e", &format!("{rev}:./{rel}")], None)
+        .unwrap_or(false)
+}
+
+/// The moves of `target` that this checkout has not made; none when a map cannot be read (a note says
+/// that, [`layout_note`]).
+fn moves_ahead(root: &Path, target: &str) -> Vec<MoveRecord> {
+    let (Ok(theirs), Ok(ours)) = (moves::moves_at(root, target), moves::read_map(root)) else {
+        return Vec::new();
+    };
+    theirs
+        .into_iter()
+        .filter(|t| !ours.iter().any(|o| o.id == t.id))
+        .collect()
+}
+
+/// Where the path `rel` stands after the moves `moved`.
+fn path_there(rel: &str, moved: &[MoveRecord]) -> String {
+    moved.iter().fold(rel.to_string(), |rel, m| {
+        match rel.strip_prefix(&format!("{BOXES_DIR}/{}/", m.from)) {
+            Some(rest) => format!("{BOXES_DIR}/{}/{rest}", m.to),
+            None => rel,
+        }
+    })
+}
+
+/// What names the box `key` after the moves `moved`; a key is an address, or one name of it.
+fn key_there(key: &str, moved: &[MoveRecord]) -> String {
+    moved.iter().fold(key.to_string(), |key, m| {
+        let named = key == m.from || m.from.rsplit('/').next() == Some(&key);
+        match named || m.from.split('/').next() == Some(&key) {
+            true => m.to.clone(),
+            false => key,
+        }
+    })
+}
+
+/// The collection and the entry that the first of `rels` files, for the commit message.
+fn filed_as(rels: &[String]) -> (String, String) {
+    let first = rels.first().map(String::as_str).unwrap_or_default();
+    let folder = first.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let key = folder
+        .strip_prefix(&format!("{BOXES_DIR}/"))
+        .unwrap_or(folder);
+    let key = if key.is_empty() { "box" } else { key };
+    (key.to_string(), stem(first))
+}
+
+/// The name of the file `rel` with no `.md`: the key of an entry.
+pub(super) fn stem(rel: &str) -> String {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    name.strip_suffix(".md").unwrap_or(name).to_string()
 }
 
 /// Where the checkout `root` stands against its target branch.
@@ -179,21 +633,6 @@ fn place_of(root: &Path) -> Place {
             branch: branch.to_string(),
             target,
         },
-    }
-}
-
-/// Whether the checkout of `git` is a linked worktree: its git folder is not the common one. A
-/// git that cannot say reads as the main checkout.
-fn is_linked(git: &Git) -> bool {
-    let folder = |flag: &str| {
-        let out = git.run(&["rev-parse", flag], None).ok()?;
-        let text = String::from_utf8(out.stdout).ok()?;
-        let path = text.strip_suffix('\n')?;
-        std::fs::canonicalize(git.root().join(path)).ok()
-    };
-    match (folder("--git-dir"), folder("--git-common-dir")) {
-        (Some(own), Some(common)) => own != common,
-        _ => false,
     }
 }
 
@@ -512,7 +951,7 @@ pub(super) mod tests {
     }
 
     fn refusal_at(root: &Path) -> Option<String> {
-        BranchGuard::new(root).spent_refusal()
+        BranchGuard::new(root).refusal()
     }
 
     fn said_at(root: &Path) -> String {
@@ -702,10 +1141,11 @@ pub(super) mod tests {
     fn code_outside_the_project_folder_counts() {
         let f = repo_after(branch_off);
         let top = f.t.repo.path();
-        for branch in ["dev", "work"] {
+        for branch in ["work", "dev"] {
             git_at(top, &["checkout", "-q", branch]);
             commit_file(top, "sub/in.txt", "in\n");
         }
+        git_at(top, &["checkout", "-q", "work"]);
         let root = top.join("sub");
         assert!(refusal_at(&root).is_some(), "spent before the unique code");
         commit_file(top, "sub/docs/boxes/l/l/e.md", "own box\n");
@@ -741,10 +1181,11 @@ pub(super) mod tests {
     fn a_merge_with_code_of_its_own_is_unique() {
         let f = repo_after(branch_off);
         let root = f.t.repo.path();
-        for branch in ["dev", "work"] {
+        for branch in ["work", "dev"] {
             git_at(root, &["checkout", "-q", branch]);
             commit_file(root, "code.txt", &lines(&[(1, branch)]));
         }
+        git_at(root, &["checkout", "-q", "work"]);
         merge_by_hand(root, &lines(&[(1, "dev"), (9, "glue()")]));
         commit_file(
             root,
@@ -917,10 +1358,11 @@ pub(super) mod tests {
         let f = repo_after(branch_off);
         let root = f.t.repo.path();
         let base = "if a {\n    b();\n}\nc();\n";
-        for branch in ["dev", "work"] {
+        for branch in ["work", "dev"] {
             git_at(root, &["checkout", "-q", branch]);
             commit_file(root, "x.rs", base);
         }
+        git_at(root, &["checkout", "-q", "work"]);
         commit_file(root, "x.rs", "if a {\n    b();\n    log();\n}\nc();\n");
         git_at(root, &["checkout", "-q", "dev"]);
         commit_file(root, "x.rs", "if a {\n    b();\n}\nlog();\nc();\n");
@@ -971,10 +1413,11 @@ pub(super) mod tests {
         ] {
             let f = repo_after(branch_off);
             let root = f.t.repo.path();
-            for branch in ["dev", "work"] {
-                git_at(root, &["checkout", "-q", branch]);
-                commit_file(root, name, "same\n");
-            }
+            // The target gets its copy after the branch, also when a second passes between them.
+            commit_file(root, name, "same\n");
+            git_at(root, &["checkout", "-q", "dev"]);
+            commit_file(root, name, "same\n");
+            git_at(root, &["checkout", "-q", "work"]);
             assert!(refusal_at(root).is_some(), "{name:?}");
             commit_file(root, name, "other\n");
             assert_eq!(refusal_at(root), None, "{name:?}");
@@ -1030,42 +1473,133 @@ pub(super) mod tests {
         dir
     }
 
-    // mutation: the remedy of the main checkout is given in a linked worktree, where the target is
+    /// A guard of a checkout with no target branch.
+    pub(in crate::cli::boxes) fn no_guard() -> BranchGuard<'static> {
+        BranchGuard::new(Path::new("/"))
+    }
+
+    const NEW: &str = "docs/boxes/l/l/2026-12-01-new.md";
+    const OLD: &str = "docs/boxes/l/l/2026-11-05-old.md";
+
+    /// What the guard of the checkout `root` says of the new entry [`NEW`].
+    fn remedy_of_new(root: &Path) -> String {
+        let guard = BranchGuard::new(root);
+        guard.before_write();
+        guard.wrote(&[NEW]);
+        guard.refusal().unwrap()
+    }
+
+    // mutation: the linked worktree gets the remedy of the main checkout, where the target is
     // checked out elsewhere and git refuses to switch to it.
     #[test]
-    fn the_remedy_in_a_linked_worktree_does_not_say_switch() {
+    fn the_remedy_in_a_linked_worktree_moves_the_file_to_the_main_checkout() {
         let f = repo_after(spend);
-        let dir = linked(f.t.repo.path());
-        let why = refusal_at(&dir.path().join("w")).unwrap();
-        assert!(!why.contains("switch"), "{why}");
+        let main = std::fs::canonicalize(f.t.repo.path()).unwrap();
+        let dir = linked(&main);
+        let why = remedy_of_new(&dir.path().join("w"));
+        let (main, lines) = (main.display().to_string(), why.lines().collect::<Vec<_>>());
+        assert!(!why.contains(" switch "), "{why}");
         assert!(
-            why.ends_with(
-                "the write stays in the working tree; file the entry from the main checkout, or \
-                 merge work into dev and remove this worktree"
-            ),
+            lines[0].ends_with(&format!("left in the working tree: {NEW}")),
+            "{why}"
+        );
+        assert!(lines[1].contains(&format!("mv -n -- ")), "{why}");
+        assert!(lines[1].contains(&format!("{main}/{NEW}")), "{why}");
+        assert!(
+            lines[1].contains(&format!("git -C {main} commit ")),
             "{why}"
         );
     }
 
-    // mutation: `--git-dir` and `--git-common-dir` are compared as git prints them, one absolute
-    // and one relative, so the main checkout (also from a subdirectory) reads as a linked worktree.
+    // mutation: the toplevel is compared as git prints it, so a project folder below the root of the
+    // main checkout reads as a linked worktree.
     #[test]
-    fn the_remedy_in_the_main_checkout_says_switch() {
+    fn the_remedy_in_the_main_checkout_switches_there() {
         let f = repo_after(spend);
         let root = f.t.repo.path();
         std::fs::create_dir_all(root.join("sub")).unwrap();
         for at in [root.to_path_buf(), root.join("sub")] {
-            let why = refusal_at(&at).unwrap();
+            let why = remedy_of_new(&at);
+            let line = why.lines().nth(1).unwrap();
+            assert!(line.contains(" switch dev && "), "{why}");
             assert!(
-                why.ends_with(
-                    "the write stays in the working tree; switch to dev, then file again"
-                ),
+                line.contains(" commit -m 'docs(trackers): l/l: add 2026-12-01-new' "),
                 "{why}"
             );
+            assert!(!why.contains(" mv "), "the file comes along: {why}");
         }
     }
 
-    // mutation: a target that cannot be told is read as "no target", so there is no guard.
+    // mutation: the remedy of a project below the root of a linked worktree moves to the root of the
+    // main checkout, or `is_linked_worktree` is asked of the project folder and says no.
+    #[test]
+    fn the_remedy_keeps_the_project_folder_below_the_root() {
+        let f = repo_after(spend);
+        let main = std::fs::canonicalize(f.t.repo.path()).unwrap();
+        commit_file(&main, "sub/keep.txt", "x\n");
+        // The branch is spent again: the code commit has its twin on the target.
+        git_at(&main, &["checkout", "-q", "dev"]);
+        commit_file(&main, "sub/keep.txt", "x\n");
+        git_at(&main, &["checkout", "-q", "work"]);
+        let dir = linked(&main);
+        let why = remedy_of_new(&dir.path().join("w/sub"));
+        assert!(
+            why.contains(&format!("{}/sub/{NEW}", main.display())),
+            "{why}"
+        );
+        assert!(!why.contains(" switch "), "{why}");
+    }
+
+    // mutation: an edited file is committed on the branch, or carried over the text of the target.
+    #[test]
+    fn the_remedy_of_an_edit_restores_the_file_and_runs_the_verb_again() {
+        let f = repo_after(|root| {
+            commit_file(root, OLD, "old\n");
+            spend(root);
+        });
+        let root = f.t.repo.path();
+        let guard = BranchGuard::new(root);
+        guard.before_write();
+        std::fs::write(root.join(OLD), "new\n").unwrap();
+        guard.again(Redo::Line {
+            key: "l".into(),
+            words: vec!["close".into(), "2026-11-05-old".into(), "it's done".into()],
+        });
+        let why = guard
+            .commit_line("l", "close", "2026-11-05-old", &[OLD])
+            .unwrap_err();
+        let lines: Vec<&str> = why.lines().collect();
+        assert_eq!(lines.len(), 3, "{why}");
+        assert!(
+            lines[1].contains(&format!(" restore -- {OLD} && ")),
+            "{why}"
+        );
+        assert!(lines[1].ends_with(" switch dev"), "{why}");
+        assert!(
+            lines[2].ends_with(r"codescout box l close 2026-11-05-old 'it'\''s done'"),
+            "{why}"
+        );
+        assert!(!why.contains(" commit "), "{why}");
+        // The second call gives the cause alone.
+        assert_eq!(guard.refusal().unwrap().lines().count(), 1);
+    }
+
+    // mutation: a file nobody looked at before the write is restored.
+    #[test]
+    fn a_file_whose_state_before_the_write_is_not_known_is_not_restored() {
+        let f = repo_after(|root| {
+            commit_file(root, OLD, "old\n");
+            spend(root);
+        });
+        let guard = BranchGuard::new(f.t.repo.path());
+        guard.wrote(&[OLD]);
+        let why = guard.refusal().unwrap();
+        assert!(!why.contains(" restore "), "{why}");
+        assert!(why.contains("by hand"), "{why}");
+    }
+
+    // mutation: a target that cannot be told is read as "no target", so there is no guard, or the
+    // remedy names a target nobody knows.
     #[test]
     fn an_unknown_target_refuses_the_commit_and_names_the_file() {
         let f = repo_after(branch_off);
@@ -1076,6 +1610,14 @@ pub(super) mod tests {
         assert!(why.contains("the write stays in the working tree"), "{why}");
         // A write that no commit step takes says it as its note.
         assert_eq!(said_at(root), format!("box: {why}\n"));
+        let why = remedy_of_new(root);
+        assert!(
+            why.ends_with(&format!(
+                "left in the working tree: {NEW}; repair that file, then commit what is left"
+            )),
+            "{why}"
+        );
+        assert_eq!(why.lines().count(), 1, "{why}");
     }
 
     // mutation: the notes are printed on the target too, or `dev` is not the branch `origin/dev`.
@@ -1132,7 +1674,7 @@ pub(super) mod tests {
         assert!(said.starts_with("box: work is spent: "), "{said}");
         assert_eq!(said.lines().count(), 1, "{said}");
         let guard = BranchGuard::new(root);
-        assert!(guard.spent_refusal().is_some());
+        assert!(guard.refusal().is_some());
         let mut out = Vec::new();
         guard.say(&mut out);
         assert_eq!(String::from_utf8(out).unwrap(), "");

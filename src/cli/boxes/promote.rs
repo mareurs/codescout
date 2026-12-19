@@ -33,7 +33,7 @@
 //! moved (never a local one), so the halves of a promotion are committed together or not at all.
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use anyhow::Result;
@@ -45,6 +45,7 @@ use super::files::{
     entry_files, file_values, gitignore_dirty, hidden_added, move_entry_files, prepare_hidden_for,
     refuse_ignored, rewrite_file_links, with_gitignore_note, EntryFile, ANY_KEY,
 };
+use super::guard::{BranchGuard, Redo};
 use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
@@ -235,20 +236,31 @@ pub async fn promote(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} promote")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    let out = promote_in(&door, key, &parsed, json).await;
+    let out = promote_in(&door, key, &parsed, json, &mut std::io::stderr()).await;
     Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
-/// Promote the entry of the box `key` that `args.entry` names, through `door`.
-async fn promote_in(door: &dyn DocDoor, key: &str, args: &PromoteArgs, json: bool) -> Outcome {
-    match steps(door, key, args).await {
-        Ok(done) => super::read::with_notes(answer(json, key, &done), &done.notes, json),
-        Err(Stop::Refused(r)) => refused(json, &r),
+/// Promote the entry of the box `key` that `args.entry` names, through `door`. The notes of the
+/// drift guard go to `notes`.
+async fn promote_in(
+    door: &dyn DocDoor,
+    key: &str,
+    args: &PromoteArgs,
+    json: bool,
+    notes: &mut dyn Write,
+) -> Outcome {
+    let guard = BranchGuard::new(door.root());
+    guard.before_write();
+    let out = match steps(door, key, args, &guard).await {
+        Ok(done) => super::read::with_notes(answer(json, key, &done, &guard), &done.notes, json),
+        Err(Stop::Refused(r)) => return refused(json, &r),
         Err(Stop::Failed(r)) => Outcome {
             code: 1,
             ..refused(json, &r)
         },
-    }
+    };
+    guard.say(notes);
+    out
 }
 
 /// Why a promotion stopped: refused before anything was written (exit 2), or failed after the
@@ -418,6 +430,19 @@ pub(super) fn quoted(text: &str) -> String {
     shell_quote(text).unwrap_or_else(|| format!("{text:?}"))
 }
 
+/// The close of the source as the remedy of the drift guard names it: the new entry goes to the
+/// target as it is, so a second `promote` there would file it twice.
+fn close_again(key: &str, source_key: &str, line: &str) -> Redo {
+    super::write::close_as(key, source_key, PROMOTED, line)
+}
+
+/// Tell `guard` the old paths among the committed files of a move: git tracks each, and it is gone.
+fn carry_moved(root: &Path, guard: &BranchGuard<'_>, committed: &[String]) {
+    for old in committed.iter().filter(|rel| !root.join(rel).exists()) {
+        guard.carries(old);
+    }
+}
+
 /// The command that closes the source by hand: `close` takes the status and the reason as one JSON
 /// object, so the command needs no stdin and runs as printed.
 fn close_command(key: &str, source_key: &str, line: &str) -> String {
@@ -577,7 +602,12 @@ fn file_target(root: &Path, path: &str) -> Result<String, Refusal> {
 /// the new entry takes its title) is filed again once, titled by the title of the source and `(from
 /// <box>)`; a `--title` that was given is never changed, and the retitling is said in `notes`. The
 /// local files of the entry are settled before anything is filed ([`hidden_ready`]).
-async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done, Stop> {
+async fn steps(
+    door: &dyn DocDoor,
+    key: &str,
+    args: &PromoteArgs,
+    guard: &BranchGuard<'_>,
+) -> Result<Done, Stop> {
     let root = door.root();
     let source = source_of(root, key, &args.entry)?;
     if let Target::Box(to) = &args.target {
@@ -619,10 +649,11 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
         }
         Target::File(_) => false,
     };
-    deliver(door, key, args, source, files, &target, gitignore)
+    deliver(door, key, args, source, files, &target, gitignore, guard)
         .await
         .map_err(|stop| {
-            stop.map(|r| with_gitignore_note(r, key, gitignore, gitignore_dirty(root, gitignore)))
+            let dirty = gitignore_dirty(root, gitignore);
+            stop.map(|r| with_gitignore_note(r, key, gitignore, dirty, guard))
         })
 }
 
@@ -919,6 +950,7 @@ fn hidden_in_a_worktree(key: &str, source_key: &str, to: &str, wt: &LinkedWorktr
 /// The writes of [`steps`], once everything that can refuse first was checked: file the target, move
 /// the files of the entry beside it and point the links of every filed entry at them, then close the
 /// source.
+#[allow(clippy::too_many_arguments)]
 async fn deliver(
     door: &dyn DocDoor,
     key: &str,
@@ -927,6 +959,7 @@ async fn deliver(
     files: Vec<EntryFile>,
     target: &TargetPlan,
     gitignore: bool,
+    guard: &BranchGuard<'_>,
 ) -> Result<Done, Stop> {
     let root = door.root();
     let mut notes = target.notes.clone();
@@ -1035,6 +1068,7 @@ async fn deliver(
                     placed: &placed,
                     filed: &filed,
                     files: &files,
+                    guard,
                 };
                 Stop::Failed(files_failed(
                     root,
@@ -1056,6 +1090,7 @@ async fn deliver(
                         placed: &placed,
                         filed: &filed,
                         files: &files,
+                        guard,
                     };
                     let mut hint: Vec<String> = e.hint.into_iter().collect();
                     hint.extend(way_on(root, key, &source, &line, &failed));
@@ -1345,6 +1380,7 @@ struct FailedMove<'a> {
     filed: &'a [Filed],
     /// The files of the source before the move.
     files: &'a [EntryFile],
+    guard: &'a BranchGuard<'a>,
 }
 
 /// The refusal for files that could not move after the target was written: the target entry
@@ -1471,7 +1507,10 @@ fn way_on(
     let mut paths = vec![source.rel.as_str()];
     paths.extend(failed.filed.iter().map(|e| e.rel.as_str()));
     paths.extend(committed.iter().map(String::as_str));
-    match commit_line(key, "promote", old, &paths) {
+    let guard = failed.guard;
+    guard.again(close_again(key, &source.key, line));
+    carry_moved(root, guard, &committed);
+    match guard.commit_line(key, "promote", old, &paths) {
         Ok(git) => {
             hint.push(
                 "commit the promotion with this line, in place of the one close prints:".into(),
@@ -1488,7 +1527,7 @@ fn way_on(
 /// `.gitignore` line when this call added it, and the one line that commits both entry files and the
 /// committed files that moved ([`commit_line`]); a path or key that no one-line command can carry is
 /// said, not printed broken. No printed git line names a local file.
-fn answer(json: bool, key: &str, done: &Done) -> Outcome {
+fn answer(json: bool, key: &str, done: &Done, guard: &BranchGuard<'_>) -> Outcome {
     let Done {
         source,
         placed,
@@ -1541,12 +1580,33 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
             .collect();
         lines.push(format!("files stay in {key}: {}", folders.join(", ")));
     }
-    let ignore = gitignore.then(|| commit_line(key, "ignore", ".hidden/", &[".gitignore"]));
+    let line = match placed {
+        Placed::Entry { key, .. } => format!("**Promoted to:** [[{key}]]"),
+        Placed::File(path) => format!("**Promoted to:** {path}"),
+    };
+    guard.again(close_again(key, &source.key, &line));
+    carry_moved(guard.root(), guard, committed);
+    if let Placed::Entry { rel, .. } = placed {
+        for (_, new) in moved
+            .iter()
+            .filter(|(_, new)| is_hidden(new, parent_of(rel)))
+        {
+            guard.hides(new);
+        }
+    }
+    if *gitignore {
+        guard.carries(".gitignore");
+    }
+    let commit = guard.commit_line(key, "promote", &source.key, &paths);
+    // Where no commit is made, the refusal of the promotion names `.gitignore` too.
+    let ignore = gitignore.then(|| match guard.refuses() {
+        true => None,
+        false => Some(commit_line(key, "ignore", ".hidden/", &[".gitignore"])),
+    });
     if let Some(line) = &ignore {
         lines.push(hidden_added(*gitignore_dirty));
-        lines.push(line.clone().unwrap_or_else(|why| why));
+        lines.extend(line.clone().map(|line| line.unwrap_or_else(|why| why)));
     }
-    let commit = commit_line(key, "promote", &source.key, &paths);
     let stdout = match (json, &commit) {
         (true, commit) => {
             let mut v = json!({
@@ -1574,7 +1634,8 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
             }
             if let Some(line) = &ignore {
                 v["gitignore"] = json!({
-                    "path": ".gitignore", "note": hidden_added(*gitignore_dirty), "commit": line.as_ref().ok(),
+                    "path": ".gitignore", "note": hidden_added(*gitignore_dirty),
+                    "commit": line.as_ref().and_then(|line| line.as_ref().ok()),
                 });
             }
             format!("{v}\n")
@@ -1808,7 +1869,7 @@ mod tests {
 
     async fn run(door: &dyn DocDoor, key: &str, args: &[&str], stdin: &str, json: bool) -> Outcome {
         match parse(&strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
-            Ok(parsed) => promote_in(door, key, &parsed, json).await,
+            Ok(parsed) => promote_in(door, key, &parsed, json, &mut Vec::new()).await,
             Err(r) => refused(json, &r),
         }
     }
@@ -3450,6 +3511,7 @@ mod tests {
                 field_flags: Vec::new(),
             },
             false,
+            &mut Vec::new(),
         )
         .await;
 
@@ -4275,7 +4337,7 @@ mod tests {
             body: None,
             field_flags: Vec::new(),
         };
-        let out = promote_in(&door, "k", &args, false).await;
+        let out = promote_in(&door, "k", &args, false, &mut Vec::new()).await;
         assert_eq!(out.code, 2, "{out:?}");
         let main = crate::util::fs::to_forward_slash(&s.main);
         assert!(out.stdout.contains("linked worktree"), "{out:?}");
@@ -4288,7 +4350,7 @@ mod tests {
         assert_eq!(snapshot(&s.wt), wt_before, "nothing is written");
         // Without the local file, the committed file moves with the entry in the worktree.
         std::fs::remove_file(&hidden).unwrap();
-        let out = promote_in(&door, "k", &args, false).await;
+        let out = promote_in(&door, "k", &args, false, &mut Vec::new()).await;
         assert_eq!(out.code, 0, "{out:?}");
         let new_key = out.stdout.lines().next().unwrap();
         assert_eq!(

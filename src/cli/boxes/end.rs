@@ -33,8 +33,8 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use serde_json::json;
 
+use super::guard::{BranchGuard, Redo};
 use super::names::state_dir;
-use super::record::commit_line;
 use super::write::{context_of, project_flag, refused, Refusal};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::identity::key::is_folder_index;
@@ -226,15 +226,36 @@ pub async fn end(root: &Path, key: &str, args: &[String], json: bool) -> Result<
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} end")).await?;
     let roots = crate::librarian::tools::managed_roots(&ctx);
     let today = chrono::Utc::now().date_naive();
-    Ok(end_in(root, key, today, json, &roots))
+    Ok(end_in(
+        root,
+        key,
+        today,
+        json,
+        &roots,
+        &mut std::io::stderr(),
+    ))
 }
 
 /// Write `ended: <today>` into the readme of the stream `key` when nothing stands in the way
 /// ([`ended`] says what the checks are), and answer with the readme and its commit line. `roots`
-/// are the managed roots the catalogued write judges the path by.
-fn end_in(root: &Path, key: &str, today: NaiveDate, json: bool, roots: &[PathBuf]) -> Outcome {
+/// are the managed roots the catalogued write judges the path by; the notes of the drift guard go to
+/// `notes`.
+fn end_in(
+    root: &Path,
+    key: &str,
+    today: NaiveDate,
+    json: bool,
+    roots: &[PathBuf],
+    notes: &mut dyn std::io::Write,
+) -> Outcome {
+    let guard = BranchGuard::new(root);
+    guard.before_write();
     match ended(root, key, today, roots) {
-        Ok(done) => answer(json, key, today, &done),
+        Ok(done) => {
+            let out = answer(json, key, today, &done, &guard);
+            guard.say(notes);
+            out
+        }
         Err(r) => refused(json, &r),
     }
 }
@@ -502,7 +523,13 @@ pub(super) fn with_ended(text: &str, day: NaiveDate) -> Option<String> {
 /// The answer of an end: the readme with the day it ended, then the one line that commits it with
 /// each tracked folder it released, then the `released:` and `left:` lines when the collection had
 /// such folders; under `--json` one object with the same.
-fn answer(json: bool, key: &str, today: NaiveDate, done: &Ended) -> Outcome {
+fn answer(
+    json: bool,
+    key: &str,
+    today: NaiveDate,
+    done: &Ended,
+    guard: &BranchGuard<'_>,
+) -> Outcome {
     let paths: Vec<&str> = std::iter::once(done.readme.as_str())
         .chain(
             done.released
@@ -511,7 +538,16 @@ fn answer(json: bool, key: &str, today: NaiveDate, done: &Ended) -> Outcome {
                 .map(|r| r.path.as_str()),
         )
         .collect();
-    let line = commit_line(&done.address, "ended", &today.to_string(), &paths);
+    guard.again(Redo::Line {
+        key: done.address.clone(),
+        words: vec!["end".into()],
+    });
+    let line = guard
+        .commit_line(&done.address, "ended", &today.to_string(), &paths)
+        .map_err(|why| match guard.refuses() {
+            true => format!("no commit line: {why}"),
+            false => why,
+        });
     let released: Vec<&str> = done.released.iter().map(|r| r.path.as_str()).collect();
     let stdout = if json {
         let mut v = json!({
@@ -620,7 +656,7 @@ mod tests {
 
     /// `end` of the stream `key` in `r` on [`today`], with no managed root.
     fn end_of(r: &Repo, key: &str, json: bool) -> Outcome {
-        end_in(r.path(), key, today(), json, &[])
+        end_in(r.path(), key, today(), json, &[], &mut Vec::new())
     }
 
     fn readme(r: &Repo, key: &str) -> String {

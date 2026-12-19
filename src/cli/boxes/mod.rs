@@ -1334,6 +1334,8 @@ async fn write(
         locked = stdin.lock();
         &mut locked
     };
+    let (rec, mut input) = rec.of_call(&rest, input);
+    let input: &mut dyn std::io::Read = &mut input;
     let out = match verb {
         "add" => write::add(root, key, &rest, json, input, reason, &rec).await,
         "now" => write::now(root, key, &rest, json, input, reason, &rec).await,

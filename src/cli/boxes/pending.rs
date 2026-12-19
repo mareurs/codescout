@@ -20,6 +20,7 @@ use super::batch::{self, Verdict, BATCH_DIR};
 use super::flush::{
     flush, head_commit, held_once, hold_exists, run_lines, swept_sessions, verdict_of, Flusher,
 };
+use super::guard::BranchGuard;
 use super::liveness::liveness_from;
 use super::open::one_line_bytes;
 use super::{Answer, BoxArgs};
@@ -99,6 +100,7 @@ pub(super) fn read(root: &Path) -> Pending {
             out.stuck.push((chain.path.clone(), why));
         }
     }
+    BranchGuard::new(root).settle_stuck(&mut out.stuck);
     out
 }
 

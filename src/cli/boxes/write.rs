@@ -59,10 +59,10 @@ use serde_json::{json, Map, Value};
 use super::batch::{self, Blob};
 use super::commit::refusal as new_file_refusal;
 use super::door::LibrarianDoor;
-use super::guard::BranchGuard;
+use super::guard::{BranchGuard, Redo};
 use super::read::{resolve, rows};
 use super::record::{
-    commit_line, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
+    record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
 use super::run_verb::{commit_reason, conclude, files_in, VerbRun};
 use crate::cli::hot_view::{one_line, Outcome};
@@ -76,11 +76,13 @@ use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode, FieldType};
+use crate::librarian::lifecycle::timeline::load::superseded_by_line;
 use crate::memory::intent::boxes::{
     file_entry_in, linked_worktree, AddContext, DocDoor, LiveDuplicate, NearDuplicate, NewBoxEntry,
 };
 use crate::memory::intent::decisions::{
     box_reaffirm_tracked, box_supersede_tracked, file_decision, supersede_reach, Written,
+    SUPERSEDED,
 };
 
 mod rewrite;
@@ -1229,6 +1231,8 @@ async fn file(
     rec: &Recorder,
 ) -> Outcome {
     let root = door.root();
+    let guard = BranchGuard::new(root);
+    guard.before_write();
     // Read before the entry is filed, as a script verb's run does: the files of the box folder
     // before (a created file must be new) and its commit rule. A box that cannot be loaded is
     // `file_entry`'s refusal to word.
@@ -1336,6 +1340,7 @@ async fn file(
                             key,
                             gitignore_added,
                             super::files::gitignore_dirty(root, gitignore_added),
+                            &guard,
                         ),
                     )
                 }
@@ -1377,6 +1382,7 @@ async fn file(
                 key,
                 gitignore_added,
                 super::files::gitignore_dirty(root, gitignore_added),
+                &guard,
             );
             // A refusal writes nothing: the readme goes back to what it was before the set-up.
             if let Some(setup) = &readme_setup {
@@ -1454,8 +1460,14 @@ async fn file(
     if let (Some(a), false) = (&attach, batched) {
         created_rels.extend(a.committed());
     }
+    guard.wrote(&created_rels);
+    if let Some(a) = &attach {
+        a.tell(&guard);
+    }
+    if let Some(setup) = &readme_setup {
+        guard.carries(&setup.rel);
+    }
     let mut pending = false;
-    let guard = BranchGuard::new(root);
     let mut code = match plan {
         Some((dir, schema, before)) => {
             let run = VerbRun {
@@ -1486,7 +1498,7 @@ async fn file(
                 }
                 // The entry is filed: a record that failed is said, never a `NOT DONE`.
                 Step::NotRecorded(why) => {
-                    say_not_recorded(notes, key, "add", &why, &created_rels);
+                    say_not_recorded(notes, &guard, key, "add", &why, &created_rels);
                     0
                 }
                 Step::Line => 0,
@@ -1517,7 +1529,7 @@ async fn file(
         done["understood"] = created["understood"].clone();
     }
     let attach_lines = attach.as_ref().map(|a| {
-        let (lines, fields) = a.answer(key, &entry_key, batched);
+        let (lines, fields) = a.answer(key, &entry_key, batched, &guard);
         if let Value::Object(done) = &mut done {
             done.extend(fields);
         }
@@ -1544,7 +1556,7 @@ async fn file(
     }
     let readme_line = readme_setup
         .as_ref()
-        .map(|s| commit_line(key, "readme", "memory", &[s.rel.as_str()]));
+        .map(|s| guard.commit_line(key, "readme", "memory", &[s.rel.as_str()]));
     if let (Some(s), Some(line)) = (&readme_setup, &readme_line) {
         done["readme"] = json!({
             "path": s.rel,
@@ -1569,6 +1581,8 @@ async fn file(
             }
             match line {
                 Ok(line) => text.push_str(&format!("{line}\n")),
+                // The refusal of the entry names the readme too.
+                Err(_) if guard.refuses() => {}
                 Err(why) => text.push_str(&format!("{why}\n")),
             }
         }
@@ -1635,8 +1649,8 @@ pub(super) fn refusal_of(e: anyhow::Error) -> Refusal {
 
 /// The answer of a `now`, `edit` or `close` that wrote: the key of the entry, the size of the entry
 /// against the cap of its box when the extra fields carry one ([`size_fields`]) and the line to commit it
-/// ([`commit_line`]). The write is done, so a path or key that no one-line command can carry is
-/// said, not printed broken.
+/// ([`BranchGuard::commit_line`]). The write is done, so a path or key that no one-line command can
+/// carry is said, not printed broken, and so is the refusal of a spent branch.
 fn changed(
     json: bool,
     key: &str,
@@ -1644,8 +1658,9 @@ fn changed(
     entry_key: &str,
     rels: &[&str],
     extra: Value,
+    guard: &BranchGuard<'_>,
 ) -> Outcome {
-    let commit = commit_line(key, verb, entry_key, rels);
+    let commit = guard.commit_line(key, verb, entry_key, rels);
     let path = rels.first().copied().unwrap_or_default();
     let with_extra = |mut v: Value| {
         if let (Value::Object(map), Value::Object(more)) = (&mut v, &extra) {
@@ -1972,8 +1987,11 @@ impl Reach {
 /// in the order of `new` and `touched.changed`: a box that is not batched, a session with no id, a
 /// veto, a file that cannot be recorded (said on `notes`). The commit line names those, and when
 /// there are none the write is pending. Each of `touched.unreadable` is said on `notes` (it could not
-/// be read to tell whether it changed) and is neither recorded nor answered, so it is on no commit line.
+/// be read to tell whether it changed) and is neither recorded nor answered, so it is on no commit
+/// line. The caller prints the notes of `guard` after its answer is made.
+#[allow(clippy::too_many_arguments)]
 fn land_decision(
+    guard: &BranchGuard<'_>,
     root: &Path,
     verb: &str,
     rec: &Recorder,
@@ -1998,7 +2016,7 @@ fn land_decision(
             Some((dir, _)) => match new_file_refusal(root, dir, rel, &BTreeSet::new()) {
                 None => take(b, rel, Blob::Absent),
                 Some(why) => {
-                    say_not_recorded(notes, b, verb, &why, &[]);
+                    say_not_recorded(notes, guard, b, verb, &why, &[]);
                     left.push(rel.to_string());
                 }
             },
@@ -2010,21 +2028,20 @@ fn land_decision(
         match (reach.plans.contains_key(b), reach.pre.get(rel)) {
             (true, Some(Ok(pre))) => take(b, rel, pre.clone()),
             (true, Some(Err(why))) => {
-                say_not_recorded(notes, b, verb, why, &[]);
+                say_not_recorded(notes, guard, b, verb, why, &[]);
                 left.push(rel.to_string());
             }
             // A batched box whose file was not read before the write: the commit line names it
             // (nothing is lost), and the note says why it is there and not recorded.
             (true, None) => {
                 let why = format!("{rel} was not read before the write");
-                say_not_recorded(notes, b, verb, &why, &[]);
+                say_not_recorded(notes, guard, b, verb, &why, &[]);
                 left.push(rel.to_string());
             }
             // A box that does not say `commit: batched` records nothing: the commit line is the way.
             (false, _) => left.push(rel.to_string()),
         }
     }
-    let guard = BranchGuard::new(root);
     for (b, items) in groups {
         let Some((dir, schema)) = reach.plans.get(&b) else {
             continue;
@@ -2037,7 +2054,7 @@ fn land_decision(
             verb,
             rec,
             lock: Lock::Held,
-            guard: &guard,
+            guard,
         };
         let rels: Vec<String> = items.iter().map(|(rel, _)| rel.clone()).collect();
         match record_or_commit(&landing, Writes::Changed(&items)) {
@@ -2046,14 +2063,11 @@ fn land_decision(
                 // The reason names the files it covers: the stdout commit line also holds files
                 // of boxes that are not batched, so it cannot say which ones this failure hit.
                 let why = format!("{why} ({})", rels.join(", "));
-                say_not_recorded(notes, &b, verb, &why, &[]);
+                say_not_recorded(notes, guard, &b, verb, &why, &[]);
                 left.extend(rels);
             }
             Step::Line | Step::Commit(_) => left.extend(rels),
         }
-    }
-    if new.is_some() || !touched.changed.is_empty() {
-        guard.say(notes);
     }
     left
 }
@@ -2071,6 +2085,7 @@ fn stem_of(rel: &str) -> String {
 /// recorded ones, for `codescout box flush`, and ends with the line that commits the rest, so a file
 /// the refusal left unsaid is not lost. Under `--json` the same facts are fields of the object
 /// ([`Landed`]). Without any written file, it is [`refused`].
+#[allow(clippy::too_many_arguments)]
 fn refused_after_writes(
     json: bool,
     key: &str,
@@ -2079,6 +2094,7 @@ fn refused_after_writes(
     written: &[&str],
     left: &[String],
     mut r: Refusal,
+    guard: &BranchGuard<'_>,
 ) -> Outcome {
     let recorded: Vec<&str> = written
         .iter()
@@ -2086,7 +2102,7 @@ fn refused_after_writes(
         .filter(|rel| !left.iter().any(|l| l == rel))
         .collect();
     let rels: Vec<&str> = left.iter().map(String::as_str).collect();
-    let commit = (!rels.is_empty()).then(|| commit_line(key, verb, entry_key, &rels));
+    let commit = (!rels.is_empty()).then(|| guard.commit_line(key, verb, entry_key, &rels));
     let mut lines: Vec<String> = Vec::new();
     if !recorded.is_empty() {
         lines.push(format!(
@@ -2200,6 +2216,8 @@ async fn supersede_through(
     // Read before the write; a refusal here is `box_supersede_tracked`'s own, in its words, and it follows.
     let reach_files = supersede_reach(door, key, &olds).await.unwrap_or_default();
     let reach = Reach::of(root, key, &reach_files);
+    let guard = BranchGuard::new(root);
+    guard.before_write();
     let mut written = Written::default();
     let result = box_supersede_tracked(door, key, &olds, &entry, anchors, &mut written).await;
     // What the call wrote lands whether it went through or failed: a failure after the first write
@@ -2220,17 +2238,29 @@ async fn supersede_through(
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
-    let left = land_decision(root, "supersede", rec, notes, &reach, new, &touched);
+    let new_stem = new.map(|(_, rel)| stem_of(rel)).unwrap_or_default();
+    // The new decision goes to the target as it is, so each old one is closed there by hand:
+    // `supersede` again would file a second one.
+    for (b, rel) in &closed_files {
+        guard.again(close_as(
+            b,
+            &stem_of(rel),
+            SUPERSEDED,
+            &superseded_by_line(&new_stem),
+        ));
+    }
+    let left = land_decision(&guard, root, "supersede", rec, notes, &reach, new, &touched);
+    let wrote = new.is_some() || !touched.changed.is_empty();
     let done = match result {
         Ok(done) => done,
         Err(e) => {
-            let entry_key = new.map(|(_, rel)| stem_of(rel)).unwrap_or_default();
+            let entry_key = new_stem;
             let all: Vec<&str> = new
                 .into_iter()
                 .chain(closed_files.iter().copied())
                 .map(|(_, rel)| rel)
                 .collect();
-            return refused_after_writes(
+            let out = refused_after_writes(
                 json,
                 key,
                 "supersede",
@@ -2238,18 +2268,37 @@ async fn supersede_through(
                 &all,
                 &left,
                 refusal_of(e),
+                &guard,
             );
+            if wrote {
+                guard.say(notes);
+            }
+            return out;
         }
     };
     let new_key = done["key"].as_str().unwrap_or_default();
     let new_rel = done["rel_path"].as_str().unwrap_or_default();
     let closed = done["closed"].as_array().cloned().unwrap_or_default();
     let extra = json!({"closed": closed, "anchors": done["anchors"]});
-    if left.is_empty() {
-        return pending_answer_with(json, key, new_key, new_rel, &extra);
-    }
     let rels: Vec<&str> = left.iter().map(String::as_str).collect();
-    changed(json, key, "supersede", new_key, &rels, extra)
+    let out = match left.is_empty() {
+        true => pending_answer_with(json, key, new_key, new_rel, &extra),
+        false => changed(json, key, "supersede", new_key, &rels, extra, &guard),
+    };
+    if wrote {
+        guard.say(notes);
+    }
+    out
+}
+
+/// The `close` that gives the entry `entry` of the box `key` the status `status` and the reason
+/// `text`, for the remedy of the drift guard. Its input is one JSON word, so the line is whole.
+pub(super) fn close_as(key: &str, entry: &str, status: &str, text: &str) -> Redo {
+    let object = json!({"status": status, "text": text}).to_string();
+    Redo::Line {
+        key: key.to_string(),
+        words: vec!["close".into(), entry.to_string(), object],
+    }
 }
 
 /// `codescout box <key> reaffirm <entry> [--anchor TARGET]... [--text reason -]` in the checkout
@@ -2407,6 +2456,9 @@ async fn reaffirm_through(
         .into_iter()
         .collect();
     let reach = Reach::of(root, key, &files);
+    let guard = BranchGuard::new(root);
+    guard.before_write();
+    guard.again(rec.redo(key, "reaffirm", entry, &subject));
     let mut written = Written::default();
     let result =
         box_reaffirm_tracked(door, key, &subject, Some(anchors), reason, &mut written).await;
@@ -2424,7 +2476,8 @@ async fn reaffirm_through(
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
-    let left = land_decision(root, "reaffirm", rec, notes, &reach, None, &touched);
+    let left = land_decision(&guard, root, "reaffirm", rec, notes, &reach, None, &touched);
+    let wrote = !touched.changed.is_empty();
     let done = match result {
         Ok(done) => done,
         Err(e) => {
@@ -2433,7 +2486,7 @@ async fn reaffirm_through(
                 .map(|(_, rel)| stem_of(rel))
                 .unwrap_or_default();
             let all: Vec<&str> = changed_files.iter().map(|(_, rel)| *rel).collect();
-            return refused_after_writes(
+            let out = refused_after_writes(
                 json,
                 key,
                 "reaffirm",
@@ -2441,21 +2494,32 @@ async fn reaffirm_through(
                 &all,
                 &left,
                 refusal_of(e),
+                &guard,
             );
+            if wrote {
+                guard.say(notes);
+            }
+            return out;
         }
     };
     let entry_key = done["key"].as_str().unwrap_or_default();
     let rel = done["rel_path"].as_str().unwrap_or_default();
     let extra = json!({"anchors": done["anchors"]});
-    if left.is_empty() {
-        return pending_answer_with(json, key, entry_key, rel, &extra);
+    let out = match left.is_empty() {
+        true => pending_answer_with(json, key, entry_key, rel, &extra),
+        false => changed(json, key, "reaffirm", entry_key, &[rel], extra, &guard),
+    };
+    if wrote {
+        guard.say(notes);
     }
-    changed(json, key, "reaffirm", entry_key, &[rel], extra)
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::batch::{self, BatchRecord, Blob};
+    use super::super::guard::tests::no_guard;
+    use super::super::record::commit_line;
     use super::super::tests::Repo;
     use super::rewrite::{rewrite, rewrite_args, RewriteVerb};
     use super::*;
@@ -2953,13 +3017,13 @@ mod tests {
         let why = commit_line("k", "now", "e-x", &[rel]).unwrap_err();
         let size = json!({"bytes": 10, "entry_cap": 200});
 
-        let out = changed(false, "k", "now", "e-x", &[rel], size.clone());
+        let out = changed(false, "k", "now", "e-x", &[rel], size.clone(), &no_guard());
         assert_eq!(
             out.stdout,
             format!("e-x\nbytes: 10 of 200\nno commit line: {why}\n")
         );
 
-        let out = changed(true, "k", "now", "e-x", &[rel], size);
+        let out = changed(true, "k", "now", "e-x", &[rel], size, &no_guard());
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(
             (&v["bytes"], &v["entry_cap"], &v["commit"]),
@@ -5570,10 +5634,10 @@ mod tests {
             )
             .await;
             assert_eq!(out.code, 1, "{out:?}");
-            let (_, rest) = notes.split_once("\n  ").expect(&notes);
-            let filed = rest
-                .strip_suffix(" (left in the working tree)\n")
+            let (_, rest) = notes
+                .split_once("; left in the working tree: ")
                 .expect(&notes);
+            let filed = rest.lines().next().unwrap();
             assert!(r.path().join(filed).is_file(), "{notes}");
             assert!(
                 notes.starts_with("not committed: work is spent: "),
@@ -5581,6 +5645,7 @@ mod tests {
             );
             assert_eq!(notes.matches("spent").count(), 1, "{notes}");
             assert!(!notes.contains("travels"), "{notes}");
+            assert!(notes.contains(" switch dev && "), "{notes}");
             if json {
                 serde_json::from_str::<Value>(&out.stdout).unwrap();
             }
@@ -5588,11 +5653,13 @@ mod tests {
         let args = ["cache", "{\"text\": \"x\"}"];
         let (out, notes) = rewrite_as(&door, &rec("s1"), "now", &args, "", false).await;
         assert_eq!(out.code, 0, "{out:?}");
+        let said = out.stdout.lines().nth(1).unwrap();
         assert!(
-            notes.starts_with("not recorded: work is spent: "),
-            "{notes}"
+            said.starts_with("no commit line: work is spent: "),
+            "{out:?}"
         );
-        assert_eq!(notes.matches("spent").count(), 1, "{notes}");
+        assert!(!format!("{notes}{}", out.stdout).contains("travels"));
+        assert!(!notes.contains("spent"), "the answer says it: {notes}");
         assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
         assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
     }
@@ -5637,7 +5704,9 @@ mod tests {
                 changed: vec![("k".to_string(), CACHE.to_string())],
                 unreadable: Vec::new(),
             };
+            let guard = BranchGuard::new(r.path());
             land_decision(
+                &guard,
                 r.path(),
                 "reaffirm",
                 &rec("s1"),
@@ -5646,6 +5715,7 @@ mod tests {
                 None,
                 &touched,
             );
+            guard.say(&mut notes);
             assert_eq!(String::from_utf8(notes).unwrap(), off, "batched={batched}");
         }
     }
@@ -5660,6 +5730,7 @@ mod tests {
         assert!(reach.plans.contains_key("k") && reach.pre.is_empty());
         let mut notes: Vec<u8> = Vec::new();
         let left = land_decision(
+            &BranchGuard::new(r.path()),
             r.path(),
             "supersede",
             &rec("s1"),
@@ -6008,11 +6079,11 @@ mod tests {
     #[test]
     fn a_line_break_in_a_key_gives_no_commit_line_and_the_answer_still_names_the_entry() {
         let (entry, rel) = ("e\nf", "docs/k/e\nf.md");
-        let out = changed(false, "k", "now", entry, &[rel], Value::Null);
+        let out = changed(false, "k", "now", entry, &[rel], Value::Null, &no_guard());
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.starts_with("e\nf\nno commit line: "), "{out:?}");
         assert!(!out.stdout.contains("git "), "no broken line: {out:?}");
-        let out = changed(true, "k", "now", entry, &[rel], Value::Null);
+        let out = changed(true, "k", "now", entry, &[rel], Value::Null, &no_guard());
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(v["done"], true, "{v}");
         assert_eq!(v["commit"], Value::Null, "{v}");
@@ -7571,6 +7642,7 @@ mod tests {
             &["d/a.md", "d/b.md"],
             &["d/b.md".to_string()],
             r.clone(),
+            &no_guard(),
         );
         let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
         assert_eq!(v["written"], json!(["d/a.md", "d/b.md"]), "{v}");
@@ -7583,7 +7655,7 @@ mod tests {
             "{v}"
         );
 
-        let out = refused_after_writes(true, "k", "supersede", "", &[], &[], r);
+        let out = refused_after_writes(true, "k", "supersede", "", &[], &[], r, &no_guard());
         let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
         let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
         assert_eq!(

@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 
 use super::batch::git;
 use super::contract::{binds, evaluate};
+use super::guard::BranchGuard;
 use super::record::commit_line;
 use super::write::Refusal;
 use crate::librarian::lifecycle::collection::LoadedCollection;
@@ -869,7 +870,13 @@ const GITIGNORE_STAYS: &str = "this call added the line .hidden/ to .gitignore; 
 /// `r`, a refusal that follows [`prepare_hidden`] in the box `key`: when that call appended the line
 /// (`added`) the hint says so and prints the git line that commits `.gitignore`, because the next
 /// call finds the line and says nothing of it.
-pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool, dirty: bool) -> Refusal {
+pub(super) fn with_gitignore_note(
+    r: Refusal,
+    key: &str,
+    added: bool,
+    dirty: bool,
+    guard: &BranchGuard<'_>,
+) -> Refusal {
     if !added {
         return r;
     }
@@ -883,7 +890,8 @@ pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool, dirty: boo
         hint.push('\n');
         hint.push_str(GITIGNORE_DIRTY);
     }
-    let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
+    guard.carries(".gitignore");
+    let line = guard.commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
     hint.push('\n');
     hint.push_str(&line.unwrap_or_else(|why| why));
     Refusal {
@@ -1449,6 +1457,17 @@ pub(super) fn attach_step(
 }
 
 impl AttachStep {
+    /// Tell `guard` the files this call wrote.
+    pub(super) fn tell(&self, guard: &BranchGuard<'_>) {
+        guard.wrote(&self.committed());
+        for file in self.attached.iter().filter(|a| a.hidden && !a.unchanged) {
+            guard.hides(&file.rel);
+        }
+        if self.gitignore {
+            guard.carries(".gitignore");
+        }
+    }
+
     /// The files this call wrote below `files/`: a commit or a git line takes them.
     pub(super) fn committed(&self) -> Vec<String> {
         self.attached
@@ -1460,13 +1479,16 @@ impl AttachStep {
 
     /// The lines of the answer of `add` to the box `key`, and the keys of its `--json` object: each
     /// file ([`attach_lines`]); when `line_for_files` (a batched box, whose flush records entries
-    /// only) the git line of the committed files; then the `.gitignore` note and its git line.
+    /// only) the git line of the committed files; then the `.gitignore` note and its git line. Where
+    /// `guard` refuses a commit there is no git line: the refusal of the entry names these files too.
     pub(super) fn answer(
         &self,
         key: &str,
         entry_key: &str,
         line_for_files: bool,
+        guard: &BranchGuard<'_>,
     ) -> (Vec<String>, Map<String, Value>) {
+        let refused = guard.refuses();
         let mut lines = attach_lines(&self.attached);
         let mut fields = Map::new();
         fields.insert(
@@ -1483,19 +1505,21 @@ impl AttachStep {
         let committed = self.committed();
         if line_for_files && !committed.is_empty() {
             let rels: Vec<&str> = committed.iter().map(String::as_str).collect();
-            let line = commit_line(key, "attach", entry_key, &rels);
-            fields.insert("files_commit".into(), json!(line.as_ref().ok()));
-            lines.push(line.unwrap_or_else(|why| why));
+            let line = (!refused).then(|| commit_line(key, "attach", entry_key, &rels));
+            let printed = line.as_ref().and_then(|line| line.as_ref().ok());
+            fields.insert("files_commit".into(), json!(printed));
+            lines.extend(line.map(|line| line.unwrap_or_else(|why| why)));
         }
         if self.gitignore {
             let note = hidden_added(self.gitignore_dirty);
             lines.push(note.clone());
-            let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
+            let line = (!refused).then(|| commit_line(key, "ignore", ".hidden/", &[".gitignore"]));
+            let printed = line.as_ref().and_then(|line| line.as_ref().ok());
             fields.insert(
                 "gitignore".into(),
-                json!({"path": ".gitignore", "note": note, "commit": line.as_ref().ok()}),
+                json!({"path": ".gitignore", "note": note, "commit": printed}),
             );
-            lines.push(line.unwrap_or_else(|why| why));
+            lines.extend(line.map(|line| line.unwrap_or_else(|why| why)));
         }
         (lines, fields)
     }
@@ -1768,6 +1792,7 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
 
 #[cfg(test)]
 mod tests {
+    use super::super::guard::tests::no_guard;
     use super::*;
 
     const DIR: &str = "docs/boxes/bugs/bugs";
@@ -2067,9 +2092,15 @@ mod tests {
             "target/\npeer/\n.hidden/\n",
         )
         .unwrap();
-        let hint = with_gitignore_note(refusal(), "k", true, gitignore_dirty(dirty.path(), true))
-            .hint
-            .unwrap();
+        let hint = with_gitignore_note(
+            refusal(),
+            "k",
+            true,
+            gitignore_dirty(dirty.path(), true),
+            &BranchGuard::new(dirty.path()),
+        )
+        .hint
+        .unwrap();
         assert!(hint.contains("git add"), "{hint}");
         assert!(hint.contains(GITIGNORE_DIRTY), "{hint}");
         // The warning says to read the diff first: it comes before the line it warns about.
@@ -2081,9 +2112,15 @@ mod tests {
         let clean = repo();
         commit_gitignore(&clean, "target/\n");
         std::fs::write(clean.path().join(".gitignore"), "target/\n.hidden/\n").unwrap();
-        let hint = with_gitignore_note(refusal(), "k", true, gitignore_dirty(clean.path(), true))
-            .hint
-            .unwrap();
+        let hint = with_gitignore_note(
+            refusal(),
+            "k",
+            true,
+            gitignore_dirty(clean.path(), true),
+            &BranchGuard::new(clean.path()),
+        )
+        .hint
+        .unwrap();
         assert!(!hint.contains(GITIGNORE_DIRTY), "{hint}");
 
         let overridden = repo();
@@ -2222,7 +2259,7 @@ mod tests {
         let added = prepare_hidden(d.path(), DIR).unwrap();
         assert!(added);
         let step = attach_step(d.path(), DIR, "e", &[], true, &[], added);
-        let (lines, fields) = step.answer("k", "e", false);
+        let (lines, fields) = step.answer("k", "e", false, &no_guard());
         let note = format!("{HIDDEN_ADDED}; {GITIGNORE_DIRTY}");
         assert!(lines.contains(&note), "{lines:?}");
         assert_eq!(fields["gitignore"]["note"], json!(note));
@@ -2724,7 +2761,7 @@ mod tests {
         let paths = check_sources(root.path(), &src).unwrap();
         let step = attach_step(root.path(), DIR, "e", &paths, true, &hides(), false);
         assert_eq!(step.committed(), [hash_rel()]);
-        let (lines, _) = step.answer("k", "e", true);
+        let (lines, _) = step.answer("k", "e", true, &no_guard());
         assert!(
             lines
                 .iter()
@@ -2818,7 +2855,7 @@ mod tests {
             failed: None,
             wrote: false,
         };
-        let (_, fields) = step.answer("k", "e", false);
+        let (_, fields) = step.answer("k", "e", false, &no_guard());
         assert_eq!(
             fields["attached"],
             json!([

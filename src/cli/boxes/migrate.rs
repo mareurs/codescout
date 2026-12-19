@@ -49,6 +49,7 @@ use chrono::NaiveDate;
 use serde_json::json;
 
 use super::commit::Git;
+use super::guard::BranchGuard;
 use super::names::{is_tool_cache, OLD_SCRIPTS_DIR, SCRIPTS_DIR, STATE_DIR};
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
@@ -247,6 +248,13 @@ pub(super) async fn migrate(
             Ok(work) => render(json, &source, &work, None),
             Err(e) => super::not_done(json, &one_line(&e)),
         };
+    }
+    // The move touches most of the box files, so it is made where it can be committed.
+    if let Some(why) = BranchGuard::new(root).cause() {
+        return super::not_done(
+            json,
+            &format!("{why}; nothing is written: run box migrate --apply on the target branch"),
+        );
     }
     let _guard = match lock(root, "box migrate").await {
         Ok(guard) => guard,

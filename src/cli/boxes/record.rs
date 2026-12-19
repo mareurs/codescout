@@ -5,6 +5,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
@@ -14,7 +16,7 @@ use super::commit::{
     box_commit_vetoed, commit_new_entries, created_paths, new_entry_paths, CommitOutcome, Git,
     VETO_REASON,
 };
-use super::guard::BranchGuard;
+use super::guard::{BranchGuard, Redo};
 use super::liveness::{liveness_of, Liveness};
 use super::run_verb::VerbRun;
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
@@ -26,11 +28,35 @@ use crate::util::text::shell_quote;
 pub(super) const PENDING: &str = "pending: committed at the end of the turn (codescout box flush)";
 
 /// Whose write it is: the session whose chain a record joins, and the home directory whose
-/// `.claude*/sessions` folders say which process owns the session.
+/// `.claude*/sessions` folders say which process owns the session; and the call that made it.
 #[derive(Debug, Clone, Default)]
 pub struct Recorder {
     session: Option<String>,
     home: Option<PathBuf>,
+    call: Option<Call>,
+}
+
+/// The words of a call after its verb, and whether it read a text on stdin.
+#[derive(Debug, Clone)]
+struct Call {
+    words: Vec<String>,
+    read_stdin: Arc<AtomicBool>,
+}
+
+/// A stdin that notes whether a byte came from it ([`Recorder::of_call`]).
+pub(super) struct Noted<'a> {
+    inner: &'a mut dyn std::io::Read,
+    read: Arc<AtomicBool>,
+}
+
+impl std::io::Read for Noted<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            self.read.store(true, Ordering::Relaxed);
+        }
+        Ok(n)
+    }
 }
 
 impl Recorder {
@@ -38,6 +64,59 @@ impl Recorder {
         Recorder {
             session: session.filter(|s| !s.is_empty()),
             home,
+            call: None,
+        }
+    }
+
+    /// The same recorder for the call with the words `words` after its verb, and the stdin that
+    /// call reads in place of `stdin`.
+    pub(super) fn of_call<'a>(
+        self,
+        words: &[String],
+        stdin: &'a mut dyn std::io::Read,
+    ) -> (Recorder, Noted<'a>) {
+        let read = Arc::new(AtomicBool::new(false));
+        let call = Call {
+            words: words.to_vec(),
+            read_stdin: read.clone(),
+        };
+        let rec = Recorder {
+            call: Some(call),
+            ..self
+        };
+        (rec, Noted { inner: stdin, read })
+    }
+
+    /// What makes the change of this call again: the verb `verb` of the box `key` on the entry
+    /// `entry`, typed as `typed`. The line holds the whole call, or there is none: a text from stdin or
+    /// from a file, or the file of `--attach`, is not on it.
+    pub(super) fn redo(&self, key: &str, verb: &str, typed: &str, entry: &str) -> Redo {
+        let elsewhere = |w: &String| {
+            w == "-"
+                || w.trim_start().starts_with('@')
+                || w.starts_with("--text")
+                || w.starts_with("--attach")
+                || shell_quote(w).is_none()
+        };
+        let whole = self
+            .call
+            .as_ref()
+            .filter(|c| !c.read_stdin.load(Ordering::Relaxed) && !c.words.iter().any(elsewhere));
+        let Some(call) = whole else {
+            return Redo::Same {
+                key: key.to_string(),
+                verb: verb.to_string(),
+                entry: entry.to_string(),
+            };
+        };
+        let mut words = call.words.clone();
+        if let Some(w) = words.iter_mut().find(|w| *w == typed) {
+            *w = entry.to_string();
+        }
+        words.insert(0, verb.to_string());
+        Redo::Line {
+            key: key.to_string(),
+            words,
         }
     }
 
@@ -128,7 +207,8 @@ pub(super) enum Step {
 ///   lock, with the blob before the write and the blob now. New files are the ones
 ///   [`commit_refusal`] accepts, all or none, exactly what the commit step would take.
 ///
-/// On a spent branch ([`BranchGuard`]) the commit step and the record are both refused.
+/// On a spent branch ([`BranchGuard`]) the commit step and the record are both refused: new files
+/// give the refusal, a changed entry asks for the commit line, which is the refusal too.
 pub(super) fn record_or_commit(l: &Landing<'_>, writes: Writes<'_>) -> Step {
     if l.schema.commit != CommitMode::Batched {
         return match writes {
@@ -180,19 +260,24 @@ pub(super) fn record_or_commit(l: &Landing<'_>, writes: Writes<'_>) -> Step {
     if items.is_empty() {
         return Step::NotRecorded("no file to record".into());
     }
-    if let Some(reason) = l.guard.spent_refusal() {
-        return match created {
-            true => Step::Commit(Ok(CommitOutcome::Failed {
-                reason,
-                paths: items.into_iter().map(|(path, _)| path).collect(),
-            })),
-            false => Step::NotRecorded(reason),
-        };
+    if l.guard.refuses() {
+        if !created {
+            return Step::Line;
+        }
+        l.guard.wrote(&created_rels(&items));
+        return Step::Commit(Ok(CommitOutcome::Failed {
+            reason: l.guard.refusal().unwrap_or_default(),
+            paths: Vec::new(),
+        }));
     }
     match record_all(l, session, &items) {
         Ok(()) => Step::Pending,
         Err(e) => Step::NotRecorded(format!("{e:#}")),
     }
+}
+
+fn created_rels(items: &[(String, Blob)]) -> Vec<&str> {
+    items.iter().map(|(rel, _)| rel.as_str()).collect()
 }
 
 /// One record for each of `items` (a path and the blob it held before the write), with the blob
@@ -258,15 +343,22 @@ pub(super) fn changed_files(rel: &str, pre: Blob) -> Vec<(String, Blob)> {
 }
 
 /// Say on `notes` that the write is done and its record is not, with the line that commits each of
-/// `paths` by hand.
+/// `paths` by hand, or with the refusal of `guard`.
 pub(super) fn say_not_recorded(
     notes: &mut dyn Write,
+    guard: &BranchGuard<'_>,
     key: &str,
     verb: &str,
     why: &str,
     paths: &[String],
 ) {
     let _ = writeln!(notes, "not recorded: {why}");
+    if !paths.is_empty() && guard.refuses() {
+        guard.wrote(paths);
+        let why = guard.refusal().unwrap_or_default();
+        let _ = writeln!(notes, "no commit line: {why}");
+        return;
+    }
     for rel in paths {
         let name = rel.rsplit('/').next().unwrap_or(rel);
         let entry = name.strip_suffix(".md").unwrap_or(name);

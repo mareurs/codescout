@@ -17,9 +17,9 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-use super::batch::{self, BatchRecord, Chain, RecordSet, Verdict, BATCH_DIR};
+use super::batch::{self, BatchRecord, Blob, Chain, RecordSet, Verdict, BATCH_DIR};
 use super::commit::{commit_blobs, head_moved, CommitOutcome, Git, StagedBlob};
-use super::guard::BranchGuard;
+use super::guard::{stem, BranchGuard, Redo};
 use super::liveness::{liveness_from, Liveness};
 use super::{BoxArgs, Evaluated, Session};
 use crate::cli::hot_view::{one_line, Outcome};
@@ -161,8 +161,9 @@ fn flush_locked(
             Verdict::Stuck(why) => report.stuck.push((path.clone(), why)),
         }
     }
+    let guard = BranchGuard::new(root);
+    guard.settle_stuck(&mut report.stuck);
     if !eligible.is_empty() {
-        let guard = BranchGuard::new(root);
         commit_eligible(
             git,
             &guard,
@@ -204,14 +205,17 @@ fn keep_outcome(root: &Path, who: &Flusher, eligible: &[&Chain], report: &FlushR
     if let Flusher::Session { id, .. } = who {
         sessions.insert(id);
     }
+    // A view has one line for it.
+    let first = |reason: &String| reason.lines().next().unwrap_or_default().to_string();
     let outcome = match (&report.failed, &report.stands) {
-        (Some(reason), _) => Some(("failed", reason)),
-        (None, Some(reason)) => Some(("stands", reason)),
+        (Some(reason), _) if super::guard::is_refusal(reason) => Some(("failed", first(reason))),
+        (Some(reason), _) => Some(("failed", reason.clone())),
+        (None, Some(reason)) => Some(("stands", reason.clone())),
         (None, None) if report.moved.is_some() => return,
         (None, None) => None,
     };
     for sid in sessions {
-        let _ = match outcome {
+        let _ = match &outcome {
             Some((kind, reason)) => batch::write_last(root, sid, kind, reason),
             None => batch::clear_last(root, sid),
         };
@@ -323,10 +327,14 @@ pub(super) fn head_commit(root: &Path) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// What becomes of the records a refused flush keeps.
+const RECORDS_GO: &str =
+    "# the next flush drops the records of these files: they stay until the files are gone from here";
+
 /// Commit the `eligible` chains, judged against `base`, in one commit on `base`, and record in
 /// `report` and `settled` what the commit step did. A path goes into `settled` (its records are
 /// removed) only when `HEAD` carries its recorded blob. `guard` refuses on a spent branch: nothing is
-/// committed, and every record stays for a flush on another branch.
+/// committed, and the records stay until the remedy took their files away.
 fn commit_eligible(
     git: &Git<'_>,
     guard: &BranchGuard<'_>,
@@ -336,8 +344,24 @@ fn commit_eligible(
     report: &mut FlushReport,
     settled: &mut BTreeSet<String>,
 ) -> Result<()> {
-    if let Some(reason) = guard.spent_refusal() {
-        report.failed = Some(reason);
+    if guard.refuses() {
+        // A chain that can be committed starts from what `HEAD` holds.
+        guard.nothing_held();
+        for c in eligible {
+            guard.wrote(&[&c.path]);
+            for r in c
+                .records
+                .iter()
+                .filter(|_| c.records[0].pre != Blob::Absent)
+            {
+                guard.again(Redo::Same {
+                    key: r.box_key.clone(),
+                    verb: r.verb.clone(),
+                    entry: stem(&c.path),
+                });
+            }
+        }
+        report.failed = guard.refusal().map(|why| format!("{why}\n{RECORDS_GO}"));
         return Ok(());
     }
     report.note = guard.unchecked();
@@ -997,6 +1021,32 @@ mod tests {
         assert_eq!(run_session(&t, "s1").committed, vec![A.to_string()]);
     }
 
+    // mutation: a stuck path is told to be committed by hand on the branch whose commits are refused.
+    #[test]
+    fn a_stuck_path_on_a_spent_branch_has_no_commit_line() {
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        t.write(A, "changed by hand\n");
+        let report = run_session(&t, "s1");
+        assert!(
+            report.stuck[0].1.contains("git commit"),
+            "control: {report:?}"
+        );
+        super::super::guard::tests::spend(t.repo.path());
+        let report = run_session(&t, "s1");
+        assert_eq!(report.stuck.len(), 1, "{report:?}");
+        let why = &report.stuck[0].1;
+        assert!(
+            why.starts_with("the working file changed after its last record; "),
+            "{why}"
+        );
+        assert!(why.contains("work is spent: "), "{why}");
+        assert!(
+            !why.contains("git commit") && !why.contains("commit the path"),
+            "{why}"
+        );
+    }
+
     // mutation: a spent check that cannot run stops the flush, or the flush does not say it.
     #[test]
     fn flush_goes_on_and_says_so_when_the_spent_check_cannot_run() {
@@ -1011,7 +1061,7 @@ mod tests {
         let (text, _) = conclude(Ok(report.clone()), None, false);
         assert!(
             text.stdout
-                .contains("\nbox: whether main is spent was not checked: "),
+                .contains("\nbox: the target branch no-such names no commit here"),
             "{text:?}"
         );
         let (json, _) = conclude(Ok(report), None, true);
