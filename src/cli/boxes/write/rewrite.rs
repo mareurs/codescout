@@ -19,6 +19,7 @@ use super::super::read::{resolve, rows, Row};
 use super::super::record::{
     changed_files, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes,
 };
+use super::super::target::BranchGuard;
 use super::{
     attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg, no_value_note,
     pending_answer_with, project_flag, refusal_of, refused, size_fields, take_last, text_arg,
@@ -891,7 +892,11 @@ pub(super) async fn rewrite(
             gitignore_added,
         )
     });
+    let guard = BranchGuard::new(root);
     let Some(change) = change else {
+        if attach.as_ref().is_some_and(|step| step.wrote) {
+            guard.say(notes);
+        }
         let out = unchanged_answer(json, key, &entry_key, &rel);
         return match &attach {
             Some(step) => with_files(out, json, step, key, &entry_key, &rel, false, true),
@@ -909,6 +914,7 @@ pub(super) async fn rewrite(
                 verb,
                 rec,
                 lock: Lock::Held,
+                guard: &guard,
             };
             match pre {
                 None => record_or_commit(&landing, Writes::Changed(&[])),
@@ -936,6 +942,7 @@ pub(super) async fn rewrite(
         // `Commit` is for new files: a changed entry is never committed here.
         Step::Line | Step::Commit(_) => changed(json, key, verb, &entry_key, &rels, size),
     };
+    guard.say(notes);
     match &attach {
         Some(step) => with_files(out, json, step, key, &entry_key, &rel, true, batched),
         None => out,

@@ -64,6 +64,7 @@ use super::record::{
     commit_line, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
 use super::run_verb::{commit_reason, conclude, files_in, VerbRun};
+use super::target::BranchGuard;
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::cli::text_fields::{
     apply_text, check_stdin_use, find_control_escape, guard_refusal, parse_error_hint, read_source,
@@ -1454,6 +1455,7 @@ async fn file(
         created_rels.extend(a.committed());
     }
     let mut pending = false;
+    let guard = BranchGuard::new(root);
     let mut code = match plan {
         Some((dir, schema, before)) => {
             let run = VerbRun {
@@ -1471,6 +1473,7 @@ async fn file(
                 verb: "add",
                 rec,
                 lock: Lock::Held,
+                guard: &guard,
             };
             match record_or_commit(&landing, Writes::Created(&run)) {
                 Step::Commit(result) => {
@@ -1491,6 +1494,7 @@ async fn file(
         }
         None => 0,
     };
+    guard.say(notes);
     let mut done = json!({"schema_version": super::READ_SCHEMA_VERSION, "done": true, "box": key, "key": entry_key, "path": rel});
     if pending {
         done["pending"] = json!(true);
@@ -2020,6 +2024,7 @@ fn land_decision(
             (false, _) => left.push(rel.to_string()),
         }
     }
+    let guard = BranchGuard::new(root);
     for (b, items) in groups {
         let Some((dir, schema)) = reach.plans.get(&b) else {
             continue;
@@ -2032,6 +2037,7 @@ fn land_decision(
             verb,
             rec,
             lock: Lock::Held,
+            guard: &guard,
         };
         let rels: Vec<String> = items.iter().map(|(rel, _)| rel.clone()).collect();
         match record_or_commit(&landing, Writes::Changed(&items)) {
@@ -2045,6 +2051,9 @@ fn land_decision(
             }
             Step::Line | Step::Commit(_) => left.extend(rels),
         }
+    }
+    if new.is_some() || !touched.changed.is_empty() {
+        guard.say(notes);
     }
     left
 }
@@ -5540,6 +5549,105 @@ mod tests {
         );
         assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
         assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: a write into a batched box is recorded on a spent branch, or the refusal of a new
+    // entry exits 0, or the note says that the entry travels with the branch.
+    #[tokio::test]
+    async fn a_batched_write_on_a_spent_branch_is_refused_and_not_recorded() {
+        let r = batched_box_with_cache(GOAL_AND_NOW);
+        crate::cli::boxes::target::tests::spend(r.path());
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+        for json in [false, true] {
+            let title = if json { "Retry budget" } else { "Queue depth" };
+            let (out, notes) = add_as(
+                &door,
+                &rec("s1"),
+                &["--title", title, "--text", "body", "-"],
+                "b\n",
+                json,
+            )
+            .await;
+            assert_eq!(out.code, 1, "{out:?}");
+            let (_, rest) = notes.split_once("\n  ").expect(&notes);
+            let filed = rest
+                .strip_suffix(" (left in the working tree)\n")
+                .expect(&notes);
+            assert!(r.path().join(filed).is_file(), "{notes}");
+            assert!(
+                notes.starts_with("not committed: work is spent: "),
+                "{notes}"
+            );
+            assert_eq!(notes.matches("spent").count(), 1, "{notes}");
+            assert!(!notes.contains("travels"), "{notes}");
+            if json {
+                serde_json::from_str::<Value>(&out.stdout).unwrap();
+            }
+        }
+        let args = ["cache", "{\"text\": \"x\"}"];
+        let (out, notes) = rewrite_as(&door, &rec("s1"), "now", &args, "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            notes.starts_with("not recorded: work is spent: "),
+            "{notes}"
+        );
+        assert_eq!(notes.matches("spent").count(), 1, "{notes}");
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+        assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: a verb of one of these kinds does not print the notes, or prints them twice, or
+    // prints them on stdout.
+    #[tokio::test]
+    async fn each_write_off_the_target_says_so_once() {
+        let off = "box: this checkout is on work, not dev; the entry travels with work\n";
+        for batched in [false, true] {
+            let r = batched_box_with_cache(GOAL_AND_NOW);
+            if !batched {
+                let readme = BATCHED_README.replace("commit: batched", "commit: new-entries");
+                assert_ne!(readme, BATCHED_README);
+                r.write("docs/boxes/k/k/readme.md", &readme);
+                committed(&r);
+            }
+            git(r.path(), &["checkout", "-q", "-b", "work"]);
+            git(r.path(), &["branch", "-f", "dev", "HEAD"]);
+            git(
+                r.path(),
+                &[
+                    "symbolic-ref",
+                    "refs/remotes/origin/HEAD",
+                    "refs/remotes/origin/dev",
+                ],
+            );
+            let door = FakeDoor::new(&r);
+            let add = ["--title", "Retry budget", "--text", "body", "-"];
+            let (out, notes) = add_as(&door, &rec("s1"), &add, "b\n", true).await;
+            assert_eq!(out.code, 0, "{out:?}");
+            assert_eq!(notes.matches(off).count(), 1, "batched={batched}: {notes}");
+            serde_json::from_str::<Value>(&out.stdout).unwrap();
+            let now = ["cache", "{\"text\": \"x\"}"];
+            let (out, notes) = rewrite_as(&door, &rec("s1"), "now", &now, "", true).await;
+            assert_eq!(out.code, 0, "{out:?}");
+            assert_eq!(notes, off, "batched={batched}");
+            serde_json::from_str::<Value>(&out.stdout).unwrap();
+            let reach = Reach::of(r.path(), "k", &[("k".into(), CACHE.into())]);
+            let mut notes: Vec<u8> = Vec::new();
+            let touched = Touched {
+                changed: vec![("k".to_string(), CACHE.to_string())],
+                unreadable: Vec::new(),
+            };
+            land_decision(
+                r.path(),
+                "reaffirm",
+                &rec("s1"),
+                &mut notes,
+                &reach,
+                None,
+                &touched,
+            );
+            assert_eq!(String::from_utf8(notes).unwrap(), off, "batched={batched}");
+        }
     }
 
     // mutation: the arm for a batched file with no pre-image goes back to naming it with no note.

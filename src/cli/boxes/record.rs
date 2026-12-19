@@ -16,6 +16,7 @@ use super::commit::{
 };
 use super::liveness::{liveness_of, Liveness};
 use super::run_verb::VerbRun;
+use super::target::BranchGuard;
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::librarian::session_registry::{default_profile_dirs, RealProcProbe, SessionRegistry};
 use crate::util::text::shell_quote;
@@ -89,6 +90,8 @@ pub(super) struct Landing<'a> {
     pub verb: &'a str,
     pub rec: &'a Recorder,
     pub lock: Lock,
+    /// The drift guard of the command. The caller prints its notes, once for the whole command.
+    pub guard: &'a BranchGuard<'a>,
 }
 
 /// What a verb wrote.
@@ -124,11 +127,13 @@ pub(super) enum Step {
 /// - batched with a session id: one record per path ([`batch::record_write`]), under the write
 ///   lock, with the blob before the write and the blob now. New files are the ones
 ///   [`commit_refusal`] accepts, all or none, exactly what the commit step would take.
+///
+/// On a spent branch ([`BranchGuard`]) the commit step and the record are both refused.
 pub(super) fn record_or_commit(l: &Landing<'_>, writes: Writes<'_>) -> Step {
     if l.schema.commit != CommitMode::Batched {
         return match writes {
             Writes::Created(run) => Step::Commit(commit_new_entries(
-                l.root, l.dir, l.schema, l.key, l.verb, run,
+                l.root, l.guard, l.dir, l.schema, l.key, l.verb, run,
             )),
             Writes::Changed(_) => Step::Line,
         };
@@ -155,11 +160,14 @@ pub(super) fn record_or_commit(l: &Landing<'_>, writes: Writes<'_>) -> Step {
             Writes::Created(run) => {
                 let mut now = l.schema.clone();
                 now.commit = CommitMode::NewEntries;
-                Step::Commit(commit_new_entries(l.root, l.dir, &now, l.key, l.verb, run))
+                Step::Commit(commit_new_entries(
+                    l.root, l.guard, l.dir, &now, l.key, l.verb, run,
+                ))
             }
             Writes::Changed(_) => Step::Line,
         };
     };
+    let created = matches!(writes, Writes::Created(_));
     let items: Vec<(String, Blob)> = match writes {
         Writes::Changed(items) => items.to_vec(),
         Writes::Created(run) => match new_entry_paths(l.root, l.dir, run) {
@@ -171,6 +179,15 @@ pub(super) fn record_or_commit(l: &Landing<'_>, writes: Writes<'_>) -> Step {
     };
     if items.is_empty() {
         return Step::NotRecorded("no file to record".into());
+    }
+    if let Some(reason) = l.guard.spent_refusal() {
+        return match created {
+            true => Step::Commit(Ok(CommitOutcome::Failed {
+                reason,
+                paths: items.into_iter().map(|(path, _)| path).collect(),
+            })),
+            false => Step::NotRecorded(reason),
+        };
     }
     match record_all(l, session, &items) {
         Ok(()) => Step::Pending,
@@ -408,6 +425,7 @@ mod tests {
             verb: "close",
             rec: &rec,
             lock: Lock::Held,
+            guard: &BranchGuard::new(root),
         };
         let items = vec![(a.to_string(), Blob::Absent), (b.to_string(), Blob::Absent)];
         let err = record_all(&landing, "s-two", &items).unwrap_err();

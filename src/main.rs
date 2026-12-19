@@ -311,8 +311,10 @@ enum Commands {
     /// `docs/boxes/<box>/<collection>/scripts/<verb>.py` through `codescout py`; its exit code passes through,
     /// 70 is the runner's failure. `codescout box <key> check` prints the findings, then runs
     /// `check.py` (exit 1 findings). A script verb's new files are committed when the readme says
-    /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. Exit
-    /// 1 when the commit step failed.
+    /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. No box
+    /// write is committed on a spent branch (each of its code commits has a twin on the branch
+    /// `codescout box target` names): the file stays in the working tree. Exit 1 when the commit
+    /// step failed or was refused.
     ///
     /// `codescout box new` lists the templates (built in, or a folder `.codescout/box/templates/<name>/`
     /// of the repository); `codescout box new <template> <box>/<collection> --title "<title>"` makes

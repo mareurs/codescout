@@ -2963,6 +2963,32 @@ mod tests {
         assert!(said.contains("; "), "a reason and a next step: {said}");
     }
 
+    // mutation: the promotion commits by a path that asks no guard, or its answer does not say that
+    // the target entry is not committed.
+    #[tokio::test]
+    async fn scratch_promotion_on_a_spent_branch_is_not_committed() {
+        let t = T::new();
+        t.checkout.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\ncommit: new-entries\n---\nThe readme body.\n",
+        );
+        t.commit_all();
+        crate::cli::boxes::target::tests::spend(t.checkout.path());
+        let head = t.git(&["rev-parse", "HEAD"]);
+        let key = t.add("s-1", "A note").await;
+        let out = t
+            .call_json(&session("s-1"), &["promote", &key, "--to", "k"])
+            .await;
+        assert_eq!(out.code, 1, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        let said = v["target_not_committed"].as_str().unwrap_or_default();
+        assert!(said.contains("work is spent: "), "{v}");
+        let filed = v["path"].as_str().unwrap();
+        assert!(t.checkout.path().join(filed).is_file(), "{v}");
+        assert_eq!(t.git(&["rev-parse", "HEAD"]), head);
+        assert!(t.git_status().contains(&format!("?? {filed}")), "{v}");
+    }
+
     // mutation: print the working-tree next step when the commit already succeeded, or drop `--session`
     // from the close-by-hand line of another session's box.
     #[test]

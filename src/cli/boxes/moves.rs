@@ -104,7 +104,6 @@ pub(crate) fn parse_moves(text: &str) -> Result<Vec<MoveRecord>> {
 
 /// The records of the map at the git revision `rev`, read with `git show`, not from the working
 /// tree. A revision without the file holds no record; a revision git cannot resolve is an error.
-#[allow(dead_code)] // read by the drift guard's "layout behind" note
 pub(crate) fn moves_at(root: &Path, rev: &str) -> Result<Vec<MoveRecord>> {
     Ok(map_at(root, rev)?.1)
 }
