@@ -281,6 +281,18 @@ pub(super) fn text_arg_for(
     single: Option<&'static str>,
     notes: &mut Vec<String>,
 ) -> Result<(TextArg, usize), String> {
+    text_arg_keeping(args, i, single, &|_| false, notes)
+}
+
+/// [`text_arg_for`], where a field that `kept` holds is read as given in form 2, never as `single`:
+/// the collection declares a field of that name, which the text goes to.
+fn text_arg_keeping(
+    args: &[String],
+    i: usize,
+    single: Option<&'static str>,
+    kept: &dyn Fn(&str) -> bool,
+    notes: &mut Vec<String>,
+) -> Result<(TextArg, usize), String> {
     let needs =
         || "`--text` needs a field and a source: --text FIELD SOURCE (`-` is stdin)".to_string();
     let Some(v) = args.get(i + 1) else {
@@ -290,7 +302,7 @@ pub(super) fn text_arg_for(
     if let Some(source) = args.get(i + 2).filter(|a| is_source(a)) {
         let mut field = v.clone();
         if let Some(s) = single {
-            if field != s && TEXT_FIELD_NAMES.contains(&field.as_str()) {
+            if field != s && TEXT_FIELD_NAMES.contains(&field.as_str()) && !kept(&field) {
                 notes.push(format!(
                     "read `--text {field}` as `--text {s}`: `{s}` is the one text of this verb"
                 ));
@@ -342,7 +354,7 @@ pub(super) fn text_arg_for(
         ));
     }
     notes.push(format!(
-        "read `--text <text>` as the {s}; next time: `--text {s} -` with the text on stdin"
+        "read `--text <text>` as the {s}; next time `--text {s} -`"
     ));
     Ok((
         TextArg {
@@ -580,9 +592,11 @@ pub(super) fn revisit_flag(arg: &str) -> Option<(&'static str, Option<&str>)> {
 /// `--revisit_by D` and `--revisit_when E` set those keys of the entry, which no collection
 /// declares. A flag
 /// given twice keeps its last value (a list field keeps each), a flag without its value
-/// and any other argument are ignored; each says so in `notes`. `--project` (a flag of `box`,
-/// which goes before the key and is moved there when it names a directory), a `--text` without its
-/// field and source and an `--anchor` without its target are refused.
+/// and any other argument are ignored; each says so in `notes`. `--text` is read by
+/// [`text_arg_for`], with the body as the one text field: a lone `-` or text is the body. A field
+/// of `declared` named after it keeps its name. `--project` (a flag of `box`, which goes before the
+/// key and is moved there when it names a directory) and an `--anchor` without its target are
+/// refused.
 fn add_args(
     args: &[String],
     declared: &BTreeMap<String, FieldType>,
@@ -607,7 +621,8 @@ fn add_args(
                 i += 2;
             }
             "--text" => {
-                let (text, used) = text_arg_for(args, i, Some("body"), notes)?;
+                let declared_name = |name: &str| declared.contains_key(name);
+                let (text, used) = text_arg_keeping(args, i, Some("body"), &declared_name, notes)?;
                 a.texts.push(text);
                 i += used;
             }
@@ -1871,9 +1886,11 @@ struct DecisionArgs {
 /// Read the arguments of `supersede` (`supersede` is true) or `reaffirm`: the names, `--anchor`
 /// (repeatable), `--text`, `--encoded`, and for `supersede` also `--title` and one JSON object. A
 /// flag given twice keeps its last value, a flag without its value, a flag the verb does not have
-/// and, for `reaffirm`, a second name are ignored; each says so in `notes`. `--project` (moved
-/// before the key when it names a directory), a `--text` without its field and source, an
-/// `--anchor` without its target and a call with no name are refused.
+/// and, for `reaffirm`, a second name are ignored; each says so in `notes`. `--text` is read by
+/// [`text_arg_for`]: `reaffirm` reads a lone `-` or text as its reason, and `supersede`, which has no
+/// one text field, refuses a `--text` without its field and source. `--project` (moved before the
+/// key when it names a directory), an `--anchor` without its target and a call with no name are
+/// refused.
 fn decision_args(
     supersede: bool,
     args: &[String],
@@ -3038,10 +3055,18 @@ mod tests {
         assert_eq!(arg.source, "probe finished");
         assert!(arg.inline);
         assert_eq!(used, 2);
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(
-            notes[0].contains("next time: `--text reason -`"),
+        assert_eq!(
+            notes,
+            ["read `--text <text>` as the reason; next time `--text reason -`"],
             "{notes:?}"
+        );
+        // The note is shorter than the refusal it replaces: the one a verb with no text field
+        // still gives the same call. mutation: the note echoes the text or grows past the refusal.
+        let (refused, _) = text_for(&["--text", "probe finished"], None);
+        let refusal = refused.unwrap_err();
+        assert!(
+            notes[0].chars().count() < refusal.chars().count(),
+            "{notes:?} vs {refusal:?}"
         );
     }
 
@@ -3187,11 +3212,10 @@ mod tests {
         let lines: Vec<&str> = out.stdout.lines().collect();
         assert_eq!(lines[0], "2026-11-21-cache-policy", "{out:?}");
         assert_eq!(lines.len(), 2, "one answer line and one note: {out:?}");
-        assert!(
-            lines[1].starts_with("note: read `--text <text>` as the body"),
+        assert_eq!(
+            lines[1], "note: read `--text <text>` as the body; next time `--text body -`",
             "{out:?}"
         );
-        assert!(lines[1].contains("next time: `--text body -`"), "{out:?}");
         assert!(
             !lines[1].contains("a body"),
             "the note does not echo the text: {out:?}"
@@ -3218,7 +3242,11 @@ mod tests {
             "{v}"
         );
         assert_eq!(door.calls().len(), 2, "both adds reached the door");
-        assert_eq!(v["notes"].as_array().map(Vec::len), Some(1), "{v}");
+        assert_eq!(
+            v["notes"],
+            json!(["read `--text <text>` as the body; next time `--text body -`"]),
+            "{v}"
+        );
     }
 
     #[tokio::test]
@@ -4114,6 +4142,96 @@ mod tests {
                     .filter(|l| l.starts_with("note: "))
                     .collect();
                 assert_eq!(notes, [format!("note: {note}")], "{out:?}");
+            }
+        }
+    }
+
+    /// `add <args>` with `stdin` for a collection that declares the field `name` (no field for
+    /// `None`), with the notes of the parse added to the answer, as [`add`] adds them.
+    async fn add_args_declaring(
+        door: &dyn DocDoor,
+        name: Option<&str>,
+        args: &[&str],
+        stdin: &str,
+        json: bool,
+    ) -> Outcome {
+        let declared: BTreeMap<String, FieldType> = name
+            .map(|n| (n.to_string(), FieldType::Scalar))
+            .into_iter()
+            .collect();
+        let mut parse_notes = Vec::new();
+        let mut notes = Vec::new();
+        let mut reason = String::new();
+        match parse(
+            door.root(),
+            &strings(args),
+            &declared,
+            &mut stdin.as_bytes(),
+            &mut parse_notes,
+        ) {
+            Ok(entry) => {
+                let out = file(
+                    door,
+                    "k",
+                    &entry,
+                    json,
+                    &mut notes,
+                    &mut reason,
+                    &Recorder::none(),
+                )
+                .await;
+                super::super::read::with_notes(out, &parse_notes, json)
+            }
+            Err(r) => refused(json, &r),
+        }
+    }
+
+    // A collection that declares a field named `reason` reads `--text reason -` as that field, as
+    // it reads `reason` at the top level of the JSON: one reading. Without such a field the name
+    // is read as the body, the one text of `add`.
+    // mutation: rule 2 renames a declared field to the body, or no longer renames an undeclared one.
+    #[tokio::test]
+    async fn add_keeps_a_declared_text_name_as_its_field_and_reads_it_as_the_body_otherwise() {
+        let text = ["--title", "T", "--kind", "finding", "--text", "reason", "-"];
+        // `add` needs a body: with the field declared, the JSON gives it.
+        let with_body: Vec<&str> = text.iter().copied().chain([r#"{"body": "b"}"#]).collect();
+        for (declared, args, note) in [
+            (
+                Some("reason"),
+                &with_body[..],
+                "moved `reason` under `fields`",
+            ),
+            (
+                None,
+                &text[..],
+                "read `--text reason` as `--text body`: `body` is the one text of this verb",
+            ),
+        ] {
+            for json in [false, true] {
+                let r = box_k(&["finding"], false);
+                let door = FakeDoor::new(&r);
+                let out = add_args_declaring(&door, declared, args, "why\n", json).await;
+                assert_eq!(out.code, 0, "{declared:?} {json}: {out:?}");
+                let create = create_call(&door);
+                if declared.is_some() {
+                    assert_eq!(create["extra"]["reason"], "why\n", "{create}");
+                    assert_eq!(create["body"], "b", "the body is the JSON's: {create}");
+                } else {
+                    assert_eq!(create["body"], "why\n", "{create}");
+                    assert!(create["extra"].get("reason").is_none(), "{create}");
+                }
+                if json {
+                    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                    assert_eq!(v["done"], true, "{v}");
+                    assert_eq!(v["notes"], json!([note]), "{v}");
+                } else {
+                    let notes: Vec<&str> = out
+                        .stdout
+                        .lines()
+                        .filter(|l| l.starts_with("note: "))
+                        .collect();
+                    assert_eq!(notes, [format!("note: {note}")], "{out:?}");
+                }
             }
         }
     }
@@ -7286,17 +7404,17 @@ mod tests {
             (
                 &["keep-a", "--text", "-"][..],
                 "measured again\n",
-                "--text reason -",
+                "read `--text -` as `--text reason -`",
             ),
             (
                 &["keep-a", "--text", "body", "-"][..],
                 "measured again\n",
-                "`--text body`",
+                "read `--text body` as `--text reason`: `reason` is the one text of this verb",
             ),
             (
                 &["keep-a", "--text", "measured again"][..],
                 "",
-                "next time: `--text reason -`",
+                "read `--text <text>` as the reason; next time `--text reason -`",
             ),
         ] {
             for json in [false, true] {
@@ -7317,9 +7435,7 @@ mod tests {
                 if json {
                     let v: Value = serde_json::from_str(&out.stdout).unwrap();
                     assert_eq!(v["done"], true, "{args:?}: {v}");
-                    let notes = v["notes"].as_array().expect("notes");
-                    assert_eq!(notes.len(), 1, "{args:?}: {v}");
-                    assert!(notes[0].as_str().unwrap().contains(note), "{args:?}: {v}");
+                    assert_eq!(v["notes"], json!([note]), "{args:?}: {v}");
                 } else {
                     assert!(out.stdout.starts_with("2026-11-01-keep-a\n"), "{out:?}");
                     let lines: Vec<&str> = out
@@ -7327,8 +7443,7 @@ mod tests {
                         .lines()
                         .filter(|l| l.starts_with("note: "))
                         .collect();
-                    assert_eq!(lines.len(), 1, "{args:?}: {out:?}");
-                    assert!(lines[0].contains(note), "{args:?}: {out:?}");
+                    assert_eq!(lines, [format!("note: {note}")], "{args:?}: {out:?}");
                 }
             }
         }

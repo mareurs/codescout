@@ -539,6 +539,14 @@ pub const KEY_ENTRY_TAGS: &str = "entry_tags";
 /// The readme key that maps an alias word to a declared status; absent, no alias.
 pub const KEY_STATUS_ALIASES: &str = "status_aliases";
 
+/// The words `codescout box` reads as `show` when one stands in the verb slot. They live here, not
+/// in the CLI, so that `status_aliases` can refuse them without the schema depending on the CLI.
+pub const READ_WORDS: [&str; 4] = ["read", "get", "view", "cat"];
+
+/// The words `codescout box` reads as the view of a collection, `codescout box <key>`, when one
+/// stands in the verb slot alone. Here for the reason [`READ_WORDS`] is.
+pub const README_WORDS: [&str; 2] = ["readme", "--readme"];
+
 /// Every schema key, in the order a readme lists them.
 pub const SCHEMA_KEYS: [&str; 30] = [
     KEY_LIFETIME,
@@ -1135,7 +1143,9 @@ fn parse_ranking(
 
 /// `status_aliases`: a map of an alias word to a declared status; absent is empty. An alias that
 /// points at no declared status, equals a declared status or equals a natural verb of the
-/// collection's types (`verbs`) is malformed. `declared` is `None` when `statuses` is itself
+/// collection's types (`verbs`) is malformed, and so is one the log could not carry as a status
+/// (empty, padded, an arrow or a newline) and one `codescout box` reads as another verb first
+/// ([`READ_WORDS`], [`README_WORDS`]). `declared` is `None` when `statuses` is itself
 /// malformed, which is reported on its own.
 fn parse_status_aliases(
     fm: &Frontmatter,
@@ -1163,6 +1173,27 @@ fn parse_status_aliases(
             continue;
         };
         let mut refused = false;
+        if !super::log::carryable(alias) {
+            errs.push(malformed(
+                KEY_STATUS_ALIASES,
+                format!(
+                    "alias {alias:?} cannot be an alias: {}",
+                    super::log::CARRYABLE_RULE
+                ),
+            ));
+            refused = true;
+        }
+        for (words, what) in [(&READ_WORDS[..], "read"), (&README_WORDS[..], "readme")] {
+            if words.contains(&alias.as_str()) {
+                errs.push(malformed(
+                    KEY_STATUS_ALIASES,
+                    format!(
+                        "{alias} is a {what} word of `codescout box`, so it cannot be an alias"
+                    ),
+                ));
+                refused = true;
+            }
+        }
         if declared.is_some_and(|d| d.iter().any(|s| s == alias)) {
             errs.push(malformed(
                 KEY_STATUS_ALIASES,
@@ -1749,6 +1780,64 @@ mod tests {
         let s = task("{finished: done}").unwrap();
         assert_eq!(s.status_named("finished"), Some(("done", true)));
         assert_eq!(s.status_named("done"), Some(("done", false)));
+    }
+
+    // An alias the log could not carry as a status, or one `codescout box` reads as another verb
+    // before it looks for a status (`box l read X` is `show X`), is refused; others still read.
+    // mutation: drop one check, or let the refused alias into the map.
+    #[test]
+    fn an_alias_that_is_no_status_word_or_is_a_read_or_readme_word_is_refused() {
+        let carry = "a status word is not empty, has no `->`, no leading or trailing whitespace and no newline";
+        for (alias, detail) in [
+            ("\"\"", format!("alias \"\" cannot be an alias: {carry}")),
+            (
+                "\" done\"",
+                format!("alias \" done\" cannot be an alias: {carry}"),
+            ),
+            (
+                "\"done \"",
+                format!("alias \"done \" cannot be an alias: {carry}"),
+            ),
+            (
+                "\"a->b\"",
+                format!("alias \"a->b\" cannot be an alias: {carry}"),
+            ),
+            (
+                "read",
+                "read is a read word of `codescout box`, so it cannot be an alias".to_string(),
+            ),
+            (
+                "cat",
+                "cat is a read word of `codescout box`, so it cannot be an alias".to_string(),
+            ),
+            (
+                "readme",
+                "readme is a readme word of `codescout box`, so it cannot be an alias".to_string(),
+            ),
+            (
+                "\"--readme\"",
+                "--readme is a readme word of `codescout box`, so it cannot be an alias"
+                    .to_string(),
+            ),
+        ] {
+            let found = alias_refusals(&format!(
+                "status_aliases: {{{alias}: fixed, done: fixed}}\n"
+            ));
+            assert_eq!(found, [detail], "{alias}");
+        }
+        for word in READ_WORDS.iter().chain(README_WORDS.iter()) {
+            let found = alias_refusals(&format!("status_aliases: {{\"{word}\": fixed}}\n"));
+            assert_eq!(found.len(), 1, "{word}: {found:?}");
+        }
+        // Other words still read, beside each other.
+        let s = parse_schema(&fm(&format!(
+            "{LEDGER}status_aliases: {{done: fixed, shelved: parked, read-later: parked}}\n"
+        )))
+        .unwrap();
+        assert_eq!(s.status_named("done"), Some(("fixed", true)));
+        assert_eq!(s.status_named("shelved"), Some(("parked", true)));
+        assert_eq!(s.status_named("read-later"), Some(("parked", true)));
+        assert_eq!(s.status_named(""), None);
     }
 
     #[test]

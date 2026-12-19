@@ -27,8 +27,10 @@ use super::{
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
-use crate::librarian::lifecycle::collection::load_collection_lenient;
-use crate::librarian::lifecycle::schema::CommitMode;
+use crate::librarian::lifecycle::collection::{
+    load_collection_lenient, readme_schema, refuse_old_layout, resolve as address_of,
+};
+use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
     box_close_with, box_edit_all, box_now, box_set_with_tags, linked_worktree, DocDoor,
 };
@@ -151,8 +153,10 @@ struct RewriteArgs {
 /// twice keeps its last value, a
 /// flag without its value and a flag the verb does not have are ignored, and so are the words that
 /// no use is found for; each says so in `notes`. The words after the entry of `now` are its text,
-/// and the words after the status of `close` are its reason. `--project` (moved before the key
-/// when it names a directory) and a `--text` without its field and source are refused.
+/// and the words after the status of `close` are its reason. `--text` is read by [`text_arg_for`]:
+/// `now` (the body) and `close` (the reason) read a lone `-` or text as their one text field, and
+/// `edit`, which has none, refuses a `--text` without its field and source. `--project` (moved
+/// before the key when it names a directory) is refused.
 fn rewrite_flags(
     verb: RewriteVerb,
     args: &[String],
@@ -348,11 +352,20 @@ fn not_for_verb(flag: &str, verb: &str) -> String {
 /// The keys of an `edit` object.
 const EDIT_KEYS: [&str; 5] = ["old", "new", "title", "fields", "status"];
 
-/// The names of the fields the box `key` declares: empty when its schema cannot be loaded, so a
+/// The schema of the collection `key` names, read from its readme alone ([`readme_schema`]): no
+/// entry file is opened, so each call reads one file where the core then loads the collection.
+/// `None` where the core's load would refuse before reading an entry: the old layout, a key that
+/// names no one collection, no readme, or a readme that gives no schema.
+fn schema_of(root: &Path, key: &str) -> Option<CollectionSchema> {
+    refuse_old_layout(root).ok()?;
+    readme_schema(root, &address_of(root, key).ok()?)
+}
+
+/// The names of the fields the box `key` declares: empty when its schema cannot be read, so a
 /// readme that cannot be read changes no call that needs none of them.
 fn declared_names(root: &Path, key: &str) -> BTreeSet<String> {
-    load_collection_lenient(root, key)
-        .map(|loaded| loaded.schema().fields.keys().cloned().collect())
+    schema_of(root, key)
+        .map(|schema| schema.fields.keys().cloned().collect())
         .unwrap_or_default()
 }
 
@@ -361,8 +374,7 @@ fn declared_names(root: &Path, key: &str) -> BTreeSet<String> {
 /// collection, or a word that is neither a status nor an alias leaves the word to the core, whose
 /// refusal (the statuses, or the schema error of a bad alias map) stays as it was.
 fn aliased_status(root: &Path, key: &str, word: &str) -> Option<String> {
-    let loaded = load_collection_lenient(root, key).ok()?;
-    match loaded.schema().status_named(word) {
+    match schema_of(root, key)?.status_named(word) {
         Some((target, true)) => Some(target.to_string()),
         _ => None,
     }
@@ -2567,13 +2579,10 @@ mod tests {
         .await;
         assert_eq!(out.code, 0, "{out:?}");
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
-        let notes = v["notes"].as_array().expect("notes");
-        assert_eq!(notes.len(), 1, "{v}");
-        assert!(
-            notes[0]
-                .as_str()
-                .unwrap()
-                .contains("next time: `--text reason -`"),
+        assert_eq!(v["done"], true, "{v}");
+        assert_eq!(
+            v["notes"],
+            json!(["read `--text <text>` as the reason; next time `--text reason -`"]),
             "{v}"
         );
         assert!(
@@ -4904,5 +4913,92 @@ mod tests {
                 );
             }
         }
+    }
+
+    // The alias is read from the readme alone: an entry file beside the entry that cannot be read,
+    // or that holds no frontmatter, does not keep `close` from reading the alias. What the core
+    // does with that file is its own: a malformed one is closed past, an unreadable one refuses
+    // the write, and then nothing is written. The full lenient load read the alias past both files
+    // too: this pins the behaviour; the readme-only read changes the cost (one file, not every
+    // entry file).
+    // mutation: the alias is read from a load that refuses either file.
+    #[tokio::test]
+    async fn close_reads_an_alias_beside_an_entry_file_that_cannot_be_read_or_parsed() {
+        use super::super::super::door::worktree_testkit::snapshot;
+        const BROKEN: &str = "docs/boxes/k/k/2026-11-02-broken.md";
+        let note = alias_note("done", "fixed");
+        for json in [false, true] {
+            let s = session_with(&[(BROKEN, "no frontmatter here\n")]);
+            let door = LibrarianDoor::new(&s.ctx).unwrap();
+            let out = noted_through(&door, RewriteVerb::Close, &["lock", "done"], "", json).await;
+            assert_eq!(out.code, 0, "malformed {json}: {out:?}");
+            assert!(
+                lock_wait_text(&door).contains("\nstatus: fixed\n"),
+                "malformed {json}"
+            );
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert_eq!(v["notes"], json!([note]), "{v}");
+            } else {
+                assert_eq!(note_lines(&out), [format!("note: {note}")], "{out:?}");
+            }
+        }
+        #[cfg(unix)]
+        for json in [false, true] {
+            use std::os::unix::fs::PermissionsExt;
+            let s = session_with(&[(BROKEN, LOCK_WAIT_SIBLING)]);
+            let door = LibrarianDoor::new(&s.ctx).unwrap();
+            let broken = door.root().join(BROKEN);
+            let before = snapshot(door.root());
+            std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o000)).unwrap();
+            if std::fs::read_to_string(&broken).is_ok() {
+                // Root reads any file: nothing to test here.
+                return;
+            }
+            let out = noted_through(&door, RewriteVerb::Close, &["lock", "done"], "", json).await;
+            // The snapshot reads every file: it is taken with the file readable again.
+            std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(out.code, 2, "unreadable {json}: {out:?}");
+            let refusal = format!("{BROKEN}: Permission denied (os error 13)");
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(
+                    v,
+                    json!({"done": false, "not_done": refusal,
+                           "hint": "fix the file or folder so that it can be read, a regular file inside the repository",
+                           "notes": [note]})
+                );
+            } else {
+                assert_eq!(
+                    out.stdout,
+                    format!(
+                        "NOT DONE — {refusal}\nfix the file or folder so that it can be read, a \
+                         regular file inside the repository\nnote: {note}\n"
+                    ),
+                    "unreadable: the core's refusal, with the note of the alias it read"
+                );
+            }
+            assert_eq!(
+                snapshot(door.root()),
+                before,
+                "unreadable {json}: nothing written"
+            );
+        }
+    }
+
+    /// An entry the box `k` could hold beside "Lock wait".
+    const LOCK_WAIT_SIBLING: &str = "---\nentry_kind: finding\ntitle: Other\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nother body\n";
+
+    /// A checkout of [`ALIAS_README`] with the entry `lock-wait` and `files`.
+    fn session_with(
+        files: &[(&str, &str)],
+    ) -> super::super::super::door::worktree_testkit::Session {
+        use super::super::super::door::worktree_testkit::{
+            session_with_readme, LOCK_WAIT, LOCK_WAIT_TEXT,
+        };
+        let mut all = vec![(LOCK_WAIT, LOCK_WAIT_TEXT)];
+        all.extend_from_slice(files);
+        session_with_readme(ALIAS_README, &all)
     }
 }

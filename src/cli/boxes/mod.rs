@@ -5463,6 +5463,128 @@ mod tests {
             assert_eq!(state(&root), before, "nothing written");
         }
 
+        /// One call of `box l <verb> <rest>` whose `close` reads `stdin`: `moved`, then `close` as
+        /// `write` runs it with `stdin` in the place of the process's stdin, and the note `run`
+        /// adds. A call the verb slot leaves alone goes through [`noted`].
+        async fn closed_with(root: &Path, verb: &str, rest: &[&str], stdin: &str) -> Outcome {
+            let mut args = args_of(Some("l"), Some(verb), rest, false);
+            args.project = Some(root.to_path_buf());
+            let (args, reading) = moved(args, root);
+            if args.verb.as_deref() != Some("close") {
+                return noted(root, Some(verb), rest).await.0;
+            }
+            let json = wants_json(&args);
+            let (words, _) = read::without_json(&args.args, json);
+            let out = write::close(
+                root,
+                "l",
+                &words,
+                json,
+                &mut stdin.as_bytes(),
+                &mut String::new(),
+                &record::Recorder::none(),
+            )
+            .await
+            .unwrap_or_else(|e| not_done(json, &one_line(&e)));
+            with_reading(out, reading, json)
+        }
+
+        // `close` reads `--text -` (stdin) and a lone text as its reason in one way, so a status
+        // verb reads both: two notes, one of each repair.
+        // mutation: `one_form` takes only `--text <field> <source>`.
+        #[tokio::test]
+        async fn a_status_verb_with_a_one_argument_text_closes_with_its_reason() {
+            let (_tmp, root) = checkout(L);
+            let closed = |key: &str| {
+                std::fs::read_to_string(root.join(format!("docs/boxes/l/l/{key}.md"))).unwrap()
+            };
+            let out = closed_with(&root, "fixed", &["alpha", "--text", "-"], "the why\n").await;
+            assert_eq!(out.code, 0, "{}", out.stdout);
+            assert_eq!(
+                note_lines(&out.stdout),
+                [
+                    "note: read `--text -` as `--text reason -`",
+                    "note: read `fixed` as `close alpha fixed`",
+                ],
+                "{}",
+                out.stdout
+            );
+            assert_eq!(status_of(&root, ALPHA), "fixed");
+            assert!(
+                closed(ALPHA).ends_with("## Closed\n\nthe why\n"),
+                "{}",
+                closed(ALPHA)
+            );
+
+            let out = closed_with(&root, "done", &[BETA, "--text", "the why", "--json"], "").await;
+            assert_eq!(out.code, 0, "{}", out.stdout);
+            let v = parse(&out);
+            assert_eq!(v["done"], true, "{v}");
+            assert_eq!(v["key"], BETA, "{v}");
+            assert_eq!(
+                v["notes"],
+                json!([
+                    "read `--text <text>` as the reason; next time `--text reason -`",
+                    format!("read `done` as `close {BETA} fixed`"),
+                ]),
+                "{v}"
+            );
+            assert_eq!(status_of(&root, BETA), "fixed");
+            assert!(
+                closed(BETA).ends_with("## Closed\n\nthe why\n"),
+                "{}",
+                closed(BETA)
+            );
+        }
+
+        // A lone field name after `--text` is a form `close` refuses itself (two readings): the
+        // status verb is read as `close`, whose refusal stands, with the note; nothing is written.
+        // mutation: the verb slot reads the field name as the reason, or `close` takes it.
+        #[tokio::test]
+        async fn a_status_verb_with_a_lone_field_name_after_text_is_refused_by_close() {
+            let (_tmp, root) = checkout(L);
+            for json in [false, true] {
+                let flag: &[&str] = if json { &["--json"] } else { &[] };
+                let typed: Vec<&str> = ["alpha", "--text", "body"]
+                    .iter()
+                    .chain(flag)
+                    .copied()
+                    .collect();
+                let as_close: Vec<&str> = ["alpha", "fixed", "--text", "body"]
+                    .iter()
+                    .chain(flag)
+                    .copied()
+                    .collect();
+                let before = state(&root);
+                let (refused, _) = noted(&root, Some("close"), &as_close).await;
+                assert_eq!(refused.code, 2, "{}", refused.stdout);
+                let (out, row) = noted(&root, Some("fixed"), &typed).await;
+                assert_eq!(out.code, 2, "{json}: {}", out.stdout);
+                if json {
+                    let v = parse(&out);
+                    let mut want: Value = serde_json::from_str(&refused.stdout).unwrap();
+                    assert_eq!(want["done"], false, "{want}");
+                    want["notes"] = json!(["read `fixed` as `close alpha fixed`"]);
+                    assert_eq!(v, want);
+                } else {
+                    assert_eq!(
+                        refused.stdout,
+                        "NOT DONE — `--text body` has no source; give `--text reason -` and the text on stdin\n"
+                    );
+                    assert_eq!(
+                        out.stdout,
+                        format!(
+                            "{}note: read `fixed` as `close alpha fixed`\n",
+                            refused.stdout
+                        )
+                    );
+                }
+                assert_eq!(row["verb"], "close", "{row}");
+                assert_eq!(state(&root), before, "{json}: nothing written");
+            }
+            assert_eq!(status_of(&root, ALPHA), "open");
+        }
+
         // mutation: any status or alias becomes `close`.
         #[tokio::test]
         async fn a_non_terminal_status_as_the_verb_is_left_alone() {

@@ -2086,9 +2086,17 @@ mod tests {
 
     #[tokio::test]
     async fn promote_says_what_it_read_of_its_text_in_text_and_in_json() {
-        for (args, stdin) in [
-            (&["cache", "--to", "t", "--text", "-"][..], "From stdin.\n"),
-            (&["cache", "--to", "t", "--text", "From stdin."][..], ""),
+        for (args, stdin, note) in [
+            (
+                &["cache", "--to", "t", "--text", "-"][..],
+                "From stdin.\n",
+                "read `--text -` as `--text body -`",
+            ),
+            (
+                &["cache", "--to", "t", "--text", "From stdin."][..],
+                "",
+                "read `--text <text>` as the body; next time `--text body -`",
+            ),
         ] {
             for json in [false, true] {
                 let r = boxes();
@@ -2098,19 +2106,14 @@ mod tests {
                 if json {
                     let v: Value = serde_json::from_str(&out.stdout).unwrap();
                     assert_eq!(v["done"], true, "{args:?}: {v}");
-                    assert_eq!(
-                        v["notes"].as_array().map(Vec::len),
-                        Some(1),
-                        "{args:?}: {v}"
-                    );
+                    assert_eq!(v["notes"], json!([note]), "{args:?}: {v}");
                 } else {
                     let lines: Vec<&str> = out
                         .stdout
                         .lines()
                         .filter(|l| l.starts_with("note: "))
                         .collect();
-                    assert_eq!(lines.len(), 1, "{args:?}: {out:?}");
-                    assert!(lines[0].contains("--text body -"), "{args:?}: {out:?}");
+                    assert_eq!(lines, [format!("note: {note}")], "{args:?}: {out:?}");
                 }
                 let name = files_of(&r, "t")
                     .into_iter()

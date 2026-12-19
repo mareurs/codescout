@@ -3327,8 +3327,11 @@ mod tests {
             .lines()
             .filter(|l| l.starts_with("note: "))
             .collect();
-        assert_eq!(notes.len(), 1, "{out:?}");
-        assert!(notes[0].contains("next time: `--text body -`"), "{out:?}");
+        assert_eq!(
+            notes,
+            ["note: read `--text <text>` as the body; next time `--text body -`"],
+            "{out:?}"
+        );
         // `--json`: the same note, as an item of `notes`.
         let out = t
             .call_json(
@@ -3338,7 +3341,12 @@ mod tests {
             .await;
         assert_eq!(out.code, 0, "{out:?}");
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
-        assert_eq!(v["notes"].as_array().map(Vec::len), Some(1), "{v}");
+        assert_eq!(v["done"], true, "{v}");
+        assert_eq!(
+            v["notes"],
+            json!(["read `--text <text>` as the body; next time `--text body -`"]),
+            "{v}"
+        );
     }
 
     // mutation: ignore `--session`, or read it for `add` too.
@@ -3786,6 +3794,66 @@ mod tests {
         );
         assert_eq!(row["args"], json!([e, "done", "--session", "s-v"]), "{row}");
         assert_eq!(status_of(&t, "s-v", &e), "done");
+    }
+
+    // The scratch `close` reads `--text -` and a lone text as its reason in one way, so `done`
+    // reads them too; a lone field name stays the refusal of `close`, and nothing is written.
+    // mutation: `one_form` takes only `--text <field> <source>` on a scratch box.
+    #[tokio::test]
+    async fn scratch_done_with_a_one_argument_text_closes_with_its_reason() {
+        let t = T::new();
+        let s = session("s-w");
+        let a = t.add("s-w", "First").await;
+        let b = t.add("s-w", "Second").await;
+        let c = t.add("s-w", "Third").await;
+
+        let (out, row) = t.run(&s, &["done", &a, "--text", "-"], "shipped\n").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            format!(
+                "{a} done\nnote: read `--text -` as `--text reason -`\nnote: read `done` as `close {a} done`\n"
+            )
+        );
+        assert_eq!(row["verb"], "close", "{row}");
+        assert_eq!(status_of(&t, "s-w", &a), "done");
+        let text = std::fs::read_to_string(t.entry_path("s-w", &a)).unwrap();
+        assert!(text.contains("shipped"), "{text}");
+
+        let (out, _) = t
+            .run(&s, &["done", &b, "--text", "shipped", "--json"], "")
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v,
+            json!({"done": true, "key": b, "status": "done", "notes": [
+                "read `--text <text>` as the reason; next time `--text reason -`",
+                format!("read `done` as `close {b} done`"),
+            ]})
+        );
+        assert_eq!(status_of(&t, "s-w", &b), "done");
+        let text = std::fs::read_to_string(t.entry_path("s-w", &b)).unwrap();
+        assert!(text.contains("shipped"), "{text}");
+
+        let before = scratch_state(&t, "s-w");
+        let (refused, _) = t
+            .run(&s, &["close", &c, "done", "--text", "body"], "")
+            .await;
+        assert_eq!(refused.code, 2, "{refused:?}");
+        assert_eq!(
+            refused.stdout,
+            "NOT DONE — `--text body` has no source; give `--text reason -` and the text on stdin\n"
+        );
+        let (out, row) = t.run(&s, &["done", &c, "--text", "body"], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            format!("{}note: read `done` as `close {c} done`\n", refused.stdout)
+        );
+        assert_eq!(row["verb"], "close", "{row}");
+        assert_eq!(scratch_state(&t, "s-w"), before, "nothing written");
+        assert_eq!(status_of(&t, "s-w", &c), "open");
     }
 
     // mutation: a part of a key is taken for the key, a closed entry is left out, a read word or a

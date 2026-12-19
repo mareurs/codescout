@@ -8,7 +8,7 @@
 //!
 //! 1. a terminal status of the collection, or an alias of one (`status_aliases`), with an entry
 //!    after it: `close <entry> <status>`, the declared status in the place of an alias. Only the
-//!    form `<status> <entry> [--text <field> <source> | <JSON>]` is read, `--json` anywhere
+//!    form `<status> <entry> [--text [<field>] <source> | <JSON>]` is read, `--json` anywhere
 //!    ([`one_form`]): more words after the entry could be the reason or a title of several
 //!    words, so that call is left as it came. A status that is not
 //!    terminal leaves the call as it came too. The entry is not looked up here: `close` refuses a
@@ -35,11 +35,9 @@ use super::{core, scratch, BoxArgs};
 use crate::librarian::lifecycle::collection::{load_collection_lenient, readme_schema, resolve};
 use crate::librarian::lifecycle::schema::StatusClass;
 
-/// The words an agent types for `show`.
-pub(super) const READ_WORDS: [&str; 4] = ["read", "get", "view", "cat"];
-
-/// The words an agent types for the view of a collection, `codescout box <key>`.
-pub(super) const README_WORDS: [&str; 2] = ["readme", "--readme"];
+// The words an agent types for `show`, and those it types for the view of a collection,
+// `codescout box <key>`: one list each, in the schema, which refuses them as status aliases.
+pub(super) use crate::librarian::lifecycle::schema::{README_WORDS, READ_WORDS};
 
 /// `args` with a status word, a read word, a readme word or an entry key in the verb slot replaced
 /// by the core call it means, and what it says about it. The call is returned as it came, with no
@@ -139,8 +137,9 @@ enum Target {
 
 /// Whether the words `after` the entry of a status verb are a form `close` reads in one way. Every
 /// `--json` is set aside first: it is the call's flag, which `close` takes out before it reads its
-/// words. Then: nothing, or `--text <field> <source>` (the reader's own refusals of a bad field or
-/// source still apply); on a collection also one JSON object; on a scratch box also any
+/// words. Then: nothing, `--text <field> <source>`, or `--text` with one argument, which `close`
+/// reads as its reason (`-` for stdin, or the text itself); the reader's own refusals of a bad
+/// field, source or lone argument still apply; on a collection also one JSON object; on a scratch box also any
 /// `--session <id>` (or `--session=<id>`), which the scratch box takes out wherever it stands.
 /// Anything else fits more than one reading: `close` reads words left over as its reason
 /// (`fixed alpha --json lexer bug`), takes `--encoded` and `--hidden` with no value, and the
@@ -162,7 +161,7 @@ fn one_form(after: &[String], of: Target) -> bool {
         }
     }
     match rest.as_slice() {
-        [] | ["--text", _, _] => true,
+        [] | ["--text", _] | ["--text", _, _] => true,
         [object] => of == Target::Collection && is_json_arg(object),
         _ => false,
     }
@@ -292,13 +291,17 @@ mod tests {
         assert_eq!(out.key.as_deref(), Some("l"));
 
         // The forms after the entry with one reading, every `--json` aside: nothing, one JSON
-        // object, `--text <field> <source>`.
+        // object, `--text <field> <source>`, `--text` with one argument. `close` still refuses a
+        // lone field name (`--text reason`) itself.
         for rest in [
             &["x", r#"{"reason":"why"}"#][..],
             &["x", "--json", r#"{"reason":"why"}"#],
             &["x", "--json"],
             &["x", "--text", "reason", "-", "--json"],
             &["x", "--json", "--text", "body", "-"],
+            &["x", "--text", "-"],
+            &["x", "--text", "the why", "--json"],
+            &["x", "--text", "reason"],
         ] {
             let (out, _) = apply(call("l/l", "fixed", rest), r.path());
             assert_eq!(out.verb.as_deref(), Some("close"), "{rest:?}");
@@ -324,7 +327,7 @@ mod tests {
             &["x", "--hidden"],
             &["x", "--reason", "the", "parser"],
             &["x", "--text", "reason", "-", "extra"],
-            &["x", "--text", "reason"],
+            &["x", "--text"],
             &["x", r#"{"reason":"why"}"#, "more"],
             &["x", r#"{"reason":"why"}"#, "--text", "reason", "-"],
             &["x", "--text", "reason", "-", "--text", "reason", "-"],
