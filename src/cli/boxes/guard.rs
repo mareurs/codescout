@@ -268,10 +268,10 @@ impl<'a> BranchGuard<'a> {
         let dir = match &there {
             There::Switch => None,
             There::Checkout { dir, on } => {
-                if let Some(on) = on {
+                if let Some((on, top)) = on {
                     first.push(format!(
                         "# {} is on {on}: switch it to {local} first",
-                        dir.display()
+                        top.display()
                     ));
                 }
                 Some(dir.as_path())
@@ -485,8 +485,12 @@ impl Redo {
 enum There {
     /// This checkout, after a switch to the target.
     Switch,
-    /// The project folder of another checkout; `on` is what it is on when that is not the target.
-    Checkout { dir: PathBuf, on: Option<String> },
+    /// The project folder of another checkout; `on` is the branch it is on when that is not the
+    /// target, with the root of that checkout.
+    Checkout {
+        dir: PathBuf,
+        on: Option<(String, PathBuf)>,
+    },
     /// No checkout of the repository has a working tree for it.
     Nowhere,
 }
@@ -532,7 +536,7 @@ fn there(git: &Git, local: &str) -> There {
     match checkouts.iter().find(|(d, _)| !is_linked_worktree(d)) {
         Some((dir, on)) => There::Checkout {
             dir: project(dir),
-            on: Some(on.clone()),
+            on: Some((on.clone(), dir.clone())),
         },
         None => There::Nowhere,
     }
@@ -1548,6 +1552,21 @@ pub(super) mod tests {
             "{why}"
         );
         assert!(!why.contains(" switch "), "{why}");
+        // With the main checkout on another branch the remedy goes there all the same.
+        git_at(&main, &["checkout", "-q", "-b", "other"]);
+        let why = remedy_of_new(&dir.path().join("w/sub"));
+        assert!(
+            why.contains(&format!("{}/sub/{NEW}", main.display())),
+            "{why}"
+        );
+        assert!(
+            why.contains(&format!(
+                "# {} is on other: switch it to dev first",
+                main.display()
+            )),
+            "{why}"
+        );
+        assert!(!why.contains("switch dev"), "{why}");
     }
 
     // mutation: an edited file is committed on the branch, or carried over the text of the target.
