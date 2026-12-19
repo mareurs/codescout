@@ -256,6 +256,12 @@ if [ -n "$GATE_TMP" ]; then
     GATE_TMP_ENV=(env "TMPDIR=$GATE_TMP")
     echo "gate.sh: test temp files in $GATE_TMP (tmpfs), removed when the gate exits"
 fi
+# The sccache server must not take the TMPDIR of the first command that needs it: GATE_TMP is removed on exit,
+# and a server that kept it made every later compile fail (see sccache_server_fix in scripts/slot-pool.sh).
+# It runs after the sweep above, which may have removed the directory of an older server, and in this
+# script's own environment, which has no private TMPDIR: GATE_TMP_ENV is a prefix of single commands.
+# The guard is for the Python lane's fixture, whose slot-pool.sh holds no function.
+if declare -F sccache_server_fix >/dev/null 2>&1; then sccache_server_fix cargo; fi
 
 # Leaked test coordination roots. Every test process that reaches coordination_root() makes
 # /tmp/codescout-native-provenance-test-<pid>-<ns>-<thread> (src/tools/native_provenance_fence.rs) with

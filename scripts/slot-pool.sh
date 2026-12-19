@@ -1061,3 +1061,36 @@ tmp_marker_above() {
     done
     return 1
 }
+
+# sccache_server_fix <command word> — keep the sccache server's TMPDIR alive for the run that follows.
+# `.cargo/config.toml` sets `rustc-wrapper = "sccache"`. A client that finds no server starts one that keeps
+# the TMPDIR of that client for good. gate.sh gives its nextest commands a private TMPDIR and removes the
+# directory when it exits, so a server started by such a command made every later compile of every session
+# fail with `sccache: error: Failed to create temp dir ... No such file or directory`, and the message names
+# no fix (2026-12-19: three gates lost, about 25 minutes). Two steps, both in the caller's own environment:
+#   1. no server on the port: start one here, so its TMPDIR is the caller's and not a later command's;
+#   2. a server whose TMPDIR no longer exists: stop it and start it again. It fails every compile as it is,
+#      so the restart takes nothing from another session that works now. One line on stderr says so.
+# It does nothing unless the command word is `cargo`, `sccache` and `ss` are on PATH, RUSTC_WRAPPER (which
+# replaces the config value) is unset or names sccache, and CODESCOUT_SCCACHE_PREFLIGHT is not `off`. The
+# port is SCCACHE_SERVER_PORT or 4226. A server of another user, or one whose environment cannot be read, is
+# left alone. Always returns 0: it is a courtesy, never a reason to fail a run.
+sccache_server_fix() {
+    [ "${CODESCOUT_SCCACHE_PREFLIGHT:-on}" = off ] && return 0
+    [ "$(basename -- "${1:-}")" = cargo ] || return 0
+    command -v sccache >/dev/null 2>&1 && command -v ss >/dev/null 2>&1 || return 0
+    case "${RUSTC_WRAPPER-sccache}" in *sccache) ;; *) return 0 ;; esac
+    local port="${SCCACHE_SERVER_PORT:-4226}" pid tmp
+    pid=$(ss -H -ltnp "sport = :$port" 2>/dev/null | sed -n 's/.*users:(("sccache",pid=\([0-9]*\),.*/\1/p' | head -n 1)
+    if [ -z "$pid" ]; then
+        sccache --start-server >/dev/null 2>&1
+        return 0
+    fi
+    tmp=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^TMPDIR=//p' | head -n 1)
+    if [ -n "$tmp" ] && [ ! -d "$tmp" ]; then
+        sccache --stop-server >/dev/null 2>&1
+        sccache --start-server >/dev/null 2>&1
+        echo "sccache: restarted the server on port $port (pid $pid): its TMPDIR $tmp no longer exists, so every compile through it failed with 'Failed to create temp dir'." >&2
+    fi
+    return 0
+}
