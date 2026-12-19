@@ -449,7 +449,8 @@ pub enum Verdict {
 /// A working file that equals HEAD is `Done` first, whatever else is true of the chain: there is
 /// nothing to commit and nothing a hold could publish. Otherwise the checks run in this order and
 /// the `Stuck` text names the first that fails: a held session; a link between two records that
-/// does not match; HEAD holding another version than the first `pre`; the working file differing
+/// does not match; HEAD holding neither the first `pre` nor a blob a record of the chain left; the
+/// working file differing
 /// from the last `post`. Every `Stuck` chain has a working file that differs from HEAD, so
 /// committing the path by hand turns it into `Done`.
 pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> bool) -> Verdict {
@@ -476,7 +477,14 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
             ));
         }
     }
-    if *head != first.pre {
+    // HEAD is a point of the chain: the first `pre`, or a blob some record left (a hand commit of a
+    // state the session had written). What a flush then commits is the records after that point.
+    let on_chain = *head == first.pre
+        || chain
+            .records
+            .iter()
+            .any(|r| *head == r.pre || *head == r.post);
+    if !on_chain {
         return Verdict::Stuck(format!(
             "HEAD holds a version of {path} this chain did not start from; {}",
             read_then_commit(path)
@@ -674,6 +682,42 @@ mod tests {
             "{reason}"
         );
         assert!(reason.contains("commit the path by hand"), "{reason}");
+    }
+
+    // HEAD at a point of the chain (a hand commit of a state the session had written) leaves nothing
+    // unexplained: what a flush would commit is the records after that point, so it is eligible. A
+    // HEAD on no point of the chain, or a working file past the last record, stays stuck.
+    // docs/boxes/quality/frictions/2026-12-18-box-flush-leaves-stuck-an-entry-whose-head-version-came-from.md
+    #[test]
+    fn a_head_at_a_point_of_the_chain_is_eligible_for_the_records_after_it() {
+        let c = chain(vec![
+            rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1)),
+            rec("d/a.md", id("a1"), id("a2"), "s2", &at(2)),
+            rec("d/a.md", id("a2"), id("a3"), "s1", &at(3)),
+        ]);
+        // HEAD holds the first post, the middle post, as a hand commit left it.
+        assert_eq!(judge(&c, &id("a1"), &id("a3"), &never), Verdict::Eligible);
+        assert_eq!(judge(&c, &id("a2"), &id("a3"), &never), Verdict::Eligible);
+        // The working file moved past the last record: the hand commit does not explain it.
+        let reason = stuck(judge(&c, &id("a2"), &id("edited"), &never));
+        assert!(reason.contains("working file changed"), "{reason}");
+        // HEAD on no point of the chain.
+        let reason = stuck(judge(&c, &id("peer"), &id("a3"), &never));
+        assert!(reason.contains("did not start from"), "{reason}");
+        // A gap stays stuck whatever HEAD holds.
+        let gap = chain(vec![
+            rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1)),
+            rec("d/a.md", id("zz"), id("a3"), "s1", &at(2)),
+        ]);
+        let reason = stuck(judge(&gap, &id("a1"), &id("a3"), &never));
+        assert!(
+            reason.contains("does not match the previous post"),
+            "{reason}"
+        );
+        // A hold still keeps the path.
+        let held = |_: &str| true;
+        let reason = stuck(judge(&c, &id("a2"), &id("a3"), &held));
+        assert!(reason.contains("the hold of session"), "{reason}");
     }
 
     #[test]
