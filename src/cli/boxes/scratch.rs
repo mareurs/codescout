@@ -3701,6 +3701,7 @@ mod tests {
         let b = t.add("s-v", "Second").await;
         let c = t.add("s-v", "Third").await;
         let d = t.add("s-v", "Fourth").await;
+        let e = t.add("s-v", "Fifth").await;
 
         let (out, row) = t.run(&s, &["done", &a], "").await;
         assert_eq!(out.code, 0, "{out:?}");
@@ -3759,16 +3760,32 @@ mod tests {
         }
         // No entry where the entry belongs, or more words after it: the call stays the refusal of
         // a verb the box lacks. `close` would read a part of a key as that entry and drop the rest.
+        // Scratch `close` refuses no flag it does not know and drops every word after the status.
         let part = &d[..d.len() - 2];
         for words in [
             &["done"][..],
             &["done", "--text", "reason", "-", "x"],
             &["done", part, "more", "words"],
             &["done", &d, "more"],
+            &["done", "fourth", "--reason", "the", "parser"],
+            &["done", part, "--json", "more", "words"],
+            &["done", part, "--text", "reason", "-", "extra"],
+            &["done", &d, r#"{"reason":"why"}"#],
         ] {
             scratch_left_alone(&t, &s, "s-v", words).await;
         }
         assert_eq!(status_of(&t, "s-v", &d), "open");
+
+        // `--session <id>` after the entry is the box's own flag, taken out wherever it stands.
+        let (out, row) = t.run(&s, &["done", &e, "--session", "s-v"], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .ends_with(&format!("note: read `done` as `close {e} done`\n")),
+            "{out:?}"
+        );
+        assert_eq!(row["args"], json!([e, "done", "--session", "s-v"]), "{row}");
+        assert_eq!(status_of(&t, "s-v", &e), "done");
     }
 
     // mutation: a part of a key is taken for the key, a closed entry is left out, a read word or a

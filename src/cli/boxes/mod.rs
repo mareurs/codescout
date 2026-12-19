@@ -5427,8 +5427,40 @@ mod tests {
             for verb in ["fixed", "done"] {
                 left_alone(&root, verb, &["alpha", "lexer", "bug"]).await;
                 left_alone(&root, verb, &[ALPHA, "lexer", "bug"]).await;
+                // `close` drops `--json` and reads the words left as the reason, and takes
+                // `--encoded` and `--hidden` with no value: past the one form, nothing is read.
+                for rest in [
+                    &["alpha", "--json", "lexer", "bug"][..],
+                    &["alpha", "--encoded"],
+                    &["alpha", "--hidden"],
+                    &["alpha", "--reason", "the", "parser"],
+                    &["alpha", "--text", "reason", "-", "extra"],
+                ] {
+                    left_alone(&root, verb, rest).await;
+                }
             }
             assert_eq!(status_of(&root, ALPHA), "open");
+        }
+
+        // A JSON object after the entry is a form `close <entry> <status>` reads: its reason
+        // is written. One that names another status is not written as either status.
+        #[tokio::test]
+        async fn a_status_verb_with_a_json_object_after_the_entry_closes_with_its_reason() {
+            let (_tmp, root) = checkout(L);
+            let (out, row) = noted(&root, Some("fixed"), &[ALPHA, r#"{"text":"the why"}"#]).await;
+            assert_eq!(out.code, 0, "{}", out.stdout);
+            let said = format!("note: read `fixed` as `close {ALPHA} fixed`");
+            assert_eq!(note_lines(&out.stdout), [said]);
+            assert_eq!(row["verb"], "close", "{row}");
+            assert_eq!(status_of(&root, ALPHA), "fixed");
+            let text =
+                std::fs::read_to_string(root.join(format!("docs/boxes/l/l/{ALPHA}.md"))).unwrap();
+            assert!(text.contains("the why"), "{text}");
+
+            let before = state(&root);
+            let (out, _) = noted(&root, Some("fixed"), &[BETA, r#"{"status":"dropped"}"#]).await;
+            assert_eq!(out.code, 2, "{}", out.stdout);
+            assert_eq!(state(&root), before, "nothing written");
         }
 
         // mutation: any status or alias becomes `close`.

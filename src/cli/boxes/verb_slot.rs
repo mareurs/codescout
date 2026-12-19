@@ -8,8 +8,9 @@
 //!
 //! 1. a terminal status of the collection, or an alias of one (`status_aliases`), with an entry
 //!    after it: `close <entry> <status>`, the declared status in the place of an alias. Only the
-//!    form `<status> <entry> [--flag …|<JSON>]` is read: more words after the entry could be the
-//!    reason or a title of several words, so that call is left as it came. A status that is not
+//!    form `<status> <entry> [--text <field> <source> | <JSON>]` is read, `--json` anywhere
+//!    ([`one_form`]): more words after the entry could be the reason or a title of several
+//!    words, so that call is left as it came. A status that is not
 //!    terminal leaves the call as it came too. The entry is not looked up here: `close` refuses a
 //!    missing or closed entry as it always does;
 //! 2. a read word ([`READ_WORDS`]) with an entry after it: `show`;
@@ -78,7 +79,7 @@ pub(super) fn apply(args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>) {
         if terminal != Some(&StatusClass::Terminal) {
             return (args, None);
         }
-        return close(args, &verb, status);
+        return close(args, &verb, status, Target::Collection);
     }
     if READ_WORDS.contains(&verb.as_str()) {
         return show(args, &verb);
@@ -103,7 +104,7 @@ pub(super) fn apply(args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>) {
 /// needs the session's box, which `moved` does not know: [`scratch::entry_key_as_show`].
 fn scratch_slot(args: BoxArgs, verb: &str) -> (BoxArgs, Option<Reading>) {
     if matches!(verb, "done" | "dropped") {
-        return close(args, verb, verb);
+        return close(args, verb, verb, Target::Scratch);
     }
     if READ_WORDS.contains(&verb) {
         return show(args, verb);
@@ -115,16 +116,9 @@ fn scratch_slot(args: BoxArgs, verb: &str) -> (BoxArgs, Option<Reading>) {
 }
 
 /// Rule 1: `close <entry> <status> <rest>` with the note, when the entry stands where it belongs
-/// ([`entry_at`]) and nothing follows it or what follows starts with a flag (`--`) or is a JSON
-/// object. More words after the entry fit two readings, the entry and a reason or a title of
-/// several words, so the call is left as it came.
-fn close(mut args: BoxArgs, verb: &str, status: &str) -> (BoxArgs, Option<Reading>) {
-    let formed = |at: usize| {
-        args.args
-            .get(at + 1)
-            .is_none_or(|next| next.starts_with("--") || is_json_arg(next))
-    };
-    let Some(at) = entry_at(&args.args).filter(|&at| formed(at)) else {
+/// ([`entry_at`]) and what follows it is one form `close` reads in one way ([`one_form`]).
+fn close(mut args: BoxArgs, verb: &str, status: &str, of: Target) -> (BoxArgs, Option<Reading>) {
+    let Some(at) = entry_at(&args.args).filter(|&at| one_form(&args.args[at + 1..], of)) else {
         return (args, None);
     };
     let note = format!(
@@ -134,6 +128,44 @@ fn close(mut args: BoxArgs, verb: &str, status: &str) -> (BoxArgs, Option<Readin
     args.args.insert(at + 1, status.to_string());
     args.verb = Some("close".to_string());
     (args, said(note))
+}
+
+/// The box a status verb is read for: which forms its `close` reads after the entry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Collection,
+    Scratch,
+}
+
+/// Whether the words `after` the entry of a status verb are a form `close` reads in one way. Every
+/// `--json` is set aside first: it is the call's flag, which `close` takes out before it reads its
+/// words. Then: nothing, or `--text <field> <source>` (the reader's own refusals of a bad field or
+/// source still apply); on a collection also one JSON object; on a scratch box also any
+/// `--session <id>` (or `--session=<id>`), which the scratch box takes out wherever it stands.
+/// Anything else fits more than one reading: `close` reads words left over as its reason
+/// (`fixed alpha --json lexer bug`), takes `--encoded` and `--hidden` with no value, and the
+/// scratch `close` drops every word after the status, flags it does not know included.
+fn one_form(after: &[String], of: Target) -> bool {
+    let mut rest: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < after.len() {
+        let word = after[i].as_str();
+        let session_value = after.get(i + 1).is_some_and(|v| !v.starts_with('-'));
+        match word {
+            "--json" => i += 1,
+            "--session" if of == Target::Scratch && session_value => i += 2,
+            _ if of == Target::Scratch && word.starts_with("--session=") => i += 1,
+            _ => {
+                rest.push(word);
+                i += 1;
+            }
+        }
+    }
+    match rest.as_slice() {
+        [] | ["--text", _, _] => true,
+        [object] => of == Target::Collection && is_json_arg(object),
+        _ => false,
+    }
 }
 
 /// Rule 2: a read word with its entry is `show`.
@@ -259,16 +291,26 @@ mod tests {
         assert_eq!(out.args, ["--json", "x", "dropped"]);
         assert_eq!(out.key.as_deref(), Some("l"));
 
-        // A JSON object after the entry is the form too.
-        let (out, _) = apply(
-            call("l/l", "fixed", &["x", r#"{"reason":"why"}"#]),
-            r.path(),
-        );
-        assert_eq!(out.args, ["x", "fixed", r#"{"reason":"why"}"#]);
+        // The forms after the entry with one reading, every `--json` aside: nothing, one JSON
+        // object, `--text <field> <source>`.
+        for rest in [
+            &["x", r#"{"reason":"why"}"#][..],
+            &["x", "--json", r#"{"reason":"why"}"#],
+            &["x", "--json"],
+            &["x", "--text", "reason", "-", "--json"],
+            &["x", "--json", "--text", "body", "-"],
+        ] {
+            let (out, _) = apply(call("l/l", "fixed", rest), r.path());
+            assert_eq!(out.verb.as_deref(), Some("close"), "{rest:?}");
+            let mut want: Vec<&str> = rest.to_vec();
+            want.insert(1, "fixed");
+            assert_eq!(out.args, want, "{rest:?}");
+        }
 
-        // No entry where the entry belongs: a flag, a JSON object, nothing. Or more words after
-        // the entry: `fixed the lexer bug` reads as the entry `the` or as a title, so it is left
-        // as it came.
+        // No entry where the entry belongs: a flag, a JSON object, nothing. Or more after the
+        // entry than one of those forms: `fixed the lexer bug` reads as the entry `the` or as a
+        // title, and `close` drops a `--json` and takes the words left as its reason, so each is
+        // left as it came.
         for rest in [
             &["--text", "reason", "-", "x"][..],
             &[r#"{"reason":"why"}"#, "x"],
@@ -277,6 +319,15 @@ mod tests {
             &["the", "lexer", "bug"],
             &["x", "-"],
             &["--json", "x", "more"],
+            &["x", "--json", "lexer", "bug"],
+            &["x", "--encoded"],
+            &["x", "--hidden"],
+            &["x", "--reason", "the", "parser"],
+            &["x", "--text", "reason", "-", "extra"],
+            &["x", "--text", "reason"],
+            &["x", r#"{"reason":"why"}"#, "more"],
+            &["x", r#"{"reason":"why"}"#, "--text", "reason", "-"],
+            &["x", "--text", "reason", "-", "--text", "reason", "-"],
         ] {
             left_alone(r.path(), call("l/l", "fixed", rest));
             left_alone(r.path(), call("l/l", "done", rest));
@@ -509,8 +560,24 @@ mod tests {
         }
         let (out, _) = apply(call("scratch", "readme", &["--json"]), r);
         assert!(out.json && out.args.is_empty(), "{out:?}");
+        // After the entry of `done`: `--json`, `--text <field> <source>`, and `--session <id>`,
+        // which the scratch box takes out wherever it stands.
+        for rest in [
+            &["x", "--json"][..],
+            &["x", "--text", "reason", "-", "--json"],
+            &["x", "--session", "s-1"],
+            &["x", "--session=s-1", "--text", "reason", "-"],
+        ] {
+            let (out, _) = apply(call("scratch", "done", rest), r);
+            assert_eq!(out.verb.as_deref(), Some("close"), "{rest:?}");
+            let mut want: Vec<&str> = rest.to_vec();
+            want.insert(1, "done");
+            assert_eq!(out.args, want, "{rest:?}");
+        }
         // A collection's status, an alias of it, an entry key: none is a word of a scratch box
-        // here (an entry key of the session's box is read where the session is known).
+        // here (an entry key of the session's box is read where the session is known). After the
+        // entry of `done`, anything but the forms above: scratch `close` takes no JSON object, and
+        // drops every word after the status, flags it does not know included.
         for (verb, rest) in [
             ("fixed", &["x"][..]),
             ("open", &["x"]),
@@ -519,6 +586,12 @@ mod tests {
             ("read", &[]),
             ("readme", &["x"]),
             ("2026-12-01-an-entry", &[]),
+            ("done", &["lexer", "--reason", "the", "parser"]),
+            ("done", &["x", "--json", "more", "words"]),
+            ("done", &["x", "--text", "reason", "-", "extra"]),
+            ("done", &["x", r#"{"reason":"why"}"#]),
+            ("done", &["x", "--session"]),
+            ("dropped", &["x", "--encoded"]),
         ] {
             left_alone(r, call("scratch", verb, rest));
         }
