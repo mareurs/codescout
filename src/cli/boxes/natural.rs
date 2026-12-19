@@ -43,20 +43,14 @@ pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>
     if core::is_core(verb) {
         return (args, None);
     }
-    let entry = args.args.iter().position(|a| a != "--json");
-    let Some(at) =
-        entry.filter(|&at| !args.args[at].starts_with('-') && !is_json_arg(&args.args[at]))
-    else {
+    let Some(at) = entry_at(&args.args) else {
         return (args, None);
     };
     let Some((address, status, class)) = target(root, key, verb) else {
         return (args, None);
     };
     let (core_verb, added) = core_call(&status, class);
-    let mut named = clipped(&args.args[at]);
-    if named.contains(char::is_whitespace) {
-        named = format!("{named:?}");
-    }
+    let named = named(&args.args[at]);
     let note = format!("read `{verb}` as `{core_verb} {named} {}`", added.join(" "));
     let usage = class
         .needs_revisit()
@@ -64,6 +58,24 @@ pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>
     args.verb = Some(core_verb.to_string());
     args.args.splice(at + 1..at + 1, added);
     (args, Some(Reading { note, usage }))
+}
+
+/// Where the entry of a call stands in its arguments `args`: the first one that is not `--json`,
+/// when it is no flag and no JSON object. `None` when no entry is there.
+pub(super) fn entry_at(args: &[String]) -> Option<usize> {
+    args.iter()
+        .position(|a| a != "--json")
+        .filter(|&at| !args[at].starts_with('-') && !is_json_arg(&args[at]))
+}
+
+/// The entry `word` as a note names it: clipped to one line, and quoted when it holds a space.
+pub(super) fn named(word: &str) -> String {
+    let named = clipped(word);
+    if named.contains(char::is_whitespace) {
+        format!("{named:?}")
+    } else {
+        named
+    }
 }
 
 /// The core verb that moves an entry to `status`, and the arguments it takes after the entry.

@@ -100,6 +100,7 @@ pub mod templates;
 pub mod timeline;
 mod topics;
 pub mod umbrella;
+mod verb_slot;
 pub mod write;
 use std::path::{Path, PathBuf};
 
@@ -1035,11 +1036,13 @@ fn with_reading(out: Outcome, reading: Option<natural::Reading>, json: bool) -> 
 /// becomes its address ([`roles::apply`]). Then, in order: a core verb name in the key slot is
 /// moved to the root ledger by [`root::root_form`] (a core name never runs a script, and `check.py`
 /// of the root runs only after the core `check`); a natural verb of a typed collection becomes
-/// `close` or `edit` ([`natural::apply`]), so it wins over a collection script of its name; any
+/// `close` or `edit` ([`natural::apply`]), so it wins over a collection script of its name; when
+/// it read none, a status word, a read word or an entry key in the verb slot becomes the core call
+/// it means ([`verb_slot::apply`]), where a script of its name wins; any
 /// other word that names a runnable root script `docs/boxes/scripts/<word>.py` becomes a root verb
 /// with no key through [`as_root_verb`], which needs no ledger. A live box key wins over a root
 /// script of its name. A call whose root does not resolve stays as typed, and the path it takes
-/// reports why. The second value is what a natural verb says about its reading ([`natural::Reading`]).
+/// reports why. The second value is what a rewritten verb says about its reading ([`natural::Reading`]).
 fn moved(args: BoxArgs, cwd: &Path) -> (BoxArgs, Option<natural::Reading>) {
     let args = lift_project(args, cwd);
     let Ok(root) = project_root(&args, cwd) else {
@@ -1050,7 +1053,10 @@ fn moved(args: BoxArgs, cwd: &Path) -> (BoxArgs, Option<natural::Reading>) {
     if args.root_form {
         return (args, None);
     }
-    let (args, reading) = natural::apply(args, &root);
+    let (args, reading) = match natural::apply(args, &root) {
+        (args, None) => verb_slot::apply(args, &root),
+        read => read,
+    };
     (as_root_verb(&args, &root).unwrap_or(args), reading)
 }
 
@@ -5215,6 +5221,339 @@ mod tests {
                 .expect("run takes the baseline");
             let first_verb = run.find("let mut done = ").expect("run dispatches");
             assert!(skeleton < baseline && baseline < first_verb);
+        }
+    }
+
+    /// The verb slot end to end: a status word, a read word, a readme word or an entry key in the
+    /// place of the verb, through `moved`, the dispatch and the note `run` adds.
+    mod verb_slot_e2e {
+        use super::*;
+        use crate::cli::boxes::verb_slot::{README_WORDS, READ_WORDS};
+        use crate::librarian::derived::testkit::{git, opted_in};
+
+        /// A legacy ledger with a status of each class and an alias of each: `done` names the
+        /// terminal `fixed`, `parked` the open `taken`.
+        const L: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, taken: open, fixed: terminal, dropped: terminal}\ninitial_status: open\nstatus_aliases: {done: fixed, parked: taken}\n---\nThe readme body.\n";
+        const ALPHA: &str = "2026-12-01-alpha";
+        const BETA: &str = "2026-12-01-beta";
+        const GONE: &str = "2026-11-01-gone";
+
+        fn entry_text(status: &str, archived: bool) -> String {
+            let archived = if archived {
+                "archived: 2026-11-02\n"
+            } else {
+                ""
+            };
+            format!(
+                "---\nentry_kind: f\ntitle: An entry\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n{archived}---\nIts body.\n"
+            )
+        }
+
+        /// An opted-in checkout with the box `l`, whose one collection has the readme `readme`, two
+        /// open entries and an archived one, all committed.
+        fn checkout(readme: &str) -> (tempfile::TempDir, PathBuf) {
+            let open = entry_text("open", false);
+            let gone = entry_text("fixed", true);
+            opted_in(&[
+                ("docs/boxes/l/readme.md", "---\nkind: box\ntitle: l\n---\n"),
+                ("docs/boxes/l/l/readme.md", readme),
+                (&format!("docs/boxes/l/l/{ALPHA}.md"), &open),
+                (&format!("docs/boxes/l/l/{BETA}.md"), &open),
+                (&format!("docs/boxes/l/l/{GONE}.md"), &gone),
+            ])
+        }
+
+        /// One call of `box l <verb> <rest>` as `run` dispatches it, with the note `run` adds for a
+        /// rewrite, and the input of the usage row `run` writes for it. The binary does not exist:
+        /// a verb the collection lacks is refused before any binary would run.
+        async fn noted(root: &Path, verb: Option<&str>, rest: &[&str]) -> (Outcome, Value) {
+            let mut args = args_of(Some("l"), verb, rest, false);
+            args.project = Some(root.to_path_buf());
+            // The parser takes a `--json` right after the key as the call's flag.
+            if verb.is_none() && rest == ["--json"] {
+                args.args.clear();
+                args.json = true;
+            }
+            let session = Session::none();
+            let (args, reading) = moved(args, root);
+            let done = if is_write(&args) {
+                write_run(&args, root, &session).await
+            } else {
+                let exe = root.join("no-such-codescout");
+                evaluate_run(&args, root, today(), Ok(&exe), &session)
+            };
+            let row = usage_input(&args).expect("a usage row");
+            (with_reading(done.outcome, reading, wants_json(&args)), row)
+        }
+
+        fn note_lines(stdout: &str) -> Vec<&str> {
+            stdout.lines().filter(|l| l.starts_with("note: ")).collect()
+        }
+
+        /// What a write could change: git's view of the checkout and every file of the collection.
+        fn state(root: &Path) -> String {
+            let mut out = git(root, &["status", "--porcelain", "--untracked-files=all"]);
+            let dir = root.join("docs/boxes/l/l");
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .collect();
+            files.sort();
+            for f in files.iter().filter(|f| f.is_file()) {
+                out.push_str(&format!(
+                    "{}\n{}",
+                    f.display(),
+                    std::fs::read_to_string(f).unwrap()
+                ));
+            }
+            out
+        }
+
+        fn status_of(root: &Path, key: &str) -> String {
+            let text =
+                std::fs::read_to_string(root.join(format!("docs/boxes/l/l/{key}.md"))).unwrap();
+            text.lines()
+                .find_map(|l| l.strip_prefix("status: "))
+                .unwrap()
+                .to_string()
+        }
+
+        /// The answer to a verb the collection does not have, for `verb`: the refusal a call
+        /// that the verb slot leaves alone gets, built from a word that is nothing.
+        async fn no_such_verb(root: &Path, verb: &str, rest: &[&str]) -> String {
+            let (out, _) = noted(root, Some("zzzq"), rest).await;
+            assert_eq!(out.code, 2, "{}", out.stdout);
+            out.stdout.replace("zzzq", verb)
+        }
+
+        /// A call the verb slot leaves alone: refused as before, no note, nothing written, and its
+        /// row names the verb as typed.
+        async fn left_alone(root: &Path, verb: &str, rest: &[&str]) {
+            let want = no_such_verb(root, verb, rest).await;
+            let before = state(root);
+            let (out, row) = noted(root, Some(verb), rest).await;
+            assert_eq!(out.code, 2, "{verb}: {}", out.stdout);
+            assert_eq!(out.stdout, want, "{verb}");
+            assert!(out.stdout.contains(&format!("{verb:?}")), "{}", out.stdout);
+            assert!(note_lines(&out.stdout).is_empty(), "{}", out.stdout);
+            assert_eq!(state(root), before, "{verb}: nothing written");
+            assert_eq!(row["verb"], verb, "{row}");
+        }
+
+        /// A status word with an entry closes it: one note, the `--json` notes, the row of `close`.
+        async fn closes(root: &Path, verb: &str, status: &str) {
+            let (out, row) = noted(root, Some(verb), &[ALPHA]).await;
+            assert_eq!(out.code, 0, "{}", out.stdout);
+            let said = format!("read `{verb}` as `close {ALPHA} {status}`");
+            assert_eq!(note_lines(&out.stdout), [format!("note: {said}")]);
+            assert_eq!(row["verb"], "close", "{row}");
+            assert_eq!(row["args"], json!([ALPHA, status]), "{row}");
+            assert_eq!(status_of(root, ALPHA), status);
+
+            let (out, row) = noted(root, Some(verb), &[BETA, "--json"]).await;
+            assert_eq!(out.code, 0, "{}", out.stdout);
+            let v = parse(&out);
+            assert_eq!(v["done"], true, "{v}");
+            assert_eq!(v["key"], BETA, "{v}");
+            let said = format!("read `{verb}` as `close {BETA} {status}`");
+            assert_eq!(v["notes"], json!([said]), "{v}");
+            assert_eq!(row["verb"], "close", "{row}");
+            assert_eq!(status_of(root, BETA), status);
+
+            // `close` still refuses a closed entry and a missing one, with its own refusal and the
+            // note, and writes nothing.
+            for (key, why) in [
+                (
+                    ALPHA,
+                    format!("the entry {ALPHA} is closed already: its status is `{status}`"),
+                ),
+                ("2026-12-09-nowhere", "2026-12-09-nowhere".to_string()),
+            ] {
+                let before = state(root);
+                let (refused, _) = noted(root, Some("close"), &[key, status]).await;
+                assert_eq!(refused.code, 2, "{key}: {}", refused.stdout);
+                assert!(refused.stdout.contains(&why), "{key}: {}", refused.stdout);
+                let (out, _) = noted(root, Some(verb), &[key]).await;
+                assert_eq!(out.code, 2, "{key}: {}", out.stdout);
+                let said = format!("read `{verb}` as `close {key} {status}`");
+                assert_eq!(out.stdout, format!("{}note: {said}\n", refused.stdout));
+                assert_eq!(state(root), before, "{key}: nothing written");
+            }
+        }
+
+        // mutation: the status is not put after the entry, or the row keeps the typed verb.
+        #[tokio::test]
+        async fn a_terminal_status_as_the_verb_becomes_close() {
+            let (_tmp, root) = checkout(L);
+            closes(&root, "fixed", "fixed").await;
+        }
+
+        // mutation: the alias is written as the status.
+        #[tokio::test]
+        async fn an_alias_as_the_verb_becomes_close_with_its_status() {
+            let (_tmp, root) = checkout(L);
+            closes(&root, "done", "fixed").await;
+        }
+
+        // mutation: any status or alias becomes `close`.
+        #[tokio::test]
+        async fn a_non_terminal_status_as_the_verb_is_left_alone() {
+            let (_tmp, root) = checkout(L);
+            for verb in ["open", "taken", "parked"] {
+                left_alone(&root, verb, &[ALPHA]).await;
+            }
+            assert_eq!(status_of(&root, ALPHA), "open");
+        }
+
+        /// `box l <verb> <rest>` answers as `box l show <shown>` does, plus the note `said`, in
+        /// text and under `--json`, and its row is the row of `show`.
+        async fn shows(root: &Path, verb: &str, rest: &[&str], shown: &[&str], said: &str) {
+            let (want, _) = noted(root, Some("show"), shown).await;
+            assert_eq!(want.code, 0, "{}", want.stdout);
+            let (out, row) = noted(root, Some(verb), rest).await;
+            assert_eq!(out.code, 0, "{verb}: {}", out.stdout);
+            assert_eq!(
+                out.stdout,
+                format!("{}note: {said}\n", want.stdout),
+                "{verb}"
+            );
+            assert_eq!(row["verb"], "show", "{row}");
+            assert_eq!(row["args"], json!(shown), "{row}");
+
+            let with_json = |words: &[&str]| -> Vec<String> {
+                words
+                    .iter()
+                    .map(|w| w.to_string())
+                    .chain(["--json".to_string()])
+                    .collect()
+            };
+            let shown_json = with_json(shown);
+            let shown_json: Vec<&str> = shown_json.iter().map(String::as_str).collect();
+            let (want, _) = noted(root, Some("show"), &shown_json).await;
+            let rest_json = with_json(rest);
+            let rest_json: Vec<&str> = rest_json.iter().map(String::as_str).collect();
+            let (out, _) = noted(root, Some(verb), &rest_json).await;
+            assert_eq!(out.code, 0, "{verb}: {}", out.stdout);
+            let mut want = parse(&want);
+            assert!(want.get("notes").is_none(), "{want}");
+            want["notes"] = json!([said]);
+            assert_eq!(parse(&out), want, "{verb}");
+        }
+
+        // mutation: a key is matched by a part of it or by its title; or the key is not shown.
+        #[tokio::test]
+        async fn an_entry_key_as_the_verb_becomes_show() {
+            let (_tmp, root) = checkout(L);
+            let said = format!("read `{ALPHA}` as `show {ALPHA}`");
+            shows(&root, ALPHA, &[], &[ALPHA], &said).await;
+            shows(&root, ALPHA, &["--full"], &[ALPHA, "--full"], &said).await;
+            for word in ["alpha", "2026-12-01-alp", "entry"] {
+                left_alone(&root, word, &[]).await;
+            }
+        }
+
+        // mutation: the archived entries are left out of the lookup.
+        #[tokio::test]
+        async fn an_archived_entry_key_as_the_verb_becomes_show() {
+            let (_tmp, root) = checkout(L);
+            let said = format!("read `{GONE}` as `show {GONE}`");
+            shows(&root, GONE, &[], &[GONE], &said).await;
+        }
+
+        // mutation: a read word with no entry becomes `show`, or a word is left out.
+        #[tokio::test]
+        async fn a_read_word_becomes_show() {
+            let (_tmp, root) = checkout(L);
+            for word in READ_WORDS {
+                let said = format!("read `{word}` as `show`");
+                shows(&root, word, &[ALPHA], &[ALPHA], &said).await;
+                left_alone(&root, word, &[]).await;
+            }
+        }
+
+        // mutation: a readme word shows the readme file, or the `--json` of the call is dropped.
+        #[tokio::test]
+        async fn readme_as_the_verb_prints_the_collection_view() {
+            let (_tmp, root) = checkout(L);
+            for word in README_WORDS {
+                let said = format!("read `{word}` as `codescout box l`");
+                for json in [false, true] {
+                    let rest: &[&str] = if json { &["--json"] } else { &[] };
+                    let (want, _) = noted(&root, None, rest).await;
+                    assert_eq!(want.code, 0, "{}", want.stdout);
+                    let (out, row) = noted(&root, Some(word), rest).await;
+                    assert_eq!(out.code, 0, "{word}: {}", out.stdout);
+                    if json {
+                        let mut want = parse(&want);
+                        want["notes"] = json!([said]);
+                        assert_eq!(parse(&out), want, "{word}");
+                    } else {
+                        assert_eq!(out.stdout, format!("{}note: {said}\n", want.stdout));
+                    }
+                    assert_eq!(row["verb"], "open", "{row}");
+                }
+            }
+        }
+
+        // mutation: an alias named like a core verb takes the core verb over.
+        #[tokio::test]
+        async fn a_core_verb_is_never_rewritten() {
+            let (_tmp, root) = checkout(&L.replace(
+                "status_aliases: {done: fixed, parked: taken}",
+                "status_aliases: {list: fixed, show: fixed}",
+            ));
+            let before = state(&root);
+            for (verb, rest) in [("list", &[][..]), ("show", &[ALPHA])] {
+                let (out, row) = noted(&root, Some(verb), rest).await;
+                assert_eq!(out.code, 0, "{verb}: {}", out.stdout);
+                assert!(out.stdout.contains(ALPHA), "{verb}: {}", out.stdout);
+                assert!(note_lines(&out.stdout).is_empty(), "{}", out.stdout);
+                assert_eq!(row["verb"], verb, "{row}");
+            }
+            assert_eq!(state(&root), before, "nothing written");
+        }
+
+        // mutation: the script check is dropped, so the script of the name never runs.
+        #[test]
+        fn a_collection_script_of_the_same_name_wins() {
+            let (_tmp, root) = checkout(L);
+            for (verb, script) in [("read", "read.py"), ("fixed", "fixed.py")] {
+                std::fs::create_dir_all(root.join("docs/boxes/l/l/scripts")).unwrap();
+                std::fs::write(
+                    root.join("docs/boxes/l/l/scripts").join(script),
+                    "\"\"\"Mine.\"\"\"\n",
+                )
+                .unwrap();
+                let typed = args_of(Some("l"), Some(verb), &[ALPHA], false);
+                assert_eq!(moved(typed.clone(), &root), (typed, None), "{verb}");
+            }
+        }
+
+        // `done` is a natural verb of `task` and a terminal status of it: the call keeps the one
+        // natural reading, with one note. mutation: `moved` drops the natural reading.
+        #[tokio::test]
+        async fn a_natural_verb_of_the_type_wins_over_the_verb_slot() {
+            let task = "---\nentry_kind: task\ntitle: A task\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nDo it.\n";
+            let (_tmp, root) = opted_in(&[
+                ("docs/boxes/l/readme.md", "---\nkind: box\ntitle: l\n---\n"),
+                (
+                    "docs/boxes/l/l/readme.md",
+                    "---\ntitle: Tasks\nlifetime: ledger\ntype: task\n---\n",
+                ),
+                (&format!("docs/boxes/l/l/{ALPHA}.md"), task),
+            ]);
+            let (out, row) = noted(&root, Some("done"), &[ALPHA, "--json"]).await;
+            assert_eq!(out.code, 0, "{}", out.stdout);
+            let v = parse(&out);
+            assert_eq!(v["done"], true, "{v}");
+            assert_eq!(
+                v["notes"],
+                json!([format!("read `done` as `close {ALPHA} done`")]),
+                "{v}"
+            );
+            assert_eq!(row["verb"], "close", "{row}");
+            assert_eq!(status_of(&root, ALPHA), "done");
         }
     }
 }
