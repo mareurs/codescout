@@ -4745,7 +4745,7 @@ mod promote_dead_tests {
     }
 
     // mutation: the step files first and the commit step refuses, so the entry is closed in scratch
-    // and its new file stays in a checkout nobody merges; or every entry asks git again.
+    // and its new file stays in a checkout nobody merges.
     #[tokio::test]
     async fn a_spent_branch_leaves_the_entries_open() {
         let p = P::new();
