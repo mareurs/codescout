@@ -1647,6 +1647,13 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         let _ = stdout.flush();
         std::process::exit(out.code);
     }
+    let session = Session::from_env();
+    // The key of an entry of the session's scratch box in the verb slot needs the session, which
+    // `moved` has not: read here, before anything reads the verb, so the usage row names `show`.
+    let (args, reading) = match reading {
+        None => scratch::entry_key_as_show(args, &cwd, &session),
+        read => (args, read),
+    };
     let read_only_json = is_read_only_json(&args);
     let resolved_root = project_root(&args, &cwd).ok();
     if let Some(root) = resolved_root.as_deref() {
@@ -1664,7 +1671,6 @@ pub async fn run(args: BoxArgs) -> Result<()> {
             .is_some_and(|root| !root.join(".codescout").exists());
     let exe = self_exe();
     let exe_ref = exe.as_deref().map_err(|e| e.to_string());
-    let session = Session::from_env();
     let started_at = crate::usage::db::now_timestamp();
     let timer = std::time::Instant::now();
     // Before the call, so a view shows what is left; the lines go with the answer below. The
@@ -5396,6 +5402,35 @@ mod tests {
             closes(&root, "done", "fixed").await;
         }
 
+        // The scratch tests drive `moved` and `scratch::entry_key_as_show` as `run` does; `run` is
+        // process-level, so this pins that it reads the entry key after `moved` and before the
+        // verb is read for the row. mutation: drop the call, or move it after the row's input.
+        #[test]
+        fn run_reads_a_scratch_entry_key_after_moved_and_before_the_row() {
+            let source = include_str!("mod.rs");
+            let run = &source[source.find("pub async fn run(").unwrap()..];
+            let run = &run[..run.find("#[cfg(test)]").unwrap()];
+            let at = |needle: &str| run.find(needle).unwrap_or_else(|| panic!("{needle}"));
+            let moved = at("moved(args, &cwd)");
+            let entry_key = at("scratch::entry_key_as_show(args, &cwd, &session)");
+            assert!(moved < entry_key);
+            assert!(entry_key < at("is_read_only_json(&args)"));
+            assert!(entry_key < at("usage_input(&args)"));
+        }
+
+        // `alpha` names ALPHA in `close` (a key that holds it), and the words after it would be
+        // the reason: two readings of what the words mean, so nothing is written.
+        // mutation: rule 1 takes the first word after the status and keeps the rest.
+        #[tokio::test]
+        async fn a_status_verb_with_more_words_after_the_entry_is_left_alone() {
+            let (_tmp, root) = checkout(L);
+            for verb in ["fixed", "done"] {
+                left_alone(&root, verb, &["alpha", "lexer", "bug"]).await;
+                left_alone(&root, verb, &[ALPHA, "lexer", "bug"]).await;
+            }
+            assert_eq!(status_of(&root, ALPHA), "open");
+        }
+
         // mutation: any status or alias becomes `close`.
         #[tokio::test]
         async fn a_non_terminal_status_as_the_verb_is_left_alone() {
@@ -5543,6 +5578,16 @@ mod tests {
                 ),
                 (&format!("docs/boxes/l/l/{ALPHA}.md"), task),
             ]);
+            // `take` is a natural verb and no status: only the natural reading answers it (with no
+            // natural reading the call is refused), so this leg tells which reading ran.
+            let (out, row) = noted(&root, Some("take"), &[ALPHA]).await;
+            assert_eq!(out.code, 0, "{}", out.stdout);
+            let said = format!("note: read `take` as `edit {ALPHA} --status taken`");
+            assert_eq!(note_lines(&out.stdout), [said]);
+            assert_eq!(row["verb"], "edit", "{row}");
+            assert_eq!(row["args"], json!([ALPHA, "--status", "taken"]), "{row}");
+            assert_eq!(status_of(&root, ALPHA), "taken");
+
             let (out, row) = noted(&root, Some("done"), &[ALPHA, "--json"]).await;
             assert_eq!(out.code, 0, "{}", out.stdout);
             let v = parse(&out);

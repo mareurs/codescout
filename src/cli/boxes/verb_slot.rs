@@ -7,19 +7,29 @@
 //! Otherwise, in order:
 //!
 //! 1. a terminal status of the collection, or an alias of one (`status_aliases`), with an entry
-//!    after it: `close <entry> <status>`, the declared status in the place of an alias. The entry
-//!    is not looked up here: `close` refuses a missing or closed entry as it always does;
+//!    after it: `close <entry> <status>`, the declared status in the place of an alias. Only the
+//!    form `<status> <entry> [--flag …|<JSON>]` is read: more words after the entry could be the
+//!    reason or a title of several words, so that call is left as it came. A status that is not
+//!    terminal leaves the call as it came too. The entry is not looked up here: `close` refuses a
+//!    missing or closed entry as it always does;
 //! 2. a read word ([`READ_WORDS`]) with an entry after it: `show`;
 //! 3. a readme word ([`README_WORDS`]) alone: the collection view, `codescout box <key>`;
 //! 4. the key of an entry of the collection, archived ones included: `show <key>`.
 //!
 //! Rules 1 to 3 read the readme alone ([`readme_schema`]); only rule 4 loads the entries. Each
 //! rewrite says what the verb was read as ([`Reading`]).
+//!
+//! `codescout box scratch` takes rule 1 for `done` and `dropped`, 2, and 3 with its `list` view
+//! here, so its usage row names the core verb as the collections' does. Its rule 4, the key of an
+//! entry of the session's scratch box, needs the session, which `moved` does not have: `run` reads
+//! it right after `moved` ([`scratch::entry_key_as_show`]), before the row is built, so that row
+//! names `show` too.
 
 use std::path::Path;
 
 use super::names::{self, Aim};
 use super::natural::{entry_at, named, Reading};
+use super::write::is_json_arg;
 use super::{core, scratch, BoxArgs};
 use crate::librarian::lifecycle::collection::{load_collection_lenient, readme_schema, resolve};
 use crate::librarian::lifecycle::schema::StatusClass;
@@ -32,12 +42,13 @@ pub(super) const README_WORDS: [&str; 2] = ["readme", "--readme"];
 
 /// `args` with a status word, a read word, a readme word or an entry key in the verb slot replaced
 /// by the core call it means, and what it says about it. The call is returned as it came, with no
-/// line, when it is the key-less form or a scratch call, it has no key or no verb, its verb is a
-/// core verb, its key is not one collection, or that collection or its box has a script of the
-/// verb's name; and when none of the four rules of the module doc fits it. A core verb returns
-/// before anything is read, a script verb before any entry is; only rule 4 loads the entries.
-pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>) {
-    if args.root_form || scratch::is_scratch(&args) {
+/// line, when it is the key-less form, it has no key or no verb, its verb is a core verb, its key
+/// is not one collection, or that collection or its box has a script of the verb's name; and when
+/// none of the rules of the module doc fits it. A scratch call takes the scratch rules
+/// ([`scratch_slot`]). A core verb returns before anything is read, a script verb before any entry
+/// is; only rule 4 loads the entries.
+pub(super) fn apply(args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>) {
+    if args.root_form {
         return (args, None);
     }
     let (Some(key), Some(verb)) = (args.key.clone(), args.verb.clone()) else {
@@ -45,6 +56,9 @@ pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>
     };
     if core::is_core(&verb) {
         return (args, None);
+    }
+    if scratch::is_scratch(&args) {
+        return scratch_slot(args, &verb);
     }
     let Aim::Collection(collection) = names::aim(root, &key) else {
         return (args, None);
@@ -56,45 +70,21 @@ pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>
     if box_script.is_some() || names::script(root, Some(&address), &verb).is_some() {
         return (args, None);
     }
-    let entry = entry_at(&args.args);
-    let said = |note: String| Some(Reading { note, usage: None });
 
     // 1. A status word: `close` for a terminal one, nothing for any other.
     let schema = readme_schema(root, &address);
     if let Some((status, _)) = schema.as_ref().and_then(|s| s.status_named(&verb)) {
         let terminal = schema.as_ref().and_then(|s| s.statuses.get(status));
-        let Some(at) = entry.filter(|_| terminal == Some(&StatusClass::Terminal)) else {
+        if terminal != Some(&StatusClass::Terminal) {
             return (args, None);
-        };
-        let note = format!(
-            "read `{verb}` as `close {} {status}`",
-            named(&args.args[at])
-        );
-        args.args.insert(at + 1, status.to_string());
-        args.verb = Some("close".to_string());
-        return (args, said(note));
+        }
+        return close(args, &verb, status);
     }
-    // 2. A read word with its entry.
     if READ_WORDS.contains(&verb.as_str()) {
-        if entry.is_none() {
-            return (args, None);
-        }
-        args.verb = Some("show".to_string());
-        return (args, said(format!("read `{verb}` as `show`")));
+        return show(args, &verb);
     }
-    // 3. A readme word alone: the view of the collection. Its `--json` is the call's flag, where
-    // the parser puts a `--json` typed right after the key.
     if README_WORDS.contains(&verb.as_str()) {
-        if args.args.iter().any(|a| a != "--json") {
-            return (args, None);
-        }
-        args.json |= !args.args.is_empty();
-        args.args.clear();
-        args.verb = None;
-        return (
-            args,
-            said(format!("read `{verb}` as `codescout box {key}`")),
-        );
+        return view(args, &verb, None, &format!("codescout box {key}"));
     }
     // 4. The exact key of an entry, archived ones included.
     let is_key = load_collection_lenient(root, &address.to_string())
@@ -102,9 +92,80 @@ pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>
     if !is_key {
         return (args, None);
     }
+    let mut args = args;
     args.args.insert(0, verb.clone());
     args.verb = Some("show".to_string());
     (args, said(format!("read `{verb}` as `show {verb}`")))
+}
+
+/// The rules of `codescout box scratch` that need no session: rule 1 for `done` and `dropped`,
+/// the terminal statuses of every scratch box, and rules 2 and 3, whose view is `list`. Rule 4
+/// needs the session's box, which `moved` does not know: [`scratch::entry_key_as_show`].
+fn scratch_slot(args: BoxArgs, verb: &str) -> (BoxArgs, Option<Reading>) {
+    if matches!(verb, "done" | "dropped") {
+        return close(args, verb, verb);
+    }
+    if READ_WORDS.contains(&verb) {
+        return show(args, verb);
+    }
+    if README_WORDS.contains(&verb) {
+        return view(args, verb, Some("list"), "codescout box scratch");
+    }
+    (args, None)
+}
+
+/// Rule 1: `close <entry> <status> <rest>` with the note, when the entry stands where it belongs
+/// ([`entry_at`]) and nothing follows it or what follows starts with a flag (`--`) or is a JSON
+/// object. More words after the entry fit two readings, the entry and a reason or a title of
+/// several words, so the call is left as it came.
+fn close(mut args: BoxArgs, verb: &str, status: &str) -> (BoxArgs, Option<Reading>) {
+    let formed = |at: usize| {
+        args.args
+            .get(at + 1)
+            .is_none_or(|next| next.starts_with("--") || is_json_arg(next))
+    };
+    let Some(at) = entry_at(&args.args).filter(|&at| formed(at)) else {
+        return (args, None);
+    };
+    let note = format!(
+        "read `{verb}` as `close {} {status}`",
+        named(&args.args[at])
+    );
+    args.args.insert(at + 1, status.to_string());
+    args.verb = Some("close".to_string());
+    (args, said(note))
+}
+
+/// Rule 2: a read word with its entry is `show`.
+fn show(mut args: BoxArgs, verb: &str) -> (BoxArgs, Option<Reading>) {
+    if entry_at(&args.args).is_none() {
+        return (args, None);
+    }
+    args.verb = Some("show".to_string());
+    (args, said(format!("read `{verb}` as `show`")))
+}
+
+/// Rule 3: a readme word alone is the view `view` (no verb: the key-only call), which the note
+/// names as `shown`. Its `--json` becomes the call's flag, where the parser puts a `--json` typed
+/// right after the key.
+fn view(
+    mut args: BoxArgs,
+    verb: &str,
+    view: Option<&str>,
+    shown: &str,
+) -> (BoxArgs, Option<Reading>) {
+    if args.args.iter().any(|a| a != "--json") {
+        return (args, None);
+    }
+    args.json |= !args.args.is_empty();
+    args.args.clear();
+    args.verb = view.map(str::to_string);
+    (args, said(format!("read `{verb}` as `{shown}`")))
+}
+
+/// The reading of a verb-slot rewrite: its note, and no usage.
+fn said(note: String) -> Option<Reading> {
+    Some(Reading { note, usage: None })
 }
 
 #[cfg(test)]
@@ -198,14 +259,27 @@ mod tests {
         assert_eq!(out.args, ["--json", "x", "dropped"]);
         assert_eq!(out.key.as_deref(), Some("l"));
 
-        // No entry where the entry belongs: a flag, a JSON object, nothing.
+        // A JSON object after the entry is the form too.
+        let (out, _) = apply(
+            call("l/l", "fixed", &["x", r#"{"reason":"why"}"#]),
+            r.path(),
+        );
+        assert_eq!(out.args, ["x", "fixed", r#"{"reason":"why"}"#]);
+
+        // No entry where the entry belongs: a flag, a JSON object, nothing. Or more words after
+        // the entry: `fixed the lexer bug` reads as the entry `the` or as a title, so it is left
+        // as it came.
         for rest in [
             &["--text", "reason", "-", "x"][..],
             &[r#"{"reason":"why"}"#, "x"],
             &["--json"],
             &[],
+            &["the", "lexer", "bug"],
+            &["x", "-"],
+            &["--json", "x", "more"],
         ] {
             left_alone(r.path(), call("l/l", "fixed", rest));
+            left_alone(r.path(), call("l/l", "done", rest));
         }
     }
 
@@ -374,9 +448,10 @@ mod tests {
         left_alone(r.path(), typed);
     }
 
-    // mutation: `apply` reads a word typed after `scratch` against a collection of the checkout.
+    // mutation: `apply` reads a word typed after `scratch` against a collection of the checkout,
+    // or leaves the scratch rules to `run_in`, after the usage row is built.
     #[test]
-    fn a_scratch_call_is_left_to_the_scratch_box() {
+    fn a_scratch_call_takes_the_scratch_rules_and_no_collections() {
         let r = tempfile::tempdir().unwrap();
         write(
             r.path(),
@@ -388,6 +463,64 @@ mod tests {
             "docs/boxes/s/scratch/readme.md",
             &format!("---\n{L}---\n"),
         );
-        left_alone(r.path(), call("scratch", "fixed", &["x"]));
+        let r = r.path();
+        for (verb, rest, want_verb, want_args, said) in [
+            (
+                "done",
+                &["x"][..],
+                Some("close"),
+                &["x", "done"][..],
+                "read `done` as `close x done`",
+            ),
+            (
+                "dropped",
+                &["x", "--text", "reason", "-"],
+                Some("close"),
+                &["x", "dropped", "--text", "reason", "-"],
+                "read `dropped` as `close x dropped`",
+            ),
+            (
+                "view",
+                &["x"],
+                Some("show"),
+                &["x"],
+                "read `view` as `show`",
+            ),
+            (
+                "readme",
+                &[],
+                Some("list"),
+                &[],
+                "read `readme` as `codescout box scratch`",
+            ),
+            (
+                "--readme",
+                &[],
+                Some("list"),
+                &[],
+                "read `--readme` as `codescout box scratch`",
+            ),
+        ] {
+            let (out, reading) = apply(call("scratch", verb, rest), r);
+            assert_eq!(out.verb.as_deref(), want_verb, "{verb}");
+            assert_eq!(out.args, want_args, "{verb}");
+            assert_eq!(out.key.as_deref(), Some("scratch"));
+            assert_eq!(note(reading).as_deref(), Some(said));
+        }
+        let (out, _) = apply(call("scratch", "readme", &["--json"]), r);
+        assert!(out.json && out.args.is_empty(), "{out:?}");
+        // A collection's status, an alias of it, an entry key: none is a word of a scratch box
+        // here (an entry key of the session's box is read where the session is known).
+        for (verb, rest) in [
+            ("fixed", &["x"][..]),
+            ("open", &["x"]),
+            ("done", &["x", "more"]),
+            ("done", &[]),
+            ("read", &[]),
+            ("readme", &["x"]),
+            ("2026-12-01-an-entry", &[]),
+        ] {
+            left_alone(r, call("scratch", verb, rest));
+        }
     }
 }

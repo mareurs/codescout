@@ -24,7 +24,6 @@ use super::new::ROOT_LEDGER;
 use super::read::{self, resolve, rows};
 use super::record::Recorder;
 use super::templates;
-use super::verb_slot::{README_WORDS, READ_WORDS};
 use super::{not_done, write, BoxArgs, Session};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::cli::text_fields::read_text;
@@ -125,6 +124,67 @@ pub(super) fn wants_json(args: &BoxArgs) -> bool {
     words_of(args).1
 }
 
+/// Rule 4 of the verb slot ([`super::verb_slot`]) for `codescout box scratch`: the exact key of an
+/// entry of the scratch box in the place of the verb is `show <key>`, with the note. `run` calls it
+/// right after `moved`, which has no session, and before it builds the usage row, so the row
+/// names `show`. A call that `moved` already read, or that is no scratch call, comes back as it
+/// came; so does one whose root does not resolve.
+pub(super) fn entry_key_as_show(
+    args: BoxArgs,
+    cwd: &Path,
+    session: &Session,
+) -> (BoxArgs, Option<super::natural::Reading>) {
+    if !is_scratch(&args) {
+        return (args, None);
+    }
+    let Ok(root) = super::project_root(&args, cwd) else {
+        return (args, None);
+    };
+    entry_key_as_show_in(args, session, &|id| resident::scratch_dir(&root, id))
+}
+
+/// [`entry_key_as_show`] with the scratch folder of a session id given. The box is the one
+/// `--session <id>` names, else the session's own; a verb of the box, a flag, a call that asks for
+/// help, a box that does not exist or a word that is no key of its entries leave the call as it
+/// came.
+fn entry_key_as_show_in(
+    mut args: BoxArgs,
+    session: &Session,
+    dir_of: &dyn Fn(&str) -> Result<PathBuf, String>,
+) -> (BoxArgs, Option<super::natural::Reading>) {
+    let Some(verb) = args.verb.clone() else {
+        return (args, None);
+    };
+    if verb.starts_with('-')
+        || VERBS.split(", ").any(|known| known == verb)
+        || args.help
+        || args.args.iter().any(|w| super::is_help_word(w))
+    {
+        return (args, None);
+    }
+    let Ok((other, _)) = take_session(&args.args) else {
+        return (args, None);
+    };
+    let Some(dir) = other
+        .or_else(|| session.id.clone())
+        .and_then(|id| dir_of(&id).ok())
+    else {
+        return (args, None);
+    };
+    if !dir.join(COLLECTION_DIR).join("readme.md").is_file() {
+        return (args, None);
+    }
+    let is_key = load_collection_dir(&dir, COLLECTION_DIR)
+        .is_ok_and(|loaded| loaded.node().entries.iter().any(|e| e.key.as_str() == verb));
+    if !is_key {
+        return (args, None);
+    }
+    args.args.insert(0, verb.clone());
+    args.verb = Some("show".to_string());
+    let note = format!("read `{verb}` as `show {verb}`");
+    (args, Some(super::natural::Reading { note, usage: None }))
+}
+
 /// Run `codescout box scratch <verb> …` from `cwd`: the box of a session lives under the resident
 /// root of the checkout that holds `cwd` (`$CODESCOUT_RESIDENT_ROOT`, see [`resident`]).
 pub(super) async fn run(
@@ -173,18 +233,13 @@ async fn run_in(
         return usage(json);
     }
     // `--session` is taken out first, wherever it stands; then a flag in the place of the verb, or
-    // no word at all, makes the verb `list`. A lone `--readme` is a readme word ([`Scratch::verb_slot`]).
+    // no word at all, makes the verb `list`.
     let (other, words) = match take_session(words) {
         Ok(taken) => taken,
         Err(why) => return not_done(json, &why),
     };
     let (verb, rest) = match words.split_first() {
-        Some((verb, rest))
-            if !verb.starts_with('-')
-                || (README_WORDS.contains(&verb.as_str()) && rest.is_empty()) =>
-        {
-            (verb.as_str(), rest)
-        }
+        Some((verb, rest)) if !verb.starts_with('-') => (verb.as_str(), rest),
         _ => ("list", &words[..]),
     };
     if verb == "add" && other.is_some() {
@@ -208,11 +263,6 @@ async fn run_in(
         json,
         today: place.today,
     };
-    let slot = scratch.verb_slot(verb, rest);
-    let (verb, rest, notes) = match &slot {
-        Some((verb, rest, note)) => (verb.as_str(), rest.as_slice(), std::slice::from_ref(note)),
-        None => (verb, rest, &[][..]),
-    };
     if !VERBS.split(", ").any(|known| known == verb) {
         return not_done(
             json,
@@ -220,7 +270,7 @@ async fn run_in(
         );
     }
     if verb != "add" && !scratch.exists() {
-        return read::with_notes(scratch.missing(verb == "list"), notes, json);
+        return scratch.missing(verb == "list");
     }
     let done = match verb {
         "add" => scratch.add(rest, stdin, Some(place.root)),
@@ -230,10 +280,7 @@ async fn run_in(
         "promote" => scratch.promote(rest, place).await,
         _ => scratch.end(),
     };
-    match done {
-        Ok(out) => read::with_notes(out, notes, json),
-        Err(e) => not_done(json, &one_line(&e)),
-    }
+    done.unwrap_or_else(|e| not_done(json, &one_line(&e)))
 }
 
 fn usage(json: bool) -> Outcome {
@@ -433,59 +480,6 @@ impl Scratch<'_> {
             )
         };
         not_done(self.json, &reason)
-    }
-
-    /// A word in the verb slot that is no verb of a scratch box, read as the verb it means (the rules
-    /// of [`super::verb_slot`]): `done` or `dropped` with an entry after it is `close <entry>
-    /// <status>`; a read word with an entry is `show`; a lone readme word is `list`, the view of the
-    /// box; the exact key of an entry of the box is `show <key>`. The verb, its arguments and the note;
-    /// `None` when no rule fits. The entry is not looked up for `close` and `show`: they refuse a
-    /// missing or closed entry as they always do.
-    fn verb_slot(&self, verb: &str, rest: &[String]) -> Option<(String, Vec<String>, String)> {
-        if VERBS.split(", ").any(|known| known == verb) {
-            return None;
-        }
-        let entry = super::natural::entry_at(rest);
-        if matches!(verb, "done" | "dropped") {
-            let at = entry?;
-            let note = format!(
-                "read `{verb}` as `close {} {verb}`",
-                super::natural::named(&rest[at])
-            );
-            let mut args = rest.to_vec();
-            args.insert(at + 1, verb.to_string());
-            return Some(("close".to_string(), args, note));
-        }
-        if READ_WORDS.contains(&verb) {
-            entry?;
-            return Some((
-                "show".to_string(),
-                rest.to_vec(),
-                format!("read `{verb}` as `show`"),
-            ));
-        }
-        if README_WORDS.contains(&verb) {
-            if !rest.is_empty() {
-                return None;
-            }
-            let note = format!("read `{verb}` as `codescout box {}`", self.named());
-            return Some(("list".to_string(), Vec::new(), note));
-        }
-        if !self.exists() {
-            return None;
-        }
-        let loaded = self.load().ok()?;
-        if !loaded.node().entries.iter().any(|e| e.key.as_str() == verb) {
-            return None;
-        }
-        let args = std::iter::once(verb.to_string())
-            .chain(rest.iter().cloned())
-            .collect();
-        Some((
-            "show".to_string(),
-            args,
-            format!("read `{verb}` as `show {verb}`"),
-        ))
     }
 
     fn load(&self) -> Result<LoadedCollection, anyhow::Error> {
@@ -2024,6 +2018,7 @@ pub(super) fn add_for_test(dir: &Path, id: &str, title: &str) {
 mod tests {
     use super::*;
     use crate::cli::boxes::tests::Repo;
+    use crate::cli::boxes::verb_slot::{README_WORDS, READ_WORDS};
     use crate::librarian::lifecycle::collection::load_collection_dir;
     use crate::librarian::lifecycle::schema::Lifetime;
 
@@ -3627,18 +3622,77 @@ mod tests {
             .collect()
     }
 
-    /// The refusal of a verb a scratch box does not have, for `verb`.
+    impl T {
+        /// `codescout box scratch <words>` as `run` takes it: `moved` (the verb-slot rules that
+        /// need no session), the entry key of the session's box ([`entry_key_as_show_in`]), the
+        /// run and the note `run` adds; with the input of the usage row `run` writes for it.
+        async fn run(&self, session: &Session, words: &[&str], stdin: &str) -> (Outcome, Value) {
+            let root = self.checkout.path();
+            let args = BoxArgs {
+                key: Some(SCRATCH.to_string()),
+                verb: words.first().map(|w| w.to_string()),
+                args: words.iter().skip(1).map(|w| w.to_string()).collect(),
+                project: Some(root.to_path_buf()),
+                json: false,
+                help: false,
+                root_form: false,
+            };
+            let (args, reading) = super::super::moved(args, root);
+            let dir_of = |id: &str| resident::scratch_dir_under(root, self.resident.path(), id);
+            let (args, reading) = match reading {
+                None => entry_key_as_show_in(args, session, &dir_of),
+                read => (args, read),
+            };
+            let (words, json) = words_of(&args);
+            let rec = Recorder::none();
+            let place = Place {
+                root,
+                dir_of: &dir_of,
+                rec: &rec,
+                today: today(),
+            };
+            let out = run_in(
+                &words,
+                args.help,
+                json,
+                session,
+                &mut stdin.as_bytes(),
+                &place,
+            )
+            .await;
+            let row = super::super::usage_input(&args).expect("a usage row");
+            let json = super::super::wants_json(&args);
+            (super::super::with_reading(out, reading, json), row)
+        }
+    }
+
+    /// The refusal `run` gives a word that is no verb of a scratch box, for `verb`.
     async fn no_scratch_verb(t: &T, s: &Session, verb: &str, rest: &[&str]) -> String {
         let words: Vec<&str> = std::iter::once("zzzq")
             .chain(rest.iter().copied())
             .collect();
-        let out = t.call(s, &words, "").await;
+        let (out, _) = t.run(s, &words, "").await;
         assert_eq!(out.code, 2, "{out:?}");
         out.stdout.replace("zzzq", verb)
     }
 
+    /// A call left as it came: the refusal of a verb the box lacks, no note, nothing written in the
+    /// box of `id`, and a row that names the word as typed.
+    async fn scratch_left_alone(t: &T, s: &Session, id: &str, words: &[&str]) {
+        let want = no_scratch_verb(t, s, words[0], &words[1..]).await;
+        let before = scratch_state(t, id);
+        let (out, row) = t.run(s, words, "").await;
+        assert_eq!(out.code, 2, "{words:?}: {out:?}");
+        assert_eq!(out.stdout, want, "{words:?}");
+        assert!(out.stdout.contains(&format!("`{}`", words[0])), "{out:?}");
+        assert!(!out.stdout.contains("note: "), "{out:?}");
+        assert_eq!(scratch_state(t, id), before, "{words:?}: nothing written");
+        assert_eq!(row["verb"], words[0], "{row}");
+    }
+
     // mutation: `done` is not read as `close`, the status is not put after the entry, a closed or
-    // missing entry is checked in the verb slot and not by `close`, or the note is not added.
+    // missing entry is checked in the verb slot and not by `close`, the row keeps `done`, more
+    // words after the entry are read, or the note is not added.
     #[tokio::test]
     async fn scratch_done_as_the_verb_closes_the_entry() {
         let t = T::new();
@@ -3646,16 +3700,19 @@ mod tests {
         let a = t.add("s-v", "First").await;
         let b = t.add("s-v", "Second").await;
         let c = t.add("s-v", "Third").await;
+        let d = t.add("s-v", "Fourth").await;
 
-        let out = t.call(&s, &["done", &a], "").await;
+        let (out, row) = t.run(&s, &["done", &a], "").await;
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(
             out.stdout,
             format!("{a} done\nnote: read `done` as `close {a} done`\n")
         );
+        assert_eq!(row["verb"], "close", "{row}");
+        assert_eq!(row["args"], json!([a, "done"]), "{row}");
         assert_eq!(status_of(&t, "s-v", &a), "done");
 
-        let out = t.call_json(&s, &["dropped", &b]).await;
+        let (out, row) = t.run(&s, &["dropped", &b, "--json"], "").await;
         assert_eq!(out.code, 0, "{out:?}");
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(
@@ -3663,10 +3720,12 @@ mod tests {
             json!({"done": true, "key": b, "status": "dropped",
                    "notes": [format!("read `dropped` as `close {b} dropped`")]})
         );
+        assert_eq!(row["verb"], "close", "{row}");
+        assert_eq!(row["args"], json!([b, "dropped"]), "{row}");
         assert_eq!(status_of(&t, "s-v", &b), "dropped");
 
-        let out = t
-            .call(&s, &["done", &c, "--text", "reason", "-"], "shipped\n")
+        let (out, row) = t
+            .run(&s, &["done", &c, "--text", "reason", "-"], "shipped\n")
             .await;
         assert_eq!(out.code, 0, "{out:?}");
         assert!(
@@ -3675,13 +3734,18 @@ mod tests {
                 .contains("shipped"),
             "the reason is written"
         );
+        assert_eq!(
+            row["args"],
+            json!([c, "done", "--text", "reason", "-"]),
+            "{row}"
+        );
 
         // `close` refuses a closed entry and a missing one as it always does; nothing is written.
         for key in [a.as_str(), "2026-11-29-nowhere"] {
             let before = scratch_state(&t, "s-v");
-            let refused = t.call(&s, &["close", key, "done"], "").await;
+            let (refused, _) = t.run(&s, &["close", key, "done"], "").await;
             assert_eq!(refused.code, 2, "{refused:?}");
-            let out = t.call(&s, &["done", key], "").await;
+            let (out, row) = t.run(&s, &["done", key], "").await;
             assert_eq!(out.code, 2, "{out:?}");
             assert_eq!(
                 out.stdout,
@@ -3690,46 +3754,48 @@ mod tests {
                     refused.stdout
                 )
             );
+            assert_eq!(row["verb"], "close", "{row}");
             assert_eq!(scratch_state(&t, "s-v"), before, "{key}: nothing written");
         }
-        // No entry where the entry belongs: the call stays the refusal of a verb the box lacks.
-        for rest in [&[][..], &["--text", "reason", "-", "x"]] {
-            let want = no_scratch_verb(&t, &s, "done", rest).await;
-            let before = scratch_state(&t, "s-v");
-            let words: Vec<&str> = std::iter::once("done")
-                .chain(rest.iter().copied())
-                .collect();
-            let out = t.call(&s, &words, "").await;
-            assert_eq!(out.code, 2, "{out:?}");
-            assert_eq!(out.stdout, want);
-            assert_eq!(scratch_state(&t, "s-v"), before, "nothing written");
+        // No entry where the entry belongs, or more words after it: the call stays the refusal of
+        // a verb the box lacks. `close` would read a part of a key as that entry and drop the rest.
+        let part = &d[..d.len() - 2];
+        for words in [
+            &["done"][..],
+            &["done", "--text", "reason", "-", "x"],
+            &["done", part, "more", "words"],
+            &["done", &d, "more"],
+        ] {
+            scratch_left_alone(&t, &s, "s-v", words).await;
         }
+        assert_eq!(status_of(&t, "s-v", &d), "open");
     }
 
     // mutation: a part of a key is taken for the key, a closed entry is left out, a read word or a
-    // readme word is not read, or the `--json` notes are not added.
+    // readme word is not read, the row keeps the typed word, or the `--json` notes are not added.
     #[tokio::test]
     async fn scratch_entry_key_as_the_verb_shows_it() {
         let t = T::new();
         let s = session("s-k");
         let a = t.add("s-k", "First").await;
         let b = t.add("s-k", "Second").await;
-        let closed = t.call(&s, &["close", &b, "done"], "").await;
+        let (closed, _) = t.run(&s, &["close", &b, "done"], "").await;
         assert_eq!(closed.code, 0, "{closed:?}");
 
-        // A live entry and a closed one; a read word with its entry.
+        // A live entry and a closed one; a read word with its entry; a readme word, read as the
+        // box's own view, `list`.
         let mut cases: Vec<(String, Vec<String>, String, Vec<String>)> = vec![
             (
                 a.clone(),
                 vec![],
                 format!("read `{a}` as `show {a}`"),
-                vec![a.clone()],
+                vec!["show".into(), a.clone()],
             ),
             (
                 b.clone(),
                 vec![],
                 format!("read `{b}` as `show {b}`"),
-                vec![b.clone()],
+                vec!["show".into(), b.clone()],
             ),
         ];
         for word in READ_WORDS {
@@ -3737,60 +3803,58 @@ mod tests {
                 word.to_string(),
                 vec![a.clone()],
                 format!("read `{word}` as `show`"),
-                vec![a.clone()],
+                vec!["show".into(), a.clone()],
             ));
         }
-        for (verb, rest, said, shown) in &cases {
+        for word in README_WORDS {
+            cases.push((
+                word.to_string(),
+                vec![],
+                format!("read `{word}` as `codescout box scratch`"),
+                vec!["list".into()],
+            ));
+        }
+        for (verb, rest, said, core) in &cases {
             let typed: Vec<&str> = std::iter::once(verb.as_str())
                 .chain(rest.iter().map(String::as_str))
                 .collect();
-            let show: Vec<&str> = std::iter::once("show")
-                .chain(shown.iter().map(String::as_str))
-                .collect();
-            let want = t.call(&s, &show, "").await;
+            let core: Vec<&str> = core.iter().map(String::as_str).collect();
+            let (want, _) = t.run(&s, &core, "").await;
             assert_eq!(want.code, 0, "{want:?}");
-            let out = t.call(&s, &typed, "").await;
+            let (out, row) = t.run(&s, &typed, "").await;
             assert_eq!(out.code, 0, "{verb}: {out:?}");
             assert_eq!(
                 out.stdout,
                 format!("{}note: {said}\n", want.stdout),
                 "{verb}"
             );
+            assert_eq!(row["verb"], core[0], "{row}");
+            assert_eq!(row["args"], json!(core[1..]), "{row}");
 
-            let want = t.call_json(&s, &show).await;
-            let out = t.call_json(&s, &typed).await;
+            let with_json = |words: &[&str]| -> Vec<String> {
+                words
+                    .iter()
+                    .map(|w| w.to_string())
+                    .chain(["--json".to_string()])
+                    .collect()
+            };
+            let core_json = with_json(&core);
+            let core_json: Vec<&str> = core_json.iter().map(String::as_str).collect();
+            let typed_json = with_json(&typed);
+            let typed_json: Vec<&str> = typed_json.iter().map(String::as_str).collect();
+            let (want, _) = t.run(&s, &core_json, "").await;
+            let (out, _) = t.run(&s, &typed_json, "").await;
             assert_eq!(out.code, 0, "{verb}: {out:?}");
             let mut want: Value = serde_json::from_str(&want.stdout).unwrap();
-            want["notes"] = json!([said]);
-            assert_eq!(serde_json::from_str::<Value>(&out.stdout).unwrap(), want);
-        }
-
-        // A readme word is the box's own view, `list`.
-        for word in README_WORDS {
-            let said = format!("read `{word}` as `codescout box scratch`");
-            let want = t.call(&s, &["list"], "").await;
-            let out = t.call(&s, &[word], "").await;
-            assert_eq!(out.code, 0, "{word}: {out:?}");
-            assert_eq!(
-                out.stdout,
-                format!("{}note: {said}\n", want.stdout),
-                "{word}"
-            );
-            let want = t.call_json(&s, &["list"]).await;
-            let out = t.call_json(&s, &[word]).await;
-            let mut want: Value = serde_json::from_str(&want.stdout).unwrap();
+            assert!(want.get("notes").is_none(), "{want}");
             want["notes"] = json!([said]);
             assert_eq!(serde_json::from_str::<Value>(&out.stdout).unwrap(), want);
         }
 
         // A part of a key, a read word with no entry: the refusal of a verb the box lacks.
         let part = &a[..a.len() - 2];
-        for (verb, rest) in [(part, &[][..]), ("read", &[]), ("view", &["--full"])] {
-            let want = no_scratch_verb(&t, &s, verb, rest).await;
-            let words: Vec<&str> = std::iter::once(verb).chain(rest.iter().copied()).collect();
-            let out = t.call(&s, &words, "").await;
-            assert_eq!(out.code, 2, "{verb}: {out:?}");
-            assert_eq!(out.stdout, want, "{verb}");
+        for words in [&[part][..], &["read"], &["view", "--full"]] {
+            scratch_left_alone(&t, &s, "s-k", words).await;
         }
     }
 }
