@@ -225,6 +225,13 @@ run "warn when a commit removes code that a live document is anchored at" \
 run "warn when a moved path is still cited from outside the commit" \
     scripts/pre-commit-orphaned-citations.sh
 
+# The other half of the same move: the moved file's OWN relative links. Self-gating (prints nothing
+# when the commit stages no markdown rename to another folder), read-only, and it WARNS. The
+# check above reads the citers of a moved file and never the file itself, so a tracker moved to
+# another folder with its links unchanged passed it with 11 dead links.
+run "warn when a moved file's relative links no longer resolve" \
+    scripts/pre-commit-moved-links.py
+
 # Self-gating (exits 0 when no private tokens are configured in `.codescout/private-tokens.txt`
 # or `CODESCOUT_PRIVATE_TOKENS`), strictly read-only, inspects staged paths and staged index
 # blobs (`git show :<path>`). Never hardcodes private tokens in this repository.

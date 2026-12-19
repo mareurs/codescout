@@ -2720,6 +2720,84 @@ eq  "only twenty citers are listed"                        "$(printf '%s\n' "$OU
 has "the rest are counted"                                 "$OUT" "and 5 more"
 rm -rf "$T"
 
+# ==============================================================================
+# 12b. A MOVED FILE WHOSE OWN RELATIVE LINKS NO LONGER RESOLVE
+# ==============================================================================
+# scripts/pre-commit-moved-links.py. The check above reads the CITERS of a moved file and never
+# the file, so a tracker moved from `docs/trackers/` to `docs/research/` with its links unchanged
+# passed it with 11 dead links (`doc(move)` bug of 2026-12-18).
+#
+# THE DISCRIMINATION IS WHETHER THE MOVE BROKE THE LINK: a link whose target exists at HEAD from
+# the old folder and is absent from the staged tree from the new one. A link that was dead
+# before, a URL, an anchor, an absolute path and a link inside a code fence are not the move's.
+# The output is read in BYTES, as above: the warning path exits 0.
+echo "== moved file's relative links"
+
+moved() { OUT="$(python3 "$SRC/pre-commit-moved-links.py" 2>&1)"; RC=$?; }
+# A moved file that git DETECTS as a rename needs enough unchanged lines (see the citer case above).
+filler() { for i in $(seq 1 40); do echo "filler line $i"; done; }
+
+new_repo
+mkdir -p docs/trackers/sub docs/research
+echo '# other' > docs/trackers/other.md
+echo '# y' > docs/trackers/sub/y.md
+{
+    echo '# tracker'
+    filler
+    echo 'See [a](other.md), [b](sub/y.md#frag), [c](https://example.com/z.md), [d](#top), [e](/abs.md),'
+    echo '[f](gone.md) and a reference:'
+    echo '[ref]: other.md'
+    echo '```'
+    echo 'in a fence [g](other.md)'
+    echo '```'
+} > docs/trackers/t.md
+git add -A > /dev/null 2>&1
+git commit -qm base
+
+git mv docs/trackers/t.md docs/research/t.md
+eq "fixture: the move IS detected as a rename" \
+   "$(git diff --cached --name-status -M | awk '$1 ~ /^R/ && $3 == "docs/research/t.md" {print "yes"}')" "yes"
+moved
+eq  "a moved file with dead links exits 0 (warn, never refuse)" "$RC" "0"
+has "it names the moved file"                                  "$OUT" "docs/research/t.md"
+has "it names an inline link the move broke"                   "$OUT" "(other.md)"
+has "it keeps the path of a link with a fragment"              "$OUT" "(sub/y.md#frag)"
+has "it names a reference definition the move broke"           "$OUT" ":44: (other.md)"
+has "it says it is not a refusal"                              "$OUT" "Not a refusal"
+if [[ "$OUT" == *"example.com"* || "$OUT" == *"(#top)"* || "$OUT" == *"/abs.md"* ]]; then
+    no "a URL, an anchor and an absolute path are no relative link" "listed"
+else ok "a URL, an anchor and an absolute path are no relative link"; fi
+if [[ "$OUT" == *"gone.md"* ]]; then no "a link dead before the move is not the move's" "listed"
+else ok "a link dead before the move is not the move's"; fi
+eq "a link inside a code fence is not read (three dead links, not four)" \
+   "$(printf '%s\n' "$OUT" | grep -c '^  docs/research/t.md:')" "3"
+
+# THE SILENCE CONTROL: repoint the links in the same commit and the check prints NOTHING.
+sed -i 's|(other\.md)|(../trackers/other.md)|g; s|(sub/y\.md#frag)|(../trackers/sub/y.md#frag)|; s|^\[ref\]: other\.md|[ref]: ../trackers/other.md|' docs/research/t.md
+git add docs/research/t.md
+moved
+eq "links repointed in the same commit -> exits 0"        "$RC" "0"
+eq "and prints nothing at all"                            "$(printf '%s' "$OUT" | wc -c)" "0"
+rm -rf "$T"
+
+# A rename inside one folder breaks no relative link, and a commit with no rename pays for no scan.
+new_repo
+mkdir -p docs/trackers
+echo '# other' > docs/trackers/other.md
+{ echo '# tracker'; filler; echo 'See [a](other.md).'; } > docs/trackers/t.md
+git add -A > /dev/null 2>&1
+git commit -qm base
+git mv docs/trackers/t.md docs/trackers/u.md
+moved
+eq "a rename within one folder prints nothing" "$(printf '%s' "$OUT" | wc -c)" "0"
+git reset -q
+echo b > b.md
+git add b.md
+moved
+eq "no rename staged -> exits 0"        "$RC" "0"
+eq "no rename staged -> prints nothing" "$(printf '%s' "$OUT" | wc -c)" "0"
+rm -rf "$T"
+
 # ---------------------------------------------------------------------------
 # 13. A PAIR YOU STAGED THAT A PEER TOOK OUT OF THE INDEX
 #
