@@ -1,11 +1,15 @@
 ---
 kind: entry
-status: open
+status: landed
 title: box add files a root-ledger entry with no topic silently; only a later box check reports it
+claimed_by: codescout:53442150-b8fe-42da-8e11-5db8672645c2
 created: 2026-12-19
 entry_kind: bug
 log:
 - '2026-12-19 open created codescout:6f8626b7-5c3e-4981-9fcd-4638299fcc7f'
+- '2026-12-19 open -> taken codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-19 edited:claimed_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-19 taken -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 severity: med
 status_since: 2026-12-19
 ---
@@ -30,3 +34,5 @@ status_since: 2026-12-19
 **Constraint (operator, 2026-12-19):** the fix lives in codescout, not in each project's instructions. Do not ask projects to add `--topics` to the commands in their CLAUDE.md; `add` itself must lead the agent to a topic.
 
 **Evidence:** the reproduction above, run on 2026-12-19.
+
+**Fix (09e19214a, c5f929802; merge 57406fdd8):** `add` in the root ledger still files an entry with no topic, and now prints one `note:` line after the key: it has no topic, the edit that gives it one (`codescout box runtime/runtime edit <entry> '{"fields":{"topics":["<topic>"]}}'`), `--topics T` on add, and the topics in use (open entries, at most 8, then a count). A note and not a refusal, because a missing topic is undone by one edit (the decision that a box verb does what the agent meant). A complete add prints only the key. Checked with the real binary in tests/cli_box.rs: with a topic no note; without one the key is the first line and one note follows; `check` reports the entry; the edit the note names clears the finding; with the note dropped that test fails. Gate green. Cost to name: the stdout of an add with no topic is now the key plus a note line (four tests that took the whole stdout as the key now pass a topic). Not done: other ledgers that declare `topics` get no note.
