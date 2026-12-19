@@ -453,7 +453,7 @@ pub enum Verdict {
 /// from the last `post`. Every `Stuck` chain has a working file that differs from HEAD, so
 /// committing the path by hand turns it into `Done`.
 pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> bool) -> Verdict {
-    let (Some(first), Some(last)) = (chain.records.first(), chain.records.last()) else {
+    let Some(last) = chain.records.last() else {
         return Verdict::Stuck("the chain has no records".to_string());
     };
     if work == head {
@@ -467,7 +467,17 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
                  `scripts/hold-publish.sh release`, and no other session may commit it"
         ));
     }
-    for pair in chain.records.windows(2) {
+    // A file that went back to what `HEAD` holds (a restore, or a checkout of another branch) and was
+    // written again starts a chain of its own: the records before that write are of a version that
+    // is gone.
+    let records = &chain.records[..];
+    let start = (1..records.len())
+        .rev()
+        .find(|&i| records[i].pre != records[i - 1].post && records[i].pre == *head)
+        .unwrap_or(0);
+    let records = &records[start..];
+    let first = &records[0];
+    for pair in records.windows(2) {
         if pair[1].pre != pair[0].post {
             return Verdict::Stuck(format!(
                 "a record's pre does not match the previous post, so a write to {path} is \
@@ -618,6 +628,25 @@ mod tests {
         // The working file at an earlier post of the chain is not the last post.
         let reason = stuck(judge(&c, &Blob::Absent, &id("a2"), &never));
         assert!(reason.contains("working file changed"), "{reason}");
+    }
+
+    // mutation: a file that was restored and written again keeps its old records in the chain, so it
+    // is stuck; or a chain with a missing write in the middle starts anew.
+    #[test]
+    fn a_chain_starts_again_where_the_file_went_back_to_head() {
+        let c = chain(vec![
+            rec("d/a.md", id("h0"), id("a1"), "s1", &at(1)),
+            rec("d/a.md", id("a1"), id("a2"), "s1", &at(2)),
+            rec("d/a.md", id("h1"), id("b1"), "s1", &at(3)),
+            rec("d/a.md", id("b1"), id("b2"), "s2", &at(4)),
+        ]);
+        assert_eq!(judge(&c, &id("h1"), &id("b2"), &never), Verdict::Eligible);
+        let reason = stuck(judge(&c, &id("h1"), &id("xx"), &never));
+        assert!(reason.contains("working file changed"), "{reason}");
+        for head in ["h0", "a1", "zz"] {
+            let reason = stuck(judge(&c, &id(head), &id("b2"), &never));
+            assert!(reason.contains("does not match"), "{head}: {reason}");
+        }
     }
 
     #[test]
