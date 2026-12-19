@@ -552,10 +552,18 @@ pub fn mapping_problems(m: &Mapping, inv: &Inventory) -> Vec<String> {
 /// possible records and sections.
 fn source_problems(m: &Mapping, src: &SourceInventory, reads_status: bool, out: &mut Vec<String>) {
     let path = src.path.as_str();
-    if reads_status && !src.no_status.is_empty() && m.status_none.is_none() {
+    // A record with `overrides.<name>.status` has its status (`status_of` in plan.rs reads the override
+    // first), so only the others need `status_none`.
+    let unset: Vec<&str> = src
+        .no_status
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !m.overrides.get(*name).is_some_and(|o| o.status.is_some()))
+        .collect();
+    if reads_status && !unset.is_empty() && m.status_none.is_none() {
         out.push(format!(
-            "records with no status in {path} need status_none: {}",
-            src.no_status.join(", ")
+            "records with no status in {path} need status_none, or overrides.<name>.status for each: {}",
+            unset.join(", ")
         ));
     }
 
@@ -1357,12 +1365,37 @@ F-2 = "A short body."
         assert_eq!(
             mapping_problems(&m, &inv),
             vec![
-                "records with no status in docs/trackers/x.md need status_none: F-3, F-4"
+                "records with no status in docs/trackers/x.md need status_none, or \
+                 overrides.<name>.status for each: F-3, F-4"
                     .to_string()
             ]
         );
         let mut m = m;
         m.status_none = Some("open".into());
+        assert_eq!(mapping_problems(&m, &inv), Vec::<String>::new());
+    }
+
+    /// Breaks when the no_status check ignores `overrides.<name>.status`: `status_of` gives the override
+    /// first, so a record that has one is not left with no status (bug 2026-12-18-trackers-apply-refuses).
+    #[test]
+    fn an_override_status_satisfies_a_record_with_no_status() {
+        let mut m = base_mapping();
+        let mut inv = base_inventory();
+        inv.sources[0].no_status = vec!["F-3".into(), "F-4".into()];
+        // The way a mapping file gives them: an override with a status, and one with only a slug.
+        let set = |toml: &str| toml::from_str::<Override>(toml).unwrap();
+        m.overrides.insert("F-3".into(), set("status = \"open\""));
+        m.overrides.insert("F-4".into(), set("slug = \"x\""));
+        assert_eq!(
+            mapping_problems(&m, &inv),
+            vec![
+                "records with no status in docs/trackers/x.md need status_none, or \
+                 overrides.<name>.status for each: F-4"
+                    .to_string()
+            ]
+        );
+        // Every record has one: no status_none is needed.
+        m.overrides.insert("F-4".into(), set("status = \"closed\""));
         assert_eq!(mapping_problems(&m, &inv), Vec::<String>::new());
     }
 
