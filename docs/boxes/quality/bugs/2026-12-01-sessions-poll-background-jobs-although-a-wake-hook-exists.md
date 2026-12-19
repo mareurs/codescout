@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: investigating
+status: mitigated
 title: sessions poll background jobs although a wake hook exists, and the effect of the promotion is unmeasured
+closed: 2026-12-19
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 investigating created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+- '2026-12-19 investigating -> mitigated codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 severity: low
-status_since: 2026-12-01
-unverified: The effect of the new hint, bootstrap bullet and subagent rule on polling is not measured. Re-run the mining from memory research/wake-hook-promotion-20261110 on or after 2026-11-17.
+status_since: 2026-12-19
 ---
 
 ## Summary
@@ -62,3 +63,33 @@ On or after 2026-11-17, re-run the two scripts in the memory with `cut` set to a
 - Memory `research/wake-hook-promotion-20261110`.
 - `src/tools/run_command/inner.rs` (`spawn_background_command`), `src/prompts/guides/project-activation-bootstrap.md`, `src/prompts/guides/progressive-disclosure.md` § Background jobs.
 - `claude-plugins/codescout-companion/hooks/wake-on-job-end.mjs`, `claude-plugins/codescout-companion/hooks/subagent-guidance.mjs`.
+
+## Measurement 2026-12-20 — the close rule is met
+
+I repeated the measurement with the two mining scripts of `promoting-the-background-job-wake-hook-and-how-to-measure-it` (knowledge/reference), the same scripts as the baseline. The only edits: `cut` is a fixed epoch, and a file that vanishes between `glob` and `getmtime` is skipped. Three profiles were read: `.claude`, `.claude-kat` and `.claude-stef` (`.claude-sdd` holds no transcript of this project).
+
+| Main sessions | Baseline (7 d before 2026-11-10) | Window A (files modified since 2026-11-10 11:30) | Window B (files modified since 2026-12-06) |
+|---|---|---|---|
+| Paired starts | 523 | 3155 | 1089 |
+| Woken by the hook | 84.1% | 93.6% | 92.9% |
+| Clean flow (wake, no read or sleep first) | 71.7% | 87.4% | 85.8% |
+| Read the job before the wake | 14.9% | 8.0% | 7.4% |
+| Sleep, `tail --pid`, `Monitor` or `ScheduleWakeup` while open | 17.2% | 5.7% | 8.5% |
+| First read within 3 calls of the start | 47 = 9.0% | 168 = 5.3% (28 per 523 starts) | 52 = 4.8% (25 per 523 starts) |
+| Median seconds to the first read | 88 | 51 | 39 |
+| Starts with no wake | 83 = 15.9% | 203 = 6.4% | 77 = 7.1% |
+
+The rule of this entry was: clean flow well above 72% and first reads within 3 calls well below 47, on at least 200 paired main-session starts. Both windows meet it, with 3155 and 1089 starts. Per 523 starts, the early reads fell from 47 to 28 and 25.
+
+What the measurement does not show:
+- **No attribution.** A window is not a controlled trial. The task mix, the hook text of the companion and the sessions of the window all changed in six weeks. Window B has less pre-change data in it than window A, and it gives the same result.
+- **The effect is a floor.** Sessions on the old binary keep the old hint until `/mcp` or a restart, and they sit inside both windows. That dilutes the effect and does not inflate it.
+- **Subagents did not change.** They have no wake by design. Window A: 154 starts, 60% read the job (baseline 57%), 92% slept or scheduled (baseline 87%). Window B holds only 8 subagent starts.
+- **The no-wake cause is still unknown.** Almost every no-wake start of main sessions is in a file that got other wakes (202 of 203 in A, 77 of 77 in B). I did not look for the cause.
+- **Polling is lower, not gone.** About 7% of main-session starts are still read before the wake.
+
+I closed the entry as `mitigated`, not `fixed`, for these reasons: the polling rate fell and did not reach zero, no test guards the behaviour, and the cause of the no-wake starts is open.
+
+## Closed
+
+Re-measured 2026-12-20 with the baseline scripts: clean flow 71.7% to 87.4% (3155 starts) and 85.8% (1089 starts); first reads within 3 calls 47 to 28 and 25 per 523 starts. The close rule of this entry is met. Mitigated, not fixed: about 7% of starts are still read before the wake, no test guards it, the no-wake cause is open. See the Measurement section.
