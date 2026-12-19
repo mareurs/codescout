@@ -1,9 +1,10 @@
 ---
 kind: entry
-status: open
+status: landed
 title: doc move leaves the relative links of the moved file and of citing files broken
 anchors:
 - src/librarian/tools/mv.rs sha256:cf939325820f46069fa1fed669ebd13158af924e6e5d372d946400ac7710959a
+claimed_by: codescout:53442150-b8fe-42da-8e11-5db8672645c2
 created: 2026-12-18
 entry_kind: bug
 log:
@@ -12,6 +13,9 @@ log:
 - '2026-12-19 edited:claimed_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 - '2026-12-19 taken -> open codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 - '2026-12-19 edited:claimed_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-19 open -> taken codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-19 edited:claimed_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-19 taken -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 severity: med
 status_since: 2026-12-19
 unverified: not reproduced on HEAD at filing; taken from the friction
@@ -41,5 +45,5 @@ One move verb that does the whole job and checks that every relative link of the
 In src/librarian/tools/mv.rs: `the_relative_links_of_the_moved_file_are_pointed_at_their_targets_again` (bytes of the moved file: inline links, a reference definition and a #fragment re-pointed; URL, anchor, absolute path and `[[key]]` left; frontmatter kept) and `a_move_within_one_folder_leaves_the_relative_links_alone`.
 
 ## Resume
-Half fixed in 9249eebc3: the OUTBOUND links of the moved file are re-pointed after the rename (the repair `box mv`, promote and repoint make; `outbound_links_rewritten` and `outbound_links_failed` in the answer). Gate green; with the repair switched off the first test fails. Not run: a real `doc(move)` with the installed binary on a checkout (the tests call the tool's `call` on a fixture checkout).
-Still open: the INBOUND half, the relative links and path citations of OTHER files to the moved file, which `inbound_path_citations` only lists. Do not edit them before the inbound list has a class (bug 2026-12-18-the-inbound-citation-list-of-a-move-has-no-class-so-an): an immutable document (audit log, archived issue, preregistration) would be repointed. Then the same relayout repair applies to each citing file with the pair (old path, new path). The pre-commit hook 'warn when a moved path is still cited' did not see the 11 broken links of the report: its blind spot (relative links) is also open.
+Half fixed in 9249eebc3: the OUTBOUND links of the moved file are re-pointed after the rename (the repair `box mv`, promote and repoint make; `outbound_links_rewritten` and `outbound_links_failed` in the answer). Gate green; with the repair switched off the first test fails. 
+Inbound half, once the inbound list had a class (c59bbcbd6): `doc(move)` points the path citations and relative links of the live markdown files at the new path (`relayout::rewrite_moved_path`; answer fields `path_citations_rewritten` and `path_citations_failed`; `stage_also` names the files). It skips records (`classify::is_record`), files outside the key space, local entry files and non-markdown files, and never edits a frontmatter: a frontmatter line that names the old path is in `path_citations_failed`. Test: `the_live_files_that_cite_the_old_path_are_pointed_at_the_new_one` (exact bytes of four files and the failed list; with the write loop disabled it fails). Gate green, released. Not shown: a real doc(move) with the installed binary on this repository; source files (.rs, .py) that cite the old path stay listed for hand edit; the pre-commit hook 'warn when a moved path is still cited' still has its relative-link blind spot (not touched).
