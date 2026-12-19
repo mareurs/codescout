@@ -36,6 +36,7 @@ The checkout must have opted in to the derived index (`doc` writes are refused o
   "inbound_path_citations": [],
   "inbound_path_citation_count": 0,
   "inbound_citations_cleared": [],
+  "inbound_citations_recorded": [],
   "citation_stem_preserved": true,
   "stage_hint": "…",
   "moved": true
@@ -48,7 +49,7 @@ The checkout must have opted in to the derived index (`doc` writes are refused o
 2. Creates any missing parent directories, then renames the file without replacing: a file that appears at the destination after the check is refused, with the file still at the source.
 3. When the move changes the folder, points the relative links of the moved file at the places their targets are, from where the file now sits (`outbound_links_rewritten`; a `#fragment` stays, a URL, an anchor and an absolute path are left alone, and a file the write door refuses is named in `outbound_links_failed`). The links of other files to the moved file are not edited: see step 5.
 4. When the move changes the key, rewrites the `[[old-key]]` and `[[old-key:TOKEN]]` citations of the markdown documents of the checkout, the moved file included (`key_citations_rewritten`; a file the write door refuses is listed in `key_citations_failed`, and a rewrite that would be ambiguous is withheld with its reason in `key_rewrite_skipped`).
-5. Lists the files that mention the old path (`inbound_path_citations`): they are re-pointed by hand, in the same commit.
+5. Lists the files that mention the old path (`inbound_path_citations`): they are re-pointed by hand, in the same commit, except the records. `inbound_citations_recorded` names the listed files that are records: an archived document, a dated snapshot, or a path that a rule of `.codescout/librarian.toml` marks `time_scope = "dated_snapshot"` (any file type, so an audit log or a preregistration can be declared). A record states what was true when it was written: leave its old path as it is. A file that no rule matches is live.
 
 Git sees a rename plus the edited citers: stage both halves of the move and every file in `stage_also` together (`stage_hint`).
 

@@ -2,6 +2,22 @@
 # Layered above the global workspace.toml rules and built-in defaults.
 # First-match-wins, so rules ordered most-specific first.
 
+# Records: files that state what was true when they were written. `doc(move)` lists the records
+# among the files that cite a moved path (`inbound_citations_recorded`), and their citations stay.
+# `time_scope = "dated_snapshot"` marks a record; an archive folder is one by its default rule.
+# Preregistrations are fixed before the run, and a re-pointed link rewrites what was registered.
+[[rule]]
+glob = "docs/evals/*preregistration*.md"
+kind = "eval"
+time_scope = "dated_snapshot"
+
+# Recorded eval data: captured by a run, kept as captured. `kind = "unknown"` is the kind its
+# markdown files have without a rule.
+[[rule]]
+glob = "docs/evals/data/**"
+kind = "unknown"
+time_scope = "dated_snapshot"
+
 # Phase reviews / postmortems — dated review snapshots.
 [[rule]]
 glob = "docs/reviews/**/*.md"

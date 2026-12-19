@@ -707,6 +707,19 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }),
         // Carried BESIDE `inbound_citations_cleared` because the two only disambiguate as a pair.
         "citation_stem_preserved": stem_preserved,
+        // The subset of the SAME CAPPED ENTRIES that are records: an archived document, a dated
+        // snapshot, or any path a rule of `.codescout/librarian.toml` marks so
+        // ([`crate::librarian::classify::is_record`]). A record states what was true when it was
+        // written, so its old path is history and stays: re-pointing it rewrites the record. Every
+        // other listed file is live. Projected from the one capped vector, like the field above.
+        // `null` when the scan could not run.
+        "inbound_citations_recorded": citing_files.as_ref().map(|f| {
+            f.iter()
+                .take(CITATION_SAMPLE)
+                .filter(|p| crate::librarian::classify::is_record(&ctx.rules, p))
+                .cloned()
+                .collect::<Vec<_>>()
+        }),
         "stage_together": [to_forward_slash(&old_full), to_forward_slash(&new_full)],
         // Deliberately path-free. `stage_together` is relativized by
         // `path_strip::PATH_KEYS` and a prose string is not, so a path embedded here
@@ -1415,6 +1428,53 @@ mod tests {
                 "path": "docs/issues/archive/2026-09-13-renamed-bug.md",
                 "count": 1
             }]),
+        );
+    }
+
+    /// THE BUG THIS BLOCK EXISTS FOR (2026-12-18): `inbound_path_citations` mixed live documents with
+    /// audit logs, recorded data and archived issues, and the caller wrote an exclusion list by hand,
+    /// or edited a record. The records among the listed files are now named, by the classifier's own
+    /// rules: an archive folder, a dated snapshot, and a path a project rule declares so. Asserted
+    /// on the exact subset, with a live file that must stay out and a record that must go in.
+    #[tokio::test]
+    async fn the_records_among_the_citing_files_are_named() {
+        let (tmp, mut ctx) = cleared_fixture().await;
+        let old = "docs/issues/2026-09-13-example-bug.md";
+        for rel in [
+            "docs/a.md",                                 // live
+            "docs/issues/archive/2026-01-01-old-bug.md", // archived
+            "docs/research/2026-02-02-report.md",        // dated snapshot
+            ".codescout/audit/2026-12.jsonl",            // a project rule
+        ] {
+            write_citer(&tmp, rel, &format!("cites {old}\n"));
+        }
+        let mut rules = crate::librarian::classify::load_rules(
+            "[[rule]]\nglob = \"**/.codescout/audit/*.jsonl\"\nkind = \"audit\"\n\
+             time_scope = \"dated_snapshot\"\n",
+        )
+        .unwrap();
+        rules.extend(crate::librarian::classify::default_rules().unwrap());
+        ctx.rules = Arc::new(rules);
+
+        let result = move_to(
+            &ctx,
+            "2026-09-13-example-bug",
+            "docs/issues/archive/2026-09-13-example-bug.md",
+        )
+        .await;
+
+        assert_eq!(
+            names(&result, "inbound_citations_recorded"),
+            vec![
+                ".codescout/audit/2026-12.jsonl".to_string(),
+                "docs/issues/archive/2026-01-01-old-bug.md".to_string(),
+                "docs/research/2026-02-02-report.md".to_string(),
+            ],
+        );
+        assert!(
+            names(&result, "inbound_path_citations").contains(&"docs/a.md".to_string()),
+            "the live file is listed with the others: {}",
+            result["inbound_path_citations"]
         );
     }
 

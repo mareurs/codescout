@@ -239,6 +239,19 @@ pub fn classify(rules: &[CompiledRule], rel_path: &str) -> Option<Classification
     None
 }
 
+/// Whether `rel_path` is a **record**: a file that states what was true when it was written, so a
+/// rewrite of the paths it names rewrites history. A rule marks it `status = "archived"` (an archive
+/// folder) or `time_scope = "dated_snapshot"` (a research report, a review, and any path a project
+/// declares so in `.codescout/librarian.toml`). A path that no rule matches is not a record.
+///
+/// `doc(move)` lists the records among the files that cite the old path
+/// (`inbound_citations_recorded`): their citations stay as they are.
+pub fn is_record(rules: &[CompiledRule], rel_path: &str) -> bool {
+    classify(rules, rel_path).is_some_and(|c| {
+        c.status.as_deref() == Some("archived") || c.time_scope.as_deref() == Some("dated_snapshot")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,6 +338,40 @@ kind = "spec"
         let rules = load_rules(toml).unwrap();
         let c = classify(&rules, "docs/superpowers/specs/x.md").unwrap();
         assert_eq!(c.kind, "doc", "earlier rule must win");
+    }
+
+    /// A record is an archived file or a dated snapshot, by the first rule that matches; a live
+    /// file and a path no rule matches are not records. A project rule above the defaults declares
+    /// more records, whatever the file type (an audit log is no markdown).
+    #[test]
+    fn a_record_is_an_archived_file_or_a_dated_snapshot_by_the_first_matching_rule() {
+        let mut rules = load_rules(
+            r#"
+[[rule]]
+glob = "**/.codescout/audit/*.jsonl"
+kind = "audit"
+time_scope = "dated_snapshot"
+
+[[rule]]
+glob = "**/docs/issues/archive/keep-me.md"
+kind = "tracker"
+status = "active"
+"#,
+        )
+        .unwrap();
+        rules.extend(default_rules().unwrap());
+        let record = |p: &str| is_record(&rules, p);
+
+        assert!(record("docs/issues/archive/2026-01-01-a.md"), "archived");
+        assert!(record("docs/trackers/archive/b.md"), "archived");
+        assert!(record("docs/research/2026-01-01-r.md"), "dated snapshot");
+        assert!(record(".codescout/audit/2026-12.jsonl"), "a project rule");
+        assert!(!record("docs/issues/2026-01-01-live.md"), "live");
+        assert!(!record("src/thing.rs"), "no rule matches");
+        assert!(
+            !record("docs/issues/archive/keep-me.md"),
+            "the first matching rule wins: a project rule can make an archived file live"
+        );
     }
 
     #[test]
