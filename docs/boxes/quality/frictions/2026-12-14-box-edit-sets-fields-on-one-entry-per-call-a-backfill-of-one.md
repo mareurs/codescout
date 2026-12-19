@@ -22,6 +22,8 @@ tool: box
 
 **Fixed 2026-12-17 (the hint half only):** branch `fix/friction-wave-7`, commit 771663b35, merged into experiments at 8e12eced0. The shell gate that refuses double-quoted JSON now tells a `codescout box` call from a `codescout call` one, and a box-only call gets the `box <key> edit <entry> '{...}'` and `box <key> add` forms. Tests: `run_command_teaches_the_box_form_when_a_box_call_has_double_quoted_json`, `run_command_keeps_the_call_form_when_a_call_has_double_quoted_json`. NOT done: a way to set one field on many entries. A `--where` form or a bulk verb would be a second way to edit (IRON LAW A), so it needs a decision. Not yet re-measured with scripts/friction-probe.py.
 
+**Ruling 2026-12-19 (approved by the operator): no bulk verb, no `--where`.** `box <key> edit <entry>` keeps one entry per call. Many entries: a shell loop with the JSON in single quotes, or `codescout py -` with `doc.update(id=..., patch={"extra": {...}})`. Both ran on a throwaway collection of 3 entries and left `box check` clean: `for k in $(codescout box m list | awk '/^20/{print $1}'); do codescout box m edit "$k" '{"fields":{"ships":"all"}}'; done` took 0.44 s in one call. Rejected: `--where` (a filter language and a second edit path, IRON LAW A), `edit <e1> <e2> ...` (parse ambiguity between entry and flag words, small gain over the loop), a `backfill` verb (a second model). Known cost: `edit` prints one git line per entry; one `git add <collection> && git commit` settles all. Not measured: 21 entries, a batched collection. Revisit when two new frictions of this kind are filed, or when agents write Python for it despite the wave 7 hint.
+
 **Possible fix (not tried):** a `--where`/list form on `edit`, or a verb that applies one `fields` patch to every live entry of a collection; or a guard hint for `box edit` that shows the single-quoted JSON form.
 
 
@@ -31,4 +33,4 @@ tool: box
 
 ## Now
 
-Triage 2026-12-18: the hint half is fixed in HEAD by 771663b35 (merged 8e12eced0). Still open, waiting on an operator ruling: one edit that sets a field on many entries (IRON LAW A argues against a second way).
+Triage 2026-12-18: the hint half is fixed in HEAD by 771663b35 (merged 8e12eced0). The ruling is made (see above): no bulk verb. The entry stays fixing until the wave 7 hint is seen in an organic session.
