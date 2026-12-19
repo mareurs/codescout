@@ -47,3 +47,20 @@ The diagnostic now names the scan phase, the timeout wrapper's exit status, the 
 
 - **SHA:** `88a14b73bcd9d896a6a627666487b52e77f05d07` (`experiments`)
 - **patch-id:** `1af7192afcdc56d4895752c7ad4fbf35c1401c06`
+
+## Update 2026-12-20 — reproduced under load; the suite now uses a 60 s scan bound
+
+I reproduced a failure of this class on purpose. I ran `the_worktree_remove_suite_passes` 9 times under 64 busy loops (`yes`) pinned to 4 cores.
+
+- **Before the change:** 7 of 9 iterations failed. The text was `worktree-remove: the initial process scan timed out (exit 124, ~10040–10085ms elapsed, limit 10s), so nothing was changed`.
+- **After the change:** 8 of 9 iterations passed. The one failure was `the initial process scan timed out (exit 124, 60089ms elapsed, limit 60s)`. At that load a scan can still exceed 60 s.
+- **Unloaded:** `bash tests/worktree-remove.sh` gives `passed=301 failed=0`.
+
+The cause is the fixed 10 s scan bound that the suite inherits, not the script. The script refuses on purpose when it cannot trust a scan, and it leaves the worktree intact. The fix is in `tests/worktree-remove.sh`: the suite exports `WORKTREE_REMOVE_SCAN_TIMEOUT=60` unless the caller sets it. The two cases that test a timeout set their own value of 1 and are unchanged.
+
+I merged the change without a full `./scripts/gate.sh` run, with the operator's word. The gate refused to start: its disk pool needs 65536M and the limit was 22507M. The change touches one shell file, and the suite passed on the merged tip.
+
+This entry stays open. The failure of 2026-11-27 was at the final scan, and the failure of 2026-11-30 was never captured. The loaded runs show the initial scan only. If a failure recurs at 60 s, the diagnostic names the phase, the exit status and the elapsed time.
+
+- **SHA:** `212694bfb7ef4ea6b09ea6381c7b32b81cb69ddd` (`experiments`)
+- **patch-id:** `82f550ebc6ba9f5afae5144a97585e9ea1b58a6d`
