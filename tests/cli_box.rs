@@ -15875,3 +15875,143 @@ fn a_citation_of_another_repository_is_checked_through_the_binary() {
         "the check built no index in the other repository"
     );
 }
+
+/// A box entry with the frontmatter lines `keys` and the text `notes` after its first paragraph.
+fn lamp_entry(keys: &str, notes: &str) -> String {
+    format!("---\nkind: entry\n{keys}---\n\nThe lamp flickers.\n{notes}")
+}
+
+// mutation: git does not reach the driver, the driver writes to stdout (the tree id of
+// `git merge-tree` is the first line there) or to another file, or a conflict exits 0.
+#[test]
+fn git_merge_tree_runs_the_driver() {
+    let fx = fixture();
+    let dir = fx.state.path().join("repo");
+    std::fs::create_dir_all(dir.join("docs/boxes/l/l")).unwrap();
+    let driver = format!(
+        "merge.box-entry.driver='{}' box merge-entry %O %A %B %P",
+        env!("CARGO_BIN_EXE_codescout")
+    );
+    let git = |args: &[&str]| -> Output {
+        let mut cmd = Command::new("git");
+        cmd.args(["-c", &driver, "-c", "commit.gpgsign=false"])
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&dir)
+            .env("HOME", fx.state.path())
+            .env("XDG_STATE_HOME", fx.state.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        for var in [
+            "GIT_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_WORK_TREE",
+            "GIT_PREFIX",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+        ] {
+            cmd.env_remove(var);
+        }
+        cmd.output().unwrap()
+    };
+    let ok = |args: &[&str]| -> String {
+        let out = git(args);
+        assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+        text(&out.stdout).trim().to_string()
+    };
+    let file = "docs/boxes/l/l/a lamp.md";
+    let commit = |content: &str| {
+        std::fs::write(dir.join(file), content).unwrap();
+        ok(&["add", "-A"]);
+        ok(&["commit", "-q", "-m", "c"]);
+    };
+    ok(&["init", "-q", "-b", "target"]);
+    std::fs::write(
+        dir.join(".gitattributes"),
+        "docs/boxes/**/*.md merge=box-entry\n",
+    )
+    .unwrap();
+    commit(&lamp_entry("status: open\n", ""));
+    ok(&["checkout", "-q", "-b", "work"]);
+    commit(&lamp_entry("status: open\n", "\nTheirs.\n"));
+    ok(&["checkout", "-q", "-b", "other", "target"]);
+    commit(&lamp_entry("status: open\narea: attic\n", "\nOther.\n"));
+    ok(&["checkout", "-q", "target"]);
+    commit(&lamp_entry("status: open\narea: hall\n", "\nOurs.\n"));
+
+    let out = git(&["merge-tree", "--write-tree", "target", "work"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let tree = stdout.lines().next().unwrap();
+    let merged = ok(&["show", &format!("{tree}:{file}")]);
+    let want = lamp_entry("status: open\narea: hall\n", "\nOurs.\n\nTheirs.\n");
+    assert_eq!(merged, want.trim_end());
+    assert_eq!(ok(&["status", "--porcelain"]), "", "no file is left behind");
+
+    let out = git(&["merge-tree", "--write-tree", "target", "other"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains("CONFLICT (content)"), "{stdout}");
+    let tree = stdout.lines().next().unwrap();
+    let merged = ok(&["show", &format!("{tree}:{file}")]);
+    assert!(
+        merged.contains("<<<<<<< ours\narea: hall\n=======\narea: attic\n>>>>>>> theirs\n"),
+        "{merged}"
+    );
+}
+
+// mutation: the merge goes through the steps of a box call (the skeleton, the sweep, the usage
+// row), so it writes in the repository; a refusal goes to stdout or exits 0.
+#[test]
+fn merge_entry_writes_its_result_and_nothing_else() {
+    let fx = fixture();
+    let temp = |name: &str, content: &str| {
+        std::fs::write(fx.root.join(name), content).unwrap();
+    };
+    let closed = |status: &str| {
+        let keys = format!("status: {status}\nclosed: 2026-12-17\nlog:\n- '2026-12-17 open -> {status} codescout:a'\n");
+        lamp_entry(&keys, "")
+    };
+    temp("b", &lamp_entry("status: open\n", ""));
+    temp("o", &closed("done"));
+    temp("t", &closed("superseded"));
+    let names = || {
+        let mut names = Vec::new();
+        for dir in [&fx.root, &fx.root.join(".codescout"), &fx.root.join(".git")] {
+            for file in std::fs::read_dir(dir).unwrap() {
+                names.push(file.unwrap().path());
+            }
+        }
+        names.sort();
+        names
+    };
+    let before = names();
+    let run = |theirs: &str| {
+        boxed_in(
+            &fx,
+            Some("s1"),
+            &["merge-entry", "b", "o", theirs, "docs/boxes/l/l/a.md"],
+        )
+    };
+    let out = run("missing");
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(text(&out.stdout), "");
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("NOT DONE — cannot read "), "{stderr}");
+    assert!(stderr.contains("o is unchanged"), "{stderr}");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join("o")).unwrap(),
+        closed("done")
+    );
+
+    let out = run("t");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    let merged = std::fs::read_to_string(fx.root.join("o")).unwrap();
+    assert!(
+        merged
+            .contains("<<<<<<< ours\nstatus: done\n=======\nstatus: superseded\n>>>>>>> theirs\n"),
+        "{merged}"
+    );
+    assert_eq!(names(), before);
+}

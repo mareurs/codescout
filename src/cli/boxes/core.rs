@@ -171,6 +171,7 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box migrate  move the old docs/trackers layout to docs/boxes (codescout box help migrate)\n",
     "  codescout box mv <from> <to>  move a collection to another box, citations repointed (codescout box help mv)\n",
     "  codescout box relayout [--to <ref>]  replay the moves <ref> recorded, so this branch merges into it (codescout box help relayout)\n",
+    "  codescout box merge-entry  a git merge driver for box entries (codescout box help merge-entry)\n",
     "  codescout box at <path>  what rests on a file, once per principal (for harness hooks)\n",
     "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime/runtime\n",
     "  codescout box runtime/runtime ...  the same ledger, as a normal collection view\n",
@@ -406,6 +407,9 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     }
     if key.is_none() && verb == "relayout" {
         return Ok(super::replay::RELAYOUT_USAGE.to_string());
+    }
+    if key.is_none() && verb == "merge-entry" {
+        return Ok(super::merge_entry::MERGE_ENTRY_USAGE.to_string());
     }
     if key.is_none() && verb == "changes" {
         return Ok(super::changes::USAGE.to_string());

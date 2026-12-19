@@ -77,6 +77,7 @@ pub mod judge;
 mod judge_fixtures;
 pub mod layout;
 mod liveness;
+mod merge_entry;
 pub mod migrate;
 mod moves;
 pub mod mv;
@@ -335,6 +336,15 @@ fn show(
         (Some("relayout"), _) => Ok(not_done(
             json,
             "a relayout runs in `run`, not in `evaluate`: nothing is read or moved here",
+        )),
+        // `merge-entry` is a git merge driver: it runs in `run` (`merge_entry::merge_entry_run`),
+        // ahead of every step that reads or writes the repository; its help is answered here.
+        (Some("merge-entry"), _) if merge_entry::asks_for_help(args) => {
+            help(json, root, None, Some("merge-entry"))
+        }
+        (Some("merge-entry"), _) => Ok(not_done(
+            json,
+            "a merge-entry runs in `run`, not in `evaluate`: nothing is read or merged here",
         )),
         // `new` is a reserved key too: `codescout box new` lists the templates, and its help in any
         // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
@@ -827,8 +837,8 @@ fn wants_json(args: &BoxArgs) -> bool {
     args.json || binarys_own && args.args.iter().any(|a| a == "--json")
 }
 
-/// Whether the key of the call is `flush`, `help`, `migrate`, `mv`, `relayout`, `new`, `decisions`,
-/// `timeline`, `changes`, `target` or `umbrella`: the
+/// Whether the key of the call is `flush`, `help`, `migrate`, `mv`, `relayout`, `merge-entry`,
+/// `new`, `decisions`, `timeline`, `changes`, `target` or `umbrella`: the
 /// binary's own commands, which take no box. Everything that follows such a key is the binary's, so
 /// a `--json` among it counts.
 fn is_root_command(args: &BoxArgs) -> bool {
@@ -840,6 +850,7 @@ fn is_root_command(args: &BoxArgs) -> bool {
                 | "migrate"
                 | "mv"
                 | "relayout"
+                | "merge-entry"
                 | "new"
                 | "decisions"
                 | "timeline"
@@ -1424,6 +1435,16 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
                 "relayout",
                 verb.map(str::to_string).into_iter().chain(rest()).collect(),
             ),
+            // `merge-entry` is the binary's own command too, with no box key. Only its help is
+            // recorded: a merge writes nothing but its result.
+            (Some("merge-entry"), _) if merge_entry::asks_for_help(args) => {
+                (None, "help", vec!["merge-entry".to_string()])
+            }
+            (Some("merge-entry"), verb) => (
+                None,
+                "merge-entry",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
             // A root view is the verb with no box: its help is `help` of the verb, and a run is
             // the verb with what follows the key.
             (Some(view @ ("decisions" | "timeline")), _) if root_view_asks_for_help(args) => {
@@ -1625,6 +1646,17 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         let mut stdout = std::io::stdout();
         let _ = stdout.write_all(out.stdout.as_bytes());
         let _ = stdout.flush();
+        if out.code != 0 {
+            std::process::exit(out.code);
+        }
+        return Ok(());
+    }
+    // `merge-entry` runs in the middle of a git merge, so it takes none of the steps below either:
+    // it writes its result file and nothing else. Its text goes to stderr, because stdout belongs
+    // to the git command that called it (`git merge-tree` prints the tree there).
+    if merge_entry::is_merge(&args) {
+        let out = merge_entry::merge_entry_run(&args, &cwd);
+        eprint!("{}", out.stdout);
         if out.code != 0 {
             std::process::exit(out.code);
         }
@@ -2279,7 +2311,7 @@ mod tests {
     /// The help words are `--help` and `-h`, and every decider of the box command that reads them
     /// reads both, in both places a call carries them: the verb position and the words after it.
     /// [`the_deciders_of_one_call_agree_on_help_and_json_for_every_typed_form`] runs the calls that
-    /// need no async path; `migrate`, `mv` and `relayout` do, so their rule is asserted here, on
+    /// need no path of their own; `migrate`, `mv`, `relayout` and `merge-entry` have one, so their rule is asserted here, on
     /// the decider.
     // mutation: drop `-h` from any one decider.
     #[test]
@@ -2299,6 +2331,10 @@ mod tests {
             assert!(mv::asks_for_help(&call("mv", Some("a"), &[word])), "{word}");
             assert!(
                 replay::asks_for_help(&call("relayout", Some("--to"), &["dev", word])),
+                "{word}"
+            );
+            assert!(
+                merge_entry::asks_for_help(&call("merge-entry", Some("a"), &["b", word])),
                 "{word}"
             );
             assert!(
@@ -2331,6 +2367,10 @@ mod tests {
                 "{word}"
             );
             assert!(
+                merge_entry::asks_for_help(&call("merge-entry", Some(word), &[])),
+                "{word}"
+            );
+            assert!(
                 changes::asks_for_help(&call("changes", Some(word), &[])),
                 "{word}"
             );
@@ -2353,6 +2393,10 @@ mod tests {
             );
             assert!(
                 !replay::asks_for_help(&call("relayout", Some("--to"), &[word])),
+                "{word}"
+            );
+            assert!(
+                !merge_entry::asks_for_help(&call("merge-entry", Some("a"), &["b", word])),
                 "{word}"
             );
             assert!(
@@ -2392,7 +2436,7 @@ mod tests {
     }
 
     /// The deciders of one call ([`asks_for_help`], [`new_asks_for_help`], [`wants_json`],
-    /// [`usage_input`], and the help rules of `mv`, `relayout`, `migrate` and the root views) each classify
+    /// [`usage_input`], and the help rules of `mv`, `relayout`, `merge-entry`, `migrate` and the root views) each classify
     /// the same `BoxArgs`. For every form a user can type for help, with `--json` in each place it
     /// can stand, the call must print help exactly when its usage row says `help`, print JSON
     /// exactly when it was asked for JSON, and never record the `--json` in the row.
@@ -2419,6 +2463,9 @@ mod tests {
             (Some("relayout"), None, &[], true),
             (Some("relayout"), Some("--help"), &[], false),
             (Some("relayout"), Some("-h"), &[], false),
+            (Some("merge-entry"), None, &[], true),
+            (Some("merge-entry"), Some("--help"), &[], false),
+            (Some("merge-entry"), Some("-h"), &[], false),
             (Some("migrate"), Some("-h"), &[], false),
             (Some("migrate"), None, &[], true),
             (Some("decisions"), None, &[], true),
@@ -2441,6 +2488,8 @@ mod tests {
             (Some("mv"), Some("a"), &["--help"], false),
             (Some("relayout"), Some("--to"), &["dev", "-h"], false),
             (Some("relayout"), Some("--apply"), &["--help"], false),
+            (Some("merge-entry"), Some("a"), &["b", "c", "-h"], false),
+            (Some("merge-entry"), Some("a"), &["b", "c", "--help"], false),
             (Some("migrate"), Some("x"), &["--help"], false),
             (Some("migrate"), Some("x"), &["-h"], false),
             (Some("decisions"), None, &["-h"], false),

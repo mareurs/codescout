@@ -27,9 +27,8 @@ use crate::librarian::lifecycle::write::split_sections;
 /// Words that are not box keys at the key position: `codescout box at`, `codescout box flush`,
 /// `codescout box help`,
 /// `codescout box migrate`, `codescout box new`, `codescout box decisions`, `codescout box
-/// timeline`, `codescout box changes`, `codescout box scratch` and `codescout box target` are the
-/// binary's own commands (`relayout` and `merge-entry` are reserved for the commands that join
-/// them),
+/// timeline`, `codescout box changes`, `codescout box scratch`, `codescout box target`,
+/// `codescout box relayout` and `codescout box merge-entry` are the binary's own commands,
 /// and `scripts` is the folder of the code of a box: a box folder holds its collections and its
 /// `scripts/` folder, so a box or a collection of that name would be read as code, not a place
 /// for documents. The tests of the root verbs live in `docs/boxes/scripts/tests`, below that

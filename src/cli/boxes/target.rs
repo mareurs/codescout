@@ -1,5 +1,5 @@
 //! The target branch: the branch finished work merges into. One resolver names it for the verbs
-//! that read it (`box mv`, `box relayout`, `box merge-entry`, the drift guard).
+//! that read it (`box mv`, `box relayout`, the drift guard).
 //!
 //! Resolution order: the override `target` in table `[branch]` of `.codescout/box/roles.toml`;
 //! else the branch `refs/remotes/origin/HEAD` names (the local branch of that name when it
