@@ -36,6 +36,8 @@ trap 'rm -rf "$WORK"' EXIT
 # what the allow rows assert -- "no refusal printed" is monotone under the script dying
 # early, so absence of a complaint proves nothing on its own.
 BUILDMARK="$WORK/built"
+# The pool log rb.sh reads for "the last green gate". Always a fixture path: the default is this machine's own log.
+POOLLOG="$WORK/pool.log"
 cat > "$WORK/fakebuild" <<EOF
 #!/usr/bin/env bash
 echo "ARGS:\$*" >> "$BUILDMARK"
@@ -55,7 +57,7 @@ chmod +x "$WORK/failfleet"
 # origin is a real bare repo; a clone gives a genuine upstream, so `@{upstream}` and
 # `git fetch` exercise the real plumbing rather than a stub of it.
 new_pair() {
-    rm -rf "$WORK/origin" "$WORK/clone"; : > "$BUILDMARK"; : > "$FLEETMARK"
+    rm -rf "$WORK/origin" "$WORK/clone"; : > "$BUILDMARK"; : > "$FLEETMARK"; rm -f "$POOLLOG"
     git init -q --bare -b main "$WORK/origin"
     git init -q -b main "$WORK/seed"
     git -C "$WORK/seed" config user.email t@example.invalid
@@ -89,11 +91,17 @@ advance_origin() {
 
 run() {   # run <dir> [env assignments...]
     local dir="$1"; shift
-    OUT="$( cd "$dir" && env CODESCOUT_RB_BUILD_CMD="$WORK/fakebuild" CODESCOUT_RB_FLEET_CMD="$WORK/fakefleet" "$@" bash "$GUARD" 2>&1 )"
+    OUT="$( cd "$dir" && env CODESCOUT_RB_BUILD_CMD="$WORK/fakebuild" CODESCOUT_RB_FLEET_CMD="$WORK/fakefleet" CODESCOUT_GATE_POOL_LOG="$POOLLOG" "$@" bash "$GUARD" 2>&1 )"
     EC=$?
 }
 
 built() { [ -s "$BUILDMARK" ] && echo yes || echo no; }
+# green_at <commit>: one result line of a full green gate run on a clean tree, written by the gate's own log writer.
+green_at() {
+    CODESCOUT_GATE_POOL_LOG="$POOLLOG" python3 -I "$(dirname "$GUARD")/gate_pool_log.py" event result who=gate.sh pid=1 \
+        checkout=/x kind=main head="$1" dirty_tracked=0 check_only=0 exit_python=0 exit_fmt=0 exit_clippy=0 \
+        exit_lean=0 exit_default=0 seconds_total=1
+}
 fleet() { [ -s "$FLEETMARK" ] && echo yes || echo no; }
 
 echo
@@ -272,6 +280,42 @@ echo 'fn c() {}' >> "$WORK/clone/src/lib.rs"
 run "$WORK/clone" CODESCOUT_RB_BUILD_CMD="$WORK/failbuild"
 eq  "the warning does not hide the build's exit code" "$EC" 7
 git -C "$WORK/clone" checkout -q src/lib.rs
+
+echo
+echo "== Rust changed since the last green gate: BUILDS, and says so =="
+# docs/RELEASE.md § The gate runs once per release. The record is the pool log's last green result line. A
+# warning, not a refusal: a refusal would block a rebuild on a machine that cannot run the gate. The ALLOW
+# rows come first so a script that warned about everything would fail them.
+new_pair
+mkdir -p "$WORK/clone/src"; echo 'fn a() {}' > "$WORK/clone/src/lib.rs"
+git -C "$WORK/clone" add src/lib.rs; git -C "$WORK/clone" commit -qm src
+run "$WORK/clone"
+eq  "no green gate on record: allowed"      "$EC" 0
+eq  "no green gate on record: the build ran" "$(built)" yes
+has "no green gate on record: says so"     "$OUT" "no green gate run is on record"
+green_at "$(git -C "$WORK/clone" rev-parse HEAD)"
+run "$WORK/clone"
+hasnt "Rust level with the green run: no ungated warning" "$OUT" "WARNING — Rust changed"
+hasnt "Rust level with the green run: not 'no record' either" "$OUT" "no green gate run"
+echo d >> "$WORK/clone/f"; git -C "$WORK/clone" commit -qam "not rust"
+run "$WORK/clone"
+hasnt "a commit outside the Rust paths: no warning" "$OUT" "WARNING — Rust changed"
+echo 'fn b() {}' >> "$WORK/clone/src/lib.rs"; git -C "$WORK/clone" commit -qam "rust"
+run "$WORK/clone"
+eq  "a Rust commit after the green run: still allowed" "$EC" 0
+eq  "a Rust commit after the green run: the build ran" "$(built)" yes
+has "a Rust commit after the green run: says so"      "$OUT" "Rust changed since the last green gate"
+has "a Rust commit after the green run: names the file" "$OUT" "src/lib.rs"
+has "a Rust commit after the green run: counts it"    "$OUT" "1 file(s)"
+has "a Rust commit after the green run: names the remedy" "$OUT" "./scripts/gate.sh"
+green_at "$(git -C "$WORK/clone" rev-parse HEAD)"
+run "$WORK/clone"
+hasnt "a new green run on the new tip: silent again" "$OUT" "WARNING — Rust changed"
+green_at 0000000000000000000000000000000000000000
+run "$WORK/clone"
+has "a green run on a commit this repository lacks: says so" "$OUT" "does not have"
+run "$WORK/clone" CODESCOUT_RB_BUILD_CMD="$WORK/failbuild"
+eq  "the warning does not hide the build's exit code (ungated)" "$EC" 7
 
 echo
 echo "-------------------------------------------"

@@ -33,7 +33,7 @@ What the count is, and what it is not:
   - The log is per machine, is not rotated, and is off with CODESCOUT_GATE_POOL_LOG=off. A run on another machine
     or with the log off is not counted.
 
-  gate_runs.py [--log PATH] [--kind main|linked] [--json]
+  gate_runs.py [--log PATH] [--kind main|linked] [--json] [--last-green]
 """
 import argparse
 import json
@@ -87,6 +87,19 @@ def parse_results(lines):
 def red_lanes(row):
     """The lanes of one row whose exit is not 0, in lane order."""
     return [lane for lane in LANES if row["exits"][lane] != 0]
+
+
+def last_green(rows):
+    """The newest row that vouches for the tree of its own head, or None.
+
+    It needs every lane at exit 0, a full run (not --check), a clean tracked tree (so `head` is the tree that was
+    tested) and a head. The log is in write order, so the last such row is the newest. scripts/rb.sh asks for it
+    to say whether Rust changed since the last green gate (docs/RELEASE.md § The gate runs once per release)."""
+    for row in reversed(rows):
+        if (not red_lanes(row) and row["check_only"] == "0" and row["dirty_tracked"] == 0
+                and row["head"] not in ("", "none")):
+            return row
+    return None
 
 
 def mark_first_runs(rows):
@@ -186,6 +199,8 @@ def main(argv=None):
     ap.add_argument("--log", help="the pool log (default: the one gate.sh writes)")
     ap.add_argument("--kind", choices=("main", "linked"), help="keep only runs of this kind of checkout")
     ap.add_argument("--json", action="store_true", help="print one JSON object: the runs and the summary")
+    ap.add_argument("--last-green", action="store_true",
+                    help="print only the head of the newest full green run on a clean tree; exit 1 and print nothing if there is none")
     args = ap.parse_args(argv)
 
     path = Path(args.log) if args.log else gpl.log_path()
@@ -202,6 +217,12 @@ def main(argv=None):
     rows = parse_results(lines)
     if args.kind:
         rows = [r for r in rows if r["kind"] == args.kind]
+    if args.last_green:
+        row = last_green(rows)
+        if row is None:
+            return 1
+        print(row["head"])
+        return 0
     summary = summarize(rows)
     if args.json:
         runs = [dict(r, red_lanes=red_lanes(r)) for r in rows]

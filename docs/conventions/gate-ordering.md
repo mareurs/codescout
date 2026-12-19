@@ -295,6 +295,8 @@ The consequence is that a new file is invisible to those guards until it is trac
 
 **Decision, operator 2026-11-21, for now.** A commit in a linked worktree is checked by the targeted tests (`scripts/with-slot.sh cargo test …`). The gate runs once per branch, on the branch rebased onto the current `experiments` tip, before `git merge --ff-only` ([`RELEASE.md`](../RELEASE.md) § *Integrating a Branch into a Moving `experiments`*). The shared checkout is unchanged: it still gates each unit of code. The saving is one gate run (9 to 11 minutes, `RELEASE.md`) for every commit after the first on a branch.
 
+**Superseded 2026-12-20, for the timing only.** Operator decision: the gate runs once per release, on `experiments`, not once per branch ([`RELEASE.md`](../RELEASE.md) § *The gate runs once per release*), because the laptop has neither the disk nor the CPU for a gate per branch. Everything below still describes what a targeted run misses. The "integration gate" it names is now the release gate, and its red now points at every branch merged since the last green run. `rb.sh` warns when Rust changed since the last green run in the pool log.
+
 **What a worktree commit no longer sees.** The first four items are failures that a narrower command missed, measured on the date given in the section above that names it. The fifth is a lane that a targeted run does not contain; it is not a measured miss.
 
 - **The lean lane.** An unconditional module that reaches `#[cfg(feature = …)]` code compiles by default and fails only with `--no-default-features`. Four instances in one day (2026-08-27).

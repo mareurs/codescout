@@ -24,11 +24,16 @@ import gate_runs  # noqa: E402
 LANES = ("python", "fmt", "clippy", "lean", "default")
 
 
-def result_line(checkout="/w/a", head="h1", kind="linked", who="gate.sh", total=500, behind=None, ahead=None, failed=None, **exits):
+def result_line(checkout="/w/a", head="h1", kind="linked", who="gate.sh", total=500, behind=None, ahead=None, failed=None,
+                dirty=None, check_only=None, **exits):
     """One result line, written with the pool log's own formatter, so the format is the writer's.
 
     `behind` and `ahead` are written only when given: a line from before gate.sh wrote them has neither."""
     fields = [("who", who), ("pid", "100"), ("checkout", checkout), ("kind", kind), ("head", head)]
+    if dirty is not None:
+        fields += [("dirty_tracked", dirty)]
+    if check_only is not None:
+        fields += [("check_only", check_only)]
     if behind is not None:
         fields += [("base", "experiments"), ("behind", behind), ("ahead", ahead)]
     fields += [(f"exit_{lane}", exits.get(lane, 0)) for lane in LANES]
@@ -216,6 +221,35 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len([ln for ln in r.stdout.splitlines() if "/w/" in ln]), 1)
         self.assertIn("runs: 1", r.stdout)
+
+
+class LastGreen(unittest.TestCase):
+    def green(self, head, **kw):
+        return result_line(head=head, dirty=0, check_only=0, **kw)
+
+    def head_of(self, *lines):
+        row = gate_runs.last_green(gate_runs.parse_results(list(lines)))
+        return None if row is None else row["head"]
+
+    def test_the_newest_full_green_run_on_a_clean_tree_is_the_last_green(self):
+        self.assertEqual(self.head_of(self.green("h1"), self.green("h2")), "h2")
+
+    def test_a_red_run_after_a_green_one_leaves_the_green_one(self):
+        self.assertEqual(self.head_of(self.green("h1"), self.green("h2", clippy=101)), "h1")
+
+    def test_a_check_only_run_or_a_dirty_tree_or_no_head_is_not_a_green(self):
+        self.assertIsNone(self.head_of(result_line(head="h1", dirty=0, check_only=1)))
+        self.assertIsNone(self.head_of(result_line(head="h1", dirty=3, check_only=0)))
+        self.assertIsNone(self.head_of(result_line(head="none", dirty=0, check_only=0)))
+
+    def test_a_line_from_before_the_gate_wrote_those_fields_is_not_a_green(self):
+        self.assertIsNone(self.head_of(result_line(head="h1")))
+
+    def test_the_cli_prints_the_head_alone_and_exits_1_when_there_is_none(self):
+        r, _ = run_cli("--last-green", log_text=self.green("h1") + "\n" + self.green("h2") + "\n")
+        self.assertEqual((r.returncode, r.stdout), (0, "h2\n"))
+        r, _ = run_cli("--last-green", log_text=result_line(head="h1", clippy=101, dirty=0, check_only=0) + "\n")
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
 
 
 if __name__ == "__main__":

@@ -76,6 +76,43 @@ $(printf '%s\n' "$dirty" | head -10 | sed 's/^/      /')
 EOF
 }
 
+# WARN WHEN RUST CHANGED SINCE THE LAST GREEN GATE. The gate runs once per release, not once per branch
+# (docs/RELEASE.md § The gate runs once per release), so a release is the moment that must know whether the
+# tree it ships was gated. The record is the pool log gate.sh already writes: `gate_runs.py --last-green` prints
+# the head of the newest full green run on a clean tree. The check compares that commit with HEAD on the Rust
+# paths only (src, crates, Cargo.toml, Cargo.lock) and names what differs. A warning and not a refusal, like the
+# uncommitted-Rust one: a refusal would block a rebuild on a machine that cannot run the gate. It says what it
+# did not find: the log is per machine, and a run on another machine, with the log off, or killed before its
+# summary leaves no line. Silent outside a git checkout, and when Rust is unchanged since the green run.
+warn_ungated_rust() {
+    local top green changed n
+    top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+    green=$(python3 -I "$_rb_here/gate_runs.py" --last-green 2>/dev/null) || green=""
+    if [ -z "$green" ]; then
+        cat >&2 <<EOF
+rb.sh: WARNING — no green gate run is on record on this machine (the pool log has none, or cannot be read),
+  so this build is not known to be gated. Run ./scripts/gate.sh on this tree first (docs/RELEASE.md § The gate runs once per release).
+
+EOF
+        return 0
+    fi
+    if ! git -C "$top" cat-file -e "$green^{commit}" 2>/dev/null; then
+        printf 'rb.sh: WARNING — the last green gate ran on commit %s, which this repository does not have, so this build is not known to be gated.\n  Run ./scripts/gate.sh on this tree first.\n\n' "$(printf '%s' "$green" | cut -c1-9)" >&2
+        return 0
+    fi
+    changed=$(git -C "$top" diff --name-only "$green" HEAD -- src crates Cargo.toml Cargo.lock 2>/dev/null) || return 0
+    [ -n "$changed" ] || return 0
+    n=$(printf '%s\n' "$changed" | wc -l)
+    cat >&2 <<EOF
+rb.sh: WARNING — Rust changed since the last green gate (commit $(printf '%s' "$green" | cut -c1-9)): $n file(s), so this build is not known to be gated:
+
+$(printf '%s\n' "$changed" | head -10 | sed 's/^/      /')
+
+  Run ./scripts/gate.sh on this tree first (docs/RELEASE.md § The gate runs once per release). Not refused.
+
+EOF
+}
+
 # AFTER A SUCCESSFUL BUILD, SAY WHO DOES NOT HAVE IT. A rebuild replaces the binary every
 # session's codescout server runs, and each of them keeps the OLD inode until its own
 # operator types /mcp. Nothing reported that split, so a fix was "shipped" from the
@@ -91,6 +128,7 @@ EOF
 _rb_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 build_and_exit() {
     warn_uncommitted_rust
+    warn_ungated_rust
     # shellcheck disable=SC2086  # deliberate word-splitting: the override is a command line
     $CODESCOUT_RB_BUILD_CMD "$@"
     local rc=$?
