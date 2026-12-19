@@ -17,3 +17,7 @@ status_since: 2026-12-18
 ## Not yet known
 
 The failure output was not kept, so the cause (shared state, timing, temp dir, env) is not known. Reproduce with repeated full `--lib` runs and keep the panic text.
+
+## Update 2026-12-19 (HEAD 7ad7148e4): not reproduced under load
+
+Ran the nine `no_clobber_create_tests` plus `stock_observer_wire_records_pinned_effects_and_rootless_api_calls` alone, 40 stress iterations, with 64 `yes` loops pinned to the 4 cores of the run (400 test runs, 3641 s): 40/40 iterations passed, 0 failures. Nextest printed SLOW lines (over 60 s; over 120 s at iterations 4, 16 and 35) for this test in 35 of the 40 iterations, yet its PASS times in iterations 39 and 40 were 5.9 s; I did not explain that gap. No test failed, and this test has no timeout of its own that it crosses. The failure of 2026-12-18 was a full `--lib` run, so shared state with other tests (not load on this test alone) is still possible. Next step if it recurs: keep the run's panic text (`--no-fail-fast` output) and file it here.
