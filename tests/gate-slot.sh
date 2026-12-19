@@ -61,6 +61,10 @@
 
 set -u
 
+# sccache_server_fix (scripts/slot-pool.sh) starts and restarts the sccache server of the machine. No case
+# here may touch it, so every driven script gets the opt-out; case AH turns it on with a port of its own.
+export CODESCOUT_SCCACHE_PREFLIGHT=off
+
 PASS=0; FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
 no()   { echo "  FAIL  $1"; echo "        $2"; FAIL=$((FAIL + 1)); }
@@ -83,6 +87,8 @@ cleanup() {
     pkill -KILL -f -- "gate_pool_log\.py watch .*$WORK/" 2>/dev/null
     for _ in $(seq 1 20); do pgrep -f -- "gate_pool_log\.py watch .*$WORK/" >/dev/null 2>&1 || break; sleep 0.1; done
     [ -n "${CLEAN_TMP:-}" ] && rm -rf "$CLEAN_TMP"
+    # The sccache server of case AH is on a port of its own, so this stops no peer's server.
+    [ -n "${AH_PORT:-}" ] && SCCACHE_SERVER_PORT="$AH_PORT" SCCACHE_DIR="$WORK/ah-cache" sccache --stop-server >/dev/null 2>&1
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -2425,6 +2431,69 @@ sleep 4.5
 eq "AD the self-test run exits 0" "$ad_rc" "0"
 eq "AD it leaves no temp dir behind" "$(ls -A "$AD_TMP" | wc -l | tr -d ' ')" "0"
 eq "AD and cleanup prints no 'Directory not empty'" "$(grep -c 'Directory not empty' "$WORK/out-ad")" "0"
+
+# AH: the sccache server keeps the TMPDIR of the command that started it (2026-12-19: three gates lost). A
+# server started by a gate's nextest command kept that gate's private TMPDIR; the gate removed the directory on
+# exit, and every later compile of every session failed with `Failed to create temp dir`. The cases use a port
+# and a cache directory of their own, and compile with the flags cargo gives rustc, because a plain compile
+# never asks the server for a temp dir and would pass on a broken server too.
+echo "AH. a sccache server whose TMPDIR is gone is restarted, and one that is missing is started, before a cargo run"
+if command -v sccache >/dev/null 2>&1 && command -v ss >/dev/null 2>&1; then
+    AH_PORT=$((30000 + RANDOM % 20000)); AH_CACHE="$WORK/ah-cache"; AH_POOLSH="$(dirname "$GATE")/slot-pool.sh"
+    mkdir -p "$AH_CACHE" "$WORK/ah-ok" "$WORK/ah-src"
+    echo 'pub fn f() -> u8 { 7 }' > "$WORK/ah-src/a.rs"
+    ah_pid() { ss -H -ltnp "sport = :$AH_PORT" 2>/dev/null | sed -n 's/.*users:(("sccache",pid=\([0-9]*\),.*/\1/p' | head -n 1; }
+    ah_tmp() { tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | sed -n 's/^TMPDIR=//p'; }
+    ah_scc() { env SCCACHE_SERVER_PORT="$AH_PORT" SCCACHE_DIR="$AH_CACHE" "$@"; }
+    ah_fix() { # ah_fix <tag> <command word> [VAR=value ...]: the helper alone, in the TMPDIR $WORK/ah-ok
+        local tag="$1" word="$2"; shift 2
+        ah_scc CODESCOUT_SCCACHE_PREFLIGHT=on TMPDIR="$WORK/ah-ok" "$@" bash -c '. "$1"; sccache_server_fix "$2"' _ "$AH_POOLSH" "$word" > "$WORK/out-$tag" 2>&1
+    }
+    ah_broken() { # a server whose TMPDIR was removed; sets AH_OLD to its pid
+        ah_scc sccache --stop-server >/dev/null 2>&1; rm -rf "$WORK/ah-gone"; mkdir -p "$WORK/ah-gone"
+        ah_scc TMPDIR="$WORK/ah-gone" sccache --start-server >/dev/null 2>&1
+        AH_OLD=$(ah_pid); rm -rf "$WORK/ah-gone"
+    }
+    ah_compile() { ah_scc sccache rustc --crate-type lib --crate-name "$1" --emit=dep-info,metadata,link --error-format=json --out-dir "$WORK/ah-src" "$WORK/ah-src/a.rs" > "$WORK/out-$1" 2>&1; }
+
+    ah_broken
+    ah_compile ah0; eq "AH0 the fixture: a compile through a server with no TMPDIR fails as it did" "$([ $? -ne 0 ] && grep -c 'Failed to create temp dir' "$WORK/out-ah0" | sed 's/^[1-9][0-9]*$/found/')" "found"
+    ah_fix ah1 cargo
+    eq "AH1 a broken server is replaced" "$([ -n "$(ah_pid)" ] && [ "$(ah_pid)" != "$AH_OLD" ] && echo new)" "new"
+    eq "AH1 the new server has the TMPDIR of the caller" "$(ah_tmp "$(ah_pid)")" "$WORK/ah-ok"
+    eq "AH1 and says so in one line" "$(grep -c "restarted the server on port $AH_PORT" "$WORK/out-ah1")" "1"
+    ah_compile ah1c; eq "AH1 a compile through it now works" "$?" "0"
+
+    AH_OLD=$(ah_pid); ah_fix ah2 cargo
+    eq "AH2 a healthy server is left running" "$(ah_pid)" "$AH_OLD"
+    eq "AH2 and nothing is printed" "$(wc -c < "$WORK/out-ah2" | tr -d ' ')" "0"
+
+    ah_scc sccache --stop-server >/dev/null 2>&1; ah_fix ah3 cargo
+    eq "AH3 with no server one is started" "$([ -n "$(ah_pid)" ] && echo up)" "up"
+    eq "AH3 under the TMPDIR of the caller" "$(ah_tmp "$(ah_pid)")" "$WORK/ah-ok"
+
+    ah_broken; ah_fix ah4a sh
+    eq "AH4 a command that is not cargo leaves a broken server" "$(ah_pid)" "$AH_OLD"
+    ah_fix ah4b cargo RUSTC_WRAPPER=
+    eq "AH4 an empty RUSTC_WRAPPER (builds skip sccache) leaves it" "$(ah_pid)" "$AH_OLD"
+    ah_fix ah4c cargo CODESCOUT_SCCACHE_PREFLIGHT=off
+    eq "AH4 CODESCOUT_SCCACHE_PREFLIGHT=off leaves it" "$(ah_pid)" "$AH_OLD"
+    eq "AH4 and each of the three prints nothing" "$(cat "$WORK/out-ah4a" "$WORK/out-ah4b" "$WORK/out-ah4c" | wc -c | tr -d ' ')" "0"
+
+    # The two scripts call it: with-slot.sh before it runs cargo, gate.sh before its lanes.
+    ah_scc sccache --stop-server >/dev/null 2>&1; mkdir -p "$WORK/ah-target"
+    run_with ah5 SCCACHE_SERVER_PORT="$AH_PORT" SCCACHE_DIR="$AH_CACHE" CODESCOUT_SCCACHE_PREFLIGHT=on \
+        PATH="$WORK/k3bin:$PATH" WORK="$WORK" CARGO_TARGET_DIR="$WORK/ah-target" bash "$WITH" cargo build
+    eq "AH5 with-slot.sh starts the server before it runs cargo" "$([ -n "$(ah_pid)" ] && echo up)" "up"
+    ah_scc sccache --stop-server >/dev/null 2>&1
+    POOL="$WORK/pool-ah"
+    run_gate ah6 sid-ah6 SCCACHE_SERVER_PORT="$AH_PORT" SCCACHE_DIR="$AH_CACHE" CODESCOUT_SCCACHE_PREFLIGHT=on
+    eq "AH6 gate.sh starts the server before its lanes" "$([ -n "$(ah_pid)" ] && echo up)" "up"
+    eq "AH6 and the gate ran its lanes" "$([ -e "$WORK/seen-ah6" ] && echo ran || echo none)" "ran"
+    ah_scc sccache --stop-server >/dev/null 2>&1
+else
+    echo "  SKIP  AH: sccache or ss is not installed"
+fi
 
 echo
 echo "  $PASS passed, $FAIL failed"

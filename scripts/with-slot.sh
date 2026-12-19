@@ -34,6 +34,10 @@
 # test touches the shared one); an empty value or `off` means warn-only, no redirect, as
 # CODESCOUT_GATE_TMPFS_BASE does in gate.sh. A relative value is refused the same way (warn-only,
 # TMPDIR unchanged, nothing created): it would resolve against the caller's cwd.
+#
+# SCCACHE. For a `cargo` command it also runs sccache_server_fix (scripts/slot-pool.sh): it starts the
+# sccache server in this environment when none runs, and restarts one whose TMPDIR no longer exists.
+# CODESCOUT_SCCACHE_PREFLIGHT=off skips it.
 
 set -u
 
@@ -101,7 +105,7 @@ if [ "$1" = "--slot" ]; then
 fi
 
 . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
-[ -n "${CARGO_TARGET_DIR:-}" ] && { relocate_tmp; exec "$@"; }
+[ -n "${CARGO_TARGET_DIR:-}" ] && { relocate_tmp; sccache_server_fix "$1"; exec "$@"; }
 
 # manifest_outside_checkout <args...> — the lease is recorded for the checkout of the working directory
 # (scripts/slot-pool.sh, lease_evict_lessee). A cargo command whose --manifest-path (before any `--`) lies in
@@ -131,4 +135,5 @@ fi
 lease_gate_target with-slot.sh "$slot" || exit 2
 echo "with-slot.sh: CARGO_TARGET_DIR=$CARGO_TARGET_DIR (leased until this command exits)" >&2
 relocate_tmp
+sccache_server_fix "$1"
 exec "$@"
