@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: '`read_file(path, force=true)` on a whole file returns `showing 0 of N — Outline only`: 26 such results inside the unrecovered windows of 3 days'
+closed: 2026-12-19
 created: 2026-11-21
 entry_kind: friction
 friction_kind: param-confusion
 log:
 - '2026-11-21 inbox created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-12-19 inbox -> fixed-verified codescout:966ccd7c-c443-48a4-8f56-f284200a07d6'
 session: 150acfa9-7af0-461a-b307-7948c276939a
 severity: low
-status_since: 2026-11-21
+status_since: 2026-12-19
 tool: read_file
 ---
 
@@ -43,3 +45,7 @@ Verified on 2026-12-10 against the same 150-line Markdown plan from the report. 
 Following that call and each emitted `Next` over MCP returned lines 1–47, 48–86, 87–140 and 141–150. Their contents matched the original in order. A one-line overflow advertised `start_line=1, end_line=1`. The regression tests cover source outlines and distinguish the whole-file route from TOML omitted-key ranges.
 
 The fix is commit `259ae9be0206f7d2f27fb228077b0d39bde5a464` with stable patch-id `3b861a8c4adf1d1365f77a3f359b43e53f4fc8db`. `./scripts/gate.sh --check` passed. This is a local replay of the hint and pagination. Post-release frequency has yet to be measured.
+
+## Closed
+
+Verified live 2026-12-20: read_file(path=docs/RELEASE.md, force=true) on a 483-line markdown file returns the outline and says 'force=true had no effect on this read', and names the exact next call read_file(path="@file_...", start_line=1, end_line=483). Wanted option (b) of this entry holds. Fix 259ae9be0 is in the running build (87eabbbfa).

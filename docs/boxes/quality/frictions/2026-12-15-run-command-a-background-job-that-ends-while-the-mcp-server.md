@@ -20,3 +20,14 @@ tool: run_command
 **Cost:** two calls to learn that the handle was gone, and one to find the file.
 
 **Wanted:** the hint of the expired handle already names the pid and the log path. It should also say the exit code is in the log or record when the job finished, or record it at exit even when the server is gone.
+
+## Now
+
+Seen again 2026-12-20, after a reboot and restore of the machine: the gate job `@bg_0000001a` (about 12 minutes in) was gone, and `run_command("tail @bg_0000001a")` answered `background job ref not found` with the plain hint ("Buffer refs expire when the session resets. Re-run the original command"). The hint named no pid and no log. Before the reboot the record of that job was `/home/marius/.cache/cc-tmp/codescout-bg/490315-10906c7d-bg_0000001a.json`; after it, that directory does not exist and the new server writes its records under `/tmp/codescout-bg/`. I re-ran the job.
+
+Read from the code, 2026-12-20 (HEAD `e2068db13`):
+- `expired_background_hint` (`src/tools/output_buffer.rs`) names a job only when `orphaned_running_jobs` (`src/tools/job_record.rs:192`) returns it. That function lists a record only when its state is `running`, its server is gone **and its job pid is alive**.
+- `JobRecord::finish` (line 142) is the one place that writes `exited`, and it runs inside the server. A job that ends while no server runs keeps the state `running` with a dead pid. The test `orphaned_running_jobs_lists_only_a_running_job_of_a_dead_server` pins this as intended ("a dead job is dead", record `e`).
+- `sweep_stale` (line 358) then removes that record and unlinks its log once the record is older than `max_age`.
+
+So the gap this entry names is real: the case the hint covers is "the job still runs". The case "the job ended while the server was gone" gets the plain hint, though the log still holds the output. The change that fits: list a `running` record of a dead server whose job pid is dead too, with its log path and the line "ended while no server ran; the output is in the log, the exit code was not recorded". It needs one new test beside the one above. Not done: `scripts/with-slot.sh` refused to build (disk pool 65536M over a 21536M limit) at the time of writing.

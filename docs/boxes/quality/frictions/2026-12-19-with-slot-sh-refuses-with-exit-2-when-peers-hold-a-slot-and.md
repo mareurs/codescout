@@ -14,3 +14,11 @@ tool: run_command
 ---
 
 No detail given.
+
+## Now
+
+Measured 2026-12-20 on a machine restored after a reboot (two other sessions were compiling). `scripts/gate.sh` and `scripts/with-slot.sh` both refused at once, with the same text and exit status 2:
+
+`the disk pool needs 65536M (slot sizes, and the growth 2 held slot(s) still owe at 32768M per cold build), over the 22507M limit (the budget CODESCOUT_GATE_DISK_BUDGET_MB, or the disk's free space less CODESCOUT_GATE_DISK_MIN_FREE_MB; CODESCOUT_GATE_DISK_COLD_MB); no free slot is left to empty; nothing was run`
+
+`df` showed 41G free and, later in the same session, 38G, while the limit went from 22507M (`gate.sh`) to 21536M (`with-slot.sh`). Both slots were held by other sessions, so no slot could be emptied. The refusal is clear and it is right to protect the disk. What it lacks is a way to wait: the caller learns "not now" and has no verb for "when a slot frees". I did not raise `CODESCOUT_GATE_DISK_BUDGET_MB`, because that overrides the guard. Whether a wait belongs in the script or in the caller is a design choice for the owner of the slot pool.
