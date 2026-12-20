@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: The artifact-identity series ends on the derived index alone; backward compatibility with the old catalog is not a goal
 anchors:
-- src/librarian/writers_boundary_tests.rs#the_tool_context_holds_no_catalog sha256:f32816135387690acd9c41f072fdd86ee5ab562b05f6d7e3d49bd46dbad2e759
+- src/librarian/writers_boundary_tests.rs#the_tool_context_holds_no_catalog sha256:0f49bad85ecaeb62d3ed17cfd0fb9496521924e4c2b2c4dae8505930be24e42c
 confidence: high
 created: 2026-11-24
 entry_kind: decision
@@ -11,8 +11,9 @@ log:
 - '2026-11-24 accepted created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-11-27 accepted confirmed codescout:beaa3221-07bf-4eb9-b2b0-bced02a5f63c'
 - '2026-12-04 accepted confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: operator, 2026-11-24
-status_since: 2026-12-04
+status_since: 2026-12-20
 ---
 
 **Decision:** The new system (the per-checkout derived index and the files it reads) must be functional, simple and efficient; compatibility with the machine-wide old catalog is not a goal, and the old catalog stays only as the source of one migration, then goes.
@@ -41,3 +42,5 @@ status_since: 2026-12-04
 ## Reaffirmed
 
 2026-12-04: E8-4 deleted old_row.rs with ROWS_STOPPED_REMEDY (the old anchor) and removed ToolContext.catalog and the startup open of the machine catalog. The decision holds; its anchor moves to the guard that keeps the context free of a catalog connection.
+
+2026-12-20: Checked at the bytes. The decision holds. The guard `the_tool_context_holds_no_catalog` gained one assert: `ToolContext` has no `old_catalog` field. The Anchored paragraph says the series is not finished; since then E8-5 deleted `catalog/` (e6b8d3df1) and E8-6 T4 deleted the migration source, the cutover and the old-catalog reader (d61a68179). `src/librarian/catalog` and `src/librarian/derived/old_catalog.rs` do not exist.
