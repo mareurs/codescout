@@ -1542,8 +1542,13 @@ mod tests {
                 "{reason}"
             );
             let remedy = out.strip_prefix(&format!("{reason}\n")).expect(&out);
-            assert_eq!(remedy.lines().count(), 1, "{out}");
-            assert!(remedy.contains(" switch dev && "), "{out}");
+            // Add a worktree on the target, take the files there and commit, remove it.
+            let lines: Vec<&str> = remedy.lines().collect();
+            assert_eq!(lines.len(), 3, "{out}");
+            assert!(lines[0].contains(" worktree add "), "{out}");
+            assert!(lines[1].contains(" commit -m "), "{out}");
+            assert!(lines[2].contains(" worktree remove "), "{out}");
+            assert!(!remedy.contains(" switch "), "{out}");
         }
         assert_eq!(t.g(&["rev-parse", "HEAD"]), head);
         assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");

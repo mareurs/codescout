@@ -280,11 +280,13 @@ impl<'a> BranchGuard<'a> {
     }
 
     /// The lines that take what is left to `target`: commands, and a comment for what no command can
-    /// do without the loss of a text.
+    /// do without the loss of a text. With no checkout on the target, the first line adds a linked
+    /// worktree on it, the write is committed there, and the last line removes it again: no
+    /// checkout leaves its branch.
     fn remedy(&self, target: &str) -> Vec<String> {
         let git = Git::new(self.root);
         let local = target.strip_prefix("origin/").unwrap_or(target);
-        let there = there(&git, local);
+        let there = there(&git, self.root, local);
         let moved = moves_ahead(self.root, target);
         let at_root = std::env::current_dir().is_ok_and(|cwd| is_at_root(self.root, &cwd));
         let here = match at_root {
@@ -299,26 +301,27 @@ impl<'a> BranchGuard<'a> {
         let (mut first, mut steps, mut by_hand) = (Vec::new(), Vec::new(), Vec::new());
         let (mut restore, mut commit, mut folders) = (Vec::new(), Vec::new(), Vec::new());
         let (mut patch, mut lost, mut restored) = (Vec::new(), Vec::new(), Vec::new());
-        // A main checkout on another branch is switched first: `sh -e` stops there when it cannot.
-        let mut switch_first = None;
-        let dir = match &there {
-            There::Switch => None,
-            There::Checkout { dir, on } => {
-                if let Some((_, top)) = on {
-                    switch_first = Some(format!(
-                        "git -C {} switch {}",
-                        quoted_root(top),
-                        quoted(local)
-                    ));
-                }
-                Some(dir.as_path())
-            }
+        // The files git ignores that stay in this checkout.
+        let mut kept = Vec::new();
+        let (dir, tmp) = match &there {
+            There::Checkout(dir) => (dir.as_path(), None),
+            There::Temporary { dir, tmp } => (dir.as_path(), Some(tmp.as_path())),
             There::Nowhere => {
                 return vec![format!(
                     "# take what is left to a checkout on {local} and commit it there"
                 )]
             }
         };
+        // Whether the place `rel` is free there. The temporary worktree does not exist yet, so the
+        // target branch says; a checkout may hold a file git does not, so its folder says.
+        let free = |rel: &str| match tmp {
+            Some(_) => !is_in(&git, target, rel),
+            None => !dir.join(rel).exists(),
+        };
+        // The remove of the temporary worktree deletes a file git ignores with no word, so such a
+        // file stays here.
+        let stays = |way: Way| tmp.is_some() && way == Way::Hidden;
+        let kept_note = |rel: &str| format!("# git ignores {rel}, so it stays in this checkout");
         let all = self.whole.borrow();
         let back: &[(String, String)] = all.as_ref().map_or(&[], |w| &w.back);
         let whole = all.as_ref().filter(|w| {
@@ -357,9 +360,7 @@ impl<'a> BranchGuard<'a> {
                     restored.push(rel.clone());
                 } else if *way == Way::Carried {
                     commit.push(rel.clone());
-                    if dir.is_some() {
-                        patch.push(quoted(rel));
-                    }
+                    patch.push(quoted(rel));
                 } else {
                     restore.push(quoted(rel));
                     restored.push(rel.clone());
@@ -375,10 +376,13 @@ impl<'a> BranchGuard<'a> {
                 match whole.back.iter().find(|(new, _)| new == rel) {
                     Some((new, old)) => {
                         let to_old = path_there(old, &moved);
-                        let dest = match dir {
+                        let dest = match () {
                             _ if is_in(&git, "HEAD", old) => self.root.join(old),
-                            Some(dir) if !dir.join(&to_old).exists() => dir.join(&to_old),
-                            None if !is_in(&git, target, &to_old) => self.root.join(&to_old),
+                            _ if stays(*way) => {
+                                kept.push(kept_note(old));
+                                self.root.join(old)
+                            }
+                            _ if free(&to_old) => dir.join(&to_old),
                             _ => self.root.join(old),
                         };
                         let folder = dest.parent().unwrap_or(self.root).to_path_buf();
@@ -393,25 +397,22 @@ impl<'a> BranchGuard<'a> {
                 }
                 continue;
             }
-            let taken = match dir {
-                Some(dir) => dir.join(&to).exists(),
-                None => is_in(&git, target, &to),
-            };
-            if taken {
+            if stays(*way) {
+                kept.push(kept_note(rel));
+                continue;
+            }
+            if !free(&to) {
                 by_hand.push(format!(
                     "# {to} is on {local} already: carry the text of {rel} there by hand"
                 ));
                 continue;
             }
-            // A switch brings an untracked file along; only a file whose folder moved has a step.
-            if dir.is_some() || to != *rel {
-                let dest = dir.map_or_else(|| PathBuf::from(&to), |dir| dir.join(&to));
-                let folder = dest.parent().unwrap_or(Path::new("")).to_path_buf();
-                if !folder.exists() && !folders.contains(&folder) {
-                    folders.push(folder);
-                }
-                steps.push(format!("mv -n -- {} {}", from(rel), quoted_root(&dest)));
+            let dest = dir.join(&to);
+            let folder = dest.parent().unwrap_or(dir).to_path_buf();
+            if !folder.exists() && !folders.contains(&folder) {
+                folders.push(folder);
             }
+            steps.push(format!("mv -n -- {} {}", from(rel), quoted_root(&dest)));
             if *way != Way::Hidden {
                 commit.push(to);
             }
@@ -420,7 +421,7 @@ impl<'a> BranchGuard<'a> {
             let all: Vec<String> = folders.iter().map(|f| quoted_root(f)).collect();
             steps.insert(0, format!("mkdir -p -- {}", all.join(" ")));
         }
-        if let (Some(dir), false) = (dir, patch.is_empty()) {
+        if !patch.is_empty() {
             let all = patch.join(" ");
             steps.push(format!(
                 "{here} diff --binary -- {all} | git -C {} apply",
@@ -433,13 +434,7 @@ impl<'a> BranchGuard<'a> {
             let rels: Vec<&str> = commit.iter().map(String::as_str).collect();
             let (key, entry) = filed_as(&commit);
             match commit_line(&key, "add", &entry, &rels) {
-                Ok(line) => {
-                    commit_it = Some(match (dir, at_root) {
-                        (Some(dir), _) => commit_line_from(&line, dir, Path::new(""), false),
-                        (None, true) => line,
-                        (None, false) => commit_line_from(&line, self.root, Path::new(""), false),
-                    })
-                }
+                Ok(line) => commit_it = Some(commit_line_from(&line, dir, Path::new(""), false)),
                 Err(why) => by_hand.push(format!("# no commit line: {why}")),
             }
         }
@@ -450,15 +445,8 @@ impl<'a> BranchGuard<'a> {
         if !remove.is_empty() {
             start.push(format!("rm -- {}", remove.join(" ")));
         }
-        // The files move before the switch, so git takes the folder they leave with it.
         start.extend(steps);
-        if dir.is_none() && !(commit.is_empty() && restore.is_empty()) {
-            start.push(format!("{here} switch {}", quoted(local)));
-        }
         start.extend(commit_it);
-        if let (Some(switch), false) = (switch_first, start.is_empty()) {
-            start.insert(0, switch);
-        }
         if !start.is_empty() {
             first.push(start.join(" && "));
         }
@@ -470,10 +458,6 @@ impl<'a> BranchGuard<'a> {
                      there"
                 ));
             }
-            let run_in = match dir {
-                Some(dir) => Some(dir),
-                None => (!at_root).then_some(self.root),
-            };
             let known = lost.is_empty();
             let redo = self.redo.borrow();
             // The verb runs again for each restored entry; a whole write runs once, for all of it.
@@ -485,16 +469,57 @@ impl<'a> BranchGuard<'a> {
                     .map(|(_, redo)| redo)
                     .collect(),
             };
-            first.extend(again.into_iter().map(|redo| {
+            let mut ran = None;
+            for redo in again {
                 let line = redo.line(&moved, known);
-                match (run_in, line.strip_prefix("# ")) {
-                    (None, _) => line,
-                    (Some(dir), Some(words)) => format!("# in {}: {words}", dir.display()),
-                    (Some(dir), None) => format!("cd {} && {line}", quoted_root(dir)),
-                }
-            }));
+                first.push(match line.strip_prefix("# ") {
+                    Some(words) => format!("# in {}: {words}", dir.display()),
+                    None => {
+                        ran = ran.or(Some(redo));
+                        format!("cd {} && {line}", quoted_root(dir))
+                    }
+                });
+            }
+            // A verb commits no changed entry, and the remove needs a clean worktree: the remedy
+            // commits what the verbs left in the temporary worktree, which holds nothing else.
+            if let (Some(redo), Some(_)) = (ran, tmp) {
+                let (key, verb, entry) = redo.named(&moved);
+                let message = quoted(&format!("docs(trackers): {key}: {verb} {entry}"));
+                let there = format!("git -C {}", quoted_root(dir));
+                first.push(format!(
+                    "{there} add -A -- {BOXES_DIR} && {{ {there} diff --cached --quiet || {there} \
+                     commit -m {message}; }}"
+                ));
+            }
         }
+        let Some(tmp) = tmp else {
+            first.extend(by_hand);
+            return first;
+        };
+        if first.is_empty() && by_hand.is_empty() {
+            return kept;
+        }
+        // The line that adds the worktree stands alone, so `sh -e` stops there when it cannot. The
+        // remove names this checkout whole, because a re-run line before it went into the worktree.
+        let tmp_word = quoted_root(tmp);
+        first.insert(
+            0,
+            format!("{here} worktree add {tmp_word} {}", quoted(local)),
+        );
+        let by_hand_there = !by_hand.is_empty() || first.iter().any(|l| l.starts_with("# "));
         first.extend(by_hand);
+        let remove = format!(
+            "git -C {} worktree remove {tmp_word}",
+            quoted_root(self.root)
+        );
+        first.push(match by_hand_there {
+            true => format!(
+                "# do the steps by hand in {} and commit them there; then: {remove}",
+                tmp.display()
+            ),
+            false => remove,
+        });
+        first.extend(kept);
         first
     }
 
@@ -557,6 +582,18 @@ pub(super) fn is_refusal(why: &str) -> bool {
 }
 
 impl Redo {
+    /// The box (where it is after the moves `moved`), the verb and the entry of this change, for the
+    /// message of the commit that takes it.
+    fn named(&self, moved: &[MoveRecord]) -> (String, String, String) {
+        match self {
+            Redo::Line { key, words } => {
+                let word = |n: usize| words.get(n).cloned().unwrap_or_default();
+                (key_there(key, moved), word(0), word(1))
+            }
+            Redo::Same { key, verb, entry } => (key_there(key, moved), verb.clone(), entry.clone()),
+        }
+    }
+
     /// The line of the remedy: the command, or a comment when its text is not on it or the box of the
     /// entry on the target is not `known`.
     fn line(&self, moved: &[MoveRecord], known: bool) -> String {
@@ -596,21 +633,18 @@ impl Redo {
 
 /// Where the remedy takes a write.
 enum There {
-    /// This checkout, after a switch to the target.
-    Switch,
-    /// The project folder of another checkout; `on` is the branch it is on when that is not the
-    /// target, with the root of that checkout.
-    Checkout {
-        dir: PathBuf,
-        on: Option<(String, PathBuf)>,
-    },
+    /// The project folder of another checkout, which is on the target.
+    Checkout(PathBuf),
+    /// The project folder `dir` of a linked worktree on the target that the remedy adds at `tmp`,
+    /// commits in and removes again: no checkout leaves its branch.
+    Temporary { dir: PathBuf, tmp: PathBuf },
     /// No checkout of the repository has a working tree for it.
     Nowhere,
 }
 
-/// Where a write goes to reach the branch `local`: the checkout that has it, else this one when it is
-/// the main checkout, else the main checkout.
-fn there(git: &Git, local: &str) -> There {
+/// Where a write goes to reach the branch `local` from the project at `root`: the checkout that has
+/// it, else a temporary worktree on it. The main checkout is shared, so no remedy switches it.
+fn there(git: &Git, root: &Path, local: &str) -> There {
     let said = |args: &[&str]| {
         let out = git.run(args, None).ok().filter(|o| o.status.success())?;
         Some(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -638,18 +672,38 @@ fn there(git: &Git, local: &str) -> There {
     };
     let other = |dir: &Path| std::fs::canonicalize(dir).ok() != std::fs::canonicalize(top).ok();
     if let Some((dir, _)) = checkouts.iter().find(|(d, on)| on == local && other(d)) {
-        return There::Checkout {
-            dir: project(dir),
-            on: None,
-        };
+        return There::Checkout(project(dir));
     }
-    if !is_linked_worktree(top) {
-        return There::Switch;
-    }
-    match checkouts.iter().find(|(d, _)| !is_linked_worktree(d)) {
-        Some((dir, on)) => There::Checkout {
-            dir: project(dir),
-            on: Some((on.clone(), dir.clone())),
+    let main = !is_linked_worktree(top) || checkouts.iter().any(|(d, _)| !is_linked_worktree(d));
+    let common = said(&["rev-parse", "--git-common-dir"]);
+    let (true, Some(common)) = (main, common) else {
+        return There::Nowhere;
+    };
+    // Below the git folder no checkout's status shows it; a relative answer is read from `root`.
+    let common = root.join(common.trim_end_matches('\n'));
+    let common = std::fs::canonicalize(&common).unwrap_or(common);
+    let name: String = local
+        .chars()
+        .map(|c| match c.is_ascii_alphanumeric() || "-_.".contains(c) {
+            true => c,
+            false => '-',
+        })
+        .collect();
+    // A place git still lists is not free either: `worktree add` refuses it.
+    let listed: Vec<&Path> = listed
+        .split('\0')
+        .filter_map(|l| l.strip_prefix("worktree ").map(Path::new))
+        .collect();
+    let free = (1..100)
+        .map(|n| match n {
+            1 => common.join("box-remedy").join(&name),
+            n => common.join("box-remedy").join(format!("{name}-{n}")),
+        })
+        .find(|tmp| !tmp.exists() && !listed.contains(&tmp.as_path()));
+    match free {
+        Some(tmp) => There::Temporary {
+            dir: project(&tmp),
+            tmp,
         },
         None => There::Nowhere,
     }
@@ -1606,16 +1660,20 @@ pub(super) mod tests {
         guard.refusal().unwrap()
     }
 
-    // mutation: the linked worktree gets the remedy of the main checkout, where the target is
-    // checked out elsewhere and git refuses to switch to it.
+    // mutation: a checkout that has the target is passed over for a temporary worktree, or the
+    // linked worktree gets a switch to a target that is checked out elsewhere.
     #[test]
-    fn the_remedy_in_a_linked_worktree_moves_the_file_to_the_main_checkout() {
+    fn the_remedy_moves_the_file_to_the_checkout_that_has_the_target() {
         let f = repo_after(spend);
         let main = std::fs::canonicalize(f.t.repo.path()).unwrap();
         let dir = linked(&main);
         let why = remedy_of_new(&dir.path().join("w"));
         let (main, lines) = (main.display().to_string(), why.lines().collect::<Vec<_>>());
         assert!(!why.contains(" switch "), "{why}");
+        assert!(
+            !why.contains(" worktree "),
+            "the checkout on the target serves: {why}"
+        );
         assert!(
             lines[0].ends_with(&format!("left in the working tree: {NEW}")),
             "{why}"
@@ -1628,23 +1686,190 @@ pub(super) mod tests {
         );
     }
 
-    // mutation: the toplevel is compared as git prints it, so a project folder below the root of the
-    // main checkout reads as a linked worktree.
+    /// The temporary worktree the remedy `why` adds: the word after `worktree add`, which the
+    /// branch `dev` follows.
+    fn temporary_of(why: &str) -> String {
+        let add = why
+            .lines()
+            .find_map(|l| l.split_once(" worktree add ").map(|(_, rest)| rest))
+            .unwrap_or_else(|| panic!("no worktree add: {why}"));
+        let tmp = add.strip_suffix(" dev").unwrap_or_else(|| panic!("{why}"));
+        tmp.to_string()
+    }
+
+    // mutation: the main checkout is switched to the target, or the commit runs in it; the
+    // temporary worktree is added at a place that exists or that shows in a checkout's status, is
+    // not removed, or is removed with `--force`.
     #[test]
-    fn the_remedy_in_the_main_checkout_switches_there() {
+    fn the_remedy_in_the_main_checkout_commits_through_a_temporary_worktree() {
         let f = repo_after(spend);
-        let root = f.t.repo.path();
+        let root = std::fs::canonicalize(f.t.repo.path()).unwrap();
         std::fs::create_dir_all(root.join("sub")).unwrap();
-        for at in [root.to_path_buf(), root.join("sub")] {
+        for (at, below) in [(root.clone(), ""), (root.join("sub"), "/sub")] {
             let why = remedy_of_new(&at);
-            let line = why.lines().nth(1).unwrap();
-            assert!(line.contains(" switch dev && "), "{why}");
+            assert!(!why.contains(" switch "), "{why}");
+            let tmp = temporary_of(&why);
+            assert!(!Path::new(&tmp).exists(), "{why}");
             assert!(
-                line.contains(" commit -m 'docs(trackers): l/l: add 2026-12-01-new' "),
+                tmp.starts_with(&format!("{}/.git/", root.display())),
+                "below the git folder, which no status shows: {why}"
+            );
+            let lines: Vec<&str> = why.lines().skip(1).collect();
+            assert_eq!(lines.len(), 3, "{why}");
+            let at_s = at.display();
+            assert_eq!(lines[0], format!("git -C {at_s} worktree add {tmp} dev"));
+            assert!(
+                lines[1].starts_with(&format!(
+                    "mkdir -p -- {tmp}{below}/docs/boxes/l/l && mv -n -- {at_s}/{NEW} {tmp}{below}/{NEW} && "
+                )),
                 "{why}"
             );
-            assert!(!why.contains(" mv "), "the file comes along: {why}");
+            assert!(
+                lines[1].contains(&format!(
+                    " && git -C {tmp}{below} commit -m 'docs(trackers): l/l: add 2026-12-01-new' "
+                )),
+                "{why}"
+            );
+            assert_eq!(lines[2], format!("git -C {at_s} worktree remove {tmp}"));
         }
+    }
+
+    /// Give the repository at `root` the identity and settings a commit that the shell runs needs.
+    fn identity(root: &Path) {
+        for (key, value) in [
+            ("user.name", "t"),
+            ("user.email", "t@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", "/dev/null"),
+        ] {
+            git_at(root, &["config", key, value]);
+        }
+    }
+
+    /// Run the remedy of the refusal `why` with `sh -e` at `at`: whether it ran to the end, and what
+    /// it said.
+    fn follow(at: &Path, why: &str) -> (bool, String) {
+        let script: Vec<&str> = why.lines().skip(1).collect();
+        let out = std::process::Command::new("sh")
+            .args(["-e", "-c", &script.join("\n")])
+            .current_dir(at)
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), said)
+    }
+
+    // mutation: a line of the remedy fails under `sh -e`; the commit lands on the branch of a
+    // checkout, or not on the target; the temporary worktree stays, or the write stays here.
+    #[test]
+    fn the_printed_remedy_runs_and_leaves_every_checkout_on_its_branch() {
+        for linked_here in [false, true] {
+            let f = repo_after(spend);
+            let main = std::fs::canonicalize(f.t.repo.path()).unwrap();
+            identity(&main);
+            let mut keep = None;
+            let here = match linked_here {
+                false => main.clone(),
+                true => {
+                    let dir = linked(&main);
+                    git_at(&main, &["checkout", "-q", "-b", "other"]);
+                    let w = dir.path().join("w");
+                    keep = Some(dir);
+                    w
+                }
+            };
+            let state = || {
+                (
+                    git_at(&main, &["branch", "--show-current"]),
+                    git_at(&main, &["rev-parse", "HEAD"]),
+                    git_at(&main, &["worktree", "list", "--porcelain"]),
+                )
+            };
+            let before = state();
+            let dev = git_at(&main, &["rev-parse", "dev"]);
+            std::fs::create_dir_all(here.join(NEW).parent().unwrap()).unwrap();
+            std::fs::write(here.join(NEW), "the entry\n").unwrap();
+            let why = remedy_of_new(&here);
+            let tmp = temporary_of(&why);
+            let (ok, said) = follow(&here, &why);
+            assert!(ok, "linked={linked_here}: {why}\n{said}");
+            assert_eq!(state(), before, "{why}\n{said}");
+            assert_eq!(git_at(&main, &["rev-parse", "dev~1"]), dev, "{why}");
+            assert_eq!(
+                git_at(&main, &["show", &format!("dev:{NEW}")]),
+                "the entry",
+                "{why}"
+            );
+            assert!(!Path::new(&tmp).exists(), "{why}");
+            assert!(!here.join(NEW).exists(), "{why}");
+            assert_eq!(git_at(&here, &["status", "--porcelain"]), "", "{why}");
+            drop(keep);
+        }
+    }
+
+    // mutation: the free place of the temporary worktree is read from the folder of the main
+    // checkout, which is on another branch, or from the temporary worktree, which does not exist yet.
+    #[test]
+    fn the_free_place_of_the_temporary_worktree_is_read_from_the_target() {
+        let f = repo_after(spend);
+        let main = std::fs::canonicalize(f.t.repo.path()).unwrap();
+        let dir = linked(&main);
+        let w = dir.path().join("w");
+        git_at(&main, &["checkout", "-q", "-b", "other"]);
+        std::fs::create_dir_all(main.join(NEW).parent().unwrap()).unwrap();
+        std::fs::write(main.join(NEW), "only in the main checkout\n").unwrap();
+        let why = remedy_of_new(&w);
+        assert!(
+            why.contains(&format!("mv -n -- {}/{NEW} ", w.display())),
+            "{why}"
+        );
+        assert!(!why.contains("already"), "{why}");
+        std::fs::remove_file(main.join(NEW)).unwrap();
+        git_at(&main, &["checkout", "-q", "dev"]);
+        commit_file(&main, NEW, "on dev\n");
+        git_at(&main, &["checkout", "-q", "other"]);
+        let why = remedy_of_new(&w);
+        assert!(
+            why.contains(&format!("# {NEW} is on dev already: carry the text")),
+            "{why}"
+        );
+        assert!(!why.contains("mv -n"), "{why}");
+    }
+
+    // mutation: a file git ignores is moved into the temporary worktree, whose remove deletes it
+    // with no word.
+    #[test]
+    fn a_file_git_ignores_never_goes_into_the_temporary_worktree() {
+        const HIDDEN: &str = "docs/boxes/l/l/.hidden/2026-12-01-new/trace.log";
+        let f = repo_after(spend);
+        let root = std::fs::canonicalize(f.t.repo.path()).unwrap();
+        let guard = BranchGuard::new(&root);
+        guard.before_write();
+        guard.wrote(&[NEW]);
+        guard.hides(HIDDEN);
+        let why = guard.refusal().unwrap();
+        assert!(
+            !why.contains(&format!("{}/{HIDDEN}", root.display())),
+            "{why}"
+        );
+        assert!(
+            why.contains(&format!(
+                "# git ignores {HIDDEN}, so it stays in this checkout"
+            )),
+            "{why}"
+        );
+        let tmp = temporary_of(&why);
+        assert!(
+            why.contains(&format!(
+                "\ngit -C {} worktree remove {tmp}",
+                root.display()
+            )),
+            "{why}"
+        );
     }
 
     // mutation: the remedy of a project below the root of a linked worktree moves to the root of the
@@ -1665,20 +1890,43 @@ pub(super) mod tests {
             "{why}"
         );
         assert!(!why.contains(" switch "), "{why}");
-        // With the main checkout on another branch the remedy switches it first, so `sh -e` stops
-        // there when it cannot, before any file moves.
+        assert!(!why.contains(" worktree add "), "{why}");
+    }
+
+    // mutation: with the main checkout on another branch and no checkout on the target, the remedy
+    // switches the main checkout, or takes the write into its folder, or leaves the project folder
+    // below the root out of the temporary worktree.
+    #[test]
+    fn the_remedy_in_a_linked_worktree_names_no_main_checkout_off_the_target() {
+        let f = repo_after(spend);
+        let main = std::fs::canonicalize(f.t.repo.path()).unwrap();
+        commit_file(&main, "sub/keep.txt", "x\n");
+        git_at(&main, &["checkout", "-q", "dev"]);
+        commit_file(&main, "sub/keep.txt", "x\n");
+        git_at(&main, &["checkout", "-q", "work"]);
+        let dir = linked(&main);
         git_at(&main, &["checkout", "-q", "-b", "other"]);
-        let why = remedy_of_new(&dir.path().join("w/sub"));
-        let line = why.lines().nth(1).unwrap();
-        assert!(
-            line.starts_with(&format!("git -C {} switch dev && ", main.display())),
+        let here = dir.path().join("w/sub");
+        let why = remedy_of_new(&here);
+        assert!(!why.contains(" switch "), "{why}");
+        let main_s = main.display().to_string();
+        let tmp = temporary_of(&why);
+        assert!(tmp.starts_with(&format!("{main_s}/.git/")), "{why}");
+        // The main checkout appears only as the git folder that holds the temporary worktree.
+        assert_eq!(
+            why.matches(&format!("{main_s}/")).count(),
+            why.matches(&format!("{main_s}/.git/")).count(),
             "{why}"
         );
-        assert!(
-            line.contains(&format!("{}/sub/{NEW}", main.display())),
-            "{why}"
-        );
+        assert!(!why.contains(&format!("git -C {main_s} ")), "{why}");
+        let line = why.lines().nth(2).unwrap();
+        assert!(line.contains(&format!(" {tmp}/sub/{NEW} ")), "{why}");
+        assert!(line.contains(&format!("git -C {tmp}/sub commit ")), "{why}");
         assert!(!why.contains("# "), "no step left to a comment: {why}");
+        assert_eq!(
+            why.lines().last().unwrap(),
+            format!("git -C {} worktree remove {tmp}", here.display())
+        );
     }
 
     // mutation: an edited file is committed on the branch, or carried over the text of the target.
@@ -1703,17 +1951,33 @@ pub(super) mod tests {
             .commit_line("l", "close", "2026-11-05-old", &[OLD])
             .unwrap_err();
         let lines: Vec<&str> = why.lines().collect();
-        assert_eq!(lines.len(), 3, "{why}");
+        assert_eq!(lines.len(), 6, "{why}");
+        let tmp = temporary_of(&why);
         assert!(
-            lines[1].contains(&format!(" restore -- {OLD} && ")),
+            lines[1].ends_with(&format!(" worktree add {tmp} dev")),
             "{why}"
         );
-        assert!(lines[1].ends_with(" switch dev"), "{why}");
-        assert!(
-            lines[2].ends_with(r"codescout box l close 2026-11-05-old 'it'\''s done'"),
+        assert!(lines[2].ends_with(&format!(" restore -- {OLD}")), "{why}");
+        assert_eq!(
+            lines[3],
+            format!(r"cd {tmp} && codescout box l close 2026-11-05-old 'it'\''s done'"),
             "{why}"
         );
-        assert!(!why.contains(" commit "), "{why}");
+        // The verb commits no changed entry: the remedy commits it before the worktree goes.
+        let there = format!("git -C {tmp}");
+        assert_eq!(
+            lines[4],
+            format!(
+                "{there} add -A -- docs/boxes && {{ {there} diff --cached --quiet || {there} \
+                 commit -m 'docs(trackers): l: close 2026-11-05-old'; }}"
+            ),
+            "{why}"
+        );
+        assert!(
+            lines[5].ends_with(&format!(" worktree remove {tmp}")),
+            "{why}"
+        );
+        assert!(!why.contains(" switch "), "{why}");
         // The second call gives the cause alone.
         assert_eq!(guard.refusal().unwrap().lines().count(), 1);
     }
@@ -1772,7 +2036,15 @@ pub(super) mod tests {
             )),
             "{why}"
         );
-        assert!(why.contains(&format!(" restore -- {OLD2} && ")), "{why}");
+        assert!(why.contains(&format!(" restore -- {OLD2}\n")), "{why}");
+        // A step by hand happens in the temporary worktree, so the remedy leaves it there.
+        let tmp = temporary_of(&why);
+        let last = why.lines().last().unwrap();
+        assert!(
+            last.starts_with(&format!("# do the steps by hand in {tmp}")),
+            "{why}"
+        );
+        assert!(last.ends_with(&format!(" worktree remove {tmp}")), "{why}");
         assert!(
             why.contains("codescout box l close 2026-11-06-older"),
             "{why}"

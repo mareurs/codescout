@@ -5645,7 +5645,8 @@ mod tests {
             );
             assert_eq!(notes.matches("spent").count(), 1, "{notes}");
             assert!(!notes.contains("travels"), "{notes}");
-            assert!(notes.contains(" switch dev && "), "{notes}");
+            assert!(notes.contains(" worktree add "), "{notes}");
+            assert!(!notes.contains(" switch "), "{notes}");
             if json {
                 serde_json::from_str::<Value>(&out.stdout).unwrap();
             }

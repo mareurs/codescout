@@ -16192,7 +16192,8 @@ fn merge_entry_writes_its_result_and_nothing_else() {
 // ---- the remedy of a write on a spent branch ---------------------------------------------------
 
 /// A repository whose target is `dev` and whose branch `work` is checked out at `here`: the main
-/// checkout, or a linked worktree beside the main checkout, which is on `dev` then.
+/// checkout, where no checkout is on `dev`, or a linked worktree beside the main checkout, which is
+/// on `dev` then.
 struct OnWork {
     fx: Fixture,
     here: std::path::PathBuf,
@@ -16356,10 +16357,36 @@ impl OnWork {
         (out.status.success(), said)
     }
 
-    /// The checkout on `dev` once the remedy ran.
-    fn dev(&self) -> &std::path::Path {
-        assert_eq!(git(&self.fx.root, &["branch", "--show-current"]), "dev");
-        &self.fx.root
+    /// A checkout on `dev` once the remedy ran: the one git lists on it, else a new linked worktree
+    /// on it, because a remedy with no checkout on `dev` commits through a worktree it removes again.
+    fn dev(&self) -> std::path::PathBuf {
+        let listed = git(&self.fx.root, &["worktree", "list", "--porcelain"]);
+        let mut dir = None;
+        for line in listed.lines() {
+            if let Some(d) = line.strip_prefix("worktree ") {
+                dir = Some(std::path::PathBuf::from(d));
+            }
+            if line == "branch refs/heads/dev" {
+                return dir.unwrap();
+            }
+        }
+        let view = self.fx.state.path().join("dev-view");
+        git(
+            &self.fx.root,
+            &["worktree", "add", "-q", view.to_str().unwrap(), "dev"],
+        );
+        view
+    }
+
+    /// Remove the worktree [`OnWork::dev`] added, so the next remedy finds no checkout on `dev`.
+    fn drop_view(&self) {
+        let view = self.fx.state.path().join("dev-view");
+        if view.exists() {
+            git(
+                &self.fx.root,
+                &["worktree", "remove", "--force", view.to_str().unwrap()],
+            );
+        }
     }
 
     /// The entry files on `dev` below `docs/boxes/<address>` whose text holds `words`, committed or not.
@@ -16429,15 +16456,15 @@ fn a_new_entry_refused_on_a_spent_branch_lands_by_the_printed_commands() {
         assert_eq!(files.len(), 1, "linked={linked}: {files:?}");
         let rel = format!("docs/boxes/l/l/{}", files[0]);
         assert_eq!(
-            git(w.dev(), &["log", "--format=%s", "--", &rel]),
+            git(&w.dev(), &["log", "--format=%s", "--", &rel]),
             format!(
                 "docs(trackers): l/l: add {}",
                 files[0].strip_suffix(".md").unwrap()
             )
         );
-        assert_eq!(git(w.dev(), &["rev-parse", "work"]), work);
-        assert_eq!(git(w.dev(), &["status", "--porcelain"]), "");
-        let (code, said) = w.run_at(w.dev(), &["l", "check"], "");
+        assert_eq!(git(&w.dev(), &["rev-parse", "work"]), work);
+        assert_eq!(git(&w.dev(), &["status", "--porcelain"]), "");
+        let (code, said) = w.run_at(&w.dev(), &["l", "check"], "");
         assert_eq!(code, 0, "{said}");
         w.nothing_left();
     }
@@ -16552,10 +16579,8 @@ fn a_box_that_moved_on_the_target_takes_the_write_at_its_new_place() {
             ["2026-11-05-retries.md"],
             "{edit}"
         );
-        git(w.dev(), &["checkout", "-q", "--", "."]);
-        if !linked {
-            git(w.dev(), &["checkout", "-q", "work"]);
-        }
+        git(&w.dev(), &["checkout", "-q", "--", "."]);
+        w.drop_view();
         let add = [
             "l",
             "add",
@@ -16571,7 +16596,7 @@ fn a_box_that_moved_on_the_target_takes_the_write_at_its_new_place() {
         let remedy = remedy_of(&said);
         w.follow(&remedy);
         assert_eq!(w.holding("q/l", "The queue grows.").len(), 1, "{remedy}");
-        assert_eq!(git(w.dev(), &["status", "--porcelain"]), "", "{remedy}");
+        assert_eq!(git(&w.dev(), &["status", "--porcelain"]), "", "{remedy}");
         assert!(!w.dev().join("docs/boxes/l").exists(), "{remedy}");
     }
 }
@@ -16674,14 +16699,23 @@ fn the_files_of_a_new_entry_go_with_it() {
             let entry = &w.holding("l/l", "The queue grows.")[0];
             let key = entry.strip_suffix(".md").unwrap();
             let folder = if hidden { ".hidden" } else { "files" };
-            let at = w
-                .dev()
-                .join(format!("docs/boxes/l/l/{folder}/{key}/trace.log"));
+            let rel = format!("docs/boxes/l/l/{folder}/{key}/trace.log");
+            // A file git ignores stays in this checkout: the remove of the temporary worktree
+            // would delete it.
+            let holder = if hidden { w.here.clone() } else { w.dev() };
+            let at = holder.join(&rel);
             assert!(at.is_file(), "{}\n{said}", at.display());
-            assert_eq!(git(w.dev(), &["status", "--porcelain"]), "", "{said}");
-            let ignore = git(w.dev(), &["show", "HEAD:.gitignore"]);
+            assert_eq!(git(&w.dev(), &["status", "--porcelain"]), "", "{said}");
+            let ignore = git(&w.dev(), &["show", "HEAD:.gitignore"]);
             assert_eq!(ignore.contains(".hidden/"), hidden, "{ignore}");
-            w.nothing_left();
+            if hidden {
+                let note = format!("# git ignores {rel}, so it stays in this checkout");
+                assert!(said.contains(&note), "{said}");
+                let left = git(&w.here, &["status", "--porcelain"]);
+                assert_eq!(left, "?? docs/boxes/l/l/.hidden/", "{said}");
+            } else {
+                w.nothing_left();
+            }
         }
     }
 }
@@ -16716,14 +16750,14 @@ fn the_records_of_a_refused_flush_neither_stop_nor_commit_later() {
         w.follow(&remedy_of(&said));
         assert_eq!(w.holding("l/l", "The queue grows.").len(), 1, "{said}");
         // The text of the edit is not in the records, so the remedy names the verb.
-        let (code, said) = w.run_at(w.dev(), &now, "");
+        let (code, said) = w.run_at(&w.dev(), &now, "");
         assert!(code == 0 && said.contains("pending"), "{said}");
-        let before = git(w.dev(), &["rev-parse", "dev"]);
-        let (code, said) = w.run_at(w.dev(), &["flush"], "");
+        let before = git(&w.dev(), &["rev-parse", "dev"]);
+        let (code, said) = w.run_at(&w.dev(), &["flush"], "");
         assert_eq!(code, 0, "{said}");
         assert!(!said.contains("stuck"), "{said}");
-        assert_eq!(git(w.dev(), &["rev-parse", "dev~1"]), before, "{said}");
-        let text = git(w.dev(), &["show", &format!("dev:{RETRIES}")]);
+        assert_eq!(git(&w.dev(), &["rev-parse", "dev~1"]), before, "{said}");
+        let text = git(&w.dev(), &["show", &format!("dev:{RETRIES}")]);
         assert!(text.contains("Only on dev."), "{text}");
         assert_eq!(text.matches("Next step.").count(), 1, "{text}");
         if linked {
@@ -16731,8 +16765,8 @@ fn the_records_of_a_refused_flush_neither_stop_nor_commit_later() {
             assert_eq!(code, 0, "{said}");
             assert!(!said.contains("stuck"), "{said}");
         }
-        assert_eq!(git(w.dev(), &["rev-parse", "work"]), work, "{said}");
-        assert_eq!(git(w.dev(), &["status", "--porcelain"]), "");
+        assert_eq!(git(&w.dev(), &["rev-parse", "work"]), work, "{said}");
+        assert_eq!(git(&w.dev(), &["status", "--porcelain"]), "");
     }
 }
 
@@ -16867,10 +16901,10 @@ fn a_promotion_whose_source_is_on_the_target_runs_again_there() {
     );
 }
 
-// mutation: the main checkout is left on its branch, or only a comment asks for the switch, so the
-// commands commit on that branch; or a switch that cannot run is passed over and files move.
+// mutation: the remedy switches the main checkout to the target, or commits on its branch, or takes
+// its uncommitted change along; or the temporary worktree stays listed.
 #[test]
-fn a_linked_worktree_switches_the_main_checkout_to_the_target_first() {
+fn a_linked_worktree_commits_on_the_target_and_leaves_the_main_checkout_alone() {
     for dirty in [false, true] {
         let w = on_work("commit: new-entries\n", true);
         w.land();
@@ -16885,9 +16919,11 @@ fn a_linked_worktree_switches_the_main_checkout_to_the_target_first() {
             )
         };
         let before = heads(&w);
+        let listed = git(main, &["worktree", "list", "--porcelain"]);
         if dirty {
             std::fs::write(main.join("code.txt"), "uncommitted\n").unwrap();
         }
+        let main_status = git(main, &["status", "--porcelain"]);
         let add = [
             "l",
             "add",
@@ -16902,24 +16938,22 @@ fn a_linked_worktree_switches_the_main_checkout_to_the_target_first() {
         let (code, said) = w.run(&add, "The queue grows.\n");
         assert_eq!(code, 1, "{said}");
         let remedy = remedy_of(&said);
+        assert!(!remedy.contains(" switch "), "{remedy}");
         let (ok, ran) = w.try_follow(&remedy);
-        if dirty {
-            assert!(!ok, "the switch stops the run: {remedy}\n{ran}");
-            assert_eq!(heads(&w), before, "nothing committed: {ran}");
-            assert_eq!(git(main, &["branch", "--show-current"]), "other");
-            let left = git(&w.here, &["status", "--porcelain"]);
-            assert!(
-                left.starts_with("?? docs/boxes/l/l/"),
-                "the entry stays here: {left}"
-            );
-            continue;
-        }
-        assert!(ok, "{remedy}\n{ran}");
+        assert!(ok, "dirty={dirty}: {remedy}\n{ran}");
+        assert_eq!(git(main, &["branch", "--show-current"]), "other");
+        assert_eq!(git(main, &["rev-parse", "other"]), before.0, "{remedy}");
+        assert_eq!(git(main, &["status", "--porcelain"]), main_status);
+        assert_eq!(
+            git(main, &["worktree", "list", "--porcelain"]),
+            listed,
+            "the temporary worktree is gone: {remedy}"
+        );
+        assert_eq!(git(main, &["rev-parse", "dev~1"]), before.1, "{remedy}");
         let files = w.holding("l/l", "The queue grows.");
         assert_eq!(files.len(), 1, "{remedy}");
         let rel = format!("docs/boxes/l/l/{}", files[0]);
-        assert!(!git(w.dev(), &["log", "-1", "--format=%s", "dev", "--", &rel]).is_empty());
-        assert_eq!(git(main, &["rev-parse", "other"]), before.0, "{remedy}");
+        assert!(!git(&w.dev(), &["log", "-1", "--format=%s", "dev", "--", &rel]).is_empty());
         w.nothing_left();
     }
 }
@@ -16993,7 +17027,7 @@ fn a_promotion_keeps_the_changes_of_a_file_of_the_entry() {
         let moved = w.holding("m/m", "changed text");
         assert_eq!(moved.len(), 1, "the text is on dev: {remedy}");
         let committed = git(
-            w.dev(),
+            &w.dev(),
             &["log", "--format=%s", "-1", "--", "docs/boxes/m/m"],
         );
         assert!(!committed.is_empty(), "{remedy}");
