@@ -1,3 +1,12 @@
+# This machine's own settings, git-ignored, read when the file exists. A machine whose /tmp and /dev/shm
+# are RAM puts test temp files on disk there:
+#   [env]
+#   TMPDIR = "/home/<you>/.cache/codescout-test-tmp"
+# The folder must exist; scripts/gate.sh and scripts/with-slot.sh create it and export TMPDIR from it
+# (scripts/slot-pool.sh, test_tmp_base). cargo test reads it; cargo-nextest 0.9.154 reads [env] but not
+# this include, so run nextest through those scripts. A TMPDIR already set in the environment wins.
+include = [{ path = "config.local.toml", optional = true }]
+
 [build]
 rustc-wrapper = "sccache"
 # jobs intentionally unset — cargo defaults to the logical-CPU count, which is

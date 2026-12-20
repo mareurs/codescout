@@ -182,6 +182,16 @@ CONTEXT_SNAPSHOT=""
 trap 'rm -f -- "${CONTEXT_SNAPSHOT:-}"; gate_stop_python; gate_remove_tmp' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# The pool is outside the repo on purpose: nothing there needs gitignoring, a peer's
+# `git clean` cannot reach it, and no tool that walks the worktree will scan it.
+. "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
+# A machine whose /tmp and /dev/shm are RAM names a disk folder in the git-ignored .cargo/config.local.toml
+# (`[env] TMPDIR = "/abs/path"`). With TMPDIR unset, the whole gate runs with TMPDIR there, and the tests'
+# private temp dir below is made there too, not on tmpfs. With no such file nothing changes. The guard is for
+# the Python light lane's fixture, whose slot-pool.sh does not define the function.
+TEST_TMP_BASE=""
+if declare -F use_test_tmp_base >/dev/null 2>&1; then use_test_tmp_base gate.sh; fi
 CONTEXT_BLOCKED=0
 FMT_ARGS=()
 if [ "$CHECK_ONLY" -eq 1 ]; then
@@ -193,7 +203,7 @@ else
     RESOLUTION=$(python3 "$SCRIPT_DIR/../bundled/session_context.py" --workspace "$ROOT" "${CONTEXT_ARGS[@]}") || RESOLVE_RC=$?
     STATE=$(printf '%s' "$RESOLUTION" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])') || STATE=unsupported
     if [ "$RESOLVE_RC" -eq 0 ] && [ "$STATE" = available ]; then
-        CONTEXT_SNAPSHOT=$(mktemp /tmp/codescout-gate-context.XXXXXX) || exit 2
+        CONTEXT_SNAPSHOT=$(mktemp "${TMPDIR:-/tmp}/codescout-gate-context.XXXXXX") || exit 2
         printf '%s' "$RESOLUTION" | python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["context"],sys.stdout)' > "$CONTEXT_SNAPSHOT" || exit 2
         export CODESCOUT_CONTEXT_FILE="$CONTEXT_SNAPSHOT"
     elif [ -n "$EXCLUSIVE" ] && [ "$STATE" = missing ]; then
@@ -206,9 +216,6 @@ else
     [ -z "$EXCLUSIVE" ] || FMT_ARGS=(--exclusive-checkout "$EXCLUSIVE")
 fi
 
-# The pool is outside the repo on purpose: nothing there needs gitignoring, a peer's
-# `git clean` cannot reach it, and no tool that walks the worktree will scan it.
-. "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
 # The main checkout's own `target/debug` is not a slot; this bounds it. The guard is for the Python
 # light lane's fixture, whose slot-pool.sh does not define the function.
 if declare -F checkout_target_tend >/dev/null 2>&1; then
@@ -263,12 +270,21 @@ echo
 # fail, because each expects no repository above its own temp dir (bug 3c5fa35d9d2754a7, recurrences on
 # 2026-11-16). On the machine where it happened, no marker was ever seen in /dev/shm; that is an observation,
 # not a guarantee, which is why the preflight below also looks.
+#
+# A machine that names a disk folder in .cargo/config.local.toml (TEST_TMP_BASE, above) has said its RAM is not
+# for temp files: there the default base is that folder, and it need not be a tmpfs.
 GATE_TMP=""
-gate_tmp_base="${CODESCOUT_GATE_TMPFS_BASE-/dev/shm}"
+gate_tmp_fs=tmpfs
+if [ -n "$TEST_TMP_BASE" ]; then
+    gate_tmp_base="${CODESCOUT_GATE_TMPFS_BASE-$TEST_TMP_BASE}"
+    [ "$gate_tmp_base" != "$TEST_TMP_BASE" ] || gate_tmp_fs=""
+else
+    gate_tmp_base="${CODESCOUT_GATE_TMPFS_BASE-/dev/shm}"
+fi
 gate_tmp_min="${CODESCOUT_GATE_TMPFS_MIN_MB:-1024}"
 if [ -n "$gate_tmp_base" ] && [ "$gate_tmp_base" != off ] && [ -d "$gate_tmp_base" ] \
         && [[ "$gate_tmp_min" =~ ^[0-9]{1,12}$ ]] \
-        && [ "$(findmnt -no FSTYPE -T "$gate_tmp_base" 2>/dev/null | head -n 1)" = tmpfs ] \
+        && { [ -z "$gate_tmp_fs" ] || [ "$(findmnt -no FSTYPE -T "$gate_tmp_base" 2>/dev/null | head -n 1)" = tmpfs ]; } \
         && [ "$(df -Pm -- "$gate_tmp_base" 2>/dev/null | awk 'NR == 2 { print $4; exit }')" -ge "$gate_tmp_min" ] 2>/dev/null; then
     # A gate killed with SIGKILL cannot run its EXIT trap. Its directory is old by the time a later gate
     # starts, so that gate removes the gate's own stale ones, by name, owner and age. A fresh one may belong
@@ -280,7 +296,7 @@ fi
 GATE_TMP_ENV=()
 if [ -n "$GATE_TMP" ]; then
     GATE_TMP_ENV=(env "TMPDIR=$GATE_TMP")
-    echo "gate.sh: test temp files in $GATE_TMP (tmpfs), removed when the gate exits"
+    echo "gate.sh: test temp files in $GATE_TMP (${gate_tmp_fs:-disk, .cargo/config.local.toml}), removed when the gate exits"
 fi
 # The sccache server must not take the TMPDIR of the first command that needs it: GATE_TMP is removed on exit,
 # and a server that kept it made every later compile fail (see sccache_server_fix in scripts/slot-pool.sh).
@@ -290,8 +306,8 @@ fi
 if declare -F sccache_server_fix >/dev/null 2>&1; then sccache_server_fix cargo; fi
 
 # Leaked test coordination roots. Every test process that reaches coordination_root() makes
-# /tmp/codescout-native-provenance-test-<pid>-<ns>-<thread> (src/tools/native_provenance_fence.rs) with
-# up to 5 entries, a fixed name below /tmp whatever TMPDIR is, and nothing removes it: 87295 of them held
+# $TMPDIR/codescout-native-provenance-test-<pid>-<ns>-<thread> (src/tools/native_provenance_fence.rs) with
+# up to 5 entries, and nothing removes it (under the gate it lies in GATE_TMP, which goes): 87295 of them held
 # 504484 of the 4194304 tmpfs inodes on 2026-11-18, about 55k more a day (docs/issues/2026-11-17-test-
 # coordination-directories-in-tmp-are-never-removed-and-exhaust-tmpfs-inodes.md). A sweep in each test
 # process would read /tmp once per test (about 0.26 s at that size, about 11700 processes a run), so it
@@ -299,7 +315,7 @@ if declare -F sccache_server_fix >/dev/null 2>&1; then sccache_server_fix cargo;
 # a directory under a day old may belong to a test run another session has now. Errors are ignored: the
 # sweep is a courtesy, never a reason to fail the gate. CODESCOUT_GATE_TEST_ROOTS_BASE moves the base,
 # and `off` or an empty value switches the sweep off.
-gate_roots_base="${CODESCOUT_GATE_TEST_ROOTS_BASE-/tmp}"
+gate_roots_base="${CODESCOUT_GATE_TEST_ROOTS_BASE-${TEST_TMP_BASE:-/tmp}}"
 if [ -n "$gate_roots_base" ] && [ "$gate_roots_base" != off ] && [ -d "$gate_roots_base" ]; then
     find "$gate_roots_base" -maxdepth 1 -type d -name 'codescout-native-provenance-test-*' \
         -user "$(id -u)" -mmin +1440 -exec rm -rf -- {} + 2>/dev/null

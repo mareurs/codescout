@@ -516,7 +516,11 @@ eq "and the command ran" "$([ -e "$WORK/k3ran" ] && echo ran || echo none)" "ran
 echo "K2. with-slot.sh moves TMPDIR off a root that has a .git or .jj above it (bug 171ecb0b8c6ffdf8)"
 # The command records the TMPDIR it sees. Each marker is an EMPTY directory, as on the machine that has
 # the hazard: the code under test tests `.git` with exists(), so an empty one counts.
-CLEAN_TMP="$(mktemp -d -p /dev/shm gate-slot-clean-XXXXXX 2>/dev/null || true)"
+# The marker-free base is /dev/shm, or the disk folder that this machine names in .cargo/config.local.toml (a
+# machine whose RAM is not for temp files; test_tmp_base in scripts/slot-pool.sh).
+CLEAN_BASE="$(bash -c '. "$1" && test_tmp_base' _ "$(dirname "$GATE")/slot-pool.sh" 2>/dev/null)"
+[ -z "$CLEAN_BASE" ] || mkdir -p -m 700 -- "$CLEAN_BASE"
+CLEAN_TMP="$(mktemp -d -p "${CLEAN_BASE:-/dev/shm}" gate-slot-clean-XXXXXX 2>/dev/null || true)"
 # Every case here points CODESCOUT_WITH_SLOT_TMP_BASE at a private directory below that base (K2_SB), so no case
 # touches the real, shared /dev/shm/codescout-targeted-tmp-<uid>. The whole tree is removed by the exit trap.
 K2_SB="${CLEAN_TMP:-$WORK}/shm"; mkdir -p "$K2_SB"
@@ -538,7 +542,7 @@ k2_lines() { grep -c 'holds a .git or .jj above TMPDIR' "$WORK/out-$1"; }
 # The clean base must really have no marker above it, or case b would blame the script for the machine.
 k2_marker_free() { local d; d=$(cd "$1" 2>/dev/null && pwd -P) || { echo unresolvable; return; }
     while :; do { [ -e "$d/.git" ] || [ -e "$d/.jj" ]; } && { echo "marker at $d"; return; }; [ "$d" = / ] && break; d=$(dirname -- "$d"); done; echo yes; }
-eq "the marker-free base has no .git or .jj at or above it" "$([ -n "$CLEAN_TMP" ] && k2_marker_free "$CLEAN_TMP" || echo "no /dev/shm base")" "yes"
+eq "the marker-free base has no .git or .jj at or above it" "$([ -n "$CLEAN_TMP" ] && k2_marker_free "$CLEAN_TMP" || echo "no clean base")" "yes"
 
 k2_run k8 CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp"
 eq "a) below an empty .git, the command runs with the per-user /dev/shm TMPDIR" "$(k2_seen k8)" "$TMPK"
@@ -2601,6 +2605,38 @@ rm -f "$WORK/tdir-aj1"
 run_with aj1 CODESCOUT_GATE_DISK_BUDGET_MB=20 CODESCOUT_GATE_POOL_MAX=0 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aj1"
 eq "AJ1 an empty pool under a 20 MiB budget is refused" "$?" "2"
 eq "AJ1 and the refusal says a cold build owes 16384M" "$(grep -c 'owe at 16384M per cold build' "$WORK/out-aj1")" "1"
+
+echo "AK. a machine that names a disk TMPDIR in .cargo/config.local.toml runs the command with it, as cargo's [env] does"
+# On 2026-12-21 /tmp and /dev/shm of the operator's machine were RAM, and the OOM killer ended a merge gate. The
+# git-ignored file names a disk folder; with-slot.sh exports it when TMPDIR is unset (use_test_tmp_base).
+POOL="$WORK/pool-ak"
+AK_BASE="$WORK/ak-tmp"
+mkdir -p "$WORK/repo/.cargo"
+printf '[env]\nTMPDIR = "%s"\n' "$AK_BASE" > "$WORK/repo/.cargo/config.local.toml"
+AK_UNSET='unset TMPDIR; exec bash "$0" "$@"'
+ak_run() { # ak_run <tag> [VAR=value ...] — with-slot.sh with TMPDIR unset, recording the TMPDIR the command sees
+    local tag="$1"; shift
+    rm -f "$WORK/tmpseen-$tag"
+    run_with "$tag" "$@" bash -c "$AK_UNSET" "$WITH" sh -c "$SEE_TMP" _ "$WORK/tmpseen-$tag"
+}
+ak_run ak1
+eq "AK1 with TMPDIR unset, the command sees the folder the file names" "$(k2_seen ak1)" "$AK_BASE"
+eq "AK1 and the folder is created mode 700" "$(stat -c %a "$AK_BASE" 2>/dev/null)" "700"
+run_with ak2 TMPDIR="$WORK/ak-own" bash "$WITH" sh -c "$SEE_TMP" _ "$WORK/tmpseen-ak2"
+eq "AK2 a TMPDIR the caller set wins over the file" "$(k2_seen ak2)" "$WORK/ak-own"
+mkdir -p "$WORK/repo/.worktrees/ak"; git -C "$WORK/repo/.worktrees/ak" init -q
+WITH_CWD="$WORK/repo/.worktrees/ak" ak_run ak3
+eq "AK3 a checkout below finds the file of the checkout above, as cargo does" "$(k2_seen ak3)" "$AK_BASE"
+printf '[env]\nTMPDIR = "%s"\n' "$MARKED/tmp" > "$WORK/repo/.cargo/config.local.toml"
+ak_run ak4 CODESCOUT_GATE_TMP_PREFLIGHT=on
+eq "AK4 below a .git, the file's folder stays: no move to /dev/shm on such a machine" "$(k2_seen ak4)" "$MARKED/tmp"
+eq "AK4 and the warning says the redirect is off" "$(grep -c 'TMPDIR stays as it is: the redirect is switched off' "$WORK/out-ak4")" "1"
+printf '[env]\nTMPDIR = "relative/tmp"\n' > "$WORK/repo/.cargo/config.local.toml"
+ak_run ak5
+eq "AK5 a value that is not an absolute path is ignored" "$(k2_seen ak5)" "<unset>"
+rm -f "$WORK/repo/.cargo/config.local.toml"
+ak_run ak6
+eq "AK6 with no file nothing changes" "$(k2_seen ak6)" "<unset>"
 
 echo
 echo "  $PASS passed, $FAIL failed"

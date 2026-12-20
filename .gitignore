@@ -251,3 +251,6 @@ __pycache__/
 /.codescout/observations/
 crates/*/.codescout/observations/
 .hidden/
+
+# This machine's cargo settings (.cargo/config.toml includes it when it exists), e.g. a TMPDIR on disk.
+/.cargo/config.local.toml

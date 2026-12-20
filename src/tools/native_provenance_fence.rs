@@ -105,7 +105,9 @@ pub fn coordination_root() -> io::Result<PathBuf> {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |elapsed| elapsed.as_nanos())
             });
-            Path::new("/tmp").join(format!(
+            // In TMPDIR, not a fixed /tmp: a machine whose /tmp is RAM points TMPDIR at disk
+            // (.cargo/config.local.toml), and the gate's private TMPDIR is removed when it exits.
+            std::env::temp_dir().join(format!(
                 "codescout-native-provenance-test-{}-{first_use}-{:?}",
                 std::process::id(),
                 std::thread::current().id()

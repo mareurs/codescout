@@ -35,6 +35,11 @@
 # CODESCOUT_GATE_TMPFS_BASE does in gate.sh. A relative value is refused the same way (warn-only,
 # TMPDIR unchanged, nothing created): it would resolve against the caller's cwd.
 #
+# A MACHINE WHOSE /tmp IS RAM names a disk folder in the git-ignored .cargo/config.local.toml
+# (`[env] TMPDIR = "/abs/path"`, read by cargo through the include in .cargo/config.toml). With TMPDIR unset,
+# this exports TMPDIR to that folder for the command (use_test_tmp_base, scripts/slot-pool.sh), and the
+# redirect above defaults to off. With no such file nothing changes.
+#
 # SCCACHE. For a `cargo` command it also runs sccache_server_fix (scripts/slot-pool.sh): it starts the
 # sccache server in this environment when none runs, and restarts one whose TMPDIR no longer exists.
 # CODESCOUT_SCCACHE_PREFLIGHT=off skips it.
@@ -43,8 +48,12 @@ set -u
 
 # relocate_tmp — see the TMPDIR paragraph in the header. Always returns 0.
 relocate_tmp() {
+    use_test_tmp_base with-slot.sh
     [ "${CODESCOUT_GATE_TMP_PREFLIGHT:-on}" = off ] && return 0
-    local old="${TMPDIR:-/tmp}" marker base="${CODESCOUT_WITH_SLOT_TMP_BASE-/dev/shm}" new why="" again mode
+    local old="${TMPDIR:-/tmp}" marker base new why="" again mode
+    # A machine that names a disk folder in .cargo/config.local.toml keeps its temp files off RAM: no redirect to
+    # /dev/shm there, only the warning.
+    if [ -n "$TEST_TMP_BASE" ]; then base="${CODESCOUT_WITH_SLOT_TMP_BASE-off}"; else base="${CODESCOUT_WITH_SLOT_TMP_BASE-/dev/shm}"; fi
     marker=$(tmp_marker_above "$old") || return 0
     new="$base/codescout-targeted-tmp-$(id -u)"
     if [ -z "$base" ] || [ "$base" = off ]; then

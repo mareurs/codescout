@@ -335,7 +335,8 @@ def test_gate_runs_every_lane_and_keeps_default_cargo_last(tmp_path, failed_lane
         record = json.loads((root / "snapshot.json").read_text())
         assert record["mode"] == 0o600
         assert record["context"]["harness"] == mode
-        assert not Path(record["path"]).is_relative_to(root)
+        # In the caller's TMPDIR, not a fixed /tmp: a machine whose /tmp is RAM points TMPDIR at disk.
+        assert Path(record["path"]).parent == root / "orig-tmp"
         assert not Path(record["path"]).exists()
 def test_gate_lane_is_red_when_only_its_doctests_fail(tmp_path):
     # nextest does not run doctests, so each test lane has a second command. A green nextest run
@@ -571,6 +572,26 @@ def test_nextest_lanes_get_a_private_tmpfs_tmpdir(tmp_path):
     private = Path(lines[2])
     assert private.parent == root / "tmpbase" and private.name.startswith("codescout-gate-tmp.")
     assert f"test temp files in {private}" in result.stdout
+
+
+def test_a_machine_that_names_a_disk_tmpdir_gets_the_private_tmpdir_there(tmp_path):
+    # A machine whose /tmp and /dev/shm are RAM names a disk folder in .cargo/config.local.toml, which
+    # use_test_tmp_base (scripts/slot-pool.sh) reads into TEST_TMP_BASE. The private temp dir is made there
+    # although that folder is no tmpfs, and the gate says where it went.
+    fixture = gate_fixture(tmp_path)
+    root, env = fixture
+    disk = root / "disk-tmp"
+    disk.mkdir()
+    (root / "scripts" / "slot-pool.sh").write_text(
+        "# Fixture supplies CARGO_TARGET_DIR.\n"
+        f"use_test_tmp_base() {{ TEST_TMP_BASE='{disk}'; }}\n")
+    del env["CODESCOUT_GATE_TMPFS_BASE"]
+    result = run_gate_fixture(fixture, "--check", FIXTURE_FSTYPE="ext4")
+    assert result.returncode == 0, result.stderr
+    private = Path(tmpdir_lines(root)[2])
+    assert private.parent == disk and private.name.startswith("codescout-gate-tmp.")
+    assert f"test temp files in {private} (disk, .cargo/config.local.toml)" in result.stdout
+    assert not private.exists()
 
 
 @pytest.mark.parametrize("failed_lane", ["none", "python", "lean", "default"])
