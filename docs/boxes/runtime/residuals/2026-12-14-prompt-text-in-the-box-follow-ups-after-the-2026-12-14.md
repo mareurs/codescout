@@ -21,4 +21,4 @@ The prompt-text-in-the-box project (spec `docs/superpowers/specs/2026-12-13-prom
 - The tests of `scripts/prompt-text-to-box.py` assert only the return code on a refusal, not the reason in the message.
 - When an `--attach` fails midway, the script gives no line that says which segments were moved and which were not.
 
-**Decision pending:** the 68 segments of `iron-laws-detail.md`, `librarian-runtime.md` and `scripting.md` stay in source until the proposal `2026-12-14-a-composition-fragment-of-a-reference-document-takes-no-part` is decided.
+**Decided 2026-12-20 (operator):** the proposal `2026-12-14-a-composition-fragment-of-a-reference-document-takes-no-part` is adopted as [[2026-12-20-a-composition-fragment-of-a-reference-document-may-omit-its]]. Next: amend `.codescout/box/templates/context-composition/readme.md:45` so `**Part of:**` is optional for a segment of the three reference documents, then migrate the 68 segments of `iron-laws-detail.md`, `librarian-runtime.md` and `scripting.md` (37, 18 and 13 markers) with `scripts/prompt-text-to-box.py`, and re-run `composition check` and the dump.
