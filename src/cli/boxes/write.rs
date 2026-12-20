@@ -7709,14 +7709,14 @@ mod tests {
     async fn supersede_across_a_non_batched_and_batched_box_names_the_recorded_file_for_flush() {
         let r = decision_box();
         r.write(
-            "docs/boxes/b/b/readme.md",
-            "---\ntitle: B\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nBatched box.\n",
+            "docs/boxes/j/j/readme.md",
+            "---\ntitle: J\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nBatched box.\n",
         );
         let old = "2026-11-01-old-batched";
-        let old_rel = format!("docs/boxes/b/b/{old}.md");
+        let old_rel = format!("docs/boxes/j/j/{old}.md");
         r.write(
             &old_rel,
-            "---\nkind: entry\nentry_kind: decision\nstatus: open\ntitle: Old batched\ncreated: 2026-11-01\nstatus_since: 2026-11-01\n---\nOld choice.\n",
+            "---\nentry_kind: decision\nstatus: open\ntitle: Old batched\ncreated: 2026-11-01\nstatus_since: 2026-11-01\n---\nOld choice.\n",
         );
         committed(&r);
         let door = FakeDoor::new(&r);
@@ -7746,15 +7746,15 @@ mod tests {
         );
         let recs = records(&door);
         let closed = record_of(&recs, &old_rel);
-        assert_eq!(closed.box_key, "b");
+        assert_eq!(closed.box_key, "j");
         assert_eq!(closed.verb, "supersede");
 
         // `--json` carries `recorded` alongside `commit`.
         let old2 = "2026-11-02-old-batched-two";
-        let old2_rel = format!("docs/boxes/b/b/{old2}.md");
+        let old2_rel = format!("docs/boxes/j/j/{old2}.md");
         r.write(
             &old2_rel,
-            "---\nkind: entry\nentry_kind: decision\nstatus: open\ntitle: Old batched two\ncreated: 2026-11-02\nstatus_since: 2026-11-02\n---\nOld choice two.\n",
+            "---\nentry_kind: decision\nstatus: open\ntitle: Old batched two\ncreated: 2026-11-02\nstatus_since: 2026-11-02\n---\nOld choice two.\n",
         );
         committed(&r);
         let again = Successor {
@@ -8167,7 +8167,7 @@ mod tests {
 
         assert_eq!(out.code, 0, "{out:?} {notes}");
         let lines: Vec<&str> = out.stdout.lines().collect();
-        assert_eq!(lines.len(), 2, "{out:?}");
+        assert_eq!(lines.len(), 3, "{out:?}");
         let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
         let recs = records(&door);
         assert_eq!(recs.len(), 1, "only the batched box's file: {recs:?}");
@@ -8179,6 +8179,11 @@ mod tests {
                 lines[0]
             ),
             "the file of the box that is not batched stays on the line"
+        );
+        assert_eq!(
+            lines[2],
+            format!("recorded for `codescout box flush`: {new_rel}"),
+            "the batched file recorded for flush is named alongside the commit line"
         );
         // Nothing went wrong, so stderr is silent: a box that is not batched is no failure to say.
         assert_eq!(notes, "");
