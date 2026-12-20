@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'trackers apply: a mapping override cannot set a required field of the target, and code_mentions lists archived files under the source folder'
 created: 2026-12-17
 entry_kind: friction
 friction_kind: missing-capability
 log:
 - '2026-12-17 inbox created codescout:78097162-73de-476e-a755-9f9701f3d706'
+- '2026-12-20 inbox -> fixing codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 session: 78097162-73de-476e-a755-9f9701f3d706
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-20
 tool: codescout trackers
 ---
 
@@ -20,3 +21,7 @@ tool: codescout trackers
 **What I did:** applied without the field, set `severity` with `codescout box quality/bugs edit <entry> '{"fields":{"severity":…}}'` before `check`, and classed the 6 files `comment`.
 
 **Wanted:** an override (or a `[target.fields]` default) for a required target field; and `code_mentions` limited to files that cite a source path, not a path under the same folder prefix.
+
+## Now
+
+Fixed on branch `fix/triage-wave-c` in commit `e72968fcc`: added optional `fields` maps on `Target` (defaults) and `Override` (per-record) validated against `CollectionSchema` while keeping `deny_unknown_fields`, and stopped inserting the bare folder basename into `needles` for `kind = "files"` so archived siblings under the same folder prefix are no longer flagged as `code_mentions`. Pending targeted Rust test run, clippy, and merge.
