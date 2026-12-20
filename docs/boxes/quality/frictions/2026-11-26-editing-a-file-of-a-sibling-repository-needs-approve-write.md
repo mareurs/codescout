@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: Editing a file of a sibling repository needs approve_write first, and edit_code, edit_file and the grant answer three different ways
 tags:
 - write-grant
+closed: 2026-12-20
 created: 2026-11-26
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-26 inbox created codescout:9e5f6732-9d0f-44f4-b520-802d438dc2c4'
+- '2026-12-20 inbox -> fixed-verified codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 session: 9e5f6732-9d0f-44f4-b520-802d438dc2c4
 severity: low
-status_since: 2026-11-26
+status_since: 2026-12-20
 tool: edit_code / edit_file
 ---
 
@@ -38,3 +40,7 @@ tool: edit_code / edit_file
 ## Now
 
 Re-measured 2026-12-18, part fixed. Fixed: a held write now says "nothing was written: '<path>' is outside the project root" with no wrote_to or abs_path (4cf8b9827, src/tools/core/write_ack.rs:144); approve_write is retired (a4fb31280), so one remedy is left. Both are in experiments and in installed bb40a5ffc; usage.db: 3 misleading answers before, 0 after (17 of 18 @ack_ replays succeeded). Still open, ask (2): the grant is the file's parent directory (write_ack.rs:124-127), and no grant covers the root of a sibling repository, so each new directory of the same sibling repository asks for its own handle and grant.
+
+## Closed
+
+Verified fixed at HEAD c1592d562, 2026-12-20, by a read-only check and a re-read of the code. A held write now answers 'nothing was written: <path> is outside the project root' and carries no wrote_to or abs_path (src/tools/core/write_ack.rs:140-146; test a_held_write_does_not_claim_a_checkout_or_a_path_it_did_not_write, src/tools/core/tests.rs, in 4cf8b9827). approve_write is retired (src/server.rs:7981, replaced by the @ack handle), so there is one remedy; the worktree guard that 5223519e0 patched was removed by 99c43a10b. Residual, named in the entry as not done: the grant is the file's parent directory, so each new directory of a sibling repository asks for its own handle.

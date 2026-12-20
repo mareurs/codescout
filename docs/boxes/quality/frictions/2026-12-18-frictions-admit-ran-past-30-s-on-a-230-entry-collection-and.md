@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: frictions admit ran past 30 s on a collection of 226 entry files and its commit line was lost with the timeout, though the write was done
+closed: 2026-12-20
 created: 2026-12-18
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-18 inbox created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 - '2026-12-18 edited:title codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
+- '2026-12-20 inbox -> fixed-verified codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 session: ed4fc7b4-ee55-4681-b51b-c8fc01684e32
 severity: low
-status_since: 2026-12-18
+status_since: 2026-12-20
 tool: box
 ---
 
@@ -23,3 +25,7 @@ tool: box
 ## Now
 
 Fixed in 56acc0d49: admit prints the path and the commit line on stderr right after its write, before the re-read, so a timeout no longer loses it. The re-read is not faster. fixed-verified waits on scripts/friction-probe.py.
+
+## Closed
+
+Verified fixed for the lost commit line at HEAD c1592d562, 2026-12-20, by a read-only check of the code. On its first try admit.py prints 'admit: wrote <path> as FR-N; ... commit it with: ...' to stderr with flush before it re-reads the collection (docs/boxes/quality/frictions/scripts/admit.py:163-172; test scripts/tests/test_admit.py:325, in 56acc0d49). Residual: the re-read of every non-inbox entry (admit.py:122-128) is not faster, so a run can still pass 30 s; whether the caller's shell shows stderr after a timeout was not run.

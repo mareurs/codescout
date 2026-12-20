@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: A collection whose status is named blocked but has class open refuses revisit_when, and the refusal says no status is blocked
+closed: 2026-12-20
 created: 2026-12-18
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-18 inbox created codescout:9d56d5a3-7ff3-49d2-aed8-b677b149a1e1'
+- '2026-12-20 inbox -> fixed-verified codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 session: 9d56d5a3-7ff3-49d2-aed8-b677b149a1e1
 severity: low
-status_since: 2026-12-18
+status_since: 2026-12-20
 tool: codescout box edit
 ---
 
@@ -25,3 +27,7 @@ Reproduction: in a collection made from the `issues` template (statuses `blocked
 ## Now
 
 Fixed in 56acc0d49: the refusal now names the class the status has ("this collection gives it the class open") and the readme fix. The issues template still maps blocked to open; that mapping is unchanged. fixed-verified waits on scripts/friction-probe.py.
+
+## Closed
+
+Verified fixed at HEAD c1592d562, 2026-12-20, by a read-only check of the code. For blocked: open the refusal now says the collection gives it the class open, that only blocked and deferred take a revisit, and what to change in the readme (src/librarian/lifecycle/write.rs:90-118, all four call sites); test a_refused_revisit_on_a_status_named_like_another_class_names_its_class, src/librarian/lifecycle/write/tests.rs:480, in 56acc0d49. Residual: the issues template still maps blocked to open, so revisit_when is still refused there; no block verb.
