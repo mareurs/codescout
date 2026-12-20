@@ -155,10 +155,11 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
         ));
     }
     // `find`, and `list` with a filter (read as a `find`), search every box and never read the ledger;
-    // `list <collection>` lists that collection and never reads it either ([`names_a_target`]).
+    // `list <collection>` and `check <collection>` read that collection and never read it either
+    // ([`names_a_target`]).
     let searches_every_box = args.verb.as_deref() == Some("find")
         || (args.verb.as_deref() == Some("list") && super::read::asks_a_filter(&args.args))
-        || (args.verb.as_deref() == Some("list")
+        || (matches!(args.verb.as_deref(), Some("list" | "check"))
             && args.args.first().is_some_and(|w| names_a_target(root, w)))
         || (args.verb.as_deref() == Some("show")
             && show_aim(root, true, ROOT_LEDGER, &args.args).is_some());

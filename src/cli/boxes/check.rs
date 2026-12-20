@@ -1215,7 +1215,21 @@ pub(super) fn check_with(
     } else {
         String::new()
     };
-    Ok(Outcome { code, stdout })
+    let out = Outcome { code, stdout };
+    // `check` reads no flag of its own; only a box's `check.py` reads the words after it. With no
+    // script they are dropped, so say so, as `list` does for a flag it does not read.
+    let (rest, _) = super::read::without_json(args, json);
+    Ok(match has_script || rest.is_empty() {
+        true => out,
+        false => super::read::with_notes(
+            out,
+            &[format!(
+                "ignored {}: `check` takes no argument; only a box's check.py reads the words after it",
+                rest.join(" ")
+            )],
+            json,
+        ),
+    })
 }
 
 #[cfg(test)]

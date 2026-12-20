@@ -473,11 +473,11 @@ fn run_a_verb(
     if asks_for_help(args) {
         return help(json, root, Some(key), Some(verb));
     }
-    // `box list <collection>`: the key slot held the verb, so `root_form` moved the call to the root
-    // ledger and the word after `list` came along as an argument. A word that names a box or a
-    // collection says which one to list; read it so, and say so. Any other word stays an ignored
-    // argument, as `list_args` notes.
-    if args.root_form && verb == "list" {
+    // `box list <collection>` and `box check <collection>`: the key slot held the verb, so
+    // `root_form` moved the call to the root ledger and the word after the verb came along as an
+    // argument. A word that names a box or a collection says which one to read; read it so, and say
+    // so. Any other word stays an argument, as `list_args` notes for `list`.
+    if args.root_form && matches!(verb, "list" | "check") {
         if let Some(target) = args.args.first().filter(|w| root::names_a_target(root, w)) {
             let aimed = BoxArgs {
                 key: Some(target.clone()),
@@ -488,7 +488,7 @@ fn run_a_verb(
             let out = run_a_verb(&aimed, root, target, verb, exe, json, reason, session)?;
             return Ok(read::with_notes(
                 out,
-                &[format!("read `list {target}` as `box {target} list`")],
+                &[format!("read `{verb} {target}` as `box {target} {verb}`")],
                 json,
             ));
         }
@@ -2178,6 +2178,108 @@ mod tests {
         // A filter after the collection still filters that collection.
         let out = drive(&root, "list", "recon", &["--status", "open"]).await;
         assert!(out.stdout.contains("giraffe-census-note"), "{}", out.stdout);
+    }
+
+    /// `box check <collection>` is the same order as `box list <collection>`. The word after `check`
+    /// names a collection, so the call checks that collection and says how it read it; before, the word
+    /// was ignored and the check of the root ledger came back, named only in its first line. The text
+    /// of `check` goes straight to the terminal, so the test reads the `--json` object.
+    /// docs/boxes/quality/frictions/2026-12-20-box-check-key-verb-order-codescout-box-check-knowledge-adr.md
+    #[tokio::test]
+    async fn check_with_the_collection_after_the_verb_checks_that_collection() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let out = drive(
+            &root,
+            "new",
+            "worklog",
+            &["harness/evals/recon", "--title", "r"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "new: {}", out.stdout);
+        let object = |out: &Outcome| -> serde_json::Value {
+            serde_json::from_str(out.stdout.trim())
+                .unwrap_or_else(|e| panic!("not one JSON object ({e}):\n{}", out.stdout))
+        };
+        let direct = drive(&root, "recon", "check", &["--json"]).await;
+        let folder = "(docs/boxes/harness/evals/recon)";
+        let scope_of =
+            |json: &serde_json::Value| json["scope"].as_str().unwrap_or_default().to_string();
+        assert!(
+            scope_of(&object(&direct)).contains(folder),
+            "{}",
+            direct.stdout
+        );
+
+        for typed in ["harness/evals/recon", "recon"] {
+            let out = drive(&root, "check", typed, &["--json"]).await;
+            assert_eq!(out.code, direct.code, "check {typed}: {}", out.stdout);
+            let json = object(&out);
+            assert!(
+                scope_of(&json).contains(folder) && !scope_of(&json).contains("runtime/runtime"),
+                "`check {typed}` must check that collection, not the root ledger:\n{}",
+                out.stdout
+            );
+            let read_as = format!("read `check {typed}` as `box {typed} check`");
+            assert!(
+                json["notes"]
+                    .as_array()
+                    .is_some_and(|n| n.iter().any(|n| n.as_str() == Some(read_as.as_str()))),
+                "the answer must say how the call was read:\n{}",
+                out.stdout
+            );
+        }
+    }
+
+    /// `check` reads no flag of its own; only a box's `check.py` reads the words after it. A box with no
+    /// script dropped them with no line, so `check --bogus` looked like the check that was asked for;
+    /// it now says what it ignored, as `list` does. A call with no extra word gets no such note.
+    /// docs/boxes/quality/frictions/2026-12-20-box-check-drops-an-unknown-flag-or-word-silently-where-box.md
+    #[tokio::test]
+    async fn check_says_which_words_it_ignored_when_the_box_has_no_check_script() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let out = drive(
+            &root,
+            "new",
+            "worklog",
+            &["harness/evals/recon", "--title", "r"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "new: {}", out.stdout);
+        let ignored_notes = |out: &Outcome| -> Vec<String> {
+            let json: serde_json::Value = serde_json::from_str(out.stdout.trim())
+                .unwrap_or_else(|e| panic!("not one JSON object ({e}):\n{}", out.stdout));
+            json["notes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str())
+                .filter(|n| n.starts_with("ignored "))
+                .map(str::to_string)
+                .collect()
+        };
+
+        let plain = drive(&root, "recon", "check", &["--json"]).await;
+        assert_eq!(
+            ignored_notes(&plain),
+            Vec::<String>::new(),
+            "{}",
+            plain.stdout
+        );
+
+        let out = drive(&root, "recon", "check", &["--bogus", "word", "--json"]).await;
+        assert_eq!(out.code, plain.code, "{}", out.stdout);
+        let notes = ignored_notes(&out);
+        assert_eq!(
+            notes.len(),
+            1,
+            "one note names every ignored word:\n{}",
+            out.stdout
+        );
+        assert!(
+            notes[0].starts_with("ignored --bogus word: `check` takes no argument"),
+            "{}",
+            out.stdout
+        );
     }
 
     /// An agent writes the entry after the collection three ways: `show <collection> <entry>`,
