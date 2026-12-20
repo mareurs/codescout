@@ -710,9 +710,11 @@ fn explained(doc: &Doc, base: Option<&Doc>, logs: &Logs, side: &[LogLine]) -> bo
 
 /// The side whose `status`, `status_since` and `closed` hold; `None` is a conflict.
 ///
-/// A side whose three keys are those of the base changed nothing, and the other one holds. When both
-/// changed them, the log decides ([`Logs`]), so each side needs a line that gives its status: a
-/// state set by hand against another change is a conflict. Then:
+/// A side whose three keys are those of the base, and that added no status change to the log,
+/// changed nothing, and the other one holds. A side that closed the entry and opened it again is
+/// back at the base's keys and still changed the status. When both changed them, the log decides
+/// ([`Logs`]), so each side needs a line that gives its status: a state set by hand against
+/// another change is a conflict. Then:
 ///
 /// - Two ends in one status: the earlier change holds, because the later is a second close of a
 ///   closed entry. When a line after the earlier one leaves that status, the later one holds.
@@ -725,10 +727,15 @@ fn state_of<'d, 'a>(
     logs: Option<&Logs>,
 ) -> Option<&'d Doc<'a>> {
     let same = |x: &Doc, y: &Doc| STATE_KEYS.iter().all(|k| x.value(k) == y.value(k));
-    if same(ours, theirs) || base.is_some_and(|b| same(theirs, b)) {
+    // A log this driver cannot read line by line shows no change, so the keys alone decide.
+    let unchanged = |side: &Doc, lines: fn(&Logs) -> &[LogLine]| {
+        base.is_some_and(|b| same(side, b))
+            && logs.is_none_or(|l| added_changes(&l.base, lines(l)).is_empty())
+    };
+    if same(ours, theirs) || unchanged(theirs, |l| &l.theirs) {
         return Some(ours);
     }
-    if base.is_some_and(|b| same(ours, b)) {
+    if unchanged(ours, |l| &l.ours) {
         return Some(theirs);
     }
     let logs = logs?;
@@ -1082,7 +1089,12 @@ mod tests {
             entry(open_keys(), &[CREATED], "").replace("\n---\n", &format!("\n{line}\n---\n"))
         };
         let base = entry(open_keys(), &[CREATED], "");
-        let theirs = raw("- 2026-12-04 seen again, open -> fixed was wrong\n- 2026-12-05 note: by hand\n- no date here");
+        // With ` -> ` in place of the arrow the line parses: a change from "seen again, open".
+        let seen = "2026-12-04 seen again, open → fixed was wrong";
+        assert!(LogItem::parse(seen).is_none());
+        let theirs = raw(&format!(
+            "- {seen}\n- 2026-12-05 note: by hand\n- no date here"
+        ));
         let o = change("2026-12-09", "open", "known", "ours");
         let ours = entry(
             &open_keys().replace("status: open", "status: known"),
@@ -1094,7 +1106,7 @@ mod tests {
         let block = text.split_once("log:\n").unwrap().1;
         assert!(
             block.starts_with(&format!(
-                "- '{CREATED}'\n- 2026-12-04 seen again, open -> fixed was wrong\n- 2026-12-05 note: by hand\n- no date here\n- '{o}'\n---\n"
+                "- '{CREATED}'\n- {seen}\n- 2026-12-05 note: by hand\n- no date here\n- '{o}'\n---\n"
             )),
             "{text}"
         );
@@ -1492,6 +1504,69 @@ mod tests {
         );
         assert_eq!(closed(&one, &slow), "2026-12-11");
         assert_eq!(closed(&slow, &one), "2026-12-11");
+    }
+
+    /// The entry open since 2026-12-10, closed by `ours` on `closed` and opened again on `opened`:
+    /// its three keys are the base's again, and its log holds both changes.
+    fn round_trip(closed: &str, opened: &str) -> String {
+        let log = [
+            CREATED,
+            &change(closed, "open", "fixed", "ours"),
+            &change(opened, "fixed", "open", "ours"),
+        ];
+        entry(&open_since_the_10th(), &log, "")
+    }
+
+    fn open_since_the_10th() -> String {
+        open_keys().replace("status_since: 2026-12-01", "status_since: 2026-12-10")
+    }
+
+    /// The entry open since 2026-12-10, closed by `theirs` on `date`.
+    fn closed_on(date: &str) -> String {
+        let fix = change(date, "open", "fixed", "theirs");
+        entry(&closed_keys("fixed", date), &[CREATED, &fix], "")
+    }
+
+    // mutation: a side whose three keys are the base's counts as one that changed nothing, also
+    // when it closed and opened the entry again, so the other side's close holds with a clean exit
+    // where the dates conflict, or where the reopen is the later change.
+    #[test]
+    fn a_round_trip_to_the_state_of_the_base_is_a_change() {
+        let base = entry(&open_since_the_10th(), &[CREATED], "");
+        // (a) The round trip and the close on one date.
+        states_conflict(
+            &base,
+            &round_trip("2026-12-10", "2026-12-10"),
+            &closed_on("2026-12-10"),
+        );
+        let state = |text: &str| STATE_KEYS.map(|k| value(text, k).map(|v| format!("{k}: {v}")));
+        // (b) The reopen is the later change: the entry stays open.
+        let trip = round_trip("2026-12-11", "2026-12-12");
+        let close = closed_on("2026-12-10");
+        for (ours, theirs) in [(&trip, &close), (&close, &trip)] {
+            assert_eq!(state(&clean(&base, ours, theirs)), state(&trip));
+        }
+        // (c) The close is the later change: the entry is fixed.
+        let trip = round_trip("2026-12-10", "2026-12-11");
+        let close = closed_on("2026-12-12");
+        for (ours, theirs) in [(&trip, &close), (&close, &trip)] {
+            assert_eq!(state(&clean(&base, ours, theirs)), state(&close));
+        }
+    }
+
+    // mutation: a side that left an unexplained state of the base alone, with no log line, counts
+    // as set by hand, so the other side's change, logged or by hand, conflicts.
+    #[test]
+    fn a_side_that_left_an_unexplained_base_alone_changed_nothing() {
+        let base = entry(&closed_keys("fixed", "2026-12-01"), &[CREATED], "");
+        let open = change("2026-12-05", "fixed", "open", "theirs");
+        let logged = moved_to("open", "2026-12-05", &[CREATED, &open]);
+        let by_hand = moved_to("open", "2026-12-05", &[CREATED]);
+        for other in [&logged, &by_hand] {
+            for (ours, theirs) in [(&base, other), (other, &base)] {
+                assert_eq!(&clean(&base, ours, theirs), other);
+            }
+        }
     }
 
     // ---- the other keys ----
