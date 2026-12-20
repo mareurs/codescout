@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: Project 2 goes in steps, and the door records usage first
 anchors:
 - src/librarian/advertised.rs sha256:aa489bdbd101bfc4620cd12978ff0cc7587a1fb80a0827dbbf71de63be36eb14
+closed: 2026-12-20
 created: 2026-11-18
 entry_kind: decision
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
 - '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 - '2026-11-27 open confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+- '2026-12-20 open -> superseded codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: operator, 2026-11-18, session 65d9443f
-status_since: 2026-11-27
+status_since: 2026-12-20
 when: now
 ---
 
@@ -56,3 +58,7 @@ Step 1 gives no new room, and steps 3 to 5 do not depend on step 2, so step 2 ma
 ## Reaffirmed
 
 2026-11-27: 2026-11-28: checked src/librarian/advertised.rs at the bytes. The decision holds and step 2 is in the code: the advertised enum is find, get, create, update, move, delete, append_entry, update_entry and event_create, and DOC_HIDDEN holds eight actions. The nine of Answer A are eight now, because graft is not an action any more (37002c66c, 2026-11-27); a call that names it gets the unknown-action refusal. doc_over_mcp = false is still set in .codescout/project.toml. Step 6 waits for the measurement of 2026-12-03.
+
+## Closed
+
+**Superseded by:** [[2026-12-20-doc-and-librarian-are-door-only-in-every-project-the-staged]]

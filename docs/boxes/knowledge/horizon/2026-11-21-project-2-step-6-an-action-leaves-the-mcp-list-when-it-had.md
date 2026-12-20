@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: 'Project 2, step 6: an action leaves the MCP list when it had at most 3 calls in 14 days from root sessions that did not build the path'
 anchors:
 - src/librarian/advertised.rs sha256:aa489bdbd101bfc4620cd12978ff0cc7587a1fb80a0827dbbf71de63be36eb14
+closed: 2026-12-20
 created: 2026-11-21
 entry_kind: decision
 log:
 - '2026-11-21 open created codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
 - '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 - '2026-11-27 open confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+- '2026-12-20 open -> superseded codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: 'operator, 2026-11-21, session 305b2f32: answer ''ok'' to the group B proposal of the residuals stream'
-status_since: 2026-11-27
+status_since: 2026-12-20
 when: next
 ---
 
@@ -34,3 +36,7 @@ when: next
 ## Reaffirmed
 
 2026-11-27: 2026-11-28: checked at the bytes. The rule holds and no step 6 removal has been made: DOC_HIDDEN in src/librarian/advertised.rs still holds the eight actions of step 2. The measurement of 2026-12-03 has not run. Since 2026-11-21 graft left the callable schema as well (37002c66c), so it cannot be a step 6 candidate; doc_over_mcp = false is still set in .codescout/project.toml.
+
+## Closed
+
+**Superseded by:** [[2026-12-20-doc-and-librarian-are-door-only-in-every-project-the-staged]]
