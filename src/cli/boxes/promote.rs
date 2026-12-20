@@ -737,7 +737,11 @@ fn target_fields(
         ));
     }
     let fields = fields.into_iter().collect::<BTreeMap<_, _>>();
-    let problems = missing_required_entry_fields(schema, kind, &fields)
+    let missing = missing_required_entry_fields(schema, kind, &fields);
+    let hint = super::write::required_field_flag_hint(&missing).unwrap_or_else(|| {
+        "set fields declared by the target collection with `--<field> <value>`".into()
+    });
+    let problems = missing
         .into_iter()
         .chain(validate_entry_fields(schema, &fields))
         .map(|problem| problem.to_string())
@@ -745,9 +749,7 @@ fn target_fields(
     if !problems.is_empty() {
         return Err(Refusal {
             reason: format!("the target fields are invalid: {}", problems.join("; ")),
-            hint: Some(
-                "set fields declared by the target collection with `--<field> <value>`".into(),
-            ),
+            hint: Some(hint),
         });
     }
     Ok((!fields.is_empty()).then(|| json!(fields)))
@@ -3702,7 +3704,8 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert!(
             out.stdout.contains("the target fields are invalid")
-                && out.stdout.contains("field \"severity\" is required"),
+                && out.stdout.contains("field \"severity\" is required")
+                && out.stdout.contains("`--severity <value>`"),
             "{out:?}"
         );
         assert!(source_kept, "{out:?}");

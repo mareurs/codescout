@@ -1592,8 +1592,27 @@ async fn file(
     let created = match filed {
         Ok(created) => created,
         Err(e) => {
+            let mut refusal = refusal_of(e);
+            if refusal.hint.is_none() {
+                if let (Some((_, schema, _)), Some(kind)) = (&plan, kind.as_deref()) {
+                    let fields_map: BTreeMap<String, Value> = entry
+                        .fields
+                        .as_ref()
+                        .and_then(Value::as_object)
+                        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                        .unwrap_or_default();
+                    let missing = crate::librarian::lifecycle::entry::missing_required_entry_fields(
+                        schema,
+                        kind,
+                        &fields_map,
+                    );
+                    if let Some(hint) = required_field_flag_hint(&missing) {
+                        refusal.hint = Some(hint);
+                    }
+                }
+            }
             let refusal = super::files::with_gitignore_note(
-                refusal_of(e),
+                refusal,
                 key,
                 gitignore_added,
                 super::files::gitignore_dirty(root, gitignore_added),
@@ -1816,6 +1835,38 @@ async fn file(
         text
     };
     Outcome { code, stdout }
+}
+
+/// A hint naming the exact `--<field> <value>` flag for each missing required field, or `None`
+/// when none are missing. Shared by `add` and `promote` so callers never guess `--field k=v`.
+pub(super) fn required_field_flag_hint(
+    missing: &[crate::librarian::lifecycle::entry::EntryProblem],
+) -> Option<String> {
+    use crate::librarian::lifecycle::entry::EntryProblem;
+    use crate::librarian::lifecycle::schema::FieldType;
+
+    let flags: Vec<String> = missing
+        .iter()
+        .filter_map(|p| match p {
+            EntryProblem::FieldRequired { field, expected } => {
+                let flag = match expected {
+                    FieldType::Enum(values) => match values.first() {
+                        Some(first) => format!("`--{field} <value>` (e.g. `--{field} {first}`)"),
+                        None => format!("`--{field} <value>`"),
+                    },
+                    _ => format!("`--{field} <value>`"),
+                };
+                Some(flag)
+            }
+            _ => None,
+        })
+        .collect();
+    (!flags.is_empty()).then(|| {
+        format!(
+            "pass {} on the command line (or under `fields` in JSON)",
+            flags.join(", ")
+        )
+    })
 }
 
 /// A refusal of [`file_entry`] as the command line words it: a live duplicate with the remedy to
@@ -4073,6 +4124,27 @@ mod tests {
         assert_eq!(
             out.stdout,
             "NOT DONE — the collection is unknown\nreindex\n"
+        );
+        // A missing required field adds a concrete --<field> <value> flag hint when none is set.
+        let req_root = tempdir().unwrap();
+        let req_readme = "---\ntitle: K\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n  severity:\n    type: enum\n    values: [high, med, low]\n    required: true\n---\n";
+        std::fs::create_dir_all(req_root.path().join("docs/boxes/k/k")).unwrap();
+        std::fs::write(req_root.path().join("docs/boxes/k/k/readme.md"), req_readme).unwrap();
+        let req_door = ScriptedDoor {
+            inner: FakeDoor::new(&req_root),
+            create: Create::Fail(|| {
+                RecoverableError::new(
+                    "the entry cannot be created: field \"severity\" is required by the collection readme and the entry has none (one of high, med, low); fix each problem named",
+                )
+                .into()
+            }),
+        };
+        let (out, _) = add_through(&req_door, &head, "b\n", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("`--severity <value>` (e.g. `--severity high`)"),
+            "{out:?}"
         );
         // Any other failure of the door is a refusal on one line too, not a traceback.
         let door = ScriptedDoor {
