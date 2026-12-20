@@ -3,15 +3,17 @@ kind: entry
 status: accepted
 title: A negative result names the scope it examined, and stays quiet when it is trustworthy
 anchors:
-- src/tools/grep.rs sha256:cbc61f373edd988cfa95a50cd8faaabd14fb13f7aeed2c246b0613618bd4f30b
+- src/tools/grep.rs#unsatisfiable_absolute_glob sha256:ec1905222770d0d03a757c19211e2384534736fffed65ffa3fd7bc652b088101
+- src/tools/grep.rs#WalkAudit/completeness_warning sha256:7d382d31d99a8e798c26232734455b4ba133d9040089e97dc30863b51fff53e2
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-28 accepted confirmed codescout:40319392-8617-4398-a098-928546ea9349'
+- '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: migrated from docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md on 2026-11-23
-status_since: 2026-11-28
+status_since: 2026-12-20
 ---
 
 **Decision:** A tool that can return a negative result (`0 matches`, `0 memories`, `file not found`, an empty list) must be able to name the scope it examined (the root, filter, directory or index that bounded it) on a suspicious negative, must stay silent on a trustworthy one, and must claim only what is proven, offering the rest as a thing to check.
@@ -44,3 +46,7 @@ Corollary for ties: agreement is not correctness. Two surfaces that disagree can
 - `src/tools/grep.rs:1533-1540` (`WalkAudit`, with `accepted`) and `:1687` (`WalkAudit::completeness_warning`), whose hidden clause fires only when a glob could reach a root dot entry; used on the zero results at `:391,777`.
 - `src/tools/symbol/symbols.rs:664-690`: `WalkAudit.accepted` ("Zero here is the strongest signal available that `root` is not the tree the caller meant") and `completeness_warning`, documented "the `None` is the load-bearing half".
 - `src/tools/read_file.rs:1113-1122` (`read_file_text`): `file not found: '<path>' (searched <resolved>)`.
+
+## Reaffirmed
+
+2026-12-20: Checked at the bytes. The decision holds. The anchor was the whole of `src/tools/grep.rs`, which 8 commits changed since 2026-11-28 (concept-search hits on a concept-shaped pattern, `max_results` as the cap, the `call_graph` hint removed, moved types); none changes a clause of this decision. The anchors are now the two mechanisms the entry names in that file: `unsatisfiable_absolute_glob` (the pre-flight predicate) and `WalkAudit::completeness_warning` (the post-hoc audit). `completeness_warning` now returns the warning with one `Cause`, which `grep` records for `usage.db` (d23d76254); a clean zero still gets no warning and records no cause. The line numbers under Evidence are older than the code.
