@@ -1,9 +1,10 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: 'A linked worktree gates once, at integration: no baseline of integration-gate reds exists, so count them before keeping, extending or reverting it'
 anchors:
 - docs/conventions/gate-ordering.md sha256:6a8c91f80c8e59438e95ef9027f831fbb678c50d17e12fc96af7b6bca02dfcf5
+closed: 2026-12-20
 created: 2026-11-21
 direction: box
 entry_kind: decision
@@ -13,8 +14,9 @@ log:
 - '2026-11-23 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 - '2026-11-26 open confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
 - '2026-11-27 open confirmed codescout:beaa3221-07bf-4eb9-b2b0-bced02a5f63c'
+- '2026-12-20 open -> superseded codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: operator decision 2026-11-21, f7852c214 and ac236872e
-status_since: 2026-11-27
+status_since: 2026-12-20
 ---
 
 **Decision, operator 2026-11-21, "for now".** A linked worktree commits on the targeted tests (`scripts/with-slot.sh cargo test`). It runs the full gate once, at integration, on the branch rebased onto the current `experiments` tip, before `git merge --ff-only`. The shared checkout is unchanged. Landed on `experiments` in `f7852c214` and `ac236872e`.
@@ -85,3 +87,7 @@ Read with `python3 -I scripts/gate_runs.py --kind linked` (282 runs): first runs
 **Causes, read 2026-12-08 (weak coverage).** `gate.sh` prints a `GATE FAILURES (names only…)` block for a red lane, but the pool log keeps none of it. I scanned the 584 transcripts of the Claude profiles that changed since 2026-11-27 for that block: 7 blocks survive, against 33 red candidates in that period, so 26 or more have no recorded cause. The 7 blocks name 3 failures: `prompts::tests::claude_md_stays_within_its_byte_budget`, `committed_paths::no_tracked_script_hardcodes_a_personal_home_path` and `librarian::tools::append_entry::taxonomy_recipes::every_taxonomy_append_entry_recipe_is_one_the_code_accepts`. All three test the state of the shared tree, not of the branch, which fits the earlier reading that peers' defects cause many reds; I did not tie any block to a run in the pool log, so this is a pattern, not a count. Consequence: the rate of 41% cannot be split into branch defects, peer defects and machine reds from the data kept today. **Proposal for the operator:** make `gate.sh` write the failing test names, which it already computes for the `GATE FAILURES` block, into the `result` line of the pool log, so that `gate_runs.py` can print them. Without it, the revisit condition "the red rate rises" has a number but no meaning.
 
 **Instrument change, 2026-12-08 (a9c0a73c7, merged on experiments, not pushed).** The `result` line of the pool log now ends with a `failed` field: the first five names per red lane (lean and default, with their doctests), as `gate_failure_digest` prints them, cut at 1200 characters; `gate_runs.py` prints it after a red row. Runs written before this change have no names, so the 130 candidates counted above stay without a cause. Python, fmt and clippy reds get no name. Verified: gate on the rebased branch green (LEAN, DEFAULT, CLIPPY, FMT exit 0, Python light lane green), `tests/gate-slot.sh` 678 passed (AB5, AB6 new), 51 Python tests passed. After about ten new integrations, read the reds with `python3 -I scripts/gate_runs.py --kind linked` and write the causes here.
+
+## Closed
+
+**Superseded by:** [[2026-12-20-the-full-gate-runs-once-per-release-on-experiments-a-branch]]
