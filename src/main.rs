@@ -339,6 +339,11 @@ enum Commands {
     /// `codescout box target [--json]` names the branch finished work merges into: the `target` of
     /// table `[branch]` in `.codescout/box/roles.toml`, else the branch `origin/HEAD` names, else none.
     ///
+    /// `codescout box relayout [--to <ref>] [--apply] [--json]` replays on this branch the moves of
+    /// `docs/boxes/moves.toml` at `<ref>` (default: the target branch), so the branch merges into it.
+    /// `codescout box merge-entry <base> <ours> <theirs> [<path>]` is a git merge driver for box
+    /// entries. `codescout box help relayout` and `codescout box help merge-entry` print their usage.
+    ///
     /// `codescout box migrate [--mapping <file>] [--apply] [--json]` moves the old tracker layout
     /// `docs/trackers/<lifecycle>/<key>/` to `docs/boxes/<box>/<key>/` and rewrites its citations.
     /// Without `--apply` it is a dry run that writes nothing; `--apply` commits nothing and prints
