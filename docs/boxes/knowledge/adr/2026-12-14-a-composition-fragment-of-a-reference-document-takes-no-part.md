@@ -1,14 +1,15 @@
 ---
 kind: entry
-status: proposed
+status: adopted
 title: A composition fragment of a reference document takes no Part of line
+closed: 2026-12-20
 confidence: med
 created: 2026-12-14
 entry_kind: proposal
 log:
 - '2026-12-14 proposed created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
-revisit_by: 2026-12-28
-status_since: 2026-12-14
+- '2026-12-20 proposed -> adopted codescout:f15b9203-02f0-428e-ac81-156fa0824b45'
+status_since: 2026-12-20
 ---
 
 **Decision:** A `fragment` entry of `context-engineering/composition` may omit `**Part of:**` when its segment sits in a prompt file that no model receives (a reference document: `iron-laws-detail.md`, `librarian-runtime.md`, `scripting.md`). No graph code changes; the readme names `Part of` as optional for that case, and the three files then migrate like the others.
@@ -29,4 +30,10 @@ status_since: 2026-12-14
 
 **Revisit-when:** A delivery path appears for one of the three files: add its surface entry and the `Part of` lines.
 
+**Adopted as:** [[2026-12-20-a-composition-fragment-of-a-reference-document-may-omit-its]], with one change: its evidence is re-read on 2026-12-20 (the rule now lives in the context-composition template readme, and the 3000-byte budget no longer applies).
+
 **Evidence:** `docs/boxes/context-engineering/composition/scripts/check.py` (the drift finding), `docs/boxes/context-engineering/composition/scripts/compose.py` (`providers`), `src/prompts/README.md` ("reference documents"), `src/tools/guide.rs` (`an_internal_topic_named_exactly_is_refused`).
+
+## Closed
+
+Adopted by the operator on 2026-12-20 (review terminal) as the decision named in the Adopted-as line. Not implemented yet: the template readme sentence and the migration of the 68 segments are the follow-up in runtime/residuals 2026-12-14-prompt-text-in-the-box-follow-ups-after-the-2026-12-14.
