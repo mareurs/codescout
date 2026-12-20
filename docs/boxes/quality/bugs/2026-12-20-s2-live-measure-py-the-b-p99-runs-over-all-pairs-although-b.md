@@ -1,17 +1,20 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 's2_live_measure.py: the (b) p99 runs over all pairs although (b) now averages over the pairs that got a delivery, and three lines still print the rule of 2026-11-24'
+anchors:
+- docs/research/data/2026-11-24-s2-delivery-replay/s2_live_measure.py sha256:7509beada43fa433cb9b2d7383c53e9ea703c40ec93aba9ce9717fb6c4db3052
+closed: 2026-12-20
 created: 2026-12-20
 entry_kind: bug
 log:
 - '2026-12-20 open created codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
+- '2026-12-20 open -> landed codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
+- '2026-12-20 landed -> fixed codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
 related:
 - knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a
 severity: low
 status_since: 2026-12-20
-anchors:
-- docs/research/data/2026-11-24-s2-delivery-replay/s2_live_measure.py sha256:7509beada43fa433cb9b2d7383c53e9ea703c40ec93aba9ce9717fb6c4db3052
 ---
 
 **Summary.** The S2 recipe of the repo-memories ADR prints figures that no longer match the rule it measures. Who reads the script's output at the S2 ruling (earliest 2026-12-22 16:00 UTC, likely around 2027-01-10) can read a wrong tail figure or a dead threshold.
@@ -37,3 +40,8 @@ anchors:
 **Tests added.** None; a research script with no test suite.
 
 **Resume.** Fix before the S2 ruling is read, and re-read the ADR's quoted p99 against the corrected line.
+
+## Fix provenance
+
+- **SHA:** `5f780a8f692db6b315fd40cc73e6c376a0a5a7cf` (`experiments`)
+- **patch-id:** `2ba4c090d7b13654ce90265d7d19b0b127428351`
