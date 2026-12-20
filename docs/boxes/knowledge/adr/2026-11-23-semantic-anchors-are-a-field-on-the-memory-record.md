@@ -4,8 +4,8 @@ status: accepted
 title: Semantic anchors are a field on the memory record
 anchors:
 - src/retrieval/memory_payload.rs sha256:d5ff985c1f6b6c773c93adcfb3e0875c90586637ce35f574941a38969e58ee47
-- src/tools/memory/mod.rs#cross_embed_memory sha256:bff7b8059f54b2c14a1c85408b86ec8c40fb854cfabd5ecf4f348c8a72da6c0b
-- src/tools/memory/mod.rs#find_semantic_anchors sha256:b7a21fdd0ced455ffe3747711dfa6177834187f10f28df5f51c7ea8fcf59019c
+- src/tools/memory/mod.rs#cross_embed_memory sha256:41fc31b8c2124ba5ac3db027f7c50328b7ad56bd2301d2232f685fa0080730a8
+- src/tools/memory/mod.rs#find_semantic_anchors sha256:b11254728c286aaa07cd62651a31d01c0dd7518f7f9f6271b257fb4eb467ffda
 - src/memory/semantic_store.rs#SemanticMemoryStore sha256:69189199e71ff676c8c1e1973e400dcb9cd39d6b55ffcd82fbeee0e1a90f4127
 confidence: high
 created: 2026-11-23
@@ -14,8 +14,9 @@ log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-27 accepted confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+- '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: migrated from docs/adrs/2026-05-13-semantic-anchors-qdrant-payload.md on 2026-11-23
-status_since: 2026-11-27
+status_since: 2026-12-20
 ---
 
 **Decision:** The semantic anchors of a memory (the code files its content is about) are a field of the memory record, `SemanticMemory.anchors`, written with the memory in the same upsert. There is no separate anchor table, and an anchor carries no hash.
@@ -48,3 +49,5 @@ status_since: 2026-11-27
 ## Reaffirmed
 
 2026-11-27: Checked at the bytes on 2026-11-28. The decision holds. MemoryAnchor is { path } with no hash, and SemanticMemory.anchors is serde(default). cross_embed_memory finds the anchors first, turns a failure into a warning with an empty list, then does one upsert. find_semantic_anchors still excludes markdown, reranks, keeps one anchor per file, thresholds on rerank_score then the fused score, and leaves out path-anchor files. The default min similarity is 0.1, and top_n is 10. Both backends filter anchor_path over anchors[].path (Qdrant condition in retrieval/memory.rs:191; sqlite-vec in sqlite_semantic_store.rs:248). No semantic_anchors table exists. Changes since 2026-11-23 do not touch the decision: the anchor query is a prefix of the content that fits the embedder budget, and SearchOpts carries two new fields set to their defaults (archived, exclude_paths).
+
+2026-12-20: Checked at the bytes. The decision holds: the anchors are found first and written with the memory in one upsert. Changed in `cross_embed_memory`: the call resolves two keys (`semantic_keys_at`); the anchor search reads the code index under the main checkout's key, where a worktree's files are, and the memory row keeps the worktree's own key as `project_id`. `find_semantic_anchors` sets one new `SearchOpts` field to its default (`path: None`).
