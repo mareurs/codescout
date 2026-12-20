@@ -3,17 +3,18 @@ kind: entry
 status: accepted
 title: A read keeps the handle it reads, and one real file has one handle, in a pool with a byte budget
 anchors:
-- src/tools/output_buffer.rs#OutputBuffer/store_file_inner sha256:eeab5e7a4ff6acb294276080bc1ea21f9ddaa02915ad15d642e28fda485d0337
+- src/tools/output_buffer.rs#OutputBuffer/store_file_inner sha256:d634a3e8de7918d84390062dc6723d9c75c3ebebc25ee5729e998d076dc0eca7
 - src/tools/output_buffer.rs#OutputBuffer/entry_cap sha256:1cfa77358caf622fc5b1a7a062c052e484179e4e671025b387b1a6ea7c6b2196
 - src/tools/output_buffer.rs#MAX_POOL_BYTES sha256:5e3881f514322bd0f7c2b5e8d7ec071db895696e899d62b5b92417e2bb9ddad9
-- src/tools/read_file.rs#read_from_buffer sha256:8958e7f084fb783c9354ba6cf32f88112360cda01aea3e99100ff5048f5b70dc
+- src/tools/read_file.rs#read_from_buffer sha256:66fbedf237e672f92bb87eea4618a65ba1af8c846fd48d5aff802e5cbdd6f36a
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: migrated from docs/adrs/2026-10-08-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one-handle.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-12-20
 ---
 
 **Decision:** A read keeps the handle it reads, and one real file has one handle: a read of a buffer ref (`@cmd_*`, `@file_*`, `@tool_*`) answers with that ref and its own line numbers and makes no buffer, and every read of one real file (whole, a line range, a markdown section, through `read_file` or `read_markdown`) answers with the file's one live `@file_*` handle, found by its source path and updated in place when the file changed; the pool that holds the handles has a hard byte budget.
@@ -51,3 +52,7 @@ status_since: 2026-11-23
 **2026-10-09: the pool has a hard byte budget.** `BufferInner.total_bytes` counts `stdout` plus `stderr` of every entry and changes only through four helpers and the drift recount in `make_room_locked`, under the pool's one lock. The ceiling is 128 MiB (`MAX_POOL_BYTES`), default and maximum, chosen; `with_byte_limit` can only lower it, clamped to [1 MiB, 128 MiB]. One entry holds at most half the limit (ruling R-A: an entry of the whole limit was evicted by the next small store, and the caller got the wrong cause). A store that would pass the limit first demotes least-recently-used whole-file entries (the text is dropped; id, path, stamp and hash stay); only a store whose text exists nowhere else then evicts `@cmd_*`, `@tool_*` and snapshot entries. The text of a whole file never evicts anything, and a read of a demoted handle takes the text from disk without putting it back. The disk is read with the pool unlocked. An entry bigger than its share is stored as a marked prefix of whole lines (`buffer_truncated` on every later read), and the refusal for a gone handle names the 50-handle cap, the byte limit and a deleted file.
 
 **2026-10-10: a read applies only to a settled entry.** The entry's state (stamp, demoted, hash) is taken under the lock before the disk is read, and the read applies when it is unchanged, or changed only to describe the text just read. A read that saw a resident entry never applies to one demoted meanwhile. `resolve` reads a file at most `RESOLVE_READS` (3) times and then serves the text it read without storing it; the once-only refresh notice is consumed only when the served text is the entry's own.
+
+## Reaffirmed
+
+2026-12-20: Checked at the bytes. The decision holds. Each changed anchor gained one argument and nothing else: `store_file_inner` passes `false` to the entry constructor (the lower-bound flag of a cut capture, 9cc79c8b0), and `read_from_buffer` passes `input` to `requested_line_range` (defb4481b). `entry_cap` and `MAX_POOL_BYTES` are unchanged.
