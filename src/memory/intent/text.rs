@@ -41,6 +41,8 @@ pub(crate) struct SectionChange {
     pub content: String,
     pub old_section: String,
     pub new_section: String,
+    /// The text the write actually changed or inserted; only anchors cited here are re-hashed.
+    pub touched_text: String,
 }
 
 /// Appends `text` as a new paragraph at the end of the section `subject`. When no such section
@@ -51,7 +53,7 @@ pub(crate) fn append_to_section(doc: &str, subject: &str, text: &str) -> Result<
         Located::Found(found) => {
             let content = splice_paragraph(doc, &found.range, text)?;
             keep_whole(doc, &content, &found.range, "text added to section", text)?;
-            Ok(change(doc, content, &found.range))
+            Ok(change(doc, content, &found.range, text.to_string()))
         }
         Located::Missing { .. } => append_new_section(doc, subject, text),
     }
@@ -67,7 +69,9 @@ pub(crate) fn replace_section(doc: &str, subject: &str, text: &str) -> Result<Se
     };
     let content = splice_body(doc, &found.range, text)?;
     keep_whole(doc, &content, &found.range, "new body of section", text)?;
-    Ok(change(doc, content, &found.range))
+    let mut changed = change(doc, content, &found.range, String::new());
+    changed.touched_text = changed.new_section.clone();
+    Ok(changed)
 }
 
 /// Replaces `old_string` by `new_string` inside the section `subject`. `old_string` must occur
@@ -87,7 +91,12 @@ pub(crate) fn edit_in_section(
         "`new_string` for section",
         new_string,
     )?;
-    Ok(change(doc, content, &found.range))
+    Ok(change(
+        doc,
+        content,
+        &found.range,
+        format!("{old_string}\n{new_string}"),
+    ))
 }
 
 /// Removes the section `subject` with its subsections. A missing section is an error, and so is a
@@ -108,6 +117,7 @@ pub(crate) fn drop_section(doc: &str, subject: &str) -> Result<SectionChange> {
         content,
         old_section: section_text(doc, range.heading_line, range.end_line),
         new_section: String::new(),
+        touched_text: String::new(),
     })
 }
 
@@ -436,6 +446,7 @@ fn append_new_section(doc: &str, subject: &str, text: &str) -> Result<SectionCha
     Ok(SectionChange {
         content,
         old_section: String::new(),
+        touched_text: new_section.clone(),
         new_section,
     })
 }
@@ -883,7 +894,7 @@ fn section_text(doc: &str, heading_line: usize, end_line: usize) -> String {
 /// The change from `doc` to `content` for the section `range` located in `doc`. The edits above
 /// all leave every line before the section's heading alone, so the section starts on the same
 /// line in `content`; when that line is no longer a heading the section is gone.
-fn change(doc: &str, content: String, range: &SectionRange) -> SectionChange {
+fn change(doc: &str, content: String, range: &SectionRange, touched_text: String) -> SectionChange {
     let old_section = section_text(doc, range.heading_line, range.end_line);
     let new_section = parse_all_headings(&content)
         .iter()
@@ -894,6 +905,7 @@ fn change(doc: &str, content: String, range: &SectionRange) -> SectionChange {
         content,
         old_section,
         new_section,
+        touched_text,
     }
 }
 
