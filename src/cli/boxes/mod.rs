@@ -2230,6 +2230,58 @@ mod tests {
         }
     }
 
+    /// `check` reads no flag of its own; only a box's `check.py` reads the words after it. A box with no
+    /// script dropped them with no line, so `check --bogus` looked like the check that was asked for;
+    /// it now says what it ignored, as `list` does. A call with no extra word gets no such note.
+    /// docs/boxes/quality/frictions/2026-12-20-box-check-drops-an-unknown-flag-or-word-silently-where-box.md
+    #[tokio::test]
+    async fn check_says_which_words_it_ignored_when_the_box_has_no_check_script() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let out = drive(
+            &root,
+            "new",
+            "worklog",
+            &["harness/evals/recon", "--title", "r"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "new: {}", out.stdout);
+        let ignored_notes = |out: &Outcome| -> Vec<String> {
+            let json: serde_json::Value = serde_json::from_str(out.stdout.trim())
+                .unwrap_or_else(|e| panic!("not one JSON object ({e}):\n{}", out.stdout));
+            json["notes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str())
+                .filter(|n| n.starts_with("ignored "))
+                .map(str::to_string)
+                .collect()
+        };
+
+        let plain = drive(&root, "recon", "check", &["--json"]).await;
+        assert_eq!(
+            ignored_notes(&plain),
+            Vec::<String>::new(),
+            "{}",
+            plain.stdout
+        );
+
+        let out = drive(&root, "recon", "check", &["--bogus", "word", "--json"]).await;
+        assert_eq!(out.code, plain.code, "{}", out.stdout);
+        let notes = ignored_notes(&out);
+        assert_eq!(
+            notes.len(),
+            1,
+            "one note names every ignored word:\n{}",
+            out.stdout
+        );
+        assert!(
+            notes[0].starts_with("ignored --bogus word: `check` takes no argument"),
+            "{}",
+            out.stdout
+        );
+    }
+
     /// An agent writes the entry after the collection three ways: `show <collection> <entry>`,
     /// `show <collection>/<entry>` and `<collection>/<entry> show`. Each names one collection and one
     /// entry, so each shows that entry and says how it was read; before, each was refused, and the
