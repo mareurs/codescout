@@ -16,7 +16,7 @@ tool: codescout
 
 ## Evidence (auto)
 
-- row 425373 · call:box overseer/design/list · - · 2026-12-20 06:10:51.847 · exit code 2: no collection "overseer/design" has a readme under docs/boxes/<box>/; pass the address or the name of an existing collection, as `codescout box` lists them
+- row 425373 · call:box <collection>/list · - · 2026-12-20 06:10:51.847 · exit code 2: no collection "<collection>" has a readme under docs/boxes/<box>/; pass the address or the name of an existing collection, as `codescout box` lists them
 
 ## Now
 

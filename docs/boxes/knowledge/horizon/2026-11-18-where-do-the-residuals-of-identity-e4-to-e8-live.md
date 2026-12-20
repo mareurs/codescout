@@ -32,4 +32,4 @@ when: now
 
 ## Closed
 
-Operator decision, 2026-12-20: dropped. The identity series ended (E8-5 deleted the catalog; E8-8 landed on experiments on 2026-12-07), so the split between the CLI and the MCP server that made this urgent is gone. residuals gets no identity direction. The series' open items are six minors, (a) to (f), in the NEXT list of the E8-8 paragraph of runtime/work-streams 2026-12-13-artifact-identity-redesign, and stay there. Decision filed in the overseer repository: overseer/design 2026-12-20-the-identity-series-e4-to-e8-gets-no-residuals-direction-its (commit bc33d36e068c).
+Operator decision, 2026-12-20: dropped. The identity series ended (E8-5 deleted the catalog; E8-8 landed on experiments on 2026-12-07), so the split between the CLI and the MCP server that made this urgent is gone. residuals gets no identity direction. The series' open items are six minors, (a) to (f), in the NEXT list of the E8-8 paragraph of runtime/work-streams 2026-12-13-artifact-identity-redesign, and stay there. Decision filed in the operator's decision log: 2026-12-20-the-identity-series-e4-to-e8-gets-no-residuals-direction-its (commit bc33d36e068c).

@@ -19,4 +19,4 @@ Checked 2026-12-15: the ADR `2026-12-14-a-composition-fragment-of-a-reference-do
 
 ## Closed
 
-Operator decision, 2026-12-20 (review terminal): accepted. The proposal is closed adopted as knowledge/adr 2026-12-20-a-composition-fragment-of-a-reference-document-may-omit-its. Decision filed in the overseer repository: overseer/design 2026-12-20-the-operator-adopts-the-codescout-adr-proposal-a-composition (commit 77c148554fc1). The follow-up (template readme sentence, migration of the 68 segments) is in runtime/residuals 2026-12-14-prompt-text-in-the-box-follow-ups-after-the-2026-12-14.
+Operator decision, 2026-12-20 (review terminal): accepted. The proposal is closed adopted as knowledge/adr 2026-12-20-a-composition-fragment-of-a-reference-document-may-omit-its. Decision filed in the operator's decision log: 2026-12-20-the-operator-adopts-the-codescout-adr-proposal-a-composition (commit 77c148554fc1). The follow-up (template readme sentence, migration of the 68 segments) is in runtime/residuals 2026-12-14-prompt-text-in-the-box-follow-ups-after-the-2026-12-14.

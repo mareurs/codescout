@@ -27,4 +27,4 @@ topics:
 
 ## Closed
 
-Operator decision, 2026-12-20 (review terminal), made blind: rule (b) averages over the pairs that got a delivery; the limit stays 2048 B. Recorded in the ADR 2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a (paragraph of 2026-12-20, later the same day), with the blind run's other lines. Decision filed in the overseer repository: overseer/design "S2 rule (b) of the repo-memories ADR averages over the pairs that got a delivery; ruled blind".
+Operator decision, 2026-12-20 (review terminal), made blind: rule (b) averages over the pairs that got a delivery; the limit stays 2048 B. Recorded in the ADR 2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a (paragraph of 2026-12-20, later the same day), with the blind run's other lines. Decision filed in the operator's decision log: "S2 rule (b) of the repo-memories ADR averages over the pairs that got a delivery; ruled blind".
