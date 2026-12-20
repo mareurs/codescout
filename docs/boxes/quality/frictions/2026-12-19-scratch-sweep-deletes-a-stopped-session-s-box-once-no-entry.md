@@ -24,4 +24,4 @@ tool: box
 
 ## Now
 
-Fixed on `experiments` in commits `1a804a237` and `d87cada1b`: `sweep_one` keeps dead scratch boxes containing closed entries (unlisted) until `SCRATCH_TTL_DAYS` (14 days), while still removing empty boxes after the fresh guard and terminal boxes at TTL. Pending targeted Rust test run, clippy, and rebuild verification.
+Fixed on `experiments` in commits `1a804a237` and `d87cada1b`: `sweep_one` keeps dead scratch boxes containing closed entries (unlisted) until `SCRATCH_TTL_DAYS` (14 days), while still removing empty boxes after the fresh guard and terminal boxes at TTL. Verified on `3edcb9ad3`: `cargo test --lib` (782 passed, 0 failed), `cargo test --test cli_box -- core_promote` (4 passed, 0 failed), `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Release binary rebuilt at 2026-12-20 21:05; pending `scripts/friction-probe.py` re-measurement for `fixed-verified`.

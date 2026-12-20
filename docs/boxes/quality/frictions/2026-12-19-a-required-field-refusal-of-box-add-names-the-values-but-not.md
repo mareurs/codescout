@@ -18,4 +18,4 @@ No detail given.
 
 ## Now
 
-Fixed on `experiments` in commit `99df043b2`: missing required fields in `box add` and `box promote` now print a concrete `--<field> <value>` flag hint (with an example enum value when applicable) via shared `required_field_flag_hint`. Pending targeted Rust test run, clippy, and rebuild verification.
+Fixed on `experiments` in commit `99df043b2` (test fixture fixed in `7b097165a`, `3c4c5daff`): missing required fields in `box add` and `box promote` now print a concrete `--<field> <value>` flag hint (with an example enum value when applicable) via shared `required_field_flag_hint`. Verified on `3edcb9ad3`: `cargo test --lib` (782 passed, 0 failed), `cargo test --test cli_box -- core_promote` (4 passed, 0 failed), `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Release binary rebuilt at 2026-12-20 21:05; pending `scripts/friction-probe.py` re-measurement for `fixed-verified`.

@@ -18,4 +18,4 @@ No detail given.
 
 ## Now
 
-Fixed on `experiments` in commit `d70e37618`: `SectionChange::touched_text` scopes `update_anchors_on_section_write` so `memory edit` only re-hashes anchors cited in `old_string`/`new_string` (and `memory add` only those in the appended text), leaving untouched anchors stale until explicitly reviewed. Pending targeted Rust test run, clippy, and rebuild verification.
+Fixed on `experiments` in commit `d70e37618`: `SectionChange::touched_text` scopes `update_anchors_on_section_write` so `memory edit` only re-hashes anchors cited in `old_string`/`new_string` (and `memory add` only those in the appended text), leaving untouched anchors stale until explicitly reviewed. Verified on `3edcb9ad3`: `cargo test --lib` (782 passed, 0 failed), `cargo test --test cli_box -- core_promote` (4 passed, 0 failed), `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Release binary rebuilt at 2026-12-20 21:05; pending `scripts/friction-probe.py` re-measurement for `fixed-verified`.

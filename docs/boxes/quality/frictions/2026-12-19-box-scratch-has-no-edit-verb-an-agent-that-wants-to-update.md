@@ -18,4 +18,4 @@ No detail given.
 
 ## Now
 
-Fixed on `experiments` in commits `92a13d531` and `d87cada1b`: added `scratch edit <entry> [--old T --new T]... [--title T] [--text body|old|new -]` to `src/cli/boxes/scratch.rs` with unit tests. Pending targeted Rust test run, clippy, and rebuild verification.
+Fixed on `experiments` in commits `92a13d531` and `d87cada1b` (clippy fix in `3edcb9ad3`): added `scratch edit <entry> [--old T --new T]... [--title T] [--text body|old|new -]` to `src/cli/boxes/scratch.rs` with unit tests. Verified on `3edcb9ad3`: `cargo test --lib` (782 passed, 0 failed), `cargo test --test cli_box -- core_promote` (4 passed, 0 failed), `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Live binary (`2026-12-20 21:05`) lists `edit` in `codescout box scratch help`; pending `scripts/friction-probe.py` re-measurement for `fixed-verified`.

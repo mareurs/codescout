@@ -18,4 +18,4 @@ No detail given.
 
 ## Now
 
-Fixed on `experiments` in commits `272243d93` and `d87cada1b`: `box edit --text body SOURCE` (and JSON `{"body": "..."}`) replaces the entry's full body while keeping frontmatter and key; lone `--text -` stays refused on `edit` per ADR `2026-11-23-a-box-verb-does-what-the-agent-meant`. Pending targeted Rust test run, clippy, and rebuild verification.
+Fixed on `experiments` in commits `272243d93` and `d87cada1b` (test fixture fixed in `fc0434366`): `box edit --text body SOURCE` (and JSON `{"body": "..."}`) replaces the entry's full body while keeping frontmatter and key; lone `--text -` stays refused on `edit` per ADR `2026-11-23-a-box-verb-does-what-the-agent-meant`. Verified on `3edcb9ad3`: `cargo test --lib` (782 passed, 0 failed), `cargo test --test cli_box -- core_promote` (4 passed, 0 failed), `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Release binary rebuilt at 2026-12-20 21:05; pending `scripts/friction-probe.py` re-measurement for `fixed-verified`.

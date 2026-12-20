@@ -18,4 +18,4 @@ No detail given.
 
 ## Now
 
-Fixed on `experiments` in commits `df3f94403`, `59477d87e`, and `d87cada1b`: `promote` preserves the full source title and retries with a clean `-2` (`-3`, ...) `extra.fixed_stem` suffix on same-day key collision. ADR `2026-11-23-a-box-verb-does-what-the-agent-meant` amended. Pending targeted Rust test run, clippy, and rebuild verification.
+Fixed on `experiments` in commits `df3f94403`, `59477d87e`, `d87cada1b`, and `de5f8d61f` (test & clippy fixes in `fc0434366`, `3edcb9ad3`): `promote` preserves the full source title and retries with a clean `-2` (`-3`, ...) `extra.fixed_stem` suffix on same-day key collision. ADR `2026-11-23-a-box-verb-does-what-the-agent-meant` amended. Verified on `3edcb9ad3`: `cargo test --lib` (782 passed, 0 failed), `cargo test --test cli_box -- core_promote` (4 passed, 0 failed), `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Release binary rebuilt at 2026-12-20 21:05; pending `scripts/friction-probe.py` re-measurement for `fixed-verified`.

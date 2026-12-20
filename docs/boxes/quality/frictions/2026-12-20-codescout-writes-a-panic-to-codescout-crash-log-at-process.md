@@ -20,4 +20,4 @@ tool: codescout
 
 ## Now
 
-Fixed on `experiments` in commit `043bd240d`: isolated `current_thread` runtimes + `shutdown_background()` in `concept_search/attach.rs::run_with_timeout` and `server.rs::record_refusal_row` prevent outer runtime shutdown from waking timers at `tokio/runtime/time/entry.rs:602`. Regression test added. Pending targeted Rust test run, clippy, and rebuild verification.
+Fixed on `experiments` in commit `043bd240d`: isolated `current_thread` runtimes + `shutdown_background()` in `concept_search/attach.rs::run_with_timeout` and `server.rs::record_refusal_row` prevent outer runtime shutdown from waking timers at `tokio/runtime/time/entry.rs:602`. Regression test added. Verified on `3edcb9ad3`: `cargo test --lib` (782 passed, 0 failed), `cargo test --test cli_box -- core_promote` (4 passed, 0 failed), `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Release binary rebuilt at 2026-12-20 21:05; pending `scripts/friction-probe.py` re-measurement for `fixed-verified`.

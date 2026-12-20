@@ -18,4 +18,4 @@ No detail given.
 
 ## Now
 
-Fixed on `experiments` in commit `64a7c2273`: `scratch --session <id> list` now returns exit 0 with an empty list and names the session and checked boxes directory (text and `--json`). Non-list verbs keep refusing with exit 2. Pending targeted Rust test run, clippy, and rebuild verification.
+Fixed on `experiments` in commit `64a7c2273` (test helper fix in `fc0434366`): `scratch --session <id> list` now returns exit 0 with an empty list and names the session and checked boxes directory (text and `--json`). Non-list verbs keep refusing with exit 2. Verified on `3edcb9ad3`: `cargo test --lib` (782 passed, 0 failed), `cargo test --test cli_box -- core_promote` (4 passed, 0 failed), `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Smoke-tested live on text and `--json` (exit 0); pending `scripts/friction-probe.py` re-measurement for `fixed-verified`.
