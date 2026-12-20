@@ -2077,12 +2077,18 @@ fn sweep_one(
         if !expire {
             return None;
         }
+        let old = age.unwrap_or_default().as_secs() >= SCRATCH_TTL_DAYS * 86_400;
         if open.is_empty() {
+            // Keep boxes with closed entries unlisted until the 14-day TTL so closed entries and
+            // their close reasons remain auditable for the documented retention window. An empty
+            // box (no entries at all) can be removed once past the fresh guard.
+            if !all.is_empty() && !old {
+                return None;
+            }
             return Some((0, remove_box(&dir, ScratchAction::RemovedTerminal)));
         }
         // Plans only. A session the registry cannot vouch for (a Codex thread) may still run and
         // use its plan: its box stays, unlisted, until it is `SCRATCH_TTL_DAYS` old.
-        let old = age.unwrap_or_default().as_secs() >= SCRATCH_TTL_DAYS * 86_400;
         if alive != Liveness::Dead && !old {
             return None;
         }
@@ -4642,13 +4648,20 @@ mod expiry_tests {
         assert!(e.dir("s-1").is_dir());
     }
 
-    // mutation: count a terminal entry as open, or drop the removal.
+    // mutation: remove a terminal box before TTL, or keep it past TTL, or keep an empty box.
     #[tokio::test]
-    async fn a_dead_box_with_only_terminal_entries_is_removed() {
+    async fn a_dead_box_with_only_terminal_entries_is_kept_until_ttl_then_removed() {
         let e = E::new();
         let key = e.add("s-1", "Done").await;
         e.close("s-1", &key).await;
         e.age("s-1", 2 * 3_600);
+        // Before 14 days: kept silently so closed entries and reasons stay auditable.
+        assert_eq!(e.sweep(None, &dead), Vec::new());
+        assert!(e.dir("s-1").is_dir());
+        assert!(!e.boxes().join(EXPIRED_LOG).exists());
+
+        // At 14 days: removed cleanly, still nothing written to expired.log.
+        e.age("s-1", SCRATCH_TTL_DAYS * DAY);
         let lines = e.sweep(None, &dead);
         assert_eq!(
             lines,
@@ -4663,6 +4676,27 @@ mod expiry_tests {
             !e.boxes().join(EXPIRED_LOG).exists(),
             "a terminal box drops nothing"
         );
+    }
+
+    #[tokio::test]
+    async fn an_empty_dead_box_is_removed_after_the_fresh_guard() {
+        let e = E::new();
+        // Create and remove the entry so the box exists with zero entries.
+        let dir = e.dir("s-empty").join(COLLECTION_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let readme = "---\ntitle: s-empty\nlifetime: scratch\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
+        std::fs::write(dir.join("readme.md"), readme).unwrap();
+        e.age("s-empty", 2 * 3_600);
+        let lines = e.sweep(None, &dead);
+        assert_eq!(
+            lines,
+            [ScratchLine {
+                session: "s-empty".into(),
+                open: 0,
+                action: ScratchAction::RemovedTerminal,
+            }]
+        );
+        assert!(!e.dir("s-empty").exists());
     }
 
     // mutation: count a plan as open, or report the removal of a plan-only box.
