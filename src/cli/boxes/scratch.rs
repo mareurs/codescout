@@ -454,18 +454,40 @@ impl Scratch<'_> {
         self.readme().is_file()
     }
 
-    /// The answer for a verb on a session that has no box: `list` of the own session is an empty
-    /// list; anything else is refused with the next step.
+    /// The answer for a verb on a session that has no box: `list` is an empty list naming the
+    /// scope checked; anything else is refused with the next step.
     fn missing(&self, list: bool) -> Outcome {
         let add = "codescout box scratch add --title <t>";
-        if self.own && list {
+        if list {
+            if self.own {
+                let stdout = if self.json {
+                    format!(
+                        "{}\n",
+                        json!({"shown": true, "key": SCRATCH, "entries": []})
+                    )
+                } else {
+                    format!("no scratch box for this session yet; {add} makes it\n")
+                };
+                return Outcome { code: 0, stdout };
+            }
+            let boxes = self.dir.parent().unwrap_or(self.dir);
             let stdout = if self.json {
                 format!(
                     "{}\n",
-                    json!({"shown": true, "key": SCRATCH, "entries": []})
+                    json!({
+                        "shown": true,
+                        "key": SCRATCH,
+                        "session": self.id,
+                        "entries": [],
+                        "note": format!("session {} has no scratch box (checked {})", self.id, boxes.display())
+                    })
                 )
             } else {
-                format!("no scratch box for this session yet; {add} makes it\n")
+                format!(
+                    "no scratch box for session {} (checked {})\n",
+                    self.id,
+                    boxes.display()
+                )
             };
             return Outcome { code: 0, stdout };
         }
@@ -3570,12 +3592,45 @@ mod tests {
         let other = t
             .call(&session("s-1"), &["list", "--session", "s-9"], "")
             .await;
-        assert_eq!(other.code, 2, "{other:?}");
+        assert_eq!(other.code, 0, "{other:?}");
         assert!(
-            other
+            other.stdout.contains("no scratch box for session s-9")
+                && other.stdout.contains("(checked "),
+            "{other:?}"
+        );
+        let other_json = t
+            .call(&session("s-1"), &["list", "--session", "s-9", "--json"], "")
+            .await;
+        assert_eq!(other_json.code, 0, "{other_json:?}");
+        let parsed: Value = serde_json::from_str(&other_json.stdout).unwrap();
+        assert_eq!(parsed["shown"], json!(true), "{parsed}");
+        assert_eq!(parsed["session"], json!("s-9"), "{parsed}");
+        assert_eq!(parsed["entries"], json!([]), "{parsed}");
+        assert!(
+            parsed["note"]
+                .as_str()
+                .is_some_and(|n| n.contains("s-9") && n.contains("(checked ")),
+            "{parsed}"
+        );
+        let other_show = t
+            .call(&session("s-1"), &["show", "x", "--session", "s-9"], "")
+            .await;
+        assert_eq!(other_show.code, 2, "{other_show:?}");
+        assert!(
+            other_show
                 .stdout
                 .starts_with("NOT DONE — session s-9 has no scratch box"),
-            "{other:?}"
+            "{other_show:?}"
+        );
+        let other_end = t
+            .call(&session("s-1"), &["end", "--session", "s-9"], "")
+            .await;
+        assert_eq!(other_end.code, 2, "{other_end:?}");
+        assert!(
+            other_end
+                .stdout
+                .starts_with("NOT DONE — session s-9 has no scratch box"),
+            "{other_end:?}"
         );
         let unknown = t.call(&session("s-1"), &["frobnicate"], "").await;
         assert_eq!(unknown.code, 2, "{unknown:?}");
