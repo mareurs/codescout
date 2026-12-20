@@ -194,6 +194,20 @@ pub fn orphaned_running_jobs(
     handle: &str,
     is_alive: impl Fn(u32) -> bool,
 ) -> Vec<JobRecord> {
+    let mut found = running_records_of_dead_servers(dir, handle, &is_alive);
+    found.retain(|r| r.job_pid.is_some_and(&is_alive));
+    found
+}
+
+/// The `running` records of `handle` whose server is gone, newest first, read only from an
+/// owner-only `dir` ([`is_private_dir`]). A record whose server is alive belongs to another session
+/// that issued the same handle number, so it is not listed. The two lookups above and below filter
+/// this on the job.
+fn running_records_of_dead_servers(
+    dir: &Path,
+    handle: &str,
+    is_alive: &impl Fn(u32) -> bool,
+) -> Vec<JobRecord> {
     if !is_private_dir(dir) {
         return Vec::new();
     }
@@ -206,13 +220,29 @@ pub fn orphaned_running_jobs(
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
         .filter_map(|p| read_record(&p))
         .filter(|r| {
-            r.handle == handle
-                && r.state == RecordState::Running
-                && !is_alive(r.server_pid)
-                && r.job_pid.is_some_and(&is_alive)
+            r.handle == handle && r.state == RecordState::Running && !is_alive(r.server_pid)
         })
         .collect();
     found.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    found
+}
+
+/// The background jobs of `handle` that ended while no server ran, newest first.
+///
+/// Only a live server writes `exited` or `failed` (`JobRecord::finish`), so a job that ends after
+/// its server is gone leaves its record `running` with a dead job pid, and the next server's
+/// `sweep_stale` removes the record and the log later. A caller whose `@bg_N` handle has expired
+/// would otherwise be told only to re-run, and would start a second copy of a job that is over. A
+/// record is listed when it names `handle`, says `running`, its server is gone and its job is gone
+/// too (`!is_alive(job_pid)`); one with no `job_pid` cannot be checked and is not listed. The exit
+/// code of such a job was never recorded. A job that still runs is [`orphaned_running_jobs`]'s.
+pub fn ended_unrecorded_jobs(
+    dir: &Path,
+    handle: &str,
+    is_alive: impl Fn(u32) -> bool,
+) -> Vec<JobRecord> {
+    let mut found = running_records_of_dead_servers(dir, handle, &is_alive);
+    found.retain(|r| r.job_pid.is_some_and(|pid| !is_alive(pid)));
     found
 }
 
@@ -902,6 +932,112 @@ mod tests {
 
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(orphaned_running_jobs(dir.path(), h, |p| p == 111).is_empty());
+    }
+
+    /// A job that ended while no server ran leaves a `running` record behind: only a live server writes
+    /// `exited` (`JobRecord::finish`), and the next server's sweep removes the record and the log later.
+    /// An expired handle needs to learn that this job is over and where its log is. Listed: the handle
+    /// asked, `running`, a server that is gone and a job that is gone too, newest first. Not listed: a
+    /// job that lives (`orphaned_running_jobs` names it), a live server's record (another session's),
+    /// a finished record, a record with no job pid (it cannot be judged) and another handle.
+    #[test]
+    fn ended_unrecorded_jobs_lists_only_a_running_record_of_a_dead_server_whose_job_is_dead() {
+        let dir = private_tempdir();
+        let (dead_server, live_server) = (900, 222);
+        let alive = |pid: u32| pid == 111 || pid == 222;
+        let h = "@bg_00000053";
+        let (t0, t1) = ("2026-11-21T10:00:00+00:00", "2026-11-21T11:00:00+00:00");
+        // Listed: two dead jobs of dead servers.
+        seed_job(
+            dir.path(),
+            "a",
+            h,
+            RecordState::Running,
+            dead_server,
+            Some(998),
+            t0,
+        );
+        seed_job(dir.path(), "b", h, RecordState::Running, 901, Some(999), t1);
+        // Excluded, one reason each.
+        seed_job(
+            dir.path(),
+            "c",
+            h,
+            RecordState::Running,
+            dead_server,
+            Some(111),
+            t1,
+        );
+        seed_job(
+            dir.path(),
+            "d",
+            h,
+            RecordState::Running,
+            live_server,
+            Some(999),
+            t1,
+        );
+        seed_job(
+            dir.path(),
+            "e",
+            h,
+            RecordState::Exited,
+            dead_server,
+            Some(999),
+            t1,
+        );
+        seed_job(
+            dir.path(),
+            "f",
+            h,
+            RecordState::Running,
+            dead_server,
+            None,
+            t1,
+        );
+        seed_job(
+            dir.path(),
+            "g",
+            "@bg_00000054",
+            RecordState::Running,
+            dead_server,
+            Some(999),
+            t1,
+        );
+
+        let got = ended_unrecorded_jobs(dir.path(), h, alive);
+        let pids: Vec<Option<u32>> = got.iter().map(|r| r.job_pid).collect();
+        assert_eq!(
+            pids,
+            vec![Some(999), Some(998)],
+            "newest first, and only the two ended jobs"
+        );
+        // The same records split cleanly between the two lookups: no job is in both.
+        let running = orphaned_running_jobs(dir.path(), h, alive);
+        assert_eq!(running.len(), 1);
+        assert!(got.iter().all(|r| r.job_pid != running[0].job_pid));
+    }
+
+    /// The directory is read only when others cannot reach it, as for `orphaned_running_jobs`.
+    #[cfg(unix)]
+    #[test]
+    fn ended_unrecorded_jobs_does_not_read_a_directory_others_can_reach() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = private_tempdir();
+        let h = "@bg_00000053";
+        seed_job(
+            dir.path(),
+            "a",
+            h,
+            RecordState::Running,
+            900,
+            Some(999),
+            "2026-11-21T10:00:00+00:00",
+        );
+        assert_eq!(ended_unrecorded_jobs(dir.path(), h, |_| false).len(), 1);
+
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(ended_unrecorded_jobs(dir.path(), h, |_| false).is_empty());
     }
 
     #[test]
