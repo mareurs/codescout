@@ -16102,6 +16102,34 @@ fn merge_entry_exits_0_1_or_129() {
     assert_eq!(at("o"), high.as_bytes());
 }
 
+// mutation: a merge that cannot write the scratch files of `git merge-file` exits 1 as a conflict,
+// with the whole body between markers and no reason, or writes `<ours>`, or says nothing on stderr.
+#[test]
+fn merge_entry_that_cannot_write_its_scratch_files_exits_129() {
+    let fx = fixture();
+    // An edit inside the body: no rule of appended texts can stand in for git merge-file.
+    let low = lamp_entry("status: open\n", "");
+    let high =
+        lamp_entry("status: open\narea: hall\n", "").replace("flickers.", "flickers at dusk.");
+    for (name, text) in [("b", &low), ("o", &low), ("t", &high)] {
+        std::fs::write(fx.root.join(name), text).unwrap();
+    }
+    // The scratch files go to the folder TMPDIR names, which is not there.
+    let missing = fx.state.path().join("no-such-folder");
+    let words = ["merge-entry", "b", "o", "t", "a.md"];
+    let out = box_command_with(&fx, &fx.root, None, &words, &[("TMPDIR", &missing)])
+        .output()
+        .unwrap();
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(129), "{stderr}");
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(stderr.starts_with("NOT DONE — "), "{stderr}");
+    assert!(stderr.contains("scratch"), "{stderr}");
+    assert!(stderr.contains("a.md is unchanged"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(fx.root.join("o")).unwrap(), low);
+}
+
 // mutation: the merge goes through the steps of a box call (the skeleton, the sweep, the usage
 // row), so it writes in the repository; a refusal goes to stdout or exits 0.
 #[test]

@@ -203,7 +203,7 @@ fn merge_files(
     };
     let (bytes, clean) = match texts {
         Some((b, o, t)) => {
-            let merged = merge_entry(b, o, t);
+            let merged = merge_entry(b, o, t).map_err(|why| (FAILED, why))?;
             (merged.text.into_bytes(), merged.clean)
         }
         None if [&b, &o, &t].into_iter().any(|bytes| is_binary(bytes)) => {
@@ -275,8 +275,9 @@ pub(crate) struct Merged {
 
 /// Merge two versions of one box entry; the caller has checked that both are entries. `ours` is the
 /// branch being merged into: its line ends, its key order and its spelling of an equal value stay.
-/// An empty `base` is no base: both sides added the file.
-pub(crate) fn merge_entry(base: &str, ours: &str, theirs: &str) -> Merged {
+/// An empty `base` is no base: both sides added the file. An error is a merge that could not run,
+/// with its reason.
+pub(crate) fn merge_entry(base: &str, ours: &str, theirs: &str) -> Result<Merged, String> {
     let is_crlf = |text: &str| text.starts_with("---\r\n");
     let lf = |text: &str| {
         if is_crlf(text) {
@@ -287,11 +288,14 @@ pub(crate) fn merge_entry(base: &str, ours: &str, theirs: &str) -> Merged {
     };
     let (b, o, t) = (lf(base), lf(ours), lf(theirs));
     // A frontmatter this driver cannot cut into keys is merged as text.
-    let mut merged = merge_parts(&b, &o, &t).unwrap_or_else(|| merge_text(&b, &o, &t));
+    let mut merged = match merge_parts(&b, &o, &t)? {
+        Some(merged) => merged,
+        None => merge_text(&b, &o, &t)?,
+    };
     if is_crlf(ours) {
         merged.text = merged.text.replace("\r\n", "\n").replace('\n', "\r\n");
     }
-    merged
+    Ok(merged)
 }
 
 /// Whether the frontmatter of `text` says `kind: entry`.
@@ -302,15 +306,20 @@ fn is_entry(text: &str) -> bool {
 
 /// [`merge_entry`] on texts with `\n` line ends; `None` when the frontmatter of one of them cannot
 /// be cut into keys.
-fn merge_parts(base: &str, ours: &str, theirs: &str) -> Option<Merged> {
-    let b = if base.trim().is_empty() {
-        None
-    } else {
-        Some(Doc::read(base)?)
+fn merge_parts(base: &str, ours: &str, theirs: &str) -> Result<Option<Merged>, String> {
+    let docs = || {
+        let b = if base.trim().is_empty() {
+            None
+        } else {
+            Some(Doc::read(base)?)
+        };
+        Some((b, Doc::read(ours)?, Doc::read(theirs)?))
     };
-    let (o, t) = (Doc::read(ours)?, Doc::read(theirs)?);
+    let Some((b, o, t)) = docs() else {
+        return Ok(None);
+    };
     let (keys, keys_clean) = merge_keys(b.as_ref(), &o, &t);
-    let body = merge_body(b.as_ref().map(|d| d.body), o.body, t.body);
+    let body = merge_body(b.as_ref().map(|d| d.body), o.body, t.body)?;
     let end = if o.end.ends_with('\n') || body.text.is_empty() {
         o.end
     } else {
@@ -319,12 +328,12 @@ fn merge_parts(base: &str, ours: &str, theirs: &str) -> Option<Merged> {
     let text = format!("---\n{keys}{end}{}", body.text);
     if keys_clean && !is_entry(&text) {
         // A safety net with no known way in: every block read alone, and must read together.
-        return Some(whole_conflict(ours, theirs));
+        return Ok(Some(whole_conflict(ours, theirs)));
     }
-    Some(Merged {
+    Ok(Some(Merged {
         text,
         clean: keys_clean && body.clean,
-    })
+    }))
 }
 
 /// `ours` and `theirs` between conflict markers, whole.
@@ -350,24 +359,26 @@ fn with_newline(text: &str) -> String {
 }
 
 /// The three-way merge of three texts by `git merge-file`. When git cannot do it, both texts stand
-/// between markers.
-fn merge_text(base: &str, ours: &str, theirs: &str) -> Merged {
-    let merged = (|| {
-        let dir = tempfile::tempdir().ok()?;
-        let file = |name: &str, text: &str| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, text).ok().map(|()| path)
-        };
-        let (b, o, t) = (
-            file("base", base)?,
-            file("ours", ours)?,
-            file("theirs", theirs)?,
-        );
-        let (bytes, clean) = git_merge_file(&b, &o, &t).ok()?;
+/// between markers. Scratch files it cannot write are an error: a conflict would hide the cause.
+fn merge_text(base: &str, ours: &str, theirs: &str) -> Result<Merged, String> {
+    let dir = tempfile::tempdir()
+        .map_err(|e| format!("cannot make a scratch folder for git merge-file: {e}"))?;
+    let file = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text)
+            .map_err(|e| format!("cannot write the scratch file {}: {e}", path.display()))?;
+        Ok::<_, String>(path)
+    };
+    let (b, o, t) = (
+        file("base", base)?,
+        file("ours", ours)?,
+        file("theirs", theirs)?,
+    );
+    let merged = git_merge_file(&b, &o, &t).ok().and_then(|(bytes, clean)| {
         let text = String::from_utf8(bytes).ok()?;
         Some(Merged { text, clean })
-    })();
-    merged.unwrap_or_else(|| whole_conflict(ours, theirs))
+    });
+    Ok(merged.unwrap_or_else(|| whole_conflict(ours, theirs)))
 }
 
 // ---- the frontmatter ----
@@ -802,19 +813,19 @@ fn merge_log(logs: &Logs, ours: &str) -> String {
 // ---- the body ----
 
 /// Merge two bodies. `base` is `None` when the entry has none, and then nothing counts as appended.
-fn merge_body(base: Option<&str>, ours: &str, theirs: &str) -> Merged {
+fn merge_body(base: Option<&str>, ours: &str, theirs: &str) -> Result<Merged, String> {
     // A last line with no newline differs from the same line with one, so every text gets one.
     let (b, o, t) = (
         with_newline(base.unwrap_or_default()),
         with_newline(ours),
         with_newline(theirs),
     );
-    let mut merged = merge_text(&b, &o, &t);
+    let mut merged = merge_text(&b, &o, &t)?;
     if merged.clean {
         let closed = |text: &str| Outline::of(text).closed.len();
         if closed(&merged.text) > closed(&o).max(closed(&t)) {
             // Each side closed the entry at another place of the body.
-            return whole_conflict(&o, &t);
+            return Ok(whole_conflict(&o, &t));
         }
     } else if let Some(text) = base.and_then(|_| join_appended(&b, &o, &t)) {
         merged = Merged { text, clean: true };
@@ -822,7 +833,7 @@ fn merge_body(base: Option<&str>, ours: &str, theirs: &str) -> Merged {
     if merged.clean && !ours.is_empty() && !ours.ends_with('\n') && merged.text.ends_with('\n') {
         merged.text.pop();
     }
-    merged
+    Ok(merged)
 }
 
 /// The places of a body this driver looks at, code fences left out.
@@ -1016,14 +1027,14 @@ mod tests {
     }
 
     fn clean(base: &str, ours: &str, theirs: &str) -> String {
-        let m = merge_entry(base, ours, theirs);
+        let m = merge_entry(base, ours, theirs).unwrap();
         assert!(m.clean, "{}", m.text);
         assert!(!m.text.contains("<<<<<<<"), "{}", m.text);
         m.text
     }
 
     fn conflict(base: &str, ours: &str, theirs: &str) -> String {
-        let m = merge_entry(base, ours, theirs);
+        let m = merge_entry(base, ours, theirs).unwrap();
         assert!(!m.clean, "{}", m.text);
         for marker in ["<<<<<<< ours\n", "=======\n", ">>>>>>> theirs\n"] {
             assert!(m.text.contains(marker), "{marker}{}", m.text);
