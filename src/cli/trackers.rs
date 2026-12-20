@@ -224,7 +224,6 @@ fn inventory_run(req: &InventoryRequest, cwd: &Path) -> Result<Inventory> {
     for arg in req.paths {
         let rel = repo_relative(base, arg)?;
         let files = if req.kind == "files" {
-            needles.insert(file_name(&rel).to_string());
             markdown_files_in(&repo, &commit, &rel)?
         } else {
             vec![rel]
@@ -979,16 +978,13 @@ fn read_head(
             }
         }
         let files: Vec<(String, SourceKind, Option<String>)> = match spec.kind.as_str() {
-            "files" => {
-                needles.insert(file_name(&spec.path).to_string());
-                markdown_files_in(repo, commit, &spec.path)?
-                    .into_iter()
-                    .map(|path| {
-                        let stem = stem_of(&path).to_ascii_lowercase();
-                        (path, SourceKind::Whole, Some(stem))
-                    })
-                    .collect()
-            }
+            "files" => markdown_files_in(repo, commit, &spec.path)?
+                .into_iter()
+                .map(|path| {
+                    let stem = stem_of(&path).to_ascii_lowercase();
+                    (path, SourceKind::Whole, Some(stem))
+                })
+                .collect(),
             "sections" => {
                 let Some(level) = spec.level else {
                     bad_paths.push(format!(

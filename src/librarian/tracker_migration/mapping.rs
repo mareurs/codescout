@@ -85,6 +85,10 @@ pub struct Target {
     pub ended: bool,
     #[serde(default)]
     pub existing: bool,
+    /// Default frontmatter field values applied to every migrated entry (overridden by row
+    /// `columns` and per-record `overrides.<name>.fields`).
+    #[serde(default)]
+    pub fields: BTreeMap<String, toml::Value>,
 }
 
 /// One kind for every entry (`entry_kind = "finding"`), or a kind per token prefix
@@ -197,6 +201,9 @@ pub struct Override {
     pub revisit_by: Option<NaiveDate>,
     #[serde(default)]
     pub slug: Option<String>,
+    /// Per-record frontmatter field values (win over `target.fields` and row `columns`).
+    #[serde(default)]
+    pub fields: BTreeMap<String, toml::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -998,6 +1005,7 @@ F-2 = "A short body."
                 lifetime: "stream".into(),
                 ended: true,
                 existing: false,
+                fields: BTreeMap::new(),
             },
             schema: None,
             hot_view_none: Some("a finished stream".into()),
@@ -1032,6 +1040,7 @@ F-2 = "A short body."
                     closed: Some(d("2026-09-01")),
                     revisit_by: Some(d("2026-12-01")),
                     slug: Some("first".into()),
+                    fields: BTreeMap::new(),
                 },
             )]),
             sections: vec![SectionSpec {
@@ -1067,6 +1076,7 @@ F-2 = "A short body."
                 lifetime: "ledger".into(),
                 ended: false,
                 existing: false,
+                fields: BTreeMap::new(),
             }
         );
         assert!(m.overrides.is_empty() && m.shorten.is_empty() && m.columns.is_empty());
@@ -1116,6 +1126,25 @@ F-2 = "A short body."
                 "{key}: {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn target_and_override_fields_parse_while_unknown_keys_stay_refused() {
+        let text = BASE.replace(
+            "lifetime = \"ledger\"",
+            "lifetime = \"ledger\"\nfields = { severity = \"low\" }",
+        ) + "\n[overrides.F-1]\nfields = { severity = \"high\" }\n";
+        let m = parse_mapping(&text).expect("target.fields and overrides.*.fields should parse");
+        assert_eq!(
+            m.target.fields.get("severity"),
+            Some(&toml::Value::String("low".into()))
+        );
+        assert_eq!(
+            m.overrides["F-1"].fields.get("severity"),
+            Some(&toml::Value::String("high".into()))
+        );
+        let bad = format!("{BASE}\n[overrides.F-1]\nfieldz = {{ severity = \"med\" }}\n");
+        assert!(parse_err(&bad)[0].contains("unknown field `fieldz`"));
     }
 
     /// Breaks when `opt_date` accepts any string or drops the time check.

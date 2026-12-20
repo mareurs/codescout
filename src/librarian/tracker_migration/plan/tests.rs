@@ -417,6 +417,7 @@ fn no_override() -> Override {
         closed: None,
         revisit_by: None,
         slug: None,
+        fields: BTreeMap::new(),
     }
 }
 
@@ -1648,4 +1649,82 @@ fn a_row_citation_that_still_resolves_is_not_refused() {
         &with_row("First, see [[quality-y:F-1]], [[other/x:F-1]] and `[[x:F-1]]`"),
     ));
     no_problems(&plan(&m, TRACKER));
+}
+
+#[test]
+fn target_and_override_fields_satisfy_required_enum_and_validate_values() {
+    let extra: BTreeMap<String, Value> = serde_json::from_value(json!({
+        "lifetime": "ledger",
+        "entry_kinds": ["finding"],
+        "statuses": {"open": "open", "fixed": "terminal"},
+        "initial_status": "open",
+        "fields": {
+            "severity": {
+                "type": "enum",
+                "values": ["high", "med", "low"],
+                "required": true
+            }
+        }
+    }))
+    .unwrap();
+    let schema_text = collection_readme("Bugs", &extra, "").unwrap();
+    let schema = parse_schema(&fm(&schema_text)).unwrap();
+
+    let mut m = existing_mapping();
+    m.status_map.insert("fixed".into(), "fixed".into());
+    m.target
+        .fields
+        .insert("severity".into(), toml::Value::String("low".into()));
+    m.overrides.insert(
+        "F-2".into(),
+        Override {
+            fields: BTreeMap::from([("severity".into(), toml::Value::String("high".into()))]),
+            ..no_override()
+        },
+    );
+    let p = plan_with(
+        &m,
+        vec![source(X, TRACKER)],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some((&schema, None, vec![])),
+    );
+    no_problems(&p);
+    assert_eq!(fm(&p.writes[F1_PATH]).extra["severity"], json!("low"));
+    assert_eq!(fm(&p.writes[F2_PATH]).extra["severity"], json!("high"));
+
+    // Undeclared field and bad enum value are reported clearly.
+    let mut bad = existing_mapping();
+    bad.target
+        .fields
+        .insert("bogus".into(), toml::Value::String("x".into()));
+    bad.target
+        .fields
+        .insert("severity".into(), toml::Value::String("urgent".into()));
+    bad.overrides.insert(
+        "F-1".into(),
+        Override {
+            fields: BTreeMap::from([("missing".into(), toml::Value::String("y".into()))]),
+            ..no_override()
+        },
+    );
+    let p = plan_with(
+        &bad,
+        vec![source(X, TRACKER)],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some((&schema, None, vec![])),
+    );
+    assert_problem(
+        &p,
+        "target.fields.bogus names field \"bogus\", which the collection does not declare",
+    );
+    assert_problem(
+        &p,
+        "overrides.F-1.fields.missing names field \"missing\", which the collection does not declare",
+    );
+    assert_problem(
+        &p,
+        "target.fields.severity: \"urgent\" is not a value of field \"severity\" (one of high, med, low)",
+    );
 }

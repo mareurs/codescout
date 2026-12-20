@@ -1695,3 +1695,24 @@ fn check_without_its_mapping_file_exits_2() {
     assert_eq!(out.stdout.lines().count(), 1, "{}", out.stdout);
     no_root_in(&w, &out);
 }
+
+#[test]
+fn kind_files_code_mentions_ignores_archived_sibling_under_folder_prefix() {
+    let f = repo(&[
+        ("docs/issues/bug-1.md", "# Bug 1\ntext\n"),
+        ("docs/issues/archive/old-bug.md", "# Old bug\ntext\n"),
+        ("scripts/a.py", "PATH = 'docs/issues/archive/old-bug.md'\n"),
+        ("scripts/b.py", "PATH = 'docs/issues/bug-1.md'\n"),
+    ]);
+    let out = inventory(&f, &["docs/issues"], "files", true);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    let v: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    let files: Vec<&str> = v["mentions"]["code"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["file"].as_str().unwrap())
+        .collect();
+    assert!(files.contains(&"scripts/b.py"), "{files:?}");
+    assert!(!files.contains(&"scripts/a.py"), "{files:?}");
+}

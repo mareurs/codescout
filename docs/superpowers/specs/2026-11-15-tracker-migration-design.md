@@ -155,7 +155,7 @@ The commands are CLI subcommands (like `cutover` and `hot-view`), not MCP tools:
 A TOML file the agent writes outside the tracked tree (the skill picks the path; the builder may fix a default under `.codescout/`). It is input to one `apply` run and is never committed. Content:
 
 - `sources`: one or more repo-relative paths, each with its `source_kind` (and `level` for `sections`). They fold into one collection (a live tracker plus its split archive files). A token defined in two sources is a refusal.
-- `target`: lifecycle folder, collection key, `archived = true|false`, `existing = true|false`.
+- `target`: lifecycle folder, collection key, `archived = true|false`, `existing = true|false`, optional `fields` defaults (applied to every migrated entry; overridden by row `columns` and per-record `overrides.<name>.fields`).
   - The key defaults to the stem of the first source (parent D1: `observer-blindness.md` → `ledgers/observer-blindness/`).
   - `archived = true` writes the collection into `<lifecycle>/archive/<key>/`: for a stream whose records are all terminal, and for the legacy top-level archive files.
   - `existing = true` adds entries to a collection that exists (one entry of an existing stream; late records, § Re-runs). The schema then comes from that readme, and `schema` must be absent.
@@ -168,7 +168,7 @@ A TOML file the agent writes outside the tracked tree (the skill picks the path;
 - `columns`: index header → declared field name, `created`, or `title_alias`. Optional.
 - `row_title_column`: the index header whose cell titles a row-only record (§ Index rows). Required when the inventory reports any.
 - `records_extra`: possible records the user names records, by heading line, each with its token text (`R-56b`).
-- `overrides`: token → status, `created`, `closed` or `revisit_by` for single records.
+- `overrides`: token → status, `created`, `closed`, `revisit_by`, `slug`, or `fields` for single records.
 - `sections`: each non-record section by its first line → `readme` or `drop`; a possible record also needs `confirm = true`.
 - `code_mentions`: each non-markdown file that names a source, classified `reader`, `comment` or `fixture`, approved by the user.
 - `sidecar`: `retire` (delete it; its prompt has gone into `readme_body`) or `keep = "<reason>"`.

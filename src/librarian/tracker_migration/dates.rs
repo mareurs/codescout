@@ -205,6 +205,7 @@ mod tests {
             closed: None,
             revisit_by: None,
             slug: None,
+            fields: std::collections::BTreeMap::new(),
         }
     }
 

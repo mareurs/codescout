@@ -696,7 +696,7 @@ fn plan_entry(
     if !schema.entry_kinds.contains(&kind) {
         return None;
     }
-    let fields = fields_of(m, schema, n, row, problems);
+    let fields = fields_of(m, schema, n, row, ov, problems);
     let terminal = class == StatusClass::Terminal;
     let inputs = DateInputs {
         facts: &it.facts,
@@ -1255,6 +1255,22 @@ fn declared_problems(m: &Mapping, schema: &CollectionSchema, out: &mut Vec<Strin
             ));
         }
     }
+    for field in m.target.fields.keys() {
+        if !schema.fields.contains_key(field) {
+            out.push(format!(
+                "target.fields.{field} names field \"{field}\", which the collection does not declare"
+            ));
+        }
+    }
+    for (name, o) in &m.overrides {
+        for field in o.fields.keys() {
+            if !schema.fields.contains_key(field) {
+                out.push(format!(
+                    "overrides.{name}.fields.{field} names field \"{field}\", which the collection does not declare"
+                ));
+            }
+        }
+    }
 }
 
 /// A `columns` target that is no field: `created` feeds the dates; `title_alias` keeps the cell
@@ -1316,44 +1332,166 @@ fn entry_kind_of(m: &Mapping, it: &Item, problems: &mut Vec<String>) -> Option<S
 }
 
 /// The declared fields that `columns` maps from the index row, each a string.
+/// Convert one TOML value from `target.fields` or `overrides.<name>.fields` according to `schema`.
+fn mapping_field_value(
+    schema: &CollectionSchema,
+    field: &str,
+    raw: &toml::Value,
+    origin: &str,
+    problems: &mut Vec<String>,
+) -> Option<Value> {
+    match schema.fields.get(field) {
+        // Already reported once by `declared_problems`.
+        None => None,
+        Some(FieldType::Scalar) => match raw {
+            toml::Value::String(s) => Some(Value::String(s.clone())),
+            other => {
+                problems.push(format!(
+                    "{origin}: expected a string for scalar field \"{field}\", got {other}"
+                ));
+                None
+            }
+        },
+        Some(FieldType::Enum(values)) => match raw {
+            toml::Value::String(s) if values.contains(s) => Some(Value::String(s.clone())),
+            toml::Value::String(s) => {
+                problems.push(format!(
+                    "{origin}: \"{s}\" is not a value of field \"{field}\" (one of {})",
+                    values.join(", ")
+                ));
+                None
+            }
+            other => {
+                problems.push(format!(
+                    "{origin}: expected a string for enum field \"{field}\" (one of {}), got {other}",
+                    values.join(", ")
+                ));
+                None
+            }
+        },
+        Some(FieldType::List) => match raw {
+            toml::Value::Array(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        toml::Value::String(s) => out.push(Value::String(s.clone())),
+                        other => {
+                            problems.push(format!(
+                                "{origin}: expected strings in list field \"{field}\", got {other}"
+                            ));
+                            return None;
+                        }
+                    }
+                }
+                Some(Value::Array(out))
+            }
+            other => {
+                problems.push(format!(
+                    "{origin}: expected an array of strings for list field \"{field}\", got {other}"
+                ));
+                None
+            }
+        },
+        Some(FieldType::Number) => {
+            match raw {
+                toml::Value::Integer(n) => Some(Value::Number((*n).into())),
+                toml::Value::Float(f) => serde_json::Number::from_f64(*f)
+                    .map(Value::Number)
+                    .or_else(|| {
+                        problems.push(format!(
+                            "{origin}: float value {f} for number field \"{field}\" is not finite"
+                        ));
+                        None
+                    }),
+                other => {
+                    problems.push(format!(
+                        "{origin}: expected a number for field \"{field}\", got {other}"
+                    ));
+                    None
+                }
+            }
+        }
+        Some(FieldType::Date) => {
+            let text = match raw {
+                toml::Value::Datetime(dt) if dt.time.is_none() && dt.offset.is_none() => {
+                    Some(dt.to_string())
+                }
+                toml::Value::String(s) => Some(s.clone()),
+                _ => None,
+            };
+            match text.filter(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()) {
+                Some(s) => Some(Value::String(s)),
+                None => {
+                    problems.push(format!(
+                        "{origin}: expected a date (YYYY-MM-DD) for field \"{field}\", got {raw}"
+                    ));
+                    None
+                }
+            }
+        }
+        Some(FieldType::Ref { .. }) => {
+            problems.push(format!(
+                "{origin}: \"{field}\" is a ref field, and a migration does not write refs"
+            ));
+            None
+        }
+    }
+}
+
 fn fields_of(
     m: &Mapping,
     schema: &CollectionSchema,
     name: &str,
     row: Option<&IndexRow>,
+    ov: Option<&Override>,
     problems: &mut Vec<String>,
 ) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
-    let Some(row) = row else { return out };
-    for (header, field) in m.columns.iter().filter(|(_, f)| !is_date_or_alias(f)) {
-        let cell = row.cells.get(&header.trim().to_lowercase());
-        let Some(cell) = cell.filter(|c| !c.is_empty()) else {
-            continue;
-        };
-        match schema.fields.get(field) {
-            // Already a problem from `declared_problems`, once per column.
-            None => {}
-            Some(FieldType::Scalar) => {
-                out.insert(field.clone(), Value::String(cell.clone()));
+    for (field, raw) in &m.target.fields {
+        let origin = format!("target.fields.{field}");
+        if let Some(value) = mapping_field_value(schema, field, raw, &origin, problems) {
+            out.insert(field.clone(), value);
+        }
+    }
+    if let Some(row) = row {
+        for (header, field) in m.columns.iter().filter(|(_, f)| !is_date_or_alias(f)) {
+            let cell = row.cells.get(&header.trim().to_lowercase());
+            let Some(cell) = cell.filter(|c| !c.is_empty()) else {
+                continue;
+            };
+            match schema.fields.get(field) {
+                // Already a problem from `declared_problems`, once per column.
+                None => {}
+                Some(FieldType::Scalar) => {
+                    out.insert(field.clone(), Value::String(cell.clone()));
+                }
+                Some(FieldType::Enum(values)) if values.contains(cell) => {
+                    out.insert(field.clone(), Value::String(cell.clone()));
+                }
+                Some(FieldType::Enum(_)) => problems.push(format!(
+                    "{name}: the cell \"{cell}\" of column \"{header}\" is not a value of field \"{field}\". Change the cell, or remove columns.{header}."
+                )),
+                Some(FieldType::List) => problems.push(format!(
+                    "{name}: column \"{header}\" maps to the list field \"{field}\", and a cell is one value. Remove columns.{header}."
+                )),
+                Some(FieldType::Number) => problems.push(format!(
+                    "{name}: column \"{header}\" maps to the number field \"{field}\", and a cell is text, not a number. Remove columns.{header}."
+                )),
+                Some(FieldType::Date) => problems.push(format!(
+                    "{name}: column \"{header}\" maps to the date field \"{field}\", and a cell is text, not a date. Remove columns.{header}."
+                )),
+                Some(FieldType::Ref { .. }) => problems.push(format!(
+                    "{name}: column \"{header}\" maps to the ref field \"{field}\", and a migration does not write refs. Remove columns.{header}."
+                )),
             }
-            Some(FieldType::Enum(values)) if values.contains(cell) => {
-                out.insert(field.clone(), Value::String(cell.clone()));
+        }
+    }
+    if let Some(o) = ov {
+        for (field, raw) in &o.fields {
+            let origin = format!("overrides.{name}.fields.{field}");
+            if let Some(value) = mapping_field_value(schema, field, raw, &origin, problems) {
+                out.insert(field.clone(), value);
             }
-            Some(FieldType::Enum(_)) => problems.push(format!(
-                "{name}: the cell \"{cell}\" of column \"{header}\" is not a value of field \"{field}\". Change the cell, or remove columns.{header}."
-            )),
-            Some(FieldType::List) => problems.push(format!(
-                "{name}: column \"{header}\" maps to the list field \"{field}\", and a cell is one value. Remove columns.{header}."
-            )),
-            Some(FieldType::Number) => problems.push(format!(
-                "{name}: column \"{header}\" maps to the number field \"{field}\", and a cell is text, not a number. Remove columns.{header}."
-            )),
-            Some(FieldType::Date) => problems.push(format!(
-                "{name}: column \"{header}\" maps to the date field \"{field}\", and a cell is text, not a date. Remove columns.{header}."
-            )),
-            Some(FieldType::Ref { .. }) => problems.push(format!(
-                "{name}: column \"{header}\" maps to the ref field \"{field}\", and a migration does not write refs. Remove columns.{header}."
-            )),
         }
     }
     out
