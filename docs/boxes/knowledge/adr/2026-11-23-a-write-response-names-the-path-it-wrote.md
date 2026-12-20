@@ -3,9 +3,9 @@ kind: entry
 status: accepted
 title: A write response names the path it wrote
 anchors:
-- src/tools/core/types.rs#annotate_write_path sha256:3ee8ebaa9aa3f500aa41e58577cb038824990d687bcff695cfffefa62d572e4b
-- src/librarian/tools/write_target.rs#name_answer sha256:4f84910f56ba5591d69103cae2c92552fd8c6e60aa4b46e6c311803d5d26b1fb
-- src/librarian/tools/append_entry_derived.rs#name_ledger sha256:8b9b0e316013f6f69e663f2073f00636885b667b702bc159de9173db94a13679
+- src/tools/core/types.rs#annotate_write_path sha256:3d07145a710bb4c5d6ea505b3e14258a2584559c5a29a00b723646d99373dd10
+- src/librarian/tools/write_target.rs#name_answer sha256:844bb9b769cdf16b2d3635b34ea771cce27072095562daeb2548270fa7f95ea6
+- src/librarian/tools/append_entry_derived.rs#name_ledger sha256:8d9f72b733567900eee1c296d5d15facaf131cae4e538e439c574c15d6feccdf
 - src/util/librarian_response.rs sha256:2d19d8f5b8c494ea2f21d3d462d07f43a40ab7b4568b36cbe92067cdde6bc20f
 confidence: high
 created: 2026-11-23
@@ -14,8 +14,9 @@ log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-26 accepted confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-11-27 accepted confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+- '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: migrated from docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md on 2026-11-23
-status_since: 2026-11-27
+status_since: 2026-12-20
 ---
 
 **Decision:** A write response names the path it wrote: `annotate_write_path` in `call_content` adds `abs_path` (an absolute path) or `rel_path` (otherwise) to the answer of every non-exempt write, promoting a bare `"ok"` to `{"status":"ok", …}`; this is a bounded widening of the no-echo convention, not its repeal, and the written content is never echoed.
@@ -58,3 +59,5 @@ status_since: 2026-11-27
 ## Reaffirmed
 
 2026-11-27: 2026-11-28: checked annotate_write_path, names_path_containing and the move answer at the bytes. The decision holds. One exception was missing and is now an amendment: a held write (pending_ack) gets no path (4cf8b9827). The change of librarian_response.rs in eb1fde7d1 touched only a test input.
+
+2026-12-20: Checked `annotate_write_path`, `name_answer` and `name_ledger` at the bytes. The decision holds. Three details of the text above are older than the code. (1) `annotate_write_path` also returns at once on an answer that carries `project_root`, `abs_path` or `rel_path`: an activation names its own directory, and a path the tool set is kept. (2) `name_answer` and `name_ledger` add `key` and `rel_path` and never a 16-hex `id` or `artifact_id` (K3); the 2026-11-26 amendment says the id is added where the key cannot address the file, which no longer happens. (3) `doc(augment)` is refused (e66780f37), so `name_answer` serves `link` only, and `doc` is reached through the door (`codescout call doc`), not as an MCP tool (83e5e114a).
