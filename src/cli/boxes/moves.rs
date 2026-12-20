@@ -112,29 +112,40 @@ pub(crate) fn moves_at(root: &Path, rev: &str) -> Result<Vec<MoveRecord>> {
 /// no record when the revision has no map. A text that does not parse is an error that names the
 /// file and `rev`; a revision git cannot resolve is an error.
 pub(crate) fn map_at(root: &Path, rev: &str) -> Result<(Option<String>, Vec<MoveRecord>)> {
-    let Some(text) = map_text_at(root, rev)? else {
+    map_at_as(root, rev, rev)
+}
+
+/// [`map_at`] at the revision `rev`, whose errors name it `name`: the branch a commit id was
+/// read from.
+pub(crate) fn map_at_as(
+    root: &Path,
+    rev: &str,
+    name: &str,
+) -> Result<(Option<String>, Vec<MoveRecord>)> {
+    let Some(text) = map_text_at(root, rev, name)? else {
         return Ok((None, Vec::new()));
     };
-    let recs = parse_moves(&text).with_context(|| format!("{MOVES_FILE} at {rev}"))?;
+    let recs = parse_moves(&text).with_context(|| format!("{MOVES_FILE} at {name}"))?;
     Ok((Some(text), recs))
 }
 
 /// The text of the map at the git revision `rev`, as `git show` gives it; `None` when the tree of
-/// the revision has no map. A revision git cannot resolve, and a map it cannot read, are errors.
+/// the revision has no map. A revision git cannot resolve, and a map it cannot read, are errors
+/// that name the revision `name`.
 /// The `./` reads the path from `root`, which can be a folder below the top of the repository.
-fn map_text_at(root: &Path, rev: &str) -> Result<Option<String>> {
+fn map_text_at(root: &Path, rev: &str, name: &str) -> Result<Option<String>> {
     let git = Git::new(root);
     let out = git.run(&["show", &format!("{rev}:./{MOVES_FILE}")], None)?;
     if out.status.success() {
         let text = String::from_utf8(out.stdout)
-            .map_err(|_| anyhow!("{MOVES_FILE} at {rev} is not UTF-8"))?;
+            .map_err(|_| anyhow!("{MOVES_FILE} at {name} is not UTF-8"))?;
         return Ok(Some(text));
     }
     let listed = git.run(&["ls-tree", rev, "--", MOVES_FILE], None)?;
     if listed.status.success() && listed.stdout.is_empty() {
         return Ok(None);
     }
-    bail!("cannot read {MOVES_FILE} at {rev}: {}", said(&out.stderr))
+    bail!("cannot read {MOVES_FILE} at {name}: {}", said(&out.stderr))
 }
 
 /// The text of the map in the working tree; none when the file is missing.

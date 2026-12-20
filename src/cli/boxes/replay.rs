@@ -49,7 +49,8 @@ pub const RELAYOUT_USAGE: &str = concat!(
     "codescout box relayout [--to <ref>] [--apply] [--json]\n",
     "  Replay on this branch the collection moves <ref> recorded in docs/boxes/moves.toml, as box mv\n",
     "  makes them, so the branch merges into <ref> with no layout conflict. <ref> defaults to the\n",
-    "  target branch (codescout box target).\n",
+    "  target branch (codescout box target). The run reads <ref> at the commit it names when the\n",
+    "  run starts, and prints that commit: relayout to <ref> at <id>.\n",
     "  A record this branch's own moves.toml holds at the same place is skipped. Any other record is\n",
     "  due when its collection is here and its destination is not, or holds none of its files (they\n",
     "  move in one by one; a file of the same bytes on both sides stays one; one of other bytes is\n",
@@ -65,7 +66,7 @@ pub const RELAYOUT_USAGE: &str = concat!(
     "  moves them, writes <ref>'s moves.toml, commits nothing and prints the commit line.\n",
     "  Refused: a moves.toml at <ref> that does not parse, and (--apply) a path it writes that holds\n",
     "  uncommitted changes.\n",
-    "  --json  {\"ref\", \"due\": [{\"id\", \"from\", \"to\", \"chained\"}], \"skipped\", \"rewrites\" (files),\n",
+    "  --json  {\"ref\", \"at\" (the commit id), \"due\": [{\"id\", \"from\", \"to\", \"chained\"}], \"skipped\", \"rewrites\" (files),\n",
     "          \"rewritten\": [[path, citations]], \"by_hand\": [[path, line or null]],\n",
     "          \"from_ref\" (count of the unchanged files that take <ref>'s version),\n",
     "          \"left_out\": [path] (removed on <ref>, unchanged here),\n",
@@ -312,9 +313,16 @@ fn due_moves(
     Ok((due, skipped))
 }
 
-/// The merge base of this branch and `rref`.
-fn merge_base(root: &Path, rref: &str) -> anyhow::Result<String> {
-    let base = git(root, &["merge-base", "HEAD", rref])?;
+/// The commit `rref` names now: the run reads `<ref>` at this one commit.
+fn ref_commit(root: &Path, rref: &str) -> anyhow::Result<String> {
+    let spec = format!("{rref}^{{commit}}");
+    let id = git(root, &["rev-parse", "--verify", "--end-of-options", &spec])?;
+    Ok(String::from_utf8_lossy(&id).trim().to_string())
+}
+
+/// The merge base of this branch and the commit `at`.
+fn merge_base(root: &Path, at: &str) -> anyhow::Result<String> {
+    let base = git(root, &["merge-base", "HEAD", at])?;
     Ok(String::from_utf8_lossy(&base).trim().to_string())
 }
 
@@ -432,10 +440,10 @@ struct Settled {
     conflicts: BTreeSet<String>,
 }
 
-/// Settle the files of the collections `due` moves against `<ref>`; `base` is the merge base.
-/// Two files of the same bytes that end at one place are settled together: the place is this
-/// branch's when one of them is.
-fn settle(root: &Path, rref: &str, base: &str, due: &[Due]) -> anyhow::Result<Settled> {
+/// Settle the files of the collections `due` moves against `<ref>` at the commit `at`; `base` is
+/// the merge base. Two files of the same bytes that end at one place are settled together: the
+/// place is this branch's when one of them is.
+fn settle(root: &Path, at: &str, base: &str, due: &[Due]) -> anyhow::Result<Settled> {
     let mut settled = Settled::default();
     if due.is_empty() {
         return Ok(settled);
@@ -443,7 +451,7 @@ fn settle(root: &Path, rref: &str, base: &str, due: &[Due]) -> anyhow::Result<Se
     let (at_base, here, there) = (
         files_at(root, base)?,
         files_at(root, "HEAD")?,
-        files_at(root, rref)?,
+        files_at(root, at)?,
     );
     let mut places: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     for file in due.iter().flat_map(|d| &d.files) {
@@ -656,6 +664,18 @@ fn commit_line(root: &Path, rref: &str, touched: &Touched) -> Result<String, Str
 
 /// `codescout box relayout` in the checkout `root`, with the words after `relayout`.
 pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bool) -> Outcome {
+    relayout_with(root, words, help, json, || {}).await
+}
+
+/// [`relayout`], which calls `resolved` once it has resolved `<ref>` to a commit and before it
+/// reads anything of `<ref>`: a test moves `<ref>` there.
+async fn relayout_with(
+    root: &Path,
+    words: &[String],
+    help: bool,
+    json: bool,
+    resolved: impl FnOnce(),
+) -> Outcome {
     let opts = match options(words) {
         Ok(opts) => opts,
         Err(why) => return super::not_done(json, &format!("{why}; usage: {SHORT_USAGE}")),
@@ -698,9 +718,21 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
     } else {
         None
     };
+    // Every read of `<ref>` is a read of this one commit: a commit that lands on `<ref>` during
+    // the run would mix in, and a file read as absent there is removed here.
+    let at = match ref_commit(root, &rref) {
+        Ok(at) => at,
+        Err(e) => {
+            return super::not_done(
+                json,
+                &format!("cannot resolve {rref} to a commit: {}", one_line(&e)),
+            )
+        }
+    };
+    resolved();
     // One read of `<ref>`'s map: the records replayed are the records of the text written. A map
     // that does not parse is refused: read as empty, it would say nothing is due.
-    let (text, recs) = match moves::map_at(root, &rref) {
+    let (text, recs) = match moves::map_at_as(root, &at, &rref) {
         Ok(map) => map,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
@@ -708,7 +740,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         Ok(ours) => ours,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
-    let found = merge_base(root, &rref)
+    let found = merge_base(root, &at)
         .and_then(|base| changed_since(root, &base).map(|changed| (base, changed)));
     let (base, changed) = match found {
         Ok(found) => found,
@@ -726,7 +758,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         Ok(found) => found,
         Err(why) => return super::not_done(json, &why),
     };
-    let settled = match settle(root, &rref, &base, &due) {
+    let settled = match settle(root, &at, &base, &due) {
         Ok(settled) => settled,
         Err(e) => {
             return super::not_done(
@@ -764,7 +796,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
             .iter()
             .map(|(d, plan)| (*d, plan.as_ref().map(|p| scope.report(p))))
             .collect();
-        return render(json, &rref, &steps, skipped, &settled, None);
+        return render(json, &rref, &at, &steps, skipped, &settled, None);
     }
     let dirty = match dirty_paths(root) {
         Ok(dirty) => dirty,
@@ -793,7 +825,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
             derived: None,
             commit: None,
         };
-        return render(json, &rref, &[], skipped, &settled, Some(nothing));
+        return render(json, &rref, &at, &[], skipped, &settled, Some(nothing));
     }
     // Read before the first write: a version git cannot read stops the run whole.
     let mut theirs: Vec<(&String, Vec<u8>)> = Vec::new();
@@ -841,7 +873,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         // A box the move makes gets `<ref>`'s readme when `<ref>` has one, so an edit `<ref>` made
         // to it after its move merges with no conflict.
         if let Some(readme) = &plan.box_made {
-            if let Ok(bytes) = git(root, &["show", &format!("{rref}:./{readme}")]) {
+            if let Ok(bytes) = git(root, &["show", &format!("{at}:./{readme}")]) {
                 if let Err(e) = std::fs::write(root.join(readme), bytes) {
                     let why = format!("cannot write {readme}: {e}");
                     return stop(&touched, n + 1, true, why);
@@ -881,7 +913,7 @@ pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bo
         derived,
         commit: Some(commit_line(root, &rref, &touched)),
     };
-    render(json, &rref, &done, skipped, &settled, Some(applied))
+    render(json, &rref, &at, &done, skipped, &settled, Some(applied))
 }
 
 /// What an apply did after the moves: the derived index and the commit line (`None`: nothing was
@@ -931,9 +963,11 @@ fn list(out: &mut String, label: &str, lines: impl ExactSizeIterator<Item = Stri
     }
 }
 
+/// The answer of a dry run or an apply that went through; `at` is the commit `rref` was read at.
 fn render(
     json: bool,
     rref: &str,
+    at: &str,
     steps: &[(&Due, Option<Report>)],
     skipped: usize,
     settled: &Settled,
@@ -952,6 +986,7 @@ fn render(
     if json {
         let v = json!({
             "ref": rref,
+            "at": at,
             "due": steps
                 .iter()
                 .map(|(d, _)| {
@@ -975,7 +1010,7 @@ fn render(
         };
     }
     let mut out = format!(
-        "relayout to {rref}: {} move(s) due, {skipped} skipped\n",
+        "relayout to {rref} at {at}: {} move(s) due, {skipped} skipped\n",
         steps.len()
     );
     for (d, report) in steps {
@@ -1144,7 +1179,7 @@ mod tests {
         assert_eq!(out.code, 0, "{}", out.stdout);
         let s = &out.stdout;
         assert!(
-            s.starts_with("relayout to dev: 1 move(s) due, 0 skipped\n"),
+            s.starts_with("relayout to dev at ") && s.contains(": 1 move(s) due, 0 skipped\n"),
             "{s}"
         );
         assert!(s.contains("due runtime/recon -> codescout/recon ("), "{s}");
@@ -1160,6 +1195,84 @@ mod tests {
         assert_eq!(v["ref"], "dev", "the target is the default ref: {v}");
         assert_eq!(v["applied"], false, "{v}");
         assert_eq!(v["commit"], serde_json::Value::Null, "{v}");
+    }
+
+    /// The bytes of `path` at the commit `rev`.
+    fn shown(f: &target::tests::Fixture, rev: &str, path: &str) -> String {
+        let out =
+            f.t.git()
+                .run(&["show", &format!("{rev}:{path}")], None)
+                .unwrap();
+        assert!(out.status.success(), "{rev}:{path}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    // mutation: the commit `<ref>` was read at is not printed, or another commit (`HEAD`, the merge
+    // base) is printed in its place, in the text or in the JSON.
+    #[tokio::test]
+    async fn the_commit_the_ref_was_read_at_is_printed_in_the_text_and_the_json() {
+        let f = behind(false).await;
+        let r = f.t.repo.path();
+        let at = f.t.g(&["rev-parse", "dev"]);
+        let first = format!("relayout to dev at {at}: 1 move(s) due, 0 skipped\n");
+        let out = run(r, &[]).await;
+        assert!(out.stdout.starts_with(&first), "{}", out.stdout);
+        assert_eq!(parse(&run(r, &["--json"]).await)["at"], at);
+        let out = run(r, &["--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(out.stdout.starts_with(&first), "{}", out.stdout);
+        commit_by_the_printed_line(&f, &out);
+        let v = parse(&run(r, &["--apply", "--json"]).await);
+        assert_eq!(v["at"], at, "nothing is due, and the commit is named: {v}");
+    }
+
+    // mutation: a read of the run (the map, the files, the box readme) names `<ref>`, not the
+    // commit it had at the start, so a commit that lands on `<ref>` during the run mixes in: the
+    // map of one commit with the files of the other, and an entry only the newer commit removed
+    // is deleted here.
+    #[tokio::test]
+    async fn a_ref_that_moves_during_the_run_is_read_at_the_commit_it_had_at_the_start() {
+        let f = behind(false).await;
+        let r = f.t.repo.path();
+        let start = f.t.g(&["rev-parse", "dev"]);
+        let e1 = "docs/boxes/codescout/recon/e1.md";
+        let readme = "docs/boxes/codescout/readme.md";
+        let map = format!("{}# later\n", shown(&f, &start, MOVES_FILE));
+        on_dev(
+            &f,
+            &[
+                (e1, None),
+                (readme, Some("---\ntitle: Later\n---\n")),
+                (MOVES_FILE, Some(&map)),
+            ],
+        );
+        let later = f.t.g(&["rev-parse", "dev"]);
+        f.t.g(&["branch", "-f", "dev", &start]);
+        put(r, "docs/work.md", "# Work\n");
+        commit_all(r, "work: another file");
+        let words = ["--apply".to_string()];
+        // The seam: `dev` moves once the run has resolved it, before any read of it.
+        let out = relayout_with(r, &words, false, false, || {
+            f.t.g(&["update-ref", "refs/heads/dev", &later]);
+        })
+        .await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(
+            f.t.g(&["rev-parse", "dev"]),
+            later,
+            "dev moved during the run"
+        );
+        assert!(r.join(e1).is_file(), "{}", out.stdout);
+        assert_eq!(read(r, e1), shown(&f, &start, e1), "{}", out.stdout);
+        assert!(!out.stdout.contains("left out"), "{}", out.stdout);
+        assert_eq!(read(r, readme), shown(&f, &start, readme));
+        assert_eq!(read(r, MOVES_FILE), shown(&f, &start, MOVES_FILE));
+        assert!(
+            out.stdout
+                .starts_with(&format!("relayout to dev at {start}: 1 move(s) due")),
+            "{}",
+            out.stdout
+        );
     }
 
     // mutation: the target's map, its box readme or the changes of this branch are read from the
@@ -1188,8 +1301,10 @@ mod tests {
         commit_all(top, "work");
         let out = run(r, &[]).await;
         assert!(
-            out.stdout
-                .starts_with("relayout to dev: 1 move(s) due, 0 skipped\n"),
+            out.stdout.starts_with(&format!(
+                "relayout to dev at {}: 1 move(s) due, 0 skipped\n",
+                f.t.g(&["rev-parse", "dev"])
+            )),
             "{}",
             out.stdout
         );
