@@ -3648,11 +3648,18 @@ mod tests {
     /// only for a harness reason or an operator instruction recorded in the raising commit
     /// (`src/prompts/README.md` § *Caps follow the harness*); a trim should lower it.
     ///
+    /// **Raised 6_054 to 6_750 on 2026-12-20, by operator instruction.** The measurement is
+    /// `wc -c CLAUDE.md` = 6750 at `b5eaae04c`: the "Decision Conflicts" section the operator asked
+    /// for (`8a0e93dd0`, `b5eaae04c`) is resident and fits no other way today. The raise is for now:
+    /// the residual `2026-12-20-refactor-claude-md-back-under-6054-bytes-the-budget-was`
+    /// (`codescout box runtime/residuals`, revisit by 2027-01-03) asks for the refactor that moves
+    /// text out and lowers this number in the same commit.
+    ///
     /// The decision lives in [`claude_md_budget_verdict`] so the boundary and the refusal text are
     /// tested against sizes chosen to discriminate, not only against a file that is within budget
     /// today.
     // cap-class: NOT_A_CAP — test-only ratchet asserting a document's size; it bounds no runtime path
-    const CLAUDE_MD_BYTE_BUDGET: usize = 6_054;
+    const CLAUDE_MD_BYTE_BUDGET: usize = 6_750;
 
     /// Whether the `CLAUDE.md` at `path` is within `budget` bytes, and what to do when it is not.
     /// It measures the file itself, so the live test and the synthetic ones share one measurement
