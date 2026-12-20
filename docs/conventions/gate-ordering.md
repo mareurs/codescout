@@ -270,6 +270,8 @@ Both test lanes run `cargo nextest run`, not `cargo test`, since 2026-11-01. Mea
 
 **No retries, no fallback.** nextest can retry a failed test; no profile here sets `retries`, because a retry turns a flaky red into a green. If nextest is not installed, `gate.sh` exits 2 before the lease and prints `cargo install cargo-nextest --locked`. It does not fall back to libtest, because two machines would then run two different gates under one name.
 
+**Two more tools are looked for before the lease.** The Python lane needs `pytest` and the tests that start a language server need a working `rust-analyzer` on `PATH`; a lane finds either missing only at its end, after 22 to 42 minutes (a machine restored from a backup, 2026-12-20, lost two runs to it). `gate.sh` exits 2 before the lease, names every missing tool in one answer and, for `rust-analyzer`, the toolchain folder that holds a copy. `CODESCOUT_GATE_TOOLS_PREFLIGHT=off` skips it; `tests/gate-slot.sh` and `tests/test_python_runner.py` set it, because they drive the script with stubs. The `go` command is not looked for: the one test that needs it skips without it.
+
 **The dev profile.** `build_id_of` (`src/retrieval/index_state.rs`) hashes the whole running test binary, about 402 MB, once per process. Under nextest each test is its own process, and with `sha2` at `opt-level = 0` the hash took 11.8 s. `[profile.dev.package.sha2] opt-level = 3` (`Cargo.toml`) cut `tools::config::tests::project_status_compact_shape` from 11.815 s to 0.564 s.
 
 ## Name the commands, never number them

@@ -64,6 +64,9 @@ set -u
 # sccache_server_fix (scripts/slot-pool.sh) starts and restarts the sccache server of the machine. No case
 # here may touch it, so every driven script gets the opt-out; case AH turns it on with a port of its own.
 export CODESCOUT_SCCACHE_PREFLIGHT=off
+# The look for pytest and rust-analyzer (case F2b) refuses a gate on a machine that has neither, and these cases
+# drive the script with stubs. Every driven script gets the opt-out; F2b turns it on with its own arguments.
+export CODESCOUT_GATE_TOOLS_PREFLIGHT=off
 
 PASS=0; FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
@@ -144,6 +147,14 @@ esac
 exit "${GATE_TEST_EXIT:-0}"
 EOF
 chmod +x "$WORK/bin/cargo"
+# The tools preflight (case F2b) runs `rust-analyzer --version` and asks the real `python3` whether pytest can be
+# found. The stub answers the first (GATE_TEST_NO_RA=1: a proxy that exists and fails). The second runs the real
+# expression: PYTHONPATH=$WORK/haspytest holds an empty pytest.py (found, never imported), PYTHONPATH=$WORK/nopytest
+# holds a sitecustomize.py that sets sys.modules["pytest"] to None, which makes find_spec answer None.
+printf '#!/usr/bin/env bash\n[ -z "${GATE_TEST_NO_RA:-}" ]\n' > "$WORK/bin/rust-analyzer"; chmod +x "$WORK/bin/rust-analyzer"
+mkdir -p "$WORK/haspytest" "$WORK/nopytest"
+: > "$WORK/haspytest/pytest.py"
+printf 'import sys\nsys.modules["pytest"] = None\n' > "$WORK/nopytest/sitecustomize.py"
 
 # `exec` makes the stub's parent the gate's own bash; the backgrounded `$!` of this
 # FUNCTION is a wrapper subshell, so case D kills the pid the stub records instead.
@@ -295,6 +306,37 @@ eq "the gate exits 2" "$NX_RC" "2"
 eq "and names the install command" "$(grep -c 'cargo install cargo-nextest --locked' "$WORK/out-nx")" "1"
 eq "no cargo lane ran" "$([ -e "$WORK/seen-nx" ] && echo ran || echo none)" "none"
 eq "and the pool holds nothing, so no lease was taken" "$(find "$POOL" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')" "0"
+
+echo "F2b. a missing pytest or rust-analyzer stops the gate BEFORE the lease, naming each tool"
+# Each lane found these two only at its end (a full gate: 22 to 42 minutes), so the look must come first, name
+# every missing tool in one answer, and leave the pool empty. run_gate turns it off; these cases turn it on.
+TP_ENV=(CODESCOUT_GATE_TOOLS_PREFLIGHT=on PYTHONPATH="$WORK/haspytest")
+POOL="$WORK/pool-tp-ok"
+run_gate tp0 sid-tp0 "${TP_ENV[@]}"; TP0_RC=$?
+eq "both tools present: the gate runs" "$TP0_RC" "0"
+POOL="$WORK/pool-tp"
+run_gate tp1 sid-tp1 "${TP_ENV[@]}" GATE_TEST_NO_RA=1; TP1_RC=$?
+eq "rust-analyzer failing: the gate exits 2" "$TP1_RC" "2"
+eq "and names rust-analyzer" "$(grep -c 'gate.sh:   rust-analyzer' "$WORK/out-tp1")" "1"
+eq "and does not name pytest" "$(grep -c 'pytest' "$WORK/out-tp1")" "0"
+eq "and says it is not found, with the install command" "$(grep -c 'rustup component add rust-analyzer' "$WORK/out-tp1")" "1"
+eq "and no cargo lane ran" "$([ -e "$WORK/seen-tp1" ] && echo ran || echo none)" "none"
+mkdir -p "$WORK/home/.rustup/toolchains/t1/bin"; : > "$WORK/home/.rustup/toolchains/t1/bin/rust-analyzer"
+run_gate tp1b sid-tp1b "${TP_ENV[@]}" GATE_TEST_NO_RA=1
+eq "a copy in a toolchain folder is named, with its folder" "$(grep -c "found at $WORK/home/.rustup/toolchains/t1/bin/rust-analyzer; put $WORK/home/.rustup/toolchains/t1/bin on PATH" "$WORK/out-tp1b")" "1"
+rm -rf "$WORK/home/.rustup"
+run_gate tp2 sid-tp2 "${TP_ENV[@]}" PYTHONPATH="$WORK/nopytest"; TP2_RC=$?
+eq "pytest missing: the gate exits 2" "$TP2_RC" "2"
+eq "and names pytest and its requirements file" "$(grep -c 'gate.sh:   pytest.*requirements-python-light.txt' "$WORK/out-tp2")" "1"
+eq "and does not name rust-analyzer" "$(grep -c 'rust-analyzer' "$WORK/out-tp2")" "0"
+run_gate tp3 sid-tp3 "${TP_ENV[@]}" PYTHONPATH="$WORK/nopytest" GATE_TEST_NO_RA=1; TP3_RC=$?
+eq "both missing: the gate exits 2" "$TP3_RC" "2"
+eq "and counts two tools in one answer" "$(grep -c '2 tool(s)' "$WORK/out-tp3")" "1"
+eq "no cargo lane ran in any refused case" "$(ls "$WORK"/seen-tp1 "$WORK"/seen-tp1b "$WORK"/seen-tp2 "$WORK"/seen-tp3 2>/dev/null | wc -l | tr -d ' ')" "0"
+eq "and the pool of the refused cases holds nothing, so no lease was taken" "$(find "$POOL" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')" "0"
+POOL="$WORK/pool-tp-off"
+run_gate tp4 sid-tp4 PYTHONPATH="$WORK/nopytest" GATE_TEST_NO_RA=1; TP4_RC=$?
+eq "the switch off: a gate without either tool runs" "$TP4_RC" "0"
 
 echo "F3. a .git above the tests' temp dir stops the gate before any lane, in one line naming it"
 # run_gate turns the preflight off, because this suite's own temp dir may lie below a stray marker on a machine
