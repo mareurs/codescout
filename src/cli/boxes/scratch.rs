@@ -37,7 +37,9 @@ use crate::librarian::lifecycle::resident::{self, EXPIRED_LOG};
 use crate::librarian::lifecycle::schema::{
     FieldType, StatusClass, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
 };
-use crate::librarian::lifecycle::write::{change_status, new_entry, EntryFile, NewEntry};
+use crate::librarian::lifecycle::write::{
+    change_status, new_entry, update_entry, EntryFile, NewEntry, UpdateSpec,
+};
 use crate::markdown::frontmatter;
 use crate::util::fs::{atomic_write, write_new_utf8};
 
@@ -82,7 +84,7 @@ const PROMOTE_TARGETS: &[(&str, &str)] = &[
 const PROMOTE_FIELDS: &[(&str, &str, &str)] = &[("friction", "severity", "med")];
 
 /// The verbs, in the order the refusal of an unknown one names them.
-const VERBS: &str = "add, list, show, close, promote, end";
+const VERBS: &str = "add, list, show, edit, close, promote, end";
 
 const USAGE: &str = concat!(
     "codescout box scratch <verb>: this session's notes, outside git; nothing is committed\n",
@@ -90,6 +92,7 @@ const USAGE: &str = concat!(
     "                  an open plan is not shown to later sessions: the root view does not count or list it\n",
     "  list            the open entries (--all: every entry); also with no verb\n",
     "  show <entry> [--full]\n",
+    "  edit <entry> [--old T --new T]... [--title T] [--text body|old|new -]  update a live entry\n",
     "  close <entry> done|dropped [--text reason -]\n",
     "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual and question have a default target; --<field> V goes to the destination\n",
     "  end             remove the box; every entry closed or promoted first\n",
@@ -276,6 +279,7 @@ async fn run_in(
         "add" => scratch.add(rest, stdin, Some(place.root)),
         "list" => read::list_in(&dir, SCRATCH, rest, json, false),
         "show" => read::show_named(&dir, SCRATCH, &scratch.named(), rest, json),
+        "edit" => scratch.edit(rest, stdin),
         "close" => scratch.close(rest, stdin),
         "promote" => scratch.promote(rest, place).await,
         _ => scratch.end(),
@@ -767,6 +771,234 @@ impl Scratch<'_> {
             Some(closed) => format!("{}\n\n## Closed\n\n{closed}\n", moved.trim_end()),
             None => moved,
         })
+    }
+
+    /// `edit <entry> [--old T --new T]... [--title T] [--text body|old|new SOURCE]`.
+    fn edit(&self, args: &[String], stdin: &mut dyn Read) -> Result<Outcome, anyhow::Error> {
+        let mut wanted: Option<String> = None;
+        let mut title: Option<String> = None;
+        let mut body: Option<String> = None;
+        let mut olds: Vec<String> = Vec::new();
+        let mut news: Vec<String> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < args.len() {
+            let arg = args[i].as_str();
+            let (name, inline) = match arg.split_once('=') {
+                Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+                _ => (arg, None),
+            };
+            match name {
+                "--old" | "--new" | "--title" => {
+                    let value = match inline {
+                        Some(v) => v.to_string(),
+                        None => match args.get(i + 1) {
+                            Some(v) => v.clone(),
+                            None => {
+                                return Ok(not_done(self.json, &format!("`{name}` needs a value")));
+                            }
+                        },
+                    };
+                    i += if inline.is_some() { 1 } else { 2 };
+                    match name {
+                        "--old" => olds.push(value),
+                        "--new" => news.push(value),
+                        _ => write::take_last(&mut title, "--title", &value, &mut notes),
+                    }
+                }
+                "--text" => match write::text_arg_for(args, i, Some("body"), &mut notes) {
+                    Ok((text_arg, used)) => {
+                        let content = match read_text(&text_arg, stdin) {
+                            Ok(c) => c,
+                            Err(why) => return Ok(not_done(self.json, &why)),
+                        };
+                        match text_arg.field.as_str() {
+                            "body" => body = Some(content),
+                            "old" => olds.push(content),
+                            "new" => news.push(content),
+                            other => {
+                                return Ok(not_done(
+                                    self.json,
+                                    &format!(
+                                        "`{other}` is not a field of `scratch edit`; give --text body, --text old, or --text new"
+                                    ),
+                                ));
+                            }
+                        }
+                        i += used;
+                    }
+                    Err(why) => return Ok(not_done(self.json, &why)),
+                },
+                flag if flag.starts_with("--") => {
+                    return Ok(not_done(
+                        self.json,
+                        &format!(
+                            "`{flag}` is not a flag of `scratch edit`; edit takes --old, --new, --title, and --text body|old|new"
+                        ),
+                    ));
+                }
+                _ if wanted.is_none() => {
+                    wanted = Some(arg.to_string());
+                    i += 1;
+                }
+                word => {
+                    notes.push(format!(
+                        "ignored {word:?}: edit takes one entry, --old/--new, --title, or --text body"
+                    ));
+                    i += 1;
+                }
+            }
+        }
+        let Some(wanted) = wanted else {
+            return Ok(not_done(
+                self.json,
+                &format!(
+                    "edit needs an entry; codescout box {} edit <entry> [--old T --new T]... [--title T] [--text body -]",
+                    self.named()
+                ),
+            ));
+        };
+        if olds.len() != news.len() {
+            return Ok(not_done(
+                self.json,
+                &format!(
+                    "`--old` was given {} times and `--new` {}; they come in pairs, `--old T --new T` each",
+                    olds.len(),
+                    news.len()
+                ),
+            ));
+        }
+        let has_pairs = !olds.is_empty();
+        if body.is_some() && has_pairs {
+            return Ok(not_done(
+                self.json,
+                "`--text body` replaces the whole body and cannot be combined with `--old` or `--new`; give one or the other",
+            ));
+        }
+        let has_body_change = body.is_some() || has_pairs;
+        if has_body_change && title.is_some() {
+            return Ok(not_done(
+                self.json,
+                "`--title` changes the frontmatter and `--old`/`--new`/`--text body` change the body; give one kind of change per call",
+            ));
+        }
+        if !has_body_change && title.is_none() {
+            return Ok(not_done(
+                self.json,
+                "no change was given; pass --old T --new T, --text body -, or --title T",
+            ));
+        }
+        if let Some(t) = &title {
+            if t.trim().is_empty() {
+                return Ok(not_done(
+                    self.json,
+                    "`--title` is empty; give a non-empty title",
+                ));
+            }
+        }
+        if let Some(b) = &body {
+            if b.trim().is_empty() {
+                return Ok(not_done(
+                    self.json,
+                    "`body` is empty; give the replacement body text",
+                ));
+            }
+        }
+        let loaded = self.load()?;
+        let found = match self.entry(&loaded, &wanted) {
+            Ok(found) => found,
+            Err(why) => return Ok(not_done(self.json, &why)),
+        };
+        if !found.live {
+            return Ok(not_done(
+                self.json,
+                &format!(
+                    "the entry {} is already {}; only an open entry can be edited",
+                    found.key, found.status
+                ),
+            ));
+        }
+        let updated = if let Some(new_title) = title.as_deref() {
+            let spec = UpdateSpec {
+                title: Some(new_title.trim()),
+                ..Default::default()
+            };
+            match update_entry(
+                &found.text,
+                loaded.schema(),
+                &spec,
+                self.today,
+                &actor(self.id),
+            ) {
+                Ok(text) => text,
+                Err(problems) => return Ok(not_done(self.json, &problems_text(&problems))),
+            }
+        } else {
+            let (_, old_body) = match frontmatter::parse(&found.text) {
+                Ok(parsed) => parsed,
+                Err(e) => return Ok(not_done(self.json, &one_line(&e))),
+            };
+            let prefix = &found.text[..found.text.len() - old_body.len()];
+            let new_body = if let Some(replacement) = body {
+                if replacement.ends_with('\n') {
+                    replacement
+                } else {
+                    format!("{replacement}\n")
+                }
+            } else {
+                let mut current = old_body.to_string();
+                let pairs: Vec<(String, String)> = olds.into_iter().zip(news).collect();
+                let total = pairs.len();
+                for (at, (old, new)) in pairs.into_iter().enumerate() {
+                    if old.is_empty() {
+                        return Ok(not_done(
+                            self.json,
+                            "`--old` is empty; pass the text to replace, copied from the entry",
+                        ));
+                    }
+                    let count = current.matches(&old).count();
+                    match count {
+                        1 => {
+                            current = current.replacen(&old, &new, 1);
+                        }
+                        0 | _ => {
+                            let label = if total == 1 {
+                                String::new()
+                            } else {
+                                format!("pair {} of {total}: ", at + 1)
+                            };
+                            let msg = if count == 0 {
+                                format!("{label}`old` was not found in the entry; read it with `codescout box {} show {} --full`", self.named(), found.key)
+                            } else {
+                                format!("{label}`old` was found {count} times in the entry; add surrounding text until it occurs once")
+                            };
+                            return Ok(not_done(self.json, &msg));
+                        }
+                    }
+                }
+                if total > 1 {
+                    notes.push(format!(
+                        "applied {total} --old/--new pairs in order; none is written unless every one applies"
+                    ));
+                }
+                current
+            };
+            format!("{prefix}{new_body}")
+        };
+        atomic_write(&found.path, &updated)?;
+        let stdout = if self.json {
+            format!(
+                "{}\n",
+                json!({"done": true, "key": found.key, "path": found.path.display().to_string()})
+            )
+        } else {
+            format!("{}\n", found.key)
+        };
+        Ok(read::with_notes(
+            Outcome { code: 0, stdout },
+            &notes,
+            self.json,
+        ))
     }
 
     /// `close <entry> done|dropped [--text reason SOURCE]`.
@@ -3637,9 +3869,137 @@ mod tests {
         assert!(
             unknown
                 .stdout
-                .contains("add, list, show, close, promote, end"),
+                .contains("add, list, show, edit, close, promote, end"),
             "{unknown:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn scratch_edit_replaces_text_body_title_and_refuses_bad_edits() {
+        let t = T::new();
+        let added = t
+            .call(
+                &session("s-1"),
+                &["add", "--title", "My Plan", "--text", "body", "-"],
+                "step 1: alpha\nstep 2: beta\nstep 3: alpha\n",
+            )
+            .await;
+        assert_eq!(added.code, 0, "{added:?}");
+        let key = added.stdout.lines().next().unwrap().to_string();
+        let path = t.dir("s-1").join(COLLECTION_DIR).join(format!("{key}.md"));
+
+        // Help lists `edit`.
+        let help = t.call(&session("s-1"), &["--help"], "").await;
+        assert_eq!(help.code, 0, "{help:?}");
+        assert!(help.stdout.contains("edit <entry>"), "{help:?}");
+
+        // Atomic multiple --old/--new pairs: second pair misses, file unchanged.
+        let before = std::fs::read_to_string(&path).unwrap();
+        let miss = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit", &key, "--old", "beta", "--new", "BETA", "--old", "missing", "--new",
+                    "X",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(miss.code, 2, "{miss:?}");
+        assert!(miss.stdout.contains("pair 2 of 2"), "{miss:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        // Ambiguous --old is refused without writing.
+        let dup = t
+            .call(
+                &session("s-1"),
+                &["edit", &key, "--old", "alpha", "--new", "ALPHA"],
+                "",
+            )
+            .await;
+        assert_eq!(dup.code, 2, "{dup:?}");
+        assert!(dup.stdout.contains("found 2 times"), "{dup:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        // Valid repeated --old/--new pairs apply in order.
+        let ok = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--old",
+                    "step 1: alpha",
+                    "--new",
+                    "step 1: done",
+                    "--old",
+                    "step 2: beta",
+                    "--new",
+                    "step 2: gamma",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(ok.code, 0, "{ok:?}");
+        let after_pairs = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after_pairs.contains("step 1: done\nstep 2: gamma\nstep 3: alpha\n"),
+            "{after_pairs}"
+        );
+
+        // Mixing --title and --old/--new is refused.
+        let mix = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit", &key, "--title", "Other", "--old", "done", "--new", "x",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(mix.code, 2, "{mix:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), after_pairs);
+
+        // --text body - replaces the full body and preserves frontmatter.
+        let whole = t
+            .call(
+                &session("s-1"),
+                &["edit", &key, "--text", "body", "-"],
+                "fresh body\n",
+            )
+            .await;
+        assert_eq!(whole.code, 0, "{whole:?}");
+        let after_body = std::fs::read_to_string(&path).unwrap();
+        assert!(after_body.ends_with("---\nfresh body\n"), "{after_body}");
+        assert!(after_body.contains("title: My Plan"), "{after_body}");
+
+        // --title updates the title and keeps the key/filename.
+        let titled = t
+            .call(
+                &session("s-1"),
+                &["edit", &key, "--title", "Renamed Plan"],
+                "",
+            )
+            .await;
+        assert_eq!(titled.code, 0, "{titled:?}");
+        assert!(path.is_file());
+        let after_title = std::fs::read_to_string(&path).unwrap();
+        assert!(after_title.contains("title: Renamed Plan"), "{after_title}");
+        assert!(after_title.ends_with("---\nfresh body\n"), "{after_title}");
+
+        // Editing a closed entry is refused without modifying the file.
+        let closed = t.call(&session("s-1"), &["close", &key, "done"], "").await;
+        assert_eq!(closed.code, 0, "{closed:?}");
+        let after_close = std::fs::read_to_string(&path).unwrap();
+        let refused_edit = t
+            .call(
+                &session("s-1"),
+                &["edit", &key, "--text", "body", "-"],
+                "should not write\n",
+            )
+            .await;
+        assert_eq!(refused_edit.code, 2, "{refused_edit:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), after_close);
     }
 
     // mutation: list a scratch box with the hint `codescout box scratch check`, which is no verb.
