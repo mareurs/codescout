@@ -376,8 +376,11 @@ pub(crate) fn finish(
 
 /// Run `make()`'s future under `limit`. The search body can block its
 /// poll (synchronous vector-store work), and `timeout` only fires when a poll
-/// returns, so the future runs on a blocking-pool thread and the caller waits
-/// on the join handle: the wait ends at the timeout on any runtime flavour.
+/// returns, so the future runs on a blocking-pool thread inside its own
+/// `current_thread` runtime and the caller waits on the join handle: the wait
+/// ends at the timeout on any runtime flavour. Using an isolated runtime keeps
+/// the outer runtime's shutdown from waking the search's timers with
+/// "A Tokio 1.x context was found, but it is being shutdown".
 /// A timed-out search is not cancelled; it finishes on its thread and its
 /// result is dropped.
 async fn run_with_timeout<F, Fut>(
@@ -388,8 +391,15 @@ where
     F: FnOnce() -> Fut + Send + 'static,
     Fut: std::future::Future<Output = anyhow::Result<Value>>,
 {
-    let handle = tokio::runtime::Handle::current();
-    let task = tokio::task::spawn_blocking(move || handle.block_on(make()));
+    let task = tokio::task::spawn_blocking(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| anyhow::anyhow!("search runtime failed: {e}"))?;
+        let result = rt.block_on(make());
+        rt.shutdown_background();
+        result
+    });
     tokio::time::timeout(limit, task)
         .await
         .map(|joined| joined.unwrap_or_else(|e| Err(anyhow::anyhow!("search task failed: {e}"))))
@@ -839,6 +849,44 @@ mod tests {
     async fn a_search_that_finishes_returns_its_value() {
         let res = run_with_timeout(SEARCH_TIMEOUT, || async { Ok(json!({"total": 1})) }).await;
         assert_eq!(res.unwrap().unwrap()["total"], 1);
+    }
+
+    #[test]
+    fn a_timed_out_search_does_not_panic_when_the_outer_runtime_shuts_down() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static SAW_SHUTDOWN_PANIC: AtomicBool = AtomicBool::new(false);
+        SAW_SHUTDOWN_PANIC.store(false, Ordering::SeqCst);
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let res = rt.block_on(run_with_timeout(
+            Duration::from_millis(20),
+            move || async move {
+                struct PanicFlag(std::sync::mpsc::Sender<bool>);
+                impl Drop for PanicFlag {
+                    fn drop(&mut self) {
+                        if std::thread::panicking() {
+                            SAW_SHUTDOWN_PANIC.store(true, Ordering::SeqCst);
+                            let _ = self.0.send(true);
+                        }
+                    }
+                }
+                let _flag = PanicFlag(tx);
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                Ok(json!({}))
+            },
+        ));
+        assert!(res.is_err(), "expected timeout");
+        rt.shutdown_timeout(Duration::from_millis(250));
+        let panicked = SAW_SHUTDOWN_PANIC.load(Ordering::SeqCst) || rx.try_recv().unwrap_or(false);
+        assert!(
+            !panicked,
+            "timed-out run_with_timeout panicked during runtime shutdown"
+        );
     }
 
     #[tokio::test]

@@ -1278,8 +1278,15 @@ impl CodeScoutServer {
         let (name, input) = (tool.to_string(), input.clone());
         let workspace = workspace.map(std::path::Path::to_path_buf);
         let held = held.cloned();
-        let runtime = tokio::runtime::Handle::current();
         let job = tokio::task::spawn_blocking(move || {
+            // Isolated runtime so outer runtime shutdown cannot wake a timer inside
+            // UsageRecorder with "A Tokio 1.x context was found, but it is being shutdown".
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
             runtime.block_on(async move {
                 match held {
                     Some((started_at, latency_ms)) => {
@@ -1302,7 +1309,8 @@ impl CodeScoutServer {
                             .await;
                     }
                 }
-            })
+            });
+            runtime.shutdown_background();
         });
         // The job keeps running past the budget; only the wait for it is bounded.
         let _ = tokio::time::timeout(REFUSAL_RECORD_BUDGET, job).await;
