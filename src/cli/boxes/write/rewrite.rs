@@ -32,7 +32,7 @@ use crate::librarian::lifecycle::collection::{
 };
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
-    box_close_with, box_edit_all, box_now, box_set_with_tags, linked_worktree, DocDoor,
+    box_close_with, box_edit_all, box_now, box_rewrite, box_set_with_tags, linked_worktree, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -90,6 +90,11 @@ pub(super) enum Change {
     Edit {
         edits: Vec<(String, String)>,
     },
+    /// Replace the entry's whole body with `body` (`--text body SOURCE` or JSON `{"body": ...}`),
+    /// keeping its frontmatter and key.
+    ReplaceBody {
+        body: String,
+    },
     /// Set the `title`, the declared `fields` and the `status` (a status that is not terminal) of the
     /// entry, by `edit`; a `null` field is deleted. It leaves the body as it is.
     Set {
@@ -112,7 +117,9 @@ impl Change {
     fn verb(&self) -> RewriteVerb {
         match self {
             Change::Now { .. } => RewriteVerb::Now,
-            Change::Edit { .. } | Change::Set { .. } => RewriteVerb::Edit,
+            Change::Edit { .. } | Change::ReplaceBody { .. } | Change::Set { .. } => {
+                RewriteVerb::Edit
+            }
             Change::Close { .. } => RewriteVerb::Close,
         }
     }
@@ -350,7 +357,7 @@ fn not_for_verb(flag: &str, verb: &str) -> String {
 }
 
 /// The keys of an `edit` object.
-const EDIT_KEYS: [&str; 5] = ["old", "new", "title", "fields", "status"];
+const EDIT_KEYS: [&str; 6] = ["old", "new", "body", "title", "fields", "status"];
 
 /// The schema of the collection `key` names, read from its readme alone ([`readme_schema`]): no
 /// entry file is opened, so each call reads one file where the core then loads the collection.
@@ -394,7 +401,7 @@ fn change_of(
         RewriteVerb::Now => (&["text", "body"], "text (or body)"),
         RewriteVerb::Edit => (
             &EDIT_KEYS,
-            "old, new (the body), or title, fields, status (the frontmatter)",
+            "old, new, or body (the body), or title, fields, status (the frontmatter)",
         ),
         RewriteVerb::Close => (&["status", "text", "reason"], "status, text (or reason)"),
     };
@@ -477,12 +484,23 @@ fn change_of(
                     s => s.map(|s| s.trim().to_string()),
                 };
             let sets = title.is_some() || !fields.is_empty() || status.is_some();
-            let body = obj.contains_key("old") || obj.contains_key("new");
-            if sets && body {
+            let has_old_new = obj.contains_key("old") || obj.contains_key("new");
+            let has_body = obj.contains_key("body");
+            if has_body && has_old_new {
                 return Err(Refusal::new(
-                    "`old` and `new` change the body, `title`, `fields` and `status` change the \
-                     frontmatter; give one kind of change per call",
+                    "`body` replaces the whole body and cannot be combined with `old` or `new`; \
+                     give one or the other",
                 ));
+            }
+            let body = has_old_new || has_body;
+            if sets && body {
+                return Err(Refusal::new(if has_body {
+                    "`body` changes the body, `title`, `fields` and `status` change the \
+                         frontmatter; give one kind of change per call"
+                } else {
+                    "`old` and `new` change the body, `title`, `fields` and `status` change \
+                         the frontmatter; give one kind of change per call"
+                }));
             }
             if sets {
                 return Ok(Change::Set {
@@ -498,10 +516,21 @@ fn change_of(
                     if obj.contains_key("fields") || obj.contains_key("title") {
                         "nothing to change: `title` and `fields` are empty or null"
                     } else {
-                        "no change was given: give `old` and `new` (the body), or `title`, \
-                         `fields` and `status` (the frontmatter)"
+                        "no change was given: give `old` and `new` or `body` (the body), or \
+                         `title`, `fields` and `status` (the frontmatter)"
                     },
                 ));
+            }
+            if has_body {
+                let replacement = match text("body")? {
+                    Some(b) if !b.trim().is_empty() => b,
+                    _ => {
+                        return Err(Refusal::new(
+                            "`body` is missing or empty; it must be a non-empty string",
+                        ))
+                    }
+                };
+                return Ok(Change::ReplaceBody { body: replacement });
             }
             let old = match text("old")? {
                 Some(o) if !o.is_empty() => o,
@@ -681,6 +710,12 @@ pub(super) fn rewrite_args(
             "`--old` and `--new` change the body, `--tag` and `--untag` change the frontmatter; \
                  give one kind of change per call",
         )),
+        (Some(Change::ReplaceBody { .. }), true) => {
+            return Err(Refusal::new(
+                "`body` changes the body, `--tag` and `--untag` change the frontmatter; \
+                 give one kind of change per call",
+            ))
+        }
         (change, _) => change,
     };
     // The one point where a status word reaches the core, whichever way it was given (after the
@@ -863,6 +898,10 @@ pub(super) async fn rewrite(
             let done = match change {
                 Change::Now { text } => box_now(door, key, &subject, text).await,
                 Change::Edit { edits } => box_edit_all(door, key, &subject, edits).await,
+                Change::ReplaceBody { ref body } => {
+                    let next = body.clone();
+                    box_rewrite(door, key, &subject, move |_| Ok(next)).await
+                }
                 Change::Set {
                     title,
                     fields,
@@ -904,7 +943,10 @@ pub(super) async fn rewrite(
                     )
                 }
             };
-            if matches!(change, Change::Now { .. } | Change::Edit { .. }) {
+            if matches!(
+                change,
+                Change::Now { .. } | Change::Edit { .. } | Change::ReplaceBody { .. }
+            ) {
                 size = size_fields(&answer);
             }
             if let (Change::Now { text }, Some(old)) = (&change, answer.get("replaced_now")) {
@@ -2846,6 +2888,67 @@ mod tests {
             err.reason.contains("`confidence` is not a key of `edit`"),
             "{err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn edit_text_body_replaces_whole_body_and_keeps_lone_text_refused() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let entry_path = r.path().join("docs/boxes/k/k/2026-11-21-cache.md");
+
+        // Replace full body via --text body -.
+        let out = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &["cache", "--text", "body", "-"],
+            "## Summary\n\nReplaced body.\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let disk = std::fs::read_to_string(&entry_path).unwrap();
+        assert!(
+            disk.ends_with("---\n## Summary\n\nReplaced body.\n"),
+            "{disk}"
+        );
+        assert!(disk.contains("title: "), "{disk}");
+
+        // Reject mixing body with --old/--new, --title, --status, or --tag.
+        let before = disk.clone();
+        for bad in [
+            vec!["cache", "--text", "body", "-", "--old", "a", "--new", "b"],
+            vec!["cache", "--text", "body", "-", "--title", "New"],
+            vec!["cache", "--text", "body", "-", "--status", "open"],
+            vec!["cache", "--text", "body", "-", "--tag", "area"],
+        ] {
+            let out = noted_through(&door, RewriteVerb::Edit, &bad, "next\n", false).await;
+            assert_eq!(out.code, 2, "{bad:?}: {out:?}");
+            assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), before);
+        }
+
+        // Reject empty body.
+        let empty = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &["cache", "--text", "body", "-"],
+            "   \n",
+            false,
+        )
+        .await;
+        assert_eq!(empty.code, 2, "{empty:?}");
+        assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), before);
+
+        // Lone --text - stays refused on edit (ADR 2026-11-23-a-box-verb-does-what-the-agent-meant).
+        let lone = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &["cache", "--text", "-"],
+            "nope\n",
+            false,
+        )
+        .await;
+        assert_eq!(lone.code, 2, "{lone:?}");
+        assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), before);
     }
 
     #[tokio::test]
