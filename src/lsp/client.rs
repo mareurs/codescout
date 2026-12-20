@@ -5141,6 +5141,11 @@ struct Point {
             eprintln!("Skipping: {} not installed", case.server_binary);
             return;
         }
+        // gopls loads a module through the `go` command and answers "no views" without it.
+        if case.language == "go" && !on_path("go") {
+            eprintln!("Skipping: go not installed (gopls needs it)");
+            return;
+        }
         let dir = tempdir().unwrap();
         for (rel, text) in case.files {
             std::fs::write(dir.path().join(rel), text).unwrap();
