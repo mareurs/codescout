@@ -2313,7 +2313,7 @@ mod tests {
             .filter(|c| c["action"] == "create")
             .nth(1)
             .unwrap();
-        assert_eq!(second_create["title"], json!("Cache rule"));
+        assert_eq!(second_create["title"], json!("Cache policy"));
         assert!(
             second_create["extra"]["fixed_stem"]
                 .as_str()

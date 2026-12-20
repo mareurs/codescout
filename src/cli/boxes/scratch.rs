@@ -3839,7 +3839,7 @@ mod tests {
             "{other:?}"
         );
         let other_json = t
-            .call(&session("s-1"), &["list", "--session", "s-9", "--json"], "")
+            .call_json(&session("s-1"), &["list", "--session", "s-9"])
             .await;
         assert_eq!(other_json.code, 0, "{other_json:?}");
         let parsed: Value = serde_json::from_str(&other_json.stdout).unwrap();

@@ -2901,7 +2901,7 @@ mod tests {
     async fn edit_text_body_replaces_whole_body_and_keeps_lone_text_refused() {
         let r = box_with_cache(GOAL_AND_NOW);
         let door = FakeDoor::new(&r);
-        let entry_path = r.path().join("docs/boxes/k/k/2026-11-21-cache.md");
+        let entry_path = r.path().join("docs/boxes/k/k/2026-11-05-cache-policy.md");
 
         // Replace full body via --text body -.
         let out = noted_through(
