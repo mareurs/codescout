@@ -257,11 +257,10 @@ async fn promote_in(
         Ok(done) => {
             // The new entry comes wholly from the source and the call, so the target makes it
             // again from its own copy of the source.
-            if let Placed::Entry { rel, .. } = &done.placed {
+            if let Placed::Entry { .. } = &done.placed {
                 let back = done
                     .moved
                     .iter()
-                    .filter(|(_, new)| is_hidden(new, parent_of(rel)))
                     .map(|(old, new)| (new.clone(), old.clone()))
                     .collect();
                 let redo = rec.redo(key, "promote", &args.entry, &done.source.key);

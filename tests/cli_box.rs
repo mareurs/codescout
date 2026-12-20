@@ -16895,3 +16895,118 @@ fn a_linked_worktree_switches_the_main_checkout_to_the_target_first() {
         w.nothing_left();
     }
 }
+
+/// Commit on `dev` the move of the collection `m/m` to `q/m`, with its record.
+fn move_m_on_dev(w: &OnWork) {
+    w.on_dev(|at| {
+        let boxes = at.join("docs/boxes");
+        std::fs::create_dir_all(boxes.join("q")).unwrap();
+        std::fs::write(boxes.join("q/readme.md"), "---\nkind: box\ntitle: q\n---\n").unwrap();
+        std::fs::rename(boxes.join("m/m"), boxes.join("q/m")).unwrap();
+        std::fs::remove_dir_all(boxes.join("m")).unwrap();
+        std::fs::write(
+            boxes.join("moves.toml"),
+            "[[move]]\nid = \"a\"\nfrom = \"m/m\"\nto = \"q/m\"\ndate = \"2026-12-18\"\n",
+        )
+        .unwrap();
+    });
+}
+
+const ATTACHED: &str = "docs/boxes/l/l/files/2026-11-05-retries/x.txt";
+
+// mutation: a file of the entry that git does not hold is removed with the new entry, or left where
+// the promotion that runs again does not find it (also when the target moved the source's box).
+#[test]
+fn a_promotion_takes_a_file_of_the_entry_that_git_does_not_hold() {
+    for (linked, moved) in [(false, false), (true, false), (false, true), (true, true)] {
+        let w = on_work("", linked);
+        w.land();
+        if moved {
+            move_the_box_on_dev(&w, true);
+        }
+        let at = w.here.join(ATTACHED);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "untracked text\n").unwrap();
+        let (code, said) = w.run(&["l", "promote", "retries", "--to", "m"], "");
+        assert_eq!(code, 0, "{said}");
+        let remedy = remedy_of(&said);
+        w.follow(&remedy);
+        assert_eq!(w.holding("m/m", "Only on dev.").len(), 1, "{remedy}");
+        assert_eq!(w.holding("m/m", "untracked text").len(), 1, "{remedy}");
+        if linked {
+            w.nothing_left();
+        }
+    }
+}
+
+// mutation: a file of the entry with uncommitted changes is removed, or restored over its text, when
+// the promotion runs again on the target.
+#[test]
+fn a_promotion_keeps_the_changes_of_a_file_of_the_entry() {
+    for linked in [false, true] {
+        let w = on_work("", linked);
+        let at = w.here.join(ATTACHED);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "a trace\n").unwrap();
+        git(&w.here, &["add", "-A"]);
+        git(&w.here, &["commit", "-q", "-m", "a file of the entry"]);
+        w.on_dev(|at| {
+            std::fs::create_dir_all(at.join(ATTACHED).parent().unwrap()).unwrap();
+            std::fs::write(at.join(ATTACHED), "a trace\n").unwrap();
+        });
+        w.land();
+        std::fs::write(&at, "changed text\n").unwrap();
+        let (code, said) = w.run(&["l", "promote", "retries", "--to", "m"], "");
+        assert_eq!(code, 0, "{said}");
+        let remedy = remedy_of(&said);
+        w.follow(&remedy);
+        // A path with changes of its own: the files go over as they are, and the source is closed.
+        assert!(!remedy.contains(" promote "), "{remedy}");
+        let moved = w.holding("m/m", "changed text");
+        assert_eq!(moved.len(), 1, "the text is on dev: {remedy}");
+        let committed = git(
+            w.dev(),
+            &["log", "--format=%s", "-1", "--", "docs/boxes/m/m"],
+        );
+        assert!(!committed.is_empty(), "{remedy}");
+    }
+}
+
+// mutation: the target box of a promotion is named as typed, so the promotion that runs again on
+// the target finds no box there.
+#[test]
+fn a_promotion_runs_again_into_the_box_at_its_new_place() {
+    let w = on_work("", false);
+    w.land();
+    move_m_on_dev(&w);
+    let (code, said) = w.run(&["l", "promote", "retries", "--to", "m"], "");
+    assert_eq!(code, 0, "{said}");
+    let remedy = remedy_of(&said);
+    assert!(
+        remedy.contains(" promote 2026-11-05-retries --to q/m"),
+        "{remedy}"
+    );
+    w.follow(&remedy);
+    assert_eq!(w.holding("q/m", "Only on dev.").len(), 1, "{remedy}");
+}
+
+// mutation: the reaffirm runs again under a path that is not the one restored, so it is left out.
+#[test]
+fn a_reaffirm_refused_on_a_spent_branch_is_made_again_on_the_target() {
+    for linked in [false, true] {
+        let w = on_work("", linked);
+        w.land();
+        let rel = "docs/boxes/l/l/2026-11-05-old-rule.md";
+        let before = git(&w.fx.root, &["show", &format!("dev:{rel}")]);
+        let (code, said) = w.run(&["l", "reaffirm", "2026-11-05-old-rule"], "");
+        assert_eq!(code, 0, "{said}");
+        let remedy = remedy_of(&said);
+        assert!(remedy.contains(" reaffirm 2026-11-05-old-rule"), "{remedy}");
+        w.follow(&remedy);
+        let after = std::fs::read_to_string(w.dev().join(rel)).unwrap();
+        assert_ne!(after, before, "{remedy}");
+        if linked {
+            w.nothing_left();
+        }
+    }
+}

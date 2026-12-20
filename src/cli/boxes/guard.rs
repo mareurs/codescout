@@ -91,7 +91,8 @@ pub(super) struct BranchGuard<'a> {
 struct Whole {
     source: String,
     redo: Redo,
-    /// The local files the write moved, `(new, old)`: they go back.
+    /// The files the write moved, `(new, old)`: they go back, a file git holds to its old place
+    /// here, any other one to its place in the checkout of the target.
     back: Vec<(String, String)>,
 }
 
@@ -174,9 +175,9 @@ impl<'a> BranchGuard<'a> {
     }
 
     /// The whole write is made again by `redo` on the target when the target has the entry `source`
-    /// and it held no other changes here: what the write changed is restored, what it made is
-    /// removed, and the local files in `back` (`(new, old)`) move back. Otherwise the remedy takes the
-    /// files over as they are.
+    /// and git said that no path of the write held other changes here: what the write changed is
+    /// restored, what it made is removed, and the files it moved (`back`, `(new, old)`) move back.
+    /// Otherwise the remedy takes the files over as they are.
     pub(super) fn instead(&self, source: &str, redo: Redo, back: Vec<(String, String)>) {
         *self.whole.borrow_mut() = Some(Whole {
             source: source.to_string(),
@@ -318,12 +319,18 @@ impl<'a> BranchGuard<'a> {
                 )]
             }
         };
-        let whole = self.whole.borrow();
-        let whole = whole.as_ref().filter(|w| {
-            self.held_before(&w.source) == Some(false)
-                && is_in(&git, target, &path_there(&w.source, &moved))
+        let all = self.whole.borrow();
+        let back: &[(String, String)] = all.as_ref().map_or(&[], |w| &w.back);
+        let whole = all.as_ref().filter(|w| {
+            let clean = self.left.borrow().iter().all(|(rel, way)| {
+                *way == Way::Hidden
+                    || !is_in(&git, "HEAD", rel)
+                    || self.held_before(rel) == Some(false)
+            });
+            clean && is_in(&git, target, &path_there(&w.source, &moved))
         });
         let mut remove = Vec::new();
+        let mut back_folders: Vec<PathBuf> = Vec::new();
         for (rel, way) in self.left.borrow().iter() {
             let to = path_there(rel, &moved);
             let tracked = *way != Way::Hidden && is_in(&git, "HEAD", rel);
@@ -333,11 +340,18 @@ impl<'a> BranchGuard<'a> {
                     Some(true) => Some("held uncommitted changes before this write"),
                     None => Some("may hold changes from before this write"),
                 };
-                if let Some(said) = said {
+                let moved_to = back.iter().find(|(_, old)| old == rel).map(|(new, _)| new);
+                if let (Some(said), Some(new)) = (said, moved_to) {
+                    by_hand.push(format!(
+                        "# {rel} {said}; its text moved with the entry to {new}"
+                    ));
+                } else if let Some(said) = said {
                     by_hand.push(format!(
                         "# {rel} {said}: carry its changes to {local} by hand ({here} diff -- {})",
                         quoted(rel)
                     ));
+                } else if whole.is_some() && moved_to.is_some() {
+                    // The moved file comes back to this place below.
                 } else if whole.is_some() {
                     restore.push(quoted(rel));
                     restored.push(rel.clone());
@@ -356,13 +370,23 @@ impl<'a> BranchGuard<'a> {
                 continue;
             }
             if let Some(whole) = whole {
-                // A file the write made goes; a local file it moved goes back.
+                // A file the write made goes; a file it moved goes back: one git holds to its place
+                // here, any other one where the write that runs again on the target finds it.
                 match whole.back.iter().find(|(new, _)| new == rel) {
                     Some((new, old)) => {
-                        let folder = self.root.join(old);
-                        let folder = folder.parent().unwrap_or(self.root);
-                        steps.push(format!("mkdir -p -- {}", quoted_root(folder)));
-                        steps.push(format!("mv -n -- {} {}", from(new), from(old)));
+                        let to_old = path_there(old, &moved);
+                        let dest = match dir {
+                            _ if is_in(&git, "HEAD", old) => self.root.join(old),
+                            Some(dir) if !dir.join(&to_old).exists() => dir.join(&to_old),
+                            None if !is_in(&git, target, &to_old) => self.root.join(&to_old),
+                            _ => self.root.join(old),
+                        };
+                        let folder = dest.parent().unwrap_or(self.root).to_path_buf();
+                        if !back_folders.contains(&folder) {
+                            steps.push(format!("mkdir -p -- {}", quoted_root(&folder)));
+                            back_folders.push(folder);
+                        }
+                        steps.push(format!("mv -n -- {} {}", from(new), quoted_root(&dest)));
                     }
                     None if *way != Way::Hidden => remove.push(from(rel)),
                     None => {}
@@ -538,7 +562,20 @@ impl Redo {
     fn line(&self, moved: &[MoveRecord], known: bool) -> String {
         match self {
             Redo::Line { key, words } if known => {
-                let words: Vec<String> = words.iter().map(|w| quoted(w)).collect();
+                // The box a `--to` names may have moved on the target too.
+                let mut after_to = false;
+                let words: Vec<String> = words
+                    .iter()
+                    .map(|w| {
+                        let word = match (after_to, w.strip_prefix("--to=")) {
+                            (true, _) => key_there(w, moved),
+                            (false, Some(to)) => format!("--to={}", key_there(to, moved)),
+                            (false, None) => w.clone(),
+                        };
+                        after_to = w == "--to";
+                        quoted(&word)
+                    })
+                    .collect();
                 let key = quoted(&key_there(key, moved));
                 format!("codescout box {key} {}", words.join(" "))
             }
