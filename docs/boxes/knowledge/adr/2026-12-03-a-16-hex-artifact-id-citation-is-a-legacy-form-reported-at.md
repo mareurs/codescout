@@ -2,14 +2,15 @@
 kind: entry
 status: accepted
 title: A 16-hex artifact-id citation is a legacy form reported at low; no instrument refuses a dead id
+anchors:
+- src/librarian/tools/audit_doc_refs/severity.rs#default_severity sha256:4807b552af5501c51271f4554eecc30c6034ab68447f271ae00576c7cb815eda
+- src/librarian/tools/audit_doc_refs/mod.rs#Verdict sha256:cd8d3bd0ed0c01a435cbbab55a1c6b671ffd55fc01e214d78a08e421374fd219
 created: 2026-12-03
 entry_kind: decision
 log:
 - '2026-12-03 accepted created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-12-03
-anchors:
-- src/librarian/tools/audit_doc_refs/severity.rs#default_severity sha256:4807b552af5501c51271f4554eecc30c6034ab68447f271ae00576c7cb815eda
-- src/librarian/tools/audit_doc_refs/mod.rs#Verdict sha256:01cb6b793cd47e4037b773dd81bc25a1428eccc52a13ec7c08663918da14aec5
+- '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
+status_since: 2026-12-20
 ---
 
 **Supersedes:** [[2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the]]
@@ -31,3 +32,7 @@ anchors:
 **Revisit-when:** a 16-hex citation becomes resolvable again from committed state alone, or legacy-id citations stop shrinking.
 
 **Evidence:** `src/librarian/tools/audit_doc_refs/severity.rs` (`default_severity`: `LegacyId => Low`; `High` only for `Missing | FileMissing`); `src/librarian/tools/audit_doc_refs/mod.rs` (`Verdict` has no dead-id variant; `LegacyId` sits in the `Resolved` bucket, so `--fail-on` never counts it); `scripts/pre-commit-run.sh` runs no artifact-id check.
+
+## Reaffirmed
+
+2026-12-20: Checked at the bytes. The decision holds. The anchor `Verdict` changed only in the doc comment of `LegacyId`, which no longer names the tracker merger (removed in 8596e56be). `LegacyId` is still `Low` in `default_severity`, `scripts/pre-commit-dead-artifact-ids.sh` does not exist, and `scripts/pre-commit-run.sh` runs no artifact-id check.
