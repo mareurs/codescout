@@ -3,13 +3,15 @@ kind: entry
 status: accepted
 title: codescout publishes a versioned read contract for box decisions and timeline; the external consumer tests it against the live binary
 anchors:
-- src/cli/boxes/timeline.rs#READ_SCHEMA_VERSION sha256:c7c0f3b50706ea2eb8e3b735ab7b5e001a2f4d92e0d39890151ba53f3d9a782e
+- src/cli/boxes/timeline.rs#READ_SCHEMA_VERSION sha256:d736967769c2e45ca0453552b3a1a74174a6d0efe7b4033c2cd899dbe9eddb09
+- src/cli/boxes/mod.rs#READ_SCHEMA_VERSION sha256:fc60fd8125ded40912447526f04d11cde521416369edf0f7ffa27023213849b1
 created: 2026-12-07
 entry_kind: decision
 log:
 - '2026-12-07 accepted created codescout:75840d0b-294c-4395-8871-c0310db04460'
 - '2026-12-07 accepted confirmed codescout:75840d0b-294c-4395-8871-c0310db04460'
-status_since: 2026-12-07
+- '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
+status_since: 2026-12-20
 ---
 
 **Decision:** `codescout box decisions --json` (and `--at`) and `codescout box timeline --json` are a versioned read contract. Each prints `schema_version` (`READ_SCHEMA_VERSION`, now 1), and a test pins every key set. `decisions --json` also carries each decision's lifecycle edges, `rests_on` and `supersedes`, so an outside reader never parses entry bodies. A breaking change raises `READ_SCHEMA_VERSION`; an added key keeps it.
@@ -38,3 +40,7 @@ status_since: 2026-12-07
 **Confidence:** high.
 
 **Promoted from:** [[2026-12-05-codescout-publishes-a-versioned-read-contract-for-box]]
+
+## Reaffirmed
+
+2026-12-20: Checked at the bytes on 2026-12-20. The decision holds. `READ_SCHEMA_VERSION` in `src/cli/boxes/timeline.rs` is now an alias of the constant in `src/cli/boxes/mod.rs`, still 1 (42e127958), and its doc comment names no single consumer; the second anchor is that constant. Both pinning tests named under Built are in `timeline.rs`. Wider than the Scope above: the answers of `new`, the open view, `list`/`show` and the write verbs print the same `schema_version` since 42e127958, so a raise of the constant now shows in them too.
