@@ -24,7 +24,7 @@ Each repair below answers the call, writes what the agent meant, and prints one 
 
 - A default kind for a kind-less `add` in a ledger with several kinds (the refusal lists them; the project rule that taught the kind-less form was fixed).
 - Guessing a verb from a prefix, a case change or an edit distance (the ADR refuses that on purpose).
-- `edit` that replaces the whole body (`edit --text body -`); it stays refused. Its friction stays open.
+- Lone `edit --text -` (and `--text <other> <src>`). Explicit `edit --text body SOURCE` and `{"body": ...}` are now supported (amended 2026-12-20); lone `--text -` stays refused because `edit` has multiple text inputs (`old`, `new`, `body`).
 - The script verbs of a box (`run_verb_with`) other than the cases in goals 3 and 4.
 - New verbs (`lessons` on a recon box made from an older template is a template gap, not a grammar repair).
 

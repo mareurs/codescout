@@ -313,8 +313,9 @@ fn rewrite_flags(
             }
             RewriteVerb::Edit => notes.push(ignored_note(
                 &rest,
-                "`edit` changes the body with --old and --new, or the frontmatter with a JSON \
-                 object {\"title\": …, \"fields\": {…}, \"status\": …} (or --status S)",
+                "`edit` changes the body with --old and --new or --text body SOURCE, or the \
+                 frontmatter with a JSON object {\"title\": …, \"fields\": {…}, \"status\": …} \
+                 (or --status S)",
             )),
         }
     }
@@ -616,9 +617,10 @@ pub(super) fn rewrite_args(
                 Flag::new("--status", "status", None, &a.status),
                 Flag::new("--title", "title", None, &a.title),
             ],
-            "no change was given: pass --old T --new T, or one JSON object {\"old\": …, \"new\": …} \
-             (the body) or {\"title\": …, \"fields\": {…}, \"status\": …} (the frontmatter; --status S \
-             sets the status) as an argument or on stdin, or --attach F",
+            "no change was given: pass --old T --new T, --text body SOURCE, or one JSON object \
+             {\"old\": …, \"new\": …} or {\"body\": …} (the body) or {\"title\": …, \"fields\": \
+             {…}, \"status\": …} (the frontmatter; --status S sets the status) as an argument or \
+             on stdin, or --attach F",
         ),
         RewriteVerb::Now => (
             vec![Flag::new(
@@ -633,7 +635,12 @@ pub(super) fn rewrite_args(
         RewriteVerb::Close => (
             vec![
                 Flag::new("status", "status", None, &a.status),
-                Flag::new("the words after the status", "text", Some("reason"), &a.words),
+                Flag::new(
+                    "the words after the status",
+                    "text",
+                    Some("reason"),
+                    &a.words,
+                ),
             ],
             "no status was given: pass it after the entry (codescout box <key> close <entry> \
              <status>), or one JSON object {\"status\": …, \"text\": …} as an argument or on stdin",

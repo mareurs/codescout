@@ -21,8 +21,9 @@
 //! refused and listed), and the box function is given its key, which names it even when another
 //! entry has its title; an archived entry, which no box function reaches, is refused first
 //! ([`lands_elsewhere`]). `now` takes `--text body -` (raw) or `{"text": …}`; `edit` takes
-//! `--old T --new T` or `{"old": …, "new": …}` for the body, or `{"title": …, "fields": {…},
-//! "status": …}` (or `--status S`) for the frontmatter (a `null` field is deleted; `status` is one
+//! `--old T --new T`, `--text body SOURCE`, `{"old": …, "new": …}`, or `{"body": …}` for the body,
+//! or `{"title": …, "fields": {…}, "status": …}` (or `--status S`) for the frontmatter (a `null`
+//! field is deleted; `status` is one
 //! that is not terminal, `close` takes a terminal one; the box's readme decides which fields and values are
 //! accepted, and one call makes one kind of change); `close` takes the status after the entry and
 //! `--text reason -` or `{"status": …, "text": …}`, the reason being optional and an entry that is

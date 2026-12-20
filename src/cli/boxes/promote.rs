@@ -611,10 +611,11 @@ fn file_target(root: &Path, path: &str) -> Result<String, Refusal> {
 }
 
 /// Check, then write the target, move the files of the entry and close the source ([`promote`]). A
-/// target whose key equals a key that exists (the source was filed on the day of its promotion, and
-/// the new entry takes its title) is filed again once, titled by the title of the source and `(from
-/// <box>)`; a `--title` that was given is never changed, and the retitling is said in `notes`. The
-/// local files of the entry are settled before anything is filed ([`hidden_ready`]).
+/// target whose key equals a key that exists (e.g. the source was filed on the day of its
+/// promotion, and the new entry takes its title) is filed again with a `-2` (`-3`, …) key suffix
+/// within `SLUG_MAX` via `extra.fixed_stem`, keeping the full original title intact and noting the
+/// chosen key; an explicit `--title` that collides still refuses. The local files of the entry are
+/// settled before anything is filed ([`hidden_ready`]).
 async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done, Stop> {
     let root = door.root();
     let source = source_of(root, key, &args.entry)?;

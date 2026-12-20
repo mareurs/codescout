@@ -166,7 +166,7 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box changes  entries added, edited, moved or removed since this session last asked (codescout box help changes)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
-    "  codescout box scratch add|list|promote  this session's notes, outside git\n",
+    "  codescout box scratch add|list|edit|promote  this session's notes, outside git\n",
     "  codescout box migrate  move the old docs/trackers layout to docs/boxes (codescout box help migrate)\n",
     "  codescout box mv <from> <to>  move a collection to another box, citations repointed (codescout box help mv)\n",
     "  codescout box at <path>  what rests on a file, once per principal (for harness hooks)\n",
@@ -930,7 +930,8 @@ mod tests {
     #[test]
     fn the_root_help_names_the_scratch_verbs_and_the_card_does_not_grow() {
         let dir = tempfile::tempdir().unwrap();
-        let line = "  codescout box scratch add|list|promote  this session's notes, outside git\n";
+        let line =
+            "  codescout box scratch add|list|edit|promote  this session's notes, outside git\n";
         let root = help_text(dir.path(), None, None).unwrap();
         assert!(root.contains(line), "{root}");
         let card = help_text(dir.path(), Some("k"), None).unwrap();

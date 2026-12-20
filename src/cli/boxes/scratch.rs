@@ -806,7 +806,9 @@ impl Scratch<'_> {
                         _ => write::take_last(&mut title, "--title", &value, &mut notes),
                     }
                 }
-                "--text" => match write::text_arg_for(args, i, Some("body"), &mut notes) {
+                // No single text field (`body`, `old`, `new`), matching core `edit`: refuses
+                // `--text reason|text <src>` and lone `--text -` instead of overwriting `body`.
+                "--text" => match write::text_arg_for(args, i, None, &mut notes) {
                     Ok((text_arg, used)) => {
                         let content = match read_text(&text_arg, stdin) {
                             Ok(c) => c,
@@ -3978,6 +3980,32 @@ mod tests {
         let after_body = std::fs::read_to_string(&path).unwrap();
         assert!(after_body.ends_with("---\nfresh body\n"), "{after_body}");
         assert!(after_body.contains("title: My Plan"), "{after_body}");
+
+        // Other field names and lone `--text -` are refused without overwriting the body.
+        for (flag_args, expected) in [
+            (
+                vec!["edit", key.as_str(), "--text", "reason", "-"],
+                "`reason` is not a field of `scratch edit`",
+            ),
+            (
+                vec!["edit", key.as_str(), "--text", "text", "-"],
+                "`text` is not a field of `scratch edit`",
+            ),
+            (
+                vec!["edit", key.as_str(), "--text", "-"],
+                "`--text` needs a field and a source",
+            ),
+        ] {
+            let refused = t
+                .call(&session("s-1"), &flag_args, "should not write\n")
+                .await;
+            assert_eq!(refused.code, 2, "{flag_args:?}: {refused:?}");
+            assert!(
+                refused.stdout.contains(expected),
+                "{flag_args:?}: expected {expected:?} in {refused:?}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), after_body);
+        }
 
         // --title updates the title and keeps the key/filename.
         let titled = t
