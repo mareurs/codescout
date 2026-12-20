@@ -512,6 +512,36 @@ fn main() -> Result<()> {
     result
 }
 
+/// Make a print-and-exit subcommand end quietly when its reader goes away, as `git log | head -1`
+/// does. The Rust runtime ignores SIGPIPE, so `println!` on a closed pipe panics; with
+/// `panic = "abort"` the panic is SIGABRT and a core dump (`box recon lessons | head`).
+/// Restoring the default action ends the process by SIGPIPE, with no message and no core.
+///
+/// Left as the runtime set it: the servers (`start`, `dashboard`, `mux`, `peer-serve`), where a
+/// client that drops its socket must not kill the process, and `call` and `py`, which treat a
+/// reader that went away as a success (`codescout call doc ... | head -0` exits 0) and own that
+/// path in code.
+#[cfg(unix)]
+fn default_sigpipe_for_filters(command: &Commands) {
+    let keeps_runtime_default = match command {
+        Commands::Start { .. }
+        | Commands::Mux { .. }
+        | Commands::PeerServe { .. }
+        | Commands::Call(_)
+        | Commands::Py(_) => true,
+        #[cfg(feature = "dashboard")]
+        Commands::Dashboard { .. } => true,
+        _ => false,
+    };
+    if !keeps_runtime_default {
+        // SAFETY: `signal` with SIG_DFL installs no handler; it runs before any thread of ours
+        // writes to a pipe.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
+    }
+}
+
 // The body of the process, run by `main` above inside its runtime.
 async fn run_main() -> Result<()> {
     // Logging init happens before CLI parsing so startup errors are captured, so it reads the raw
@@ -531,6 +561,9 @@ async fn run_main() -> Result<()> {
     codescout::config::load_startup_env();
 
     let cli = cli_from(std::env::args_os().collect()).unwrap_or_else(|e| e.exit());
+
+    #[cfg(unix)]
+    default_sigpipe_for_filters(&cli.command);
 
     match cli.command {
         Commands::Start {
