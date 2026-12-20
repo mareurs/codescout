@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter, Layer};
@@ -9,6 +10,21 @@ static CODESCOUT_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Path to the current diagnostic log file (when `--diagnostic` is active).
 static DIAGNOSTIC_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// Set by `main` just before it shuts the tokio runtime down. From then on the runtime's time
+/// driver is gone, and a timer polled by a thread that outlives the runtime panics (and, with
+/// `panic = "abort"`, kills the process). The panic hook reads it, so a `crash.log` line tells a
+/// panic at exit from one in the middle of a session.
+static SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Record that the runtime shutdown is about to begin. Called once, by `main`.
+pub fn mark_shutdown_started() {
+    SHUTDOWN_STARTED.store(true, Ordering::SeqCst);
+}
+
+fn shutdown_started() -> bool {
+    SHUTDOWN_STARTED.load(Ordering::SeqCst)
+}
 
 /// Rotate log files in `dir`: keep last 3 numbered backups.
 /// debug.log.3 → deleted
@@ -192,6 +208,20 @@ pub struct LoggingGuards {
     pub instance_id: Option<String>,
 }
 
+/// One `crash.log` record: the `epoch=N  PANIC  ` prefix older lines carry, then the panicking
+/// thread, whether `main` had started the runtime shutdown, the panic message and the stack.
+fn crash_record(
+    epoch: u64,
+    thread: &str,
+    shutdown_started: bool,
+    info: &dyn std::fmt::Display,
+    backtrace: &dyn std::fmt::Display,
+) -> String {
+    format!(
+        "epoch={epoch}  PANIC  thread={thread} shutdown_started={shutdown_started}  {info}\n{backtrace}\n"
+    )
+}
+
 /// Install a panic hook that persists crash info to disk via synchronous I/O.
 ///
 /// With `panic = "abort"` in release builds, `Drop` impls never run on panic —
@@ -206,7 +236,17 @@ fn install_panic_hook() {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let msg = format!("epoch={epoch}  PANIC  {info}\n");
+        let thread = std::thread::current();
+        let msg = crash_record(
+            epoch,
+            thread.name().unwrap_or("<unnamed>"),
+            shutdown_started(),
+            info,
+            // Forced: `RUST_BACKTRACE` is unset in the MCP launcher, and the stack is the one
+            // fact the core dump cannot give back (it holds addresses; the names come from the
+            // symbol table the release profile keeps).
+            &std::backtrace::Backtrace::force_capture(),
+        );
 
         // Write to .codescout/crash.log (always attempted)
         if let Some(dir) = CODESCOUT_DIR.get() {
@@ -631,6 +671,44 @@ mod tests {
     fn sync_append_silently_ignores_bad_path() {
         // Should not panic on a non-existent directory
         sync_append(Path::new("/nonexistent/dir/crash.log"), "test\n");
+    }
+
+    /// A tokio timer panic after the runtime began to shut down aborts the process (`panic =
+    /// "abort"`). The record must say which thread panicked, whether `main` had started the
+    /// shutdown by then, the panic message and where the stack was, so one `crash.log` line
+    /// separates "died at exit" from "died mid-session" and names the function that polled.
+    #[test]
+    fn a_crash_record_names_the_thread_the_shutdown_state_the_message_and_the_stack() {
+        let record = crash_record(
+            1797788680,
+            "tokio-rt-worker",
+            true,
+            &"panicked at entry.rs:602:9:\nA Tokio 1.x context was found, but it is being shutdown.",
+            &"stack backtrace:\n   0: tokio::time::sleep::poll",
+        );
+        // The prefix older `crash.log` lines carry, so a grep for it still finds every line.
+        assert!(record.starts_with("epoch=1797788680  PANIC  "), "{record}");
+        assert!(record.contains("thread=tokio-rt-worker"), "{record}");
+        assert!(record.contains("shutdown_started=true"), "{record}");
+        assert!(record.contains("it is being shutdown."), "{record}");
+        assert!(record.contains("0: tokio::time::sleep::poll"), "{record}");
+        assert!(record.ends_with('\n'), "{record:?}");
+
+        let mid_session = crash_record(1, "main", false, &"boom", &"bt");
+        assert!(
+            mid_session.contains("shutdown_started=false"),
+            "{mid_session}"
+        );
+        assert!(mid_session.contains("thread=main"), "{mid_session}");
+    }
+
+    /// `main` flips the flag just before `shutdown_timeout`; a panic after that point reads it.
+    #[test]
+    fn the_shutdown_flag_is_false_until_main_marks_it() {
+        // One test owns the process-wide flag: no other test reads or sets it.
+        assert!(!shutdown_started());
+        mark_shutdown_started();
+        assert!(shutdown_started());
     }
 
     #[test]
