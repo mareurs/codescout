@@ -2157,7 +2157,9 @@ ac_mb()  { du -sm "$1" 2>/dev/null | cut -f1; }
 ac_run() { # ac_run <tag> [VAR=value ...] — one anonymous lease; budget 20 MiB, a cold lease owes 8 MiB
     local tag="$1"; shift
     rm -f "$WORK/tdir-$tag"
-    run_with "$tag" CODESCOUT_GATE_DISK_BUDGET_MB=20 CODESCOUT_GATE_DISK_COLD_MB=8 "$@" bash "$WITH" \
+    # POOL_MAX=0 and KEEP=3: these cases pin the BUDGET with two held slots and with three free ones, which the
+    # defaults of case AI (a bound of 2, and KEEP 2 removing a free slot-2 first) would change before the budget looks.
+    run_with "$tag" CODESCOUT_GATE_DISK_BUDGET_MB=20 CODESCOUT_GATE_DISK_COLD_MB=8 CODESCOUT_GATE_POOL_MAX=0 CODESCOUT_GATE_POOL_KEEP=3 "$@" bash "$WITH" \
         sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-$tag"
 }
 ac_ran() { [ -s "$WORK/tdir-$1" ] && echo ran || echo none; }
@@ -2494,6 +2496,55 @@ if command -v sccache >/dev/null 2>&1 && command -v ss >/dev/null 2>&1; then
 else
     echo "  SKIP  AH: sccache or ss is not installed"
 fi
+
+echo "AI. the disk pool holds at most CODESCOUT_GATE_POOL_MAX (default 2) unnamed leases at once"
+# 2026-12-20: two sessions held the pool and a third run was refused for the cold growth of all three (65536M over a
+# 21536M limit) on a laptop disk. The budget bounds the SUM and nothing bounded the number of runs, so the worst case
+# grew with the number of sessions. The pool is now two slots: an unnamed lease tries slot-0 and slot-1 only, and when
+# both are held it exits 2, runs nothing, opens no lock for a third and names the setting. A NAMED slot (--slot N) is
+# the operator's choice and is never bounded; MAX=0 turns the bound off; a value that is not a whole number exits 2.
+ai_run() { # ai_run <tag> [VAR=value ...] — one anonymous lease through with-slot.sh
+    local tag="$1"; shift
+    rm -f "$WORK/tdir-$tag"
+    run_with "$tag" "$@" bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-$tag"
+}
+POOL="$WORK/pool-ai1"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock ai1a "$POOL/slot-0.lock" && hold_lock ai1b "$POOL/slot-1.lock"; then
+    ai_run ai1; eq "AI1 two held slots and a third run exit 2" "$?" "2"
+    eq "AI1 the command did not run" "$(ac_ran ai1)" "none"
+    eq "AI1 the refusal names the setting" "$(grep -c 'CODESCOUT_GATE_POOL_MAX' "$WORK/out-ai1")" "1"
+    eq "AI1 no lock file was made for a third slot" "$([ -e "$POOL/slot-2.lock" ] && echo made || echo none)" "none"
+    eq "AI1 the held slots are untouched" "$(state "$POOL/slot-0")$(state "$POOL/slot-1")" "keptkept"
+    ai_run ai3 CODESCOUT_GATE_POOL_MAX=3; eq "AI3 MAX=3 admits the third run" "$?" "0"
+    eq "AI3 and it leased slot-2" "$(cat "$WORK/tdir-ai3" 2>/dev/null)" "$POOL/slot-2"
+    ai_run ai4 CODESCOUT_GATE_POOL_MAX=0; eq "AI4 MAX=0 turns the bound off" "$?" "0"
+    ac_slot "$POOL/slot-5"
+    rm -f "$WORK/tdir-ai5"
+    run_with ai5 bash "$WITH" --slot 5 sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-ai5"
+    eq "AI5 a named slot is never bounded" "$(cat "$WORK/tdir-ai5" 2>/dev/null)" "$POOL/slot-5"
+    run_gate ai7 sid-ai7; eq "AI7 gate.sh is bounded the same way" "$?" "2"
+    eq "AI7 and ran no lane" "$([ -e "$WORK/seen-ai7" ] && echo ran || echo none)" "none"
+else
+    no "the AI1 holders took their locks" "they never did"
+fi
+rm -f "$WORK/hold-ai1a" "$WORK/hold-ai1b"
+POOL="$WORK/pool-ai2"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock ai2a "$POOL/slot-0.lock"; then
+    ai_run ai2; eq "AI2 one held slot and a second run is admitted" "$?" "0"
+    eq "AI2 and it leased slot-1" "$(cat "$WORK/tdir-ai2" 2>/dev/null)" "$POOL/slot-1"
+else
+    no "the AI2 holder took its lock" "it never did"
+fi
+rm -f "$WORK/hold-ai2a"
+POOL="$WORK/pool-ai6"
+ai_run ai6 CODESCOUT_GATE_POOL_MAX=two; eq "AI6 a bad MAX exits 2" "$?" "2"
+eq "AI6 and the command did not run" "$(ac_ran ai6)" "none"
+eq "AI6 and the message names the setting" "$(grep -c 'CODESCOUT_GATE_POOL_MAX' "$WORK/out-ai6")" "1"
+# The default KEEP follows the bound: a free slot-2 goes, a free slot-1 stays.
+POOL="$WORK/pool-ai8"; ac_slot "$POOL/slot-1" 1; ac_slot "$POOL/slot-2" 1
+ai_run ai8; eq "AI8 a run on a pool with free slots 1 and 2 succeeds" "$?" "0"
+eq "AI8 slot-1, below the default KEEP, is kept" "$(state "$POOL/slot-1/f1")" "kept"
+eq "AI8 slot-2, at the default KEEP, is reclaimed" "$(state "$POOL/slot-2")" "gone"
 
 echo
 echo "  $PASS passed, $FAIL failed"

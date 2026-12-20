@@ -46,8 +46,8 @@
 [ "${BASH_SOURCE[0]}" = "$0" ] && { echo "slot-pool.sh: source this file, do not run it" >&2; exit 2; }
 
 # Chosen above the largest per-session tree measured (33G), which lived a whole session
-# of ordinary use, and below the 104G a long-lived tree reached. Three kept slots then cap
-# the gate pool near 144G.
+# of ordinary use, and below the 104G a long-lived tree reached. Two slots (CODESCOUT_GATE_POOL_MAX,
+# and KEEP to match) then cap the gate pool near 96G.
 SLOT_CEILING_MB_DEFAULT=49152
 
 # A free slot whose lessee stamp is older than this many minutes is removed (bug e7442516ad9fa057:
@@ -868,7 +868,7 @@ slot_reset_on_settings_change() {
 }
 
 lease_gate_target() {
-    local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0
+    local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0 max
     GATE_POOL="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}"
     disk_pool="$GATE_POOL"
     GATE_TIER=disk
@@ -928,9 +928,24 @@ lease_gate_target() {
         fi
     fi
     if [ "$GATE_TIER" != ram ]; then
-        slot_lease "$GATE_POOL" slot- "$who" "$slot" || return 2
-        # Three is the most concurrent gate runs observed on this machine.
-        slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP 3 "$SLOT_DIR" slot_remove_dir || return 2
+        # The pool holds at most CODESCOUT_GATE_POOL_MAX unnamed leases at once (default 2; 0 = no bound). The
+        # budget below bounds the SUM of the slots, and nothing else bounded their number: on 2026-12-20 two held
+        # slots and a third run owed 3 x COLD on a laptop disk, and the run was refused. A named slot is never bounded.
+        max="${CODESCOUT_GATE_POOL_MAX:-2}"
+        case "$max" in ''|*[!0-9]*|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*)
+            echo "$who: CODESCOUT_GATE_POOL_MAX must be a whole number of slots (0 turns the bound off), got '$max'; nothing was run" >&2
+            return 2 ;;
+        esac
+        max=$((10#$max)); [ "$max" -gt 0 ] && [ -z "$slot" ] || max=""
+        rc=0; slot_lease "$GATE_POOL" slot- "$who" "$slot" "$max" || rc=$?
+        if [ "$rc" -eq 1 ]; then
+            echo "$who: all $max disk slots are held by other runs (CODESCOUT_GATE_POOL_MAX); nothing was run. Run again when one ends, or raise the setting" >&2
+            gate_pool_event pool_full who="$who" max="$max"
+            return 2
+        fi
+        [ "$rc" -eq 0 ] || return 2
+        # KEEP follows the bound: a free slot numbered 2 or higher is a burst's leftover.
+        slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP 2 "$SLOT_DIR" slot_remove_dir || return 2
         lease_evict_lessee "$who"
         # A NAMED slot is the operator's choice and is never budgeted, as a named ram-N slot is not.
         if [ -z "$slot" ]; then
