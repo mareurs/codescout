@@ -740,6 +740,7 @@ pub(crate) async fn file_decision(
         anchors,
         distinct_from,
         planned,
+        ..super::boxes::AddContext::default()
     };
     let mut created = super::boxes::file_entry_in(door, box_key, entry, &ctx).await?;
     if !hashed.is_empty() {

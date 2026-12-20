@@ -1577,6 +1577,7 @@ async fn file(
             anchors: &[],
             distinct_from: &entry.distinct_from,
             planned: &planned,
+            ..AddContext::default()
         };
         file_entry_in(door, key, &new, &ctx).await
     } else {
