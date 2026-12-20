@@ -343,6 +343,12 @@ fn show(
     if let Some(refused) = root::refusal(args, root, asks_for_help(args)) {
         return Ok(not_done(json, &refused));
     }
+    // The help of a command of the binary, in any spelling: `new`, `migrate`, `mv`, `decisions`,
+    // `timeline` and `changes` answer it here, before their own arm. `box <key> help new` stays the
+    // lookup of a script verb: the call's key is then not `new`.
+    if let Some(command) = Call::of(args).help_of {
+        return help(json, root, None, Some(command));
+    }
     match (args.key.as_deref(), args.verb.as_deref()) {
         // `codescout box --help`: the help of `box` itself.
         (None, None) if args.help => Ok(box_help(json)),
@@ -355,28 +361,18 @@ fn show(
             "a flush runs in `run`, not in `evaluate`: nothing is flushed here",
         )),
         // `migrate` is async (its `--apply` takes the write lock) and runs in `run`
-        // (`migrate::migrate_run`); its help is answered here too.
-        (Some("migrate"), _) if migrate::asks_for_help(args) => {
-            help(json, root, None, Some("migrate"))
-        }
+        // (`migrate::migrate_run`); its help is answered above.
         (Some("migrate"), _) => Ok(not_done(
             json,
             "a migrate runs in `run`, not in `evaluate`: nothing is read or moved here",
         )),
         // `mv` is async too (its `--apply` takes the write lock) and runs in `run`
-        // (`mv::mv_run`); its help is answered here.
-        (Some("mv"), _) if mv::asks_for_help(args) => help(json, root, None, Some("mv")),
+        // (`mv::mv_run`); its help is answered above.
         (Some("mv"), _) => Ok(not_done(
             json,
             "a mv runs in `run`, not in `evaluate`: nothing is read or moved here",
         )),
-        // `new` is a reserved key too: `codescout box new` lists the templates, and its help in any
-        // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
-        (Some("new"), _) if new_asks_for_help(args) => help(json, root, None, Some("new")),
         // `decisions` and `timeline` are reserved keys too: the same views over every box.
-        (Some(view @ ("decisions" | "timeline")), _) if root_view_asks_for_help(args) => {
-            help(json, root, None, Some(view))
-        }
         (Some("decisions"), verb) => {
             timeline::decisions(root, None, &root_view_args(args, verb), json)
         }
@@ -384,9 +380,6 @@ fn show(
             timeline::timeline(root, None, &root_view_args(args, verb), json)
         }
         // `changes` is a reserved key too: what changed in the boxes since this session last asked.
-        (Some("changes"), _) if changes::asks_for_help(args) => {
-            help(json, root, None, Some("changes"))
-        }
         (Some("changes"), verb) => changes::run(root, &root_view_args(args, verb), json, session),
         (Some("new"), None) => Ok(new::list(root, json)),
         // A make is async and runs in `run` (`make_run`), never here: `evaluate` is not async.
@@ -780,13 +773,66 @@ pub(super) fn is_help_word(word: &str) -> bool {
     matches!(word, "--help" | "-h")
 }
 
+/// One typed call, read once. The dispatch ([`show`]), the answer ([`answer_of`]), the JSON switch
+/// ([`wants_json`]), the help request ([`asks_for_help`]) and the usage row ([`usage_input`]) each
+/// read a field of this value, so the rules that tell what the call is live here and nowhere else:
+/// a change to one rule reaches every reader, and no two can disagree on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Call {
+    /// The call asks for the help of its verb: `--help` the parser took, or `--help` or `-h` among
+    /// the arguments of a core verb. Among the arguments of a script verb they stay the script's.
+    asks_for_help: bool,
+    /// The command whose help the call asks for, when it is a command of the binary with its own
+    /// help word rule: `new`, `migrate`, `mv`, `decisions`, `timeline` or `changes`. Each reads a
+    /// help word in any of its places (the parsed flag, the verb word, the arguments).
+    help_of: Option<&'static str>,
+    /// The call wants JSON: the flag, or a `--json` among the arguments that are the binary's own
+    /// (those of a root command or of a core verb). A script verb's arguments are its own.
+    json: bool,
+    /// How the call prints its answer.
+    answer: Answer,
+}
+
+impl Call {
+    fn of(args: &BoxArgs) -> Call {
+        let core_verb = args.verb.as_deref().is_some_and(core::is_core);
+        let root_command = is_root_command(args);
+        let asks_for_help = args.help || core_verb && args.args.iter().any(|a| is_help_word(a));
+        let json =
+            args.json || (root_command || core_verb) && args.args.iter().any(|a| a == "--json");
+        let help_of = match args.key.as_deref() {
+            Some("new") if new_asks_for_help(args) => Some("new"),
+            Some("migrate") if migrate::asks_for_help(args) => Some("migrate"),
+            Some("mv") if mv::asks_for_help(args) => Some("mv"),
+            Some("decisions") if root_view_asks_for_help(args) => Some("decisions"),
+            Some("timeline") if root_view_asks_for_help(args) => Some("timeline"),
+            Some("changes") if changes::asks_for_help(args) => Some("changes"),
+            _ => None,
+        };
+        let answer = if root_command || asks_for_help {
+            Answer::Whole
+        } else {
+            match args.verb.as_deref() {
+                None => Answer::View,
+                Some("check") => Answer::Check,
+                Some(verb) if core::is_core(verb) => Answer::Whole,
+                Some(_) => Answer::Script,
+            }
+        };
+        Call {
+            asks_for_help,
+            help_of,
+            json,
+            answer,
+        }
+    }
+}
+
 /// Whether the call asks for the help of its verb: `--help` the parser took before the verb's
 /// arguments began, or `--help` or `-h` among the arguments of a core verb (which takes no such
 /// text). Among the arguments of a script verb `--help` stays the script's own.
 fn asks_for_help(args: &BoxArgs) -> bool {
-    args.help
-        || args.verb.as_deref().is_some_and(core::is_core)
-            && args.args.iter().any(|a| is_help_word(a))
+    Call::of(args).asks_for_help
 }
 
 /// The `--json` of the call. The parser leaves a `--json` that follows a verb's first argument
@@ -847,8 +893,7 @@ fn is_uninitialized_box_read(args: &BoxArgs, root: &Path) -> bool {
 }
 
 fn wants_json(args: &BoxArgs) -> bool {
-    let binarys_own = is_root_command(args) || args.verb.as_deref().is_some_and(core::is_core);
-    args.json || binarys_own && args.args.iter().any(|a| a == "--json")
+    Call::of(args).json
 }
 
 /// Whether the key of the call is `flush`, `help`, `migrate`, `mv`, `new`, `decisions`, `timeline`,
@@ -912,15 +957,7 @@ enum Answer {
 }
 
 fn answer_of(args: &BoxArgs) -> Answer {
-    if is_root_command(args) || asks_for_help(args) {
-        return Answer::Whole;
-    }
-    match args.verb.as_deref() {
-        None => Answer::View,
-        Some("check") => Answer::Check,
-        Some(verb) if core::is_core(verb) => Answer::Whole,
-        Some(_) => Answer::Script,
-    }
+    Call::of(args).answer
 }
 
 /// `out` with the core in front: a shown view starts with the card when `card` (the first box call
@@ -1407,82 +1444,75 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             .filter(|a| !is_help_word(a))
             .collect()
     };
+    // The help of a command of the binary is `help` of that command, however it is typed; a run of
+    // it is the verb with what follows the key, in the arms below.
     let (key, verb, rest): (Option<&str>, &str, Vec<String>) =
-        match (args.key.as_deref(), args.verb.as_deref()) {
-            (None, None) if args.help => (None, "help", rest()),
-            (None, None) => (None, "open", rest()),
-            // `flush` is the binary's own command: no box key, and its words are its own.
-            (Some("flush"), verb) => (
-                None,
-                "flush",
-                verb.map(str::to_string).into_iter().chain(rest()).collect(),
-            ),
-            // `codescout box help show`: the verb the help is asked for is the first argument.
-            (Some("help"), verb) => (
-                None,
-                "help",
-                verb.map(str::to_string).into_iter().chain(rest()).collect(),
-            ),
-            // `new` is the binary's own command, with no box key: its help is `help new` however it
-            // is typed, and a run of it is the verb `new` with what follows the key.
-            (Some("new"), _) if new_asks_for_help(args) => (None, "help", vec!["new".to_string()]),
-            // `migrate` is the binary's own command too, with no box key.
-            (Some("migrate"), _) if migrate::asks_for_help(args) => {
-                (None, "help", vec!["migrate".to_string()])
+        if let Some(command) = Call::of(args).help_of {
+            (None, "help", vec![command.to_string()])
+        } else {
+            match (args.key.as_deref(), args.verb.as_deref()) {
+                (None, None) if args.help => (None, "help", rest()),
+                (None, None) => (None, "open", rest()),
+                // `flush` is the binary's own command: no box key, and its words are its own.
+                (Some("flush"), verb) => (
+                    None,
+                    "flush",
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
+                // `codescout box help show`: the verb the help is asked for is the first argument.
+                (Some("help"), verb) => (
+                    None,
+                    "help",
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
+                // `migrate` is the binary's own command too, with no box key.
+                (Some("migrate"), verb) => (
+                    None,
+                    "migrate",
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
+                // `mv` is the binary's own command too, with no box key.
+                (Some("mv"), verb) => (
+                    None,
+                    "mv",
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
+                // A root view is the verb with no box: its help is `help` of the verb, and a run is
+                // the verb with what follows the key.
+                (Some(view @ ("decisions" | "timeline")), verb) => (
+                    None,
+                    view,
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
+                // `changes` is the binary's own command too, with no box key.
+                (Some("changes"), verb) => (
+                    None,
+                    "changes",
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
+                (Some("new"), verb) => (
+                    None,
+                    "new",
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
+                (Some(key), None) if args.help => (Some(key), "help", rest()),
+                (Some(key), None) => (Some(key), "open", rest()),
+                (Some(key), Some(verb)) if asks_for_help(args) => (
+                    Some(key),
+                    "help",
+                    std::iter::once(verb.to_string()).chain(rest()).collect(),
+                ),
+                (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, rest()),
+                (Some(key), Some(verb)) => (Some(key), verb, args.args.clone()),
+                // A verb of the root box (`as_root_verb` in `moved`): the key is empty, as it is for a
+                // core verb of the root, and the verb's own arguments are as the box received them.
+                (None, Some(verb)) if asks_for_help(args) => (
+                    None,
+                    "help",
+                    std::iter::once(verb.to_string()).chain(rest()).collect(),
+                ),
+                (None, Some(verb)) => (None, verb, args.args.clone()),
             }
-            (Some("migrate"), verb) => (
-                None,
-                "migrate",
-                verb.map(str::to_string).into_iter().chain(rest()).collect(),
-            ),
-            // `mv` is the binary's own command too, with no box key.
-            (Some("mv"), _) if mv::asks_for_help(args) => (None, "help", vec!["mv".to_string()]),
-            (Some("mv"), verb) => (
-                None,
-                "mv",
-                verb.map(str::to_string).into_iter().chain(rest()).collect(),
-            ),
-            // A root view is the verb with no box: its help is `help` of the verb, and a run is
-            // the verb with what follows the key.
-            (Some(view @ ("decisions" | "timeline")), _) if root_view_asks_for_help(args) => {
-                (None, "help", vec![view.to_string()])
-            }
-            (Some(view @ ("decisions" | "timeline")), verb) => (
-                None,
-                view,
-                verb.map(str::to_string).into_iter().chain(rest()).collect(),
-            ),
-            // `changes` is the binary's own command too, with no box key.
-            (Some("changes"), _) if changes::asks_for_help(args) => {
-                (None, "help", vec!["changes".to_string()])
-            }
-            (Some("changes"), verb) => (
-                None,
-                "changes",
-                verb.map(str::to_string).into_iter().chain(rest()).collect(),
-            ),
-            (Some("new"), verb) => (
-                None,
-                "new",
-                verb.map(str::to_string).into_iter().chain(rest()).collect(),
-            ),
-            (Some(key), None) if args.help => (Some(key), "help", rest()),
-            (Some(key), None) => (Some(key), "open", rest()),
-            (Some(key), Some(verb)) if asks_for_help(args) => (
-                Some(key),
-                "help",
-                std::iter::once(verb.to_string()).chain(rest()).collect(),
-            ),
-            (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, rest()),
-            (Some(key), Some(verb)) => (Some(key), verb, args.args.clone()),
-            // A verb of the root box (`as_root_verb` in `moved`): the key is empty, as it is for a
-            // core verb of the root, and the verb's own arguments are as the box received them.
-            (None, Some(verb)) if asks_for_help(args) => (
-                None,
-                "help",
-                std::iter::once(verb.to_string()).chain(rest()).collect(),
-            ),
-            (None, Some(verb)) => (None, verb, args.args.clone()),
         };
     // The key-less form acts on the root ledger, and its row says it was typed without a key.
     let key = if args.root_form { None } else { key };
@@ -2367,6 +2397,109 @@ mod tests {
             input(Some("l"), Some("note"), &[], true),
             want(Some("l"), "help", &["note"])
         );
+    }
+
+    /// What [`Call::of`] reads from one typed call: the command whose help it asks for, whether it
+    /// asks for the help of its verb, whether it wants JSON and how it prints. The dispatch, the
+    /// usage row and the answer all read these fields, so this table is the one place a rule of the
+    /// shape of a call is pinned. A `--help` or a `--json` among the arguments of a script verb is
+    /// the script's own and counts for nothing.
+    // mutation: drop the `mv` arm of `help_of`; stop `json` reading a root command's arguments.
+    #[test]
+    fn the_call_reads_help_json_and_answer_from_one_typed_form() {
+        // (key, verb, arguments, parsed --help) => (help_of, asks_for_help, json, answer)
+        type Want = (Option<&'static str>, bool, bool, Answer);
+        type Row<'a> = (Option<&'a str>, Option<&'a str>, &'a [&'a str], bool, Want);
+        let table: &[Row] = &[
+            (None, None, &[], false, (None, false, false, Answer::View)),
+            (None, None, &[], true, (None, true, false, Answer::Whole)),
+            (
+                Some("new"),
+                None,
+                &[],
+                true,
+                (Some("new"), true, false, Answer::Whole),
+            ),
+            (
+                Some("mv"),
+                Some("a"),
+                &["-h"],
+                false,
+                (Some("mv"), false, false, Answer::Whole),
+            ),
+            (
+                Some("migrate"),
+                Some("x"),
+                &["--help"],
+                false,
+                (Some("migrate"), false, false, Answer::Whole),
+            ),
+            (
+                Some("decisions"),
+                None,
+                &["-h"],
+                false,
+                (Some("decisions"), false, false, Answer::Whole),
+            ),
+            (
+                Some("timeline"),
+                Some("-h"),
+                &[],
+                false,
+                (Some("timeline"), false, false, Answer::Whole),
+            ),
+            (
+                Some("changes"),
+                None,
+                &["--help"],
+                false,
+                (Some("changes"), false, false, Answer::Whole),
+            ),
+            // A root command's arguments are the binary's own: its `--json` counts.
+            (
+                Some("mv"),
+                Some("a"),
+                &["--json"],
+                false,
+                (None, false, true, Answer::Whole),
+            ),
+            // A core verb's are too, and a help word among them asks for the help of the verb.
+            (
+                Some("q"),
+                Some("show"),
+                &["x", "--help", "--json"],
+                false,
+                (None, true, true, Answer::Whole),
+            ),
+            (
+                Some("q"),
+                Some("check"),
+                &[],
+                false,
+                (None, false, false, Answer::Check),
+            ),
+            // A script verb's arguments are its own: nothing in them counts.
+            (
+                Some("q"),
+                Some("myscript"),
+                &["--help", "--json"],
+                false,
+                (None, false, false, Answer::Script),
+            ),
+            // `help` of `new` as the verb of a box is the lookup of a script verb, not `new`'s help.
+            (
+                Some("q"),
+                Some("help"),
+                &["new"],
+                false,
+                (None, false, false, Answer::Whole),
+            ),
+        ];
+        for &(key, verb, rest, help, want) in table {
+            let call = Call::of(&args_of(key, verb, rest, help));
+            let got = (call.help_of, call.asks_for_help, call.json, call.answer);
+            assert_eq!(got, want, "{key:?} {verb:?} {rest:?} help={help}");
+        }
     }
 
     /// The help words are `--help` and `-h`, and every decider of the box command that reads them
