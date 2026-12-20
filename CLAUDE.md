@@ -56,6 +56,10 @@ The rule and its corollary for recorded history → [`docs/conventions/parsers-o
 
 Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](docs/PROGRESSIVE_DISCOVERABILITY.md), and for one that can return a negative result, [`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`](docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md). Test isolation → [`docs/conventions/test-env-isolation.md`](docs/conventions/test-env-isolation.md).
 
+## Decision Conflicts — an Opus subagent proposes
+
+A bug or friction fix, or any change that needs a decision, first runs `codescout box knowledge/adr find "<words>"` for its area (the root `box find` matches only the exact phrase). When the change conflicts with an accepted ADR or a rule of this file, do not pick a side inline: dispatch a subagent with `model: "opus"`, give it the conflict, the ADR keys and the evidence, and take back a proposal: keep the ADR and change the fix, amend it, or supersede it (`codescout box help supersede`), in the ADR's own fields. Show the proposal to the user before you edit the ADR or land the fix.
+
 ## Prompt Surface Consistency
 
 The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`) and the rule that a behaviour change updates them in the same change → [`src/prompts/README.md`](src/prompts/README.md). Agent-facing prompt text states the current situation only, with no history ("was removed", "formerly"); history belongs in bugs, memories and trackers.
