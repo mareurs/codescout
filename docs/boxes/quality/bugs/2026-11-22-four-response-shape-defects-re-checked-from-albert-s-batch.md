@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: four response-shape defects re-checked from Albert's batch of eight (references summary, memory recall, memory read of a missing topic, collection create guide)
+closed: 2026-12-20
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-20 open -> fixed codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-12-20
 unverified: Items 2, 3 and 4 are open and were last reproduced on build 325a43f86. Items 2, 6 and 8 of Albert's list were not re-run, and item 5 changed and is not filed here.
 ---
 
@@ -67,3 +69,7 @@ Still open: the relevance floor of item 2, **deferred on purpose (2026-11-19, th
 ## References
 
 - Ledger entry `2026-11-17-response-shape-and-size-eight-small-ergonomics-items-summary` in `docs/boxes/quality/albert-feedback/`.
+
+## Closed
+
+Fixed 2026-12-20, at the bytes of HEAD, for the three defects that are code; the fourth is a deliberate deferral with its own entry. (1) references summary: 02a1cdd48 and 5f81a5cd1; format_overflow prints 'showing N of T' (src/tools/format.rs:37), a cut group is labelled (n of T), pinned by the_summary_says_how_many_are_shown_and_labels_cut_groups (src/tools/symbol/references_page_tests.rs:253). (3) memory(read) of a missing topic: a926c0218; LIST_IN_FULL_UP_TO = 10 (src/tools/memory/mod.rs:248), a larger store returns a count and up to five nearest names, pinned by a_large_store_is_not_listed_in_full (src/tools/memory/tests/read_miss.rs:34). (4) the collection create re-injected the flat-tracker guide: 830137b4c; names_path_containing returns false for a result with a string collection (src/util/librarian_response.rs:32-36), pinned by a_collection_entry_does_not_name_the_tracker_directory (src/util/librarian_response_collection_tests.rs:20). (2) memory(recall): the snippet and timestamp half is fixed in 303e34718 (src/tools/memory/recall_view.rs); the relevance floor is not built (grep for min_score and no confident match in src/tools/memory and src/memory finds nothing), and the entry recorded it as deferred on purpose on 2026-11-19. Residual, separate and with its own entry: [[2026-12-18-bl-92-memory-recall-relevance-floor-decide-min-score-a-note]]. The unverified line of this entry (items 2, 3 and 4 open) was stale.
