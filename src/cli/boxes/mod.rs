@@ -4164,6 +4164,7 @@ mod tests {
                 "constitution",
                 "issues",
                 "laws",
+                "memory",
                 "residuals",
                 "rulings",
                 "runtime",

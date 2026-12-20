@@ -2875,7 +2875,13 @@ mod tests {
         let errs = parse_schema(&fm("title: B\nlifetime: ledger\ntype: bugs\n")).unwrap_err();
         assert!(errs.contains(&SchemaError::UnknownType {
             name: "bugs".into(),
-            known: vec!["bug".into(), "decision".into(), "law".into(), "task".into()],
+            known: vec![
+                "bug".into(),
+                "decision".into(),
+                "law".into(),
+                "memory".into(),
+                "task".into(),
+            ],
         }));
     }
 
