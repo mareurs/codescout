@@ -403,6 +403,40 @@ pub fn reindent_to(block: &str, target_base: &str) -> String {
         None => block.to_string(),
     }
 }
+
+/// The leading whitespace of the first line of `block` that is code: blank lines and the comments
+/// that open the block (`//` lines and a `/* ... */` block, a `/** doc */` included) are skipped,
+/// because a comment says nothing about the column its declaration sits at. A block with no code
+/// line gives the indentation of its first non-blank line.
+fn first_code_base(block: &str) -> Option<&str> {
+    let mut in_block_comment = false;
+    let mut first_non_blank = None;
+    for line in block.split('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        first_non_blank.get_or_insert_with(|| leading_ws(line));
+        if in_block_comment {
+            in_block_comment = !trimmed.contains("*/");
+            continue;
+        }
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed.starts_with("/*") {
+            match trimmed.find("*/") {
+                None => in_block_comment = true,
+                Some(end) if trimmed[end + 2..].trim().is_empty() => {}
+                Some(_) => return Some(leading_ws(line)),
+            }
+            continue;
+        }
+        return Some(leading_ws(line));
+    }
+    first_non_blank
+}
+
 /// The base [`reindent_to`] would shift FROM, or `None` when it returns the block untouched.
 ///
 /// One decision, asked by both [`reindent_to`] and [`indent_unit_conflict`], so the predicate
@@ -410,11 +444,9 @@ pub fn reindent_to(block: &str, target_base: &str) -> String {
 fn shift_source<'a>(block: &'a str, mask: &[bool], target_base: &str) -> Option<&'a str> {
     let agent_base = min_indent_outside_literals(block, mask);
     // The first line can never be a literal continuation, so the mask needs no
-    // consulting here; blank lines carry no indentation signal.
-    let first_base = block
-        .split('\n')
-        .find(|l| !l.trim().is_empty())
-        .map(leading_ws);
+    // consulting here; blank lines and the comments that open the block carry no
+    // indentation signal ([`first_code_base`]).
+    let first_base = first_code_base(block);
     if agent_base == target_base || first_base == Some(target_base) {
         None
     } else {
@@ -1272,6 +1304,53 @@ mod tests {
             reindent_to(body, "    "),
             "    def a(self):\n        x = 1\n    # note\n        return x"
         );
+    }
+
+    #[test]
+    fn reindent_to_measures_the_first_base_on_the_first_code_line_after_a_doc_comment() {
+        // The shape a `symbols include_body` copy of a class method has: the range starts at
+        // the first token, so the `/** doc */` is at column 0, while every later line keeps
+        // the column it has in the file. The doc says nothing about the base of the block; the
+        // declaration under it does, and it is already at the target. Shifting by the doc's
+        // column 0 pushes `run(` and its body two columns too deep.
+        let body = "/** mixed doc */\n  run(x) {\n    return x;\n  }";
+        assert_eq!(reindent_to(body, "  "), body);
+    }
+
+    #[test]
+    fn reindent_to_skips_a_multi_line_doc_block_and_a_line_comment_to_find_the_first_base() {
+        let block_doc = "/**\n * doc\n * more\n */\n  run(x) {\n    return x;\n  }";
+        assert_eq!(reindent_to(block_doc, "  "), block_doc);
+        let line_note = "// note\n  run(x) {\n    return x;\n  }";
+        assert_eq!(reindent_to(line_note, "  "), line_note);
+    }
+
+    #[test]
+    fn reindent_to_still_shifts_a_dedented_body_that_starts_with_a_doc_comment() {
+        // Bounds the test above: when the declaration under the doc is not at the target
+        // either, this is the ordinary dedented body and the whole block moves together.
+        let body = "/** doc */\nrun(x) {\n  return x;\n}";
+        assert_eq!(
+            reindent_to(body, "  "),
+            "  /** doc */\n  run(x) {\n    return x;\n  }"
+        );
+    }
+
+    #[test]
+    fn reindent_to_counts_a_line_that_holds_code_after_a_closed_comment_as_the_first_code_line() {
+        // `/* n */ run(x) {` is code. Skipping it as a comment would take the base from the
+        // `return` line, which sits at the target by chance, and leave the block unshifted.
+        let body = "/* n */ run(x) {\n  return x;\n}";
+        assert_eq!(
+            reindent_to(body, "  "),
+            "  /* n */ run(x) {\n    return x;\n  }"
+        );
+    }
+
+    #[test]
+    fn reindent_to_falls_back_to_the_first_line_when_the_block_is_only_comments() {
+        let body = "// only\n// notes";
+        assert_eq!(reindent_to(body, "  "), "  // only\n  // notes");
     }
 
     // Every fixture below uses `\n`-escaped strings rather than multi-line literals.
