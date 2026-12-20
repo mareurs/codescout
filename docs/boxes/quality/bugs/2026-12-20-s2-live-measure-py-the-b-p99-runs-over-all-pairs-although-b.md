@@ -32,6 +32,8 @@ anchors:
 
 **Fix.** Print the p99 over `reached` (keep the all-pairs one only if labelled as such); name in the `(b)` line which average the rule uses ("rule: average over the pairs that got one <= 2048"); drop "rule >= 80%" from the `(a)` line (it is reported, no threshold); use `MIN_DAYS` in the header; update the docstring to the rule of 2026-12-08 and the ruling of 2026-12-20. The max is the same either way.
 
+**Third gap, in the read predicate (found 2026-12-20 by a probe, not by the rule).** `_reads_entry` (line 170) counts only `codescout box <box> show <key>` and a `memory` read. A codescout `read_file` of the entry file (`docs/boxes/<box>/<collection>/<key>.md`) is in `usage.db` and is not counted, although the docstring says only native reads are unseen. Re-run on 2026-12-20 ~20:10 UTC from copies in `/tmp/s2probe/` that widen only `_reads_entry`: (d) goes from 38 of 450 pairs (8.4%) to 63 of 452 (13.9%) when `read_file` of a path holding the key counts, and to 99 of 452 (21.9%) when any `run_command`, `grep` or `read_file` input that names the key counts (an upper bound: a mention is not a read). (e) moves from +2.7 to +4.5 and +5.1 points: still far under +15. (e) is the pre-registered ruling line, so do not widen its predicate inside the window of 2026-12-08; add the wider count as a reported check line beside (e), as (a') sits beside (a).
+
 **Tests added.** None; a research script with no test suite.
 
 **Resume.** Fix before the S2 ruling is read, and re-read the ADR's quoted p99 against the corrected line.
