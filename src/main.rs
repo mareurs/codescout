@@ -505,6 +505,9 @@ fn main() -> Result<()> {
         .build()
         .context("failed to build the tokio runtime")?;
     let result = runtime.block_on(run_main());
+    // From here the time driver goes away; a thread that outlives the runtime and polls a timer
+    // panics. The panic hook writes this flag into `crash.log`.
+    codescout::logging::mark_shutdown_started();
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
     result
 }

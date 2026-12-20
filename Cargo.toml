@@ -266,7 +266,10 @@ opt-level = 3
 # restoring thin-LTO (e.g. behind a pre-ship-only alias).
 lto = false
 codegen-units = 16
-strip = true
+# Keep the symbol table (debug info goes): the panic hook writes a backtrace to `.codescout/crash.log`,
+# and without symbols its frames are bare addresses. Verified 2026-12-20 on a scratch crate: with
+# `strip = "debuginfo"` `Backtrace::force_capture` prints function names, with `strip = true` it cannot.
+strip = "debuginfo"
 # Abort on panic rather than unwind — prevents a future panic from leaving the
 # MCP server in a half-alive state where the process runs but no responses are
 # sent. With abort, any panic kills the process immediately and Claude Code
