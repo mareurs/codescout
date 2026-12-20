@@ -30,6 +30,6 @@ anchors:
 
 **Change scenarios absorbed:** none recorded.
 
-**Revisit-when:** not recorded. The decision is "for now", and its stated reason is the disk and CPU of the laptop.
+**Revisit-when:** the host has the disk and CPU headroom for per-branch gates again, or release gates catch regressions that cost more to bisect across merged branches than per-branch gating.
 
 **What ends with the replaced entry:** it counted the reds of integration gates, to decide after ten integrations or 30 days (2026-12-21) whether to keep one gate per branch. No gate runs per branch now, so that count has nothing more to count. Its measurements up to 2026-11-23 stay in the entry.

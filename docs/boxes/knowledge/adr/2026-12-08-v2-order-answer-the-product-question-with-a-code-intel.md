@@ -11,7 +11,7 @@ status_since: 2026-12-08
 ---
 
 **What happened or what I chose:** Accepted by the operator on 2026-12-05, after an import count of `src/` (the method is below).
-- Build `--profile code-intel` as a tool-registration filter in the server: one binary, with no crate split. It does not exist today (`grep` for `code-intel` in `src/` finds 0 matches).
+- Build `--profile code-intel` as a tool-registration filter in the server: one binary, with no crate split. It does not exist today (`grep` for `code-intel` in `src/` finds 0 matches) *(later found to exist as `codescout start --only-tool` / `--exclude-tool`; see Revisit 2026-12-06 below)*.
 - Run the Stage 4b hard-task eval (`bare` against `--profile code-intel`) and the outside-repository box run ([[2026-12-04-validation-backlog-stage-4b-hard-task-eval-non-codescout-box]]).
 - Choose crate boundaries only after both results. The 5-crate DAG of the blueprint (§7.1) waits.
 

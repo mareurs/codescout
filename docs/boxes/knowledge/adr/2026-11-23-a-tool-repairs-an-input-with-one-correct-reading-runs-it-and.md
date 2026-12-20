@@ -42,7 +42,7 @@ status_since: 2026-12-20
 - Render paths of the advisory in `call_content`: the error path (`attach_param_corrections_to_error`, `:1980`; defined `:840`), the buffered envelope (`:2196-2209`, which now also keeps the tool's own `corrections`), the small-output value (`:2229`, `merge_param_corrections`, defined `:740`), and the text compact render (`:2300-2325`, a hint string, no object).
 - `src/librarian/filter.rs:379`: `repair_inverted_leaves`; `src/librarian/tools/find.rs:720-725,1378-1395`: the repair before compile and `response["corrections"]`.
 - `src/fs/mod.rs:460`: `PATH_PARAM_ALIASES = ["file_path", "relative_path", "file"]`, still read as a fallback by `get_path_param` and `require_path_param` (`:477,494`).
-- Tools that declare `param_aliases()`: `create_file`, `edit_file`, `grep`, `read_file`, `edit_code`, `references`, `symbol_at`, `call_graph`, `symbols`, and `doc` through `LibrarianAdapter` (`src/librarian/adapter.rs:464`); the pairs are pinned by `EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL` (`src/server.rs:5094`).
+- Tools that declare `param_aliases()`: `create_file`, `edit_file`, `grep`, `read_file`, `edit_code`, `references`, `symbol_at`, `call_graph`, `symbols`, and `doc` through `LibrarianAdapter` (`src/librarian/adapter.rs:464`; `doc` is now door-only per `83e5e114a`, not an MCP tool); the pairs are pinned by `EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL` (`src/server.rs:5094`).
 
 **Confidence basis:** High on the boundary and the mechanism (verified live on 2026-07-10: an inverted filter repaired and noted; the `grep` alias scoped). Medium on where notes are cheap enough to carry, which may extend to more responses.
 

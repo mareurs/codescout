@@ -2,12 +2,17 @@
 kind: entry
 status: accepted
 title: 'Box v2 partition: a core set of entry types is named once, apart from the places that hold them'
+anchors:
+- src/librarian/lifecycle/types.rs#TYPE_KEYS sha256:74a6d3d7d29fa323b4284edd0af847a2682b84edc4a2d4cb72604b736e8f5908
+- src/librarian/lifecycle/types.rs#CORE_FILES sha256:df44f89e8d66275ddc4fffe3180fdbdd0df91255eb5a2a9f9eaaf1a967c4b08a
+- src/librarian/lifecycle/types.rs#expand_types sha256:e6349e0bbc46c487b5c1e6bd6a07d2592f471861ee408423832e89d573f5b325
 confidence: med
 created: 2026-12-08
 entry_kind: decision
 log:
 - '2026-12-08 accepted created codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
-status_since: 2026-12-08
+- '2026-12-20 accepted confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+status_since: 2026-12-20
 ---
 
 **What happened or what I chose:** Accepted by the operator on 2026-12-08 (option C of three). A box entry type (schema, statuses and their lifecycle, natural verbs, body sections) is defined once and named by collections; it is no longer copied into each collection readme.
@@ -34,3 +39,7 @@ status_since: 2026-12-08
 **Scope:** Covers the partition of type and place. It does not cover retrieval, hook delivery or the migration path.
 
 **Anchored in part (2026-12-17):** Box v2 phase 1 shipped the core types `bug`, `task`, `decision` and `law` and type-named collection readmes (commits `22f27c73c`, `ea1254537`); phases 2-5 stay open in `docs/superpowers/specs/2026-12-08-box-v2-types-and-roles-design.md`. This entry overrides, by operator choice (2026-12-08, session `97821387`, translated: "I would like to do Box v2 anyway"), the gate of [[2026-12-07-box-v2-is-deferred-kind-traits-leaf-and-composite-boxes]] only for the partition of type and place. The other ideas of that residual (composite box templates, box-level checks, `freeze`, `derived.db` projections) keep its gate.
+
+## Reaffirmed
+
+2026-12-20: Added code anchors for the implemented core types table and expansion helpers.

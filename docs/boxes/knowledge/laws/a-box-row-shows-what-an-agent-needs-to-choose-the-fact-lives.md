@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: new
+status: in-force
 title: A box row shows what an agent needs to choose; the fact lives in a field, not in prose
 created: 2026-11-26
 entry_kind: law
 log:
 - '2026-11-26 new created codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
-status_since: 2026-11-26
+- '2026-12-20 new -> in-force codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+revisit_by: 2027-03-20
+status_since: 2026-12-20
 ---
 
 **Law.** A box row must carry what an agent needs to choose an entry. A fact that decides the choice lives in a field (`status`, `last_observed`, a tag), not in the body prose. The hot view and `list` show fields. They do not show prose.

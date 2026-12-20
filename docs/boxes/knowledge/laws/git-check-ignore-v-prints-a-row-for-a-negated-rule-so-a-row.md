@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: new
+status: in-force
 title: git check-ignore -v prints a row for a negated rule, so a row is not a verdict
 anchors:
 - src/cli/boxes/files.rs sha256:35803ad3c300482123c45ea5408403582b653da583377a6e3882dca8b4f223a1
@@ -9,7 +9,9 @@ entry_kind: gotcha
 log:
 - '2026-11-25 new created codescout:72b5fd28-6ef7-470e-a187-fd7e23bdd49d'
 - '2026-11-26 new confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
-status_since: 2026-11-26
+- '2026-12-20 new -> in-force codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+revisit_by: 2027-03-20
+status_since: 2026-12-20
 ---
 
 ## What surprises
