@@ -9,7 +9,9 @@
 //! the tracked markdown files and in `roles.toml`: the path, the address `<box>/<collection>` and the
 //! citation `[[<box>-<collection>]]` (with `:TOKEN`). A frontmatter is never rewritten
 //! (the rule of `migrate`): a line of one that names the old place, and a file that is not
-//! markdown and names it, are listed `by hand`.
+//! markdown and names it, are listed `by hand`. So is a line of the body that names another
+//! repository (`names_another_repository`): it may cite a same-named collection of that
+//! repository, so it is left as it is.
 //!
 //! Without `--apply` it plans and prints, and writes nothing. With `--apply` it takes the
 //! project write lock, plans again, refuses while a path it writes holds uncommitted changes, writes
@@ -33,7 +35,7 @@ use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::{parse_target, Address, CollectionPath, Target};
 use crate::librarian::lifecycle::collection::resolve;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
-use crate::librarian::lifecycle::relayout::rewrite_body;
+use crate::librarian::lifecycle::relayout::{rewrite_body, rewrite_citations, BodyRewrite};
 use crate::librarian::tools::create_lifecycle::collection_above;
 
 /// The usage of `codescout box mv`, the answer of every spelling of its help.
@@ -53,6 +55,8 @@ pub const MV_USAGE: &str = concat!(
     "path docs/boxes/<box>/<collection>, the address <box>/<collection> and the citation\n",
     "[[<box>-<collection>]] (with :TOKEN). A frontmatter is never rewritten: a line of one that\n",
     "names the old place, and a file that is not markdown and names it, are listed by hand.\n",
+    "A line that names another repository (the word repository or repo, not led by this, our, my,\n",
+    "same or current) is left as it is and listed by hand: it may cite that repository's collection.\n",
     "Refused: a destination that exists, the root ledger, a name box reserves, and (--apply) a path it\n",
     "writes that holds uncommitted changes.\n",
 );
@@ -332,10 +336,17 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
         let Some(text) = small.then(|| std::fs::read_to_string(&full).ok()).flatten() else {
             continue;
         };
-        let found = rewrite_body(&text, &paths, &keys);
+        let mut found = rewrite_body(&text, &paths, &keys);
         if markdown {
             for line in &found.frontmatter_lines {
                 by_hand.push((format!("{path}:{line}"), "in frontmatter".to_string()));
+            }
+            let foreign = keep_foreign_lines(&text, &mut found, &paths, &keys);
+            for line in foreign {
+                by_hand.push((
+                    format!("{path}:{line}"),
+                    "names another repository; left as it is".to_string(),
+                ));
             }
             if found.count > 0 {
                 edits.push(Edit {
@@ -372,6 +383,84 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
         edits,
         by_hand,
     })
+}
+
+/// Words that name a repository.
+const REPOSITORY_WORDS: [&str; 3] = ["repository", "repositories", "repo"];
+
+/// Words that, right before one of those, make it this repository.
+const OWN_WORDS: [&str; 5] = ["this", "our", "my", "same", "current"];
+
+/// Whether a line speaks of another repository: it holds the word `repository`, `repositories` or
+/// `repo` (the whole word, not a part of a path or a name such as `repo-name` or `repo.md`) that
+/// `this`, `our`, `my`, `the same` or `current` does not lead. A text signal, so it can be wrong:
+/// a wrong guess leaves a line for a hand edit and says so, where a wrong rewrite would not.
+fn names_another_repository(line: &str) -> bool {
+    let mut words: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (at, c) in line.char_indices() {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                words.push((from, at));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = start {
+        words.push((from, line.len()));
+    }
+    words.iter().enumerate().any(|(i, &(from, to))| {
+        if !REPOSITORY_WORDS.contains(&line[from..to].to_lowercase().as_str()) {
+            return false;
+        }
+        // Part of a path or a name: `a/repo`, `repo-name`, `repo_x`, `repo.md`, `x.repo`.
+        let before = line[..from].chars().next_back();
+        let mut after = line[to..].chars();
+        let joined_after = match after.next() {
+            Some('/' | '_' | '-') => true,
+            Some('.') => after.next().is_some_and(char::is_alphanumeric),
+            _ => false,
+        };
+        if joined_after || matches!(before, Some('/' | '.' | '_' | '-')) {
+            return false;
+        }
+        // `this repository`: the word before, with only blanks between.
+        let own = i > 0
+            && line[words[i - 1].1..from].trim().is_empty()
+            && OWN_WORDS.contains(&line[words[i - 1].0..words[i - 1].1].to_lowercase().as_str());
+        !own
+    })
+}
+
+/// Put back, in `found`, every line that changed and that names another repository, and give the
+/// 1-based numbers of those lines. Such a line cites a same-named collection of that repository,
+/// and a rewrite would make the citation false.
+fn keep_foreign_lines(
+    original: &str,
+    found: &mut BodyRewrite,
+    paths: &[(String, String)],
+    keys: &[(String, String)],
+) -> Vec<usize> {
+    let (mut kept, mut undone, mut foreign) = (String::new(), 0, Vec::new());
+    // A rewrite replaces words inside a line, so the two texts have the same lines.
+    for (i, (old, new)) in original
+        .split_inclusive('\n')
+        .zip(found.text.split_inclusive('\n'))
+        .enumerate()
+    {
+        if old != new && names_another_repository(old) {
+            kept.push_str(old);
+            undone += rewrite_citations(old, paths, keys).1;
+            foreign.push(i + 1);
+        } else {
+            kept.push_str(new);
+        }
+    }
+    found.text = kept;
+    found.count -= undone;
+    foreign
 }
 
 /// Write the plan: the rewrites first (a rerun finds them done), then the moves.
@@ -732,6 +821,70 @@ mod tests {
         assert_eq!(read(r, "docs/boxes/quality/bugs/b1.md"), before);
         assert!(r.join("docs/boxes/runtime/recon/e1.md").is_file());
         assert!(!r.join("docs/boxes/codescout").exists());
+    }
+
+    // mutation: the signal reads a part of a name (`repo-name`), or reads `this repository` as another.
+    #[test]
+    fn a_line_names_another_repository_by_the_whole_word_only() {
+        for (line, foreign) in [
+            (
+                "The external consumer repository solved it with `runtime/recon`.",
+                true,
+            ),
+            ("Other repositories keep `runtime/recon` too.", true),
+            ("The repo has `runtime/recon`.", true),
+            ("The same repo, `runtime/recon`.", false),
+            ("This repository's `runtime/recon`.", false),
+            ("our repository holds runtime/recon", false),
+            (
+                "See docs/repo/x.md and repo-name.md and a_repo and x.repo",
+                false,
+            ),
+            ("repo.md cites runtime/recon", false),
+            ("a line with no such word: runtime/recon", false),
+            ("a repository-wide rule", false),
+        ] {
+            assert_eq!(names_another_repository(line), foreign, "{line}");
+        }
+    }
+
+    // mutation: a line about another repository is rewritten, or listed without being kept, or
+    // a line about this one is left.
+    #[tokio::test]
+    async fn a_citation_in_a_line_about_another_repository_is_left_and_listed() {
+        let dir = fixture(true);
+        let r = dir.path();
+        let text = "---\nkind: entry\ntitle: C\n---\n\nThis repository keeps runtime/recon.\nThe external consumer repository solved it with a box, `runtime/recon`, and [[runtime-recon]].\nAnd runtime/recon again.\n";
+        put(r, "docs/boxes/quality/bugs/c1.md", text);
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-q", "-m", "c1"]);
+        let dry = run(r, &["recon", "codescout"]).await;
+        let s = &dry.stdout;
+        assert!(
+            s.contains("rewrite docs/boxes/quality/bugs/c1.md: 2 citation(s)"),
+            "{s}"
+        );
+        assert!(
+            s.contains(
+                "by hand docs/boxes/quality/bugs/c1.md:7: names another repository; left as it is"
+            ),
+            "{s}"
+        );
+        assert_eq!(read(r, "docs/boxes/quality/bugs/c1.md"), text, "dry run");
+        let words: Vec<String> = ["recon", "codescout", "--apply"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        let applied = mv(r, &words, false, false).await;
+        assert_eq!(applied.code, 0, "{}", applied.stdout);
+        let after = read(r, "docs/boxes/quality/bugs/c1.md");
+        let lines: Vec<&str> = after.lines().collect();
+        assert_eq!(lines[5], "This repository keeps codescout/recon.");
+        assert_eq!(
+            lines[6],
+            "The external consumer repository solved it with a box, `runtime/recon`, and [[runtime-recon]]."
+        );
+        assert_eq!(lines[7], "And codescout/recon again.");
     }
 
     // mutation: a citation is rewritten past its token (`runtime-recon-extra`), the roles file is left, or
