@@ -1207,10 +1207,12 @@ eq "S11 saying so" "$(grep -c "must be 0 to 64, got '65'" "$WORK/out-s11c")" "1"
 
 # S12: HOME unset. The config file's directory is ${XDG_CONFIG_HOME:-$HOME/.config}, and a bare
 # $HOME aborts a `set -u` script under `env -i` even for a lease that never needed the file. No
-# directory means no file; the environment can still name the whole config.
+# directory means no file; the environment can still name the whole config. `env -i` also drops the
+# suite's export of CODESCOUT_GATE_DISK_MIN_FREE_MB=0, so the disk lease below sets it itself: on a
+# machine whose $TMPDIR has little free space (a 15G tmpfs gives a -5916M limit) the real `df` refuses it.
 rm -rf "$POOL" "$WORK/ram"; rm -f "$WORK/tdir-s12" "$WORK/tdir-s12b"
 ( cd "$WORK/repo" && exec env -i PATH="$WORK/bin:$PATH" CODESCOUT_GATE_POOL="$POOL" CARGO_HOME="$WORK/home/.cargo" \
-    bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-s12" ) > "$WORK/out-s12" 2>&1; rc=$?
+    CODESCOUT_GATE_DISK_MIN_FREE_MB=0 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-s12" ) > "$WORK/out-s12" 2>&1; rc=$?
 eq "S12 a lease with HOME and XDG_CONFIG_HOME unset exits 0" "$rc" "0"
 eq "S12 with no unbound variable" "$(grep -c 'unbound variable' "$WORK/out-s12")" "0"
 eq "S12 on the disk pool" "$(s_target s12)" "$POOL/slot-0"
