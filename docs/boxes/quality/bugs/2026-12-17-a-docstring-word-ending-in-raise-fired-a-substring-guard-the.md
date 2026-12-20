@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: A docstring word ending in "raise" fired a substring guard the docstring called safe
+closed: 2026-12-20
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-20 open -> superseded codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-20
 ---
 
 ## F-22 — A docstring word ending in "raise" fired a substring guard the docstring called safe
@@ -68,3 +70,7 @@ A false safety claim is the part that propagates.
 Re-checked 2026-12-17 in prompt-engineering `scenarios/blast-radius/gen_fixture.py`: `"appraise"` is still in `SHAPE_VERBS["ratio"]` (line 134). A comment at lines 600-615 now documents the collision and why the pool guard leaves `SHAPE_VERBS` out. The docstring of `_dilute_raise_pair_no_params` still says "safe because ... never inside a string literal" (line 1057), so the false safety claim is still there. The generated tree is unchanged, as the entry asked.
 
 **Promoted from:** [[2026-08-26-a-docstring-word-ending-in-raise-fired-a-substring-guard-the]]
+
+## Closed
+
+Moved on 2026-12-20 to the prompt-engineering repository, where the code it describes lives (scenarios/blast-radius/gen_fixture.py and its shape-verb pool). Its quality/bugs box there holds the entry with the same text, severity and status notes, and from now on it is the entry to read and to update. This is not a defect of codescout code, so nothing is left to do here. The entry was promoted into this box on 2026-12-17 from a work-stream log of the prompt-surface measurement, which keeps its history.

@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: Sharing one OAuth credential across Claude Code profiles broke three of them mid-pilot
+closed: 2026-12-20
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-20 open -> superseded codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: med
-status_since: 2026-12-17
+status_since: 2026-12-20
 ---
 
 ## F-11 — Sharing one OAuth credential across Claude Code profiles broke three of them mid-pilot
@@ -74,3 +76,7 @@ separate credential per profile, or an API key.
 Re-checked 2026-12-17: `scenarios/hidden-info/run_pilot.sh` now carries a hardened credential section (a hardcoded shared `.credentials.json` stood there until 2026-08-31; comments at lines 38-79 describe the symlink behaviour of Claude Code). The structural fix named here, one credential per profile or an API key, is not recorded as done, so the status stays mitigated.
 
 **Promoted from:** [[2026-08-25-sharing-one-oauth-credential-across-claude-code-profiles]]
+
+## Closed
+
+Moved on 2026-12-20 to the prompt-engineering repository, where the code it describes lives (the credential-sharing guard of scenarios/hidden-info/run_pilot.sh). Its quality/bugs box there holds the entry with the same text, severity and status notes, and from now on it is the entry to read and to update. This is not a defect of codescout code, so nothing is left to do here. The entry was promoted into this box on 2026-12-17 from a work-stream log of the prompt-surface measurement, which keeps its history.

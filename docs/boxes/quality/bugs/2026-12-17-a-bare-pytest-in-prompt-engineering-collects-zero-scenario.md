@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: A bare `pytest` in prompt-engineering collects zero scenario tests, so every "repo baseline green" was silent about the eval code
+closed: 2026-12-20
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-20 open -> superseded codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-20
 ---
 
 ## F-13 — A bare `pytest` in prompt-engineering collects zero scenario tests, so every "repo baseline green" was silent about the eval code
@@ -60,3 +62,7 @@ a count is only evidence once you know its denominator.
 Re-checked 2026-12-17: `testpaths = ["tests"]` is unchanged in prompt-engineering `pyproject.toml`, and `addopts` now adds `--import-mode=importlib`. The condition "testpaths stops excluding scenarios/" is not met, so the entry stays valid. See F-19 for the combined-run failure.
 
 **Promoted from:** [[2026-08-25-a-bare-pytest-in-prompt-engineering-collects-zero-scenario]]
+
+## Closed
+
+Moved on 2026-12-20 to the prompt-engineering repository, where the code it describes lives (a bare pytest collects no scenario test (pyproject.toml testpaths)). Its quality/bugs box there holds the entry with the same text, severity and status notes, and from now on it is the entry to read and to update. This is not a defect of codescout code, so nothing is left to do here. The entry was promoted into this box on 2026-12-17 from a work-stream log of the prompt-surface measurement, which keeps its history.
