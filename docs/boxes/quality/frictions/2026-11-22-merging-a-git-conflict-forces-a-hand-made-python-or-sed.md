@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: 'merging a git conflict forces a hand-made python or sed script: edit_file refuses a function in the text, edit_code insert needs a symbol anchor, and no tool resolves conflict markers'
 tags:
 - edit-tools
+closed: 2026-12-20
 created: 2026-11-22
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-22 inbox created codescout:a9feb838-baf7-46d9-b01c-80a39ee1f6d5'
+- '2026-12-20 inbox -> fixed-verified codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 session: a9feb838-baf7-46d9-b01c-80a39ee1f6d5
 severity: low
-status_since: 2026-11-22
+status_since: 2026-12-20
 tool: edit_file
 ---
 
@@ -29,3 +31,7 @@ tool: edit_file
 - row 414965 · read_file · il1_read_overlaps_symbol · 2026-11-22 18:09:47.089 · source range overlaps named symbol(s): 'candidates_line', 'box_line', 'state_python' and 3 more — hint: Use symbols(name='candidates_line', include_body=true) to read the body directly. Pass force=tru
 - row 414902 · create_file · worktree_activate_required · 2026-11-22 18:05:11.285 · Write blocked: git worktrees detected but workspace(action='activate') has not been called. Worktrees: [<path>, <path>
 - row 414771 · edit_file · il2_structural_edit · 2026-11-22 17:48:52.911 · edit contains a symbol definition ("fn ") — use symbol tools for structural changes — hint: edit_code(symbol, path, action='insert', body=..., position=...) — inserts before or after a named symbol — 
+
+## Closed
+
+Two of the three parts are fixed (read at the bytes of HEAD 523642634, 2026-12-21): the structural-edit refusal of `fn ` text was lifted in 8cd438132 (test `a_structural_single_edit_that_parses_is_applied`, src/tools/edit_file/tests.rs:5157), and a replay of `edit_file` on a .rs file holding conflict markers with an old_string spanning `<<<<<<<` to `>>>>>>>` returned ok with `checked: syntax`; the blank-line insert bug is closed as a bug entry. Residual, a feature ask and not a defect: no verb resolves a conflict hunk ('keep ours/theirs'); git has `checkout --ours/--theirs` and `merge-file`.

@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: duplicate
 title: 'run_command: CLAUDE_CODE_SESSION_ID changes to an agy conversation id after an agy run, and box writes take the wrong session'
+closed: 2026-12-20
 created: 2026-12-17
 entry_kind: friction
 friction_kind: silent-failure
 log:
 - '2026-12-17 inbox created codescout:78097162-73de-476e-a755-9f9701f3d706'
+- '2026-12-20 inbox -> duplicate codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 session: 78097162-73de-476e-a755-9f9701f3d706
 severity: med
-status_since: 2026-12-17
+status_since: 2026-12-20
 tool: run_command
 ---
 
@@ -22,3 +24,7 @@ tool: run_command
 **Workaround:** `echo $CLAUDE_CODE_SESSION_ID` before a box write after another agent CLI ran; export the id inline with the write. I corrected the 16 entries by hand (llm-proxy 40792a7).
 
 **Wanted:** the session id of a box write should come from the harness, not from a variable that a child process can change; or `box` should warn when the id differs from `.buddy/.current_session_id`.
+
+## Closed
+
+Duplicate of the bug [[2026-12-18-after-an-agy-run-run-command-in-the-outer-claude-session]] (open; it links this friction). Cause held (read at the bytes of HEAD 523642634, 2026-12-21): claude-plugins codescout-companion/hooks/session-start.mjs:150 stops its ancestry walk only at a claude or codex process. Residual wish not covered by the bug: box warns when the id differs from .buddy/.current_session_id.

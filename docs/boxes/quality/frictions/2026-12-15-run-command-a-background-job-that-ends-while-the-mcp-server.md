@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'run_command: a background job that ends while the MCP server restarts loses its handle and its exit code'
 created: 2026-12-15
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-15 inbox created codescout:0156d842-1900-4c26-aa21-990727c3e47e'
+- '2026-12-20 inbox -> fixing codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 session: 0156d842-1900-4c26-aa21-990727c3e47e
 severity: low
-status_since: 2026-12-15
+status_since: 2026-12-20
 tool: run_command
 ---
 
