@@ -7307,6 +7307,39 @@ fn core_add_names_the_closed_entry_that_holds_the_key_of_the_new_one() {
 }
 
 #[test]
+fn a_kind_less_add_takes_the_default_kind_of_the_readme_and_says_so() {
+    let fx = fixture();
+    opt_in(&fx);
+    residuals_box(&fx);
+    let dir = fx.root.join("docs/boxes/residuals/residuals");
+    std::fs::write(
+        dir.join("readme.md"),
+        RESIDUALS.replace(
+            "entry_kinds: [residual, finding]\n",
+            "entry_kinds: [residual, finding]\ndefault_kind: finding\n",
+        ),
+    )
+    .unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "default kind"]);
+    let out = boxed_stdin(&fx, &["residuals", "add"], r#"{"title":"T","body":"b"}"#);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("\nnote: no kind was given; filed as `finding`, the `default_kind` of box `residuals`; `--kind` names another\n"),
+        "{stdout}"
+    );
+    let filed: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap() != "readme.md")
+        .collect();
+    assert_eq!(filed.len(), 1, "{filed:?}");
+    let entry = std::fs::read_to_string(&filed[0]).unwrap();
+    assert!(entry.contains("entry_kind: finding\n"), "{entry}");
+}
+
+#[test]
 fn core_add_refuses_what_the_box_does_not_declare_and_writes_nothing() {
     let fx = fixture();
     opt_in(&fx);

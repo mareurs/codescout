@@ -1163,7 +1163,27 @@ pub async fn add(
             &super::root::root_topics_in_use(root),
         ));
     }
+    if out.code == 0 && entry.kind.is_none() {
+        parse_notes.extend(default_kind_note(root, key));
+    }
     Ok(super::read::with_notes(out, &parse_notes, json))
+}
+
+/// The note for an `add` that named no kind in the collection `key` and was filed as the kind of the
+/// readme's `default_kind`: it names the kind and the key, and says how to name another. A collection
+/// without the key has none: it asked for the kind, or has only one.
+fn default_kind_note(root: &Path, key: &str) -> Option<String> {
+    let loaded = load_collection(root, key).ok()?;
+    let schema = &loaded
+        .tree
+        .collections
+        .iter()
+        .find(|c| c.dir == loaded.dir)?
+        .schema;
+    let kind = schema.default_kind.as_deref()?;
+    Some(format!(
+        "no kind was given; filed as `{kind}`, the `default_kind` of box `{key}`; `--kind` names another"
+    ))
 }
 
 /// Whether an `add` with `code` filed an entry with the `fields` given in the root ledger `key`, and

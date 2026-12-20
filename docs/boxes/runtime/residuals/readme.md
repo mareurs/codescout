@@ -9,6 +9,7 @@ entry_kinds:
 - finding
 - script
 - decision
+default_kind: residual
 exit_when: the open residuals of the script runner and the box are done or dropped, the usage measurement for project 2 is recorded, and the evaluation of the ledger refactoring is decided
 fields:
   direction:
