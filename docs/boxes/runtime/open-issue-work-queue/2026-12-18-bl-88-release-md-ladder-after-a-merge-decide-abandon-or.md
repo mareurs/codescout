@@ -13,4 +13,4 @@ status_since: 2026-12-18
 
 **Next:** Decide: the ladder is abandoned on divergence, or reconciliation becomes a rebase; the one-line is-ancestor precheck at RELEASE.md:431 is doc-only and safe either way.
 
-**Status note:** triaged 2026-12-18, cleanup run 1. Evidence: docs/RELEASE.md:430-434 gives only `rev-list --count origin/<branch>..<your-sha>` must be 1; no `merge-base --is-ancestor` in the file.
+**Status note:** the precheck half is done: e08935f22 (2026-12-18) put the `merge-base --is-ancestor` requirement and the linear-stack statement into docs/RELEASE.md:441-450, and the bug is closed fixed (2026-12-20). What stays is the decision: abandon the ladder on divergence, or make reconciliation a rebase. Until then the documented behaviour is one operator authorisation for the merge.
