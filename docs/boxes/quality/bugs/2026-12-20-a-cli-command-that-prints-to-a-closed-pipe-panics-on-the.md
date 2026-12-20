@@ -26,6 +26,8 @@ Attempts on 2026-12-20 with the 21:05 release binary, none panicked (exit 0): `c
 
 ## Fix and verification
 
+Reproduced by the author on 2026-12-21 00:17 EET with the 21:05 release binary, independently of the re-check below: a pipe whose read end is closed BEFORE the spawn (python: os.pipe(), os.close(r), subprocess.run(..., stdout=w), core limit 0) makes `codescout box --help` exit -6 (SIGABRT). The instrumented hook wrote to crash.log: `thread=main shutdown_started=false`, `failed printing to stdout: Broken pipe (os error 32)` and a backtrace through `std::io::stdio::_print`, `codescout::run_main::{closure#0}`, `codescout::main`. That is why `| head -c 1` and `| true` exit 0: both ends start together.
+
 None yet. Open question: which commands print with the panicking macros, and whether the process should exit quietly on EPIPE as most CLIs do. Until then each broken pipe of such a command costs a core file.
 
 ## Re-check 2026-12-20: reproduced on demand
