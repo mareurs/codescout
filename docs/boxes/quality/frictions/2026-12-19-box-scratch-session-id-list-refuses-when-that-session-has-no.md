@@ -7,7 +7,7 @@ entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-19 inbox created codescout:057726c4-5f3a-4fa1-bfe0-2f9e242043a7'
-- '2026-12-19 inbox -> fixing fix/triage-wave-a-b (82fc04fa5)'
+- '2026-12-20 inbox -> fixing fix/triage-wave-a-b (82fc04fa5)'
 session: 057726c4-5f3a-4fa1-bfe0-2f9e242043a7
 severity: low
 status_since: 2026-12-20
