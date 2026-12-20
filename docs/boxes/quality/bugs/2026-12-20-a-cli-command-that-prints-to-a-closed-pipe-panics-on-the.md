@@ -1,16 +1,17 @@
 ---
 kind: entry
-status: open
+status: landed
 title: A CLI command that prints to a closed pipe panics on the write (Broken pipe) and, with panic=abort, dumps core
+anchors:
+- src/main.rs sha256:bf2652e962225281dacf40522bc4b9069ef32c85cb7cf9e01fac951bbea6422e
 created: 2026-12-20
 entry_kind: bug
 log:
 - '2026-12-20 open created codescout:efe9e4c6-e149-4841-bca8-37df01d29fd8'
+- '2026-12-20 open -> landed codescout:efe9e4c6-e149-4841-bca8-37df01d29fd8'
 severity: low
 status_since: 2026-12-20
 unverified: 'true'
-anchors:
-- src/main.rs sha256:bf2652e962225281dacf40522bc4b9069ef32c85cb7cf9e01fac951bbea6422e
 ---
 
 ## Reproduction
@@ -26,7 +27,7 @@ Attempts on 2026-12-20 with the 21:05 release binary, none panicked (exit 0): `c
 
 ## Fix and verification
 
-Reproduced by the author on 2026-12-21 00:17 EET with the 21:05 release binary, independently of the re-check below: a pipe whose read end is closed BEFORE the spawn (python: os.pipe(), os.close(r), subprocess.run(..., stdout=w), core limit 0) makes `codescout box --help` exit -6 (SIGABRT). The instrumented hook wrote to crash.log: `thread=main shutdown_started=false`, `failed printing to stdout: Broken pipe (os error 32)` and a backtrace through `std::io::stdio::_print`, `codescout::run_main::{closure#0}`, `codescout::main`. That is why `| head -c 1` and `| true` exit 0: both ends start together.
+Fixed in 80edb4e8f (merged as ea381c757, not gated, in no release): SIGPIPE restored to SIG_DFL for print-and-exit subcommands, so the process ends of SIGPIPE (141), with no panic and no core. Reproduced by the author on 2026-12-21 00:17 EET with the 21:05 release binary, independently of the re-check below: a pipe whose read end is closed BEFORE the spawn (python: os.pipe(), os.close(r), subprocess.run(..., stdout=w), core limit 0) makes `codescout box --help` exit -6 (SIGABRT). The instrumented hook wrote to crash.log: `thread=main shutdown_started=false`, `failed printing to stdout: Broken pipe (os error 32)` and a backtrace through `std::io::stdio::_print`, `codescout::run_main::{closure#0}`, `codescout::main`. That is why `| head -c 1` and `| true` exit 0: both ends start together.
 
 None yet. Open question: which commands print with the panicking macros, and whether the process should exit quietly on EPIPE as most CLIs do. Until then each broken pipe of such a command costs a core file.
 
