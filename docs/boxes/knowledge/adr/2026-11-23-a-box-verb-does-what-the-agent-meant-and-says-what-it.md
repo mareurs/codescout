@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: A box verb does what the agent meant and says what it understood; it refuses only for input it cannot read or a write it cannot undo
 anchors:
-- src/cli/boxes/read.rs#with_notes sha256:5c09312b7098e9eccd16aaba9e5a6aa7f33412fc9532374a7fc1de3b51002fdf
+- src/cli/boxes/read.rs#with_notes sha256:ddb07e2565462ce435160621c9b2f77dd780893d0d5c74ce29f904af2d58dc86
 - src/cli/boxes/mod.rs#lift_project sha256:207dd7f761d26cd74b182460709aebedf0ebaf1f12b9307625eb313ccc1ff81a
 - src/cli/boxes/write.rs#take_last sha256:d57e57d5ddf24108771da89b8166475fecd0715cc94007500ed1bf5aed4b70d5
 confidence: high
@@ -12,8 +12,9 @@ entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
 - '2026-11-23 accepted confirmed codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
+- '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: operator, 2026-11-23, in the session that closed the box residuals
-status_since: 2026-11-23
+status_since: 2026-12-20
 ---
 
 **Decision:** A `codescout box` verb that can tell what the agent meant does it, and says in one `note:` line what it understood. It refuses (exit 2, nothing written) in two cases only: it cannot tell what was meant (an input it needs is absent, or two readings are equally likely), or a write would be wrong and could not be undone if its reading were wrong. On a read, an argument it does not know, an argument given twice, a flag that belongs to another mode and a value out of range are not reasons to stop: the verb ignores or fixes them, answers, and notes what it did. A read that finds nothing answers with the scope it searched and exits 0; it is not a refusal.
@@ -50,3 +51,5 @@ status_since: 2026-11-23
 2026-12-18 (operator): FR-19 ([[2026-12-18-box-verbs-do-not-share-one-vocabulary-292-grammar-refusals]]) measured 292 grammar refusals in 7 days over 22 projects, 119 of them the `--text` form this decision kept refused. The operator amended the decision: `--text` with one argument on a verb with one free-text field, a field name another verb uses for that one field, a declared status or status alias given as the verb, an entry key or read word in the verb's place, a declared or revisit field at the top level of an `add` or `edit` JSON object, `promote` taking the source kind the target declares, and collection-declared `status_aliases` are read and noted, not refused. Still refused: a lone `--text` value that is a field name or an existing file, a flag the verb has not in a write, a kind-less `add` in a ledger of several kinds, a status with no alias. Design: `docs/superpowers/specs/2026-12-18-box-verbs-one-vocabulary-design.md` (1360540b3). The "Still refused" paragraph above was changed when it was built (2026-12-19).
 
 2026-12-20: A kind-less `add` in a ledger of several kinds is read, not refused, when the readme names the kind in `default_kind` (one of its `entry_kinds`; any other value is a readme error). The add takes that kind and prints one `note:` line that names the kind and the box. The refusal stays for a ledger whose readme sets no key, because `entry_kind` cannot change after `add`: the author of the readme says which kind a bare add means. Measured before the change: 10 refusals in this project over 7 sessions (`knowledge/adr` 5, `runtime/residuals` 5), and the retry named the same kind each time (`decision`, `residual`). Set in `knowledge/adr` (`decision`), `runtime/residuals` (`residual`) and `runtime/runtime` (`note`). Revisit after 7 days: count `no entry kind was given` refusals and `no kind was given; filed as` notes in `usage.db`; an agent that filed a wrong kind by default and had to supersede it means the key is wrong for that box.
+
+2026-12-20: Checked at the bytes. The decision holds. `with_notes` changed under `--json`: it appends its notes to a `notes` array the answer already holds, and no longer replaces it. `lift_project` and `take_last` are unchanged.
