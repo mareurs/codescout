@@ -19,7 +19,7 @@ fn a_test_coordination_root_is_not_a_directory_an_earlier_process_left_under_the
     use std::os::unix::fs::DirBuilderExt;
     // Process ids wrap, and nothing removes these directories, so a process can meet one that a
     // dead process with its pid left behind, marker included. That must not be its domain.
-    let stale = std::path::Path::new("/tmp").join(format!(
+    let stale = std::env::temp_dir().join(format!(
         "codescout-native-provenance-test-{}-{:?}",
         std::process::id(),
         std::thread::current().id()
@@ -39,6 +39,22 @@ fn a_test_coordination_root_is_not_a_directory_an_earlier_process_left_under_the
     assert_ne!(root, stale);
     assert_eq!(root, again, "one thread keeps one domain");
     assert!(!has_unverified_shell(&root).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_coordination_root_lies_in_the_temp_dir() {
+    // A machine whose /tmp is RAM sets TMPDIR to a disk folder (.cargo/config.local.toml); the
+    // test roots must follow it there. Where TMPDIR is unset, temp_dir() is /tmp and this holds
+    // either way.
+    let root = coordination_root().unwrap();
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    assert_eq!(
+        root.parent(),
+        Some(temp.as_path()),
+        "root {}",
+        root.display()
+    );
 }
 
 #[test]

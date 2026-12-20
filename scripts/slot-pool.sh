@@ -1056,6 +1056,40 @@ lease_evict_lessee() {
     slot_drop_pins "$1" "$SLOT_DIR"
 }
 
+# test_tmp_base — print the TMPDIR that this machine's git-ignored .cargo/config.local.toml gives cargo
+# (`[env] TMPDIR = "/abs/path"`; .cargo/config.toml includes the file when it exists), or nothing. A machine
+# whose /tmp and /dev/shm are RAM names a disk folder there, so test temp files stay off RAM. The search
+# walks up from the checkout's top, as cargo does, so a linked worktree under .worktrees/ finds the main
+# checkout's file. The file is parsed, never sourced; a value that is not an absolute path is ignored.
+test_tmp_base() {
+    local dir file
+    dir=$(git rev-parse --show-toplevel 2>/dev/null) || dir=$PWD
+    while :; do
+        file="$dir/.cargo/config.local.toml"
+        if [ -f "$file" ]; then
+            sed -n 's|^[[:space:]]*TMPDIR[[:space:]]*=[[:space:]]*"\(/[^"]*\)"[[:space:]]*$|\1|p' "$file" | head -n 1
+            return 0
+        fi
+        [ "$dir" = / ] && return 0
+        dir=$(dirname -- "$dir")
+    done
+}
+
+# use_test_tmp_base <who> — when test_tmp_base names a folder and TMPDIR is unset, create the folder (mode
+# 700) and export TMPDIR to it, as cargo's [env] does without `force`: a TMPDIR the caller set wins. Sets
+# TEST_TMP_BASE to the folder or to "". Always returns 0.
+use_test_tmp_base() {
+    TEST_TMP_BASE=$(test_tmp_base)
+    [ -n "$TEST_TMP_BASE" ] && [ -z "${TMPDIR:-}" ] || return 0
+    if mkdir -p -m 700 -- "$TEST_TMP_BASE" 2>/dev/null; then
+        export TMPDIR="$TEST_TMP_BASE"
+    else
+        echo "$1: cannot create $TEST_TMP_BASE (TMPDIR in .cargo/config.local.toml); TMPDIR stays unset" >&2
+        TEST_TMP_BASE=""
+    fi
+    return 0
+}
+
 # Print the nearest .git or .jj ancestor, checking the physical path first and
 # then the input spelling. Some tests walk parents without resolving symlinks.
 # Return 1 when no marker exists, 2 when the directory cannot be resolved.
