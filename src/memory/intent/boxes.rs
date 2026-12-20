@@ -291,7 +291,7 @@ pub(crate) async fn file_entry_in(
         .map_err(|r| refuse(r.reason, r.hint.unwrap_or_default()))?;
     let mut created = match bx.entry_cap {
         Some(cap) if entry.body.trim().len() > cap as usize => {
-            file_split(door, &bx, &kind, entry, cap, &live).await?
+            file_split(door, &bx, &kind, entry, cap, &live, ctx.fixed_stem).await?
         }
         _ => {
             let mut created = create_entry(
@@ -584,6 +584,7 @@ async fn file_split(
     entry: &NewBoxEntry<'_>,
     cap: u32,
     live: &[Entry],
+    fixed_stem: Option<&str>,
 ) -> Result<Value> {
     let key = bx.key.as_str();
     let over = |what: String, n: usize| {
@@ -722,7 +723,7 @@ async fn file_split(
     let mut made: Vec<Value> = Vec::new();
     let mut keys: Vec<String> = Vec::new();
     for (title, text) in &sections {
-        let child = create_entry(door, bx, kind, title, text, entry)
+        let child = create_entry(door, bx, kind, title, text, entry, None)
             .await
             .map_err(|e| after_writes(&keys, e))?;
         keys.push(child["key"].as_str().unwrap_or_default().to_string());
@@ -739,7 +740,7 @@ async fn file_split(
         })
         .collect();
     let index_body = format!("{}\n\n## Parts\n\n{parts}", intro.trim_end());
-    let mut index = create_entry(door, bx, kind, entry.title, &index_body, entry)
+    let mut index = create_entry(door, bx, kind, entry.title, &index_body, entry, fixed_stem)
         .await
         .map_err(|e| after_writes(&keys, e))?;
     let index_key = index["key"].as_str().unwrap_or_default().to_string();
