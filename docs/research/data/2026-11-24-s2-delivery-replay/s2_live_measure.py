@@ -49,7 +49,8 @@ Prints:
       the file before the edit (after the edit itself when the pair never read it): such an entry
       did not exist when it could have been delivered, so (a) counts it as a miss for a reason the
       engine cannot change. The day comes from `created:` of the entry file, else its key; an entry
-      created on the same day stays in. (a') checks (a); it does not replace the rule.
+      created on the same day stays in. (a') checks (a); it does not replace the rule. (a) has had
+      no threshold since the amendment of 2026-12-08.
   (e) use lift, the pass rule of the amendment of 2026-12-08 (fixed before any data of its window;
       run with `--since` set to the time of that amendment): over the combinations of (a'), the
       share in which the pair read the entry before the edit (`box <box> show <key>` or a `memory`
@@ -58,15 +59,22 @@ Prints:
       group and a window of at least 14 days; with fewer it prints NO VERDICT or NO RULING. A
       pair that reads files before editing may be more careful in other ways too, so a lift is
       evidence of use, not proof of cause.
-  (b) bytes per pair of the delivered blocks: the average over all pairs of the window (a pair
-      with no delivery is 0), the average over the pairs that got one, and the p99.
+  (e') a check, NOT the rule: (e) with a codescout `read_file` of the entry file
+      (`docs/boxes/<box>/<key>.md`) also counted as a read. (e)'s read was fixed before its window
+      and misses that path; (e') shows how much, and never decides.
+  (b) bytes per pair of the delivered blocks, over the pairs that got at least one delivery (the
+      operator's ruling of 2026-12-20 on the rule's denominator): the average, the median, the
+      p99 and the max; then the average over all pairs of the window (a pair with no delivery is 0).
   (c) reach: the pairs with at least one delivery, of all pairs of the window.
   (d) use: the pairs that, after a delivery, run `codescout box <box> show <key>` or read the
-      `memory` topic <key> for a key delivered to them.
+      `memory` topic <key> for a key delivered to them; then the same with a `read_file` of the
+      entry file also counted.
 Exit 0, also when there is no counted delivery: before the first one it prints
 "no anchored-entries deliveries from a clean binary with the engine (5d471e3cb) yet" and the
-left-out line. The ADR rule of S2 (2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a):
-a window of at least 7 days, (a) >= 80%, (b) average <= 2 KB. (c) and (d) have no threshold.
+left-out line. The ADR rule of S2 (2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a),
+as amended on 2026-12-08: (e), a lift of at least 15 points with at least 150 combinations per
+group over at least 14 days; and (b), an average of at most 2048 B over the pairs that got a
+delivery (denominator ruled 2026-12-20). (a), (a'), (c), (d) and (e') have no threshold.
 """
 import collections, datetime, hashlib, json, pathlib, re, sqlite3, subprocess, sys
 
@@ -169,12 +177,42 @@ _CREATED = {}
 
 def _reads_entry(tool, j, box, key):
     """True when the call reads the entry: `codescout box <box> show <key>`, or a `memory` read of
-    the topic <key>. A native read of the entry file is not seen."""
+    the topic <key>. This is the read of the (e) rule, fixed on 2026-12-08: a codescout `read_file`
+    of the entry file is not counted here (see `_reads_entry_file`), a native read is not seen."""
     if tool == "run_command":
         cmd = str(j.get("command", ""))
         shown = rf"(?:{re.escape(box)}|{re.escape(box.rsplit('/', 1)[-1])})"
         return bool(re.search(rf"\bbox\s+{shown}\s+show\s+{re.escape(key)}(\s|$|;|\|)", cmd))
     return tool == "memory" and j.get("action") == "read" and j.get("topic") == key
+
+def _reads_entry_file(tool, j, box, key):
+    """True when the call is a codescout `read_file` of the entry file
+    `docs/boxes/<box>/<key>.md`. Counted only by the (e') check and the wider (d) count, never by
+    the (e) rule: the rule's read was fixed on 2026-12-08, before its window's data."""
+    if tool != "read_file":
+        return False
+    path = str(j.get("path", "")).replace("\\", "/")
+    want = f"docs/boxes/{box}/{key}.md"
+    return path == want or path.endswith("/" + want)
+
+
+def window_note(days):
+    """The header's warning when the window is shorter than the rule's minimum."""
+    return "" if days >= MIN_DAYS else f", UNDER {MIN_DAYS} days: no ruling"
+
+
+def bytes_line(per):
+    """The (b) line from the bytes of every pair of the window (0 for a pair with no delivery).
+    The rule averages over the pairs that got one (operator ruling of 2026-12-20), so the median,
+    the p99 and the max are taken over those pairs too; the all-pairs average is printed last."""
+    n = len(per)
+    reached = sorted(b for b in per if b)
+    k = len(reached)
+    at = lambda q: reached[min(int(q * k), k - 1)] if k else 0
+    return (f"(b) bytes per pair that got a delivery: average {sum(reached) / max(k, 1):.0f} over "
+            f"the {k} pairs that got one (the rule: <= 2048, denominator ruled 2026-12-20); "
+            f"median {at(0.5)}; p99 {at(0.99)}; max {reached[-1] if k else 0}; "
+            f"average over all {n} pairs {sum(per) / max(n, 1):.0f}")
 
 
 def created_day(home, box, key):
@@ -468,7 +506,7 @@ def main():
             - datetime.datetime.fromisoformat(since)).total_seconds() / 86400
     n = len(pairs)
     print(f"window {since}..{last_at[:19]} ({days:.1f} days"
-          f"{'' if days >= 7 else ', UNDER 7 days: no ruling'}); pairs {n}; deliveries {n_deliveries}")
+          f"{window_note(days)}); pairs {n}; deliveries {n_deliveries}")
     print(left)
     print(f"counted: {counted} rows, {counted_dirty} from a dirty build "
           f"({'left out by --clean-only' if clean_only else 'counted; --clean-only leaves them out'})")
@@ -487,6 +525,7 @@ def main():
     combos = before = 0
     combos2 = before2 = excluded = 0  # (a'): the combinations that could have been delivered
     lift = {True: [0, 0], False: [0, 0]}  # (e): delivered before the edit -> [combinations, read]
+    lift_wide = {True: [0, 0], False: [0, 0]}  # (e'): the same, a read_file of the entry also read
     for pair, calls in pairs.items():
         first_edit = {}
         for cid, tool, outcome, j, proot in calls:
@@ -524,8 +563,12 @@ def main():
                        for (c, t, _o, jj, _pr) in calls)
             lift[bool(ok)][0] += 1
             lift[bool(ok)][1] += read
+            read_wide = read or any(c < eid and _reads_entry_file(t, jj, k[0], k[1])
+                                    for (c, t, _o, jj, _pr) in calls)
+            lift_wide[bool(ok)][0] += 1
+            lift_wide[bool(ok)][1] += read_wide
     print(f"(a) (pair, entry) at an edit: {combos}; delivered on an earlier call: {before} "
-          f"({pct(before, combos)}); rule >= 80%")
+          f"({pct(before, combos)}); reported, no threshold since 2026-12-08")
     print(f"(a') the same without {excluded} combinations whose entry was created after the last "
           f"read of the file before the edit (it could not have been delivered): "
           f"{combos2}; delivered on an earlier call: {before2} ({pct(before2, combos2)}); "
@@ -544,13 +587,13 @@ def main():
           f"read before the edit {rd} ({pct(rd, nd)}); not delivered {nn}, read {rn} ({pct(rn, nn)}); "
           f"lift {diff:+.1f} points; rule >= +{LIFT_POINTS} points, >= {MIN_GROUP} per group, "
           f">= {MIN_DAYS} days: {verdict}")
+    (wd, wrd), (wn, wrn) = lift_wide[True], lift_wide[False]
+    print(f"(e') check, NOT the rule: (e) with a read_file of the entry file also counted as a read: "
+          f"delivered before the edit {wd}, read {wrd} ({pct(wrd, wd)}); not delivered {wn}, "
+          f"read {wrn} ({pct(wrn, wn)}); lift {rate(wrd, wd) - rate(wrn, wn):+.1f} points")
 
     # (b) bytes per pair
-    per = sorted(pair_bytes.get(p, 0) for p in pairs)
-    reached = [b for b in per if b]
-    print(f"(b) bytes per pair: average {sum(per) / n:.0f} over all pairs, "
-          f"{sum(reached) / max(len(reached), 1):.0f} over the pairs that got one; "
-          f"p99 {per[min(int(0.99 * n), n - 1)]}; max {per[-1]}; rule average <= 2048")
+    print(bytes_line([pair_bytes.get(p, 0) for p in pairs]))
 
     # (c) reach
     got = [p for p in pairs if delivered[p]]
@@ -558,19 +601,27 @@ def main():
 
     # (d) use
     used_pairs = used_entries = total_entries = 0
+    wide_pairs = wide_entries = 0  # the same, a read_file of the entry file also a read
     for pair in got:
-        used = set()
+        used, wide = set(), set()
         for cid, tool, outcome, j, proot in pairs[pair]:
             for (box, key), did in delivered[pair].items():
                 if cid <= did:
                     continue
                 if _reads_entry(tool, j, box, key):
                     used.add((box, key))
+                    wide.add((box, key))
+                elif _reads_entry_file(tool, j, box, key):
+                    wide.add((box, key))
         total_entries += len(delivered[pair])
         used_entries += len(used)
         used_pairs += bool(used)
+        wide_entries += len(wide)
+        wide_pairs += bool(wide)
     print(f"(d) use: {used_pairs} of {len(got)} pairs with a delivery read a delivered entry "
           f"({pct(used_pairs, len(got))}); {used_entries} of {total_entries} (pair, entry) deliveries; "
+          f"with a read_file of the entry file also a read: {wide_pairs} pairs "
+          f"({pct(wide_pairs, len(got))}), {wide_entries} deliveries; "
           "a floor: a native read of the entry file is not seen")
     return 0
 

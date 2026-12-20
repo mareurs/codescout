@@ -148,6 +148,8 @@ def write_db(repo: Path, rows):
             dj = json.dumps([{"engine": m.ENGINE, "ledger_keys": ["anchored:b/c/e"],
                               "blocks": [{"sha256": "x", "bytes": 100}]}])
             tool, inp = "read_file", json.dumps({"path": path})
+        elif kind == "read":  # a read_file with no delivery, such as a read of an entry file
+            dj, tool, inp = None, "read_file", json.dumps({"path": path})
         else:
             dj, tool, inp = None, "edit_file", json.dumps({"path": path})
         db.execute("insert into tool_calls values (?,?,?,?,?,?,?,?,?,?,?)",
@@ -240,6 +242,60 @@ class WholeScriptTests(unittest.TestCase):
         out = run_measure(self.repo)
         self.assertIn("(a) (pair, entry) at an edit: 1", out)
         self.assertIn("(a') the same without 1 combinations", out)
+
+
+# ---- The report lines fixed on 2026-12-20 (quality/bugs 2026-12-20-s2-live-measure-py-...) ------
+
+
+class ReportLineTests(unittest.TestCase):
+    def test_bytes_line_takes_the_p99_over_the_pairs_that_got_one(self):
+        # 900 pairs got nothing, 99 got 10 B, one got 1000 B. Over all 1000 pairs the p99 is 10;
+        # over the 100 pairs that got one it is 1000. The rule's denominator (ruled 2026-12-20) is
+        # the second set, so the p99 must come from it too.
+        line = m.bytes_line([0] * 900 + [10] * 99 + [1000])
+        self.assertIn("average 20 over the 100 pairs that got one (the rule: <= 2048", line)
+        self.assertIn("p99 1000", line)
+        self.assertIn("average over all 1000 pairs 2", line)
+
+    def test_bytes_line_with_no_byte_does_not_divide_by_zero(self):
+        self.assertIn("average 0 over the 0 pairs that got one", m.bytes_line([0, 0]))
+
+    def test_window_note_uses_the_minimum_days_of_the_rule(self):
+        self.assertEqual(m.MIN_DAYS, 14)
+        self.assertIn("UNDER 14 days: no ruling", m.window_note(13.9))
+        self.assertEqual(m.window_note(14.0), "")
+
+    def test_a_read_of_the_entry_file_counts_only_for_that_entry(self):
+        f = m._reads_entry_file
+        self.assertTrue(f("read_file", {"path": "docs/boxes/b/c/e.md"}, "b/c", "e"))
+        self.assertTrue(f("read_file", {"path": "/abs/wt/docs/boxes/b/c/e.md"}, "b/c", "e"))
+        self.assertFalse(f("read_file", {"path": "docs/boxes/b/c/ee.md"}, "b/c", "e"))
+        self.assertFalse(f("read_file", {"path": "docs/boxes/b/x/e.md"}, "b/c", "e"))
+        self.assertFalse(f("edit_file", {"path": "docs/boxes/b/c/e.md"}, "b/c", "e"))
+        self.assertFalse(f("read_file", {}, "b/c", "e"))
+
+
+class ReportWholeScriptTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = make_repo(Path(self._tmp.name))
+
+    def test_a_read_file_of_the_entry_counts_in_the_check_line_and_not_in_the_rule(self):
+        # The delivery comes after the edit, so the combination is in the not-delivered group.
+        write_db(self.repo, [(self.repo, "read", "docs/boxes/b/c/e.md"),
+                             (self.repo, "edit", "src/a.py"),
+                             (self.repo, "deliver", "src/a.py")])
+        out = run_measure(self.repo)
+        self.assertIn("not delivered 1, read 0 (0.0%)", out)  # (e), the pre-registered rule
+        self.assertIn("(e') check, NOT the rule", out)
+        self.assertIn("not delivered 1, read 1 (100.0%)", out)
+
+    def test_the_a_line_carries_no_threshold(self):
+        write_db(self.repo, [(self.repo, "deliver", "src/a.py"), (self.repo, "edit", "src/a.py")])
+        out = run_measure(self.repo)
+        self.assertNotIn("rule >= 80%", out)
+        self.assertIn("(b) bytes per pair that got a delivery: average 100 over the 1 pairs", out)
 
 
 if __name__ == "__main__":
