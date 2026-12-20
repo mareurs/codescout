@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: gate.sh and with-slot.sh put test TMPDIR on /dev/shm by design; the machine rule of 2026-12-21 says never /tmp or /dev/shm
+closed: 2026-12-20
 created: 2026-12-20
 entry_kind: residual
 log:
 - '2026-12-20 open created codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
+- '2026-12-20 open -> done codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
 status_since: 2026-12-20
 ---
 
@@ -16,3 +18,7 @@ status_since: 2026-12-20
 **Measured 2026-12-21 00:45:** /tmp 5.8 GB used of 16 GB; codescout-named entries in /tmp are under 4 MB together. So the gate's tmpfs files are small; the RAM pressure is more likely parallel builds and test processes than codescout temp files. Not verified per process.
 
 **Done-condition:** the conflict between the measured gate design and the machine rule goes to an Opus subagent (CLAUDE.md "Decision Conflicts"), which proposes keep / amend / supersede; the user chooses; then the env defaults (`CODESCOUT_GATE_TMPFS_BASE`, `CODESCOUT_WITH_SLOT_TMP_BASE`) change or stay.
+
+## Closed
+
+Decided in knowledge/adr 2026-12-20-test-temp-files-go-to-the-tmpdir-a-git-ignored-cargo-config and merged as 555aa30d6; this machine's .cargo/config.local.toml names ~/.cache/codescout-test-tmp.
