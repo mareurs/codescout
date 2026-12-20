@@ -963,7 +963,7 @@ impl Scratch<'_> {
                         1 => {
                             current = current.replacen(&old, &new, 1);
                         }
-                        0 | _ => {
+                        _ => {
                             let label = if total == 1 {
                                 String::new()
                             } else {

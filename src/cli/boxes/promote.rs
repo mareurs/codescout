@@ -2307,20 +2307,21 @@ mod tests {
         assert!(note.contains("with the full title"), "{note}");
         assert!(!note.contains("(from s)"), "{note}");
         assert_eq!(door.actions().iter().filter(|a| *a == "create").count(), 2);
-        let calls = door.calls.lock().unwrap();
-        let second_create = calls
-            .iter()
-            .filter(|c| c["action"] == "create")
-            .nth(1)
-            .unwrap();
-        assert_eq!(second_create["title"], json!("Cache policy"));
-        assert!(
-            second_create["extra"]["fixed_stem"]
-                .as_str()
-                .is_some_and(|s| s.ends_with("-2")),
-            "{second_create}"
-        );
-        drop(calls);
+        {
+            let calls = door.calls.lock().unwrap();
+            let second_create = calls
+                .iter()
+                .filter(|c| c["action"] == "create")
+                .nth(1)
+                .unwrap();
+            assert_eq!(second_create["title"], json!("Cache policy"));
+            assert!(
+                second_create["extra"]["fixed_stem"]
+                    .as_str()
+                    .is_some_and(|s| s.ends_with("-2")),
+                "{second_create}"
+            );
+        }
         assert!(
             text_of(&r, SRC).contains("\nstatus: promoted\n"),
             "the source is closed"
