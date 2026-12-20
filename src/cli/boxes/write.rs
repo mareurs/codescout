@@ -4128,10 +4128,9 @@ mod tests {
             "NOT DONE — the collection is unknown\nreindex\n"
         );
         // A missing required field adds a concrete --<field> <value> flag hint when none is set.
-        let req_root = tempfile::tempdir().unwrap();
+        let req_root = Repo::new();
         let req_readme = "---\ntitle: K\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n  severity:\n    type: enum\n    values: [high, med, low]\n    required: true\n---\n";
-        std::fs::create_dir_all(req_root.path().join("docs/boxes/k/k")).unwrap();
-        std::fs::write(req_root.path().join("docs/boxes/k/k/readme.md"), req_readme).unwrap();
+        req_root.write("docs/boxes/k/k/readme.md", req_readme);
         let req_door = ScriptedDoor {
             inner: FakeDoor::new(&req_root),
             create: Create::Fail(|| {
