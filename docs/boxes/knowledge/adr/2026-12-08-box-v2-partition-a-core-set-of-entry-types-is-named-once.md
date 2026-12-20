@@ -40,6 +40,10 @@ status_since: 2026-12-20
 
 **Anchored in part (2026-12-17):** Box v2 phase 1 shipped the core types `bug`, `task`, `decision` and `law` and type-named collection readmes (commits `22f27c73c`, `ea1254537`); phases 2-5 stay open in `docs/superpowers/specs/2026-12-08-box-v2-types-and-roles-design.md`. This entry overrides, by operator choice (2026-12-08, session `97821387`, translated: "I would like to do Box v2 anyway"), the gate of [[2026-12-07-box-v2-is-deferred-kind-traits-leaf-and-composite-boxes]] only for the partition of type and place. The other ideas of that residual (composite box templates, box-level checks, `freeze`, `derived.db` projections) keep its gate.
 
+## Amendments
+
+2026-12-21: `memory` is added as the 5th core type (`bug`, `decision`, `law`, `memory`, `task` — within the `Revisit when: core set grows past about 8 types` bound) per [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]]. The existing anchors in `src/librarian/lifecycle/types.rs` remain unchanged.
+
 ## Reaffirmed
 
 2026-12-20: Added code anchors for the implemented core types table and expansion helpers.

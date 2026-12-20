@@ -46,6 +46,10 @@ status_since: 2026-12-20
 - `src/config/project.rs:676-681`: the default threshold is 0.1.
 - No `semantic_anchors` table exists in `src/`; the name is left only in comments.
 
+## Amendments
+
+2026-12-21: `memory(topic=…)` / `SemanticMemoryStore` is deprecated by [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]]. This ADR stays `accepted` only while `.codescout/private-memories/`, `.codescout/projects/*/memories/`, and external consumer repos remain on topics.
+
 ## Reaffirmed
 
 2026-11-27: Checked at the bytes on 2026-11-28. The decision holds. MemoryAnchor is { path } with no hash, and SemanticMemory.anchors is serde(default). cross_embed_memory finds the anchors first, turns a failure into a warning with an empty list, then does one upsert. find_semantic_anchors still excludes markdown, reranks, keeps one anchor per file, thresholds on rerank_score then the fused score, and leaves out path-anchor files. The default min similarity is 0.1, and top_n is 10. Both backends filter anchor_path over anchors[].path (Qdrant condition in retrieval/memory.rs:191; sqlite-vec in sqlite_semantic_store.rs:248). No semantic_anchors table exists. Changes since 2026-11-23 do not touch the decision: the anchor query is a prefix of the content that fits the embedder budget, and SearchOpts carries two new fields set to their defaults (archived, exclude_paths).

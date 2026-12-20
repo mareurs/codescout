@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: proposed
+status: superseded
 title: Repo memories live in boxes only, with an entry cap, a duplicate check at write time and delivery at the edit
+closed: 2026-12-21
 confidence: med
 created: 2026-11-23
 entry_kind: proposal
 log:
 - '2026-11-23 proposed created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
 - '2026-12-08 edited:revisit_by codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
+- '2026-12-21 proposed -> superseded codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 revisit_by: 2027-01-15
 source: architecture session 2026-11-23 (Snow Lion + reconnaissance), memory-architecture-session-log F-1 to F-4
-status_since: 2026-11-23
+status_since: 2026-12-21
 ---
 
 **Decision:** Repo-wide memory lives in the boxes, apart from the seven map topics of `.codescout/memories/` (`architecture`, `conventions`, `development-commands`, `domain-glossary`, `gotchas`, `onboarding`, `project-overview`), which stay as product surface for every project. A memory is an entry of a box. A box may cap the size of its entries (`entry_cap`, opt-in, no default; the `laws` box declares 8192 B), and a project may cap its shared topics (`[memory] topic_cap_bytes`, opt-in). An entry over the cap becomes an index entry with child entries. A write shows the agent its contract (box, kind, bytes against the cap) and the entries that may already hold what it writes. The server delivers the entries anchored at a file when a tool reads or edits that file, once per session. The other memory topics moved into `knowledge/reference` and `runtime/work-streams` on 2026-12-14 (P2).
@@ -192,3 +194,9 @@ The steps, ordered by gain against risk:
 **2026-12-20 — the operator answers "boxes only": no.** Asked from the review terminal on the question `runtime/runtime` `2026-12-15-ruling-needed-repo-memories-adr-s2-rule-a-fails-at-60-0-68-5`. P2 ran in full on 2026-12-14 after the go above (plan commits `52c2a0805` to `f97813320`; topic deletes `ad1d02948`, `2103c4bdc`, `39daa4a8c`, `3e0ac4b69`): 66 of 73 topics are entries of `knowledge/reference` or `runtime/work-streams`. The seven map topics stay as product surface (the stays group, variant A), and the size cap is opt-in (`afbed0822`, Task 5 variant A; no default cap, as point A3 above already found). The Decision sentence is edited to say so; before this edit it read "Repo-wide memory has one store, the boxes … with a size cap (`entry_cap`, default 8 KB) … the topic store keeps only the private topics". The S2 rule of 2026-12-08 is unchanged and still decides delivery at the edit: its earliest ruling is 2026-12-22 16:00 UTC. The denominator of rule (b) is still open and is filed as its own question. The ADR stays `proposed` until the S2 ruling.
 
 **2026-12-20, later the same day — the operator rules the denominator of rule (b): the pairs that got a delivery.** The average of rule (b) runs over the pairs of the window that got at least one delivery, not over all pairs; the limit stays 2048 B. Reason: it is the cost an agent that receives deliveries pays, and an average over all pairs falls as reach falls, so it would reward delivering to fewer sessions. The ruling was made blind: `s2_live_measure.py` ran at 2026-12-20 19:51 UTC with its `(b)` line filtered out and kept unread in a scratch file; nobody read a (b) figure of this window before the ruling. The operator knew the first measurement (before the window): 873 B over all pairs, 2687 B over the pairs that got one. The blind run, other lines: window 12.2 days, 968 pairs, 1860 deliveries; (e) delivered 55 combinations, read 2 (3.6%), not delivered 105, read 1 (1.0%), lift +2.7 points; (a) 28.1%, (a') 34.4%; (c) 450 of 968 pairs (46.5%); (d) 38 of 450 (8.4%); 12,431 rows of gone worktrees left out. At about 4.5 delivered combinations a day, the delivered group reaches the 150 that (e) needs around 2027-01-10, so the run at 14 days (2026-12-22 16:00 UTC) prints no ruling and the window goes on. **Read after the ruling was committed (`600c5c6fe`):** the blind run's `(b)` line gave 1727 B over the pairs that got a delivery (803 B over all pairs); p99 11,576 B, max 45,846 B. That p99 ran over all pairs, zeros included; over the pairs that got a delivery, the rule's denominator, it is 14,201 B (the fixed `(b)` line of `5f780a8f6`, 2026-12-20; median 650 B). Under the 2048 B limit, but not a ruling: S2 rules only when (e) does, and the tail is heavy.
+
+## Closed
+
+**Superseded by:** [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]] (storage and organization, Variant A: unified `memories/` box on one core `memory` type).
+
+The decoupled S2 delivery-at-edit experiment continues unchanged, carried verbatim into [[2026-12-21-s2-experiment-anchored-box-entries-arrive-at-the-edit]]. All history and amendments above are preserved as recorded.

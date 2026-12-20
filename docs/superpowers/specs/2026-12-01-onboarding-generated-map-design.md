@@ -54,7 +54,7 @@ After onboarding, an agent knows how to use the boxes, knows where to find infor
 
 **Change scenarios absorbed:** memories move into boxes (proposed ADR), a box or a role appears, a client without hooks. Each changes only the gatherer.
 
-**Revisit when:** the find test shows no gain, or the map does not fit, or the memories-in-boxes ADR is accepted.
+**Revisit when:** the find test shows no gain, or the map does not fit, or the memories-in-boxes ADR is accepted *(triggered 2026-12-21 by [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]], Variant A; see the 2026-12-21 amendment under "The map" below)*.
 
 **Confidence:** medium. The placement is measured. The value of the map is not.
 
@@ -81,6 +81,13 @@ Project map (read before searching):
 - **When the rows do not fit** (more than 8, or over 500 characters), they drop in this order: the project row, then box rows from the end, each dropped box counted in the `N more` row. Named memory rows never drop: with every box row and the project row gone, the rows are six and well under the budget (pinned by `memory_rows_fit_when_every_other_row_has_dropped`). The header and the last row stay.
 - **Root.** `gather` reads the root it is given, so a linked worktree reads its own checked-out boxes and memories, not the main checkout's.
 - **Channel.** The map is the `Map` segment, persistent and above the user's prompt. A map over the remaining channel budget overflows whole to the response block, as `UserAuthored` does; no map was measured in the response channel; the 0 of 6 measured there was a one-line `scribe` pointer in the first `codescout box` output (`src/prompts/README.md`, rule 11), a different text. The room for the map is not fixed: it is the 2048-character limit less the safety margin, the static instructions, the anchor segments (header, active project and worktree lines, which grow with the paths) and the trim note (`drop_plan`). The map has two forms, with and without the names in the `N more` row; `persistent_status_segments` takes the named one unless `drop_plan` drops more segments with it than with the short one, so the names never cost the map, the user's prompt or any other segment its place. When both forms drop the map, the named form is carried whole in the response block. The horizon entry "The map's render takes the channel's remaining budget" holds the follow-up.
+
+### Amendment 2026-12-21 — `memories/` box first (Variant A)
+
+Triggered by [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]]:
+
+- **When a `memories/` box exists** (one or more collections under `docs/boxes/memories/`): render `- memories: codescout box memories` (instead of legacy `memory <topic>` rows) and `- traps: codescout box <laws>` (when a `laws` collection exists). Ignore `.codescout/memories/onboarding.md` (retained only as the onboarded marker for `project_hints`). Do not double-count `memories/*` collections in the `N more` row.
+- **Fallback when no `memories/` box exists:** keep the legacy `.codescout/memories/` topic rows described above for unmigrated repositories.
 
 ## Calls made by the author
 
