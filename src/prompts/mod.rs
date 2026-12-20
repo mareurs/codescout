@@ -3825,18 +3825,11 @@ mod tests {
 
     /// Passages that may appear on two instruction surfaces, each with the reason. A passage is
     /// written as it reads; the test normalises it as it does the surfaces.
-    const SHARED: &[(&str, &str)] = &[
-        (
-            "A pipe that ends in a terminal filter",
-            "the name of the pipe rule: iron-laws-detail defines it, progressive-disclosure \
+    const SHARED: &[(&str, &str)] = &[(
+        "A pipe that ends in a terminal filter",
+        "the name of the pipe rule: iron-laws-detail defines it, progressive-disclosure \
              applies it",
-        ),
-        (
-            "`pending: committed at the end of the turn`",
-            "the literal output line of a batched box write, quoted by harness.md and the scribe \
-             guide",
-        ),
-    ];
+    )];
 
     /// Every instruction surface an agent receives here, as it receives it: the repository's
     /// instruction files, the rendered server instructions and box card, every guide, and the
