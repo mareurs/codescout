@@ -24,7 +24,7 @@ panicked at tokio-1.50.0/src/runtime/time/entry.rs:602:9:
 A Tokio 1.x context was found, but it is being shutdown.
 ```
 
-The overseer project's `crash.log` holds more than 20 of the same line over several days. `[profile.release]` has `panic = "abort"` (Cargo.toml), so a panic on any thread kills the whole process; the cores were stripped, so they could not name the function.
+Another project's `crash.log` holds more than 20 of the same line over several days. `[profile.release]` has `panic = "abort"` (Cargo.toml), so a panic on any thread kills the whole process; the cores were stripped, so they could not name the function.
 
 Mechanism, reproduced in isolation (scratch crate, tokio =1.50.0, `panic = "abort"`, same `main()` shape as `src/main.rs`): a `spawn_blocking` task runs `Handle::block_on(fut)`, the caller gives up, `runtime.block_on` returns, `runtime.shutdown_timeout(2s)` runs while the blocking future still runs, and the future then awaits `tokio::time::sleep`. Result: the same file, line and message, thread `tokio-rt-worker`, exit 134. Control (the caller awaits the task): clean exit. The thread name does not tell a worker from a blocking-pool thread (both use `tokio-rt-worker`).
 

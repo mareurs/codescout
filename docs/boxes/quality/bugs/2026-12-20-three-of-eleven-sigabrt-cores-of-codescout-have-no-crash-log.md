@@ -21,11 +21,11 @@ anchors:
 |---|---|---|
 | 273682 | 2026-12-20 01:09:38 | `/home/marius/.cargo/bin/codescout start` (konsole scope) |
 | 1702503 | 2026-12-20 01:51:54 | `/home/marius/.cargo/bin/codescout start` (konsole scope) |
-| 2204945 | 2026-12-20 08:21:09 | `codescout start -p /home/marius/work/claude/overseer/.worktrees/waits-source/ --locked-project --read-only` |
+| 2204945 | 2026-12-20 08:21:09 | `codescout start -p <another project>/.worktrees/waits-source/ --locked-project --read-only` |
 
 Their cores are 15.6K, like the other small ones, so there is no stack in them.
 
-What I checked: `find` over `~/work` and `~/agents` for `crash.log` under a `.codescout` directory found three files (codescout, overseer, overseer worktree `fix-project-view-ownerless`). I did not search other roots, and the worktree `waits-source` of pid 2204945 may be deleted, which would remove its `crash.log` with it. The two konsole sessions have no `--project`, so their `crash.log` is under their cwd, which I do not know.
+What I checked: `find` over `~/work` and `~/agents` for `crash.log` under a `.codescout` directory found three files (codescout, another project, a worktree of that project `fix-project-view-ownerless`). I did not search other roots, and the worktree `waits-source` of pid 2204945 may be deleted, which would remove its `crash.log` with it. The two konsole sessions have no `--project`, so their `crash.log` is under their cwd, which I do not know.
 
 NOT known: whether these three panicked and lost the line (a missing or deleted directory; `sync_append` ignores every error), or aborted without a panic (an explicit abort, a stack overflow, a double panic in the hook).
 

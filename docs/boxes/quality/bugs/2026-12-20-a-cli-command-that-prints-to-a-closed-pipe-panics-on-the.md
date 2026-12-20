@@ -18,7 +18,7 @@ anchors:
 NOT reproduced on demand. Two `crash.log` lines record the panic:
 
 - `/home/marius/work/claude/codescout/.codescout/crash.log`, epoch 1797719718: `panicked at library/std/src/io/stdio.rs:1168:9: failed printing to stderr: Broken pipe (os error 32)`. It matches the `SIGABRT` core of pid 3508778 (2026-12-20 00:35), command line `codescout box recon lessons`.
-- `/home/marius/work/claude/overseer/.codescout/crash.log`, epoch 1797677286: the same panic for stdout (`failed printing to stdout`). No core of it is left in `coredumpctl`, so I do not know the command.
+- `<another project>/.codescout/crash.log`, epoch 1797677286: the same panic for stdout (`failed printing to stdout`). No core of it is left in `coredumpctl`, so I do not know the command.
 
 Rust ignores SIGPIPE, so `println!`/`eprintln!` on a closed pipe returns EPIPE and panics; `panic = "abort"` in `[profile.release]` turns it into SIGABRT and a core dump (and a desktop crash popup).
 
