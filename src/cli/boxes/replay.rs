@@ -26,6 +26,7 @@
 //! commit line. It never appends a record. `box mv`'s limit (the tip of the target) is not read.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -662,6 +663,63 @@ fn commit_line(root: &Path, rref: &str, touched: &Touched) -> Result<String, Str
     commit_line_for(root, touched, &message, false)
 }
 
+/// Write `bytes` to `path` whole: into a new file beside it, then one rename over it, so a run that
+/// stops never leaves a file half written. A file that is there keeps its permissions.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_whole_with(path, bytes, |file, bytes| file.write_all(bytes))
+}
+
+/// [`write_whole`], with the step that writes the bytes into the new file as a parameter.
+fn write_whole_with(
+    path: &Path,
+    bytes: &[u8],
+    fill: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "the path names no file")
+    })?;
+    let mut scratch = std::ffi::OsString::from(".");
+    scratch.push(name);
+    scratch.push(format!(".relayout-{}", std::process::id()));
+    let scratch = path.with_file_name(scratch);
+    let written = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&scratch)?;
+        fill(&mut file, bytes)?;
+        if let Ok(was) = std::fs::metadata(path) {
+            file.set_permissions(was.permissions())?;
+        }
+        std::fs::rename(&scratch, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&scratch);
+    }
+    written
+}
+
+/// The command that gives `place` the bytes it has at the commit `at`, from any folder.
+fn show_command(root: &Path, at: &str, place: &str) -> String {
+    let spec = format!("{at}:./{place}");
+    match (
+        shell_quote(&root.to_string_lossy()),
+        shell_quote(&spec),
+        shell_quote(&root.join(place).to_string_lossy()),
+    ) {
+        (Some(dir), Some(spec), Some(to)) => format!("git -C {dir} show {spec} > {to}"),
+        _ => format!("by hand: its name holds a line break; take its bytes from {spec}"),
+    }
+}
+
+/// The command that removes `place`, from any folder.
+fn remove_command(root: &Path, place: &str) -> String {
+    match shell_quote(&root.join(place).to_string_lossy()) {
+        Some(path) => format!("rm -- {path}"),
+        None => "by hand: its name holds a line break; remove it".to_string(),
+    }
+}
+
 /// `codescout box relayout` in the checkout `root`, with the words after `relayout`.
 pub(super) async fn relayout(root: &Path, words: &[String], help: bool, json: bool) -> Outcome {
     relayout_with(root, words, help, json, || {}).await
@@ -844,9 +902,17 @@ async fn relayout_with(
     let mut touched = Touched::default();
     touched.files.insert(MOVES_FILE.to_string());
     let mut done: Vec<(&Due, Option<Report>)> = Vec::new();
-    let stop = |touched: &Touched, applied: usize, wrote: bool, reason: String| {
+    // `left`: the places of this run that are not settled, each with the command that settles it.
+    let stop_leaving = |touched: &Touched,
+                        applied: usize,
+                        wrote: bool,
+                        reason: String,
+                        left: &[(String, String)]| {
         let commit = wrote.then(|| commit_line(root, &rref, touched));
-        stopped(json, applied, due.len(), &reason, commit)
+        stopped(json, applied, due.len(), &reason, commit, left, &at)
+    };
+    let stop = |touched: &Touched, applied: usize, wrote: bool, reason: String| {
+        stop_leaving(touched, applied, wrote, reason, &[])
     };
     for (n, d) in due.iter().enumerate() {
         let plan = match plan_of(root, &scope, d) {
@@ -874,9 +940,10 @@ async fn relayout_with(
         // to it after its move merges with no conflict.
         if let Some(readme) = &plan.box_made {
             if let Ok(bytes) = git(root, &["show", &format!("{at}:./{readme}")]) {
-                if let Err(e) = std::fs::write(root.join(readme), bytes) {
+                if let Err(e) = write_whole(&root.join(readme), &bytes) {
                     let why = format!("cannot write {readme}: {e}");
-                    return stop(&touched, n + 1, true, why);
+                    let left = [(readme.clone(), show_command(root, &at, readme))];
+                    return stop_leaving(&touched, n + 1, true, why, &left);
                 }
             }
         }
@@ -886,24 +953,35 @@ async fn relayout_with(
             scope.follow(from, to);
         }
     }
-    // Every place lies in the destination of a move, which `touched` holds.
-    for (place, bytes) in &theirs {
-        if let Err(e) = std::fs::write(root.join(place), bytes) {
+    // Every place lies in the destination of a move, which `touched` holds. No move is due after
+    // the moves, so a run that stops here names each place it leaves, with its command.
+    let removed: Vec<&String> = settled.remove.iter().collect();
+    let left = |taken: usize, gone: usize| -> Vec<(String, String)> {
+        let take = theirs[taken..]
+            .iter()
+            .map(|(place, _)| ((*place).clone(), show_command(root, &at, place)));
+        let remove = removed[gone..]
+            .iter()
+            .map(|place| ((*place).clone(), remove_command(root, place)));
+        take.chain(remove).collect()
+    };
+    for (n, (place, bytes)) in theirs.iter().enumerate() {
+        if let Err(e) = write_whole(&root.join(place), bytes) {
             let why = format!("cannot write {place}: {e}");
-            return stop(&touched, due.len(), true, why);
+            return stop_leaving(&touched, due.len(), true, why, &left(n, 0));
         }
     }
-    for place in &settled.remove {
-        let at = root.join(place);
-        if let Err(e) = std::fs::remove_file(&at) {
+    for (n, place) in removed.iter().enumerate() {
+        let path = root.join(place);
+        if let Err(e) = std::fs::remove_file(&path) {
             let why = format!("cannot remove {place}: {e}");
-            return stop(&touched, due.len(), true, why);
+            return stop_leaving(&touched, due.len(), true, why, &left(theirs.len(), n));
         }
         // It takes an empty folder only.
-        let _ = at.parent().map(std::fs::remove_dir);
+        let _ = path.parent().map(std::fs::remove_dir);
     }
     if let Some(text) = &text {
-        if let Err(e) = std::fs::write(root.join(MOVES_FILE), text) {
+        if let Err(e) = write_whole(&root.join(MOVES_FILE), text.as_bytes()) {
             let why = format!("cannot write {MOVES_FILE}: {e}");
             return stop(&touched, due.len(), !due.is_empty(), why);
         }
@@ -924,27 +1002,47 @@ struct Applied {
 }
 
 /// The failure of an apply that stopped after `applied` of `of` moves, with the commit line of
-/// what it wrote (`None`: it wrote nothing).
+/// what it wrote (`None`: it wrote nothing). `left` names each place of the run that is not
+/// settled, with the command that settles it: a second run settles none of them, because the move
+/// that would is not due again. A second run applies the moves left and writes the map. `at` is the
+/// commit `<ref>` was read at.
 fn stopped(
     json: bool,
     applied: usize,
     of: usize,
     reason: &str,
     commit: Option<Result<String, String>>,
+    left: &[(String, String)],
+    at: &str,
 ) -> Outcome {
     let commit = commit.map(|c| c.unwrap_or_else(|why| format!("by hand: {why}")));
     let stdout = if json {
-        format!(
-            "{}\n",
-            json!({"done": false, "failed": reason, "applied": applied, "due": of, "commit": commit})
-        )
+        let v = json!({
+            "done": false, "failed": reason, "applied": applied, "due": of, "at": at,
+            "not_settled": left.iter().map(|(p, c)| json!([p, c])).collect::<Vec<_>>(),
+            "commit": commit,
+        });
+        format!("{v}\n")
     } else {
         let mut out = format!("failed: {reason}\n{applied} of {of} move(s) applied");
         match &commit {
-            Some(line) => out.push_str(&format!(
-                "; what was written stays: commit it, then run codescout box relayout again, which \
-                 takes up where this run stopped\ncommit: {line}\n"
-            )),
+            Some(line) => {
+                out.push_str("; what was written stays");
+                if !left.is_empty() {
+                    out.push_str("; a re-run settles none of the places below");
+                }
+                out.push('\n');
+                for (place, command) in left {
+                    out.push_str(&format!("not settled {place}: {command}\n"));
+                }
+                let then = match applied < of {
+                    true => "it applies the moves left and writes",
+                    false => "no move is due then, and it writes",
+                };
+                out.push_str(&format!(
+                    "commit: {line}\nthen run codescout box relayout again: {then} {MOVES_FILE}\n"
+                ));
+            }
             None => out.push_str("; nothing was written\n"),
         }
         out
@@ -1701,7 +1799,15 @@ mod tests {
     #[test]
     fn a_stopped_run_prints_the_commit_line_of_what_it_wrote() {
         let line = "git ls-files -z -dmo --exclude-standard -- a | xargs -0 git add -- && git commit -m x -- a";
-        let out = stopped(false, 1, 2, "a -> b: boom", Some(Ok(line.to_string())));
+        let out = stopped(
+            false,
+            1,
+            2,
+            "a -> b: boom",
+            Some(Ok(line.to_string())),
+            &[],
+            "c0",
+        );
         assert_eq!(out.code, 1);
         assert!(
             out.stdout.starts_with("failed: a -> b: boom\n1 of 2"),
@@ -1713,11 +1819,143 @@ mod tests {
             "{}",
             out.stdout
         );
-        let out = stopped(true, 1, 2, "boom", Some(Ok(line.to_string())));
-        assert_eq!(parse(&out)["commit"], line);
-        let out = stopped(false, 0, 2, "boom", None);
+        assert!(
+            out.stdout.ends_with(
+                "\nthen run codescout box relayout again: it applies the moves left and writes docs/boxes/moves.toml\n"
+            ),
+            "{}",
+            out.stdout
+        );
+        let left = [("a/x.md".to_string(), "rm -- a/x.md".to_string())];
+        let out = stopped(true, 1, 2, "boom", Some(Ok(line.to_string())), &left, "c0");
+        let v = parse(&out);
+        assert_eq!(v["commit"], line);
+        assert_eq!(v["at"], "c0");
+        assert_eq!(
+            v["not_settled"],
+            serde_json::json!([["a/x.md", "rm -- a/x.md"]])
+        );
+        let out = stopped(false, 0, 2, "boom", None, &[], "c0");
         assert!(!out.stdout.contains("commit:"), "{}", out.stdout);
         assert!(out.stdout.contains("nothing was written"), "{}", out.stdout);
+    }
+
+    // mutation: the new bytes go into the file itself, so a write that fails half way leaves a
+    // half-written file; or the scratch file stays beside it; or the file loses its mode.
+    #[test]
+    fn a_write_that_fails_half_way_leaves_the_old_file_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("e1.md");
+        std::fs::write(&path, "old text\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let names = || {
+            let mut names: Vec<String> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let half = |file: &mut std::fs::File, bytes: &[u8]| {
+            file.write_all(&bytes[..bytes.len() / 2])?;
+            Err(std::io::Error::other("the disk is full"))
+        };
+        let failed = write_whole_with(&path, b"the new text, longer\n", half).unwrap_err();
+        assert_eq!(failed.to_string(), "the disk is full");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old text\n");
+        assert_eq!(names(), ["e1.md"]);
+        write_whole(&path, b"new\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\n");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        assert_eq!(names(), ["e1.md"]);
+    }
+
+    // mutation: a run that stops at a write or a removal after the last move says that a re-run
+    // takes up the rest, which settles nothing (no move is due), or names no place left, or gives
+    // no command that settles it, or the commands do not bring the branch to the target's files.
+    #[tokio::test]
+    async fn a_stop_after_the_moves_names_each_place_left_and_its_command() {
+        use std::os::unix::fs::PermissionsExt;
+        let entry = |n: &str| format!("---\nkind: entry\ntitle: {n}\n---\n\nbody\n");
+        let (x1, x2) = (entry("X1"), entry("X2"));
+        let base = [
+            ("docs/boxes/runtime/recon/sub/x1.md", x1.as_str()),
+            ("docs/boxes/runtime/recon/sub/x2.md", x2.as_str()),
+        ];
+        let f = behind_moves(&base, &[("runtime/recon", "codescout")]).await;
+        let r = f.t.repo.path();
+        let (p1, p2) = (
+            "docs/boxes/codescout/recon/sub/x1.md",
+            "docs/boxes/codescout/recon/sub/x2.md",
+        );
+        let theirs = format!("{x1}Edited on dev.\n");
+        on_dev(&f, &[(p1, Some(&theirs)), (p2, None)]);
+        let at = f.t.g(&["rev-parse", "dev"]);
+        put(r, "docs/work.md", "# Work\n");
+        commit_all(r, "work: another file");
+        // A folder that takes no new file and gives none up, moved whole by the move.
+        let sub = r.join("docs/boxes/runtime/recon/sub");
+        let mode = |dir: &Path, m: u32| {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        mode(&sub, 0o555);
+        if std::fs::write(sub.join("probe"), "").is_ok() {
+            // Permissions do not bind this user (root): nothing to test.
+            mode(&sub, 0o755);
+            return;
+        }
+        let out = run(r, &["--apply"]).await;
+        mode(&r.join("docs/boxes/codescout/recon/sub"), 0o755);
+        let s = &out.stdout;
+        assert_eq!(out.code, 1, "{s}");
+        let quote = |p: &Path| shell_quote(&p.to_string_lossy()).unwrap();
+        let show = format!(
+            "not settled {p1}: git -C {} show {at}:./{p1} > {}\n",
+            quote(r),
+            quote(&r.join(p1))
+        );
+        let rm = format!("not settled {p2}: rm -- {}\n", quote(&r.join(p2)));
+        assert!(s.contains("1 of 1 move(s) applied; what was written stays; a re-run settles none of the places below\n"), "{s}");
+        assert!(s.contains(&show) && s.contains(&rm), "{s}");
+        assert!(!s.contains("takes up where this run stopped"), "{s}");
+        assert!(
+            s.ends_with(
+                "then run codescout box relayout again: no move is due then, and it writes docs/boxes/moves.toml\n"
+            ),
+            "{s}"
+        );
+        let mut names: Vec<String> = std::fs::read_dir(r.join("docs/boxes/codescout/recon/sub"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert!(
+            names.iter().all(|n| n == "x1.md" || n == "x2.md"),
+            "{names:?}"
+        );
+        // The printed commands, the commit line and a second run bring the target's files.
+        for line in s.lines() {
+            if let Some((_, command)) = line
+                .strip_prefix("not settled ")
+                .and_then(|l| l.split_once(": "))
+            {
+                let ran = std::process::Command::new("sh")
+                    .args(["-c", command])
+                    .output()
+                    .unwrap();
+                assert!(ran.status.success(), "{command}");
+            }
+        }
+        commit_by_the_printed_line(&f, &out);
+        let again = run(r, &["--apply"]).await;
+        assert_eq!(again.code, 0, "{}", again.stdout);
+        commit_by_the_printed_line(&f, &again);
+        let (clean, said) = merge_dev(&f);
+        assert!(clean, "{said}");
+        assert_eq!(read(r, p1), theirs);
+        assert!(!r.join(p2).exists());
     }
 
     // mutation: a box the move makes gets the generated stub while the target edited its readme,
