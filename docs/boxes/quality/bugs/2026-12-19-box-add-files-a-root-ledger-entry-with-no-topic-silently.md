@@ -1,8 +1,9 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: box add files a root-ledger entry with no topic silently; only a later box check reports it
 claimed_by: codescout:53442150-b8fe-42da-8e11-5db8672645c2
+closed: 2026-12-20
 created: 2026-12-19
 entry_kind: bug
 log:
@@ -10,8 +11,9 @@ log:
 - '2026-12-19 open -> taken codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 - '2026-12-19 edited:claimed_by codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 - '2026-12-19 taken -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-20 landed -> fixed codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: med
-status_since: 2026-12-19
+status_since: 2026-12-20
 ---
 
 **Summary:** The root ledger made from the `runtime` template says "Give every entry at least one topic" and `codescout box check` lists each open entry with no topic as a failure. But `codescout box add` (the root ledger) accepts an entry with no topic, commits it, and says nothing. The miss surfaces only at the next `check`, often in another session, and keeps `check` red for everyone.
@@ -36,3 +38,7 @@ status_since: 2026-12-19
 **Evidence:** the reproduction above, run on 2026-12-19.
 
 **Fix (09e19214a, c5f929802; merge 57406fdd8):** `add` in the root ledger still files an entry with no topic, and now prints one `note:` line after the key: it has no topic, the edit that gives it one (`codescout box runtime/runtime edit <entry> '{"fields":{"topics":["<topic>"]}}'`), `--topics T` on add, and the topics in use (open entries, at most 8, then a count). A note and not a refusal, because a missing topic is undone by one edit (the decision that a box verb does what the agent meant). A complete add prints only the key. Checked with the real binary in tests/cli_box.rs: with a topic no note; without one the key is the first line and one note follows; `check` reports the entry; the edit the note names clears the finding; with the note dropped that test fails. Gate green. Cost to name: the stdout of an add with no topic is now the key plus a note line (four tests that took the whole stdout as the key now pass a topic). Not done: other ledgers that declare `topics` get no note.
+
+## Closed
+
+Fixed by 09e19214a (merge 57406fdd8): box add in the root ledger answers with a no-topic note (src/cli/boxes/write.rs:1161-1164, filed_without_topic :1192, no_topic_note root.rs:277). Tests keyless_add_without_a_topic_files_it_and_says_how_to_give_it_one (tests/cli_box.rs:10141, real binary) and the filed_without_topic asserts (write.rs:3135-3150). Residual: it is a note, not a refusal, so box check stays red until the entry is edited; other ledgers that declare topics get no note.

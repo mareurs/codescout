@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: box mv rewrites an address that cites a same-named collection of another repository
 anchors:
 - src/librarian/lifecycle/relayout.rs sha256:24a8c94634bdbc57140ae287ca37cc9fb6edb8d255bc32f2a638cc4270116397
+closed: 2026-12-20
 created: 2026-12-18
 entry_kind: bug
 log:
 - '2026-12-18 open created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 - '2026-12-20 open -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-20 landed -> fixed codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: med
 status_since: 2026-12-20
 unverified: not reproduced on HEAD at filing; taken from the friction
@@ -51,3 +53,7 @@ Mutations, each restored from a copy: a keep step that never fires fails the sec
 ## Resume
 
 Landed. Open parts: a `<repo>:` qualified citation is not a signal; the same blind rewrite exists in `box repoint` (bug `box-repoint-rewrites-a-history-sentence-and-a-pointer-to-a`), which this change does not touch. If the 3% noise annoys, the signal can narrow to a line where the address follows the word within the same clause.
+
+## Closed
+
+Fixed by 3d365aec1 (merge f40685dad): keep_foreign_lines in src/cli/boxes/mv.rs:344/:440 leaves and lists a line that names another repository, for dry run and --apply. Tests a_line_names_another_repository_by_the_whole_word_only (:828) and a_citation_in_a_line_about_another_repository_is_left_and_listed (:854). Residual: the signal is a text heuristic; box repoint has the same blind rewrite (its own entry).

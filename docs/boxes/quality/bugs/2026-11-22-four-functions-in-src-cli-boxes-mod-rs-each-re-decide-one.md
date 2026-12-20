@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: four functions in src/cli/boxes/mod.rs each re-decide one call and agree only by hand
+closed: 2026-12-20
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-12-20 open -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-20 landed -> fixed codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: low
 status_since: 2026-12-20
 unverified: No divergence between the four is demonstrated; the risk is read from the code and from the final review of box core part 1.
@@ -47,3 +49,7 @@ The core of the bug is fixed (see Fix). What is left is optional hardening: read
 
 ## References
 `src/cli/boxes/mod.rs`; plan `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md` (Task 3 ruling: not moved).
+
+## Closed
+
+Fixed by ba6f6f191 (Call::of, src/cli/boxes/mod.rs:781-832) and 531cb438d (is_help_word); the deciders asks_for_help, wants_json and answer_of read Call::of. Pinned by the_call_reads_help_json_and_answer_from_one_typed_form (:2511) and the_deciders_of_one_call_agree_on_help_and_json_for_every_typed_form (:2710, 9c2683033). Residual (listed in the entry): usage_input keeps its own key/verb arms; flush.rs:496, migrate.rs:190, mv.rs:135 still match --help themselves.

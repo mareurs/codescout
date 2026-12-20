@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: codescout-embed gained public API in 37 commits since v0.15.0 but is still version 0.2.0, so codescout cannot be published against it
+closed: 2026-12-20
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
 - '2026-11-26 open -> landed codescout:53f71e3d-995b-49aa-b209-d7250eae3d57'
+- '2026-12-20 landed -> fixed codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 related:
 - '2026-11-23-the-packaged-crate-does-not-compile-18-scripts-files-are'
 severity: high
-status_since: 2026-11-26
+status_since: 2026-12-20
 ---
 
 **Summary:** `Cargo.toml:68` depends on `codescout-embed = { path = "crates/codescout-embed", version = "0.2.0" }`. A packaged `codescout` replaces the path with the crates.io `codescout-embed` 0.2.0, which lacks API that `codescout` now uses. The in-tree crate still says `version = "0.2.0"`, so `cargo publish -p codescout-embed` (`docs/RELEASE.md:57`, "FIRST, only if it changed") would be refused as an already-uploaded version. Nothing checks this before a release.
@@ -43,3 +45,7 @@ error[E0425]: cannot find value `CONNECT_FAILED_MARKER` in crate `codescout_embe
 ## Now
 
 Checked 2026-12-11 at `285903ea5`: the crate says 0.2.1, the version guard `tests/embed_crate_version.rs` passes (8 tests), and no `v*` tag after `v0.15.0` exists. The local cargo registry holds only `codescout-embed-0.2.0`; crates.io was not queried. Only the publish at the next release is left.
+
+## Closed
+
+Fixed by 3b53ed2e6 (codescout-embed 0.2.1, crates/codescout-embed/Cargo.toml:3) and eac178f1c: tests/embed_crate_version.rs a_crate_that_changed_since_the_last_tag_has_a_new_version (:144) fails on a revert (tag version 0.2.0 equals the crate version) and control_a_changed_src_with_the_same_version_is_stale (:195) pins the mechanism on a temp repo. Residual: the guard compares only with the last v* tag, so a second API change before the next tag passes; it does not check that 0.2.1 is published; a shallow clone with no tag skips.
