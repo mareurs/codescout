@@ -2442,9 +2442,11 @@ fn changed_after_failure(
 /// committed: the answer is the key of the new decision and the one `git add … && git commit …`
 /// line that commits every file written, the new decision first and then each decision it closed. A
 /// batched box records each file ([`land_decision`]) and the answer is the key and [`PENDING`]; a
-/// file in a box that is not batched, or that no record took, stays on the commit line. A call that
-/// fails after its first write lands the files it wrote in the same way, and its refusal ends with
-/// the commit line for any file that no record took.
+/// file in a box that is not batched, or that no record took, stays on the commit line. When both
+/// happen in one call, the commit line covers the unbatched files and a trailing line names the
+/// batched files recorded for `codescout box flush` (and `--json` includes them in `recorded`). A
+/// call that fails after its first write lands the files it wrote in the same way, and its refusal
+/// ends with the commit line for any file that no record took.
 #[allow(clippy::too_many_arguments)]
 async fn supersede_through(
     door: &dyn DocDoor,
@@ -2513,12 +2515,31 @@ async fn supersede_through(
     let new_key = done["key"].as_str().unwrap_or_default();
     let new_rel = done["rel_path"].as_str().unwrap_or_default();
     let closed = done["closed"].as_array().cloned().unwrap_or_default();
-    let extra = json!({"closed": closed, "anchors": done["anchors"]});
+    let mut extra = json!({"closed": closed, "anchors": done["anchors"]});
     if left.is_empty() {
         return pending_answer_with(json, key, new_key, new_rel, &extra);
     }
+    let all: Vec<&str> = new
+        .into_iter()
+        .chain(closed_files.iter().copied())
+        .map(|(_, rel)| rel)
+        .collect();
+    let recorded: Vec<&str> = all
+        .into_iter()
+        .filter(|rel| !left.iter().any(|l| l == rel))
+        .collect();
+    if !recorded.is_empty() {
+        extra["recorded"] = json!(recorded);
+    }
     let rels: Vec<&str> = left.iter().map(String::as_str).collect();
-    changed(json, key, "supersede", new_key, &rels, extra)
+    let mut out = changed(json, key, "supersede", new_key, &rels, extra);
+    if !json && !recorded.is_empty() {
+        out.stdout.push_str(&format!(
+            "recorded for `codescout box flush`: {}\n",
+            recorded.join(", ")
+        ));
+    }
+    out
 }
 
 /// `codescout box <key> reaffirm <entry> [--anchor TARGET]... [--text reason -]` in the checkout
@@ -7682,6 +7703,82 @@ mod tests {
         assert_eq!(v["done"], true, "{v}");
         assert_eq!(v["closed"][0]["rel_path"], json!(second), "{v}");
         assert!(v["commit"].as_str().unwrap().contains(&second), "{v}");
+    }
+
+    #[tokio::test]
+    async fn supersede_across_a_non_batched_and_batched_box_names_the_recorded_file_for_flush() {
+        let r = decision_box();
+        r.write(
+            "docs/boxes/b/b/readme.md",
+            "---\ntitle: B\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nBatched box.\n",
+        );
+        let old = "2026-11-01-old-batched";
+        let old_rel = format!("docs/boxes/b/b/{old}.md");
+        r.write(
+            &old_rel,
+            "---\nkind: entry\nentry_kind: decision\nstatus: open\ntitle: Old batched\ncreated: 2026-11-01\nstatus_since: 2026-11-01\n---\nOld choice.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 3, "{out:?}");
+        let new_key = lines[0];
+        let new_rel = format!("docs/boxes/k/k/{new_key}.md");
+        assert!(
+            lines[1].contains(&new_rel) && !lines[1].contains(&old_rel),
+            "commit line must name only the unbatched file: {out:?}"
+        );
+        assert_eq!(
+            lines[2],
+            format!("recorded for `codescout box flush`: {old_rel}")
+        );
+        let recs = records(&door);
+        let closed = record_of(&recs, &old_rel);
+        assert_eq!(closed.box_key, "b");
+        assert_eq!(closed.verb, "supersede");
+
+        // `--json` carries `recorded` alongside `commit`.
+        let old2 = "2026-11-02-old-batched-two";
+        let old2_rel = format!("docs/boxes/b/b/{old2}.md");
+        r.write(
+            &old2_rel,
+            "---\nkind: entry\nentry_kind: decision\nstatus: open\ntitle: Old batched two\ncreated: 2026-11-02\nstatus_since: 2026-11-02\n---\nOld choice two.\n",
+        );
+        committed(&r);
+        let again = Successor {
+            title: "Newer choice".to_string(),
+            body: "Because again.\n".to_string(),
+            fields: None,
+        };
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old2.to_string()],
+            &[],
+            &again,
+            true,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["done"], true, "{v}");
+        let commit = v["commit"].as_str().unwrap();
+        assert!(!commit.contains(&old2_rel), "{v}");
+        assert_eq!(v["recorded"], json!([old2_rel]), "{v}");
+        assert_eq!(v["closed"][0]["rel_path"], json!(old2_rel), "{v}");
     }
 
     /// On an opted-in checkout `doc(create)` answers with `key` and `rel_path` only (E4c-2):
