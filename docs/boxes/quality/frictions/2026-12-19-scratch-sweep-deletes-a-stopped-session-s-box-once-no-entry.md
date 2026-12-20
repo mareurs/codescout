@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'scratch sweep deletes a stopped session''s box once no entry is open: closed entries and their close reasons vanish unlogged'
 created: 2026-12-19
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-19 inbox created codescout:3567f29b-1014-4ba6-8667-16fe7a9dfe5a'
+- '2026-12-20 inbox -> fixing fix/triage-wave-a-b (04f279a2a)'
 session: 3567f29b-1014-4ba6-8667-16fe7a9dfe5a
 severity: low
-status_since: 2026-12-19
+status_since: 2026-12-20
 tool: box
 ---
 
@@ -20,3 +21,7 @@ tool: box
 **Possible fix:** log closed entries to `EXPIRED_LOG` too before `RemovedTerminal`, or keep a box with closed entries until the TTL.
 
 **Worth keeping:** to audit a stopped session, read git, the tracked boxes and the transcript. Do not count on its scratch box.
+
+## Now
+
+Fixed on branch `fix/triage-wave-a-b` in commit `04f279a2a`: `sweep_one` keeps dead scratch boxes containing closed entries (unlisted) until `SCRATCH_TTL_DAYS` (14 days), while still removing empty boxes after the fresh guard and terminal boxes at TTL. Pending Rust test run (disk slots currently full) and merge/rebuild verification.

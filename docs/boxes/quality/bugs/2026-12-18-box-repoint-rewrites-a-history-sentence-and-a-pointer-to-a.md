@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: box repoint rewrites a history sentence and a pointer to a split ledger as if the whole file moved
 created: 2026-12-18
 entry_kind: bug
 log:
 - '2026-12-18 open created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
+- '2026-12-20 landed fix/triage-wave-a-b (a55d823f8) codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 severity: med
-status_since: 2026-12-18
+status_since: 2026-12-20
 unverified: not reproduced on HEAD at filing; taken from the friction
 anchors:
 - docs/boxes/scripts/repoint.py sha256:d183f228b8e567ab2bd536ffdb537e15d71ec19c508a49c4607f10a616ee8cb8
@@ -31,10 +32,10 @@ Not analysed. A citation is rewritten without reading its sentence; the skip opt
 Reporter reverted five documents with `git checkout --` and edited two pointers by hand.
 
 ## Fix
-Let a mapping carry separate targets per citation kind (entry key vs file); honour the archive exclusion; allow a directory in `skip`; print the sentence each rewrite touches.
+Fixed in `a55d823f8` on branch `fix/triage-wave-a-b`: `docs/boxes/scripts/repoint.py` now skips archived rows/folders/frontmatter (matching `doctor.rs::row_is_archived`, excluding `docs/boxes/`), matches `skip` entries on directory segment boundaries, prints touched line previews in dry-run mode while keeping `apply` output compact, and accepts split-ledger `moves` objects (`{"file": "...", "entries": {"WIN-38": "..."}}`) rewriting mapped entry citations and flagging unmapped ones instead of pointing them at `file`. `build()` and `patterns()` remain backwards-compatible for `scripts/repoint_files.py`.
 
 ## Tests added
-None.
+Added 5 tests in `docs/boxes/scripts/tests/test_repoint.py` (archived skipping + `docs/boxes/archive` exemption, directory `skip` segment boundaries, dry-run line previews vs compact apply, split-ledger mapped/unmapped entries, backwards-compatibility for `repoint_files.py`). Verified: 55/55 passed (`test_repoint.py`, `test_repoint_files.py`, `test_box_verbs_have_tests.py`, `test_box_verbs_write_only_through_the_door.py`).
 
 ## Resume
-Reproduce on a split-ledger fixture; decide the multi-target mapping.
+Awaiting merge of `fix/triage-wave-a-b` into `experiments` and live verification.
