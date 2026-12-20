@@ -703,20 +703,32 @@ fn resolve_file_symbol(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
     };
     // `resolve_file_symbol` is called both from plain sync unit tests (no
     // ambient runtime — safe to spin a throwaway one) and from `call()`,
-    // which already runs inside the server's own tokio runtime. Blocking
-    // that runtime's worker thread on a second, nested `Runtime::block_on`
-    // panics ("Cannot start a runtime from within a runtime") — this branch
-    // was previously unreachable dead code because `ctx.lsp` was always
-    // `None` in production. `block_in_place` hands the wait to a
-    // Tokio-managed blocking thread instead, which requires a
-    // multi-threaded runtime — true for the server's `#[tokio::main]`
-    // (default flavor); the one test exercising this branch is marked
-    // `#[tokio::test(flavor = "multi_thread")]` for the same reason.
+    // which already runs inside the server's own multi-threaded tokio
+    // runtime. Blocking that runtime's worker thread on a second, nested
+    // `Runtime::block_on` panics ("Cannot start a runtime from within a
+    // runtime"). `Handle::block_on` inside `block_in_place` does not panic,
+    // but it polls `fut` on a thread that outlives the runtime: when `main`
+    // stops the runtime (`shutdown_timeout`), the retry sleep or the request
+    // timeout inside `fut` is polled after the time driver is gone, tokio
+    // panics (`entry.rs:602`, "A Tokio 1.x context was found, but it is being
+    // shutdown"), and a release build aborts. So `fut` runs as a task of the
+    // server's own runtime, which drops it when it stops, and this thread
+    // waits for the answer on a std channel inside `block_in_place`. A task
+    // dropped with the runtime closes the channel: no answer, so `Unknown`.
+    // `fut` stays on the server's runtime, and not on a private one, because
+    // a language server it starts keeps its reader task on the runtime that
+    // started it (`LspClient::start`).
     let result = match remembered_doc_symbols(&memo_key) {
         Some(syms) => Some(syms),
         None => {
             let fresh = match tokio::runtime::Handle::try_current() {
-                Ok(handle) => tokio::task::block_in_place(|| handle.block_on(fut)),
+                Ok(handle) => {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    handle.spawn(async move {
+                        let _ = tx.send(fut.await);
+                    });
+                    tokio::task::block_in_place(|| rx.recv().ok().flatten())
+                }
                 Err(_) => tokio::runtime::Runtime::new()
                     .expect("tokio runtime")
                     .block_on(fut),
@@ -1602,6 +1614,65 @@ mod tests {
             },
         );
         assert_eq!(r.verdict, Verdict::SymbolMissing);
+    }
+
+    /// The server's `main` stops its runtime with `shutdown_timeout` while a tool call can
+    /// still be inside this lookup. The lookup then must not poll a timer of the stopped
+    /// runtime: tokio panics on that (`entry.rs:602`, "A Tokio 1.x context was found, but it
+    /// is being shutdown"), and a release build, which aborts on panic, dies with a core dump.
+    /// A lookup that cannot finish ends as `Unknown`, as any lookup that gets no answer does.
+    ///
+    /// The mock answers `document_symbols` after a real `tokio::time::sleep`, the shape of
+    /// `LspClient::request`'s retry backoff (`client.rs`, a plain sleep) and of its request
+    /// timeout over a channel whose sender the client keeps alive: a timer that nothing
+    /// cancels when the runtime stops. A mock that never starts the client does not do this:
+    /// the abandoned start task resolves the `JoinHandle` inside `client_within_budget`'s
+    /// `timeout` first, and `timeout` then returns without touching its timer.
+    #[test]
+    fn a_symbol_lookup_in_flight_when_the_runtime_shuts_down_ends_unknown_and_does_not_panic() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("foo.rs"), "pub fn bar() {}\n").unwrap();
+        let root = tmp.path().to_path_buf();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        // `Some(verdict)` when the lookup returned, `None` when it panicked.
+        let (tx, rx) = std::sync::mpsc::channel::<Option<Verdict>>();
+        rt.block_on(async {
+            let lsp = crate::lsp::mock::MockLspProvider::with_client(
+                crate::lsp::mock::MockLspClient::new()
+                    .with_document_symbols_delay(std::time::Duration::from_secs(30)),
+            );
+            tokio::spawn(async move {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let c = cand("foo.rs:bar", "docs/spec.md", RefKind::FileSymbol);
+                    resolve_ref(
+                        &c,
+                        &ResolveCtx {
+                            repo_root: &root,
+                            memory_globs: &[],
+                            lsp: Some(lsp),
+                            degraded_languages: Default::default(),
+                            basename_index: std::collections::HashMap::new(),
+                            basename_index_truncated: false,
+                            gitignore: None,
+                        },
+                    )
+                    .verdict
+                }));
+                let _ = tx.send(outcome.ok());
+            });
+            // The lookup is now inside the mock's 30 s sleep: the runtime ends well before that.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        });
+        rt.shutdown_timeout(std::time::Duration::from_secs(3));
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(Some(Verdict::Unknown)),
+            "the lookup must end as Unknown once the runtime is gone, without a panic"
+        );
     }
 
     #[test]
