@@ -765,7 +765,8 @@ gate_rustflags_apply() {
 # disk_budget_admit <who> <pool> — admit the disk lease that is held now (SLOT, SLOT_FD) against the pool
 # budget. In MiB: committed = the size of every slot of the pool + for each HELD slot (the new lease
 # included) max(0, COLD - its size), the growth a cold build still owes. It fits when committed <=
-# CODESCOUT_GATE_DISK_BUDGET_MB (default 131072); COLD is CODESCOUT_GATE_DISK_COLD_MB (default 32768).
+# CODESCOUT_GATE_DISK_BUDGET_MB (default 131072); COLD is CODESCOUT_GATE_DISK_COLD_MB (default 16384: 66 finished disk runs peaked at 13112 MiB, the gate run at 12140, once the
+# build settings of lease_gate_target halved a slot; pool log, 2026-12-20).
 # It must also fit the disk: committed <= the size of every slot + the free space of the pool's filesystem
 # (df) - CODESCOUT_GATE_DISK_MIN_FREE_MB (default 20480; 0 turns this rule off, and a df that fails leaves it off).
 # 15 Dec 2026: the pool reached 67 GB on a disk that was 91% full, and the budget looked at the pool only.
@@ -774,7 +775,7 @@ gate_rustflags_apply() {
 # lock and whatever its age or number, until it fits. A held slot is never touched. BUDGET=0 turns the rule
 # off. Returns 0 admitted, 1 over budget (says so on stderr), 2 a setting that is not a whole number.
 disk_budget_admit() {
-    local who="$1" pool="$2" budget="${CODESCOUT_GATE_DISK_BUDGET_MB:-131072}" cold="${CODESCOUT_GATE_DISK_COLD_MB:-32768}"
+    local who="$1" pool="$2" budget="${CODESCOUT_GATE_DISK_BUDGET_MB:-131072}" cold="${CODESCOUT_GATE_DISK_COLD_MB:-16384}"
     local min_free="${CODESCOUT_GATE_DISK_MIN_FREE_MB:-20480}" sizes=0 disk_free limit
     local pair name val lock n fd dir size committed=0 held=0 free=""
     for pair in "CODESCOUT_GATE_DISK_BUDGET_MB:$budget" "CODESCOUT_GATE_DISK_COLD_MB:$cold" "CODESCOUT_GATE_DISK_MIN_FREE_MB:$min_free"; do

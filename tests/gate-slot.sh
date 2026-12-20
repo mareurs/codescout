@@ -2144,7 +2144,7 @@ echo "AC. a disk lease is admitted against a pool budget: sizes plus what the co
 # at no other lease. The rule, in MiB: committed = the size of every slot in the pool + for each HELD slot,
 # the one being leased included, max(0, COLD - its size), the growth a cold build still owes. A lease is
 # admitted when committed <= CODESCOUT_GATE_DISK_BUDGET_MB (default 131072) and COLD is
-# CODESCOUT_GATE_DISK_COLD_MB (default 32768). When it does not fit, the run empties FREE slots other than
+# CODESCOUT_GATE_DISK_COLD_MB (default 16384, case AJ). When it does not fit, the run empties FREE slots other than
 # its own, even fresh ones below KEEP, and measures again. If it still does not fit it exits 2, prints the
 # figures and the setting, runs no command and keeps no lock. A held slot is never touched. A NAMED slot
 # (--slot N) is never refused. BUDGET=0 turns the rule off; a value that is not a whole number exits 2.
@@ -2545,6 +2545,18 @@ POOL="$WORK/pool-ai8"; ac_slot "$POOL/slot-1" 1; ac_slot "$POOL/slot-2" 1
 ai_run ai8; eq "AI8 a run on a pool with free slots 1 and 2 succeeds" "$?" "0"
 eq "AI8 slot-1, below the default KEEP, is kept" "$(state "$POOL/slot-1/f1")" "kept"
 eq "AI8 slot-2, at the default KEEP, is reclaimed" "$(state "$POOL/slot-2")" "gone"
+
+echo "AJ. the default COLD figure of a disk slot is 16384 MiB, the size a full build was measured to need"
+# 2026-12-20, pool log since the reboot: 66 finished disk runs peaked at 13112 MiB (median 11516; the one gate.sh run
+# 12140), because CARGO_PROFILE_DEV_DEBUG=line-tables-only and CARGO_INCREMENTAL=0 (2026-12-15) halved a slot. The old
+# default of 32768 (2026-11-25, slots of 26 to 99 GiB) made two held slots and a third run owe 65536 MiB, and the
+# gate was refused on a disk with 38 GiB free. With no COLD set and a budget no cold lease can meet, the refusal
+# prints the figure it used.
+POOL="$WORK/pool-aj"
+rm -f "$WORK/tdir-aj1"
+run_with aj1 CODESCOUT_GATE_DISK_BUDGET_MB=20 CODESCOUT_GATE_POOL_MAX=0 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aj1"
+eq "AJ1 an empty pool under a 20 MiB budget is refused" "$?" "2"
+eq "AJ1 and the refusal says a cold build owes 16384M" "$(grep -c 'owe at 16384M per cold build' "$WORK/out-aj1")" "1"
 
 echo
 echo "  $PASS passed, $FAIL failed"
