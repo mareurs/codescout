@@ -8126,7 +8126,7 @@ fn promote_to_an_address() {
 // mutation: drop the retry of `promote::steps`; the call refuses with the collision again and
 // writes nothing.
 #[test]
-fn core_promote_of_an_entry_filed_today_retitles_the_target_and_says_so() {
+fn core_promote_of_an_entry_filed_today_keeps_the_title_and_suffixes_the_key() {
     let fx = fixture();
     opt_in(&fx);
     let source = promote_boxes(&fx);
@@ -8135,13 +8135,19 @@ fn core_promote_of_an_entry_filed_today_retitles_the_target_and_says_so() {
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let lines: Vec<&str> = stdout.lines().collect();
     // The source key starts with the day it was filed, so the expected key needs no clock.
-    assert_eq!(lines[0], format!("{source}-from-notes"), "{stdout}");
+    assert_eq!(lines[0], format!("{source}-2"), "{stdout}");
     assert!(lines[1].starts_with("git add -- "), "{stdout}");
     assert!(
         lines[2].starts_with("note: ")
-            && lines[2].contains("filed it as \"Cache rule (from notes)\""),
+            && lines[2].contains(&format!("filed under key `{source}-2` with the full title")),
         "{stdout}"
     );
+    let target = std::fs::read_to_string(
+        fx.root
+            .join(format!("docs/boxes/lessons/lessons/{source}-2.md")),
+    )
+    .unwrap();
+    assert!(target.contains("\ntitle: Cache rule\n"), "{target}");
     let s = std::fs::read_to_string(fx.root.join(format!("docs/boxes/notes/notes/{source}.md")))
         .unwrap();
     assert!(s.contains("\nstatus: promoted\n"), "{s}");

@@ -1046,16 +1046,17 @@ pub fn render_entry(
     })
 }
 
-/// Render a new entry file, dated today. See [`render_entry`]. A field required of the entry's kind
-/// ([`CollectionSchema::required_for`]) must be set (and not null) here. A later write does not ask an entry that
-/// lacks it, and does not remove it from an entry that holds it ([`WriteProblem::FieldKept`]).
-pub fn new_entry(
+/// Render a new entry file, dated today, optionally with an explicit `fixed_stem` (instead of
+/// deriving the stem from `title`). See [`render_entry`]. A field required of the entry's kind
+/// ([`CollectionSchema::required_for`]) must be set (and not null) here.
+pub fn new_entry_with_stem(
     schema: &CollectionSchema,
     collection_dir: &str,
     template: Option<&str>,
     input: &NewEntry<'_>,
     today: NaiveDate,
     actor: &str,
+    fixed_stem: Option<String>,
 ) -> Result<EntryFile, Vec<WriteProblem>> {
     let missing = missing_required_entry_fields(schema, input.entry_kind, &input.fields);
     if !missing.is_empty() {
@@ -1082,10 +1083,24 @@ pub fn new_entry(
         today,
         &RenderRules {
             refuse_past_revisit: true,
-            fixed_stem: None,
+            fixed_stem,
             created_by: Some(actor.to_string()),
         },
     )
+}
+
+/// Render a new entry file, dated today. See [`render_entry`]. A field required of the entry's kind
+/// ([`CollectionSchema::required_for`]) must be set (and not null) here. A later write does not ask an entry that
+/// lacks it, and does not remove it from an entry that holds it ([`WriteProblem::FieldKept`]).
+pub fn new_entry(
+    schema: &CollectionSchema,
+    collection_dir: &str,
+    template: Option<&str>,
+    input: &NewEntry<'_>,
+    today: NaiveDate,
+    actor: &str,
+) -> Result<EntryFile, Vec<WriteProblem>> {
+    new_entry_with_stem(schema, collection_dir, template, input, today, actor, None)
 }
 
 #[cfg(test)]

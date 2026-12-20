@@ -294,8 +294,16 @@ pub(crate) async fn file_entry_in(
             file_split(door, &bx, &kind, entry, cap, &live).await?
         }
         _ => {
-            let mut created =
-                create_entry(door, &bx, &kind, entry.title, entry.body, entry).await?;
+            let mut created = create_entry(
+                door,
+                &bx,
+                &kind,
+                entry.title,
+                entry.body,
+                entry,
+                ctx.fixed_stem,
+            )
+            .await?;
             created["bytes"] = json!(entry.body.trim().len());
             if let Some(cap) = bx.entry_cap {
                 created["entry_cap"] = json!(cap);
@@ -322,6 +330,9 @@ pub(crate) struct AddContext<'a> {
     /// The files the add puts in the entry's folder that the entry does not hold yet (the command
     /// line's `--attach`; `promote`, the files it moves to the target). The file contract counts them.
     pub(crate) planned: &'a [PlannedFile],
+    /// Optional explicit filename stem (key) passed as `extra.fixed_stem` to `doc(create)`, so
+    /// `promote` can resolve a same-day key collision without changing the entry's title.
+    pub(crate) fixed_stem: Option<&'a str>,
 }
 
 /// A live entry that holds an anchor of the new entry: its key, its title and the anchors it holds
@@ -474,6 +485,7 @@ async fn create_entry(
     title: &str,
     body: &str,
     like: &NewBoxEntry<'_>,
+    fixed_stem: Option<&str>,
 ) -> Result<Value> {
     let mut input = json!({
         "action": "create",
@@ -487,6 +499,16 @@ async fn create_entry(
     }
     if let Some(fields) = like.fields {
         input["extra"] = fields.clone();
+    }
+    if let Some(stem) = fixed_stem {
+        match input.get_mut("extra").and_then(Value::as_object_mut) {
+            Some(extra) => {
+                extra.insert("fixed_stem".to_string(), json!(stem));
+            }
+            None => {
+                input["extra"] = json!({"fixed_stem": stem});
+            }
+        }
     }
     if !like.tags.is_empty() {
         input["tags"] = json!(like.tags);

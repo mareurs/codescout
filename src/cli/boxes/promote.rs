@@ -498,25 +498,42 @@ fn target_refused(
     r
 }
 
-/// The title of a promoted entry whose source title is already taken today: `<title> (from <box>)`.
-/// A key is a slug cut at `SLUG_MAX`, so a long title would lose the suffix and keep the source's
-/// key. The title loses words from its end, marked with `…`, until its slug still ends with the
-/// slug of the suffix.
-fn promoted_title(title: &str, from: &str) -> String {
-    use crate::librarian::lifecycle::naming::slug;
-    let suffix = format!("(from {from})");
-    let tail = slug(&suffix).unwrap_or_default();
-    let words: Vec<&str> = title.split_whitespace().collect();
-    for n in (0..=words.len()).rev() {
-        let cut = if n < words.len() { "…" } else { "" };
-        let candidate = format!("{}{cut} {suffix}", words[..n].join(" "))
-            .trim_start()
-            .to_string();
-        if slug(&candidate).is_some_and(|s| s.ends_with(&tail)) {
-            return candidate;
+/// A suffixed key stem for a promoted entry whose default key already exists (for example, when
+/// promoted on the same day as its source): `<base>-<n>`, trimming `<base>` at a `-` boundary when
+/// needed so the slug stays within [`SLUG_MAX`]. Keeps the entry's title intact.
+fn suffixed_stem(source_key: &str, title: &str, n: u32) -> Option<String> {
+    use crate::librarian::lifecycle::naming::{slug, SLUG_MAX};
+    let suffix = format!("-{n}");
+    let base = if source_key.len() >= 11
+        && source_key.as_bytes()[4] == b'-'
+        && source_key.as_bytes()[7] == b'-'
+        && source_key.as_bytes()[10] == b'-'
+        && source_key[..4].bytes().all(|b| b.is_ascii_digit())
+        && source_key[5..7].bytes().all(|b| b.is_ascii_digit())
+        && source_key[8..10].bytes().all(|b| b.is_ascii_digit())
+    {
+        let date = &source_key[..10];
+        let mut s = slug(title).unwrap_or_else(|| source_key[11..].to_string());
+        let max_slug = SLUG_MAX.saturating_sub(suffix.len());
+        if s.len() > max_slug {
+            let cut = s[..max_slug].rfind('-').unwrap_or(max_slug);
+            s.truncate(cut);
+            s.truncate(s.trim_end_matches('-').len());
         }
-    }
-    suffix
+        format!("{date}-{s}{suffix}")
+    } else {
+        let mut s = slug(title).unwrap_or_else(|| source_key.to_string());
+        let max_slug = SLUG_MAX.saturating_sub(suffix.len());
+        if s.len() > max_slug {
+            let cut = s[..max_slug].rfind('-').unwrap_or(max_slug);
+            s.truncate(cut);
+            s.truncate(s.trim_end_matches('-').len());
+        }
+        format!("{s}{suffix}")
+    };
+    crate::librarian::identity::key::Key::parse(&base)
+        .ok()
+        .map(|k| k.to_string())
 }
 
 /// The refusal for a source that could not be closed after the target was written: the source is
@@ -999,21 +1016,41 @@ async fn deliver(
                     if args.title.is_some() || !refusal.reason.contains("give a title") {
                         return Err(refusal.into());
                     }
-                    let retitled = promoted_title(&source.title, key);
-                    let again = NewBoxEntry {
-                        title: &retitled,
-                        ..new
-                    };
-                    let created = file_entry_in(door, to, &again, &ctx)
-                        .await
-                        .map_err(|e| target_refused(e, args, &source, root, key, to))?;
-                    notes.push(format!(
-                        "the new entry has the title of the source, so its key is the key that \
-                         exists; filed it as {:?}; `edit <entry> --title` restores the full \
-                         title and keeps the key",
-                        super::read::clipped(&retitled)
-                    ));
-                    (created, retitled)
+                    let mut last_err = refusal;
+                    let mut filed_stem = None;
+                    for n in 2..=20u32 {
+                        let Some(candidate) = suffixed_stem(&source.key, title, n) else {
+                            break;
+                        };
+                        let retry_ctx = AddContext {
+                            fixed_stem: Some(&candidate),
+                            ..ctx
+                        };
+                        match file_entry_in(door, to, &new, &retry_ctx).await {
+                            Ok(created) => {
+                                let target_key =
+                                    created["key"].as_str().unwrap_or(&candidate).to_string();
+                                notes.push(format!(
+                                    "the key {} already exists; filed under key `{target_key}` with the full title",
+                                    source.key
+                                ));
+                                filed_stem = Some(created);
+                                break;
+                            }
+                            Err(e) => {
+                                let r = target_refused(e, args, &source, root, key, to);
+                                let collide = r.reason.contains("give a title");
+                                last_err = r;
+                                if !collide {
+                                    return Err(last_err.into());
+                                }
+                            }
+                        }
+                    }
+                    match filed_stem {
+                        Some(created) => (created, title.to_string()),
+                        None => return Err(last_err.into()),
+                    }
                 }
             };
             let rel = rel_of(root, &created);
@@ -1760,7 +1797,13 @@ mod tests {
                     return Ok(json!({"id": id}));
                 }
                 Some("create") => {
-                    if self.collide_plain && !input["title"].as_str().unwrap().contains("(from") {
+                    if self.collide_plain
+                        && !input
+                            .get("extra")
+                            .and_then(|e| e.get("fixed_stem"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| s.ends_with("-2") || s.ends_with("-3"))
+                    {
                         return Err(RecoverableError::new(
                             "the new entry x.md has the key \"k\", which y.md already has (keys are \
                              repository-wide); give a title that makes another key",
@@ -2245,10 +2288,10 @@ mod tests {
     }
 
     /// An entry filed on the day of its promotion gives the new entry the key it already has: the
-    /// target is filed again, titled by the source and `(from <box>)`, and a note says so. A title
-    /// that was given is never changed.
+    /// target is filed again with a `-2` key suffix while keeping the full source title, and a
+    /// note says so. A title that was given is never changed.
     #[tokio::test]
-    async fn a_key_that_collides_files_the_target_again_with_the_box_in_its_title() {
+    async fn a_key_that_collides_files_the_target_again_with_a_suffixed_key_and_full_title() {
         let r = boxes();
         let mut door = PromoteDoor::new(&r);
         door.collide_plain = true;
@@ -2259,9 +2302,24 @@ mod tests {
             .lines()
             .find_map(|l| l.strip_prefix("note: "))
             .expect(&out.stdout);
-        assert!(note.contains("filed it as"), "{note}");
-        assert!(note.contains("(from s)"), "{note}");
+        assert!(note.contains("filed under key `"), "{note}");
+        assert!(note.contains("with the full title"), "{note}");
+        assert!(!note.contains("(from s)"), "{note}");
         assert_eq!(door.actions().iter().filter(|a| *a == "create").count(), 2);
+        let calls = door.calls.lock().unwrap();
+        let second_create = calls
+            .iter()
+            .filter(|c| c["action"] == "create")
+            .nth(1)
+            .unwrap();
+        assert_eq!(second_create["title"], json!("Cache rule"));
+        assert!(
+            second_create["extra"]["fixed_stem"]
+                .as_str()
+                .is_some_and(|s| s.ends_with("-2")),
+            "{second_create}"
+        );
+        drop(calls);
         assert!(
             text_of(&r, SRC).contains("\nstatus: promoted\n"),
             "the source is closed"
@@ -2272,7 +2330,13 @@ mod tests {
         door.collide_plain = true;
         let out = run(&door, "s", &["cache", "--to", "t"], "", true).await;
         let v: Value = serde_json::from_str(out.stdout.trim()).unwrap();
-        assert!(v["notes"][0].as_str().unwrap().contains("(from s)"), "{v}");
+        assert!(
+            v["notes"][0]
+                .as_str()
+                .unwrap()
+                .contains("with the full title"),
+            "{v}"
+        );
         // A title that was given is not guessed at: the refusal stands, and nothing is written.
         let r = boxes();
         let before = text_of(&r, SRC);
@@ -2290,33 +2354,22 @@ mod tests {
         assert_eq!(text_of(&r, SRC), before);
     }
 
-    /// The suffix of a promoted title must reach the key: a title whose slug fills `SLUG_MAX` loses
-    /// the suffix at the cut, the key equals the source's, and the promote is refused.
-    /// docs/boxes/quality/bugs/2026-12-18-promote-of-a-same-day-source-with-a-long-title-is-refused.md
+    /// A suffixed stem stays within `SLUG_MAX` and keeps its `-2` / `-3` suffix.
     #[test]
-    fn a_promoted_title_keeps_its_suffix_in_the_slug() {
-        use crate::librarian::lifecycle::naming::{slug, SLUG_MAX};
-        // A short title is kept whole.
+    fn a_suffixed_stem_keeps_its_suffix_within_slug_max() {
+        use crate::librarian::lifecycle::naming::SLUG_MAX;
         assert_eq!(
-            promoted_title("short one", "s1/one"),
-            "short one (from s1/one)"
+            suffixed_stem("2026-11-21-short-one", "short one", 2).as_deref(),
+            Some("2026-11-21-short-one-2")
         );
-        // A long one is cut at a word, marked, and its slug ends with the suffix.
         let long =
             "box verbs do not share one vocabulary across every verb of the core and scripts";
-        assert!(
-            slug(long).unwrap().len() >= SLUG_MAX - 5,
-            "precondition: a long title"
-        );
-        let title = promoted_title(long, "s1/one");
-        assert!(title.ends_with("… (from s1/one)"), "{title}");
-        assert!(
-            long.starts_with(title.trim_end_matches("… (from s1/one)")),
-            "{title}"
-        );
-        let key = slug(&title).unwrap();
-        assert!(key.ends_with("-from-s1-one"), "{key}");
-        assert_ne!(key, slug(long).unwrap());
+        let key =
+            suffixed_stem("2026-11-21-box-verbs-do-not-share-one-vocabulary", long, 2).unwrap();
+        assert!(key.ends_with("-2"), "{key}");
+        let slug_part = &key[11..];
+        assert!(slug_part.len() <= SLUG_MAX, "{slug_part}");
+        assert!(!slug_part.contains("--"), "{slug_part}");
     }
 
     #[tokio::test]

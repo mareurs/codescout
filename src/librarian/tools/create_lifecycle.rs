@@ -32,14 +32,14 @@ use crate::librarian::lifecycle::layout::{
 use crate::librarian::lifecycle::refs::{evaluate, Evaluated, RefProblem, Targets};
 use crate::librarian::lifecycle::scan::list_checkout_paths;
 use crate::librarian::lifecycle::schema::{SchemaError, KEY_LIFETIME};
-use crate::librarian::lifecycle::write::{new_entry, NewEntry, WriteProblem};
+use crate::librarian::lifecycle::write::{new_entry_with_stem, NewEntry, WriteProblem};
 use crate::markdown::frontmatter::{self, Frontmatter};
 
 /// The catalog kind, and the frontmatter `kind`, of an entry.
 const ENTRY_KIND: &str = "entry";
 
 /// The arguments of an entry create, checked and split: `extra` gives up `revisit_by`,
-/// `revisit_when` and `valid` by name, and the rest of it are the declared fields.
+/// `revisit_when`, `valid` and `fixed_stem` by name, and the rest of it are the declared fields.
 struct EntryArgs<'a> {
     collection: &'a str,
     entry_kind: &'a str,
@@ -47,6 +47,7 @@ struct EntryArgs<'a> {
     revisit_by: Option<NaiveDate>,
     revisit_when: Option<&'a str>,
     valid: Option<&'a str>,
+    fixed_stem: Option<String>,
     fields: BTreeMap<String, Value>,
 }
 
@@ -129,6 +130,22 @@ fn entry_args<'a>(collection: &'a str, a: &'a Args) -> Result<EntryArgs<'a>> {
             )),
         };
     fields.remove("valid");
+    let fixed_stem = match fields.remove("fixed_stem") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => match Key::parse(&s) {
+            Ok(key) => Some(key.to_string()),
+            Err(e) => {
+                return Err(refuse(format!(
+                    "extra.fixed_stem `{s}` is not a valid entry key: {e}"
+                )));
+            }
+        },
+        Some(_) => {
+            return Err(refuse(
+                "extra.fixed_stem is not a string; pass a canonical entry key",
+            ));
+        }
+    };
     Ok(EntryArgs {
         collection,
         entry_kind,
@@ -136,6 +153,7 @@ fn entry_args<'a>(collection: &'a str, a: &'a Args) -> Result<EntryArgs<'a>> {
         revisit_by,
         revisit_when,
         valid,
+        fixed_stem,
         fields,
     })
 }
@@ -316,7 +334,7 @@ pub(super) async fn entry_mode(
         evaluate(root, loaded.schema(), &input.fields, &mut Targets::new())
             .map_err(|problems| ref_refusal(&problems))?;
     let today = chrono::Utc::now().date_naive();
-    let entry = new_entry(
+    let entry = new_entry_with_stem(
         loaded.schema(),
         &loaded.dir,
         loaded.template.as_deref(),
@@ -333,6 +351,7 @@ pub(super) async fn entry_mode(
         },
         today,
         &crate::session_key::resolve_actor(),
+        input.fixed_stem,
     )
     .map_err(|problems| problems_refusal(&problems))?;
     check_key(root, &entry.rel_path, &entry.key, KeyOwner::Entry)?;
