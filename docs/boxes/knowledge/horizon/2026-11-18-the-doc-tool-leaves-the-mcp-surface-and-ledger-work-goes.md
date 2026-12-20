@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: The doc tool leaves the MCP surface and ledger work goes through codescout py
+closed: 2026-12-20
 created: 2026-11-18
 entry_kind: direction
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-12-20 open -> adopted codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
 source: conversation with the operator, 2026-11-18, session 65d9443f
-status_since: 2026-11-18
+status_since: 2026-12-20
 when: next
 ---
 
@@ -41,3 +43,11 @@ when: next
 **Point 5 is done for `get`, `find`, `create` and `update` (2026-11-21, `experiments` at `2c8d9675a`, patch-id `adf6bab0805a` of `git diff baee12b71 2c8d9675a` by `git patch-id --stable`; the companion commits are `4bb5c2a` and `95a99c0` in the claude-plugins repository, local, not pushed).** `codescout doc get|find|create|update` already existed as a second path: it called the tool functions below `Artifact::call`, wrote no usage row and added no guide. Now each verb builds the MCP argument object and runs it through `run_recorded` (`src/cli/call.rs`), the tail the door uses, so a call writes the `call:doc` row with `_door.via = "doc-verb"`, adds the guide on a session's first call of a shape, takes the write lock once and stamps the audit verb. The output is JSON when `--json` is given or stdout is not a terminal, and the table on a terminal. `run_command` and the companion hook `door-shell-guard.mjs` also refuse an unquoted heredoc, and a double-quoted `--body` that holds a backtick or `$`, in a `codescout doc create|update` command. `measure-usage.py` counts the rows apart ("of which by the short form"). **Order, as corrected (2026-11-21):** `goal-stop-hook.mjs` runs `codescout doc find|get` at every Stop. Companion commit `95a99c0` strips the session id from that call, so the hook no longer claims the door guide and its rows no longer carry the agent's session. It does **not** stop the rows: a Stop still writes one `call:doc` row with `_door.via = "doc-verb"` and no `cc_session_id` (69 such rows from 15:38 to 17:29 UTC on 2026-11-21, all the hook's `doc find` for active goal trackers). `measure-usage.py` (commit `3e7288cd8`) therefore counts a short-form call as an agent's only when it has a session id, and prints the calls with none on a line of their own. The door headline ("`doc` through the door") still includes those rows. Ship `95a99c0` before `./scripts/rb.sh` so the hook does not spend the door guide of the agent's session. **Not measured:** how often agents use the short form (run `measure-usage.py --since` without the builder sessions); callers outside this repository and the companion of the table output of these four verbs (not checked). **Known gaps:** a verb that fails before the door (the `--semantic` embedder check, an invalid `--extra`, a stdin error) writes no row; a bad id that is not hexadecimal gets the key refusal, which does not name `include_archived`; three test rows with `cc_session_id = 'fixcheck-session'` are in the real `usage.db` of this checkout.
 
 **What would show it is wrong:** after the door records usage, sessions that did not build the script path still do not use it, or the rate of failed `doc` calls rises after an action leaves.
+
+## Closed
+
+Closed by the operator, 2026-12-20. The end state is reached: `doc` and `librarian` are not MCP tools, and ledger work goes through `codescout call doc`, `codescout py` and the box verbs (door-only since 83e5e114a, D4 of the plan below; `CALLABLE_TOOLS` in `src/cli/call.rs`).
+
+**Promoted to:** [[2026-12-20-doc-and-librarian-are-door-only-in-every-project-the-staged]] (the decision that states the end state and replaces the two Project 2 step entries), `docs/superpowers/plans/2026-12-08-four-mcp-tools-leave-the-surface.md` (the plan that built it).
+
+Not checked at this close: the six "what must hold first" points were not re-read one by one; points 4 and 6 were already recorded as done for the door in this entry, and steps 4 and 5 of the superseded Project 2 entry are not carried over.
