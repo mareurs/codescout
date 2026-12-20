@@ -32,10 +32,11 @@ pub const TYPE_KEYS: [&str; 11] = [
 ];
 
 /// The embedded type files, as `(file name, text)`.
-const CORE_FILES: [(&str, &str); 4] = [
+const CORE_FILES: [(&str, &str); 5] = [
     ("bug.md", include_str!("types/bug.md")),
     ("decision.md", include_str!("types/decision.md")),
     ("law.md", include_str!("types/law.md")),
+    ("memory.md", include_str!("types/memory.md")),
     ("task.md", include_str!("types/task.md")),
 ];
 
@@ -292,9 +293,9 @@ mod tests {
     use crate::librarian::lifecycle::schema::parse_schema;
 
     #[test]
-    fn the_four_core_types_load_sorted_and_each_parses_as_a_readme_schema() {
+    fn the_five_core_types_load_sorted_and_each_parses_as_a_readme_schema() {
         let names: Vec<&str> = core_types().iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["bug", "decision", "law", "task"]);
+        assert_eq!(names, ["bug", "decision", "law", "memory", "task"]);
         for t in core_types() {
             // A type's keys plus a title and a lifetime are a whole legacy readme.
             let mut extra = t.keys.clone();
@@ -380,7 +381,7 @@ mod tests {
     fn all_core_types_merge_into_one_readme() {
         let defs: Vec<&TypeDef> = core_types().iter().collect();
         let (_, facts) = merge(&defs).unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!(facts.names, ["bug", "decision", "law", "task"]);
+        assert_eq!(facts.names, ["bug", "decision", "law", "memory", "task"]);
     }
 
     #[test]
@@ -436,7 +437,7 @@ mod tests {
             let schema = parse_schema(&fm).unwrap_or_else(|e| panic!("{types}: {e:?}"));
             assert_eq!(schema.shared_anchor_kinds, ["bug", "friction"], "{types}");
         }
-        for name in ["decision", "law", "task"] {
+        for name in ["decision", "law", "memory", "task"] {
             let keys = &core_type(name).unwrap().keys;
             assert!(!keys.contains_key("shared_anchor_kinds"), "{name}");
         }

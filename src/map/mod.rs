@@ -73,12 +73,12 @@ pub struct MapSources {
 /// The collection that answers one question: a template match or a key match, the one
 /// called `preferred` first, else the first by address.
 fn pick<'a>(
-    boxes: &'a [BoxRow],
+    boxes: &[&'a BoxRow],
     template: Option<&str>,
     keys: &[&str],
     preferred: &str,
 ) -> Option<&'a BoxRow> {
-    let matches = |b: &&BoxRow| {
+    let matches = |b: &&&BoxRow| {
         template.is_some_and(|t| b.template.as_deref() == Some(t)) || keys.contains(&b.key.as_str())
     };
     boxes
@@ -86,6 +86,7 @@ fn pick<'a>(
         .filter(matches)
         .find(|b| b.key == preferred)
         .or_else(|| boxes.iter().find(matches))
+        .copied()
 }
 
 fn one_line(s: &str) -> String {
@@ -160,35 +161,48 @@ pub fn render(src: &MapSources) -> String {
 
 /// Both renderings: the names are added after the rows are settled, so the rows are the same.
 fn render_rows(src: &MapSources, with_names: bool) -> String {
-    let mut topics: Vec<&str> = src.memories.iter().map(String::as_str).collect();
-    topics.sort_unstable();
-    topics.dedup();
-    let fixed: Vec<(&str, &str)> = MEMORY_ROWS
-        .iter()
-        .copied()
-        .filter(|(_, t)| topics.contains(t))
-        .take(MEMORY_CAP)
-        .collect();
-    let mut memory: Vec<String> = fixed
-        .iter()
-        .map(|(label, topic)| format!("{label}: memory {topic}"))
-        .collect();
-    let folded = topics.len() - fixed.len();
-    if folded > 0 {
-        memory.push(format!("{folded} more topics: memory(action=\"list\")"));
-    }
+    let has_memories_box = src.boxes.iter().any(|b| b.address.starts_with("memories/"));
+    let (memory, has_gotchas_row) = if has_memories_box {
+        (vec!["memories: codescout box memories".to_string()], false)
+    } else {
+        let mut topics: Vec<&str> = src.memories.iter().map(String::as_str).collect();
+        topics.sort_unstable();
+        topics.dedup();
+        let fixed: Vec<(&str, &str)> = MEMORY_ROWS
+            .iter()
+            .copied()
+            .filter(|(_, t)| topics.contains(t))
+            .take(MEMORY_CAP)
+            .collect();
+        let mut rows: Vec<String> = fixed
+            .iter()
+            .map(|(label, topic)| format!("{label}: memory {topic}"))
+            .collect();
+        let folded = topics.len() - fixed.len();
+        if folded > 0 {
+            rows.push(format!("{folded} more topics: memory(action=\"list\")"));
+        }
+        let has_gotchas = fixed.iter().any(|(_, t)| *t == "gotchas");
+        (rows, has_gotchas)
+    };
 
-    let candidates = [
+    let pool: Vec<&BoxRow> = src
+        .boxes
+        .iter()
+        .filter(|b| !has_memories_box || !b.address.starts_with("memories/"))
+        .collect();
+    let mut candidates = Vec::with_capacity(4);
+    if has_memories_box || !has_gotchas_row {
+        candidates.push(("traps", pick(&pool, Some("laws"), &["laws"], "laws")));
+    }
+    candidates.extend([
         (
             "bugs",
-            pick(&src.boxes, Some("issues"), &["bugs", "issues"], "bugs"),
+            pick(&pool, Some("issues"), &["bugs", "issues"], "bugs"),
         ),
-        ("decisions", pick(&src.boxes, Some("adr"), &["adr"], "adr")),
-        (
-            "frictions",
-            pick(&src.boxes, None, &["frictions"], "frictions"),
-        ),
-    ];
+        ("decisions", pick(&pool, Some("adr"), &["adr"], "adr")),
+        ("frictions", pick(&pool, None, &["frictions"], "frictions")),
+    ]);
     let mut picked: Vec<(&str, &BoxRow)> = Vec::new();
     for (label, hit) in candidates {
         if let Some(b) = hit {
@@ -203,7 +217,7 @@ fn render_rows(src: &MapSources, with_names: bool) -> String {
             .all(|b| !b.address.contains(|c: char| c.is_whitespace() || c == '`')),
         "a box address holds whitespace or a backtick"
     );
-    let total = src.boxes.len();
+    let total = pool.len();
     let mut project = src
         .entry_points
         .as_deref()
@@ -236,9 +250,9 @@ fn render_rows(src: &MapSources, with_names: bool) -> String {
                 return text;
             }
             // Names come after the rows are settled, so they never cost a row.
-            let unrowed: Vec<&BoxRow> = src
-                .boxes
+            let unrowed: Vec<&BoxRow> = pool
                 .iter()
+                .copied()
                 .filter(|b| !picked.iter().any(|(_, p)| p.address == b.address))
                 .collect();
             return name_largest(rows, more_at, rest, &unrowed);
@@ -809,6 +823,114 @@ mod tests {
         assert!(lines[1..].iter().all(|l| l.starts_with("- ")), "{text}");
         assert!(
             text.contains("- entry points: src/main.rs cargo build\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn memories_box_replaces_legacy_memory_rows_and_adds_laws_traps_row() {
+        let src = MapSources {
+            memories: mem(&["onboarding"]),
+            boxes: vec![
+                n("knowledge/laws", 4),
+                n("memories/core", 10),
+                n("runtime/runtime", 1),
+            ],
+            entry_points: None,
+            root_ledger: true,
+        };
+        let text = render(&src);
+        assert!(
+            text.contains("- memories: codescout box memories\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- traps: codescout box knowledge/laws\n"),
+            "{text}"
+        );
+        assert!(!text.contains("memory gotchas"), "{text}");
+        assert!(!text.contains("more topics"), "{text}");
+        assert!(
+            text.contains("- 1 more collections: codescout box\n"),
+            "{text}"
+        );
+        assert!(!text.contains("memories/core"), "{text}");
+    }
+
+    #[test]
+    fn multiple_memories_categories_render_one_row_and_are_excluded_from_more() {
+        let src = MapSources {
+            memories: mem(&["onboarding", "gotchas"]),
+            boxes: vec![
+                n("memories/core", 12),
+                n("memories/infra/ci", 5),
+                n("memories/lsp", 8),
+                n("misc/other", 2),
+                n("runtime/runtime", 3),
+            ],
+            entry_points: None,
+            root_ledger: true,
+        };
+        let text = render(&src);
+        assert_eq!(text.matches("memories: codescout box memories").count(), 1);
+        assert!(!text.contains("memory gotchas"), "{text}");
+        assert!(!text.contains("more topics"), "{text}");
+        assert!(
+            text.contains("- 2 more: misc/other (codescout box)\n"),
+            "{text}"
+        );
+        assert!(!text.contains("memories/core"), "{text}");
+        assert!(!text.contains("memories/lsp"), "{text}");
+        assert!(!text.contains("memories/infra/ci"), "{text}");
+    }
+
+    #[test]
+    fn codescout_scale_map_with_memories_box_stays_within_budget_and_row_cap() {
+        let mut boxes = vec![
+            n("knowledge/adr", 120),
+            n("knowledge/laws", 18),
+            n("memories/core", 25),
+            n("memories/lsp", 6),
+            n("quality/bugs", 40),
+            n("quality/frictions", 15),
+            n("runtime/runtime", 30),
+        ];
+        boxes.extend((0..50).map(|i| n(&format!("misc/c{i}"), i + 1)));
+        let src = MapSources {
+            memories: mem(&["onboarding"]),
+            boxes,
+            entry_points: None,
+            root_ledger: true,
+        };
+        let text = render(&src);
+        assert!(
+            text.chars().count() <= MAP_BUDGET,
+            "{}: {text}",
+            text.chars().count()
+        );
+        assert!(text.lines().count() - 1 <= MAP_MAX_ROWS, "{text}");
+        assert!(
+            text.contains("- memories: codescout box memories\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- traps: codescout box knowledge/laws\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- bugs: codescout box quality/bugs\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- decisions: codescout box knowledge/adr\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- frictions: codescout box quality/frictions\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- 51 more: misc/c49, misc/c48, misc/c47"),
             "{text}"
         );
     }

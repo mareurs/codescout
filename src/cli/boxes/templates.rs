@@ -6,7 +6,7 @@
 //! the header keys `lifetime`, `singleton`, `summary`, `box`, `collection` and `version`, then the schema keys of a
 //! collection readme; its body is the readme body, which may hold `{title}`. A template may name a
 //! `type` in place of its type keys. The binary ships `adr`, `constitution`, `issues`, `laws`,
-//! `residuals`, `rulings`, `runtime`, `scratch` and `worklog`; a repository adds its own as
+//! `memory`, `residuals`, `rulings`, `runtime`, `scratch` and `worklog`; a repository adds its own as
 //! `.codescout/box/templates/<name>/readme.md`, and a repository folder replaces a built-in one of the
 //! same name. The name of a template is the folder name and is a key.
 //!
@@ -346,6 +346,7 @@ pub fn builtin() -> Vec<Template> {
         ),
         builtin_template("issues", include_str!("templates/issues/readme.md")),
         builtin_template("laws", include_str!("templates/laws/readme.md")),
+        builtin_template("memory", include_str!("templates/memory/readme.md")),
         builtin_template("residuals", include_str!("templates/residuals/readme.md")),
         builtin_template("rulings", include_str!("templates/rulings/readme.md")),
         builtin_template("runtime", include_str!("templates/runtime/readme.md")),
@@ -928,6 +929,7 @@ mod tests {
                 "constitution",
                 "issues",
                 "laws",
+                "memory",
                 "residuals",
                 "rulings",
                 "runtime",
@@ -985,6 +987,7 @@ mod tests {
                 ("adr".to_string(), serde_json::json!("decision")),
                 ("issues".to_string(), serde_json::json!("bug")),
                 ("laws".to_string(), serde_json::json!("law")),
+                ("memory".to_string(), serde_json::json!("memory")),
                 ("residuals".to_string(), serde_json::json!("task")),
             ]
         );
@@ -997,6 +1000,7 @@ mod tests {
         for (name, key_style) in [
             ("adr", KeyStyle::Dated),
             ("laws", KeyStyle::Name),
+            ("memory", KeyStyle::Name),
             ("residuals", KeyStyle::Dated),
         ] {
             let t = builtin_named(name);
@@ -1246,6 +1250,7 @@ mod tests {
             ("adr", Some(("knowledge", Some("adr")))),
             ("issues", Some(("quality", Some("bugs")))),
             ("laws", Some(("knowledge", Some("laws")))),
+            ("memory", Some(("memories", None))),
             ("residuals", Some(("runtime", Some("residuals")))),
             ("rulings", Some(("knowledge", Some("mining/rulings")))),
             ("worklog", Some(("knowledge-log", None))),
@@ -1555,6 +1560,7 @@ mod tests {
                 "constitution",
                 "issues",
                 "laws",
+                "memory",
                 "notes",
                 "residuals",
                 "rulings",
@@ -1758,6 +1764,7 @@ mod tests {
                 "constitution",
                 "issues",
                 "laws",
+                "memory",
                 "notes",
                 "residuals",
                 "rulings",
@@ -1791,6 +1798,7 @@ mod tests {
                 "constitution",
                 "issues",
                 "laws",
+                "memory",
                 "residuals",
                 "rulings",
                 "runtime",

@@ -4977,14 +4977,38 @@ mod tests {
     /// name a retired tool is listed in [`MEMORY_RETIRED_TOOL_MENTIONS`] with the reason.
     #[test]
     fn memories_name_no_retired_tool() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".codescout/memories");
+        fn collect_md(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("list memory dir") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    collect_md(&path, out);
+                } else if path.is_file()
+                    && path.extension().is_some_and(|x| x == "md")
+                    && !path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.eq_ignore_ascii_case("readme.md"))
+                {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let legacy_dir = root.join(".codescout/memories");
+        let box_dir = root.join("docs/boxes/memories");
+        assert!(
+            legacy_dir.is_dir() || box_dir.is_dir(),
+            "neither .codescout/memories nor docs/boxes/memories exists"
+        );
         let mut used = vec![false; MEMORY_RETIRED_TOOL_MENTIONS.len()];
         let mut found = Vec::new();
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .expect("list .codescout/memories")
-            .map(|e| e.expect("dir entry").path())
-            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "md"))
-            .collect();
+        let mut files = Vec::new();
+        if legacy_dir.is_dir() {
+            collect_md(&legacy_dir, &mut files);
+        }
+        if box_dir.is_dir() {
+            collect_md(&box_dir, &mut files);
+        }
         files.sort();
         assert!(
             !files.is_empty(),

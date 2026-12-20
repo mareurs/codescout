@@ -64,8 +64,8 @@ pub const ROOT_LEDGER_NAME: &str = "runtime";
 macro_rules! typed_help {
     () => {
         concat!(
-            "Typed collections: codescout box new issues|adr|laws|residuals <box>/<collection> (built-in; types bug, decision, law, task). Their readme says type: <name> (or types: [..]) in place of type keys.\n",
-            "Their verbs, codescout box <key> <verb> <entry>: bug take fix mitigate wontfix; task take block done drop; decision accept adopt drop; law enforce drop.\n",
+            "Typed collections: codescout box new issues|adr|laws|memory|residuals <box>/<collection> (built-in; types bug, decision, law, memory, task). Their readme says type: <name> (or types: [..]) in place of type keys.\n",
+            "Their verbs, codescout box <key> <verb> <entry>: bug take fix mitigate wontfix; task take block done drop; decision accept adopt drop; law enforce drop; memory confirm drop.\n",
         )
     };
 }

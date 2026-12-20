@@ -12,7 +12,7 @@ The five default boxes (`codescout`, `quality`, `knowledge`, `runtime`, `knowled
 
 Committed:
 
-- `memories/`: the codescout memories of this repository. `projects/`: the memories of the other projects of this workspace (the example projects and the crates).
+- `memories/`: legacy codescout memories of this repository; repo memories live in `docs/boxes/memories/`. `projects/`: the memories of the other projects of this workspace (the example projects and the crates).
 - `box/templates/`: the templates of this repository. The verbs are not here: they live in the boxes ("Add a verb").
 - `py/requirements.txt`: the manifest of the Python environment, when the repository has one.
 - `key-space.toml`, `librarian.toml`, `repo.toml`, `requirements.toml`: the configuration.
@@ -39,7 +39,7 @@ A collection readme may declare a file contract per entry kind and `type: ref` f
 
 A box lives in `docs/boxes/<box>/`, and each of its collections in `docs/boxes/<box>/<collection>/`. Code outside codescout never builds a box path: it reads `dir` from `codescout box --json`.
 
-`codescout box new` lists the templates. `codescout box new <template> <box>/<collection> --title "<title>"` makes the collection from one, and the box with its readme when the box has none, and prints the commit line. A collection that says `type: bug` (or `task`, `decision`, `law`) takes the type's keys and natural verbs from the binary; `codescout box help` lists them. A template is a folder; `.codescout/box/templates/<name>/` holds this repository's. Roles, bundles, the checks of `box new` and moving documents: [`docs/conventions/box-harness-reference.md`](../docs/conventions/box-harness-reference.md), § Making a box.
+`codescout box new` lists the templates. `codescout box new <template> <box>/<collection> --title "<title>"` makes the collection from one, and the box with its readme when the box has none, and prints the commit line. A collection that says `type: bug` (or `task`, `decision`, `law`, `memory`) takes the type's keys and natural verbs from the binary; `codescout box help` lists them. A template is a folder; `.codescout/box/templates/<name>/` holds this repository's. Roles, bundles, the checks of `box new` and moving documents: [`docs/conventions/box-harness-reference.md`](../docs/conventions/box-harness-reference.md), § Making a box.
 
 ## Add a verb
 
