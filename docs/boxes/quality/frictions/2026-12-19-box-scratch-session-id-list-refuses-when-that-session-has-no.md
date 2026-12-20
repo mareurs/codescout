@@ -7,7 +7,7 @@ entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-19 inbox created codescout:057726c4-5f3a-4fa1-bfe0-2f9e242043a7'
-- '2026-12-20 inbox -> fixing fix/triage-wave-a-b (82fc04fa5)'
+- '2026-12-20 inbox -> fixing codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 session: 057726c4-5f3a-4fa1-bfe0-2f9e242043a7
 severity: low
 status_since: 2026-12-20
@@ -18,4 +18,4 @@ No detail given.
 
 ## Now
 
-Fixed on branch `fix/triage-wave-a-b` in commit `82fc04fa5`: `scratch --session <id> list` now returns exit 0 with an empty list and names the session and checked boxes directory (text and `--json`). Non-list verbs keep refusing with exit 2. Pending Rust test run (disk slots currently full) and merge/rebuild verification.
+Fixed on `experiments` in commit `64a7c2273`: `scratch --session <id> list` now returns exit 0 with an empty list and names the session and checked boxes directory (text and `--json`). Non-list verbs keep refusing with exit 2. Pending targeted Rust test run, clippy, and rebuild verification.

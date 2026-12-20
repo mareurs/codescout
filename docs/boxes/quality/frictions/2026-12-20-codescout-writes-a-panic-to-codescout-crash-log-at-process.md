@@ -7,7 +7,7 @@ entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-20 inbox created codescout:1dc3d811-3b6f-4779-b62b-4ddec5f32030'
-- '2026-12-20 inbox -> fixing fix/triage-wave-a-b (064bfe84e)'
+- '2026-12-20 inbox -> fixing codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 session: 1dc3d811-3b6f-4779-b62b-4ddec5f32030
 severity: low
 status_since: 2026-12-20
@@ -20,4 +20,4 @@ tool: codescout
 
 ## Now
 
-Fixed on branch `fix/triage-wave-a-b` in commit `064bfe84e`: isolated `current_thread` runtimes + `shutdown_background()` in `concept_search/attach.rs::run_with_timeout` and `server.rs::record_refusal_row` prevent outer runtime shutdown from waking timers at `tokio/runtime/time/entry.rs:602`. Regression test added. Pending Rust test run (disk slots currently full) and merge/rebuild verification.
+Fixed on `experiments` in commit `043bd240d`: isolated `current_thread` runtimes + `shutdown_background()` in `concept_search/attach.rs::run_with_timeout` and `server.rs::record_refusal_row` prevent outer runtime shutdown from waking timers at `tokio/runtime/time/entry.rs:602`. Regression test added. Pending targeted Rust test run, clippy, and rebuild verification.

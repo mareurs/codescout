@@ -7,7 +7,7 @@ entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-19 inbox created codescout:057726c4-5f3a-4fa1-bfe0-2f9e242043a7'
-- '2026-12-20 inbox -> fixing fix/triage-wave-a-b (ec6666d8a)'
+- '2026-12-20 inbox -> fixing codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 session: 057726c4-5f3a-4fa1-bfe0-2f9e242043a7
 severity: low
 status_since: 2026-12-20
@@ -18,4 +18,4 @@ No detail given.
 
 ## Now
 
-Fixed on branch `fix/triage-wave-a-b` in commit `ec6666d8a`: added `scratch edit <entry> [--old T --new T]... [--title T] [--text body|old|new -]` to `src/cli/boxes/scratch.rs` with unit tests. Pending Rust test run (disk slots currently full) and merge/rebuild verification.
+Fixed on `experiments` in commits `92a13d531` and `d87cada1b`: added `scratch edit <entry> [--old T --new T]... [--title T] [--text body|old|new -]` to `src/cli/boxes/scratch.rs` with unit tests. Pending targeted Rust test run, clippy, and rebuild verification.

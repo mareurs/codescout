@@ -7,7 +7,7 @@ entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-19 inbox created codescout:3567f29b-1014-4ba6-8667-16fe7a9dfe5a'
-- '2026-12-20 inbox -> fixing fix/triage-wave-a-b (04f279a2a)'
+- '2026-12-20 inbox -> fixing codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 session: 3567f29b-1014-4ba6-8667-16fe7a9dfe5a
 severity: low
 status_since: 2026-12-20
@@ -24,4 +24,4 @@ tool: box
 
 ## Now
 
-Fixed on branch `fix/triage-wave-a-b` in commit `04f279a2a`: `sweep_one` keeps dead scratch boxes containing closed entries (unlisted) until `SCRATCH_TTL_DAYS` (14 days), while still removing empty boxes after the fresh guard and terminal boxes at TTL. Pending Rust test run (disk slots currently full) and merge/rebuild verification.
+Fixed on `experiments` in commits `1a804a237` and `d87cada1b`: `sweep_one` keeps dead scratch boxes containing closed entries (unlisted) until `SCRATCH_TTL_DAYS` (14 days), while still removing empty boxes after the fresh guard and terminal boxes at TTL. Pending targeted Rust test run, clippy, and rebuild verification.

@@ -7,7 +7,7 @@ entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-19 inbox created codescout:057726c4-5f3a-4fa1-bfe0-2f9e242043a7'
-- '2026-12-20 inbox -> fixing fix/triage-wave-a-b (f74df994d)'
+- '2026-12-20 inbox -> fixing codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 session: 057726c4-5f3a-4fa1-bfe0-2f9e242043a7
 severity: low
 status_since: 2026-12-20
@@ -18,4 +18,4 @@ No detail given.
 
 ## Now
 
-Fixed on branch `fix/triage-wave-a-b` in commit `f74df994d`: `box edit --text body SOURCE` (and JSON `{"body": "..."}`) replaces the entry's full body while keeping frontmatter and key; lone `--text -` stays refused on `edit` per ADR `2026-11-23-a-box-verb-does-what-the-agent-meant`. Pending Rust test run (disk slots currently full) and merge/rebuild verification.
+Fixed on `experiments` in commits `272243d93` and `d87cada1b`: `box edit --text body SOURCE` (and JSON `{"body": "..."}`) replaces the entry's full body while keeping frontmatter and key; lone `--text -` stays refused on `edit` per ADR `2026-11-23-a-box-verb-does-what-the-agent-meant`. Pending targeted Rust test run, clippy, and rebuild verification.
