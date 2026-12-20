@@ -8270,7 +8270,7 @@ mod tests {
 
         assert_eq!(out.code, 0, "{out:?} {notes}");
         let lines: Vec<&str> = out.stdout.lines().collect();
-        assert_eq!(lines.len(), 2, "{out:?}");
+        assert_eq!(lines.len(), 3, "{out:?}");
         let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
         let recs = records(&door);
         assert_eq!(recs.len(), 1, "only the new decision is recorded: {recs:?}");
@@ -8282,6 +8282,11 @@ mod tests {
                 lines[0]
             ),
             "the link stays on the commit line"
+        );
+        assert_eq!(
+            lines[2],
+            format!("recorded for `codescout box flush`: {new_rel}"),
+            "the new batched decision names its flush line"
         );
         assert!(
             notes.starts_with("not recorded: ") && notes.contains("is a symbolic link"),
