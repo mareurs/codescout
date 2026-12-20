@@ -80,6 +80,31 @@ cargo nextest --version >/dev/null 2>&1 || {
     echo "gate.sh: install it with: cargo install cargo-nextest --locked" >&2
     exit 2
 }
+# Two more tools that a lane finds missing only at its end. The Python lane runs in the background and its
+# "Missing Python test dependencies" line prints after the last Cargo lane, and the tests that start a
+# language server fail (they do not skip) without `rust-analyzer`: on a machine restored from a backup
+# (2026-12-20) each cost a full gate run of 22 to 42 minutes. The look comes before the lease and every lane,
+# names every missing tool at once, and is the same `python3` and `rust-analyzer` the lanes will run.
+# CODESCOUT_GATE_TOOLS_PREFLIGHT=off skips it (tests/gate-slot.sh and tests/test_python_runner.py drive this
+# script with stubs, on machines that may have neither tool).
+if [ "${CODESCOUT_GATE_TOOLS_PREFLIGHT:-on}" != off ]; then
+    gate_missing=()
+    python3 -c 'import importlib.util,sys; sys.exit(0 if importlib.util.find_spec("pytest") else 1)' >/dev/null 2>&1 \
+        || gate_missing+=("pytest (the Python lane): python3 -m pip install -r requirements-python-light.txt, in a venv whose bin directory is first on PATH if the system Python refuses")
+    if ! rust-analyzer --version >/dev/null 2>&1; then
+        gate_ra=$(ls -d "$HOME"/.rustup/toolchains/*/bin/rust-analyzer 2>/dev/null | head -n 1)
+        if [ -n "$gate_ra" ]; then
+            gate_missing+=("rust-analyzer (the LSP tests): not on PATH, found at $gate_ra; put $(dirname "$gate_ra") on PATH")
+        else
+            gate_missing+=("rust-analyzer (the LSP tests): not found; install it with: rustup component add rust-analyzer")
+        fi
+    fi
+    if [ "${#gate_missing[@]}" -gt 0 ]; then
+        echo "gate.sh: refusing to start: ${#gate_missing[@]} tool(s) a lane needs are missing, and a lane would say so only after its build (a full gate takes 22 to 42 minutes):" >&2
+        for gate_line in "${gate_missing[@]}"; do echo "gate.sh:   $gate_line" >&2; done
+        exit 2
+    fi
+fi
 if [ -n "$EXCLUSIVE" ]; then
     python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); raise SystemExit(0 if p.is_absolute() and p.resolve(strict=True)==pathlib.Path(sys.argv[2]) else 2)' "$EXCLUSIVE" "$ROOT" || {
         echo "gate.sh: exclusive declaration must match the actual Git root" >&2; exit 2;

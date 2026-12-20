@@ -267,6 +267,9 @@ def gate_fixture(tmp_path):
         # pytest's basetemp may lie below a stray `.git` on a machine that has the hazard (bug
         # 3c5fa35d9d2754a7); the preflight that refuses to start there is covered in tests/gate-slot.sh.
         CODESCOUT_GATE_TMP_PREFLIGHT="off",
+        # The fixture's python3 and PATH are stubs; the look for pytest and rust-analyzer is covered in
+        # tests/gate-slot.sh (case F2b).
+        CODESCOUT_GATE_TOOLS_PREFLIGHT="off",
         PY_PID_FILE=str(tmp_path / "py-pid"),
         FORMAT_MARKER=str(tmp_path / "format-called"), SNAPSHOT_RECORD=str(tmp_path / "snapshot.json"),
         FMT_EXIT="0", FAILED_LANE="none", REAL_PYTHON=sys.executable,
