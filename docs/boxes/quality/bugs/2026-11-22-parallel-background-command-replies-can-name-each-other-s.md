@@ -1,7 +1,8 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: Parallel background command replies can name each other's job handles
+closed: 2026-12-20
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-11-07
@@ -10,8 +11,9 @@ log:
 - '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+- '2026-12-20 zombie -> wontfix codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: med
-status_since: 2026-11-26
+status_since: 2026-12-20
 unverified: Not reproduced. The server's own binding of handle to command is pinned by a test and seen right on one live pair from Claude Code. The transport and the Codex client, where it was observed, were not tested.
 ---
 
@@ -44,3 +46,7 @@ Until then keep the workaround: verify a job's command in its record before acti
 From a live Codex thread, launched 12 pairs of distinct marker commands through Promise.allSettled, using an individual run_command call for each command. Compared each returned handle with its persisted job record and the record's command with the submitted command. All 24 records agreed with their calls and had exit code 0. The 20 retained logs contained their expected markers. The four earliest handles and log files were unavailable after the batch, consistent with the 20-entry retention limit in OutputBuffer::store_background.
 
 Ran four more pairs and read each handle separately before starting the next pair. All eight reads returned the expected handle, command, and stdout marker. The original swap did not recur in either batch. Keep the original observation and zombie status. The probes do not identify what happened in the original session.
+
+## Closed
+
+Not reproduced; closed wontfix on 2026-12-20 after a read of HEAD. spawn_background_command (src/tools/run_command/inner.rs:143) takes one ref_id from store_background and that same ref_id names the record file and fills the reply hint (:178-183, :272-283), so the server has no step where one call returns another call's handle. Test concurrent_background_calls_each_get_the_handle_of_their_own_command (src/tools/run_command/tests.rs:1803, 2abaca44a): 20 concurrent pairs, and a live Codex retest on 2026-11-28 of 12+4 pairs saw no swap. The original swap is unexplained; the suspect is client or transport pairing. Re-open only with a retained raw call/response pair that shows a swap.

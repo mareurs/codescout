@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: read_file reportedly returned "file not found" on a real, untracked-but-not-ignored file — verified today it does not reproduce
+closed: 2026-12-20
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-09-23
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+- '2026-12-20 zombie -> wontfix codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-12-20
 unverified: root cause not established -- could not reproduce; original incident not independently corroborated beyond the reporting session's own transcript
 ---
 
@@ -235,3 +237,7 @@ If this bug recurs:
 - `docs/trackers/archive/bug-fix-session-log.md:7199`
 - Related, distinct bugs found via ledger search: `4a154d7effff259b` (open),
   `79b0a012716ff390` (archived, fixed)
+
+## Closed
+
+Not reproducible; closed wontfix on 2026-12-20 after a read of HEAD. validate_read_path_with (src/util/path_security.rs) is join, canonicalize and deny-list only, with no git check, and read_file_text maps NotFound to the quoted error, so an untracked file cannot cause it. The root comes from project_root_for(ctx.workspace_override); the per-call pin exists (ae5969958) and the subagent-scoped activate came later (f95db99c2, an ancestor). The error now carries 'searched <path>' and a hint naming workspace= pinning (src/tools/read_file.rs:1117-1137). The cause of the original incident is unproven, most likely a root moved by another session before f95db99c2. Re-open on a not-found for a file that exists under the root the error names.

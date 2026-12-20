@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: symbols returns stale ranges and mismatched bodies after source formatting
+closed: 2026-12-20
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-11-10
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-20 zombie -> wontfix codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: med
-status_since: 2026-11-22
+status_since: 2026-12-20
 unverified: Not reproduced for symbols on current bytes. Scratch crates only, rust-analyzer, one run per case; the symbols cases ran on the socket transport only (checked in the process tree); the retained worktree from the report was not used.
 ---
 
@@ -70,3 +72,7 @@ Set 2026-11-12 by session `5f715d8f`, on the owner's instruction ("da", to closi
 - **Last observed:** 2026-11-10, in the retained BFS identity worktrees (the parent and an independent reviewer both saw it).
 - **Why zombie:** 2026-11-10 and 2026-11-11 checks did not reproduce it for `symbols` on current bytes (see `## Root cause` and the measured section). `symbols` resyncs through `document_symbols`; the stale paths found were `symbol_at` and cross-file `references` (`a73c49456056fb92`, `58a45860b802a477`), fixed by `43c4ca9df`. Whether that fix explains the original report is a lead, not a finding: the report used `symbols`, and I did not run `symbols` on stdio or against the original worktree state.
 - **Re-open trigger:** a `symbols` response whose range or body disagrees with the file's bytes, on a binary that contains `43c4ca9df`. Capture, BEFORE any flush or edit, the raw `symbols` response, the file's mtime and the language server's own `textDocument/documentSymbol` answer, as in `## Resume — 2026-11-10`.
+
+## Closed
+
+Not reproduced; closed wontfix on 2026-12-20 after a read of HEAD. LspClient::request calls resync_all_drifted before every request except initialize and shutdown (src/lsp/client.rs:1084-1086), and document_symbols calls it before did_open; 43c4ca9df (an ancestor of HEAD) made the resync cover every file. The retained worktree of the report is gone, so the original state cannot be replayed; the evidence JSONs are in docs/trackers/ecc-integration/evidence/2026-11-10-bfs-identity-dogfood/. Re-open on a symbols range or body that disagrees with the file's bytes, on a binary that contains 43c4ca9df, with the raw response, the file mtime and the LSP documentSymbol captured first.

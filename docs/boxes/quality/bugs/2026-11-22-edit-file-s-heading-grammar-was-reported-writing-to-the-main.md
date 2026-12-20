@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: edit_file's heading grammar was reported writing to the main checkout when pinned to a worktree via `workspace`, on librarian-managed markdown
+closed: 2026-12-20
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-10-06
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-20 zombie -> wontfix codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: med
-status_since: 2026-11-22
+status_since: 2026-12-20
 unverified: Not reproduced by the filing session; the original instance rests on a subagent report plus the controller verifying the aftermath only.
 ---
 
@@ -83,3 +85,7 @@ The class this would belong to, `IC-15` (`accepted-parameter-silently-dropped`),
 - `src/tools/edit_file/mod.rs` (`EditFile::call`), `src/tools/markdown/edit_markdown.rs` (`edit`), `src/tools/core/write_ack.rs` (`maybe_replay_ack`, `resolve_write_or_capture`), `src/tools/core/types.rs` (`annotate_write_root`, the `annotate_root` gate), `src/server.rs` (`extract_workspace_override`).
 - Merge of the branch the subagent was working on: `4766c07f` (`feat/publish-hold`, the publish hold).
 - `docs/conventions/shared-checkout-commit-sequence.md` (the shared-checkout rules the misroute violated by touching main's tree).
+
+## Closed
+
+Not reproduced; closed wontfix on 2026-12-20 after a read of HEAD. The server honours the per-call pin: wrote_to is added only when ctx.workspace_override is none (src/tools/core/types.rs:1718-1721, annotate_write_root :432), so a response that names main came from an unpinned call, i.e. the pin was lost before the server. Regression test a_pinned_heading_edit_on_a_stamped_file_writes_the_pinned_workspace_not_main (src/server.rs:11593, feb69976, an ancestor of HEAD). Re-open only with a retained raw call/response pair showing a pinned call that wrote to main.
