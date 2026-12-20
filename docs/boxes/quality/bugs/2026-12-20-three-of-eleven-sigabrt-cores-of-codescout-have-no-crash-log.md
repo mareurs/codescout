@@ -32,3 +32,7 @@ NOT known: whether these three panicked and lost the line (a missing or deleted 
 ## Fix and verification
 
 None. From `fd1ae9eac` the hook also appends to the diagnostic log when `--diagnostic` is on, and writes a backtrace, so a repeat is easier to place. A way to settle this one: after the next abort that has no `crash.log` line, read the stderr of the process if its launcher kept it.
+
+## Re-check 2026-12-20: three routes that leave no line
+
+Read at HEAD, not decided per core. (1) The panic hook (`src/logging.rs:232-262`) appends to `crash.log` through `sync_append` (:267-276), which ignores every error and does not create the directory; `logging::init` calls `create_dir_all` only when `debug` is on (:344-346). A `codescout start` with no `.codescout/` under the cwd or `--project` therefore leaves no line, which fits a session started in a fresh worktree. (2) The hook is installed late in `init` (:414). (3) An abort that is not a Rust panic (allocation failure, stack overflow, a C library abort, a panic inside the hook) never reaches the hook; `grep process::abort src` finds none. `fd1ae9eac` adds the thread name, the shutdown state and the stack, not the missing directory. Which core took which route is not decidable by reading; the stderr of the next abort is the next step.

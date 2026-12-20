@@ -27,3 +27,7 @@ Attempts on 2026-12-20 with the 21:05 release binary, none panicked (exit 0): `c
 ## Fix and verification
 
 None yet. Open question: which commands print with the panicking macros, and whether the process should exit quietly on EPIPE as most CLIs do. Until then each broken pipe of such a command costs a core file.
+
+## Re-check 2026-12-20: reproduced on demand
+
+A verifier reproduced it deterministically with the installed codescout 0.15.0 and a pipe whose read end was closed before the spawn: `codescout box --help` and `codescout index --status` both ended with SIGABRT and `failed printing to stdout: Broken pipe (os error 32)`. The `| head -c 1` attempts of the Reproduction section are timing-dependent, which is why they exited 0. Reachable at HEAD: unguarded `println!`/`eprintln!` in `src/main.rs` (12 `println!` sites, for example :601, :618, :718), `eprintln!` at `src/cli/boxes/pending.rs:355` (the path of `box recon lessons`) and two more at `src/cli/boxes/commit.rs:960,984`, with `panic = "abort"` in `Cargo.toml`. Guarded paths already swallow BrokenPipe: `src/cli/boxes/mod.rs:1654-1700` (`let _ = write_all`), `src/cli/call.rs:1092`, `src/cli/py/out.rs:37`, `src/cli/transcripts.rs:183`. No SIGPIPE reset exists in `src`. Each repro run may leave a core file. The entry stays open: no fix commit.

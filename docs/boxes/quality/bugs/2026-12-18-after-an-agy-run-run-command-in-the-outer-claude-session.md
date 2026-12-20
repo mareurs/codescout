@@ -21,4 +21,6 @@ unverified: the cause was read in code by a triage agent (server.rs:2538-2548, i
 
 **Fix shape:** S, in claude-plugins: stop the walk at an agy process, or skip the slot stamp when `isAgyHost()`.
 
+**Re-check 2026-12-20 (read at HEAD, not reproduced):** the cause holds. `codescout-companion/hooks/session-start.mjs:150` and `hooks/lib.mjs` `ownAncestry` still break only on `isClaudeProcess || isCodexProcess`, and the stamping block has no `isAgyHost()` guard (it is used only for wording, scratch seeding and skill blocks); `hooks/core/lib-core.mjs:213` has the same two-process break. The server side is `poll_rendezvous` at `src/server.rs:1765`. The cite `src/invocation_context.rs:265` above is stale: the file is `src/tools/invocation_context.rs` and the slot logic is in `src/tools/rendezvous.rs` (`Rendezvous::poll`, :228).
+
 **Friction:** [[2026-12-17-run-command-claude-code-session-id-changes-to-an-agy]].

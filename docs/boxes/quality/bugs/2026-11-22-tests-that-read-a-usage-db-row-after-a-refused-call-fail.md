@@ -103,3 +103,7 @@ Update 2026-12-18: not reproduced on HEAD bb40a5ffc under load. The five tests p
 - `src/server/exit_rows_tests.rs`: `rows_for`, `assert_one_row`
 - `src/server/native_context_tests.rs`: `native_recorded_session`
 - `c8c8040d3735ae4c` (the same class: tests with a wall-clock window under load)
+
+## Re-check 2026-12-20: the refusal path is not awaited to completion
+
+The `row written before the response returns` claim holds for `record_content` (`src/usage/mod.rs:152-254`, which awaits `write_content`). It does not hold for the refusal path: `record_refusal_row` (`src/server.rs:1241-1317`) writes on `spawn_blocking` and waits at most `REFUSAL_RECORD_BUDGET` = 500 ms (:3671, used at :1316 as `let _ = tokio::time::timeout(...)`), then answers anyway; the job keeps running. `native_codex_root_is_recorded_for_a_refused_pin` goes through `refuse_pin` (:1363) into it and then reads the row with one `query_row` and no wait (`native_recorded_session`, `native_context_tests.rs:406-420`), so a budget miss under load can fail it. The four `exit_rows_tests.rs` tests poll up to 5 s plus 300 ms in `rows_for` (:31-70), which a 500 ms miss alone would not fail. Not shown: that a budget miss caused either observed failure (stderr gone). All five tests still exist.
