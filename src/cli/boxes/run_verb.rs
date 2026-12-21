@@ -1544,10 +1544,11 @@ mod tests {
             let remedy = out.strip_prefix(&format!("{reason}\n")).expect(&out);
             // Add a worktree on the target, take the files there and commit, remove it.
             let lines: Vec<&str> = remedy.lines().collect();
-            assert_eq!(lines.len(), 3, "{out}");
+            assert_eq!(lines.len(), 4, "{out}");
             assert!(lines[0].contains(" worktree add "), "{out}");
-            assert!(lines[1].contains(" commit -m "), "{out}");
-            assert!(lines[2].contains(" worktree remove "), "{out}");
+            assert!(lines[1].starts_with("# if a line fails, "), "{out}");
+            assert!(lines[2].contains(" commit -m "), "{out}");
+            assert!(lines[3].contains(" worktree remove "), "{out}");
             assert!(!remedy.contains(" switch "), "{out}");
         }
         assert_eq!(t.g(&["rev-parse", "HEAD"]), head);

@@ -303,20 +303,21 @@ impl<'a> BranchGuard<'a> {
         let (mut patch, mut lost, mut restored) = (Vec::new(), Vec::new(), Vec::new());
         // The files git ignores that stay in this checkout.
         let mut kept = Vec::new();
-        let (dir, tmp) = match &there {
-            There::Checkout(dir) => (dir.as_path(), None),
-            There::Temporary { dir, tmp } => (dir.as_path(), Some(tmp.as_path())),
+        let (dir, tmp, left) = match &there {
+            There::Checkout(dir) => (dir.as_path(), None, false),
+            There::Temporary { dir, tmp, left } => (dir.as_path(), Some(tmp.as_path()), *left),
             There::Nowhere => {
                 return vec![format!(
                     "# take what is left to a checkout on {local} and commit it there"
                 )]
             }
         };
-        // Whether the place `rel` is free there. The temporary worktree does not exist yet, so the
-        // target branch says; a checkout may hold a file git does not, so its folder says.
-        let free = |rel: &str| match tmp {
-            Some(_) => !is_in(&git, target, rel),
-            None => !dir.join(rel).exists(),
+        // Whether the place `rel` is free there. A new temporary worktree does not exist yet, so the
+        // target branch says; a checkout (a left worktree too) may hold a file git does not, so its
+        // folder says.
+        let free = |rel: &str| match (tmp, left) {
+            (Some(_), false) => !is_in(&git, target, rel),
+            _ => !dir.join(rel).exists(),
         };
         // The remove of the temporary worktree deletes a file git ignores with no word, so such a
         // file stays here.
@@ -447,7 +448,8 @@ impl<'a> BranchGuard<'a> {
         }
         start.extend(steps);
         start.extend(commit_it);
-        if !start.is_empty() {
+        let chain = !start.is_empty();
+        if chain {
             first.push(start.join(" && "));
         }
         if !restore.is_empty() {
@@ -483,8 +485,15 @@ impl<'a> BranchGuard<'a> {
             // A verb commits no changed entry, and the remove needs a clean worktree: the remedy
             // commits what the verbs left in the temporary worktree, which holds nothing else.
             if let (Some(redo), Some(_)) = (ran, tmp) {
-                let (key, verb, entry) = redo.named(&moved);
-                let message = quoted(&format!("docs(trackers): {key}: {verb} {entry}"));
+                let (key, verb) = redo.named(&moved);
+                let mut entries: Vec<String> = Vec::new();
+                for entry in restored.iter().map(|rel| stem(rel)) {
+                    if !entries.contains(&entry) {
+                        entries.push(entry);
+                    }
+                }
+                let entries = entries.join(" ");
+                let message = quoted(&format!("docs(trackers): {key}: {verb} {entries}"));
                 let there = format!("git -C {}", quoted_root(dir));
                 first.push(format!(
                     "{there} add -A -- {BOXES_DIR} && {{ {there} diff --cached --quiet || {there} \
@@ -492,20 +501,24 @@ impl<'a> BranchGuard<'a> {
                 ));
             }
         }
+        // `sh -e` does not stop at a failure inside an `&&` chain, so a chain with a command after it
+        // stops the run itself.
+        let stop = |first: &mut Vec<String>| {
+            if chain && first[1..].iter().any(|l| !l.starts_with("# ")) {
+                first[0].push_str(" || exit 1");
+            }
+        };
         let Some(tmp) = tmp else {
             first.extend(by_hand);
+            stop(&mut first);
             return first;
         };
         if first.is_empty() && by_hand.is_empty() {
             return kept;
         }
-        // The line that adds the worktree stands alone, so `sh -e` stops there when it cannot. The
-        // remove names this checkout whole, because a re-run line before it went into the worktree.
+        // The remove names this checkout whole, because a re-run line before it went into the
+        // worktree.
         let tmp_word = quoted_root(tmp);
-        first.insert(
-            0,
-            format!("{here} worktree add {tmp_word} {}", quoted(local)),
-        );
         let by_hand_there = !by_hand.is_empty() || first.iter().any(|l| l.starts_with("# "));
         first.extend(by_hand);
         let remove = format!(
@@ -514,12 +527,24 @@ impl<'a> BranchGuard<'a> {
         );
         first.push(match by_hand_there {
             true => format!(
-                "# do the steps by hand in {} and commit them there; then: {remove}",
-                tmp.display()
+                "# do the steps by hand in {tmp_word} and commit them there; then: {remove}"
             ),
-            false => remove,
+            false => remove.clone(),
         });
         first.extend(kept);
+        stop(&mut first);
+        // The line that adds the worktree stands alone, so `sh -e` stops there when it cannot; a
+        // worktree a stopped remedy left is taken as it is.
+        let head = match left {
+            false => vec![
+                format!("{here} worktree add {tmp_word} {}", quoted(local)),
+                format!("# if a line fails, what moved is in {tmp_word}: commit it there, then {remove} (never --force)"),
+            ],
+            true => vec![format!(
+                "# {tmp_word} is left on {local} by a remedy that stopped: commit what it holds there, then {remove} (never --force)"
+            )],
+        };
+        first.splice(0..0, head);
         first
     }
 
@@ -582,15 +607,15 @@ pub(super) fn is_refusal(why: &str) -> bool {
 }
 
 impl Redo {
-    /// The box (where it is after the moves `moved`), the verb and the entry of this change, for the
-    /// message of the commit that takes it.
-    fn named(&self, moved: &[MoveRecord]) -> (String, String, String) {
+    /// The box (where it is after the moves `moved`) and the verb of this change, for the message of
+    /// the commit that takes it.
+    fn named(&self, moved: &[MoveRecord]) -> (String, String) {
         match self {
-            Redo::Line { key, words } => {
-                let word = |n: usize| words.get(n).cloned().unwrap_or_default();
-                (key_there(key, moved), word(0), word(1))
-            }
-            Redo::Same { key, verb, entry } => (key_there(key, moved), verb.clone(), entry.clone()),
+            Redo::Line { key, words } => (
+                key_there(key, moved),
+                words.first().cloned().unwrap_or_default(),
+            ),
+            Redo::Same { key, verb, .. } => (key_there(key, moved), verb.clone()),
         }
     }
 
@@ -636,8 +661,13 @@ enum There {
     /// The project folder of another checkout, which is on the target.
     Checkout(PathBuf),
     /// The project folder `dir` of a linked worktree on the target that the remedy adds at `tmp`,
-    /// commits in and removes again: no checkout leaves its branch.
-    Temporary { dir: PathBuf, tmp: PathBuf },
+    /// commits in and removes again: no checkout leaves its branch. `left` when a remedy that
+    /// stopped left it there.
+    Temporary {
+        dir: PathBuf,
+        tmp: PathBuf,
+        left: bool,
+    },
     /// No checkout of the repository has a working tree for it.
     Nowhere,
 }
@@ -670,18 +700,30 @@ fn there(git: &Git, root: &Path, local: &str) -> There {
         "" => dir.to_path_buf(),
         below => dir.join(below.trim_end_matches('/')),
     };
+    // Below the git folder no checkout's status shows it; a relative answer is read from `root`.
+    let places = said(&["rev-parse", "--git-common-dir"]).map(|common| {
+        let common = root.join(common.trim_end_matches('\n'));
+        std::fs::canonicalize(&common)
+            .unwrap_or(common)
+            .join("box-remedy")
+    });
     let other = |dir: &Path| std::fs::canonicalize(dir).ok() != std::fs::canonicalize(top).ok();
     if let Some((dir, _)) = checkouts.iter().find(|(d, on)| on == local && other(d)) {
-        return There::Checkout(project(dir));
+        // A worktree of a remedy that stopped is taken over, so a line still removes it.
+        let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+        return match places.as_ref().filter(|p| real.starts_with(p)) {
+            Some(_) => There::Temporary {
+                dir: project(&real),
+                tmp: real,
+                left: true,
+            },
+            None => There::Checkout(project(dir)),
+        };
     }
     let main = !is_linked_worktree(top) || checkouts.iter().any(|(d, _)| !is_linked_worktree(d));
-    let common = said(&["rev-parse", "--git-common-dir"]);
-    let (true, Some(common)) = (main, common) else {
+    let (true, Some(places)) = (main, places) else {
         return There::Nowhere;
     };
-    // Below the git folder no checkout's status shows it; a relative answer is read from `root`.
-    let common = root.join(common.trim_end_matches('\n'));
-    let common = std::fs::canonicalize(&common).unwrap_or(common);
     let name: String = local
         .chars()
         .map(|c| match c.is_ascii_alphanumeric() || "-_.".contains(c) {
@@ -696,14 +738,15 @@ fn there(git: &Git, root: &Path, local: &str) -> There {
         .collect();
     let free = (1..100)
         .map(|n| match n {
-            1 => common.join("box-remedy").join(&name),
-            n => common.join("box-remedy").join(format!("{name}-{n}")),
+            1 => places.join(&name),
+            n => places.join(format!("{name}-{n}")),
         })
         .find(|tmp| !tmp.exists() && !listed.contains(&tmp.as_path()));
     match free {
         Some(tmp) => There::Temporary {
             dir: project(&tmp),
             tmp,
+            left: false,
         },
         None => There::Nowhere,
     }
@@ -1715,22 +1758,24 @@ pub(super) mod tests {
                 "below the git folder, which no status shows: {why}"
             );
             let lines: Vec<&str> = why.lines().skip(1).collect();
-            assert_eq!(lines.len(), 3, "{why}");
+            assert_eq!(lines.len(), 4, "{why}");
             let at_s = at.display();
             assert_eq!(lines[0], format!("git -C {at_s} worktree add {tmp} dev"));
+            assert!(lines[1].starts_with("# if a line fails, "), "{why}");
             assert!(
-                lines[1].starts_with(&format!(
+                lines[2].starts_with(&format!(
                     "mkdir -p -- {tmp}{below}/docs/boxes/l/l && mv -n -- {at_s}/{NEW} {tmp}{below}/{NEW} && "
                 )),
                 "{why}"
             );
             assert!(
-                lines[1].contains(&format!(
+                lines[2].contains(&format!(
                     " && git -C {tmp}{below} commit -m 'docs(trackers): l/l: add 2026-12-01-new' "
                 )),
                 "{why}"
             );
-            assert_eq!(lines[2], format!("git -C {at_s} worktree remove {tmp}"));
+            assert!(lines[2].ends_with(" || exit 1"), "{why}");
+            assert_eq!(lines[3], format!("git -C {at_s} worktree remove {tmp}"));
         }
     }
 
@@ -1872,6 +1917,139 @@ pub(super) mod tests {
         );
     }
 
+    // mutation: a file git ignores that a whole write moved goes back into the temporary worktree,
+    // whose remove deletes it with no word.
+    #[test]
+    fn a_moved_file_git_ignores_goes_back_into_this_checkout() {
+        const MOVED: &str = "docs/boxes/m/m/.hidden/2026-12-01-new/trace.log";
+        const HIDDEN: &str = "docs/boxes/l/l/.hidden/2026-11-05-old/trace.log";
+        let f = repo_after(|root| {
+            commit_file(root, OLD, "old\n");
+            spend(root);
+        });
+        let root = std::fs::canonicalize(f.t.repo.path()).unwrap();
+        let guard = BranchGuard::new(&root);
+        guard.before_write();
+        guard.hides(MOVED);
+        let redo = Redo::Line {
+            key: "l".into(),
+            words: vec!["promote".into(), "2026-11-05-old".into()],
+        };
+        guard.instead(OLD, redo, vec![(MOVED.into(), HIDDEN.into())]);
+        let why = guard.refusal().unwrap();
+        let tmp = temporary_of(&why);
+        let root_s = root.display();
+        assert!(
+            why.contains(&format!("mv -n -- {root_s}/{MOVED} {root_s}/{HIDDEN}")),
+            "{why}"
+        );
+        assert!(!why.contains(&format!("{tmp}/")), "{why}");
+        assert!(
+            why.contains(&format!(
+                "# git ignores {HIDDEN}, so it stays in this checkout"
+            )),
+            "{why}"
+        );
+    }
+
+    // mutation: a step that fails inside the chain lets `sh -e` go on to the remove, because the
+    // chain is not the last line; or the worktree a stopped remedy left is taken for a checkout on
+    // the target, so no line ever removes it.
+    #[test]
+    fn a_remedy_that_stops_leaves_its_worktree_to_the_next_remedy() {
+        let f = repo_after(spend);
+        let root = std::fs::canonicalize(f.t.repo.path()).unwrap();
+        identity(&root);
+        let listed = git_at(&root, &["worktree", "list", "--porcelain"]);
+        // The entry file is not there, so its `mv` fails.
+        let why = remedy_of_new(&root);
+        let tmp = temporary_of(&why);
+        let remove = format!("git -C {} worktree remove {tmp}", root.display());
+        assert_eq!(
+            why.lines().nth(2).unwrap(),
+            format!("# if a line fails, what moved is in {tmp}: commit it there, then {remove} (never --force)"),
+            "{why}"
+        );
+        let (ok, said) = follow(&root, &why);
+        assert!(!ok, "the failed step stops the run: {why}\n{said}");
+        assert!(Path::new(&tmp).is_dir(), "{why}\n{said}");
+        std::fs::create_dir_all(root.join(NEW).parent().unwrap()).unwrap();
+        std::fs::write(root.join(NEW), "the entry\n").unwrap();
+        let why = remedy_of_new(&root);
+        assert!(!why.contains(" worktree add "), "{why}");
+        assert_eq!(
+            why.lines().nth(1).unwrap(),
+            format!("# {tmp} is left on dev by a remedy that stopped: commit what it holds there, then {remove} (never --force)"),
+            "{why}"
+        );
+        assert_eq!(why.lines().last().unwrap(), remove, "{why}");
+        let (ok, said) = follow(&root, &why);
+        assert!(ok, "{why}\n{said}");
+        assert!(!Path::new(&tmp).exists(), "{why}");
+        assert_eq!(git_at(&root, &["worktree", "list", "--porcelain"]), listed);
+        assert_eq!(git_at(&root, &["show", &format!("dev:{NEW}")]), "the entry");
+    }
+
+    // mutation: the commit after the re-run is named by the second word of the verb, which can be a
+    // flag or missing, or by the first entry alone.
+    #[test]
+    fn the_commit_after_the_re_run_names_every_restored_entry() {
+        const OLD2: &str = "docs/boxes/l/l/2026-11-06-older.md";
+        let f = repo_after(|root| {
+            commit_file(root, OLD, "old\n");
+            commit_file(root, OLD2, "older\n");
+            spend(root);
+        });
+        let root = f.t.repo.path();
+        let guard = BranchGuard::new(root);
+        guard.before_write();
+        for (rel, words) in [
+            (OLD, vec!["edit", "--title", "x", "2026-11-05-old"]),
+            (OLD2, vec!["end"]),
+        ] {
+            std::fs::write(root.join(rel), "changed\n").unwrap();
+            let words = words.into_iter().map(str::to_string).collect();
+            guard.again(
+                rel,
+                Redo::Line {
+                    key: "l".into(),
+                    words,
+                },
+            );
+        }
+        let why = guard
+            .commit_line("l", "edit", "x", &[OLD, OLD2])
+            .unwrap_err();
+        assert!(
+            why.contains(
+                " commit -m 'docs(trackers): l: edit 2026-11-05-old 2026-11-06-older'; }\n"
+            ),
+            "{why}"
+        );
+    }
+
+    // mutation: a `/` of the branch name stays in the folder name, or a place git still lists but
+    // that is gone from the disk is taken for free, where `worktree add` refuses it.
+    #[test]
+    fn the_temporary_worktree_takes_a_free_place_named_after_the_branch() {
+        let f = repo_after(spend);
+        let root = std::fs::canonicalize(f.t.repo.path()).unwrap();
+        git_at(&root, &["branch", "feature/x", "dev"]);
+        f.t.write(roles::ROLES_FILE, "[branch]\ntarget = \"feature/x\"\n");
+        let places = root.join(".git/box-remedy");
+        let add = |name: &str| format!(" worktree add {}/{name} feature/x\n", places.display());
+        let why = remedy_of_new(&root);
+        assert!(why.contains(&add("feature-x")), "{why}");
+        let gone = places.join("feature-x");
+        git_at(
+            &root,
+            &["worktree", "add", "-q", "--detach", gone.to_str().unwrap()],
+        );
+        std::fs::remove_dir_all(&gone).unwrap();
+        let why = remedy_of_new(&root);
+        assert!(why.contains(&add("feature-x-2")), "{why}");
+    }
+
     // mutation: the remedy of a project below the root of a linked worktree moves to the root of the
     // main checkout, or `is_linked_worktree` is asked of the project folder and says no.
     #[test]
@@ -1919,10 +2097,14 @@ pub(super) mod tests {
             "{why}"
         );
         assert!(!why.contains(&format!("git -C {main_s} ")), "{why}");
-        let line = why.lines().nth(2).unwrap();
+        let line = why.lines().nth(3).unwrap();
         assert!(line.contains(&format!(" {tmp}/sub/{NEW} ")), "{why}");
         assert!(line.contains(&format!("git -C {tmp}/sub commit ")), "{why}");
-        assert!(!why.contains("# "), "no step left to a comment: {why}");
+        assert_eq!(
+            why.matches("# ").count(),
+            1,
+            "no step left to a comment, the recovery line aside: {why}"
+        );
         assert_eq!(
             why.lines().last().unwrap(),
             format!("git -C {} worktree remove {tmp}", here.display())
@@ -1951,22 +2133,25 @@ pub(super) mod tests {
             .commit_line("l", "close", "2026-11-05-old", &[OLD])
             .unwrap_err();
         let lines: Vec<&str> = why.lines().collect();
-        assert_eq!(lines.len(), 6, "{why}");
+        assert_eq!(lines.len(), 7, "{why}");
         let tmp = temporary_of(&why);
         assert!(
             lines[1].ends_with(&format!(" worktree add {tmp} dev")),
             "{why}"
         );
-        assert!(lines[2].ends_with(&format!(" restore -- {OLD}")), "{why}");
+        assert!(
+            lines[3].ends_with(&format!(" restore -- {OLD} || exit 1")),
+            "{why}"
+        );
         assert_eq!(
-            lines[3],
+            lines[4],
             format!(r"cd {tmp} && codescout box l close 2026-11-05-old 'it'\''s done'"),
             "{why}"
         );
         // The verb commits no changed entry: the remedy commits it before the worktree goes.
         let there = format!("git -C {tmp}");
         assert_eq!(
-            lines[4],
+            lines[5],
             format!(
                 "{there} add -A -- docs/boxes && {{ {there} diff --cached --quiet || {there} \
                  commit -m 'docs(trackers): l: close 2026-11-05-old'; }}"
@@ -1974,7 +2159,7 @@ pub(super) mod tests {
             "{why}"
         );
         assert!(
-            lines[5].ends_with(&format!(" worktree remove {tmp}")),
+            lines[6].ends_with(&format!(" worktree remove {tmp}")),
             "{why}"
         );
         assert!(!why.contains(" switch "), "{why}");
@@ -2036,7 +2221,10 @@ pub(super) mod tests {
             )),
             "{why}"
         );
-        assert!(why.contains(&format!(" restore -- {OLD2}\n")), "{why}");
+        assert!(
+            why.contains(&format!(" restore -- {OLD2} || exit 1\n")),
+            "{why}"
+        );
         // A step by hand happens in the temporary worktree, so the remedy leaves it there.
         let tmp = temporary_of(&why);
         let last = why.lines().last().unwrap();
