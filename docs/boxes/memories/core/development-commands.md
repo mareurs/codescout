@@ -3,7 +3,7 @@ kind: entry
 status: in-force
 title: Development commands
 anchors:
-- CLAUDE.md sha256:80b47ef74cb52d0229b6af1d1e22c6c242118d45637f0f557326271133d1660c
+- CLAUDE.md sha256:e939533f55419bf8585870e6765b43c6e71ffd7996e3a86cb2426f98c6f06270
 - docs/conventions/gate-ordering.md sha256:36ed60bf7dc8e03493625e6d0dc7183269025b335365aa96481e5a5bf09d7233
 - Cargo.toml sha256:e0510ff99b0d15ff975c64570a6c0831cb2df6fcc3f910be2bd96c0729a00858
 created: 2026-12-21
@@ -115,3 +115,7 @@ python -c "import library"    # verify imports (stdlib only, no build step)
 ```bash
 tsc    # compile src/ → dist/ (no test runner configured)
 ```
+
+## Reaffirmed
+
+2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.

@@ -3,16 +3,16 @@ kind: entry
 status: in-force
 title: Conventions
 anchors:
-- CLAUDE.md sha256:80b47ef74cb52d0229b6af1d1e22c6c242118d45637f0f557326271133d1660c
+- CLAUDE.md sha256:e939533f55419bf8585870e6765b43c6e71ffd7996e3a86cb2426f98c6f06270
 - docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md sha256:234c1376920b22f86d1846c4782daf4bd666c79b76e51e6b3086ab9699a0eef3
 - src/tools/core/types.rs sha256:a453127bf1205cee0ad6e482955b53663106a182a0fca5ef6c427338e1a0da6a
 - docs/PROGRESSIVE_DISCOVERABILITY.md sha256:3bb2521e9e18f622d510b0f98cccaca536326332041c9912837922f044b830e3
 - src/prompts/mod.rs sha256:f2c42476a5b6855d75d740722504c84bb2a5ab089c67729b04cfdc919d710a03
-- src/prompts/README.md sha256:3e06321844b7672ada58aa55cf13aff94b96931ee2b68d172562168ff20f5bf8
+- src/prompts/README.md sha256:8b7723156a54b525da4adf71735ceafee6f4f51bb7dac37e7a17540faa039f3b
 - src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
 - src/prompts/builders.rs sha256:490049a96ed9dde7ccec824ff31d80152c25df568456c47b8e02a5a77f381efe
 - '.codescout/system-prompt.md sha256:5b2402e8ef3a6fb3833e225d73d8f6fe02edf9d505668560b87725c3ed539a57'
-- docs/RELEASE.md sha256:07a4f18d555841d04653fde7463ed20ddee96b5d3fb484ab161f192e2bf01360
+- docs/RELEASE.md sha256:54afb3540d6cb8d1dda557721384ee85228fdf96a19518e4473358bda16594f7
 - docs/conventions/gate-ordering.md sha256:36ed60bf7dc8e03493625e6d0dc7183269025b335365aa96481e5a5bf09d7233
 - docs/conventions/test-env-isolation.md sha256:5891367f5d8c1866cc9b9690da68363f6f9f72f95944f03783730b66416ae316
 - src/tools/output.rs sha256:6630f22cab5214e5dd95d9a7e23eb6c13af3525b3ff9f7f3db49e7fd62cadf67
@@ -92,3 +92,7 @@ Conventional commits: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`.
 Subject: imperative, ≤72 chars.
 **Pass the body through `git commit -F <file>`, never an inline `-m`.** Backticks inside a double-quoted `-m` are live **command substitution** — and this project's style puts backticks on every branch, tool, path, and memory topic it names. Measured 2026-08-07 (F-16): `` `conventions` `` in a `-m` body ran `conventions`, printed `command not found`, and interpolated the empty result, so the word vanished from the message while `git commit` exited 0 and the push went out. The same construct would *execute* any command a message quotes for documentation. Write the message to a scratchpad file and `-F` it; the body is then never shell-interpreted. Cherry-pick to master after all checks pass + MCP verify.
 Full release + ship procedures: `docs/RELEASE.md`. SHA-citation and cross-repo-prefix discipline: `codescout box laws show cherry-pick-sha-discipline` and `codescout box laws show cross-repo-commit-references`.
+
+## Reaffirmed
+
+2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.

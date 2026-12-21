@@ -19,7 +19,7 @@ anchors:
 - src/tools/output_buffer.rs sha256:35967c134d3b8a19ef7892debb95996ed943b49df785f936361b01ce6f281de9
 - src/agent/write_guard.rs sha256:2f72f4e468c61d9c5fabb7e081e14f656ba8aa638e2c44f69c4185613c12a5a2
 - src/util/path_security.rs sha256:2d3114dc9bf0aab83ec47422389323c734f15b92b3ffd359e95de81165aa20f4
-- CLAUDE.md sha256:80b47ef74cb52d0229b6af1d1e22c6c242118d45637f0f557326271133d1660c
+- CLAUDE.md sha256:e939533f55419bf8585870e6765b43c6e71ffd7996e3a86cb2426f98c6f06270
 - src/tools/section_coverage.rs sha256:bed7385025dae418150bdd82a8e4bc1a71345e5e9a32dc3fefaae6f36bc598ab
 - src/library/auto_register.rs sha256:9a9818a2c91ce9a16f175b9e9b667252da184bb8ae978b7c9c0e8a4a9ad29c56
 - src/lsp/manager.rs sha256:3292f706ebeb739b4f0c6b799746a5f68ad69d0b9538ba984ef4113f16c37163
@@ -130,3 +130,7 @@ fragment in `context-engineering/composition`. Three reference guides (`iron-law
 `librarian-runtime.md`, `scripting.md`) have no delivered surface and keep their text in source.
 A reader of the raw prompt files sees only markers for a moved segment: read the assembled text
 (`assembled!` in Rust, `read_guide` in `scripts/probe_guide_section_use.py`).
+
+## Reaffirmed
+
+2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.

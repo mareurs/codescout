@@ -6,7 +6,7 @@ anchors:
 - src/tools/output.rs sha256:6630f22cab5214e5dd95d9a7e23eb6c13af3525b3ff9f7f3db49e7fd62cadf67
 - docs/PROGRESSIVE_DISCOVERABILITY.md sha256:3bb2521e9e18f622d510b0f98cccaca536326332041c9912837922f044b830e3
 - src/tools/mod.rs sha256:7f6adf0140aeb3cf7e9298d661b190c545eba961be19b28c38500ba592fb7313
-- CLAUDE.md sha256:80b47ef74cb52d0229b6af1d1e22c6c242118d45637f0f557326271133d1660c
+- CLAUDE.md sha256:e939533f55419bf8585870e6765b43c6e71ffd7996e3a86cb2426f98c6f06270
 - src/tools/output_buffer.rs sha256:35967c134d3b8a19ef7892debb95996ed943b49df785f936361b01ce6f281de9
 - src/lsp/ops.rs sha256:1eaae78f9a2ccb41ac95763bb6d4c08ebbe62ee9bc3a66a460c5790f831dcef4
 - src/tools/section_coverage.rs sha256:bed7385025dae418150bdd82a8e4bc1a71345e5e9a32dc3fefaae6f36bc598ab
@@ -17,7 +17,7 @@ anchors:
 - src/library/scope.rs sha256:0b2f5825f5245b2c968e8ca2158a13bcce10457fd4e5fa74a5ce7db435aa843f
 - src/server.rs sha256:218e856a2002bf18f5317e3016fd4fda26c45ecdd26aa1ff7161255d9a6534aa
 - src/memory/anchors.rs sha256:7fcc2be6234d0fc8b90d54961f5a1ed57791ea91e1b6dc1f732f877ba9b6d76e
-- src/prompts/README.md sha256:3e06321844b7672ada58aa55cf13aff94b96931ee2b68d172562168ff20f5bf8
+- src/prompts/README.md sha256:8b7723156a54b525da4adf71735ceafee6f4f51bb7dac37e7a17540faa039f3b
 created: 2026-12-21
 entry_kind: memory
 log:
@@ -69,3 +69,7 @@ status_since: 2026-12-21
 | `ContentInvariant` | Assertion that a file Contains or NotContains a needle string after the edit |
 | `CompilerExpected` | `Builds` (fixture compiles after edit), `Breaks` (intentional compile failure) or `DontCare` |
 | `Verdict` | Eval outcome — **seven** variants (`tests/e2e/eval_common/verdict.rs:2`): `Correct`, `Partial`, `CleanError`, `SilentWrong`, `Corrupt`, `Hung`, `Panic`. The three middle ones are the discriminating cases: `CleanError` is a refusal that reported itself, `SilentWrong` is the dangerous one, `Corrupt` is a damaged file. Verified 2026-08-31 |
+
+## Reaffirmed
+
+2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.
