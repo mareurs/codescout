@@ -100,6 +100,9 @@ export CODESCOUT_GATE_POOL_LOG="$WORK/gate-pool.log"
 # The free-space rule (case AF) reads the real `df`, so a small CI disk would refuse every lease below. It is off
 # for every case but AF, which sets it on purpose.
 export CODESCOUT_GATE_DISK_MIN_FREE_MB=0
+# The memory floor (case AL) reads the real /proc/meminfo, so a busy machine would make every lease below wait. It is
+# off for every case but AL, which sets it on purpose.
+export CODESCOUT_GATE_MEM_FLOOR_MB=0
 
 POOL="$WORK/pool"
 mkdir -p "$WORK/repo/scripts" "$WORK/repo/bundled" "$WORK/bin" "$WORK/home"
@@ -2637,6 +2640,58 @@ eq "AK5 a value that is not an absolute path is ignored" "$(k2_seen ak5)" "<unse
 rm -f "$WORK/repo/.cargo/config.local.toml"
 ak_run ak6
 eq "AK6 with no file nothing changes" "$(k2_seen ak6)" "<unset>"
+
+echo "AL. a lease waits while MemAvailable is under CODESCOUT_GATE_MEM_FLOOR_MB, then runs, or refuses when the wait ends"
+# 2026-12-21 11:50: earlyoom (--prefer rustc) sent SIGTERM to a with-slot.sh rustc that started with 2 GiB available
+# and 11 compiles of other sessions running; cargo said only "terminated by signal 15". The floor is checked before
+# any slot is taken, so a waiting run holds nothing. Every other case runs with the floor off (the export at the top).
+printf '%s\n' "MemAvailable:    6291456 kB" > "$WORK/meminfo-6144"      # exactly 6144 MiB
+printf '%s\n' "MemAvailable:    6290432 kB" > "$WORK/meminfo-6143"
+al_run() { # al_run <tag> [VAR=value ...] — one lease through with-slot.sh that records the target it ran in
+    local tag="$1"; shift
+    rm -f "$WORK/tdir-$tag"
+    run_with "$tag" CODESCOUT_GATE_MEM_FLOOR_MB=6144 CODESCOUT_GATE_MEM_POLL_S=1 "$@" bash "$WITH" \
+        sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-$tag"
+}
+POOL="$WORK/pool-al1"
+al_run al1 CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-low" CODESCOUT_GATE_MEM_WAIT_S=0; rc=$?
+eq "AL1 under the floor with no wait left: exit 2" "$rc" "2"
+eq "AL1 and the command did not run" "$(ac_ran al1)" "none"
+eq "AL1 and no slot was taken" "$([ -e "$POOL/slot-0" ] && echo taken || echo none)" "none"
+eq "AL1 the message names MemAvailable, the floor and its knob" "$(grep -c 'MemAvailable 4096M is below the 6144M floor (CODESCOUT_GATE_MEM_FLOOR_MB)' "$WORK/out-al1")" "1"
+eq "AL1 and says nothing was run" "$(grep -c 'nothing was run' "$WORK/out-al1")" "1"
+eq "AL1 the pool log records the refusal" "$(grep -c 'mem_refused' "$CODESCOUT_GATE_POOL_LOG" 2>/dev/null)" "1"
+POOL="$WORK/pool-al2"
+al_run al2 CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-high"; rc=$?
+eq "AL2 above the floor: the command runs" "$rc:$(ac_ran al2)" "0:ran"
+eq "AL2 and nothing is said about memory" "$(grep -c 'MemAvailable' "$WORK/out-al2")" "0"
+POOL="$WORK/pool-al3"
+cp "$WORK/meminfo-low" "$WORK/meminfo-al3"
+( sleep 2; cp "$WORK/meminfo-high" "$WORK/meminfo-al3" ) & PIDS+=("$!")
+al_run al3 CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-al3" CODESCOUT_GATE_MEM_WAIT_S=30; rc=$?
+eq "AL3 memory that frees during the wait: the command runs" "$rc:$(ac_ran al3)" "0:ran"
+eq "AL3 and the lease said it waits, and for how long at most" "$(grep -c 'waiting up to 30s' "$WORK/out-al3")" "1"
+eq "AL3 and that it goes on" "$(grep -c 'going on' "$WORK/out-al3")" "1"
+POOL="$WORK/pool-al4"
+al_run al4 CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-low" CODESCOUT_GATE_MEM_FLOOR_MB=0 CODESCOUT_GATE_MEM_WAIT_S=0; rc=$?
+eq "AL4 a floor of 0 turns the rule off" "$rc:$(ac_ran al4)" "0:ran"
+POOL="$WORK/pool-al5"
+al_run al5 CODESCOUT_GATE_RAM_MEMINFO="$WORK/no-such-meminfo" CODESCOUT_GATE_MEM_WAIT_S=0; rc=$?
+eq "AL5 an unreadable meminfo leaves the rule off, as an unreadable df does" "$rc:$(ac_ran al5)" "0:ran"
+POOL="$WORK/pool-al6"
+al_run al6 CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-high" CODESCOUT_GATE_MEM_FLOOR_MB=6G; rc=$?
+eq "AL6 a floor that is not a whole number: exit 2, nothing run" "$rc:$(ac_ran al6)" "2:none"
+eq "AL6 and the message names the knob" "$(grep -c 'CODESCOUT_GATE_MEM_FLOOR_MB must be a whole number' "$WORK/out-al6")" "1"
+POOL="$WORK/pool-al7"
+al_run al7 CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-6143" CODESCOUT_GATE_MEM_FLOOR_MB= CODESCOUT_GATE_MEM_WAIT_S=0; rc=$?
+eq "AL7 the default floor is 6144 MiB: 6143 is refused" "$rc:$(ac_ran al7)" "2:none"
+POOL="$WORK/pool-al8"
+al_run al8 CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-6144" CODESCOUT_GATE_MEM_FLOOR_MB= CODESCOUT_GATE_MEM_WAIT_S=0; rc=$?
+eq "AL8 and exactly 6144 runs" "$rc:$(ac_ran al8)" "0:ran"
+POOL="$WORK/pool-al9"
+run_gate al9 sid-al9 CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-low" CODESCOUT_GATE_MEM_FLOOR_MB=6144 CODESCOUT_GATE_MEM_WAIT_S=0; rc=$?
+eq "AL9 the gate leases through the same rule: exit 2" "$rc" "2"
+eq "AL9 and runs no cargo lane" "$([ -e "$WORK/seen-al9" ] && echo ran || echo none)" "none"
 
 echo
 echo "  $PASS passed, $FAIL failed"

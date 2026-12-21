@@ -830,6 +830,44 @@ disk_budget_admit() {
     return 1
 }
 
+# mem_floor_wait <who> — before any lease, wait while MemAvailable is under CODESCOUT_GATE_MEM_FLOOR_MB (default 6144;
+# 0 turns the rule off), polling every CODESCOUT_GATE_MEM_POLL_S seconds (default 10) for at most
+# CODESCOUT_GATE_MEM_WAIT_S (default 1800; 0 refuses at once). An OOM killer stops a compile first (this machine's
+# earlyoom: --prefer rustc|cargo|clippy-driver), and cargo then says only "terminated by signal 15": on 2026-12-21 a
+# with-slot.sh rustc that started with 2 GiB available was stopped at 1.7 GiB RSS. A rustc of this crate was measured
+# at 6.4 GB RSS. The wait comes before a slot is taken, so a waiting run holds nothing. A meminfo that cannot be read
+# (CODESCOUT_GATE_RAM_MEMINFO, default /proc/meminfo) leaves the rule off, as a df that fails does. Returns 0 to go on,
+# 2 with "nothing was run" when the wait ends under the floor or a setting is not a whole number.
+mem_floor_wait() {
+    local who="$1" floor="${CODESCOUT_GATE_MEM_FLOOR_MB:-6144}" max="${CODESCOUT_GATE_MEM_WAIT_S:-1800}"
+    local poll="${CODESCOUT_GATE_MEM_POLL_S:-10}" pair name val avail waited=0
+    for pair in "CODESCOUT_GATE_MEM_FLOOR_MB:$floor" "CODESCOUT_GATE_MEM_WAIT_S:$max" "CODESCOUT_GATE_MEM_POLL_S:$poll"; do
+        name="${pair%%:*}"; val="${pair#*:}"
+        case "$val" in ''|*[!0-9]*|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*)
+            echo "$who: $name must be a whole number with at most 9 digits, got '$val'; nothing was run" >&2
+            return 2 ;;
+        esac
+    done
+    floor=$((10#$floor)); max=$((10#$max)); poll=$((10#$poll))
+    [ "$floor" -gt 0 ] || return 0
+    [ "$poll" -gt 0 ] || poll=1
+    avail="$(ram_mem_available_mb)"
+    [[ "$avail" =~ ^[0-9]+$ ]] && [ "$avail" -lt "$floor" ] || return 0
+    echo "$who: MemAvailable ${avail}M is below the ${floor}M floor (CODESCOUT_GATE_MEM_FLOOR_MB), and an OOM killer stops a compile first; waiting up to ${max}s for memory (CODESCOUT_GATE_MEM_WAIT_S), no slot held" >&2
+    while [ "$waited" -lt "$max" ]; do
+        sleep "$poll"; waited=$((waited + poll))
+        avail="$(ram_mem_available_mb)"
+        if ! [[ "$avail" =~ ^[0-9]+$ ]] || [ "$avail" -ge "$floor" ]; then
+            echo "$who: MemAvailable ${avail:-?}M after ${waited}s; going on" >&2
+            gate_pool_event mem_waited who="$who" waited_s="$waited" avail_mb="${avail:-}" floor_mb="$floor"
+            return 0
+        fi
+    done
+    echo "$who: MemAvailable ${avail}M is still below the ${floor}M floor after ${waited}s; nothing was run. Run again when other builds end, or lower CODESCOUT_GATE_MEM_FLOOR_MB" >&2
+    gate_pool_event mem_refused who="$who" avail_mb="$avail" floor_mb="$floor" waited_s="$waited"
+    return 2
+}
+
 # lease_gate_target <who> [slot] — lease a cargo target dir and export CARGO_TARGET_DIR. Sets
 # GATE_POOL and GATE_TIER (ram|disk). <slot> is:
 #   (none)   the lowest free RAM slot when the opt-in RAM tier is configured and admitted,
@@ -874,6 +912,7 @@ lease_gate_target() {
     disk_pool="$GATE_POOL"
     GATE_TIER=disk
     RAM_SKIP=""
+    mem_floor_wait "$who" || return 2
     case "$slot" in
         ram-*)
             n="${slot#ram-}"
