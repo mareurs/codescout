@@ -250,7 +250,7 @@ fn install_panic_hook() {
 
         // Write to .codescout/crash.log (always attempted)
         if let Some(dir) = CODESCOUT_DIR.get() {
-            sync_append(&dir.join("crash.log"), &msg);
+            write_crash_record(dir, &msg);
         }
         // Also append to current diagnostic log if diagnostic mode is active
         if let Some(path) = DIAGNOSTIC_PATH.get() {
@@ -274,6 +274,15 @@ fn sync_append(path: &Path, msg: &str) {
         let _ = f.write_all(msg.as_bytes());
         let _ = f.flush();
     }
+}
+
+/// Append one crash record to `<dir>/crash.log`, making `dir` first. The directory exists only
+/// when `--debug` asked for logs, so a command that aborts in a directory without `.codescout/`
+/// would leave no record; making it here, in the one case that the process dies, adds no
+/// directory to a normal run.
+fn write_crash_record(dir: &Path, msg: &str) {
+    let _ = std::fs::create_dir_all(dir);
+    sync_append(&dir.join("crash.log"), msg);
 }
 
 /// Whether the command line asks for debug logging: `--debug` or `--diagnostic` as an argument
@@ -665,6 +674,23 @@ mod tests {
         // Second write appends
         sync_append(&path, "line 2\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "line 1\nline 2\n");
+    }
+
+    // mutation: leave the directory out of the crash write. The panic hook writes `<cwd>/.codescout/
+    // crash.log`, and the directory is made only when `--debug` asks for logs. A CLI command run in a
+    // directory without `.codescout/` aborted and left no line: 3 of 11 cores of 2026-12-19/20 had none.
+    #[test]
+    fn a_crash_record_is_written_even_when_the_codescout_directory_does_not_exist() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".codescout");
+        assert!(!dir.exists());
+
+        write_crash_record(&dir, "epoch=1  PANIC  thread=main\n");
+
+        assert_eq!(
+            std::fs::read_to_string(dir.join("crash.log")).unwrap(),
+            "epoch=1  PANIC  thread=main\n"
+        );
     }
 
     #[test]
