@@ -26,8 +26,9 @@ use super::boxes::{
 use super::text::append_to_section;
 use crate::error::RecoverableError;
 use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::anchor::{prepare, Anchor};
-use crate::librarian::lifecycle::collection::load_collection_dir;
+use crate::librarian::lifecycle::collection::{load_collection_dir, resolve};
 use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::file_contract::PlannedFile;
 use crate::librarian::lifecycle::layout::{place, Role};
@@ -230,11 +231,22 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
         resolved.push(Old {
             key: key.to_string(),
             rel_path: path,
-            box_key: placement.address.hint_target(),
+            box_key: lookup_key_of(root, &placement.address),
             id,
         });
     }
     Ok(resolved)
+}
+
+/// The key a closed decision's box is looked up by: the bare name of its collection (`j`), as
+/// every message of the verb prints it, unless that name does not read back as this collection
+/// (two boxes hold a collection of the name), then the full address (`j/c`).
+fn lookup_key_of(root: &std::path::Path, address: &Address) -> String {
+    let bare = address.hint_target();
+    match resolve(root, &bare) {
+        Ok(found) if found == *address => bare,
+        _ => address.to_string(),
+    }
 }
 
 /// The repo-relative path of the file `abs` names.

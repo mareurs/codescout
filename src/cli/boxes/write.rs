@@ -2817,12 +2817,13 @@ mod tests {
             self.calls.lock().unwrap().clone()
         }
 
-        /// The file of the box `k`, `j` or `archive` whose key (its file stem) is `id`, as `doc` names an
-        /// entry.
+        /// The file of the box `k`, `j` (its collections `j` and `c`) or `archive` whose key (its file
+        /// stem) is `id`, as `doc` names an entry.
         pub(super) fn file_of(&self, id: &str) -> Option<PathBuf> {
             let mut dirs = vec![
                 self.root.join("docs/boxes/k/k"),
                 self.root.join("docs/boxes/j/j"),
+                self.root.join("docs/boxes/j/c"),
                 self.root.join("docs/boxes/archive/archive"),
             ];
             while let Some(dir) = dirs.pop() {
@@ -8235,6 +8236,63 @@ mod tests {
         assert_eq!(closed.pre, before);
         assert_eq!(closed.post, blob(&r, &old_rel));
         assert_ne!(closed.pre, closed.post);
+    }
+
+    // mutation: the closed decision's box is keyed by the bare name of its collection even when two
+    // boxes hold a collection of that name; `Reach::of` cannot load the bare name, finds no batched
+    // plan, and leaves the file on the commit line unrecorded.
+    #[tokio::test]
+    async fn a_supersede_of_a_batched_old_whose_collection_name_two_boxes_share_records_it() {
+        let r = decision_box();
+        let readme = |title: &str, extra: &str| {
+            format!(
+                "---\ntitle: {title}\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {{open: open, superseded: terminal}}\ninitial_status: open\n{extra}---\nThe readme body.\n"
+            )
+        };
+        r.write(
+            "docs/boxes/j/c/readme.md",
+            &readme("J", "commit: batched\n"),
+        );
+        r.write("docs/boxes/m/c/readme.md", &readme("M", ""));
+        let old = "2026-11-01-old-shared-name";
+        let old_rel = format!("docs/boxes/j/c/{old}.md");
+        r.write(
+            &old_rel,
+            "---\nentry_kind: decision\nstatus: open\ntitle: Old shared name\ncreated: 2026-11-01\nstatus_since: 2026-11-01\n---\nOld choice.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 3, "{out:?}");
+        let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
+        assert!(
+            lines[1].contains(&new_rel) && !lines[1].contains(&old_rel),
+            "the commit line names only the unbatched new file: {out:?}"
+        );
+        assert_eq!(
+            lines[2],
+            format!("recorded for `codescout box flush`: {old_rel}")
+        );
+        let recs = records(&door);
+        let closed = record_of(&recs, &old_rel);
+        assert_eq!(
+            closed.box_key, "j/c",
+            "a name two boxes share is recorded by its full address"
+        );
+        assert_eq!(closed.verb, "supersede");
     }
 
     // mutation: a closed decision that cannot be read before the write is recorded anyway, or goes
