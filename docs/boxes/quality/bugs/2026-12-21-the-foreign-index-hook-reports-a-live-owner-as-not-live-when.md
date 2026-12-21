@@ -1,16 +1,17 @@
 ---
 kind: entry
-status: open
+status: landed
 title: the foreign-index hook reports a live owner as NOT LIVE when the session binary is version-pinned, and its test passes anyway
+anchors:
+- scripts/pre-commit-foreign-index.sh sha256:756471bc248f3c0f6aa9e5a6074292aeecfed529d962b77fd2666fefcc73d3f8
+- tests/hooks-discrimination.sh sha256:951328450e4aae9ecbf7dd3b97caa04dfacae826458579cc9a079a6b308a3904
 created: 2026-12-21
 entry_kind: bug
 log:
 - '2026-12-21 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-21 open -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 severity: med
 status_since: 2026-12-21
-anchors:
-- scripts/pre-commit-foreign-index.sh sha256:756471bc248f3c0f6aa9e5a6074292aeecfed529d962b77fd2666fefcc73d3f8
-- tests/hooks-discrimination.sh sha256:951328450e4aae9ecbf7dd3b97caa04dfacae826458579cc9a079a6b308a3904
 ---
 
 ## Summary
