@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'FR-3: re-measure output_bytes of door rows on 2026-12-21 and close the friction or keep it open'
+closed: 2026-12-21
 created: 2026-12-17
 entry_kind: residual
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
-status_since: 2026-12-17
+- '2026-12-21 open -> done codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+status_since: 2026-12-21
 ---
 
 **When:** on or after 2026-12-21, so the binary that carries `1f842f9bb` (built 2026-12-17 16:57 UTC by `./scripts/rb.sh`) has written about four days of door rows.
@@ -30,3 +32,7 @@ sqlite3 -readonly ./.codescout/usage.db "select tool_name, count(*), sum(output_
 ## Now
 
 Early reading, 2026-12-17 17:30 UTC, after the server restart (server build `51135b3b1`, which contains `1f842f9bb`): from 17:00 UTC the door rows hold `call:box` success 1,293 with 0 NULL, `call:doc` success 23 with 0 NULL, `call:box` error 5 with 5 NULL (exit code 2 refusals, NULL by design). The server rows (`claude-code`) hold 51 with 0 NULL. No `call:search_by_description` or `call:librarian` row yet, so those two paths are not seen on a live row. The 2026-12-21 re-measure still stands: it needs those two tools and a few days of mixed use.
+
+## Closed
+
+Re-measured ./.codescout/usage.db since 2026-12-17 17:00:00: call:box success 86,166 (0 NULL), call:doc success 2,575 (0 NULL), call:librarian success 3 (0 NULL), call:search_by_description success 1 (0 NULL); error rows (185 call:box, 4 call:doc) are NULL by design. Closed FR-3 (2026-11-10-usage-db-cannot-show-what-the-agent-saw) as fixed-verified. Also ran scripts/friction-probe.py --rows door --days 4 (90,300 calls, 248 errors; probe does not read output_bytes). Note: call:py success had 4 rows with 4 NULL.

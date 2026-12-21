@@ -1,17 +1,20 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: box repoint rewrites a history sentence and a pointer to a split ledger as if the whole file moved
+anchors:
+- docs/boxes/scripts/repoint.py sha256:d183f228b8e567ab2bd536ffdb537e15d71ec19c508a49c4607f10a616ee8cb8
+closed: 2026-12-21
 created: 2026-12-18
 entry_kind: bug
 log:
 - '2026-12-18 open created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 - '2026-12-20 open -> landed codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
+- '2026-12-21 edited:unverified codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-21 landed -> fixed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 severity: med
-status_since: 2026-12-20
-unverified: not reproduced on HEAD at filing; taken from the friction
-anchors:
-- docs/boxes/scripts/repoint.py sha256:d183f228b8e567ab2bd536ffdb537e15d71ec19c508a49c4607f10a616ee8cb8
+status_since: 2026-12-21
+unverified: 'CLEARED: verified via test_repoint.py (28/28), test_repoint_files.py (15/15), and live codescout py repoint.py dry-run on a scratch repo (archive skipped, directory skip segment-boundary matched, split-ledger WIN-38 previewed, WIN-99 flagged unmapped).'
 ---
 
 **From friction:** 2026-12-17-box-repoint-rewrites-a-history-sentence-and-a-pointer-to-a
@@ -39,3 +42,12 @@ Added 5 tests in `docs/boxes/scripts/tests/test_repoint.py` (archived skipping +
 
 ## Resume
 Merged to `experiments` (`848df773a`); awaiting live verification.
+
+## Fix provenance
+
+- **SHA:** `848df773aa7f1c4dc64fded6dd666bfa258bc00c` (`feat/triage-2-cleanup`)
+- **patch-id:** `4154602dd3f9cf859c01c99ae1dcd4e89207ff1c`
+
+## Closed
+
+Verified fix 848df773a: docs/boxes/scripts/tests/test_repoint.py (28/28 passed), tests/test_repoint_files.py (15/15 passed), and live dry-run via codescout py docs/boxes/scripts/repoint.py on a scratch repo (archive/old.md skipped, skip: ["docs/trackers"] respected, split-ledger WIN-38 previewed on L1, WIN-99 flagged unmapped).

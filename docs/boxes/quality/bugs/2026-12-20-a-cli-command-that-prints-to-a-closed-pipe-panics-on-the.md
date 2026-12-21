@@ -1,17 +1,20 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: A CLI command that prints to a closed pipe panics on the write (Broken pipe) and, with panic=abort, dumps core
 anchors:
 - src/main.rs sha256:bf2652e962225281dacf40522bc4b9069ef32c85cb7cf9e01fac951bbea6422e
+closed: 2026-12-21
 created: 2026-12-20
 entry_kind: bug
 log:
 - '2026-12-20 open created codescout:efe9e4c6-e149-4841-bca8-37df01d29fd8'
 - '2026-12-20 open -> landed codescout:efe9e4c6-e149-4841-bca8-37df01d29fd8'
+- '2026-12-21 edited:unverified codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-21 landed -> fixed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 severity: low
-status_since: 2026-12-20
-unverified: 'true'
+status_since: 2026-12-21
+unverified: 'CLEARED: live-verified on installed release binary (ea381c757); both codescout box --help and codescout index --status on a pre-closed pipe exit -13 (SIGPIPE) with no panic and no core.'
 ---
 
 ## Reproduction
@@ -34,3 +37,12 @@ None yet. Open question: which commands print with the panicking macros, and whe
 ## Re-check 2026-12-20: reproduced on demand
 
 A verifier reproduced it deterministically with the installed codescout 0.15.0 and a pipe whose read end was closed before the spawn: `codescout box --help` and `codescout index --status` both ended with SIGABRT and `failed printing to stdout: Broken pipe (os error 32)`. The `| head -c 1` attempts of the Reproduction section are timing-dependent, which is why they exited 0. Reachable at HEAD: unguarded `println!`/`eprintln!` in `src/main.rs` (12 `println!` sites, for example :601, :618, :718), `eprintln!` at `src/cli/boxes/pending.rs:355` (the path of `box recon lessons`) and two more at `src/cli/boxes/commit.rs:960,984`, with `panic = "abort"` in `Cargo.toml`. Guarded paths already swallow BrokenPipe: `src/cli/boxes/mod.rs:1654-1700` (`let _ = write_all`), `src/cli/call.rs:1092`, `src/cli/py/out.rs:37`, `src/cli/transcripts.rs:183`. No SIGPIPE reset exists in `src`. Each repro run may leave a core file. The entry stays open: no fix commit.
+
+## Fix provenance
+
+- **SHA:** `80edb4e8f9c55e399288148afde3efa59c684f1a` (`feat/triage-2-cleanup`)
+- **patch-id:** `46f86f9283d5e7bb4b387cd7f8f953f4d1218a51`
+
+## Closed
+
+Live-verified on the installed release binary containing ea381c757 (80edb4e8f): both `codescout box --help` and `codescout index --status` with a pre-closed stdout pipe (RLIMIT_CORE=0) exited -13 (SIGPIPE), with no panic and no core (the only stderr output on `index --status` was the deprecated CODESCOUT_EMBED_MODEL warning).

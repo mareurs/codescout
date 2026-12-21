@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: '`usage.db` cannot show what the agent saw'
+closed: 2026-12-21
 created: 2026-11-10
 entry_kind: friction
 fr: FR-3
 friction_kind: silent-failure
+log:
+- '2026-12-21 open -> fixed-verified codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 severity: high
-status_since: 2026-11-10
+status_since: 2026-12-21
 tool: usage.db
 ---
 
@@ -34,3 +37,7 @@ tool: usage.db
 ## Now
 
 2026-12-17: the fix `8b9e1c7f2` holds for server rows (100% with `output_bytes` for `claude-code` and `codex-mcp-client`). The door gap (`codescout call` rows, 49% of door rows from 2026-11-26) is fixed by 1f842f9bb and seen on a live row (`call:doc` row 630678, `output_bytes` 253); bug `2026-12-17-codescout-call-rows-carry-no-output-bytes-49-of-door-rows-21` is `fixed`. Close this entry once a re-measure over a few days of rows from the new binary shows the door share filled and `scripts/friction-probe.py` confirms the column.
+
+## Closed
+
+Re-measured ./.codescout/usage.db since 2026-12-17 17:00:00 (after 1f842f9bb): call:box success 86,166 (0 NULL), call:doc success 2,575 (0 NULL), call:librarian success 3 (0 NULL), call:search_by_description success 1 (0 NULL); error rows (185 call:box, 4 call:doc) are NULL by design. Also ran python3 scripts/friction-probe.py --rows door --days 4 (90,300 calls, 248 errors); that probe does not read output_bytes. Note: call:py success had 4 rows with 4 NULL (outside the four codescout call tools covered by FR-3).

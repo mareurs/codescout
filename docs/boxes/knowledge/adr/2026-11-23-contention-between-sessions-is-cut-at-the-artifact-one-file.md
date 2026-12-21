@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: 'Contention between sessions is cut at the artifact: one file per record, an owner on each shared resource, leased build trees'
 anchors:
-- scripts/with-slot.sh sha256:ac8b9c21c8f95bd4b4021d0cebe61af972c6e0e2c6bd64d5011a2d515fe425b9
+- scripts/with-slot.sh sha256:28a3a4852b4e701ca6dafe2ba276d03f993f199952c076f2e6a080b74489558c
 confidence: med
 created: 2026-11-23
 entry_kind: decision
@@ -12,8 +12,9 @@ log:
 - '2026-11-27 accepted confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 - '2026-11-28 accepted confirmed codescout:40319392-8617-4398-a098-928546ea9349'
 - '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
+- '2026-12-21 accepted confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 source: migrated from docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md on 2026-11-23
-status_since: 2026-12-20
+status_since: 2026-12-21
 ---
 
 **Decision:** Contention between the sessions of one checkout is cut at the artifact, not at the checkout: a record that every work stream writes lives in a file of its own, not on a shared line and not under an id taken from a shared counter; a resource that stays shared carries an owner record written inside its own lock; and `target/` is a pool of build trees leased to one command at a time, not a tree per session.
@@ -47,3 +48,5 @@ status_since: 2026-12-20
 2026-11-27: Checked src/agent/write_guard.rs at the bytes on 2026-11-28. The owner-record rule holds: write_holder_record runs after the flock is taken, WriteGuard::drop clears the record before the unlock, the refusal reads "write lock held by <holder>" with the time held, and the record is the sidecar .codescout/write.lock.holder. acquire is now a wrapper around acquire_named(LockFile::Write, ...), so the Evidence line numbers are older than the code. A second lock, checkout.lock with checkout.lock.holder (E6b-R22, f555b6422), follows the same pattern. The decision is unchanged.
 
 2026-12-20: Checked `scripts/with-slot.sh` at the bytes. The decision holds: the script still leases a pool slot with `lease_gate_target` before it runs the command. Changed: `tmp_marker_above` moved to `scripts/slot-pool.sh`, which the script now sources before the `CARGO_TARGET_DIR` shortcut, and a `cargo` command runs `sccache_server_fix` first. One reference above is overtaken: "gates once, at integration" (`docs/RELEASE.md`) became "the gate runs once per release" by operator decision on 2026-12-20 (8b21ace67). That changes when the gate runs, not how build trees are leased.
+
+2026-12-21: Checked scripts/with-slot.sh diff (8a26850a5..333608a5b: manifest_outside_checkout, sccache_server_fix, use_test_tmp_base); leased-slot contention decision stands unchanged.
