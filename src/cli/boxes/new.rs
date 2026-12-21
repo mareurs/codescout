@@ -1859,9 +1859,11 @@ mod tests {
             "{text:?}"
         );
         assert!(!text.contains('\u{1b}'), "{text:?}");
+        // One line per built-in template, and four fixed lines: the header, the `scratch:` line, the
+        // line that points to the harness index, and the one `broken:` line.
         assert_eq!(
             text.lines().count(),
-            templates::builtin().len() + 3,
+            templates::builtin().len() + 4,
             "{text:?}"
         );
         let json: Value = serde_json::from_str(&list(dir.path(), true).stdout).unwrap();
