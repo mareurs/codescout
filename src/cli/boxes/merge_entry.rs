@@ -1565,6 +1565,20 @@ mod tests {
         }
     }
 
+    // mutation: with a log this driver cannot read line by line, a side whose three keys are the
+    // base's counts as changed, so the other side's new status conflicts.
+    #[test]
+    fn with_a_flow_style_log_the_keys_alone_say_which_side_changed() {
+        let flow = |status: &str| {
+            entry(&open_keys().replace("status: open", status), &[], "")
+                .replace("\n---\n", "\nlog: [a, b]\n---\n")
+        };
+        let (base, known) = (flow("status: open"), flow("status: known"));
+        for (ours, theirs) in [(&base, &known), (&known, &base)] {
+            assert_eq!(&clean(&base, ours, theirs), &known);
+        }
+    }
+
     // mutation: a side that left an unexplained state of the base alone, with no log line, counts
     // as set by hand, so the other side's change, logged or by hand, conflicts.
     #[test]
