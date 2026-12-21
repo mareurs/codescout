@@ -75,6 +75,8 @@ Remove `/tmp/codescout-native-provenance-test-*` older than a day when no test i
 
 To close the leak, not only bound it, a test process would have to own and remove its root, which nextest's kill on timeout and the absence of a drop for statics prevent; or the root would have to move under a directory the gate removes (`TMPDIR`), which bug 014d191263c78130 shows can leave directories in a checkout when `TMPDIR` is inside a workspace. Neither is planned.
 
+**Update 2026-12-21 (`555aa30d6`, still mitigated, leak not closed):** the root now goes under `std::env::temp_dir()`, not `/tmp`. On a machine whose git-ignored `.cargo/config.local.toml` names a TMPDIR, `scripts/with-slot.sh` and `scripts/gate.sh` export it, and the gate's sweep base becomes that folder (`CODESCOUT_GATE_TEST_ROOTS_BASE` defaults to `TEST_TMP_BASE`, else `/tmp`). Seen: the targeted run `scripts/with-slot.sh cargo test --no-default-features --lib native_provenance_fence` of 2026-12-21 12:02 left two empty roots `codescout-native-provenance-test-153814-…-ThreadId(14|15)` in `~/.cache/codescout-test-tmp`. They cost disk inodes there, not tmpfs RAM. Two consequences: roots made in `/tmp` before `555aa30d6` (1642 under a day old on 2026-12-21) are no longer swept by the gate on such a machine and need a manual sweep; and a run with TMPDIR inside a workspace (bug 014d191263c78130) would now leave roots in that workspace.
+
 ## Fix provenance
 
 - **SHA:** `ec6b6e889` (`experiments`)
