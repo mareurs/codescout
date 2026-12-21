@@ -1,0 +1,26 @@
+---
+kind: entry
+status: inbox
+title: trackers files source has no way to leave README.md and index.md of the folder out of the records
+tags:
+- trackers
+created: 2026-12-21
+entry_kind: friction
+friction_kind: missing-capability
+log:
+- '2026-12-21 inbox created codescout:e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4'
+session: e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4
+severity: low
+status_since: 2026-12-21
+tool: trackers
+---
+
+**Observed:** A tracker source of `kind = "files"` makes every markdown file of the folder one record. The manual lists only `path`, `kind` and `level` for a source, so no key leaves a file out. In a consumer repository the folder held 20 entry files plus `README.md` and `index.md`. To keep those two from becoming records they were `git mv`-ed into an archive folder and committed before the migration. The archived index still declares the ledger's `entry_prefix`, so `prefix_conflicts` may now report it (not checked).
+
+**Status at 0.15.0:** still shows (source read): `SourceSpec` in `src/librarian/tracker_migration/mapping.rs` (~L63-70) has `path`, `kind`, `level` and `deny_unknown_fields`; no `exclude`, and no special case for a readme or index file was found in `tracker_migration/`.
+
+**Fix wanted:** an `exclude` key on a `files` source, or have `trackers inventory` list a file with no `PREFIX-N` heading as "not a record" and let the mapping send it to the collection readme or drop it, as `sections` does.
+
+**Recovery:** one extra commit moving the two files out before `trackers apply`.
+
+Promoted from a consumer repository's frictions box (filed there 2026-11-27).
