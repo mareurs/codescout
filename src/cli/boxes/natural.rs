@@ -261,25 +261,48 @@ mod tests {
         assert_eq!(apply(typed.clone(), r.path()), (typed, None));
     }
 
-    /// A rewritten call is refused only by the statuses of the entry's type. So a verb is refused on
-    /// a kind that lacks it exactly while no type holds the target of a verb it does not have.
+    /// One verb names one status across the core types, so a collection that merges several of them
+    /// in `types:` has no verb that means two things. A verb that a type does not have is left to the
+    /// refusal of the verb, and it is not required of every type that holds the target status: the
+    /// `memory` type confirms an entry with `confirm`, as `law` enforces one with `enforce`.
+    // mutation: a core type gives a verb of another type a different status.
     #[test]
-    fn a_type_that_holds_the_target_of_a_verb_has_that_verb() {
+    fn a_verb_that_two_core_types_both_have_targets_one_status() {
         for of in core_types() {
             for (verb, status) in &of.verbs {
                 for other in core_types() {
-                    if other.keys["statuses"].get(status).is_some() {
+                    if let Some(theirs) = other.verbs.get(verb) {
                         assert_eq!(
-                            other.verbs.get(verb),
-                            Some(status),
-                            "{} holds `{status}`, the target of `{verb}` of {}",
-                            other.name,
-                            of.name
+                            theirs, status,
+                            "`{verb}` is {status} in {} and {theirs} in {}",
+                            of.name, other.name
                         );
                     }
                 }
             }
         }
+    }
+
+    /// `enforce` is a verb of `law`. A ledger of `memory` entries has `confirm` for the same status
+    /// and no `enforce`: the call is left for the refusal, which names the verbs of the type. A
+    /// ledger that holds both types reads it as the write `confirm` makes.
+    // mutation: the verbs of a merged `types:` list are not read, or a memory ledger takes `enforce`.
+    #[test]
+    fn enforce_is_left_alone_on_a_memory_ledger_and_is_read_on_a_ledger_of_law_and_memory() {
+        let r = repo_with(
+            "memories/core",
+            "title: M\nlifetime: ledger\ntype: memory\n",
+        );
+        let typed = call("memories/core", "enforce", &["x"]);
+        assert_eq!(apply(typed.clone(), r.path()), (typed, None));
+        add_collection(
+            r.path(),
+            "memories/mixed",
+            "title: K\nlifetime: ledger\ntypes: [law, memory]\n",
+        );
+        let (out, _) = apply(call("memories/mixed", "enforce", &["x"]), r.path());
+        assert_eq!(out.verb.as_deref(), Some("edit"));
+        assert_eq!(out.args, ["x", "--status", "in-force"]);
     }
 
     // mutation: the note names `<entry>` instead of the entry, or the wrong core verb.
