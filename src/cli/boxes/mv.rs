@@ -131,7 +131,7 @@ fn options(words: &[String]) -> Result<Options, String> {
         match word.as_str() {
             "--apply" => opts.apply = true,
             "--json" => opts.json = true,
-            "--help" | "-h" => opts.help = true,
+            word if super::is_help_word(word) => opts.help = true,
             other if other.starts_with('-') => return Err(format!("`mv` does not take `{other}`")),
             other if opts.from.is_none() => opts.from = Some(other.to_string()),
             other if opts.to.is_none() => opts.to = Some(other.to_string()),
@@ -852,6 +852,14 @@ fn render(
 pub(super) mod tests {
     use super::super::target;
     use super::*;
+
+    // mutation: `options` reads a literal `--help` and not `super::is_help_word`, and `-h` is lost.
+    #[test]
+    fn options_read_both_help_words() {
+        for word in ["--help", "-h"] {
+            assert!(options(&[word.to_string()]).unwrap().help, "{word}");
+        }
+    }
 
     fn sh(root: &Path, args: &[&str]) {
         let out = std::process::Command::new("git")
