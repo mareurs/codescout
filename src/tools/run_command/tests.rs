@@ -794,7 +794,8 @@ async fn run_command_heartbeat_emits_progress_text() {
     ));
     let release = dir.path().join("release-heartbeat-test");
     let command = format!(
-        "while [ ! -e '{}' ]; do sleep 0.05; done",
+        "i=0; while [ -d '{}' ] && [ ! -e '{}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done",
+        dir.path().display(),
         release.display()
     );
     let call = RunCommand.call(json!({"command": command, "timeout_secs": 120}), &ctx);

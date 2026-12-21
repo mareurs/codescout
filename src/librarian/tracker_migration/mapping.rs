@@ -68,6 +68,9 @@ pub struct SourceSpec {
     /// The heading level of a `sections` source.
     #[serde(default)]
     pub level: Option<usize>,
+    /// File names or paths to skip when expanding a `files` source (e.g. `["README.md", "index.md"]`).
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -262,6 +265,12 @@ pub fn parse_mapping(text: &str) -> Result<Mapping, Vec<String>> {
         } else if s.kind != "sections" && s.level.is_some() {
             problems.push(format!(
                 "source {} has a level, but only kind \"sections\" takes one",
+                s.path
+            ));
+        }
+        if !s.exclude.is_empty() && s.kind != "files" {
+            problems.push(format!(
+                "source {} has exclude, but only kind \"files\" takes it",
                 s.path
             ));
         }
@@ -987,16 +996,19 @@ F-2 = "A short body."
                     path: X.into(),
                     kind: "file".into(),
                     level: None,
+                    exclude: Vec::new(),
                 },
                 SourceSpec {
                     path: "docs/trackers/x-archive.md".into(),
                     kind: "sections".into(),
                     level: Some(2),
+                    exclude: Vec::new(),
                 },
                 SourceSpec {
                     path: "docs/trackers/ic".into(),
                     kind: "files".into(),
                     level: None,
+                    exclude: Vec::new(),
                 },
             ],
             target: Target {
@@ -1349,6 +1361,7 @@ F-2 = "A short body."
             path: "docs/trackers/y.md".into(),
             kind: "file".into(),
             level: None,
+            exclude: Vec::new(),
         });
         let mut inv = base_inventory();
         inv.sources[0].status_values.insert("mitigated".into(), 30);
@@ -1711,6 +1724,7 @@ F-2 = "A short body."
             path: "docs/trackers/ic".into(),
             kind: "files".into(),
             level: None,
+            exclude: Vec::new(),
         };
         for s in &mut m.sections {
             s.source = file.into();
@@ -1803,6 +1817,7 @@ more\n";
             path: "docs/trackers/issue-clusters".into(),
             kind: "files".into(),
             level: None,
+            exclude: Vec::new(),
         }];
         m.records_extra.clear();
         m.possibles_inside.clear();
@@ -1965,6 +1980,31 @@ more\n";
                 "entry_kind by prefix cannot class the 1 record with no token in docs/trackers/x.md"
                     .to_string()
             ]
+        );
+    }
+
+    #[test]
+    fn files_source_accepts_exclude_and_other_kinds_refuse_it() {
+        let files_toml = r#"
+entry_kind = "note"
+status_source = "body_label"
+[[sources]]
+path = "docs/trackers/clusters"
+kind = "files"
+exclude = ["README.md", "index.md"]
+[target]
+box = "quality"
+lifetime = "ledger"
+"#;
+        let m = parse_mapping(files_toml).expect("files source accepts exclude");
+        assert_eq!(m.sources[0].exclude, vec!["README.md", "index.md"]);
+
+        let file_toml = files_toml.replace("kind = \"files\"", "kind = \"file\"");
+        let errs = parse_mapping(&file_toml).unwrap_err();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("only kind \"files\" takes it")),
+            "{errs:?}"
         );
     }
 }

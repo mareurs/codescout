@@ -194,18 +194,25 @@ struct AddArgs {
     anchors: Vec<String>,
     /// Each `--attach <file>`, in the order given.
     attach: Vec<String>,
+    /// Each `--tag T` given on the command line, in the order given.
+    tags: Vec<String>,
     /// `--hidden`: the attached files go to `.hidden/<entry-key>/`, never committed.
     hidden: bool,
     encoded: bool,
+    /// A bare `-` was passed (e.g. `--encoded -`): read the JSON object from stdin even when
+    /// `--title` is also given.
+    json_from_stdin: bool,
     /// The first argument that is not a flag, when it starts with `{`.
     json: Option<String>,
     /// Each `--<field> V` of a declared field, as the value the entry gets.
     fields: Map<String, Value>,
 }
 impl AddArgs {
-    /// The input `add` reads: JSON comes from stdin only when neither a JSON argument nor
-    /// `--title` is given.
+    /// The input `add` reads: JSON comes from stdin when a bare `-` was given, or when no JSON
+    /// argument is given and either `--title` is absent or `--encoded` is set without a `--text`
+    /// reading stdin.
     fn source(&self) -> Source<'_> {
+        let text_uses_stdin = self.texts.iter().any(|t| !t.inline && t.source == "-");
         Source {
             json: self.json.as_deref(),
             flags: vec![
@@ -215,7 +222,9 @@ impl AddArgs {
             ],
             texts: &self.texts,
             encoded: self.encoded,
-            json_on_stdin: self.json.is_none() && self.title.is_none(),
+            json_on_stdin: self.json_from_stdin
+                || (self.json.is_none()
+                    && (self.title.is_none() || (self.encoded && !text_uses_stdin))),
             none_given: "no entry was given: pass --title T (with --kind K and --text body -), or \
                          one JSON object as the first argument or on stdin",
         }
@@ -636,6 +645,32 @@ fn add_args(
                 a.attach.extend(path);
                 i += used;
             }
+            "--tag" => {
+                match args.get(i + 1).map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                    Some(value) => a.tags.push(value.to_string()),
+                    None => notes.push(no_value_note("--tag")),
+                }
+                i += 2;
+            }
+            _ if arg.starts_with("--tag=") => {
+                let value = arg.split_once('=').map_or("", |(_, v)| v.trim());
+                if value.is_empty() {
+                    notes.push(no_value_note("--tag"));
+                } else {
+                    a.tags.push(value.to_string());
+                }
+                i += 1;
+            }
+            "-" => {
+                if a.json_from_stdin || a.json.is_some() {
+                    return Err(
+                        "duplicate JSON input: give one JSON object, `@file`, or `-` on stdin"
+                            .into(),
+                    );
+                }
+                a.json_from_stdin = true;
+                i += 1;
+            }
             "--hidden" => {
                 a.hidden = true;
                 i += 1;
@@ -686,10 +721,15 @@ fn add_args(
         }
     }
     if rest.first().is_some_and(|r| is_json_arg(r)) {
+        if a.json_from_stdin {
+            return Err(
+                "duplicate JSON input: give one JSON object, `@file`, or `-` on stdin".into(),
+            );
+        }
         a.json = Some(rest.remove(0).to_string());
     }
     if !rest.is_empty() {
-        let mut flags = String::from("the title, kind and status are flags");
+        let mut flags = String::from("the title, kind, status and --tag are flags");
         if !declared.is_empty() {
             let names: Vec<String> = declared.keys().map(|n| format!("--{n}")).collect();
             flags = format!("{flags}, as are the fields {}", names.join(", "));
@@ -988,6 +1028,11 @@ fn parse(
     merge_field_flags(&mut input, a.fields.clone())?;
     let names: BTreeSet<String> = declared.keys().cloned().collect();
     let mut entry = entry_of(&input, &names, notes)?;
+    for tag in a.tags {
+        if !entry.tags.contains(&tag) {
+            entry.tags.push(tag);
+        }
+    }
     entry.anchors = a.anchors;
     if !a.attach.is_empty() {
         entry.attach = super::files::check_sources(root, &a.attach)?;
@@ -3417,6 +3462,100 @@ mod tests {
             &door,
             &["--text", "-"],
             "{\"title\":\"T\",\"kind\":\"finding\"}",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("both read stdin"), "{out:?}");
+        assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was filed");
+    }
+
+    #[tokio::test]
+    async fn add_with_title_and_encoded_dash_reads_stdin_json_and_sets_tags() {
+        let r = box_k(&["finding", "question"], false);
+        let door = FakeDoor::new(&r);
+        let out = add_noted(
+            &door,
+            &["--kind", "finding", "--title", "T", "--encoded", "-"],
+            "{\"tags\":[\"area\"],\"body\":\"hello\"}",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let calls = door.calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        let doc = &calls[0];
+        assert_eq!(doc["tags"], json!(["area"]));
+        assert_eq!(doc["body"], json!("hello"));
+    }
+
+    #[tokio::test]
+    async fn add_with_title_and_encoded_dash_refuses_unknown_json_key() {
+        let r = box_k(&["finding", "question"], false);
+        let door = FakeDoor::new(&r);
+        let out = add_noted(
+            &door,
+            &["--kind", "finding", "--title", "T", "--encoded", "-"],
+            "{\"tags\":[\"area\"],\"text\":{\"body\":\"hello\"}}",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was filed");
+    }
+
+    #[tokio::test]
+    async fn add_accepts_repeatable_tag_flag_and_merges_with_json_tags() {
+        let r = box_k(&["finding", "question"], false);
+        let door = FakeDoor::new(&r);
+        let out = add_noted(
+            &door,
+            &[
+                "--title", "T", "--kind", "finding", "--tag", "eval", "--tag=a", "--tag", "eval",
+                "--text", "body", "-",
+            ],
+            "body\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(door.calls()[0]["tags"], json!(["eval", "a"]));
+
+        let door2 = FakeDoor::new(&r);
+        let out2 = add_noted(
+            &door2,
+            &[
+                "--tag",
+                "cli",
+                "{\"title\":\"T2\",\"kind\":\"finding\",\"body\":\"body\",\"tags\":[\"json\",\"cli\"]}",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out2.code, 0, "{out2:?}");
+        assert_eq!(door2.calls()[0]["tags"], json!(["json", "cli"]));
+    }
+
+    #[tokio::test]
+    async fn add_with_title_text_stdin_and_encoded_dash_refuses_stdin_conflict() {
+        let r = box_k(&["finding", "question"], false);
+        let door = FakeDoor::new(&r);
+        let out = add_noted(
+            &door,
+            &[
+                "--title",
+                "T",
+                "--kind",
+                "finding",
+                "--text",
+                "body",
+                "-",
+                "--encoded",
+                "-",
+            ],
+            "{\"tags\":[\"area\"]}",
             false,
         )
         .await;

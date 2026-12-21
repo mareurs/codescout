@@ -934,6 +934,7 @@ fn a_files_source_keeps_its_lowercase_stem() {
         path: "docs/trackers/ic".into(),
         kind: "files".into(),
         level: None,
+        exclude: Vec::new(),
     }];
     m.sections.clear();
     m.columns.clear();
@@ -1024,6 +1025,7 @@ fn source_frontmatter_keys_no_entry_keeps_are_listed_as_dropped() {
         path: "docs/trackers/ic".into(),
         kind: "files".into(),
         level: None,
+        exclude: Vec::new(),
     }];
     m.sections.clear();
     m.columns.clear();
@@ -1061,6 +1063,7 @@ fn a_slug_override_on_a_files_source_lists_the_key_change() {
         path: "docs/trackers/ic".into(),
         kind: "files".into(),
         level: None,
+        exclude: Vec::new(),
     }];
     m.sections.clear();
     m.columns.clear();
@@ -1313,6 +1316,7 @@ fn a_token_defined_twice_is_refused() {
         path: "docs/trackers/x-archive.md".into(),
         kind: "file".into(),
         level: None,
+        exclude: Vec::new(),
     });
     let archive = source(
         "docs/trackers/x-archive.md",
@@ -1456,6 +1460,7 @@ fn folded() -> (Mapping, Vec<SourceText>) {
         path: "docs/trackers/x-archive.md".into(),
         kind: "file".into(),
         level: None,
+        exclude: Vec::new(),
     });
     let archive = source(
         "docs/trackers/x-archive.md",

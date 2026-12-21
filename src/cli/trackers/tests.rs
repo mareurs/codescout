@@ -810,9 +810,13 @@ async fn apply_refuses_a_dirty_unrelated_tracker() {
     assert_eq!(
         out.stdout,
         "docs/trackers/new.md has an uncommitted change, and this plan does not write or \
-         delete it. Commit or restore it, then run this again.\n\
+         delete it; apply refuses because restoring an interrupted run touches the same folder \
+         and could lose unrelated changes. Commit, restore, or stash it (`git stash push -- \
+         docs/trackers/new.md`), then run this again.\n\
          docs/trackers/other.md has an uncommitted change, and this plan does not write or \
-         delete it. Commit or restore it, then run this again.\n"
+         delete it; apply refuses because restoring an interrupted run touches the same folder \
+         and could lose unrelated changes. Commit, restore, or stash it (`git stash push -- \
+         docs/trackers/other.md`), then run this again.\n"
     );
     assert_eq!(tree_files(&w), before);
 }
@@ -837,7 +841,9 @@ async fn apply_refuses_a_dirty_file_in_the_target_folder() {
     assert_eq!(
         out.stdout,
         "docs/boxes/quality/x/stray.md has an uncommitted change, and this plan does not write \
-         or delete it. Commit or restore it, then run this again.\n"
+         or delete it; apply refuses because restoring an interrupted run touches the same folder \
+         and could lose unrelated changes. Commit, restore, or stash it (`git stash push -- \
+         docs/boxes/quality/x/stray.md`), then run this again.\n"
     );
     assert_eq!(tree_files(&w), before);
 }
@@ -1715,4 +1721,40 @@ fn kind_files_code_mentions_ignores_archived_sibling_under_folder_prefix() {
         .collect();
     assert!(files.contains(&"scripts/b.py"), "{files:?}");
     assert!(!files.contains(&"scripts/a.py"), "{files:?}");
+}
+
+#[test]
+fn kind_files_exclude_skips_matching_names_and_paths() {
+    let f = repo(&[
+        ("docs/trackers/clusters/IC-1.md", "# IC-1 — one\n"),
+        ("docs/trackers/clusters/README.md", "# Readme\n"),
+        ("docs/trackers/clusters/index.md", "# Index\n"),
+    ]);
+    let m = crate::librarian::tracker_migration::mapping::parse_mapping(
+        r#"
+entry_kind = "note"
+status_source = "body_label"
+[[sources]]
+path = "docs/trackers/clusters"
+kind = "files"
+exclude = ["README.md", "docs/trackers/clusters/index.md"]
+[target]
+box = "quality"
+collection = "clusters"
+lifetime = "ledger"
+"#,
+    )
+    .unwrap();
+    let repo = git2::Repository::open(&f.root).unwrap();
+    let commit = repo.head().unwrap().peel_to_commit().unwrap();
+    let Ok(view) = read_head(&repo, &commit, &m, &[]) else {
+        panic!("read_head failed");
+    };
+    let paths: Vec<&str> = view
+        .inventory
+        .sources
+        .iter()
+        .map(|s| s.path.as_str())
+        .collect();
+    assert_eq!(paths, ["docs/trackers/clusters/IC-1.md"]);
 }

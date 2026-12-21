@@ -980,6 +980,7 @@ fn read_head(
         let files: Vec<(String, SourceKind, Option<String>)> = match spec.kind.as_str() {
             "files" => markdown_files_in(repo, commit, &spec.path)?
                 .into_iter()
+                .filter(|path| !is_excluded_file(&spec.path, path, &spec.exclude))
                 .map(|path| {
                     let stem = stem_of(&path).to_ascii_lowercase();
                     (path, SourceKind::Whole, Some(stem))
@@ -1207,6 +1208,24 @@ fn is_shallow(repo: &git2::Repository) -> bool {
     repo.is_shallow() || common
 }
 
+/// True when `path` (repo-relative) matches an entry of `exclude` from a `files` source rooted
+/// at `source_dir`: by exact filename (`README.md`), exact repo-relative path, or path relative to
+/// `source_dir`.
+fn is_excluded_file(source_dir: &str, path: &str, exclude: &[String]) -> bool {
+    if exclude.is_empty() {
+        return false;
+    }
+    let file_name = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path);
+    let prefix = format!("{}/", source_dir.trim_end_matches('/'));
+    let rel_in_dir = path.strip_prefix(&prefix).unwrap_or(path);
+    exclude
+        .iter()
+        .any(|pat| pat == path || pat == rel_in_dir || pat == file_name)
+}
+
 /// Precondition (b): every changed path under `docs/trackers/` (the sources) or in the target
 /// collection folder is one the plan writes or deletes (a previous run's output), and no other
 /// path the plan writes has a change, so a restore of apply's list cannot destroy another
@@ -1225,7 +1244,9 @@ fn dirty_paths(git_root: &Path, changed: &[String], plan: &MigrationPlan) -> Vec
                     p.clone(),
                     format!(
                         "{p} has an uncommitted change, and this plan does not write or delete \
-                         it. Commit or restore it, then run this again."
+                         it; apply refuses because restoring an interrupted run touches the same \
+                         folder and could lose unrelated changes. Commit, restore, or stash it \
+                         (`git stash push -- {p}`), then run this again."
                     ),
                 ));
             }
