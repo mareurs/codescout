@@ -933,10 +933,16 @@ fn spent_commits(root: &Path, target: &str) -> Result<usize> {
     let base = String::from_utf8_lossy(&stdout_of("merge-base", found)?)
         .trim()
         .to_string();
+    let range = format!("{base}..HEAD");
+    // A twin pairs with one commit of ours at most ([`paired`]), so a target with fewer code commits
+    // than this branch leaves one of ours without a twin: not spent. Two counts decide it without a
+    // patch, where the patches of a long branch take minutes.
+    if code_commits(&git, &format!("{base}..{target}"))? < code_commits(&git, &range)? {
+        return Ok(0);
+    }
     let mut names = vec!["log", "--no-merges", "--full-history", "--format="];
     names.extend(["--name-only", "-z"]);
     names.extend(PLAIN_DIFF);
-    let range = format!("{base}..HEAD");
     names.extend([range.as_str(), "--"]);
     names.extend(CODE);
     let names = stdout_of("log", git.run(&names, None)?)?;
@@ -952,6 +958,19 @@ fn spent_commits(root: &Path, target: &str) -> Result<usize> {
     let found = paired(&ours, &theirs);
     let spent = found.landed > 0 && found.unique == 0 && !merges_add_code(&git, &range)?;
     Ok(if spent { ours.len() } else { 0 })
+}
+
+/// The non-merge commits of `range` that change a code file ([`CODE`]): the commits [`changes`]
+/// reads for that range, counted without a patch.
+fn code_commits(git: &Git, range: &str) -> Result<usize> {
+    let mut args = vec!["rev-list", "--count", "--no-merges", "--full-history"];
+    args.extend([range, "--"]);
+    args.extend(CODE);
+    let out = stdout_of("rev-list", git.run(&args, None)?)?;
+    String::from_utf8_lossy(&out)
+        .trim()
+        .parse()
+        .context("git rev-list --count gives no number")
 }
 
 /// Whether a merge commit of `range` holds code that none of its parents has: a conflict resolved by
@@ -1200,6 +1219,25 @@ pub(super) mod tests {
         // A box commit beside it changes nothing.
         commit_file(root, "docs/boxes/l/l/new.md", "x\n");
         assert!(refusal_at(root).unwrap().contains(" its 1 code commit(s)"));
+    }
+
+    // mutation: the count that skips the patches takes a target with as many code commits as the
+    // branch for one with fewer, or counts the box commits of the branch.
+    #[test]
+    fn a_branch_whose_one_code_commit_is_the_targets_one_code_commit_is_spent() {
+        let f = repo_after(branch_off);
+        let root = f.t.repo.path();
+        commit_file(root, "code.txt", &lines(&[(5, "fix")]));
+        commit_file(root, "docs/boxes/l/l/new.md", "x\n");
+        git_at(root, &["checkout", "-q", "dev"]);
+        // Not a cherry-pick: in the same second it makes the same commit, and the branch is merged.
+        commit_file(root, "code.txt", &lines(&[(5, "fix")]));
+        git_at(root, &["checkout", "-q", "work"]);
+        let why = refusal_at(root).unwrap();
+        assert!(
+            why.starts_with("work is spent: its 1 code commit(s) are all on dev; "),
+            "{why}"
+        );
     }
 
     // mutation: a branch with only box commits reads as "every code commit has a twin".
