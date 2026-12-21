@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: fixing
 title: Codex drops the result of a foreground run_command after 300 seconds despite a longer timeout_secs
 created: 2026-12-15
 entry_kind: friction
@@ -8,6 +8,7 @@ friction_kind: latency
 log:
 - '2026-12-15 inbox created codescout:anonymous'
 - '2026-12-21 inbox -> open codescout:f8aaf596-abf8-4804-9e1e-3611adbc35cc'
+- '2026-12-21 open -> fixing codescout:f8aaf596-abf8-4804-9e1e-3611adbc35cc'
 severity: low
 status_since: 2026-12-21
 tool: run_command
@@ -17,4 +18,4 @@ A worktree test run passed timeout_secs=650 to run_command. Codex returned "time
 
 **Checked 2026-12-21:** the server does not cause it: `run_command` is exempt from the server-level `tool_timeout_secs` (`tool_skips_server_timeout`, src/server.rs), so `timeout_secs=650` is honored server-side. The 300 s is Codex's own per-call deadline. No recurrence found in the local Codex sessions or logs.
 
-**Suggested fix:** one sentence in the `run_command` tool description: a client may cut the call before `timeout_secs` (Codex: 300 s); for a run over about 250 s use `run_in_background`. Not done yet.
+**Suggested fix:** one sentence in the `run_command` tool description: a client may cut the call before `timeout_secs` (Codex: 300 s); for a run over about 250 s use `run_in_background`. Done in f39823ccb on branch run-command-client-deadline (the timeout_secs schema text; 518 run_command tests pass), not merged to experiments, not pushed, in no release.
