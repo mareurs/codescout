@@ -606,6 +606,12 @@ fi
         else
             echo "Then ask the owner below to commit theirs. Once their change is in HEAD your"
             echo "next commit of that path carries only your own, and this guard goes quiet."
+            echo
+            echo "If YOU restored this path yourself from git history (for example \`git checkout"
+            echo "<rev> -- <path>\`) and it is NOT a peer's uncommitted work, verify with"
+            echo "\`bundled/file-provenance.py <path>\`, then unstage and stage it by exact file name"
+            echo "(\`git reset -q -- <path> && git add -- <path>\`) and run \`scripts/commit-mine.sh -m \"...\"\`."
+            echo "Never \`git reset\` a path a peer staged."
         fi
         echo
         echo "Do NOT \`git checkout\` or \`git stash\` the path to clear this. Their work is"

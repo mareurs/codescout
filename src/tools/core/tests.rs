@@ -2647,6 +2647,83 @@ async fn create_file_ack_replay_names_the_file_it_wrote() {
     assert!(answer.get("wrote_to").is_none(), "{answer}");
 }
 
+#[tokio::test]
+async fn an_unpinned_edit_file_on_an_absolute_path_in_a_sibling_worktree_omits_wrote_to() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, ctx) = worktree_repo_ctx(&tmp).await;
+    let sibling_dir = tmp.path().join("feat").join("docs");
+    std::fs::create_dir_all(&sibling_dir).unwrap();
+    let sibling_file = sibling_dir.join("x.md");
+    std::fs::write(&sibling_file, "before\n").unwrap();
+
+    // Direct absolute path into the sibling worktree.
+    let content = crate::tools::edit_file::EditFile
+        .call_content(
+            serde_json::json!({
+                "path": sibling_file.display().to_string(),
+                "old_string": "before",
+                "new_string": "after",
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let val: serde_json::Value = serde_json::from_str(&content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(std::fs::read_to_string(&sibling_file).unwrap(), "after\n");
+    assert_eq!(
+        val.get("abs_path").and_then(serde_json::Value::as_str),
+        Some(sibling_file.display().to_string().as_str()),
+        "{val}"
+    );
+    assert!(
+        val.get("wrote_to").is_none(),
+        "an unpinned edit in a sibling worktree must not claim wrote_to = main root: {val}"
+    );
+
+    // Absolute path with `..` traversing out of `main` into the sibling worktree.
+    let traversal = root.join("..").join("feat").join("docs").join("x.md");
+    let content = crate::tools::edit_file::EditFile
+        .call_content(
+            serde_json::json!({
+                "path": traversal.display().to_string(),
+                "old_string": "after",
+                "new_string": "again",
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let val: serde_json::Value = serde_json::from_str(&content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(std::fs::read_to_string(&sibling_file).unwrap(), "again\n");
+    assert!(
+        val.get("wrote_to").is_none(),
+        "a `..` traversal into a sibling worktree must not claim wrote_to = main root: {val}"
+    );
+
+    // Positive control: an unpinned edit targeting an absolute path inside `main` keeps `wrote_to`.
+    let inside_file = root.join("inside.txt");
+    std::fs::write(&inside_file, "one\n").unwrap();
+    let expected_root = ctx.agent.project_root_for(None).await.unwrap();
+    let content = crate::tools::edit_file::EditFile
+        .call_content(
+            serde_json::json!({
+                "path": inside_file.display().to_string(),
+                "old_string": "one",
+                "new_string": "two",
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let val: serde_json::Value = serde_json::from_str(&content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(std::fs::read_to_string(&inside_file).unwrap(), "two\n");
+    assert_eq!(
+        val.get("wrote_to").and_then(serde_json::Value::as_str),
+        Some(expected_root.display().to_string().as_str()),
+        "an unpinned edit inside main must keep wrote_to: {val}"
+    );
+}
+
 /// `OP-4` now routes on a write response the pipeline actually produced.
 ///
 /// This replaces `op_4s_path_predicate_cannot_fire_against_a_write_response_today`

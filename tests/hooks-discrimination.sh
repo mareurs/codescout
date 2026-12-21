@@ -226,6 +226,10 @@ has "pathspec refusal names the captured path" "$pout" "b.txt"
 # failure, and no assertion about who is refused would catch it.
 has "pathspec refusal does not prescribe the refused form" "$pout" "cannot narrow further"
 has "pathspec refusal warns against discarding their work" "$pout" "destroys it"
+has "pathspec refusal names real provenance script" "$pout" "bundled/file-provenance.py"
+has "pathspec refusal gives exact restage route" "$pout" "git reset -q -- <path> && git add -- <path>"
+has "pathspec refusal names commit-mine.sh" "$pout" "scripts/commit-mine.sh"
+has "pathspec refusal forbids resetting a peer's staged path" "$pout" "Never \`git reset\` a path a peer staged."
 
 # DISCRIMINATION: the guard must not refuse every pathspec commit. A temp index holding
 # only the committer's own path stays silent. Without this, the four assertions above pass
@@ -622,6 +626,7 @@ has "joint pathspec commit -> refuses"              "$jpout" "EXIT=1"
 # the reader back into the refusal they arrived from. This is the remedy half a predicate
 # assertion cannot reach.
 has "joint refusal disowns the ask-the-owner route" "$jpout" "DOES NOT APPLY HERE"
+hasnt "joint refusal omits the self-restored-from-history route" "$jpout" "If YOU restored this path yourself"
 rm -f .git/next-index-5.lock
 
 # The admitting side. Four inputs, one accepted -- and the three refusals are what make the

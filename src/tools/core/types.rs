@@ -429,6 +429,38 @@ pub(crate) const WRITE_ROOT_ANNOTATION_EXEMPT: &[&str] = &["register_library"];
 /// common single-checkout case is untouched — including every test tempdir,
 /// which is why promoting a bare `"ok"` to an object here disturbs the no-echo
 /// write convention nowhere else.
+/// Whether `path` lies inside `root` once resolved: canonicalizes both sides when they exist (or
+/// `path`'s existing parent plus filename when `path` does not exist yet), falling back to lexical
+/// `.`/`..` normalization so traversal segments like `<root>/../sibling/file` do not pass a raw
+/// prefix test.
+fn path_is_under_root(path: &std::path::Path, root: &std::path::Path) -> bool {
+    fn resolve(p: &std::path::Path) -> std::path::PathBuf {
+        if let Ok(canon) = std::fs::canonicalize(p) {
+            return canon;
+        }
+        if let (Some(parent), Some(name)) = (p.parent(), p.file_name()) {
+            if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+                return canon_parent.join(name);
+            }
+        }
+        let mut out = std::path::PathBuf::new();
+        for comp in p.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    if !out.pop() {
+                        out.push(comp);
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+
+    resolve(path).starts_with(resolve(root))
+}
+
 fn annotate_write_root(val: &mut Value, root: &std::path::Path) {
     if is_held_write(val) || crate::util::path_security::list_git_worktrees(root).is_empty() {
         return;
@@ -446,7 +478,7 @@ fn annotate_write_root(val: &mut Value, root: &std::path::Path) {
             .get("abs_path")
             .and_then(Value::as_str)
             .map(std::path::Path::new)
-            .is_some_and(|path| path.is_absolute() && !path.starts_with(root))
+            .is_some_and(|path| path.is_absolute() && !path_is_under_root(path, root))
         {
             return;
         }
@@ -1909,19 +1941,19 @@ pub trait Tool: Send + Sync {
             None => None,
             Some(pending) => concept_attachment(ctx, pending, &val).await,
         };
-        // AFTER stripping, deliberately: the annotation's whole job is to name
-        // the checkout absolutely, and the stripper rewrites project-rooted
-        // paths into relative ones.
+        // AFTER stripping, deliberately: both annotations name absolute destinations,
+        // and the stripper rewrites project-rooted paths into relative ones.
+        // `annotate_write_path` runs FIRST so an unpinned write whose own answer omits
+        // `abs_path` (for example `edit_file`) already carries its target path when
+        // `annotate_write_root` checks whether the destination is outside `root`; otherwise
+        // a write to a sibling linked worktree falsely claims `"wrote_to": "<main root>"`.
+        if let Some(path) = write_path.as_deref() {
+            annotate_write_path(&mut val, path);
+        }
         if annotate_root {
             if let Some(root) = project_root.as_deref() {
                 annotate_write_root(&mut val, root);
             }
-        }
-        // After stripping for the same reason as the root annotation: this names
-        // the target the caller asked for, and the stripper rewrites
-        // project-rooted paths into relative ones.
-        if let Some(path) = write_path.as_deref() {
-            annotate_write_path(&mut val, path);
         }
         // A result that already carries its own handle keeps exactly that one: an oversized
         // envelope is clipped to fit instead of being buffered a second time under `@tool_*`.

@@ -782,7 +782,9 @@ pub(crate) fn no_git_remedy() -> String {
 pub(crate) fn members_remedy() -> String {
     let line = crate::librarian::derived::guard::IGNORE_LINE;
     format!(
-        "commit the line `{line}` in the root `.gitignore` of each member that is a git repository"
+        "commit the exact line `{line}` in the root `.gitignore` of each member that is a git \
+         repository (only that exact line at `HEAD` counts; a broader pattern such as \
+         `.codescout/*` does not)"
     )
 }
 
@@ -826,7 +828,10 @@ fn not_opted_in_refusal(no_repository: bool, goes: &str) -> String {
 /// `.gitignore` (the opt-in reads the root file at `HEAD` only).
 pub(crate) fn opt_in_remedy() -> String {
     let line = crate::librarian::derived::guard::IGNORE_LINE;
-    format!("commit the line `{line}` in its root `.gitignore`")
+    format!(
+        "commit the exact line `{line}` in its root `.gitignore` (only that exact line at `HEAD` \
+         counts; a broader pattern such as `.codescout/*` does not)"
+    )
 }
 
 /// Whether the current project's git root holds no git repository (git2's `NotFound`, the same

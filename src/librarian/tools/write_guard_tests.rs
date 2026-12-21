@@ -52,6 +52,37 @@ fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_with_the_line_to_commi
 }
 
 #[test]
+fn a_broader_gitignore_pattern_does_not_opt_in_and_the_refusal_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("broad");
+    committed_checkout(
+        &root,
+        &[
+            (".gitignore", ".codescout/*\n"),
+            ("docs/plan.md", "# Plan\n"),
+        ],
+    );
+    let ctx = TestToolContextBuilder::new()
+        .with_current_project(Arc::new(plain(&root)))
+        .build();
+    assert!(
+        derived_checkout(&ctx).unwrap().is_none(),
+        "precondition: a broader pattern does not opt in"
+    );
+
+    let msg = refusal(&ctx);
+
+    assert!(!msg.contains('\n'), "one line: {msg}");
+    assert!(msg.contains(IGNORE_LINE), "exact ignore line: {msg}");
+    assert!(msg.contains("exact line"), "says exact line: {msg}");
+    assert!(msg.contains("HEAD"), "says HEAD: {msg}");
+    assert!(
+        msg.contains(".codescout/*"),
+        "names broader pattern example: {msg}"
+    );
+}
+
+#[test]
 fn a_write_with_no_project_is_refused() {
     let ctx = TestToolContextBuilder::new().build();
     assert!(ctx.current_project.is_none());
