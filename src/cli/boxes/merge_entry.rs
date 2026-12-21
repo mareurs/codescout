@@ -123,7 +123,10 @@ fn merge_words(args: &[OsString]) -> Option<Vec<&OsString>> {
 /// The answer to the words of a call, its paths taken from `cwd`. The text of a merge is empty; that
 /// of anything else but the help says why there are no markers, and `<ours>` is as it was.
 fn answer(words: &[&OsString], cwd: &Path) -> Outcome {
-    if words.iter().any(|w| *w == "--help" || *w == "-h") {
+    if words
+        .iter()
+        .any(|w| w.to_str().is_some_and(super::is_help_word))
+    {
         let json = words.iter().any(|w| *w == "--json");
         return Outcome {
             code: 0,
@@ -2205,5 +2208,18 @@ mod tests {
             assert!(MERGE_ENTRY_USAGE.contains(line), "{MERGE_ENTRY_USAGE}");
         }
         assert!(super::super::core::ROOT_HELP.contains("codescout box merge-entry"));
+    }
+
+    // mutation: the help test reads a literal `--help` and not `super::is_help_word`, and `-h` is lost.
+    #[test]
+    fn both_help_words_print_the_usage_and_merge_nothing() {
+        for word in ["--help", "-h"] {
+            let out = run_on(Path::new("."), &[word]);
+            assert_eq!(out.code, 0, "{word}: {out:?}");
+            assert!(
+                out.stdout.contains("docs/boxes/**/*.md merge=box-entry"),
+                "{word}: {out:?}"
+            );
+        }
     }
 }

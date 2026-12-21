@@ -540,7 +540,7 @@ pub(super) fn parse_words(words: &[String]) -> Result<Ask, String> {
     while let Some(w) = it.next() {
         let given = match w.as_str() {
             "--json" => continue,
-            "--help" | "-h" => {
+            word if super::is_help_word(word) => {
                 help = true;
                 continue;
             }

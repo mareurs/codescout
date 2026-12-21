@@ -177,7 +177,7 @@ fn options(words: &[String]) -> Result<Options, String> {
         match words[i].as_str() {
             "--apply" => opts.apply = true,
             "--json" => opts.json = true,
-            "--help" | "-h" => opts.help = true,
+            word if super::is_help_word(word) => opts.help = true,
             "--mapping" => {
                 i += 1;
                 let file = words
@@ -2140,6 +2140,14 @@ mod tests {
         // The undo, and what it leaves behind: the untracked copies and the record of a stop.
         assert!(MIGRATE_USAGE.contains("git restore --staged . && git checkout -- ."));
         assert!(MIGRATE_USAGE.contains(&format!("git rev-parse --git-path {PROGRESS}")));
+    }
+
+    // mutation: `options` reads a literal `--help` and not `super::is_help_word`, and `-h` is lost.
+    #[test]
+    fn options_read_both_help_words() {
+        for word in ["--help", "-h"] {
+            assert!(options(&[word.to_string()]).unwrap().help, "{word}");
+        }
     }
 
     #[test]

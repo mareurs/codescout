@@ -139,7 +139,7 @@ fn options(words: &[String]) -> Result<Options, String> {
                 opts.json = true;
                 continue;
             }
-            "--help" | "-h" => {
+            word if super::is_help_word(word) => {
                 opts.help = true;
                 continue;
             }
