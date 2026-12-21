@@ -56,6 +56,8 @@ pub const ROOT_VIEW_CAP: usize = 4_000;
 const ROOT_HOT_LINES: usize = 8;
 /// The longest first paragraph of the index the text view prints.
 const INDEX_HEAD_BYTES: usize = 600;
+/// The longest list of section names the pointer to the index carries.
+const INDEX_TOC_BYTES: usize = 180;
 /// The longest first sentence of a readme a box line shows.
 const SUMMARY_BYTES: usize = 100;
 /// The longest title of a hot line, in bytes.
@@ -916,6 +918,43 @@ fn first_paragraph(text: &str, max: usize) -> String {
     clip_bytes(&paragraph.join("\n"), max)
 }
 
+/// The `## ` headings of `text` in file order, outside code fences, joined by ` · `, at most `max`
+/// bytes. Names that do not fit end the list as `+N`; empty when there is no heading, or when not
+/// even the first one fits.
+fn index_sections(text: &str, max: usize) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    let mut fenced = false;
+    for line in text.lines().map(str::trim_end) {
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fenced = !fenced;
+        } else if !fenced {
+            if let Some(name) = line.strip_prefix("## ") {
+                names.push(name.trim());
+            }
+        }
+    }
+    const SEP: &str = " · ";
+    // Room kept for ` · +N` while names are left out.
+    const TAIL: usize = SEP.len() + 3;
+    let mut out = String::new();
+    for (i, name) in names.iter().enumerate() {
+        let more = names.len() - i - 1;
+        let joined = out.len() + if out.is_empty() { 0 } else { SEP.len() } + name.len();
+        if joined + if more > 0 { TAIL } else { 0 } > max {
+            if out.is_empty() {
+                return out;
+            }
+            out.push_str(&format!("{SEP}+{}", names.len() - i));
+            return out;
+        }
+        if !out.is_empty() {
+            out.push_str(SEP);
+        }
+        out.push_str(name);
+    }
+    out
+}
+
 /// The first sentence of the readme `readme`, after its frontmatter and its heading, on one line,
 /// at most `max` bytes; empty when the readme has no text beyond the heading.
 fn first_sentence(readme: &str, max: usize) -> String {
@@ -1594,7 +1633,12 @@ fn root_head(f: &RootFacts) -> String {
                 head_text.push_str(&first);
                 head_text.push('\n');
             }
-            let _ = writeln!(head_text, "(the rest: {ROOT_INDEX})");
+            let sections = index_sections(body, INDEX_TOC_BYTES);
+            if sections.is_empty() {
+                let _ = writeln!(head_text, "(the rest: {ROOT_INDEX})");
+            } else {
+                let _ = writeln!(head_text, "(the rest: {ROOT_INDEX}; sections: {sections})");
+            }
         }
         None => {
             let _ = writeln!(head_text, "The root index {ROOT_INDEX} is missing.");
@@ -3083,7 +3127,10 @@ mod tests {
             "{} bytes pass the cap {ROOT_VIEW_CAP}: {text}",
             text.len()
         );
-        assert!(text.contains("(the rest: .codescout/harness.md)"), "{text}");
+        assert!(
+            text.contains("(the rest: .codescout/harness.md; sections: The rest)"),
+            "{text}"
+        );
         let hot = text.lines().filter(|l| l.starts_with("  - [")).count();
         assert_eq!(hot, ROOT_HOT_LINES, "{text}");
         assert!(text.contains("more boxes"), "{text}");
@@ -3387,6 +3434,39 @@ mod tests {
     }
 
     #[test]
+    fn index_sections_lists_the_level_two_headings_in_file_order() {
+        let text = "# Title\n\nlead\n\n## B one\n\n### deeper\n\n```\n## in a fence\n```\n\n## A two  \n\n#### x\n## C\n";
+        assert_eq!(index_sections(text, 180), "B one · A two · C");
+        assert_eq!(index_sections("# Only a title\n\ntext\n", 180), "");
+        assert_eq!(index_sections("", 180), "");
+    }
+
+    #[test]
+    fn index_sections_counts_the_names_that_do_not_fit() {
+        let text = "## aaaa\n## bbbb\n## cccc\n## dddd\n";
+        assert_eq!(index_sections(text, 100), "aaaa · bbbb · cccc · dddd");
+        // A name joins only with the room for ` · +N` kept (the dot is two bytes): 19 bytes hold
+        // two names and the tail.
+        let got = index_sections(text, 19);
+        assert_eq!(got, "aaaa · bbbb · +2");
+        assert!(got.len() <= 19, "{got:?}");
+        // The first name alone does not fit: no list at all.
+        assert_eq!(index_sections("## a long section name\n## b\n", 8), "");
+    }
+
+    #[test]
+    fn the_pointer_to_this_repositorys_harness_index_names_the_sections_agents_ask_for() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/", ".codescout/harness.md");
+        let body = std::fs::read_to_string(path).expect("the harness index is committed");
+        let sections = index_sections(&body, INDEX_TOC_BYTES);
+        assert!(sections.len() <= INDEX_TOC_BYTES, "{sections}");
+        // The two sections that sessions read most (27 `heading=` reads in 19 transcripts).
+        for name in ["Making a box", "Add a verb"] {
+            assert!(sections.contains(name), "{name:?} is not in {sections}");
+        }
+    }
+
+    #[test]
     fn first_sentence_follows_the_frontmatter_and_the_heading() {
         let readme = "---\ntitle: x\n---\n# Heading\n\nOne sentence here. Another follows.\n";
         assert_eq!(first_sentence(readme, 100), "One sentence here.");
@@ -3423,6 +3503,22 @@ mod tests {
             .map(|(p, b)| (p.as_str(), b.as_slice()))
             .collect();
         root_text(&checkout(&refs))
+    }
+
+    #[test]
+    fn the_root_view_names_the_sections_of_the_index_on_the_pointer_line() {
+        let mut files = base_files();
+        files[0].1 =
+            format!("# H\n\n{FIRST_PARAGRAPH}\n\n## Making a box\n\nx\n\n## Add a verb\n\ny\n")
+                .into_bytes();
+        let text = view_of(&files);
+        assert!(
+            text.contains(
+                "(the rest: .codescout/harness.md; sections: Making a box · Add a verb)\n"
+            ),
+            "{text}"
+        );
+        assert!(text.len() <= ROOT_VIEW_CAP, "{} bytes", text.len());
     }
 
     /// The view `text` holds the cap, still opens with the first paragraph and names the index file,
