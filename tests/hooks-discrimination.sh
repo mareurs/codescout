@@ -421,13 +421,44 @@ if [ -n "$LIVE" ]; then
     done < <(awk -F'\t' '{ split($1, a, " "); print a[4] "\t" $2 }' raw.tmp)
     rm -f raw.tmp
     out="$(guard "00000000-1111-2222-3333-444444444444")"
-    has "a live owner resolves" "$out" "LIVE — "
+    # Anchored: "NOT LIVE — " contains "LIVE — ", so the bare text passed for a dead owner too.
+    has "a live owner resolves" "$out" "          LIVE — "
     has "a live owner gets an address" "$out" "cc-socks/"
     has "an absent owner is NOT LIVE" "$out" "NOT LIVE"
     has "and points at its transcript" "$out" ".jsonl"
 else
     echo "  SKIP  owner resolution (no CLAUDE_CODE_SESSION_ID to resolve against)"
 fi
+rm -rf "$T"
+
+# ---------------------------------- 3b. owner resolution under a version-pinned binary
+# A version-pinned install names its binary after the version, so /proc/<pid>/comm reads
+# `2.1.999`, not `claude`; the hook used to call such a live owner NOT LIVE. Deterministic: a
+# process whose comm is a version, a registry file named by its pid, and a HOME that holds
+# only those, so no case depends on the session this suite runs in. A pid whose comm is
+# neither `claude` nor a version (a reused pid) must stay NOT LIVE.
+echo "== owner resolution: a version-pinned binary"
+new_repo
+PIN="aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"
+REUSED="cccccccc-4444-5555-6666-dddddddddddd"
+FH="$T/home"
+mkdir -p "$FH/.claude-pin/sessions" "$FH/bin"
+ln -s "$(command -v sleep)" "$FH/bin/2.1.999"
+"$FH/bin/2.1.999" 60 & PINPID=$!
+sleep 60 & PLAINPID=$!
+printf '{"sessionId":"%s","name":"pinned"}\n' "$PIN" > "$FH/.claude-pin/sessions/$PINPID.json"
+printf '{"sessionId":"%s","name":"reused"}\n' "$REUSED" > "$FH/.claude-pin/sessions/$PLAINPID.json"
+echo base > pin.txt; echo base > reused.txt
+git add -A > /dev/null 2>&1; git commit -qm base
+echo x > pin.txt; echo x > reused.txt
+CLAUDE_CODE_SESSION_ID="$PIN" git add pin.txt > /dev/null 2>&1
+CLAUDE_CODE_SESSION_ID="$REUSED" git add reused.txt > /dev/null 2>&1
+out="$(HOME="$FH" guard "00000000-1111-2222-3333-444444444444")"
+kill "$PINPID" "$PLAINPID" 2>/dev/null; wait "$PINPID" "$PLAINPID" 2>/dev/null
+has   "a version-pinned owner resolves as LIVE" "$out" "          LIVE — pinned (pid $PINPID)"
+has   "and gets its address" "$out" "cc-socks/$PINPID.sock"
+has   "a reused pid (comm is neither claude nor a version) stays NOT LIVE" "$out" "          NOT LIVE — "
+hasnt "and its address is not given" "$out" "cc-socks/$PLAINPID.sock"
 rm -rf "$T"
 
 # ---------------------------------- 4. the neighbouring hook still covers its own axis

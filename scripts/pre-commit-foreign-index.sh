@@ -276,7 +276,10 @@ resolve_session() {
         grep -q "sessionId\"[[:space:]]*:[[:space:]]*\"$_rs_id\"" "$_rs_f" 2>/dev/null || continue
         _rs_pid="$(basename "$_rs_f" .json)"
         [ -r "/proc/$_rs_pid/comm" ] || continue
-        [ "$(tr -d '\0' < "/proc/$_rs_pid/comm")" = "claude" ] || continue
+        # comm is `claude`, or a version number when the install is version-pinned (`2.1.353`): that binary is
+        # named after its version. Anything else is a reused pid, not the session. Never test for `claude` alone.
+        _rs_comm="$(tr -d '\0' < "/proc/$_rs_pid/comm")"
+        [[ "$_rs_comm" == claude || "$_rs_comm" =~ ^[0-9]+(\.[0-9]+)+$ ]] || continue
         _rs_name="$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_rs_f")"
         printf '%s|%s\n' "$_rs_pid" "${_rs_name:-?}"
         return
