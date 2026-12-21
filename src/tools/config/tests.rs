@@ -2035,11 +2035,12 @@ async fn post_compact_clears_when_the_last_session_start_was_a_compaction() {
     );
 }
 
-/// A compaction summarizes the printed readmes and the core card of the box CLI out of context, and
-/// the CLI keeps them in `box-<session id>`, a ledger the handler does not hold. The handler loads
-/// that file and re-arms the topics; other topics of the file stay.
+/// A compaction summarizes the printed readmes of the box CLI out of context, and the CLI keeps
+/// them in `box-<session id>`, a ledger the handler does not hold. The handler loads that file and
+/// re-arms the readme topics; the core card (the agent still holds the pattern) and the other
+/// topics of the file stay.
 #[tokio::test]
-async fn post_compact_re_arms_the_box_readme_and_card_topics_in_the_box_ledger() {
+async fn post_compact_re_arms_the_box_readme_topics_and_keeps_the_card_in_the_box_ledger() {
     use crate::tools::guide_ledger::GuideLedger;
     let dir = tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
@@ -2060,7 +2061,7 @@ async fn post_compact_re_arms_the_box_readme_and_card_topics_in_the_box_ledger()
         .unwrap();
     assert_eq!(result["ledger"], json!("cleared"));
     let after = GuideLedger::load("box-sess-x", Some(hints.path().to_path_buf()));
-    assert!(!after.contains("box-core"), "the card topic is re-armed");
+    assert!(after.contains("box-core"), "the card topic is kept");
     assert!(
         !after.contains("box-readme#aaaa1111/k/bbbb2222"),
         "a readme topic is re-armed"
@@ -2117,7 +2118,7 @@ async fn post_compact_re_arms_the_box_ledger_of_the_cli_session_after_a_clear() 
         .unwrap();
     assert_eq!(result["ledger"], json!("cleared"));
     let after = GuideLedger::load("box-spawn-x", Some(hints.path().to_path_buf()));
-    assert!(!after.contains("box-core"));
+    assert!(after.contains("box-core"));
     assert!(!after.contains("box-readme#aaaa1111/k/bbbb2222"));
 }
 

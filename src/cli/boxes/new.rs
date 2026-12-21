@@ -176,6 +176,7 @@ pub fn list(root: &Path, json: bool) -> Outcome {
         {
             out.push_str(&format!("scratch: made by {SCRATCH_MADE_BY}\n"));
         }
+        out.push_str("rules for a box and its verbs: .codescout/harness.md\n");
         for (entry, reason) in &loaded.broken {
             out.push_str(&format!(
                 "broken: {}: {}\n",

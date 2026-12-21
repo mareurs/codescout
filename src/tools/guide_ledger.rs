@@ -245,17 +245,23 @@ impl GuideLedger {
         self.cli_session = id.filter(|id| !id.is_empty());
     }
 
-    /// Re-arm the printed readmes and the core card in the box ledgers of this conversation:
-    /// `box-<key>` for the ledger's own key, and `box-<id>` for the `cli_session` that the box CLI
-    /// writes under. A compaction and a `/clear` summarize them out of the model's context.
+    /// Re-arm what the box CLI printed in the box ledgers of this conversation: `box-<key>` for
+    /// the ledger's own key, and `box-<id>` for the `cli_session` that the box CLI writes under.
+    /// A compaction summarizes the printed readmes out of the model's context, so they print
+    /// again. The core card does not: an agent that ran `codescout box` before the compaction
+    /// still holds the pattern, and the card in front of its next answer cuts that answer off.
+    /// A `/clear` and the other causes forget both.
     pub fn re_arm_box_ledgers(&self, cause: RearmCause) {
+        let topics: &[&str] = match cause {
+            RearmCause::PostCompact => &[BOX_README_TOPIC],
+            _ => &[BOX_README_TOPIC, BOX_CARD_TOPIC],
+        };
         let mut ids: Vec<&str> = self.key().into_iter().collect();
         ids.extend(self.cli_session.as_deref());
         ids.sort_unstable();
         ids.dedup();
         for id in ids {
-            self.sibling(&format!("box-{id}"))
-                .re_arm(&[BOX_README_TOPIC, BOX_CARD_TOPIC], cause);
+            self.sibling(&format!("box-{id}")).re_arm(topics, cause);
         }
     }
 
@@ -1307,9 +1313,27 @@ mod tests {
         let mut other = GuideLedger::load("box-spawn-a", dir.clone());
         other.insert("box-core".to_string());
         let led = GuideLedger::load("conv-b", dir.clone());
-        led.re_arm_box_ledgers(RearmCause::PostCompact);
+        led.re_arm_box_ledgers(RearmCause::Rekey);
         assert!(!GuideLedger::load("box-conv-b", dir.clone()).contains("box-core"));
         assert!(GuideLedger::load("box-spawn-a", dir).contains("box-core"));
+    }
+
+    #[test]
+    fn a_compaction_re_arms_the_printed_readmes_and_keeps_the_core_card() {
+        let hints = tempfile::tempdir().unwrap();
+        let dir = Some(hints.path().to_path_buf());
+        let mut box_ledger = GuideLedger::load("box-conv-b", dir.clone());
+        box_ledger.insert("box-core".to_string());
+        box_ledger.insert("box-readme#aaaa1111/k/bbbb2222".to_string());
+        box_ledger.insert("another-topic".to_string());
+        GuideLedger::load("conv-b", dir.clone()).re_arm_box_ledgers(RearmCause::PostCompact);
+        let after = GuideLedger::load("box-conv-b", dir);
+        assert!(after.contains("box-core"), "the card is not printed twice");
+        assert!(
+            !after.contains("box-readme#aaaa1111/k/bbbb2222"),
+            "a readme prints again after a compaction"
+        );
+        assert!(after.contains("another-topic"));
     }
 
     #[test]

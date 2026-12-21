@@ -163,6 +163,7 @@ pub const CARD: &str = concat!(
 pub const ROOT_HELP: &str = concat!(
     "Without a key:\n",
     "  codescout box new    make a collection, and its box, from a template (codescout box help new)\n",
+    "  making a box, adding a verb of your own (scripts/<verb>.py)  the rules: .codescout/harness.md\n",
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box changes  entries added, edited, moved or removed since this session last asked (codescout box help changes)\n",
     "  codescout box target  the branch finished work merges into (codescout box help target)\n",
