@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: landed
 title: run_command heartbeat test leaks its sh child, which keeps the gate slot lock after the gate dies
 created: 2026-12-21
 entry_kind: bug
 log:
 - '2026-12-21 open created codescout:0ce94214-127a-4c6c-942a-cb8e0be46caf'
+- '2026-12-21 open -> landed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-21 landed confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 severity: med
 status_since: 2026-12-21
 ---
@@ -17,3 +19,12 @@ status_since: 2026-12-21
 **Evidence (2026-12-21 ~10:30 UTC):** `ps -p 1041302` shows ppid 1038 (systemd --user), elapsed 27:49; `ls -l /proc/1041302/fd` shows `10 -> .../codescout-gate/slot-0.lock`; the folder `codescout-gate-tmp.kYqjnJ` no longer exists.
 
 **Fix direction:** the test's child must not inherit the slot-lock fd (close-on-exec on the lease lock, or the test closes inherited fds), and the loop must end when its folder is gone (`while [ -d <dir> ] && [ ! -e <file> ]`) or have a deadline.
+
+## Fix provenance
+
+- **SHA:** `0549be1e6487291af07107b82da58173c04e8962` (`feat/wave-d-fixes`)
+- **patch-id:** `c3575a07080f5838c584aafa24b1cfcf65e8e2f8`
+
+## Now
+
+Fixed in 0549be1e6 (src/tools/run_command/tests.rs): bounded the heartbeat sh loop by `[ -d <dir> ]` and a 600-iteration cap so an aborted test run cannot leave an immortal sh holding the slot lock. `run_command_heartbeat_emits_progress_text` passed in slot-0; clippy clean.

@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: trackers apply refuses over unrelated dirty files under docs/trackers and its message gives no reason to refuse
 tags:
 - trackers
@@ -9,6 +9,7 @@ entry_kind: friction
 friction_kind: gate-too-strict
 log:
 - '2026-12-21 inbox created codescout:e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4'
+- '2026-12-21 inbox -> fixing codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 session: e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4
 severity: med
 status_since: 2026-12-21
@@ -26,3 +27,7 @@ tool: trackers
 **Recovery:** none in-session; the files belonged to other work and were left alone.
 
 Promoted from a consumer repository's frictions box (filed there 2026-11-26).
+
+## Now
+
+Fix landed in 0549be1e6 on experiments (not pushed, binary not yet rebuilt). Re-verify live after ./scripts/rb.sh and /mcp before closing fixed-verified.

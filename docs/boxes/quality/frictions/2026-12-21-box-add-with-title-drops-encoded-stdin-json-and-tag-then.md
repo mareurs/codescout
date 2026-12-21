@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: box add with --title drops --encoded - stdin JSON and --tag, then files and commits the entry with exit 0 and only a note
 tags:
 - box
@@ -9,6 +9,7 @@ entry_kind: friction
 friction_kind: silent-failure
 log:
 - '2026-12-21 inbox created codescout:e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4'
+- '2026-12-21 inbox -> fixing codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 session: e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4
 severity: med
 status_since: 2026-12-21
@@ -29,3 +30,7 @@ Both seen 2026-12-18 in a consumer repository.
 **Fix wanted (per ADR 2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it):** `add --tag T` sets the tag as `edit --tag` does, and `--encoded -` (or a `-` with stdin piped) reads the JSON from stdin even with `--title`; failing that, refuse with exit 2 and write nothing. A note after an exit-0 commit is easy to miss. Related family: [[2026-12-18-box-verbs-do-not-share-one-vocabulary-292-grammar-refusals]].
 
 Promoted from a consumer repository's frictions box (two entries of 2026-12-18).
+
+## Now
+
+Fix landed in 0549be1e6 on experiments (not pushed, binary not yet rebuilt). Re-verify live after ./scripts/rb.sh and /mcp before closing fixed-verified.

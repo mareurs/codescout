@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: trackers files source has no way to leave README.md and index.md of the folder out of the records
 tags:
 - trackers
@@ -9,6 +9,7 @@ entry_kind: friction
 friction_kind: missing-capability
 log:
 - '2026-12-21 inbox created codescout:e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4'
+- '2026-12-21 inbox -> fixing codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 session: e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4
 severity: low
 status_since: 2026-12-21
@@ -24,3 +25,7 @@ tool: trackers
 **Recovery:** one extra commit moving the two files out before `trackers apply`.
 
 Promoted from a consumer repository's frictions box (filed there 2026-11-27).
+
+## Now
+
+Fix landed in 0549be1e6 on experiments (not pushed, binary not yet rebuilt). Re-verify live after ./scripts/rb.sh and /mcp before closing fixed-verified.
