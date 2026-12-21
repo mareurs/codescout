@@ -3,15 +3,16 @@ kind: entry
 status: in-force
 title: MCP Binary Symlink
 anchors:
-- scripts/rb.sh sha256:7a970f94ac82d6802691edc4a2e067d2344632bb7ccd4d76d4d502ab411b0a14
-- scripts/stale-servers.sh sha256:e252666cc6d5ee3a88634287b8576f6d248a040fb1ab42cd90283de864760d0e
+- scripts/rb.sh sha256:1a2f241e0a9370878ad05b0ed7f15e4272b6e664a104c3adabfee04fff0d7a6d
+- scripts/stale-servers.sh sha256:aa3023e998a8c4f185ddb824f9e49d7f398d9b0e0e5e4ae8d72552bc1c571d99
 created: 2026-11-23
 entry_kind: gotcha
 log:
 - '2026-11-23 in-force created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
 - '2026-11-26 in-force confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
+- '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 revisit_by: 2027-02-21
-status_since: 2026-11-26
+status_since: 2026-12-21
 ---
 
 `~/.cargo/bin/codescout` is a symlink to `target/release/codescout`.
@@ -34,3 +35,7 @@ Stale processes after a rebuild:
 - Probe a code path the fix CHANGED, with a fixture that can fail: a file with `id: <16-hex>` and no `entry_prefix` (pre-fix refuses, post-fix reads). A file with no `id:` succeeds in both worlds.
 - Self-check exists only for indexing: `exe_is_deleted()` (`src/retrieval/index_state.rs`) feeds `guard_stale_binary` (`src/retrieval/sync.rs`), which refuses re-indexing. No envelope advisory exists.
 - [[bug-fix-session-log:F-84]] in `bug-fix-session-log`.
+
+## Reaffirmed
+
+2026-12-21: Checked scripts/rb.sh (8b21ace67 added warn_ungated_rust) and scripts/stale-servers.sh (b2424531a repointed bug paths); symlink, cargo rb, /mcp, and server/mux separation rules are unchanged.

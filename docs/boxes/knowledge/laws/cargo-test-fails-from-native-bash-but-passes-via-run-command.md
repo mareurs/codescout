@@ -3,7 +3,7 @@ kind: entry
 status: in-force
 title: '`cargo test` Fails From Native `Bash` But Passes Via `run_command` — Export `CODESCOUT_EMBEDDER_URL`'
 anchors:
-- src/tools/memory/tests.rs sha256:4a8226b18decd3a12730d5c6b071543138115db4ad9d697eac8eb423f4eafb21
+- src/tools/memory/tests.rs sha256:307dc4f999fc9aada55e20d54cf0a6416df43d3f631a58008d28f4d40430f949
 - docs/issues/archive/2026-08-27-cargo-test-fails-from-bash-passes-via-run-command.md sha256:bf5d2587b997e770353e528b7046f0f370e86145f8aa576f36286c183aa59afd
 created: 2026-11-23
 entry_kind: gotcha
@@ -11,8 +11,9 @@ log:
 - '2026-11-23 in-force created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
 - '2026-11-26 in-force confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
 - '2026-11-27 in-force confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
+- '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 revisit_by: 2027-02-21
-status_since: 2026-11-27
+status_since: 2026-12-21
 ---
 
 RESOLVED 2026-08-28. Root cause: stale `CODESCOUT_EMBED_MODEL=all-minilm` / `CODESCOUT_EMBED_URL=…:48080/v1` in the `settings.json` `env` of the `-sdd` and `-kat` profiles. `~/.claude` was already correct.
@@ -50,3 +51,5 @@ CONCLUDED 2026-09-20, re-checked 2026-11-28: native `Bash`, `Write` and `Edit` a
 ## Reaffirmed
 
 2026-11-27: 2026-11-28: checked at the bytes. The test holds: write_and_read_roundtrip in src/tools/memory/tests.rs asserts the status only, so a warning from an unreachable embedder does not fail it, and the freshness-metadata commit (5e2766cef) did not change that. apply_embed_overrides exists (src/config/project.rs:878), and ~/.cargo/config.toml still carries the [env] fallback for CODESCOUT_EMBEDDER_URL. Two statements were out of date and are corrected: ~/.claude/settings.json now sets the correct CODESCOUT_EMBEDDER_* variables (URL http://127.0.0.1:48081) while the other four profiles set none, and the block of native Bash, Write and Edit comes from the pre-tool-guard hook, not from permissions.deny. Not re-run: the failing cargo test itself.
+
+2026-12-21: Checked src/tools/memory/tests.rs: write_and_read_roundtrip still asserts on status only so a warning from an unreachable embedder does not fail the test.
