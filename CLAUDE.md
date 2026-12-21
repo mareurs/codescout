@@ -26,7 +26,7 @@ A line stays only if a session that opens no other doc would act wrongly without
 
 ## Development Commands
 
-**Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a leased `target/`, before completing any task.** Use `--check` without identity; [[harness-neutral-session-context|context/modes]]. Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once per release ([[release]]). [[gate-ordering|Order and limits]]. Release: `./scripts/rb.sh`, then `/mcp` (memory `development-commands`).
+**Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a leased `target/`, before completing any task.** Use `--check` without identity; [[harness-neutral-session-context|context/modes]]. Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once per release ([[release]]). [[gate-ordering|Order and limits]]. Release: `./scripts/rb.sh`, then `/mcp` ([[development-commands]] in `memories/core`).
 
 ## Testing Discipline — what a green suite is evidence for
 
@@ -38,7 +38,7 @@ Write trackers, issues, bugs, memories, prompts and every other text of this rep
 
 ## Git Workflow
 
-Work in a linked worktree (`.worktrees/<name>`) unless it is one doc edit: `experiments` is busy, and its one index sweeps staged or uncommitted work into a peer's commit. Commit your own finished work at once; do not ask. Push only when asked. Branch policy, release, citing a fix, commit and push rules → [`docs/RELEASE.md`](docs/RELEASE.md); the commit sequence → [`docs/conventions/shared-checkout-commit-sequence.md`](docs/conventions/shared-checkout-commit-sequence.md). Commit style → memory `conventions`; cross-repo citations → memory `gotchas`.
+Work in a linked worktree (`.worktrees/<name>`) unless it is one doc edit: `experiments` is busy, and its one index sweeps staged or uncommitted work into a peer's commit. Commit your own finished work at once; do not ask. Push only when asked. Branch policy, release, citing a fix, commit and push rules → [`docs/RELEASE.md`](docs/RELEASE.md); the commit sequence → [`docs/conventions/shared-checkout-commit-sequence.md`](docs/conventions/shared-checkout-commit-sequence.md). Commit style → [[conventions]] (`memories/core`); cross-repo citations → [[cross-repo-commit-references]] (`knowledge/laws`).
 
 ## Reaching a Peer Session — address by scope, not by the list you were handed
 

@@ -2,7 +2,7 @@
 
 The full Git workflow for codescout. `CLAUDE.md` carries only Branch Strategy
 essentials + a pointer here. SHA-citation and cross-repo-prefix discipline live
-in memory `gotchas`.
+in `knowledge/laws` ([[cherry-pick-sha-discipline]], [[cross-repo-commit-references]]).
 
 ## Branch Strategy
 
@@ -266,7 +266,7 @@ and any of them is the fix. `git log master --oneline --grep="<subject prefix>"`
 weaker fallback — measured 2026-08-19, subject-keyword probes returned between 2 and 153
 candidates, which is a search rather than a lookup.
 
-This applies to **every SHA-citing surface** — tracker entries (F-N / W-N / U-N / H-N / R-N), `doc(action="event_create")` `anchor_commit` / `also_mutates`, `docs/issues/<bug>.md` Fix sections, ADRs. The concise rule + the cross-repo `<repo>:<sha>` prefix convention live in memory `gotchas` (Cherry-Pick SHA Discipline, Cross-Repo Commit References).
+This applies to **every SHA-citing surface** — tracker entries (F-N / W-N / U-N / H-N / R-N), `doc(action="event_create")` `anchor_commit` / `also_mutates`, `docs/issues/<bug>.md` Fix sections, ADRs. The concise rule + the cross-repo `<repo>:<sha>` prefix convention live in `knowledge/laws` ([[cherry-pick-sha-discipline]], [[cross-repo-commit-references]]).
 
 ## Large-Cohort Promotion (Fast-Forward)
 
