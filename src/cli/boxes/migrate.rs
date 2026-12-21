@@ -122,18 +122,6 @@ pub(super) fn is_migrate(args: &BoxArgs) -> bool {
     args.key.as_deref() == Some("migrate")
 }
 
-/// Whether the call asks for the help of `migrate`: `--help` the parser took, or `--help` or `-h`
-/// among the words after it. Every spelling is one request.
-pub(super) fn asks_for_help(args: &BoxArgs) -> bool {
-    is_migrate(args)
-        && (args.help
-            || args
-                .verb
-                .iter()
-                .chain(args.args.iter())
-                .any(|a| super::is_help_word(a)))
-}
-
 /// The refusal text for the old folders `found`: the line the tests compare, then what was found.
 pub(crate) fn refusal_text(found: &[String]) -> String {
     let first = found.first().map_or("", String::as_str);

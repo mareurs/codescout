@@ -79,18 +79,6 @@ pub(super) fn is_mv(args: &BoxArgs) -> bool {
     args.key.as_deref() == Some("mv")
 }
 
-/// Whether the call asks for the help of `mv`: `--help` the parser took, or `--help` or `-h`
-/// among the words after it.
-pub(super) fn asks_for_help(args: &BoxArgs) -> bool {
-    is_mv(args)
-        && (args.help
-            || args
-                .verb
-                .iter()
-                .chain(args.args.iter())
-                .any(|a| super::is_help_word(a)))
-}
-
 /// Run `codescout box mv`.
 pub(super) async fn mv_run(args: &BoxArgs, cwd: &Path) -> Evaluated {
     let json = super::wants_json(args);

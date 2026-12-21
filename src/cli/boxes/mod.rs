@@ -773,6 +773,20 @@ pub(super) fn is_help_word(word: &str) -> bool {
     matches!(word, "--help" | "-h")
 }
 
+/// Whether the call is the command `key` (a key of the binary with no box: `new`, `migrate`, `mv`,
+/// `decisions`, `timeline`, `changes`) and asks for its help: the `--help` the parser took, or a
+/// help word in the verb position or among the arguments after it. Every spelling is one request.
+/// This is the one rule of those six commands; each one's usage and each one's usage row follow it.
+fn asks_for_help_of(args: &BoxArgs, key: &str) -> bool {
+    args.key.as_deref() == Some(key)
+        && (args.help
+            || args
+                .verb
+                .iter()
+                .chain(args.args.iter())
+                .any(|a| is_help_word(a)))
+}
+
 /// One typed call, read once. The dispatch ([`show`]), the answer ([`answer_of`]), the JSON switch
 /// ([`wants_json`]), the help request ([`asks_for_help`]) and the usage row ([`usage_input`]) each
 /// read a field of this value, so the rules that tell what the call is live here and nowhere else:
@@ -800,15 +814,9 @@ impl Call {
         let asks_for_help = args.help || core_verb && args.args.iter().any(|a| is_help_word(a));
         let json =
             args.json || (root_command || core_verb) && args.args.iter().any(|a| a == "--json");
-        let help_of = match args.key.as_deref() {
-            Some("new") if new_asks_for_help(args) => Some("new"),
-            Some("migrate") if migrate::asks_for_help(args) => Some("migrate"),
-            Some("mv") if mv::asks_for_help(args) => Some("mv"),
-            Some("decisions") if root_view_asks_for_help(args) => Some("decisions"),
-            Some("timeline") if root_view_asks_for_help(args) => Some("timeline"),
-            Some("changes") if changes::asks_for_help(args) => Some("changes"),
-            _ => None,
-        };
+        let help_of = ["new", "migrate", "mv", "decisions", "timeline", "changes"]
+            .into_iter()
+            .find(|key| asks_for_help_of(args, key));
         let answer = if root_command || asks_for_help {
             Answer::Whole
         } else {
@@ -917,15 +925,6 @@ fn is_root_command(args: &BoxArgs) -> bool {
     )
 }
 
-/// Whether the call asks for the help of a root view: the key is `decisions` or `timeline` and a
-/// `--help` the parser took, or a `--help` or `-h` among the arguments after it.
-fn root_view_asks_for_help(args: &BoxArgs) -> bool {
-    matches!(args.key.as_deref(), Some("decisions" | "timeline"))
-        && (args.help
-            || args.verb.as_deref().is_some_and(is_help_word)
-            || args.args.iter().any(|a| is_help_word(a)))
-}
-
 /// The arguments of a root view: the word the parser took as the verb, then the rest. With no box
 /// key in the way, the first argument (`--at`, `--since`) lands in the verb position.
 fn root_view_args(args: &BoxArgs, verb: Option<&str>) -> Vec<String> {
@@ -933,14 +932,6 @@ fn root_view_args(args: &BoxArgs, verb: Option<&str>) -> Vec<String> {
         .into_iter()
         .chain(args.args.iter().cloned())
         .collect()
-}
-
-/// Whether the call asks for the help of `codescout box new`: the key is `new` and a `--help` the
-/// parser took, or a `--help` or `-h` among the arguments after it. `new` is reserved at the key
-/// position only, so this is `false` for a box's verb `new`. Every spelling is one request: the
-/// answer is the usage, the row of the usage log is `help` of `new`, and nothing is made.
-fn new_asks_for_help(args: &BoxArgs) -> bool {
-    args.key.as_deref() == Some("new") && (args.help || args.args.iter().any(|a| is_help_word(a)))
 }
 
 /// How a call prints its answer, which decides where the core card goes.
@@ -1178,9 +1169,9 @@ fn evaluate_run(
     }
 }
 /// Whether the call makes a box: the key is `new`, a template follows, and it is not a request for
-/// the help of `new` (any spelling of that is [`new_asks_for_help`], and makes nothing).
+/// the help of `new` (any spelling of that is [`asks_for_help_of`], and makes nothing).
 fn is_make(args: &BoxArgs) -> bool {
-    args.key.as_deref() == Some("new") && args.verb.is_some() && !new_asks_for_help(args)
+    args.key.as_deref() == Some("new") && args.verb.is_some() && !asks_for_help_of(args, "new")
 }
 
 /// [`evaluate_run`] for a make, which is async because it goes through the `doc` door. It takes the
@@ -2613,46 +2604,22 @@ mod tests {
     fn every_decider_reads_both_help_words_in_the_verb_and_among_the_arguments() {
         let call =
             |key: &str, verb: Option<&str>, rest: &[&str]| args_of(Some(key), verb, rest, false);
+        // The six commands of the binary that take no box read one rule: `asks_for_help_of`.
+        let of = |key: &str, verb: Option<&str>, rest: &[&str]| {
+            asks_for_help_of(&call(key, verb, rest), key)
+        };
         for word in ["--help", "-h"] {
-            // After the verb.
             assert!(
                 asks_for_help(&call("quality", Some("show"), &[word])),
                 "{word}"
             );
-            assert!(
-                migrate::asks_for_help(&call("migrate", Some("x"), &[word])),
-                "{word}"
-            );
-            assert!(mv::asks_for_help(&call("mv", Some("a"), &[word])), "{word}");
-            assert!(
-                changes::asks_for_help(&call("changes", Some("--since"), &["d", word])),
-                "{word}"
-            );
-            assert!(
-                new_asks_for_help(&call("new", Some("worklog"), &[word])),
-                "{word}"
-            );
-            for view in ["decisions", "timeline"] {
-                assert!(
-                    root_view_asks_for_help(&call(view, Some("x"), &[word])),
-                    "{view} {word}"
-                );
+            for key in ["migrate", "mv", "new", "decisions", "timeline", "changes"] {
+                // After the verb.
+                assert!(of(key, Some("x"), &[word]), "{key} {word}");
+                assert!(of(key, Some("x"), &["d", word]), "{key} {word}");
                 // In the verb position.
-                assert!(
-                    root_view_asks_for_help(&call(view, Some(word), &[])),
-                    "{view} {word}"
-                );
+                assert!(of(key, Some(word), &[]), "{key} {word}");
             }
-            // In the verb position.
-            assert!(
-                migrate::asks_for_help(&call("migrate", Some(word), &[])),
-                "{word}"
-            );
-            assert!(mv::asks_for_help(&call("mv", Some(word), &[])), "{word}");
-            assert!(
-                changes::asks_for_help(&call("changes", Some(word), &[])),
-                "{word}"
-            );
         }
         // The control: no help word, no help.
         // The word `help` among the arguments is a word of the call (a search for it, a title),
@@ -2662,47 +2629,23 @@ mod tests {
                 !asks_for_help(&call("quality", Some("find"), &[word])),
                 "{word}"
             );
-            assert!(
-                !migrate::asks_for_help(&call("migrate", Some("x"), &[word])),
-                "{word}"
-            );
-            assert!(
-                !mv::asks_for_help(&call("mv", Some("a"), &[word])),
-                "{word}"
-            );
-            assert!(
-                !changes::asks_for_help(&call("changes", Some("--since"), &[word])),
-                "{word}"
-            );
-            assert!(
-                !new_asks_for_help(&call("new", Some("worklog"), &[word])),
-                "{word}"
-            );
-            for view in ["decisions", "timeline"] {
-                assert!(
-                    !root_view_asks_for_help(&call(view, Some("x"), &[word])),
-                    "{view} {word}"
-                );
+            for key in ["migrate", "mv", "new", "decisions", "timeline", "changes"] {
+                assert!(!of(key, Some("x"), &[word]), "{key} {word}");
             }
         }
         assert!(!asks_for_help(&call("quality", Some("show"), &["x"])));
-        assert!(!migrate::asks_for_help(&call("migrate", Some("x"), &["y"])));
-        assert!(!mv::asks_for_help(&call("mv", Some("a"), &["b"])));
-        assert!(!changes::asks_for_help(&call(
-            "changes",
-            Some("--since"),
-            &["d"]
-        )));
-        assert!(!new_asks_for_help(&call("new", Some("worklog"), &["x"])));
-        assert!(!root_view_asks_for_help(&call(
-            "decisions",
-            Some("x"),
-            &["y"]
-        )));
+        for key in ["migrate", "mv", "new", "decisions", "timeline", "changes"] {
+            assert!(!of(key, Some("x"), &["y"]), "{key}");
+        }
+        // Another key is never the command's own help, whatever the words say.
+        assert!(!asks_for_help_of(
+            &call("quality", Some("x"), &["-h"]),
+            "mv"
+        ));
     }
 
-    /// The deciders of one call ([`asks_for_help`], [`new_asks_for_help`], [`wants_json`],
-    /// [`usage_input`], and the help rules of `mv`, `migrate` and the root views) each classify
+    /// The deciders of one call ([`asks_for_help`], [`asks_for_help_of`], [`wants_json`] and
+    /// [`usage_input`]) each classify
     /// the same `BoxArgs`. For every form a user can type for help, with `--json` in each place it
     /// can stand, the call must print help exactly when its usage row says `help`, print JSON
     /// exactly when it was asked for JSON, and never record the `--json` in the row.
@@ -4245,7 +4188,7 @@ mod tests {
         assert_eq!(some.stdout, "Makes a new thing.\n");
     }
 
-    // mutation: drop `!new_asks_for_help(args)` from `is_make`: `new worklog x --title T -h` would
+    // mutation: drop `!asks_for_help_of(args, "new")` from `is_make`: `new worklog x --title T -h` would
     // make the box `x` (the binary test `every_way_to_ask_for_the_help_of_new_after_its_arguments_makes_nothing`
     // reads the same guard through the real make path).
     #[test]
