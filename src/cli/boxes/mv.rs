@@ -14,9 +14,11 @@
 //! repository, so it is left as it is.
 //!
 //! Without `--apply` it plans and prints, and writes nothing. With `--apply` it takes the
-//! project write lock, plans again, refuses while a path it writes holds uncommitted changes, writes
-//! the rewrites first, then moves the folder, so a run that stops is finished by running it again.
-//! It commits nothing: it prints the commit line, and refreshes the derived index.
+//! project write lock, refuses unless the checkout is at the tip of the target branch (see
+//! [`super::moves::move_allowed`]), plans again, refuses while a path it writes holds uncommitted
+//! changes, writes the rewrites first, then moves the folder, so a run that stops is finished by
+//! running it again, and appends the move to `docs/boxes/moves.toml`. It commits nothing: it
+//! prints the commit line, and refreshes the derived index.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -25,13 +27,15 @@ use anyhow::{Context, Result};
 use serde_json::json;
 
 use super::migrate::{
-    commit_line_for, dirty_paths, fields, git, lock, named, refresh_derived, refused, Touched,
+    commit_line_for, dirty_paths, fields, git, lock, named, refresh_derived, refused,
+    remove_empty_tree, Touched,
 };
+use super::moves::{self, move_id, MoveRecord, MOVES_FILE};
 use super::names::{is_root_ledger, STATE_DIR};
 use super::roles::ROLES_FILE;
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
-use crate::librarian::identity::key::Key;
+use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::librarian::lifecycle::address::{parse_target, Address, CollectionPath, Target};
 use crate::librarian::lifecycle::collection::resolve;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
@@ -47,6 +51,10 @@ pub const MV_USAGE: &str = concat!(
     "  <to>    <box>/<collection> (the collection is renamed), or a box (it keeps its path).\n",
     "  A dry run (the default) lists what would change and writes nothing. --apply writes,\n",
     "  commits nothing, and prints the commit line.\n",
+    "--apply appends the move (id, from, to, date) to docs/boxes/moves.toml.\n",
+    "It runs only from the tip of the target branch (codescout box target): each commit beyond it\n",
+    "is a box commit (paths under docs/boxes/ or .codescout/, and .md files elsewhere when it\n",
+    "changes docs/boxes/moves.toml). No target branch, no limit.\n",
     "It moves the folder and its state folder and makes the destination box when it is new.\n",
     "A group folder the move leaves empty is removed. A source box left with only a generated\n",
     "readme stub loses that stub. Other readmes are kept.\n",
@@ -73,6 +81,9 @@ const MAX_READ: u64 = 2_000_000;
 
 /// How many files a dry run names before it counts the rest.
 const SHOWN: usize = 10;
+
+/// Why a line of a frontmatter that names the old place is listed by hand.
+pub(super) const IN_FRONTMATTER: &str = "in frontmatter";
 
 /// Whether the call is `codescout box mv`.
 pub(super) fn is_mv(args: &BoxArgs) -> bool {
@@ -131,18 +142,18 @@ fn options(words: &[String]) -> Result<Options, String> {
 }
 
 /// One file the move rewrites.
-struct Edit {
-    rel: String,
+pub(super) struct Edit {
+    pub(super) rel: String,
     text: String,
-    count: usize,
+    pub(super) count: usize,
 }
 
 /// What a run would do.
-struct Plan {
-    from: Address,
-    to: Address,
+pub(super) struct Plan {
+    pub(super) from: Address,
+    pub(super) to: Address,
     /// The readme of the destination box, when the box is new.
-    box_made: Option<String>,
+    pub(super) box_made: Option<String>,
     /// The group folders of the source path that the move leaves empty, deepest first.
     groups_removed: Vec<String>,
     /// The generated readme stub of the source box, when nothing else is left in it.
@@ -150,14 +161,15 @@ struct Plan {
     /// The readme kept because it does not match a generated stub.
     box_kept: Option<String>,
     /// The state folder, from and to, when the source has one.
-    state: Option<(String, String)>,
-    edits: Vec<Edit>,
-    by_hand: Vec<(String, String)>,
+    pub(super) state: Option<(String, String)>,
+    pub(super) edits: Vec<Edit>,
+    /// A place (`path`, or `path:line` for a line of a frontmatter) and why it is left by hand.
+    pub(super) by_hand: Vec<(String, String)>,
 }
 
 impl Plan {
     /// The folders and files the apply writes, moves or removes, for the dirty check.
-    fn touched(&self) -> Touched {
+    pub(super) fn touched(&self) -> Touched {
         let mut touched = Touched::default();
         touched.dirs.insert(self.from.dir());
         touched.dirs.insert(self.to.dir());
@@ -166,6 +178,7 @@ impl Plan {
             .extend(self.edits.iter().map(|e| e.rel.clone()));
         touched.files.extend(self.box_made.iter().cloned());
         touched.files.extend(self.box_removed.iter().cloned());
+        touched.files.insert(MOVES_FILE.to_string());
         touched
     }
 }
@@ -219,8 +232,133 @@ fn emptied_groups(root: &Path, from: &Address, to: &Address) -> Vec<String> {
     removed
 }
 
+/// The files below the folder `dir`, as paths relative to it with `/`, sorted; none when it cannot
+/// be read. A symbolic link is a file: a linked folder is not entered.
+pub(super) fn files_below(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = format!("{prefix}{name}");
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                walk(&entry.path(), &format!("{rel}/"), out);
+            } else {
+                out.push(rel);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out);
+    out.sort();
+    out
+}
+
+/// Whether `source` and `target` are two regular files of the same bytes, so a folder that moves
+/// into a folder that holds its file may keep one copy. A symbolic link is never one.
+pub(super) fn same_file(source: &Path, target: &Path) -> bool {
+    let regular = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    regular(source)
+        && regular(target)
+        && matches!(
+            (std::fs::read(source), std::fs::read(target)),
+            (Ok(a), Ok(b)) if a == b
+        )
+}
+
+/// The refusal of a move of the folder `from` into the folder `to` that exists, when a file is
+/// in both with other bytes (each named by its path in `to`).
+fn refuse_shared_files(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let theirs: BTreeSet<String> = files_below(&root.join(to)).into_iter().collect();
+    let both: Vec<String> = files_below(&root.join(from))
+        .into_iter()
+        .filter(|f| theirs.contains(f))
+        .filter(|f| !same_file(&root.join(from).join(f), &root.join(to).join(f)))
+        .map(|f| format!("{to}/{f}"))
+        .collect();
+    if both.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} file(s) of {from} are in {to} too: {}; rename or remove one side, then run it again",
+        both.len(),
+        named(&both)
+    ))
+}
+
+/// Move the folder `from` to `to` (both relative to `root`): one rename when `to` is not there,
+/// else file by file into it in name order, the collection's readme (any case) last (a file already
+/// there is never overwritten; one of the same bytes stays, and the copy in `from` goes), and the
+/// folders of `from` it empties go.
+fn move_folder(root: &Path, from: &str, to: &str) -> Result<()> {
+    let (source, target) = (root.join(from), root.join(to));
+    if !target.exists() {
+        return std::fs::rename(&source, &target)
+            .with_context(|| format!("cannot move {from} to {to}"));
+    }
+    // The readme goes last: a move that stops part way leaves the collection at its old address,
+    // so a re-run finds it and moves the rest.
+    let (readme, mut files): (Vec<String>, Vec<String>) = files_below(&source)
+        .into_iter()
+        .partition(|f| !f.contains('/') && is_folder_index(f));
+    files.extend(readme);
+    for rel in files {
+        let dest = target.join(&rel);
+        if std::fs::symlink_metadata(&dest).is_ok() {
+            if same_file(&source.join(&rel), &dest) {
+                std::fs::remove_file(source.join(&rel))
+                    .with_context(|| format!("cannot remove {from}/{rel}"))?;
+                continue;
+            }
+            anyhow::bail!("{to}/{rel} exists: it is not overwritten");
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).with_context(|| format!("cannot make {to}/{rel}"))?;
+        }
+        std::fs::rename(source.join(&rel), &dest)
+            .with_context(|| format!("cannot move {from}/{rel} to {to}/{rel}"))?;
+    }
+    remove_empty_tree(&source);
+    Ok(())
+}
+
+/// Old and new texts, each pair one rewrite.
+type Pairs = Vec<(String, String)>;
+
+/// What a move from `from` to `to` rewrites: the path and the address, and the readme key when it
+/// changes.
+fn rewrite_pairs(from: &Address, to: &Address) -> (Pairs, Pairs) {
+    let paths = vec![(from.dir(), to.dir()), (from.to_string(), to.to_string())];
+    let keys = if from.readme_key() == to.readme_key() {
+        Vec::new()
+    } else {
+        vec![(from.readme_key().to_string(), to.readme_key().to_string())]
+    };
+    (paths, keys)
+}
+
+/// Whether `text` names the place of `from` in a way a move to `to` rewrites or lists by hand.
+pub(super) fn mentions(text: &str, from: &Address, to: &Address) -> bool {
+    let (paths, keys) = rewrite_pairs(from, to);
+    let found = rewrite_body(text, &paths, &keys);
+    found.count > 0 || !found.frontmatter_lines.is_empty()
+}
+
 /// Read the call and the checkout into a plan, or the one-line reason it cannot be one.
 fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
+    plan_scoped(root, from_arg, to_arg, None)
+}
+
+/// [`plan`], or with `scope` the plan of a replay (`box relayout`): it reads only the files of
+/// `scope` for a mention, and a destination that exists takes the files of the source one by one,
+/// refused when a file is on both sides.
+pub(super) fn plan_scoped(
+    root: &Path,
+    from_arg: &str,
+    to_arg: &str,
+    scope: Option<&BTreeSet<String>>,
+) -> Result<Plan, String> {
     let from = resolve(root, from_arg).map_err(|e| format!("{from_arg}: {e}"))?;
     let to = match parse_target(to_arg)? {
         Target::Address(address) => address,
@@ -242,8 +380,12 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
             return Err(format!("{name} is a word box reserves: use another name"));
         }
     }
-    if root.join(to.dir()).exists() {
+    let into_existing = root.join(to.dir()).exists();
+    if into_existing && scope.is_none() {
         return Err(format!("{} exists: it is not overwritten", to.dir()));
+    }
+    if into_existing {
+        refuse_shared_files(root, &from.dir(), &to.dir())?;
     }
     // A folder is a collection or a group, never both: nothing moves below a readme.
     if let Some(parent) = collection_above(root, &to) {
@@ -294,22 +436,26 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
         .join(&state_from)
         .is_dir()
         .then_some((state_from, state_to));
-    if let Some((_, to_state)) = &state {
+    if let Some((from_state, to_state)) = &state {
         if root.join(to_state).exists() {
-            return Err(format!("{to_state} exists: it is not overwritten"));
+            if scope.is_none() {
+                return Err(format!("{to_state} exists: it is not overwritten"));
+            }
+            refuse_shared_files(root, from_state, to_state)?;
         }
     }
 
-    let paths = vec![(from.dir(), to.dir()), (from.to_string(), to.to_string())];
-    let keys = if from.readme_key() == to.readme_key() {
-        Vec::new()
-    } else {
-        vec![(from.readme_key().to_string(), to.readme_key().to_string())]
-    };
+    let (paths, keys) = rewrite_pairs(&from, &to);
     let mut edits = Vec::new();
     let mut by_hand = Vec::new();
-    let listed = git(root, &["ls-files", "-z"]).map_err(|e| one_line(&e))?;
-    for path in fields(&listed).into_iter().flatten() {
+    let read: Vec<String> = match scope {
+        Some(scope) => scope.iter().cloned().collect(),
+        None => {
+            let listed = git(root, &["ls-files", "-z"]).map_err(|e| one_line(&e))?;
+            fields(&listed).into_iter().flatten().collect()
+        }
+    };
+    for path in read {
         if SKIP.iter().any(|s| path.starts_with(s)) {
             continue;
         }
@@ -327,7 +473,7 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
         let mut found = rewrite_body(&text, &paths, &keys);
         if markdown {
             for line in &found.frontmatter_lines {
-                by_hand.push((format!("{path}:{line}"), "in frontmatter".to_string()));
+                by_hand.push((format!("{path}:{line}"), IN_FRONTMATTER.to_string()));
             }
             let foreign = keep_foreign_lines(&text, &mut found, &paths, &keys);
             for line in foreign {
@@ -452,7 +598,7 @@ fn keep_foreign_lines(
 }
 
 /// Write the plan: the rewrites first (a rerun finds them done), then the moves.
-fn apply(root: &Path, plan: &Plan) -> Result<()> {
+pub(super) fn apply(root: &Path, plan: &Plan) -> Result<()> {
     for edit in &plan.edits {
         std::fs::write(root.join(&edit.rel), &edit.text)
             .with_context(|| format!("cannot write {}", edit.rel))?;
@@ -465,14 +611,12 @@ fn apply(root: &Path, plan: &Plan) -> Result<()> {
         std::fs::write(root.join(readme), box_readme(plan.to.box_key.as_str()))
             .with_context(|| format!("cannot write {readme}"))?;
     }
-    std::fs::rename(root.join(plan.from.dir()), &target)
-        .with_context(|| format!("cannot move {} to {}", plan.from.dir(), plan.to.dir()))?;
+    move_folder(root, &plan.from.dir(), &plan.to.dir())?;
     if let Some((from, to)) = &plan.state {
-        let to = root.join(to);
-        if let Some(parent) = to.parent() {
+        if let Some(parent) = root.join(to).parent() {
             std::fs::create_dir_all(parent).context("cannot make the state folder")?;
         }
-        std::fs::rename(root.join(from), &to).with_context(|| format!("cannot move {from}"))?;
+        move_folder(root, from, to)?;
     }
     // `remove_dir` takes an empty folder only: a group that gained a file since the plan stays.
     for group in &plan.groups_removed {
@@ -521,6 +665,19 @@ pub(super) async fn mv(root: &Path, words: &[String], help: bool, json: bool) ->
         Ok(guard) => guard,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
+    // A move is made from the tip of the target branch: a branch that carries code would carry
+    // the move into the target's history out of step with the code.
+    match moves::move_allowed(root) {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => return super::not_done(json, &why),
+        Err(e) => return super::not_done(json, &one_line(&e)),
+    }
+    // A map that does not parse stays as it is, so it is refused before anything moves. The new
+    // record's index is the count of the records before it.
+    let index = match moves::read_map(root) {
+        Ok(recs) => recs.len(),
+        Err(e) => return super::not_done(json, &one_line(&e)),
+    };
     // The lock is held: plan again, so the plan is of the files as they stand now.
     let planned = match plan(root, from, to) {
         Ok(planned) => planned,
@@ -561,6 +718,23 @@ pub(super) async fn mv(root: &Path, words: &[String], help: bool, json: bool) ->
             format!("{}\n", json!({"done": false, "failed": reason}))
         } else {
             format!("failed: {reason}\nwhat was written stays; run codescout box mv again: it takes up where this run stopped\n")
+        };
+        return Outcome { code: 1, stdout };
+    }
+    let date = chrono::Utc::now().date_naive();
+    let (from, to) = (planned.from.to_string(), planned.to.to_string());
+    let record = MoveRecord {
+        id: move_id(index, &from, &to, date),
+        from,
+        to,
+        date,
+    };
+    if let Err(e) = moves::append_move(root, &record) {
+        let reason = format!("{e:#}");
+        let stdout = if json {
+            format!("{}\n", json!({"done": false, "failed": reason}))
+        } else {
+            format!("failed: the move is done, and {MOVES_FILE} has no record of it: {reason}\nadd this record by hand:\n[[move]]\nid = \"{}\"\nfrom = \"{}\"\nto = \"{}\"\ndate = \"{}\"\n", record.id, record.from, record.to, record.date)
         };
         return Outcome { code: 1, stdout };
     }
@@ -675,7 +849,8 @@ fn render(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use super::super::target;
     use super::*;
 
     fn sh(root: &Path, args: &[&str]) {
@@ -693,7 +868,7 @@ mod tests {
         );
     }
 
-    fn put(root: &Path, rel: &str, text: &str) {
+    pub(in crate::cli::boxes) fn put(root: &Path, rel: &str, text: &str) {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -705,6 +880,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let r = dir.path();
         sh(r, &["init", "-q"]);
+        fill(r, second_collection);
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-q", "-m", "fixture"]);
+        dir
+    }
+
+    /// The files of [`fixture`] in the repository `r`, written and not committed.
+    pub(in crate::cli::boxes) fn fill(r: &Path, second_collection: bool) {
         put(
             r,
             "docs/boxes/runtime/readme.md",
@@ -757,11 +940,34 @@ mod tests {
             "src/x.rs",
             "const P: &str = \"docs/boxes/runtime/recon\";\n",
         );
+        put(
+            r,
+            "CLAUDE.md",
+            "See [[runtime-recon]], runtime/recon and [[runtime-probes]], runtime/probes.\n",
+        );
         put(r, ".codescout/audit/log.md", "docs/boxes/runtime/recon\n");
         put(r, ".codescout/box/state/runtime/recon/state.json", "{}");
+    }
+
+    /// [`fixture`] in a repository whose `origin/HEAD` names the branch `dev` (the target), with
+    /// the local `dev` at the committed fixture, and the checkout on `main`.
+    fn on_target(second_collection: bool) -> target::tests::Fixture {
+        let f = target::tests::fixture(true, true, None);
+        fill(f.t.repo.path(), second_collection);
+        f.t.g(&["add", "-A"]);
+        f.t.g(&["commit", "-q", "-m", "layout"]);
+        f.t.g(&["branch", "-f", "dev", "HEAD"]);
+        f
+    }
+
+    /// Commit everything in `r` (the commit line of a move, by hand).
+    pub(in crate::cli::boxes) fn commit_all(r: &Path, message: &str) {
         sh(r, &["add", "-A"]);
-        sh(r, &["commit", "-q", "-m", "fixture"]);
-        dir
+        sh(r, &["commit", "-q", "-m", message]);
+    }
+
+    fn records(r: &Path) -> Vec<MoveRecord> {
+        moves::parse_moves(&read(r, MOVES_FILE)).unwrap()
     }
 
     async fn run(root: &Path, words: &[&str]) -> Outcome {
@@ -769,7 +975,7 @@ mod tests {
         mv(root, &words, false, false).await
     }
 
-    fn read(root: &Path, rel: &str) -> String {
+    pub(in crate::cli::boxes) fn read(root: &Path, rel: &str) -> String {
         std::fs::read_to_string(root.join(rel)).unwrap()
     }
 
@@ -957,10 +1163,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 ".codescout/box/roles.toml",
+                "CLAUDE.md",
                 "docs/boxes/codescout/readme.md",
                 "docs/boxes/codescout/recon/e1.md",
                 "docs/boxes/codescout/recon/e2.md",
                 "docs/boxes/codescout/recon/readme.md",
+                "docs/boxes/moves.toml",
                 "docs/boxes/quality/bugs/b1.md",
                 "docs/boxes/runtime/readme.md",
                 "docs/boxes/runtime/recon/e1.md",
@@ -1335,6 +1543,231 @@ mod tests {
         assert!(out.stdout.contains("uncommitted"), "{}", out.stdout);
         assert_eq!(read(r, path), edited, "nothing was written");
         assert!(r.join("docs/boxes/runtime/recon").is_dir());
+    }
+
+    // mutation: the record is not written, holds a short address, or its id is not the move's.
+    #[tokio::test]
+    async fn apply_appends_one_record_with_full_addresses() {
+        let dir = fixture(false);
+        let r = dir.path();
+        let before = chrono::Utc::now().date_naive();
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        let after = chrono::Utc::now().date_naive();
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let recs = records(r);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        let rec = &recs[0];
+        assert_eq!(rec.from, "runtime/recon");
+        assert_eq!(
+            rec.to, "codescout/recon",
+            "the box-only destination is resolved"
+        );
+        assert!(rec.date == before || rec.date == after, "{}", rec.date);
+        assert_eq!(rec.id, move_id(0, &rec.from, &rec.to, rec.date));
+        let commit = out
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("commit: "))
+            .unwrap_or_else(|| panic!("{}", out.stdout));
+        assert!(commit.contains("docs/boxes/moves.toml"), "{commit}");
+    }
+
+    // mutation: a dry run writes the record, or makes the file.
+    #[tokio::test]
+    async fn a_dry_run_writes_no_record() {
+        let dir = fixture(false);
+        let r = dir.path();
+        let out = run(r, &["runtime/recon", "codescout"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(!r.join(MOVES_FILE).exists());
+    }
+
+    // mutation: the second record replaces the first, a group is left out of an address, or the
+    // second id is made with the index of the first.
+    #[tokio::test]
+    async fn a_second_move_appends_after_the_first() {
+        let dir = fixture(false);
+        let r = dir.path();
+        let out = run(r, &["runtime/recon", "runtime/ops/recon", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        commit_all(r, "first move");
+        let out = run(r, &["runtime/ops/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let second = &records(r)[1];
+        assert_eq!(second.id, move_id(1, &second.from, &second.to, second.date));
+        let addresses: Vec<(String, String)> =
+            records(r).into_iter().map(|m| (m.from, m.to)).collect();
+        assert_eq!(
+            addresses,
+            [
+                ("runtime/recon".to_string(), "runtime/ops/recon".to_string()),
+                (
+                    "runtime/ops/recon".to_string(),
+                    "codescout/ops/recon".to_string()
+                ),
+            ]
+        );
+    }
+
+    // mutation: an uncommitted map is not in the paths the dirty check guards.
+    #[tokio::test]
+    async fn a_move_is_refused_while_the_map_holds_uncommitted_changes() {
+        let dir = fixture(true);
+        let r = dir.path();
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        commit_all(r, "first move");
+        let text = format!("{}# edited by hand\n", read(r, MOVES_FILE));
+        std::fs::write(r.join(MOVES_FILE), text).unwrap();
+        let out = run(r, &["runtime/probes", "quality", "--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("docs/boxes/moves.toml"),
+            "{}",
+            out.stdout
+        );
+        assert!(r.join("docs/boxes/runtime/probes").is_dir());
+        assert_eq!(records(r).len(), 1);
+    }
+
+    // mutation: a map that does not parse is overwritten or read as empty, after the folder moved.
+    #[tokio::test]
+    async fn a_map_that_does_not_parse_refuses_before_anything_moves() {
+        let dir = fixture(false);
+        let r = dir.path();
+        put(r, MOVES_FILE, "[[move]\n");
+        commit_all(r, "a broken map");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("NOT DONE"), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("docs/boxes/moves.toml"),
+            "{}",
+            out.stdout
+        );
+        assert!(r.join("docs/boxes/runtime/recon").is_dir());
+        assert_eq!(read(r, MOVES_FILE), "[[move]\n");
+    }
+
+    // mutation: the limit is not checked, or it is checked after the folder moved.
+    #[tokio::test]
+    async fn mv_is_refused_on_a_branch_with_a_code_commit() {
+        let f = on_target(false);
+        let r = f.t.repo.path();
+        f.t.g(&["checkout", "-q", "-b", "work", "dev"]);
+        put(r, "src/x.rs", "fn changed() {}\n");
+        commit_all(r, "code");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("NOT DONE"), "{}", out.stdout);
+        assert!(
+            out.stdout.starts_with(
+                "NOT DONE — box mv runs only from the tip of dev: this branch holds 1 commit(s) \
+                 that are not box commits"
+            ),
+            "{}",
+            out.stdout
+        );
+        assert!(r.join("docs/boxes/runtime/recon").is_dir(), "nothing moved");
+        assert!(!r.join(MOVES_FILE).exists());
+    }
+
+    // mutation: a move commit counts as code because it rewrites a citation in CLAUDE.md, so the
+    // second move of a series is refused.
+    #[tokio::test]
+    async fn a_series_of_moves_with_citation_rewrites_off_the_target_tip_may_move() {
+        let f = on_target(true);
+        let r = f.t.repo.path();
+        f.t.g(&["checkout", "-q", "-b", "work", "dev"]);
+        for (from, to) in [
+            ("runtime/probes", "ops"),
+            ("runtime/recon", "codescout"),
+            ("ops/probes", "quality"),
+        ] {
+            let out = run(r, &[from, to, "--apply"]).await;
+            assert_eq!(out.code, 0, "{from} -> {to}: {}", out.stdout);
+            commit_all(r, &format!("docs(boxes): move {from} to {to}"));
+            let touched = f.t.g(&["show", "--name-only", "--format=", "HEAD"]);
+            assert!(
+                touched.lines().any(|l| l == "CLAUDE.md"),
+                "the move commit rewrites a citation outside docs/boxes: {touched}"
+            );
+        }
+        assert_eq!(records(r).len(), 3);
+        assert!(read(r, "CLAUDE.md").contains("[[quality-probes]]"));
+    }
+
+    // mutation: a repository with no target is limited anyway.
+    #[tokio::test]
+    async fn with_no_target_branch_mv_has_no_limit() {
+        let f = target::tests::fixture(false, true, None);
+        let r = f.t.repo.path();
+        fill(r, false);
+        commit_all(r, "layout");
+        f.t.g(&["checkout", "-q", "-b", "work"]);
+        put(r, "src/x.rs", "fn changed() {}\n");
+        commit_all(r, "code");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+    }
+
+    // mutation: a target that cannot be told (the roles file does not parse) is read as no
+    // target, and the move runs without a limit.
+    #[tokio::test]
+    async fn mv_is_refused_when_the_target_is_unknown() {
+        let f = on_target(false);
+        let r = f.t.repo.path();
+        put(r, ".codescout/box/roles.toml", "[branch\n");
+        commit_all(r, "a broken roles file");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("NOT DONE"), "{}", out.stdout);
+        assert!(out.stdout.contains("unknown"), "{}", out.stdout);
+        assert!(r.join("docs/boxes/runtime/recon").is_dir());
+    }
+
+    // mutation: a move into a folder that is there takes the collection's readme in name order, or
+    // knows it in lowercase only (a README.md sorts before every lowercase name), so one that stops
+    // at a file that sorts after it leaves the rest with no readme at the old address, and a second
+    // move finds no collection there.
+    #[test]
+    fn a_move_that_stops_part_way_leaves_the_readme_at_the_old_address() {
+        use std::os::unix::fs::PermissionsExt;
+        for readme in ["readme.md", "README.md"] {
+            let dir = tempfile::tempdir().unwrap();
+            let r = dir.path();
+            let source = format!("a/{readme}");
+            for f in [source.as_str(), "a/e1.md", "a/z/x.md", "b/z/y.md"] {
+                put(r, f, f);
+            }
+            let z = r.join("b/z");
+            let mode =
+                |m| std::fs::set_permissions(&z, std::fs::Permissions::from_mode(m)).unwrap();
+            mode(0o555);
+            if std::fs::write(z.join("probe"), "").is_ok() {
+                eprintln!("skipped: permissions do not bind this user, so no move fails");
+                return;
+            }
+            let failed = move_folder(r, "a", "b");
+            mode(0o755);
+            assert!(failed.is_err(), "{readme}");
+            assert!(r.join("b/e1.md").is_file(), "{readme}");
+            assert!(r.join(&source).is_file(), "{readme}");
+            assert!(!r.join("b").join(readme).exists(), "{readme}");
+            move_folder(r, "a", "b").unwrap();
+            assert!(r.join("b").join(readme).is_file(), "{readme}");
+            assert!(r.join("b/z/x.md").is_file(), "{readme}");
+            assert!(!r.join("a").exists(), "{readme}");
+        }
+    }
+
+    // mutation: the help leaves out the record or the limit, or states the limit as paths only.
+    #[test]
+    fn the_usage_names_the_record_and_the_limit() {
+        assert!(MV_USAGE.contains("docs/boxes/moves.toml"));
+        assert!(MV_USAGE.contains("tip of the target branch"));
+        assert!(MV_USAGE.contains("each commit beyond it\nis a box commit"));
+        assert!(!MV_USAGE.contains("may hold only commits under"));
     }
 
     #[test]

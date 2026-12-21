@@ -11,6 +11,9 @@ use crate::librarian::identity::key::{components, is_folder_index, Key, KeyError
 
 /// The root of the box layout, repo-relative: `docs/boxes/<box>/<collection>/`.
 pub const BOXES_DIR: &str = "docs/boxes";
+/// The move map, repo-relative: the one file below `docs/boxes/` that is no box, no collection and
+/// no document (`codescout box mv --apply` appends to it).
+pub const MOVES_FILE: &str = "docs/boxes/moves.toml";
 /// The root of the old layout `docs/trackers/<lifecycle>/<key>/`, repo-relative, and the folder of
 /// the flat trackers that `codescout trackers` moves into boxes. No loader reads it; the
 /// old-layout refusal names it.
@@ -224,9 +227,10 @@ fn support_split(below: &[String]) -> Option<(usize, &str)> {
 }
 
 /// Whether `rel_path` is a file that belongs to a box but is no document: an entry file (see
-/// [`entry_files_of`]) or a file below a `scripts/` folder (see [`in_scripts_folder`]).
+/// [`entry_files_of`]), a file below a `scripts/` folder (see [`in_scripts_folder`]) or the move
+/// map [`MOVES_FILE`].
 pub fn is_box_support_path(rel_path: &str) -> bool {
-    entry_files_of(rel_path).is_some() || in_scripts_folder(rel_path)
+    rel_path == MOVES_FILE || entry_files_of(rel_path).is_some() || in_scripts_folder(rel_path)
 }
 
 /// A file below a collection's `files/` or `.hidden/` folder.
@@ -405,6 +409,19 @@ mod tests {
             place("docs/boxes/quality/bugs/data.json"),
             Some(Err(PlacementError::NotMarkdown(_)))
         ));
+    }
+
+    // mutation: the move map is placed, as a placement problem, or counts as no support path.
+    #[test]
+    fn the_move_map_is_placed_nowhere() {
+        assert!(place(MOVES_FILE).is_none());
+        assert!(is_box_support_path(MOVES_FILE));
+        // Only that path: a file of the same name elsewhere is placed (and refused) as ever.
+        assert!(matches!(
+            place("docs/boxes/quality/moves.toml"),
+            Some(Err(PlacementError::NotMarkdown(_)))
+        ));
+        assert!(place("docs/boxes/moves.toml.bak").is_some());
     }
 
     #[test]

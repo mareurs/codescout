@@ -15,6 +15,7 @@ use std::process::{Command, Output};
 use anyhow::{Context, Result};
 
 use super::batch::Blob;
+use super::guard::BranchGuard;
 use super::run_verb::VerbRun;
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::util::git_env::GIT_REDIRECTING_ENV;
@@ -75,13 +76,18 @@ impl<'a> Git<'a> {
 
 impl Git<'_> {
     /// Run `git -C <root> <args>`; `index` becomes `GIT_INDEX_FILE`. An error is a failure to start.
-    fn run(&self, args: &[&str], index: Option<&Path>) -> Result<Output> {
+    pub(super) fn run(&self, args: &[&str], index: Option<&Path>) -> Result<Output> {
         self.command(args, index).output().context("cannot run git")
     }
 
     /// [`Git::run`] with `input` on the child's standard input, written from a thread of its own
     /// so a child that writes before it has read everything cannot block the run.
-    fn run_input(&self, args: &[&str], index: Option<&Path>, input: &[u8]) -> Result<Output> {
+    pub(super) fn run_input(
+        &self,
+        args: &[&str],
+        index: Option<&Path>,
+        input: &[u8],
+    ) -> Result<Output> {
         use std::io::Write;
         use std::process::Stdio;
         let mut child = self
@@ -126,8 +132,21 @@ impl Git<'_> {
         cmd
     }
 
-    fn succeeds(&self, args: &[&str], index: Option<&Path>) -> Result<bool> {
+    pub(super) fn succeeds(&self, args: &[&str], index: Option<&Path>) -> Result<bool> {
         Ok(self.run(args, index)?.status.success())
+    }
+
+    /// The folder of this value below the top of the repository, with a final `/`; empty at the
+    /// top. git prints the paths of `log`, `diff` and `status` from the top.
+    pub(super) fn prefix(&self) -> Result<String> {
+        let out = self.run(&["rev-parse", "--show-prefix"], None)?;
+        anyhow::ensure!(
+            out.status.success(),
+            "git rev-parse --show-prefix failed: {}",
+            said(&out)
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(text.strip_suffix('\n').unwrap_or(&text).to_string())
     }
 }
 
@@ -507,20 +526,22 @@ pub(super) fn new_entry_paths(
 }
 
 /// Commit the files `run` created, when every condition of spec § 6 holds. `dir` is the box folder
-/// (repo-relative). See the module doc.
-pub fn commit_new_entries(
+/// (repo-relative); `guard` refuses on a spent branch. See the module doc.
+pub(super) fn commit_new_entries(
     root: &Path,
+    guard: &BranchGuard,
     dir: &str,
     schema: &CollectionSchema,
     key: &str,
     verb: &str,
     run: &VerbRun,
 ) -> Result<CommitOutcome> {
-    commit_with(&Git::new(root), dir, schema, key, verb, run)
+    commit_with(&Git::new(root), guard, dir, schema, key, verb, run)
 }
 
 fn commit_with(
     git: &Git,
+    guard: &BranchGuard,
     dir: &str,
     schema: &CollectionSchema,
     key: &str,
@@ -556,6 +577,12 @@ fn commit_with(
     // Empty, or refused by `refusal`: nothing is committed, and the reason names every path.
     if let Err((why, _)) = new_entry_paths(git.root, dir, run) {
         return no(why, &paths);
+    }
+    guard.wrote(&paths);
+    if let Some(reason) = guard.refusal() {
+        // The reason names the paths, with what takes them to the target.
+        let paths = Vec::new();
+        return Ok(CommitOutcome::Failed { reason, paths });
     }
     // The commit this one is built on. Everything below reads it, never `HEAD` again: a peer's
     // commit during this function must not be mistaken for the base.
@@ -1145,7 +1172,8 @@ pub(super) mod tests {
                 stdout_tail: String::new(),
                 stderr_tail: String::new(),
             };
-            commit_with(git, DIR, &self.schema(), "l", "file", &run)
+            let guard = BranchGuard::new(self.repo.path());
+            commit_with(git, &guard, DIR, &self.schema(), "l", "file", &run)
         }
 
         /// `HEAD` and the shared index, to compare before and after.
@@ -1245,6 +1273,35 @@ pub(super) mod tests {
     ) -> Result<CommitOutcome> {
         let co: Vec<String> = co_authors.iter().map(|c| c.to_string()).collect();
         commit_blobs(git, base, staged, "docs(box): flush l", "one\ntwo", &co)
+    }
+
+    // mutation: `commit_with` asks no guard, or asks it before it knows that the verb made a file.
+    #[test]
+    fn commit_with_refuses_on_a_spent_branch_and_leaves_the_file() {
+        let t = repo(true);
+        crate::cli::boxes::guard::tests::spend(t.repo.path());
+        let before = t.state();
+        let path = new_entry(&t, "a.md");
+        let CommitOutcome::Failed { reason, paths } = t.commit(&[&path], &[]) else {
+            panic!("the commit is refused");
+        };
+        assert!(reason.starts_with("work is spent: "), "{reason}");
+        assert_eq!(paths, Vec::<String>::new(), "the reason names them");
+        let first = reason.lines().next().unwrap();
+        assert!(
+            first.ends_with(&format!("left in the working tree: {path}")),
+            "{reason}"
+        );
+        assert_eq!(t.state(), before);
+        assert!(t.repo.path().join(&path).is_file());
+        // A verb that made no file wrote nothing to refuse.
+        not_committed(t.commit(&[], &[]));
+        // On the target the same write is committed.
+        t.g(&["checkout", "-q", "dev"]);
+        assert!(matches!(
+            t.commit(&[&path], &[]),
+            CommitOutcome::Committed { .. }
+        ));
     }
 
     #[test]

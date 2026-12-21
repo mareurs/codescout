@@ -43,7 +43,7 @@ use crate::markdown::frontmatter;
 /// The entry kind of a decision.
 const DECISION: &str = crate::librarian::lifecycle::timeline::load::DECISION_KIND;
 /// The status a decision ends in when a successor replaces it.
-const SUPERSEDED: &str = "superseded";
+pub(crate) const SUPERSEDED: &str = "superseded";
 
 /// The message of a refusal, or the one-line text of any other failure.
 fn reason_of(e: &anyhow::Error) -> String {

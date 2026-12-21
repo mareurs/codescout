@@ -6,6 +6,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::guard::BranchGuard;
 use super::new::{
     commit_commands, is_at_root, make_box, on_one_line, quoted_root, Made, Refusal, KEY_SPACE_HINT,
     ROOT_LEDGER_NAME,
@@ -188,6 +189,8 @@ where
             ],
         };
     }
+    let guard = BranchGuard::new(&root);
+    guard.before_write();
     let mut lines = Vec::new();
     let mut made: Vec<String> = Vec::new();
     let mut also_commit: Vec<String> = Vec::new();
@@ -266,8 +269,20 @@ where
         let mut head = vec![format!("skeleton: made {}", made.join(", "))];
         head.extend(ignored_lines(&root, &made));
         head.extend(hidden_notes.iter().map(|n| format!("skeleton: {n}")));
-        head.push(format!("skeleton: {add}"));
-        head.push(format!("skeleton: {commit}"));
+        guard.wrote(&made);
+        for rel in &also_commit {
+            guard.carries(rel);
+        }
+        match guard.refusal() {
+            Some(why) => {
+                let why = format!("no commit line: {why}");
+                head.extend(why.lines().map(|l| format!("skeleton: {l}")));
+            }
+            None => {
+                head.push(format!("skeleton: {add}"));
+                head.push(format!("skeleton: {commit}"));
+            }
+        }
         lines.splice(0..0, head);
     }
     lines

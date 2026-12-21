@@ -3852,15 +3852,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new/new", "--title", "T"][..],
-            "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)",
+            "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
         ),
         (
             &["new", "worklog", "help/help", "--title", "T"][..],
-            "the box name \"help\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)",
+            "the box name \"help\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
         ),
         (
             &["new", "worklog", "scratch/scratch", "--title", "T"][..],
-            "the box name \"scratch\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)",
+            "the box name \"scratch\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -5658,7 +5658,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline); give another name",
+        "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline); give another name",
         "{v}"
     );
 }
@@ -6892,7 +6892,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the box name \"{key}\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)"
+                "NOT DONE — the box name \"{key}\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)"
             )),
             "{shown}"
         );
@@ -9471,7 +9471,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the box name \"flush\" is reserved (at, batched, changes, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)"
+            "NOT DONE — the box name \"flush\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)"
         ),
         "{shown}"
     );
@@ -15963,4 +15963,1201 @@ fn a_citation_of_another_repository_is_checked_through_the_binary() {
         !target.join(".codescout/derived.db").exists(),
         "the check built no index in the other repository"
     );
+}
+
+/// A box entry with the frontmatter lines `keys` and the text `notes` after its first paragraph.
+fn lamp_entry(keys: &str, notes: &str) -> String {
+    format!("---\nkind: entry\n{keys}---\n\nThe lamp flickers.\n{notes}")
+}
+
+/// A repository whose box entries are merged by `driver`, on the branch `target`.
+struct MergeRepo {
+    fx: Fixture,
+    dir: std::path::PathBuf,
+    driver: String,
+}
+
+impl MergeRepo {
+    const FILE: &'static str = "docs/boxes/l/l/a lamp.md";
+
+    /// `words` are what git puts after `codescout box merge-entry`.
+    fn new(words: &str) -> MergeRepo {
+        let fx = fixture();
+        let dir = fx.state.path().join("repo");
+        std::fs::create_dir_all(dir.join("docs/boxes/l/l")).unwrap();
+        let driver = format!(
+            "merge.box-entry.driver='{}' box merge-entry {words}",
+            env!("CARGO_BIN_EXE_codescout")
+        );
+        let repo = MergeRepo { fx, dir, driver };
+        repo.ok(&["init", "-q", "-b", "target"]);
+        std::fs::write(
+            repo.dir.join(".gitattributes"),
+            "docs/boxes/**/*.md merge=box-entry\n",
+        )
+        .unwrap();
+        repo
+    }
+
+    fn git(&self, args: &[&str]) -> Output {
+        let mut cmd = Command::new("git");
+        cmd.args(["-c", &self.driver, "-c", "commit.gpgsign=false"])
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&self.dir)
+            .env("HOME", self.fx.state.path())
+            .env("XDG_STATE_HOME", self.fx.state.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        for var in [
+            "GIT_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_WORK_TREE",
+            "GIT_PREFIX",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+        ] {
+            cmd.env_remove(var);
+        }
+        cmd.output().unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.git(args);
+        assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+        text(&out.stdout).trim().to_string()
+    }
+
+    fn commit(&self, content: &str) {
+        std::fs::write(self.dir.join(Self::FILE), content).unwrap();
+        self.ok(&["add", "-A"]);
+        self.ok(&["commit", "-q", "-m", "c"]);
+    }
+}
+
+// mutation: git does not reach the driver, the driver writes to stdout (the tree id of
+// `git merge-tree` is the first line there) or to another file, or a conflict exits 0.
+#[test]
+fn git_merge_tree_runs_the_driver() {
+    let r = MergeRepo::new("%O %A %B %P");
+    r.commit(&lamp_entry("status: open\n", ""));
+    r.ok(&["checkout", "-q", "-b", "work"]);
+    r.commit(&lamp_entry("status: open\n", "\nTheirs.\n"));
+    r.ok(&["checkout", "-q", "-b", "other", "target"]);
+    r.commit(&lamp_entry("status: open\narea: attic\n", "\nOther.\n"));
+    r.ok(&["checkout", "-q", "target"]);
+    r.commit(&lamp_entry("status: open\narea: hall\n", "\nOurs.\n"));
+
+    let out = r.git(&["merge-tree", "--write-tree", "target", "work"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let tree = stdout.lines().next().unwrap();
+    let merged = r.ok(&["show", &format!("{tree}:{}", MergeRepo::FILE)]);
+    let want = lamp_entry("status: open\narea: hall\n", "\nOurs.\n\nTheirs.\n");
+    assert_eq!(merged, want.trim_end());
+    assert_eq!(r.ok(&["status", "--porcelain"]), "", "no file is left");
+
+    let out = r.git(&["merge-tree", "--write-tree", "target", "other"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains("CONFLICT (content)"), "{stdout}");
+    let tree = stdout.lines().next().unwrap();
+    let merged = r.ok(&["show", &format!("{tree}:{}", MergeRepo::FILE)]);
+    assert!(
+        merged.contains("<<<<<<< ours\narea: hall\n=======\narea: attic\n>>>>>>> theirs\n"),
+        "{merged}"
+    );
+}
+
+// mutation: a failure exits 128 or less, which git reads as a conflict: the file then has no
+// markers, and `git commit -a` drops the side that was not merged.
+#[test]
+fn git_merge_stops_when_the_driver_fails() {
+    // The third file does not exist.
+    let r = MergeRepo::new("%O %A %B.gone %P");
+    r.commit(&lamp_entry("status: open\n", ""));
+    r.ok(&["checkout", "-q", "-b", "work"]);
+    r.commit(&lamp_entry("status: open\n", "\nTheirs.\n"));
+    r.ok(&["checkout", "-q", "target"]);
+    r.commit(&lamp_entry("status: open\n", "\nOurs.\n"));
+    let head = r.ok(&["rev-parse", "HEAD"]);
+
+    let out = r.git(&["merge", "--no-edit", "work"]);
+    let stderr = text(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("NOT DONE — cannot read the theirs version of docs/boxes/l/l/a lamp.md"),
+        "{stderr}"
+    );
+    assert_eq!(r.ok(&["status", "--porcelain"]), "", "{stderr}");
+    assert!(!r.dir.join(".git/MERGE_HEAD").exists(), "{stderr}");
+    assert_eq!(r.ok(&["rev-parse", "HEAD"]), head);
+}
+
+// mutation: a failure or a usage error exits with the 2 of a box verb or of the argument parser, a
+// binary file stops the merge, or the help does not exit 0. (The exit of a panic is tested in
+// `merge_entry.rs`: no input of this binary is known to make one.)
+#[test]
+fn merge_entry_exits_0_1_or_129() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = fixture();
+    let temp = |name: &str, bytes: &[u8]| std::fs::write(fx.root.join(name), bytes).unwrap();
+    let at = |name: &str| std::fs::read(fx.root.join(name)).unwrap();
+    let low = lamp_entry("status: open\n", "");
+    let high = lamp_entry("status: open\narea: hall\n", "");
+    temp("b", low.as_bytes());
+    temp("t", high.as_bytes());
+    let reset = || temp("o", low.as_bytes());
+    let check = |args: &[&str], want: i32| -> Output {
+        let out = boxed(&fx, args);
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(want), "{args:?}: {stderr}");
+        if want != 0 {
+            assert_eq!(text(&out.stdout), "", "{args:?}");
+            assert!(stderr.contains("NOT DONE — "), "{args:?}: {stderr}");
+        }
+        out
+    };
+
+    reset();
+    check(&["merge-entry", "b", "o", "t", "a.md"], 0);
+    assert_eq!(at("o"), high.as_bytes());
+
+    reset();
+    for args in [
+        // A file that is not there.
+        &["merge-entry", "b", "o", "gone", "a.md"][..],
+        &["merge-entry", "b", "gone", "t"],
+        // Wrong arguments, the ones the argument parser would refuse included.
+        &["merge-entry"],
+        &["merge-entry", "b", "o"],
+        &["merge-entry", "b", "o", "t", "a.md", "more"],
+        &["merge-entry", "--bogus", "o", "t"],
+        &["merge-entry", "b", "o", "t", "a.md", "--project"],
+        &["merge-entry", "--project"],
+        &["--bogus", "merge-entry", "b", "o", "t"],
+        &["--json", "merge-entry", "b", "o", "t"],
+        &["--project", ".", "merge-entry", "b", "o", "t"],
+    ] {
+        check(args, 129);
+        assert_eq!(at("o"), low.as_bytes(), "{args:?}");
+    }
+
+    // A folder that takes no new file: the result cannot be written.
+    let locked = fx.root.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("o"), &low).unwrap();
+    let mode = |m: u32| std::fs::set_permissions(&locked, PermissionsExt::from_mode(m)).unwrap();
+    mode(0o555);
+    let is_locked = std::fs::write(locked.join("probe"), "").is_err(); // root writes anyway
+    if is_locked {
+        check(&["merge-entry", "b", "locked/o", "t"], 129);
+    }
+    mode(0o755);
+    if is_locked {
+        assert_eq!(at("locked/o"), low.as_bytes());
+    }
+
+    // A binary file that is no entry.
+    for (name, bytes) in [("bb", b"a\0"), ("bo", b"b\0"), ("bt", b"c\0")] {
+        temp(name, bytes);
+    }
+    let out = check(&["merge-entry", "bb", "bo", "bt", "a.png"], 1);
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("a.png is a binary file"), "{stderr}");
+    assert_eq!(at("bo"), b"b\0");
+
+    for args in [
+        &["merge-entry", "--help"][..],
+        &["merge-entry", "-h"],
+        &["merge-entry", "b", "o", "--help", "--project"],
+        &["--help", "merge-entry"],
+        &["help", "merge-entry"],
+    ] {
+        let stdout = text(&check(args, 0).stdout);
+        assert!(
+            stdout.contains("codescout box merge-entry <base>"),
+            "{stdout}"
+        );
+    }
+
+    // A path that is not UTF-8.
+    reset();
+    let mut cmd = box_command(&fx, &fx.root, None, &["merge-entry", "b", "o", "t"]);
+    cmd.arg(std::ffi::OsStr::from_bytes(b"docs/\xff.md"));
+    assert_eq!(cmd.output().unwrap().status.code(), Some(0));
+    assert_eq!(at("o"), high.as_bytes());
+}
+
+// mutation: a merge that cannot write the scratch files of `git merge-file` exits 1 as a conflict,
+// with the whole body between markers and no reason, or writes `<ours>`, or says nothing on stderr.
+#[test]
+fn merge_entry_that_cannot_write_its_scratch_files_exits_129() {
+    let fx = fixture();
+    // An edit inside the body: no rule of appended texts can stand in for git merge-file.
+    let low = lamp_entry("status: open\n", "");
+    let high =
+        lamp_entry("status: open\narea: hall\n", "").replace("flickers.", "flickers at dusk.");
+    for (name, text) in [("b", &low), ("o", &low), ("t", &high)] {
+        std::fs::write(fx.root.join(name), text).unwrap();
+    }
+    // The scratch files go to the folder TMPDIR names, which is not there.
+    let missing = fx.state.path().join("no-such-folder");
+    let words = ["merge-entry", "b", "o", "t", "a.md"];
+    let out = box_command_with(&fx, &fx.root, None, &words, &[("TMPDIR", &missing)])
+        .output()
+        .unwrap();
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(129), "{stderr}");
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(stderr.starts_with("NOT DONE — "), "{stderr}");
+    assert!(stderr.contains("scratch"), "{stderr}");
+    assert!(stderr.contains("a.md is unchanged"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(fx.root.join("o")).unwrap(), low);
+}
+
+// mutation: the merge goes through the steps of a box call (the skeleton, the sweep, the usage
+// row), so it writes in the repository; a refusal goes to stdout or exits 0.
+#[test]
+fn merge_entry_writes_its_result_and_nothing_else() {
+    let fx = fixture();
+    let temp = |name: &str, content: &str| {
+        std::fs::write(fx.root.join(name), content).unwrap();
+    };
+    let closed = |status: &str| {
+        let keys = format!("status: {status}\nclosed: 2026-12-17\nlog:\n- '2026-12-17 open -> {status} codescout:a'\n");
+        lamp_entry(&keys, "")
+    };
+    temp("b", &lamp_entry("status: open\n", ""));
+    temp("o", &closed("done"));
+    temp("t", &closed("superseded"));
+    let names = || {
+        let mut names = Vec::new();
+        for dir in [&fx.root, &fx.root.join(".codescout"), &fx.root.join(".git")] {
+            for file in std::fs::read_dir(dir).unwrap() {
+                names.push(file.unwrap().path());
+            }
+        }
+        names.sort();
+        names
+    };
+    let before = names();
+    let run = |theirs: &str| {
+        boxed_in(
+            &fx,
+            Some("s1"),
+            &["merge-entry", "b", "o", theirs, "docs/boxes/l/l/a.md"],
+        )
+    };
+    let out = run("missing");
+    assert_eq!(out.status.code(), Some(129));
+    assert_eq!(text(&out.stdout), "");
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("NOT DONE — cannot read "), "{stderr}");
+    assert!(
+        stderr.contains("; docs/boxes/l/l/a.md is unchanged"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join("o")).unwrap(),
+        closed("done")
+    );
+
+    let out = run("t");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    let merged = std::fs::read_to_string(fx.root.join("o")).unwrap();
+    assert!(
+        merged
+            .contains("<<<<<<< ours\nstatus: done\n=======\nstatus: superseded\n>>>>>>> theirs\n"),
+        "{merged}"
+    );
+    assert_eq!(names(), before);
+}
+
+// ---- the remedy of a write on a spent branch ---------------------------------------------------
+
+/// A repository whose target is `dev` and whose branch `work` is checked out at `here`: the main
+/// checkout, where no checkout is on `dev`, or a linked worktree beside the main checkout, which is
+/// on `dev` then.
+struct OnWork {
+    fx: Fixture,
+    here: std::path::PathBuf,
+}
+
+const RETRIES: &str = "docs/boxes/l/l/2026-11-05-retries.md";
+
+/// [`OnWork`] with the collections `l/l` (`commit` is its `commit:` line), `m/m` and the stream
+/// `s/s`, and one code commit on `work`. `dev` does not hold that commit yet ([`land`]).
+fn on_work(commit: &str, linked: bool) -> OnWork {
+    let fx = repo_fixture();
+    for (k, v) in [
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&fx.root, &["config", k, v]);
+    }
+    let statuses = "statuses: {open: open, done: terminal, promoted: terminal, superseded: terminal, dropped: terminal}\ninitial_status: open\n";
+    put(&fx, ".gitignore", "/.codescout/derived.db*\n.codescout/\n");
+    put(&fx, "src/lib.rs", LIB_RS);
+    put(&fx, "code.txt", "one\ntwo\nthree\n");
+    collection_at(
+        &fx,
+        "l/l",
+        &format!("---\ntitle: L\nlifetime: ledger\nentry_kinds: [note, decision]\n{statuses}{commit}---\nBody.\n"),
+    );
+    collection_at(
+        &fx,
+        "m/m",
+        &format!("---\ntitle: M\nlifetime: ledger\nentry_kinds: [note]\n{statuses}---\nBody.\n"),
+    );
+    collection_at(
+        &fx,
+        "s/s",
+        &format!("---\ntitle: S\nlifetime: stream\nentry_kinds: [note]\nexit_when: it ships\n{statuses}---\nBody.\n"),
+    );
+    put(
+        &fx,
+        RETRIES,
+        "---\nentry_kind: note\ntitle: Retries end late\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nThe retry budget runs out.\n",
+    );
+    put(
+        &fx,
+        "docs/boxes/l/l/2026-11-05-old-rule.md",
+        &decision_file(
+            "Old rule",
+            "open",
+            "2026-11-05",
+            &anchors_of(LIB_RS, "src/lib.rs#alpha"),
+            "",
+        ),
+    );
+    commit_all(&fx);
+    git(&fx.root, &["branch", "-M", "dev"]);
+    git(
+        &fx.root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/dev",
+        ],
+    );
+    git(&fx.root, &["checkout", "-q", "-b", "work"]);
+    put(&fx, "code.txt", "one\nfix\nthree\n");
+    commit_all(&fx);
+    let mut here = fx.root.clone();
+    if linked {
+        git(&fx.root, &["checkout", "-q", "dev"]);
+        here = fx.state.path().join("wt");
+        git(
+            &fx.root,
+            &["worktree", "add", "-q", here.to_str().unwrap(), "work"],
+        );
+    }
+    OnWork { fx, here }
+}
+
+impl OnWork {
+    /// Commit on `dev` what `change` does to a checkout of it.
+    fn on_dev(&self, change: impl Fn(&std::path::Path)) {
+        let linked = self.here != self.fx.root;
+        let side = self.fx.state.path().join("side");
+        let at = if linked { &self.fx.root } else { &side };
+        if !linked {
+            git(
+                &self.fx.root,
+                &["worktree", "add", "-q", side.to_str().unwrap(), "dev"],
+            );
+        }
+        change(at);
+        git(at, &["add", "-A"]);
+        git(at, &["commit", "-q", "-m", "on dev"]);
+        if !linked {
+            git(
+                &self.fx.root,
+                &["worktree", "remove", "--force", side.to_str().unwrap()],
+            );
+        }
+    }
+
+    /// Land the code commit of `work` on `dev`, and change the entry [`RETRIES`] there.
+    fn land(&self) {
+        self.on_dev(|at| {
+            std::fs::write(at.join("code.txt"), "one\nfix\nthree\n").unwrap();
+        });
+        self.on_dev(|at| {
+            let path = at.join(RETRIES);
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, format!("{text}Only on dev.\n")).unwrap();
+        });
+    }
+
+    /// `codescout box <args>` at `here` with `input` on stdin, in the session `s1`; its exit code
+    /// and what it said, stdout first.
+    fn run(&self, args: &[&str], input: &str) -> (i32, String) {
+        self.run_at(&self.here, args, input)
+    }
+
+    fn run_at(&self, dir: &std::path::Path, args: &[&str], input: &str) -> (i32, String) {
+        let given = self.fx.state.path().join("input");
+        std::fs::write(&given, input).unwrap();
+        let out = box_command(&self.fx, dir, Some("s1"), args)
+            .stdin(std::fs::File::open(&given).unwrap())
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap(),
+            format!("{}{}", text(&out.stdout), text(&out.stderr)),
+        )
+    }
+
+    /// Run the printed remedy as a shell script at `here`, `codescout` being the binary of this
+    /// test; each command must succeed.
+    fn follow(&self, remedy: &str) -> String {
+        let (ok, said) = self.try_follow(remedy);
+        assert!(ok, "{remedy}\n{said}");
+        said
+    }
+
+    /// [`OnWork::follow`] that may fail: whether `sh -e` ran to the end, and what it said.
+    fn try_follow(&self, remedy: &str) -> (bool, String) {
+        let bin = self.fx.state.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("codescout");
+        if !exe.exists() {
+            std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_codescout"), &exe).unwrap();
+        }
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let like = box_command(&self.fx, &self.here, Some("s1"), &[]);
+        let mut sh = Command::new("sh");
+        sh.args(["-e", "-c", remedy]).current_dir(&self.here);
+        for (name, value) in like.get_envs() {
+            match value {
+                Some(value) => sh.env(name, value),
+                None => sh.env_remove(name),
+            };
+        }
+        let out = sh.env("PATH", path).output().unwrap();
+        let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        (out.status.success(), said)
+    }
+
+    /// A checkout on `dev` once the remedy ran: the one git lists on it, else a new linked worktree
+    /// on it, because a remedy with no checkout on `dev` commits through a worktree it removes again.
+    fn dev(&self) -> std::path::PathBuf {
+        let listed = git(&self.fx.root, &["worktree", "list", "--porcelain"]);
+        let mut dir = None;
+        for line in listed.lines() {
+            if let Some(d) = line.strip_prefix("worktree ") {
+                dir = Some(std::path::PathBuf::from(d));
+            }
+            if line == "branch refs/heads/dev" {
+                return dir.unwrap();
+            }
+        }
+        let view = self.fx.state.path().join("dev-view");
+        git(
+            &self.fx.root,
+            &["worktree", "add", "-q", view.to_str().unwrap(), "dev"],
+        );
+        view
+    }
+
+    /// Remove the worktree [`OnWork::dev`] added, so the next remedy finds no checkout on `dev`.
+    fn drop_view(&self) {
+        let view = self.fx.state.path().join("dev-view");
+        if view.exists() {
+            git(
+                &self.fx.root,
+                &["worktree", "remove", "--force", view.to_str().unwrap()],
+            );
+        }
+    }
+
+    /// The entry files on `dev` below `docs/boxes/<address>` whose text holds `words`, committed or not.
+    fn holding(&self, address: &str, words: &str) -> Vec<String> {
+        let dir = self.dev().join("docs/boxes").join(address);
+        entries_under(&dir)
+            .into_iter()
+            .filter(|p| p.is_file() && std::fs::read_to_string(p).is_ok_and(|t| t.contains(words)))
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// Nothing is left of the write on `work`: the linked worktree goes without `--force`.
+    fn nothing_left(&self) {
+        assert_eq!(git(&self.here, &["status", "--porcelain"]), "", "left here");
+        if self.here != self.fx.root {
+            git(
+                &self.fx.root,
+                &["worktree", "remove", self.here.to_str().unwrap()],
+            );
+        }
+    }
+}
+
+/// The commands a refusal of the drift guard printed: the lines under its reason.
+fn remedy_of(said: &str) -> String {
+    let start = said
+        .split_once(" is spent: ")
+        .unwrap_or_else(|| panic!("no refusal: {said}"))
+        .1;
+    start
+        .lines()
+        .skip(1)
+        .take_while(|l| {
+            ["git ", "mv ", "mkdir ", "cd ", "codescout ", "# "]
+                .iter()
+                .any(|w| l.starts_with(w))
+        })
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+// mutation: the remedy of a new entry leaves the file behind, commits it on the spent branch, or
+// names a path that is not there.
+#[test]
+fn a_new_entry_refused_on_a_spent_branch_lands_by_the_printed_commands() {
+    for linked in [false, true] {
+        let w = on_work("commit: new-entries\n", linked);
+        w.land();
+        let work = git(&w.fx.root, &["rev-parse", "work"]);
+        let add = [
+            "l",
+            "add",
+            "--kind",
+            "note",
+            "--title",
+            "Queue depth",
+            "--text",
+            "body",
+            "-",
+        ];
+        let (code, said) = w.run(&add, "The queue grows.\n");
+        assert_eq!(code, 1, "{said}");
+        assert_eq!(said.matches(" is spent: ").count(), 1, "{said}");
+        w.follow(&remedy_of(&said));
+        let files = w.holding("l/l", "The queue grows.");
+        assert_eq!(files.len(), 1, "linked={linked}: {files:?}");
+        let rel = format!("docs/boxes/l/l/{}", files[0]);
+        assert_eq!(
+            git(&w.dev(), &["log", "--format=%s", "--", &rel]),
+            format!(
+                "docs(trackers): l/l: add {}",
+                files[0].strip_suffix(".md").unwrap()
+            )
+        );
+        assert_eq!(git(&w.dev(), &["rev-parse", "work"]), work);
+        assert_eq!(git(&w.dev(), &["status", "--porcelain"]), "");
+        let (code, said) = w.run_at(&w.dev(), &["l", "check"], "");
+        assert_eq!(code, 0, "{said}");
+        w.nothing_left();
+    }
+}
+
+// mutation: the edited file is carried over the target's version of the entry; or the edit is made
+// on the spent branch again.
+#[test]
+fn an_edit_refused_on_a_spent_branch_is_made_again_on_the_targets_version() {
+    for linked in [false, true] {
+        for commit in ["", "commit: batched\n"] {
+            let w = on_work(commit, linked);
+            w.land();
+            let (code, said) = w.run(&["l", "now", "retries", r#"{"text": "It's next."}"#], "");
+            assert_eq!(code, 0, "{said}");
+            assert_eq!(said.matches(" is spent: ").count(), 1, "{said}");
+            assert!(said.contains(RETRIES), "{said}");
+            w.follow(&remedy_of(&said));
+            let now = std::fs::read_to_string(w.dev().join(RETRIES)).unwrap();
+            assert_eq!(now.matches("Only on dev.").count(), 1, "{now}");
+            assert_eq!(now.matches("It's next.").count(), 1, "{now}");
+            if linked {
+                w.nothing_left();
+            }
+        }
+    }
+}
+
+// mutation: the remedy restores a file that held earlier uncommitted text, which is then lost.
+#[test]
+fn a_file_with_earlier_changes_is_never_restored() {
+    for linked in [false, true] {
+        let w = on_work("", linked);
+        w.land();
+        w.run(&["l", "now", "retries", r#"{"text": "First step."}"#], "");
+        let edit = r#"{"old": "First step.", "new": "First step. Second step."}"#;
+        let (code, said) = w.run(&["l", "edit", "retries", edit], "");
+        assert_eq!(code, 0, "{said}");
+        assert!(!said.contains("git restore"), "{said}");
+        assert!(
+            said.contains(&format!(
+                "{RETRIES} held uncommitted changes before this write"
+            )),
+            "{said}"
+        );
+        w.follow(&remedy_of(&said));
+        let here = std::fs::read_to_string(w.here.join(RETRIES)).unwrap();
+        assert!(here.contains("First step. Second step."), "{here}");
+    }
+}
+
+// mutation: the printed line drops the text that came on stdin or from a file, so it runs with an
+// empty one.
+#[test]
+fn a_text_from_stdin_or_a_file_is_not_put_on_the_printed_line() {
+    for source in ["-", "given.txt"] {
+        for linked in [false, true] {
+            let w = on_work("", linked);
+            w.land();
+            let file = w.fx.state.path().join("given.txt");
+            std::fs::write(&file, "From a file.\n").unwrap();
+            let source = match source {
+                "-" => "-",
+                _ => file.to_str().unwrap(),
+            };
+            let (code, said) = w.run(
+                &["l", "now", "retries", "--text", "body", source],
+                "Typed.\n",
+            );
+            assert_eq!(code, 0, "{said}");
+            let remedy = remedy_of(&said);
+            assert!(remedy.contains("with the same text"), "{said}");
+            assert!(!remedy.contains("--text"), "{said}");
+            w.follow(&remedy);
+            let now = std::fs::read_to_string(w.dev().join(RETRIES)).unwrap();
+            assert!(now.ends_with("Only on dev.\n"), "{now}");
+        }
+    }
+}
+
+/// On `dev`, move the collection `l/l` to `q/l` and write the move into the map when `mapped`.
+fn move_the_box_on_dev(w: &OnWork, mapped: bool) {
+    w.on_dev(|at| {
+        let boxes = at.join("docs/boxes");
+        std::fs::create_dir_all(boxes.join("q")).unwrap();
+        std::fs::write(boxes.join("q/readme.md"), "---\nkind: box\ntitle: q\n---\n").unwrap();
+        std::fs::rename(boxes.join("l/l"), boxes.join("q/l")).unwrap();
+        std::fs::remove_dir_all(boxes.join("l")).unwrap();
+        if mapped {
+            std::fs::write(
+                boxes.join("moves.toml"),
+                "[[move]]\nid = \"a\"\nfrom = \"l/l\"\nto = \"q/l\"\ndate = \"2026-12-18\"\n",
+            )
+            .unwrap();
+        }
+    });
+}
+
+// mutation: the remedy names the place the box had when the branch was cut, so the entry is filed in
+// a folder the target does not have, and the edit finds no box.
+#[test]
+fn a_box_that_moved_on_the_target_takes_the_write_at_its_new_place() {
+    for linked in [false, true] {
+        let w = on_work("commit: new-entries\n", linked);
+        w.land();
+        move_the_box_on_dev(&w, true);
+        let (_, said) = w.run(&["l", "now", "retries", r#"{"text": "Next."}"#], "");
+        let edit = remedy_of(&said);
+        w.follow(&edit);
+        assert_eq!(
+            w.holding("q/l", "Next."),
+            ["2026-11-05-retries.md"],
+            "{edit}"
+        );
+        git(&w.dev(), &["checkout", "-q", "--", "."]);
+        w.drop_view();
+        let add = [
+            "l",
+            "add",
+            "--kind",
+            "note",
+            "--title",
+            "Queue depth",
+            "--text",
+            "body",
+            "-",
+        ];
+        let (_, said) = w.run(&add, "The queue grows.\n");
+        let remedy = remedy_of(&said);
+        w.follow(&remedy);
+        assert_eq!(w.holding("q/l", "The queue grows.").len(), 1, "{remedy}");
+        assert_eq!(git(&w.dev(), &["status", "--porcelain"]), "", "{remedy}");
+        assert!(!w.dev().join("docs/boxes/l").exists(), "{remedy}");
+    }
+}
+
+// mutation: the remedy says to run the verb again at a path the target does not have, and does not
+// say how to find the entry.
+#[test]
+fn an_entry_that_is_not_on_the_target_is_named_by_its_key() {
+    let w = on_work("", false);
+    w.land();
+    move_the_box_on_dev(&w, false);
+    let (_, said) = w.run(&["l", "now", "retries", r#"{"text": "Next."}"#], "");
+    let remedy = remedy_of(&said);
+    assert!(
+        remedy.contains("codescout box find 2026-11-05-retries"),
+        "{said}"
+    );
+    assert!(
+        !remedy.lines().any(|l| l.starts_with("codescout")),
+        "no line that names the old box: {said}"
+    );
+}
+
+// mutation: a verb that files one entry and changes another is run again whole, so the new entry is
+// there twice; or the change of the other entry is left out; or the promoted entry is built from the
+// spent branch's copy of the source, without the target's text.
+#[test]
+fn a_write_of_both_kinds_lands_each_once() {
+    for linked in [false, true] {
+        let w = on_work("", linked);
+        w.land();
+        let args = [
+            "l",
+            "supersede",
+            "2026-11-05-old-rule",
+            "--title",
+            "New rule",
+            "--text",
+            "body",
+            "-",
+        ];
+        let (code, said) = w.run(&args, "The new text.\n");
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(said.matches(" is spent: ").count(), 1, "{said}");
+        w.follow(&remedy_of(&said));
+        assert_eq!(w.holding("l/l", "The new text.").len(), 1, "{said}");
+        let old = w.dev().join("docs/boxes/l/l/2026-11-05-old-rule.md");
+        let old = std::fs::read_to_string(old).unwrap();
+        assert!(old.contains("status: superseded\n"), "{old}");
+        assert!(old.contains("**Superseded by:** [["), "{old}");
+
+        let w = on_work("", linked);
+        w.land();
+        let (code, said) = w.run(&["l", "promote", "retries", "--to", "m"], "");
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(said.matches(" is spent: ").count(), 1, "{said}");
+        w.follow(&remedy_of(&said));
+        assert_eq!(w.holding("m/m", "The retry budget").len(), 1, "{said}");
+        assert_eq!(w.holding("m/m", "Only on dev.").len(), 1, "{said}");
+        let source = std::fs::read_to_string(w.dev().join(RETRIES)).unwrap();
+        assert!(source.contains("status: promoted\n"), "{source}");
+        assert!(source.contains("Only on dev."), "{source}");
+        if linked {
+            w.nothing_left();
+        }
+    }
+}
+
+// mutation: the files that came with the entry, or the line its `.hidden/` folder needs in
+// `.gitignore`, stay behind.
+#[test]
+fn the_files_of_a_new_entry_go_with_it() {
+    // `--hidden` in a linked worktree is a refusal of its own.
+    for (hidden, linkeds) in [(false, &[false, true][..]), (true, &[false][..])] {
+        for &linked in linkeds {
+            let w = on_work("commit: new-entries\n", linked);
+            w.land();
+            let file = w.fx.state.path().join("trace.log");
+            std::fs::write(&file, "a trace\n").unwrap();
+            let file = file.to_str().unwrap();
+            let mut add = vec![
+                "l",
+                "add",
+                "--kind",
+                "note",
+                "--title",
+                "Queue depth",
+                "--text",
+                "body",
+                "-",
+            ];
+            add.extend(["--attach", file]);
+            if hidden {
+                add.push("--hidden");
+            }
+            let (code, said) = w.run(&add, "The queue grows.\n");
+            assert_eq!(code, 1, "{said}");
+            assert_eq!(said.matches(" is spent: ").count(), 1, "{said}");
+            w.follow(&remedy_of(&said));
+            let entry = &w.holding("l/l", "The queue grows.")[0];
+            let key = entry.strip_suffix(".md").unwrap();
+            let folder = if hidden { ".hidden" } else { "files" };
+            let rel = format!("docs/boxes/l/l/{folder}/{key}/trace.log");
+            // A file git ignores stays in this checkout: the remove of the temporary worktree
+            // would delete it.
+            let holder = if hidden { w.here.clone() } else { w.dev() };
+            let at = holder.join(&rel);
+            assert!(at.is_file(), "{}\n{said}", at.display());
+            assert_eq!(git(&w.dev(), &["status", "--porcelain"]), "", "{said}");
+            let ignore = git(&w.dev(), &["show", "HEAD:.gitignore"]);
+            assert_eq!(ignore.contains(".hidden/"), hidden, "{ignore}");
+            if hidden {
+                let note = format!("# git ignores {rel}, so it stays in this checkout");
+                assert!(said.contains(&note), "{said}");
+                let left = git(&w.here, &["status", "--porcelain"]);
+                assert_eq!(left, "?? docs/boxes/l/l/.hidden/", "{said}");
+            } else {
+                w.nothing_left();
+            }
+        }
+    }
+}
+
+// mutation: the records a refused flush kept stop the flush that follows the remedy, or commit the
+// version of the entry the spent branch had.
+#[test]
+fn the_records_of_a_refused_flush_neither_stop_nor_commit_later() {
+    for linked in [false, true] {
+        let w = on_work("commit: batched\n", linked);
+        let now = ["l", "now", "retries", r#"{"text": "Next step."}"#];
+        let (code, said) = w.run(&now, "");
+        assert!(code == 0 && said.contains("pending"), "{said}");
+        let add = [
+            "l",
+            "add",
+            "--kind",
+            "note",
+            "--title",
+            "Queue depth",
+            "--text",
+            "body",
+            "-",
+        ];
+        let (code, said) = w.run(&add, "The queue grows.\n");
+        assert!(code == 0 && said.contains("pending"), "{said}");
+        w.land();
+        let work = git(&w.fx.root, &["rev-parse", "work"]);
+        let (code, said) = w.run(&["flush"], "");
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("the next flush drops the records"), "{said}");
+        w.follow(&remedy_of(&said));
+        assert_eq!(w.holding("l/l", "The queue grows.").len(), 1, "{said}");
+        // The text of the edit is not in the records, so the remedy names the verb.
+        let (code, said) = w.run_at(&w.dev(), &now, "");
+        assert!(code == 0 && said.contains("pending"), "{said}");
+        let before = git(&w.dev(), &["rev-parse", "dev"]);
+        let (code, said) = w.run_at(&w.dev(), &["flush"], "");
+        assert_eq!(code, 0, "{said}");
+        assert!(!said.contains("stuck"), "{said}");
+        assert_eq!(git(&w.dev(), &["rev-parse", "dev~1"]), before, "{said}");
+        let text = git(&w.dev(), &["show", &format!("dev:{RETRIES}")]);
+        assert!(text.contains("Only on dev."), "{text}");
+        assert_eq!(text.matches("Next step.").count(), 1, "{text}");
+        if linked {
+            let (code, said) = w.run(&["flush"], "");
+            assert_eq!(code, 0, "{said}");
+            assert!(!said.contains("stuck"), "{said}");
+        }
+        assert_eq!(git(&w.dev(), &["rev-parse", "work"]), work, "{said}");
+        assert_eq!(git(&w.dev(), &["status", "--porcelain"]), "");
+    }
+}
+
+// mutation: one write verb prints the line that commits its files on the spent branch.
+#[test]
+fn no_write_verb_prints_a_commit_line_for_a_spent_branch() {
+    for commit in ["", "commit: new-entries\n", "commit: batched\n"] {
+        for json in [false, true] {
+            let w = on_work(commit, true);
+            w.land();
+            // The entry the last write leaves is there for the next.
+            let writes: [(&[&str], &str, i32); 9] = [
+                (
+                    &[
+                        "l", "add", "--kind", "note", "--title", "A", "--text", "body", "-",
+                    ],
+                    "b\n",
+                    1,
+                ),
+                (&["l", "now", "retries", "--text", "body", "-"], "n\n", 0),
+                (&["l", "edit", "retries", "--title", "Other"], "", 0),
+                (&["l", "reaffirm", "2026-11-05-old-rule"], "", 0),
+                (
+                    &[
+                        "l",
+                        "supersede",
+                        "2026-11-05-old-rule",
+                        "--title",
+                        "B",
+                        "--text",
+                        "body",
+                        "-",
+                    ],
+                    "b\n",
+                    0,
+                ),
+                (&["l", "promote", "retries", "--to", "m"], "", 0),
+                (
+                    &[
+                        "m", "add", "--kind", "note", "--title", "C", "--text", "body", "-",
+                    ],
+                    "c\n",
+                    0,
+                ),
+                (&["s", "end"], "", 0),
+                (&["new", "laws", "z"], "", 0),
+            ];
+            for (args, input, code) in writes {
+                let code = if commit.is_empty() && args[1] == "add" {
+                    0
+                } else {
+                    code
+                };
+                let mut all = args.to_vec();
+                if json {
+                    all.push("--json");
+                }
+                let (got, said) = w.run(&all, input);
+                assert_eq!(got, code, "{commit}{all:?}: {said}");
+                assert!(said.contains(" is spent: "), "{commit}{all:?}: {said}");
+                assert_only_on_dev(&w, &said);
+                if json {
+                    let first = said.lines().next().unwrap();
+                    serde_json::from_str::<serde_json::Value>(first).expect(&said);
+                }
+            }
+        }
+    }
+}
+
+/// No `git commit` of `said` runs at `here`: each one is given the checkout on `dev`.
+fn assert_only_on_dev(w: &OnWork, said: &str) {
+    let on_dev = format!("git -C {} ", w.fx.root.display());
+    let plain = said.replace(&format!("{on_dev}commit"), "");
+    assert!(!plain.contains("git commit"), "{said}");
+    assert!(!plain.contains("git add"), "{said}");
+    assert!(!plain.contains(" commit -m"), "{said}");
+}
+
+// mutation: the promotion is not run again on the target, so the files of the source stay behind
+// or move from the spent branch's copy; or a text from stdin is put on the printed line.
+#[test]
+fn a_promotion_whose_source_is_on_the_target_runs_again_there() {
+    const FILE: &str = "docs/boxes/l/l/files/2026-11-05-retries/trace.log";
+    for linked in [false, true] {
+        let w = on_work("", linked);
+        // The source has a file on both branches: a box commit, which leaves the branch spent.
+        let at = w.here.join(FILE);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "a trace\n").unwrap();
+        git(&w.here, &["add", "-A"]);
+        git(&w.here, &["commit", "-q", "-m", "a file of the entry"]);
+        w.on_dev(|at| {
+            std::fs::create_dir_all(at.join(FILE).parent().unwrap()).unwrap();
+            std::fs::write(at.join(FILE), "a trace\n").unwrap();
+        });
+        w.land();
+        let (code, said) = w.run(&["l", "promote", "retries", "--to", "m"], "");
+        assert_eq!(code, 0, "{said}");
+        let remedy = remedy_of(&said);
+        assert!(
+            remedy.contains("codescout box l promote 2026-11-05-retries --to m"),
+            "{said}"
+        );
+        assert!(!remedy.contains(" close "), "the promote closes it: {said}");
+        w.follow(&remedy);
+        let moved = w.holding("m/m", "Only on dev.");
+        assert_eq!(moved.len(), 1, "{said}");
+        let key = moved[0].strip_suffix(".md").unwrap();
+        let at = format!("docs/boxes/m/m/files/{key}/trace.log");
+        assert!(w.dev().join(&at).is_file(), "{at}\n{said}");
+        assert!(!w.dev().join(FILE).exists(), "{said}");
+        let source = std::fs::read_to_string(w.dev().join(RETRIES)).unwrap();
+        assert!(source.contains("status: promoted\n"), "{source}");
+        if linked {
+            w.nothing_left();
+        }
+    }
+    // A text from stdin cannot stand on the line.
+    let w = on_work("", false);
+    w.land();
+    let args = [
+        "l", "promote", "retries", "--to", "m", "--text", "body", "-",
+    ];
+    let (code, said) = w.run(&args, "The promoted text.\n");
+    assert_eq!(code, 0, "{said}");
+    let remedy = remedy_of(&said);
+    assert!(remedy.contains("with the same text"), "{said}");
+    assert!(
+        !remedy.lines().any(|l| l.starts_with("codescout")),
+        "{said}"
+    );
+}
+
+// mutation: the remedy switches the main checkout to the target, or commits on its branch, or takes
+// its uncommitted change along; or the temporary worktree stays listed.
+#[test]
+fn a_linked_worktree_commits_on_the_target_and_leaves_the_main_checkout_alone() {
+    for dirty in [false, true] {
+        let w = on_work("commit: new-entries\n", true);
+        w.land();
+        let main = &w.fx.root;
+        git(main, &["checkout", "-q", "-b", "other"]);
+        std::fs::write(main.join("code.txt"), "one\nother\nthree\n").unwrap();
+        git(main, &["commit", "-q", "-am", "on other"]);
+        let heads = |w: &OnWork| {
+            (
+                git(&w.fx.root, &["rev-parse", "other"]),
+                git(&w.fx.root, &["rev-parse", "dev"]),
+            )
+        };
+        let before = heads(&w);
+        let listed = git(main, &["worktree", "list", "--porcelain"]);
+        if dirty {
+            std::fs::write(main.join("code.txt"), "uncommitted\n").unwrap();
+        }
+        let main_status = git(main, &["status", "--porcelain"]);
+        let add = [
+            "l",
+            "add",
+            "--kind",
+            "note",
+            "--title",
+            "Queue depth",
+            "--text",
+            "body",
+            "-",
+        ];
+        let (code, said) = w.run(&add, "The queue grows.\n");
+        assert_eq!(code, 1, "{said}");
+        let remedy = remedy_of(&said);
+        assert!(!remedy.contains(" switch "), "{remedy}");
+        let (ok, ran) = w.try_follow(&remedy);
+        assert!(ok, "dirty={dirty}: {remedy}\n{ran}");
+        assert_eq!(git(main, &["branch", "--show-current"]), "other");
+        assert_eq!(git(main, &["rev-parse", "other"]), before.0, "{remedy}");
+        assert_eq!(git(main, &["status", "--porcelain"]), main_status);
+        assert_eq!(
+            git(main, &["worktree", "list", "--porcelain"]),
+            listed,
+            "the temporary worktree is gone: {remedy}"
+        );
+        assert_eq!(git(main, &["rev-parse", "dev~1"]), before.1, "{remedy}");
+        let files = w.holding("l/l", "The queue grows.");
+        assert_eq!(files.len(), 1, "{remedy}");
+        let rel = format!("docs/boxes/l/l/{}", files[0]);
+        assert!(!git(&w.dev(), &["log", "-1", "--format=%s", "dev", "--", &rel]).is_empty());
+        w.nothing_left();
+    }
+}
+
+/// Commit on `dev` the move of the collection `m/m` to `q/m`, with its record.
+fn move_m_on_dev(w: &OnWork) {
+    w.on_dev(|at| {
+        let boxes = at.join("docs/boxes");
+        std::fs::create_dir_all(boxes.join("q")).unwrap();
+        std::fs::write(boxes.join("q/readme.md"), "---\nkind: box\ntitle: q\n---\n").unwrap();
+        std::fs::rename(boxes.join("m/m"), boxes.join("q/m")).unwrap();
+        std::fs::remove_dir_all(boxes.join("m")).unwrap();
+        std::fs::write(
+            boxes.join("moves.toml"),
+            "[[move]]\nid = \"a\"\nfrom = \"m/m\"\nto = \"q/m\"\ndate = \"2026-12-18\"\n",
+        )
+        .unwrap();
+    });
+}
+
+const ATTACHED: &str = "docs/boxes/l/l/files/2026-11-05-retries/x.txt";
+
+// mutation: a file of the entry that git does not hold is removed with the new entry, or left where
+// the promotion that runs again does not find it (also when the target moved the source's box).
+#[test]
+fn a_promotion_takes_a_file_of_the_entry_that_git_does_not_hold() {
+    for (linked, moved) in [(false, false), (true, false), (false, true), (true, true)] {
+        let w = on_work("", linked);
+        w.land();
+        if moved {
+            move_the_box_on_dev(&w, true);
+        }
+        let at = w.here.join(ATTACHED);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "untracked text\n").unwrap();
+        let (code, said) = w.run(&["l", "promote", "retries", "--to", "m"], "");
+        assert_eq!(code, 0, "{said}");
+        let remedy = remedy_of(&said);
+        w.follow(&remedy);
+        assert_eq!(w.holding("m/m", "Only on dev.").len(), 1, "{remedy}");
+        assert_eq!(w.holding("m/m", "untracked text").len(), 1, "{remedy}");
+        if linked {
+            w.nothing_left();
+        }
+    }
+}
+
+// mutation: a file of the entry with uncommitted changes is removed, or restored over its text, when
+// the promotion runs again on the target.
+#[test]
+fn a_promotion_keeps_the_changes_of_a_file_of_the_entry() {
+    for linked in [false, true] {
+        let w = on_work("", linked);
+        let at = w.here.join(ATTACHED);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "a trace\n").unwrap();
+        git(&w.here, &["add", "-A"]);
+        git(&w.here, &["commit", "-q", "-m", "a file of the entry"]);
+        w.on_dev(|at| {
+            std::fs::create_dir_all(at.join(ATTACHED).parent().unwrap()).unwrap();
+            std::fs::write(at.join(ATTACHED), "a trace\n").unwrap();
+        });
+        w.land();
+        std::fs::write(&at, "changed text\n").unwrap();
+        let (code, said) = w.run(&["l", "promote", "retries", "--to", "m"], "");
+        assert_eq!(code, 0, "{said}");
+        let remedy = remedy_of(&said);
+        w.follow(&remedy);
+        // A path with changes of its own: the files go over as they are, and the source is closed.
+        assert!(!remedy.contains(" promote "), "{remedy}");
+        let moved = w.holding("m/m", "changed text");
+        assert_eq!(moved.len(), 1, "the text is on dev: {remedy}");
+        let committed = git(
+            &w.dev(),
+            &["log", "--format=%s", "-1", "--", "docs/boxes/m/m"],
+        );
+        assert!(!committed.is_empty(), "{remedy}");
+    }
+}
+
+// mutation: the target box of a promotion is named as typed, so the promotion that runs again on
+// the target finds no box there.
+#[test]
+fn a_promotion_runs_again_into_the_box_at_its_new_place() {
+    let w = on_work("", false);
+    w.land();
+    move_m_on_dev(&w);
+    let (code, said) = w.run(&["l", "promote", "retries", "--to", "m"], "");
+    assert_eq!(code, 0, "{said}");
+    let remedy = remedy_of(&said);
+    assert!(
+        remedy.contains(" promote 2026-11-05-retries --to q/m"),
+        "{remedy}"
+    );
+    w.follow(&remedy);
+    assert_eq!(w.holding("q/m", "Only on dev.").len(), 1, "{remedy}");
+}
+
+// mutation: the reaffirm runs again under a path that is not the one restored, so it is left out.
+#[test]
+fn a_reaffirm_refused_on_a_spent_branch_is_made_again_on_the_target() {
+    for linked in [false, true] {
+        let w = on_work("", linked);
+        w.land();
+        let rel = "docs/boxes/l/l/2026-11-05-old-rule.md";
+        let before = git(&w.fx.root, &["show", &format!("dev:{rel}")]);
+        let (code, said) = w.run(&["l", "reaffirm", "2026-11-05-old-rule"], "");
+        assert_eq!(code, 0, "{said}");
+        let remedy = remedy_of(&said);
+        assert!(remedy.contains(" reaffirm 2026-11-05-old-rule"), "{remedy}");
+        w.follow(&remedy);
+        let after = std::fs::read_to_string(w.dev().join(rel)).unwrap();
+        assert_ne!(after, before, "{remedy}");
+        if linked {
+            w.nothing_left();
+        }
+    }
 }

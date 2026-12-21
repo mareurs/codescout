@@ -48,6 +48,8 @@ use anyhow::{anyhow, Context, Result};
 use chrono::NaiveDate;
 use serde_json::json;
 
+use super::commit::Git;
+use super::guard::BranchGuard;
 use super::names::{is_tool_cache, OLD_SCRIPTS_DIR, SCRIPTS_DIR, STATE_DIR};
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
@@ -234,6 +236,13 @@ pub(super) async fn migrate(
             Ok(work) => render(json, &source, &work, None),
             Err(e) => super::not_done(json, &one_line(&e)),
         };
+    }
+    // The move touches most of the box files, so it is made where it can be committed.
+    if let Some(why) = BranchGuard::new(root).cause() {
+        return super::not_done(
+            json,
+            &format!("{why}; nothing is written: run box migrate --apply on the target branch"),
+        );
     }
     let _guard = match lock(root, "box migrate").await {
         Ok(guard) => guard,
@@ -431,12 +440,14 @@ pub(super) fn fields(bytes: &[u8]) -> Vec<Result<String, String>> {
         .collect()
 }
 
-/// The paths `git status` reports as changed against `HEAD` or the index, both sides of a rename.
+/// The paths below `root` that `git status` reports as changed against `HEAD` or the index, both
+/// sides of a rename, named from `root` (git names them from the top of the repository).
 pub(super) fn dirty_paths(root: &Path) -> Result<Vec<String>> {
     let out = git(
         root,
         &["status", "--porcelain=v1", "-z", "--untracked-files=no"],
     )?;
+    let prefix = Git::new(root).prefix()?;
     let mut paths = Vec::new();
     let mut fields = fields(&out).into_iter();
     while let Some(field) = fields.next() {
@@ -449,7 +460,10 @@ pub(super) fn dirty_paths(root: &Path) -> Result<Vec<String>> {
             }
         }
     }
-    Ok(paths)
+    Ok(paths
+        .iter()
+        .filter_map(|p| p.strip_prefix(&prefix).map(str::to_string))
+        .collect())
 }
 
 /// What a run read from the checkout.
@@ -1541,7 +1555,7 @@ pub(super) struct Touched {
 
 impl Touched {
     /// Whether `path` is one of the files, or a folder or a path below one.
-    fn holds(&self, path: &str) -> bool {
+    pub(super) fn holds(&self, path: &str) -> bool {
         self.files.contains(path)
             || self
                 .dirs
@@ -1549,7 +1563,7 @@ impl Touched {
                 .any(|d| path == d || path.starts_with(&format!("{d}/")))
     }
 
-    fn extend(&mut self, other: Touched) {
+    pub(super) fn extend(&mut self, other: Touched) {
         self.files.extend(other.files);
         self.dirs.extend(other.dirs);
     }
@@ -1846,7 +1860,7 @@ fn move_path(root: &Path, from: &str, to: &str, tracked: bool) -> Result<()> {
 
 /// Remove `dir` and every folder below it that holds nothing, bottom up; a folder that holds a
 /// file stays, and so do its parents.
-fn remove_empty_tree(dir: &Path) {
+pub(super) fn remove_empty_tree(dir: &Path) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             if std::fs::symlink_metadata(entry.path()).is_ok_and(|m| m.is_dir()) {

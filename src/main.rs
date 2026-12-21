@@ -311,8 +311,10 @@ enum Commands {
     /// `docs/boxes/<box>/<collection>/scripts/<verb>.py` through `codescout py`; its exit code passes through,
     /// 70 is the runner's failure. `codescout box <key> check` prints the findings, then runs
     /// `check.py` (exit 1 findings). A script verb's new files are committed when the readme says
-    /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. Exit
-    /// 1 when the commit step failed.
+    /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. No box
+    /// write is committed on a spent branch (each of its code commits has a twin on the branch
+    /// `codescout box target` names): the file stays in the working tree. Exit 1 when the commit
+    /// step failed or was refused.
     ///
     /// `codescout box new` lists the templates (built in, or a folder `.codescout/box/templates/<name>/`
     /// of the repository); `codescout box new <template> <box>/<collection> --title "<title>"` makes
@@ -333,6 +335,14 @@ enum Commands {
     /// to another status or removed since this session last ran it: key, kind, status and title,
     /// in about 4,000 bytes (the rest waits for the next call).
     /// `codescout box help changes` prints its usage.
+    ///
+    /// `codescout box target [--json]` names the branch finished work merges into: the `target` of
+    /// table `[branch]` in `.codescout/box/roles.toml`, else the branch `origin/HEAD` names, else none.
+    ///
+    /// `codescout box relayout [--to <ref>] [--apply] [--json]` replays on this branch the moves of
+    /// `docs/boxes/moves.toml` at `<ref>` (default: the target branch), so the branch merges into it.
+    /// `codescout box merge-entry <base> <ours> <theirs> [<path>]` is a git merge driver for box
+    /// entries. `codescout box help relayout` and `codescout box help merge-entry` print their usage.
     ///
     /// `codescout box migrate [--mapping <file>] [--apply] [--json]` moves the old tracker layout
     /// `docs/trackers/<lifecycle>/<key>/` to `docs/boxes/<box>/<key>/` and rewrites its citations.
@@ -500,6 +510,12 @@ fn parse_env_kv(s: &str) -> Result<(String, String), String> {
 /// that waits for a graceful exit waited for ever (docs/trackers/codescout-usage-frictions.md U-63).
 /// Two seconds is long enough for tasks that are about to finish and short enough not to be noticed.
 fn main() -> Result<()> {
+    // First of all: git reads the exit code of its merge driver, and an error of the steps below (1,
+    // 2 or 101) would tell it that the merge ended in a conflict.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let Some(code) = codescout::cli::boxes::merge_driver(&args) {
+        std::process::exit(code);
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

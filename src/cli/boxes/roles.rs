@@ -48,6 +48,37 @@ pub fn load(root: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The override `target` of table `[branch]`: the branch finished work merges into, when the
+/// project names it here instead of leaving it to `origin/HEAD`. A missing file, a missing table
+/// `[branch]` and a missing `target` hold none. A file that exists but cannot be read or does not
+/// parse, and a `[branch]` or `target` that is not a table or a non-empty string, are an error that
+/// names [`ROLES_FILE`]: the project said something, and the answer must not fall through to
+/// `origin/HEAD` as if it had not.
+pub fn target_override(root: &Path) -> anyhow::Result<Option<String>> {
+    let text = match std::fs::read_to_string(root.join(ROLES_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => anyhow::bail!("{ROLES_FILE} cannot be read: {e}"),
+    };
+    let table = toml::from_str::<toml::Table>(&text)
+        .map_err(|e| anyhow::anyhow!("{ROLES_FILE} does not parse: {}", e.message()))?;
+    let Some(branch) = table.get("branch") else {
+        return Ok(None);
+    };
+    let toml::Value::Table(branch) = branch else {
+        anyhow::bail!("{ROLES_FILE}: [branch] is not a table");
+    };
+    let Some(target) = branch.get("target") else {
+        return Ok(None);
+    };
+    match target.as_str().map(str::trim) {
+        Some(name) if !name.is_empty() => Ok(Some(name.to_string())),
+        _ => {
+            anyhow::bail!("{ROLES_FILE}: [branch] target is not a branch name (a non-empty string)")
+        }
+    }
+}
+
 /// `args` with a role in the key slot replaced by its address; for `new`, the role in the target
 /// slot. A call with no role, or whose key a live box holds, is returned as it came.
 pub fn apply(mut args: BoxArgs, root: &Path) -> BoxArgs {
@@ -141,6 +172,52 @@ mod tests {
         assert_eq!(
             apply(call("recon", "add", &[]), none.path()).key.as_deref(),
             Some("recon")
+        );
+    }
+
+    // mutation: `target_override` reads table `[roles]`, or returns a value that is not a string.
+    // mutation: `target_override` reads table `[roles]`, or returns a value that is not a string.
+    #[test]
+    fn the_target_override_is_the_string_of_table_branch() {
+        let dir = repo("[branch]\ntarget = \" dev \"\n[roles]\ntarget = \"a/b\"\n");
+        assert_eq!(target_override(dir.path()).unwrap().as_deref(), Some("dev"));
+        for none in [
+            "[roles]\ntarget = \"a/b\"\n",
+            "[branch]\nother = \"dev\"\n",
+            "",
+        ] {
+            assert_eq!(target_override(repo(none).path()).unwrap(), None, "{none}");
+        }
+        assert_eq!(
+            target_override(tempfile::tempdir().unwrap().path()).unwrap(),
+            None
+        );
+    }
+
+    // mutation: `target_override` turns a file that does not parse, or a value that is no branch
+    // name, into "no override", so the resolver falls through to `origin/HEAD` and says so.
+    #[test]
+    fn a_roles_file_that_says_something_unreadable_is_an_error_naming_the_file() {
+        for bad in [
+            "not toml at all [",
+            "[branch]\ntarget = 3\n",
+            "[branch]\ntarget = \"\"\n",
+            "branch = \"dev\"\n",
+        ] {
+            let err = target_override(repo(bad).path()).unwrap_err().to_string();
+            assert!(err.contains(ROLES_FILE), "{bad}: {err}");
+        }
+        let err = target_override(repo("not toml at all [").path())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not parse"), "{err}");
+        // A roles file that is a folder cannot be read: that is not "no file".
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(ROLES_FILE)).unwrap();
+        let err = target_override(dir.path()).unwrap_err().to_string();
+        assert!(
+            err.contains(ROLES_FILE) && err.contains("cannot be read"),
+            "{err}"
         );
     }
 

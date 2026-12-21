@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use super::guard::BranchGuard;
 use super::root::is_reserved_key;
 use super::templates::{self, Loaded, Origin, Template, TEMPLATES_DIR};
 use super::{names, not_done, wants_json, BoxArgs};
@@ -27,7 +28,8 @@ use crate::librarian::lifecycle::write::split_sections;
 /// Words that are not box keys at the key position: `codescout box at`, `codescout box flush`,
 /// `codescout box help`,
 /// `codescout box migrate`, `codescout box new`, `codescout box decisions`, `codescout box
-/// timeline`, `codescout box changes` and `codescout box scratch` are the binary's own commands,
+/// timeline`, `codescout box changes`, `codescout box scratch`, `codescout box target`,
+/// `codescout box relayout` and `codescout box merge-entry` are the binary's own commands,
 /// and `scripts` is the folder of the code of a box: a box folder holds its collections and its
 /// `scripts/` folder, so a box or a collection of that name would be read as code, not a place
 /// for documents. The tests of the root verbs live in `docs/boxes/scripts/tests`, below that
@@ -42,11 +44,14 @@ pub const RESERVED_KEYS: &[&str] = &[
     "decisions",
     "flush",
     "help",
+    "merge-entry",
     "migrate",
     "mv",
     "new",
+    "relayout",
     "scratch",
     "scripts",
+    "target",
     "timeline",
 ];
 
@@ -1201,6 +1206,18 @@ pub(super) struct Made {
     pub(super) also_commit: Vec<String>,
 }
 
+impl Made {
+    /// Tell `guard` the files of the make.
+    pub(super) fn tell(&self, guard: &BranchGuard<'_>) {
+        guard.wrote(self.made_box.as_ref().map(|(rel, _)| rel).as_slice());
+        guard.wrote(&[&self.rel_path]);
+        guard.wrote(&self.written);
+        for rel in &self.also_commit {
+            guard.carries(rel);
+        }
+    }
+}
+
 /// The make itself. `Err` is the reason of a refusal, before or after the door. The order keeps a
 /// make from leaving half a collection: everything is read and checked first (the door's own checks
 /// of the collection too), the verbs and tests are copied next, and the readmes go through the
@@ -1319,7 +1336,7 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
 }
 
 /// The answer of a make, as text or as JSON.
-fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
+fn render_made(made: &Made, cwd: &Path, json: bool, guard: &BranchGuard<'_>) -> Outcome {
     let Made {
         root,
         rel_path,
@@ -1337,6 +1354,8 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
     // in: from any other directory (a subfolder, or `--project` at another repository) the lines
     // carry `git -C <root>`.
     let from_root = is_at_root(root, cwd);
+    made.tell(guard);
+    let refusal = guard.refusal();
     let scripts = bundle_dir(root, address);
     let stdout = if json {
         let mut v = json!({"schema_version": super::READ_SCHEMA_VERSION, "done": true, "address": address.to_string(), "rel_path": rel_path, "template": name});
@@ -1352,6 +1371,9 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
         }
         if !from_root {
             v["root"] = json!(root.to_string_lossy());
+        }
+        if let Some(why) = &refusal {
+            v["commit_not_printed"] = json!(why);
         }
         format!("{v}\n")
     } else {
@@ -1414,8 +1436,7 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
                 "{copy}",
                 "open it:    codescout box {target}\n",
                 "{hidden}",
-                "commit it:  {add}\n",
-                "            {commit}\n",
+                "{commit_it}",
             ),
             rel = rel_path,
             box_line = box_line,
@@ -1423,8 +1444,10 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
             hidden = hidden_line,
             name = name,
             target = target,
-            add = add,
-            commit = commit,
+            commit_it = match &refusal {
+                Some(why) => format!("no commit line: {why}\n"),
+                None => format!("commit it:  {add}\n            {commit}\n"),
+            },
         )
     };
     // In text the note of the `.gitignore` line stands above the commit line; in JSON it comes last
@@ -1439,8 +1462,13 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
 
 /// The make and its answer.
 async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal> {
+    let root = super::project_root(args, cwd).map_err(|e| format!("{e:#}"))?;
+    let guard = BranchGuard::new(&root);
+    guard.before_write();
     let made = make_box(args, cwd).await?;
-    Ok(render_made(&made, cwd, json))
+    let out = render_made(&made, cwd, json, &guard);
+    guard.say(&mut std::io::stderr());
+    Ok(out)
 }
 #[cfg(test)]
 mod tests {
@@ -1890,11 +1918,14 @@ mod tests {
                 "decisions",
                 "flush",
                 "help",
+                "merge-entry",
                 "migrate",
                 "mv",
                 "new",
+                "relayout",
                 "scratch",
                 "scripts",
+                "target",
                 "timeline"
             ]
         );

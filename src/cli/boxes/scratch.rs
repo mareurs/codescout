@@ -1562,6 +1562,8 @@ fn not_committed_line(target_key: &str, to: &str, why: &str) -> String {
     let why = if why.is_empty() { "exit 1" } else { why };
     if why.starts_with("commit step failed after the commit succeeded") {
         format!("the target entry {target_key} is filed and committed in {to}, but a later step failed ({why})")
+    } else if super::guard::is_refusal(why) {
+        format!("the target entry {target_key} is filed in {to} and not committed ({why}); stderr names the commands that take it to the target branch")
     } else {
         format!("the target entry {target_key} is filed in {to}, but its commit step failed ({why}); stderr names its files, commit those left in the working tree by hand")
     }
@@ -1739,6 +1741,21 @@ const BUDGET_SPENT: &str = "time budget spent";
 /// The cause of an entry left open because another writer held the project write lock.
 const LOCK_BUSY: &str = "write lock busy";
 
+/// How the drift guard judges the checkout: the short cause of a refusal, or `None`. `Err` when the
+/// answer did not come within `wait`; the git runs end on a thread of their own, which nothing waits
+/// for.
+async fn branch_cause(root: &Path, wait: Duration) -> Result<Option<&'static str>, ()> {
+    let (tell, told) = tokio::sync::oneshot::channel();
+    let root = root.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tell.send(super::guard::BranchGuard::new(&root).short_cause());
+    });
+    match tokio::time::timeout(wait, told).await {
+        Ok(Ok(cause)) => Ok(cause),
+        Ok(Err(_)) | Err(_) => Err(()),
+    }
+}
+
 /// The cause of an entry left open because the derived index of the checkout is not built.
 const INDEX_COLD: &str = "index cold";
 
@@ -1813,6 +1830,7 @@ pub(super) async fn promote_dead_in(
         lock_root: crate::cli::write_lock::lock_root_for(root, root),
         mover: Mover::RootView { caller: own },
         halt: None,
+        branch_asked: false,
         checkout: resident::checkout_id(root).ok(),
     };
     let mut all = Vec::new();
@@ -1834,6 +1852,8 @@ struct PromoteStep<'a> {
     lock_root: PathBuf,
     mover: Mover<'a>,
     halt: Option<&'static str>,
+    /// The drift guard lets this checkout commit: asked once, before the first filing.
+    branch_asked: bool,
     checkout: Option<String>,
 }
 
@@ -1909,8 +1929,8 @@ impl PromoteStep<'_> {
     /// of its kind, with no field given. An entry the target already holds with this entry's
     /// `**Promoted from:**` line (a run that stopped between the target's `add` and the mark of the
     /// source) is marked, and filed no second time. The step never waits on the project write lock:
-    /// a lock held by another writer, or a spent budget, stops it, and every entry after that stays
-    /// open. `Err` is the short cause the entry stays open.
+    /// a lock held by another writer, a spent budget, or a checkout where the drift guard refuses a
+    /// commit, stops it, and every entry after that stays open. `Err` is the short cause the entry stays open.
     async fn promote_one(
         &mut self,
         scratch: &Scratch<'_>,
@@ -1945,6 +1965,22 @@ impl PromoteStep<'_> {
         if !crate::librarian::derived::reader::is_built(root) {
             return Err(self.stop(INDEX_COLD));
         }
+        // An entry filed on a spent branch is not committed and stays in a checkout nobody merges:
+        // it is better off in scratch, for the next root view on another branch.
+        if !self.branch_asked {
+            match branch_cause(root, remaining).await {
+                Ok(None) => self.branch_asked = true,
+                Ok(Some(cause)) => return Err(self.stop(cause)),
+                Err(()) => return Err(self.stop(BUDGET_SPENT)),
+            }
+        }
+        let Some(remaining) = self
+            .deadline
+            .checked_duration_since(Instant::now())
+            .filter(|r| !r.is_zero())
+        else {
+            return Err(self.stop(BUDGET_SPENT));
+        };
         // Try the lock once: a free one is taken and dropped, a held one stops the step. The `add`
         // below takes it again, with its own wait, bounded by what is left of the budget.
         match crate::cli::write_lock::take_at(
@@ -3385,6 +3421,32 @@ mod tests {
         assert!(said.contains("; "), "a reason and a next step: {said}");
     }
 
+    // mutation: the promotion commits by a path that asks no guard, or its answer does not say that
+    // the target entry is not committed.
+    #[tokio::test]
+    async fn scratch_promotion_on_a_spent_branch_is_not_committed() {
+        let t = T::new();
+        t.checkout.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\ncommit: new-entries\n---\nThe readme body.\n",
+        );
+        t.commit_all();
+        crate::cli::boxes::guard::tests::spend(t.checkout.path());
+        let head = t.git(&["rev-parse", "HEAD"]);
+        let key = t.add("s-1", "A note").await;
+        let out = t
+            .call_json(&session("s-1"), &["promote", &key, "--to", "k"])
+            .await;
+        assert_eq!(out.code, 1, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        let said = v["target_not_committed"].as_str().unwrap_or_default();
+        assert!(said.contains("work is spent: "), "{v}");
+        let filed = v["path"].as_str().unwrap();
+        assert!(t.checkout.path().join(filed).is_file(), "{v}");
+        assert_eq!(t.git(&["rev-parse", "HEAD"]), head);
+        assert!(t.git_status().contains(&format!("?? {filed}")), "{v}");
+    }
+
     // mutation: print the working-tree next step when the commit already succeeded, or drop `--session`
     // from the close-by-hand line of another session's box.
     #[test]
@@ -3402,6 +3464,11 @@ mod tests {
         assert!(stands.contains("filed and committed in k"), "{stands}");
         assert!(!stands.contains("working tree"), "{stands}");
         assert!(not_committed_line("k1", "k", "").contains("(exit 1)"));
+        // The drift guard refused: a commit by hand here is what it prevents.
+        let spent = "not committed: work is spent: its 1 code commit(s) are all on dev";
+        let refused = not_committed_line("k1", "k", spent);
+        assert!(refused.contains(spent), "{refused}");
+        assert!(!refused.contains("commit those"), "{refused}");
         let marked = not_marked_line("k1", "e1", "disk full", "scratch --session s-0");
         assert!(
             marked.ends_with(
@@ -5792,6 +5859,38 @@ mod promote_dead_tests {
         assert_eq!(std::fs::read(p.entry_path("a-1", &first)).unwrap(), before);
         assert_eq!(p.status("b-2", &second), "open");
         assert!(p.filed_names("runtime/residuals").is_empty());
+    }
+
+    // mutation: the step files first and the commit step refuses, so the entry is closed in scratch
+    // and its new file stays in a checkout nobody merges.
+    #[tokio::test]
+    async fn a_spent_branch_leaves_the_entries_open() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        crate::cli::boxes::guard::tests::spend(p.checkout.path());
+        let first = p.add("a-1", "residual", "First").await;
+        let second = p.add("b-2", "residual", "Second").await;
+        let left = |cause: &str| {
+            ["a-1", "b-2"].map(|s| format!("scratch: {s}: promoted 0, left open 1 ({cause})"))
+        };
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, left("branch spent"));
+        let roles = crate::cli::boxes::roles::ROLES_FILE;
+        p.checkout.write(roles, "[branch\n");
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, left("target branch unknown"));
+        assert_eq!(p.status("a-1", &first), "open");
+        assert_eq!(p.status("b-2", &second), "open");
+        assert!(p.filed_names("runtime/residuals").is_empty());
+        // On the target the next root view files both.
+        std::fs::remove_file(p.checkout.path().join(roles)).unwrap();
+        crate::cli::boxes::commit::Git::new(p.checkout.path())
+            .run(&["checkout", "-q", "dev"], None)
+            .unwrap();
+        p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(p.status("a-1", &first), "promoted");
+        assert_eq!(p.filed_names("runtime/residuals").len(), 2);
     }
 
     // mutation: drop the budget check; a spent budget then still files.

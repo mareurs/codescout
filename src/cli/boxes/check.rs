@@ -112,7 +112,7 @@ pub struct Findings {
     /// readme. `--json` carries it as `readme_bytes`.
     pub readme_bytes: Option<usize>,
     /// The box's key when it is one of [`RESERVED_KEYS`]: `at`, `flush`, `help`, `new`, `decisions`,
-    /// `timeline`, `scratch` (the binary answers `codescout box <that key>` before it looks
+    /// `timeline`, `target`, `relayout`, `merge-entry`, `scratch` (the binary answers `codescout box <that key>` before it looks
     /// up a box, so no command line reaches `check` of such a box) or `batched` (no command of the
     /// binary answers it, so `codescout box batched check` does reach the box, but the box's state
     /// folder `.codescout/box/state/batched/` is the folder of the batched records).
@@ -1704,6 +1704,9 @@ mod tests {
             "timeline",
             "changes",
             "scratch",
+            "target",
+            "relayout",
+            "merge-entry",
         ] {
             let r = Repo::with_key(key);
             let f = findings(r.0.path(), key).unwrap();

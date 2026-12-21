@@ -72,12 +72,15 @@ pub mod end;
 mod entry_facts;
 mod files;
 pub mod flush;
+mod guard;
 pub mod judge;
 #[cfg(test)]
 mod judge_fixtures;
 pub mod layout;
 mod liveness;
+mod merge_entry;
 pub mod migrate;
+mod moves;
 pub mod mv;
 mod names;
 mod natural;
@@ -90,12 +93,14 @@ pub mod promote;
 pub mod read;
 pub mod readme;
 pub mod record;
+mod replay;
 pub mod roles;
 pub mod root;
 pub mod run_verb;
 mod scratch;
 mod script_index;
 mod skeleton;
+mod target;
 pub mod templates;
 pub mod timeline;
 mod topics;
@@ -118,6 +123,7 @@ pub(crate) const READ_SCHEMA_VERSION: u64 = 1;
 use crate::util::self_exe::self_exe;
 
 pub use self::core::Session;
+pub use merge_entry::merge_driver;
 pub use names::{plain_name, verbs, Verb};
 pub use open::ROOT_INDEX;
 
@@ -343,8 +349,9 @@ fn show(
     if let Some(refused) = root::refusal(args, root, asks_for_help(args)) {
         return Ok(not_done(json, &refused));
     }
-    // The help of a command of the binary, in any spelling: `new`, `migrate`, `mv`, `decisions`,
-    // `timeline` and `changes` answer it here, before their own arm. `box <key> help new` stays the
+    // The help of a command of the binary, in any spelling: `new`, `migrate`, `mv`, `relayout`,
+    // `merge-entry`, `decisions`, `timeline`, `changes` and `target` answer it here, before their
+    // own arm. `box <key> help new` stays the
     // lookup of a script verb: the call's key is then not `new`.
     if let Some(command) = Call::of(args).help_of {
         return help(json, root, None, Some(command));
@@ -372,6 +379,22 @@ fn show(
             json,
             "a mv runs in `run`, not in `evaluate`: nothing is read or moved here",
         )),
+        // `relayout` is async too (its `--apply` takes the write lock) and runs in `run`
+        // (`replay::relayout_run`); its help is answered above.
+        (Some("relayout"), _) => Ok(not_done(
+            json,
+            "a relayout runs in `run`, not in `evaluate`: nothing is read or moved here",
+        )),
+        // `merge-entry` is a git merge driver: the entry of the program answers it
+        // ([`merge_driver`]), ahead of the argument parser and of this dispatch; its help is
+        // answered above.
+        (Some("merge-entry"), _) => Ok(Outcome {
+            code: merge_entry::FAILED,
+            ..not_done(
+                json,
+                "a merge-entry runs at the entry of the program: nothing is read or merged here",
+            )
+        }),
         // `decisions` and `timeline` are reserved keys too: the same views over every box.
         (Some("decisions"), verb) => {
             timeline::decisions(root, None, &root_view_args(args, verb), json)
@@ -381,6 +404,9 @@ fn show(
         }
         // `changes` is a reserved key too: what changed in the boxes since this session last asked.
         (Some("changes"), verb) => changes::run(root, &root_view_args(args, verb), json, session),
+        // `target` is a reserved key too: the branch finished work merges into; its help is
+        // answered above.
+        (Some("target"), verb) => target::run(root, &root_view_args(args, verb), json),
         (Some("new"), None) => Ok(new::list(root, json)),
         // A make is async and runs in `run` (`make_run`), never here: `evaluate` is not async.
         (Some("new"), Some(_)) => Ok(not_done(
@@ -774,9 +800,9 @@ pub(super) fn is_help_word(word: &str) -> bool {
 }
 
 /// Whether the call is the command `key` (a key of the binary with no box: `new`, `migrate`, `mv`,
-/// `decisions`, `timeline`, `changes`) and asks for its help: the `--help` the parser took, or a
-/// help word in the verb position or among the arguments after it. Every spelling is one request.
-/// This is the one rule of those six commands; each one's usage and each one's usage row follow it.
+/// `relayout`, `merge-entry`, `decisions`, `timeline`, `changes`, `target`) and asks for its help:
+/// the `--help` the parser took, or a help word in the verb position or among the arguments after
+/// it. Every spelling is one request. This is the one rule of those nine commands; each one's usage and each one's usage row follow it.
 fn asks_for_help_of(args: &BoxArgs, key: &str) -> bool {
     args.key.as_deref() == Some(key)
         && (args.help
@@ -797,8 +823,8 @@ struct Call {
     /// the arguments of a core verb. Among the arguments of a script verb they stay the script's.
     asks_for_help: bool,
     /// The command whose help the call asks for, when it is a command of the binary with its own
-    /// help word rule: `new`, `migrate`, `mv`, `decisions`, `timeline` or `changes`. Each reads a
-    /// help word in any of its places (the parsed flag, the verb word, the arguments).
+    /// help word rule: `new`, `migrate`, `mv`, `relayout`, `merge-entry`, `decisions`, `timeline`,
+    /// `changes` or `target`. Each reads a help word in any of its places (the parsed flag, the verb word, the arguments).
     help_of: Option<&'static str>,
     /// The call wants JSON: the flag, or a `--json` among the arguments that are the binary's own
     /// (those of a root command or of a core verb). A script verb's arguments are its own.
@@ -814,9 +840,19 @@ impl Call {
         let asks_for_help = args.help || core_verb && args.args.iter().any(|a| is_help_word(a));
         let json =
             args.json || (root_command || core_verb) && args.args.iter().any(|a| a == "--json");
-        let help_of = ["new", "migrate", "mv", "decisions", "timeline", "changes"]
-            .into_iter()
-            .find(|key| asks_for_help_of(args, key));
+        let help_of = [
+            "new",
+            "migrate",
+            "mv",
+            "relayout",
+            "merge-entry",
+            "decisions",
+            "timeline",
+            "changes",
+            "target",
+        ]
+        .into_iter()
+        .find(|key| asks_for_help_of(args, key));
         let answer = if root_command || asks_for_help {
             Answer::Whole
         } else {
@@ -857,6 +893,7 @@ pub(super) fn is_read_only_json(args: &BoxArgs) -> bool {
         || flush::is_flush(args)
         || migrate::is_migrate(args)
         || mv::is_mv(args)
+        || replay::is_relayout(args)
     {
         return false;
     }
@@ -871,7 +908,9 @@ pub(super) fn is_read_only_json(args: &BoxArgs) -> bool {
         (args.key.as_deref(), args.verb.as_deref()),
         (None, None)
             | (
-                Some("decisions" | "timeline" | "changes" | "check" | "help" | "umbrella"),
+                Some(
+                    "decisions" | "timeline" | "changes" | "target" | "check" | "help" | "umbrella"
+                ),
                 _
             )
             | (Some(_), None)
@@ -884,7 +923,7 @@ pub(super) fn is_read_only_json(args: &BoxArgs) -> bool {
 
 /// Whether `args` reads box/collection contents under `--json` in an uninitialized repository
 /// (neither `docs/boxes/` nor `.codescout/` exists). Calls that do not require an initialized
-/// repository (such as `help`, `new`, `umbrella`) return `false`.
+/// repository (such as `help`, `new`, `target`, `umbrella`) return `false`.
 fn is_uninitialized_box_read(args: &BoxArgs, root: &Path) -> bool {
     if !is_read_only_json(args)
         || args.help
@@ -896,16 +935,18 @@ fn is_uninitialized_box_read(args: &BoxArgs, root: &Path) -> bool {
     {
         return false;
     }
-    !matches!(args.key.as_deref(), Some("help" | "new" | "umbrella"))
-        && !matches!(args.verb.as_deref(), Some("help"))
+    !matches!(
+        args.key.as_deref(),
+        Some("help" | "new" | "target" | "umbrella")
+    ) && !matches!(args.verb.as_deref(), Some("help"))
 }
 
 fn wants_json(args: &BoxArgs) -> bool {
     Call::of(args).json
 }
 
-/// Whether the key of the call is `flush`, `help`, `migrate`, `mv`, `new`, `decisions`, `timeline`,
-/// `changes` or `umbrella`: the
+/// Whether the key of the call is `flush`, `help`, `migrate`, `mv`, `relayout`, `merge-entry`,
+/// `new`, `decisions`, `timeline`, `changes`, `target` or `umbrella`: the
 /// binary's own commands, which take no box. Everything that follows such a key is the binary's, so
 /// a `--json` among it counts.
 fn is_root_command(args: &BoxArgs) -> bool {
@@ -916,10 +957,13 @@ fn is_root_command(args: &BoxArgs) -> bool {
                 | "help"
                 | "migrate"
                 | "mv"
+                | "relayout"
+                | "merge-entry"
                 | "new"
                 | "decisions"
                 | "timeline"
                 | "changes"
+                | "target"
                 | "umbrella"
         )
     )
@@ -1373,12 +1417,14 @@ async fn write(
         locked = stdin.lock();
         &mut locked
     };
+    let (rec, mut input) = rec.of_call(&rest, input);
+    let input: &mut dyn std::io::Read = &mut input;
     let out = match verb {
         "add" => write::add(root, key, &rest, json, input, reason, &rec).await,
         "now" => write::now(root, key, &rest, json, input, reason, &rec).await,
         "edit" => write::edit(root, key, &rest, json, input, reason, &rec).await,
         "close" => write::close(root, key, &rest, json, input, reason, &rec).await,
-        "promote" => promote::promote(root, key, &rest, json, input).await,
+        "promote" => promote::promote(root, key, &rest, json, input, &rec).await,
         "supersede" => write::supersede(root, key, &rest, json, input, reason, &rec).await,
         "reaffirm" => write::reaffirm(root, key, &rest, json, input, reason, &rec).await,
         "end" => end::end(root, key, &rest, json).await,
@@ -1468,6 +1514,19 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
                     "mv",
                     verb.map(str::to_string).into_iter().chain(rest()).collect(),
                 ),
+                // `relayout` is the binary's own command too, with no box key.
+                (Some("relayout"), verb) => (
+                    None,
+                    "relayout",
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
+                // `merge-entry` is the binary's own command too, with no box key. A call typed with
+                // that key is answered before this ([`merge_driver`]) and leaves no row.
+                (Some("merge-entry"), verb) => (
+                    None,
+                    "merge-entry",
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
                 // A root view is the verb with no box: its help is `help` of the verb, and a run is
                 // the verb with what follows the key.
                 (Some(view @ ("decisions" | "timeline")), verb) => (
@@ -1479,6 +1538,12 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
                 (Some("changes"), verb) => (
                     None,
                     "changes",
+                    verb.map(str::to_string).into_iter().chain(rest()).collect(),
+                ),
+                // `target` is the binary's own command too, with no box key.
+                (Some("target"), verb) => (
+                    None,
+                    "target",
                     verb.map(str::to_string).into_iter().chain(rest()).collect(),
                 ),
                 (Some("new"), verb) => (
@@ -1737,6 +1802,8 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         migrate::migrate_run(&args, &cwd).await
     } else if mv::is_mv(&args) {
         mv::mv_run(&args, &cwd).await
+    } else if replay::is_relayout(&args) {
+        replay::relayout_run(&args, &cwd).await
     } else {
         evaluate_run(
             &args,
@@ -1905,6 +1972,8 @@ mod tests {
             write_run(&args, root, &session).await
         } else if mv::is_mv(&args) {
             mv::mv_run(&args, root).await
+        } else if replay::is_relayout(&args) {
+            replay::relayout_run(&args, root).await
         } else {
             evaluate_run(
                 &args,
@@ -2548,6 +2617,27 @@ mod tests {
                 false,
                 (Some("changes"), false, false, Answer::Whole),
             ),
+            (
+                Some("relayout"),
+                Some("--to"),
+                &["dev", "-h"],
+                false,
+                (Some("relayout"), false, false, Answer::Whole),
+            ),
+            (
+                Some("merge-entry"),
+                Some("--help"),
+                &[],
+                false,
+                (Some("merge-entry"), false, false, Answer::Whole),
+            ),
+            (
+                Some("target"),
+                None,
+                &[],
+                true,
+                (Some("target"), true, false, Answer::Whole),
+            ),
             // A root command's arguments are the binary's own: its `--json` counts.
             (
                 Some("mv"),
@@ -2598,13 +2688,14 @@ mod tests {
     /// The help words are `--help` and `-h`, and every decider of the box command that reads them
     /// reads both, in both places a call carries them: the verb position and the words after it.
     /// [`the_deciders_of_one_call_agree_on_help_and_json_for_every_typed_form`] runs the calls that
-    /// need no async path; `migrate` and `mv` do, so their rule is asserted here, on the decider.
+    /// need no path of their own; `migrate`, `mv`, `relayout` and `merge-entry` have one, so their rule is asserted here, on
+    /// the decider.
     // mutation: drop `-h` from any one decider.
     #[test]
     fn every_decider_reads_both_help_words_in_the_verb_and_among_the_arguments() {
         let call =
             |key: &str, verb: Option<&str>, rest: &[&str]| args_of(Some(key), verb, rest, false);
-        // The six commands of the binary that take no box read one rule: `asks_for_help_of`.
+        // The nine commands of the binary that take no box read one rule: `asks_for_help_of`.
         let of = |key: &str, verb: Option<&str>, rest: &[&str]| {
             asks_for_help_of(&call(key, verb, rest), key)
         };
@@ -2613,7 +2704,17 @@ mod tests {
                 asks_for_help(&call("quality", Some("show"), &[word])),
                 "{word}"
             );
-            for key in ["migrate", "mv", "new", "decisions", "timeline", "changes"] {
+            for key in [
+                "migrate",
+                "mv",
+                "relayout",
+                "merge-entry",
+                "new",
+                "decisions",
+                "timeline",
+                "changes",
+                "target",
+            ] {
                 // After the verb.
                 assert!(of(key, Some("x"), &[word]), "{key} {word}");
                 assert!(of(key, Some("x"), &["d", word]), "{key} {word}");
@@ -2629,12 +2730,32 @@ mod tests {
                 !asks_for_help(&call("quality", Some("find"), &[word])),
                 "{word}"
             );
-            for key in ["migrate", "mv", "new", "decisions", "timeline", "changes"] {
+            for key in [
+                "migrate",
+                "mv",
+                "relayout",
+                "merge-entry",
+                "new",
+                "decisions",
+                "timeline",
+                "changes",
+                "target",
+            ] {
                 assert!(!of(key, Some("x"), &[word]), "{key} {word}");
             }
         }
         assert!(!asks_for_help(&call("quality", Some("show"), &["x"])));
-        for key in ["migrate", "mv", "new", "decisions", "timeline", "changes"] {
+        for key in [
+            "migrate",
+            "mv",
+            "relayout",
+            "merge-entry",
+            "new",
+            "decisions",
+            "timeline",
+            "changes",
+            "target",
+        ] {
             assert!(!of(key, Some("x"), &["y"]), "{key}");
         }
         // Another key is never the command's own help, whatever the words say.
@@ -2669,6 +2790,12 @@ mod tests {
             (Some("new"), Some("worklog"), &["-h"], false),
             (Some("mv"), None, &[], true),
             (Some("mv"), Some("--help"), &[], false),
+            (Some("relayout"), None, &[], true),
+            (Some("relayout"), Some("--help"), &[], false),
+            (Some("relayout"), Some("-h"), &[], false),
+            (Some("merge-entry"), None, &[], true),
+            (Some("merge-entry"), Some("--help"), &[], false),
+            (Some("merge-entry"), Some("-h"), &[], false),
             (Some("migrate"), Some("-h"), &[], false),
             (Some("migrate"), None, &[], true),
             (Some("decisions"), None, &[], true),
@@ -2689,6 +2816,10 @@ mod tests {
             // The help word after the verb, for every command that has its own rule for it.
             (Some("mv"), Some("a"), &["-h"], false),
             (Some("mv"), Some("a"), &["--help"], false),
+            (Some("relayout"), Some("--to"), &["dev", "-h"], false),
+            (Some("relayout"), Some("--apply"), &["--help"], false),
+            (Some("merge-entry"), Some("a"), &["b", "c", "-h"], false),
+            (Some("merge-entry"), Some("a"), &["b", "c", "--help"], false),
             (Some("migrate"), Some("x"), &["--help"], false),
             (Some("migrate"), Some("x"), &["-h"], false),
             (Some("decisions"), None, &["-h"], false),

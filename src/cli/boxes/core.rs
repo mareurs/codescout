@@ -165,10 +165,13 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box new    make a collection, and its box, from a template (codescout box help new)\n",
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box changes  entries added, edited, moved or removed since this session last asked (codescout box help changes)\n",
+    "  codescout box target  the branch finished work merges into (codescout box help target)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
     "  codescout box scratch add|list|edit|promote  this session's notes, outside git\n",
     "  codescout box migrate  move the old docs/trackers layout to docs/boxes (codescout box help migrate)\n",
     "  codescout box mv <from> <to>  move a collection to another box, citations repointed (codescout box help mv)\n",
+    "  codescout box relayout [--to <ref>]  replay the moves <ref> recorded, so this branch merges into it (codescout box help relayout)\n",
+    "  codescout box merge-entry  a git merge driver for box entries (codescout box help merge-entry)\n",
     "  codescout box at <path>  what rests on a file, once per principal (for harness hooks)\n",
     "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime/runtime\n",
     "  codescout box runtime/runtime ...  the same ledger, as a normal collection view\n",
@@ -402,8 +405,17 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     if key.is_none() && verb == "mv" {
         return Ok(super::mv::MV_USAGE.to_string());
     }
+    if key.is_none() && verb == "relayout" {
+        return Ok(super::replay::RELAYOUT_USAGE.to_string());
+    }
+    if key.is_none() && verb == "merge-entry" {
+        return Ok(super::merge_entry::MERGE_ENTRY_USAGE.to_string());
+    }
     if key.is_none() && verb == "changes" {
         return Ok(super::changes::USAGE.to_string());
+    }
+    if key.is_none() && verb == "target" {
+        return Ok(super::target::USAGE.to_string());
     }
     if key.is_none() && verb == "at" {
         return Ok(super::at::AT_USAGE.to_string());

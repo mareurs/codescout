@@ -34,6 +34,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use super::commit::{created_paths, refusal, CommitOutcome};
+use super::guard::BranchGuard;
 use super::names::{
     box_script, box_state_dir, box_verbs, natural_verbs, plain_name, script, state_dir,
     target_name, verbs,
@@ -531,6 +532,7 @@ pub(super) fn run_and_commit_to(
     // From here the verb has run and may have created files: whatever goes wrong is reported with
     // those paths and is never a `NOT DONE`, which would invite a second run and duplicates. A
     // failed commit step hands its reason to the row: the text on `out` is for the person.
+    let guard = BranchGuard::new(root);
     let landing = Landing {
         root,
         dir: &dir,
@@ -540,8 +542,14 @@ pub(super) fn run_and_commit_to(
         rec,
         // The verb ran unlocked (its own door calls take the lock); the records are written under it.
         lock: Lock::Take,
+        guard: &guard,
     };
-    Ok(land(&landing, &ran, out, reason))
+    guard.wrote(&ran.created);
+    let code = land(&landing, &ran, out, reason);
+    if !ran.created.is_empty() {
+        guard.say(out);
+    }
+    Ok(code)
 }
 
 /// Land the files `ran` created in the collection of `landing` ([`record_or_commit`]), say what
@@ -565,7 +573,14 @@ fn land(
         // The files are written: a record that failed is said with the lines that commit them,
         // never a `NOT DONE`.
         Step::NotRecorded(why) => {
-            say_not_recorded(out, landing.key, landing.verb, &why, &ran.created);
+            say_not_recorded(
+                out,
+                landing.guard,
+                landing.key,
+                landing.verb,
+                &why,
+                &ran.created,
+            );
             ran.code
         }
         Step::Line => ran.code,
@@ -642,6 +657,8 @@ pub(super) fn run_box_and_commit_to(
     // Level two: each collection's own step. One that fails leaves the others to run; the code
     // is the highest, so a failed step is never hidden by a later one that succeeds.
     let mut code = ran.code;
+    let guard = BranchGuard::new(root);
+    guard.wrote(&ran.created);
     for (key, dir, schema) in &homes {
         let Some(paths) = groups.remove(dir.as_str()) else {
             continue;
@@ -658,12 +675,16 @@ pub(super) fn run_box_and_commit_to(
             verb,
             rec,
             lock: Lock::Take,
+            guard: &guard,
         };
         let mut said = String::new();
         code = code.max(land(&landing, &part, out, &mut said));
         if reason.is_empty() {
             *reason = said;
         }
+    }
+    if !ran.created.is_empty() {
+        guard.say(out);
     }
     Ok(code)
 }
@@ -695,6 +716,11 @@ fn say_failed_verb(ran: &VerbRun, out: &mut dyn std::io::Write) {
 /// is for the row).
 pub(super) fn commit_reason(result: &Result<CommitOutcome>) -> String {
     match result {
+        // One line: the remedy under a refusal of the drift guard is for the person.
+        Ok(CommitOutcome::Failed { reason, .. }) if super::guard::is_refusal(reason) => {
+            let first = reason.lines().next().unwrap_or_default();
+            format!("not committed: {first}")
+        }
         Ok(CommitOutcome::Failed { reason, .. }) => format!("not committed: {reason}"),
         Ok(CommitOutcome::CommitStands { reason, .. }) => {
             format!("commit step failed after the commit succeeded: {reason}")
@@ -1499,6 +1525,87 @@ mod tests {
         assert!(!out.contains("batched"), "{out}");
         assert_eq!(t.g(&["rev-parse", "HEAD~1"]), head);
         assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: a script verb lands its files with no guard, or a refused write exits 0, or the
+    // reason does not reach the row of the run.
+    #[test]
+    fn the_files_of_a_script_verb_are_not_committed_on_a_spent_branch() {
+        let t = batched_repo();
+        crate::cli::boxes::guard::tests::spend(t.repo.path());
+        let tools = tempfile::tempdir().unwrap();
+        let head = t.g(&["rev-parse", "HEAD"]);
+        for (rec, file) in [(session("s1"), NEW_A), (Recorder::none(), NEW_B)] {
+            let exe = stub_writing(tools.path(), &[file], 0);
+            let mut reason = String::new();
+            let (code, out) = run_in(&exe, t.repo.path(), &rec, &mut reason).unwrap();
+            assert_eq!(code, 1, "{out}");
+            assert!(
+                reason.starts_with("not committed: work is spent: "),
+                "{reason}"
+            );
+            assert_eq!(reason.lines().count(), 1, "a row is one line: {reason}");
+            assert!(
+                reason.ends_with(&format!("left in the working tree: {file}")),
+                "{reason}"
+            );
+            let remedy = out.strip_prefix(&format!("{reason}\n")).expect(&out);
+            // Add a worktree on the target, take the files there and commit, remove it.
+            let lines: Vec<&str> = remedy.lines().collect();
+            assert_eq!(lines.len(), 4, "{out}");
+            assert!(lines[0].contains(" worktree add "), "{out}");
+            assert!(lines[1].starts_with("# if a line fails, "), "{out}");
+            assert!(lines[2].contains(" commit -m "), "{out}");
+            assert!(lines[3].contains(" worktree remove "), "{out}");
+            assert!(!remedy.contains(" switch "), "{out}");
+        }
+        assert_eq!(t.g(&["rev-parse", "HEAD"]), head);
+        assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+        // A verb that wrote nothing has nothing to refuse and nothing to say.
+        let exe = stub_writing(tools.path(), &[], 0);
+        let (code, out) = run_in(&exe, t.repo.path(), &session("s1"), &mut String::new()).unwrap();
+        assert_eq!((code, out.as_str()), (0, ""));
+    }
+
+    // mutation: the verb of a whole box prints the notes once for each collection it wrote into.
+    #[test]
+    fn a_box_verb_that_writes_into_two_collections_says_the_notes_once() {
+        let t = batched_repo();
+        t.write(
+            "docs/boxes/l/m/readme.md",
+            &readme_line("commit: batched\n"),
+        );
+        t.write("docs/boxes/l/scripts/both.py", "\"\"\"Both.\"\"\"\n");
+        t.g(&["checkout", "-q", "-b", "work"]);
+        t.g(&["branch", "dev"]);
+        t.g(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/dev",
+        ]);
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[NEW_A, "docs/boxes/l/m/new-c.md"], 0);
+        let mut out = Vec::new();
+        let code = run_box_and_commit_to(
+            &exe,
+            t.repo.path(),
+            &Key::parse("l").unwrap(),
+            "both",
+            &[],
+            &session("s1"),
+            &mut out,
+            &mut String::new(),
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(
+            out,
+            format!(
+                "{PENDING}\n{PENDING}\n\
+                 box: this checkout is on work, not dev; the entry travels with work\n"
+            )
+        );
     }
 
     // mutation: the filter of `commit::refusal` is skipped for a recorded file.
