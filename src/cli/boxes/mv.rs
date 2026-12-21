@@ -33,7 +33,7 @@ use super::names::{is_root_ledger, STATE_DIR};
 use super::roles::ROLES_FILE;
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
-use crate::librarian::identity::key::Key;
+use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::librarian::lifecycle::address::{parse_target, Address, CollectionPath, Target};
 use crate::librarian::lifecycle::collection::resolve;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
@@ -296,9 +296,9 @@ fn refuse_shared_files(root: &Path, from: &str, to: &str) -> Result<(), String> 
 }
 
 /// Move the folder `from` to `to` (both relative to `root`): one rename when `to` is not there,
-/// else file by file into it in name order, the collection's readme last (a file already there is
-/// never overwritten; one of the same bytes stays, and the copy in `from` goes), and the folders of
-/// `from` it empties go.
+/// else file by file into it in name order, the collection's readme (any case) last (a file already
+/// there is never overwritten; one of the same bytes stays, and the copy in `from` goes), and the
+/// folders of `from` it empties go.
 fn move_folder(root: &Path, from: &str, to: &str) -> Result<()> {
     let (source, target) = (root.join(from), root.join(to));
     if !target.exists() {
@@ -309,7 +309,7 @@ fn move_folder(root: &Path, from: &str, to: &str) -> Result<()> {
     // so a re-run finds it and moves the rest.
     let (readme, mut files): (Vec<String>, Vec<String>) = files_below(&source)
         .into_iter()
-        .partition(|f| f == "readme.md");
+        .partition(|f| !f.contains('/') && is_folder_index(f));
     files.extend(readme);
     for rel in files {
         let dest = target.join(&rel);
@@ -1585,33 +1585,39 @@ pub(super) mod tests {
         assert!(r.join("docs/boxes/runtime/recon").is_dir());
     }
 
-    // mutation: a move into a folder that is there takes the collection's readme in name order, so
-    // one that stops at a file that sorts after it leaves the rest with no readme at the old
-    // address, and a second move finds no collection there.
+    // mutation: a move into a folder that is there takes the collection's readme in name order, or
+    // knows it in lowercase only (a README.md sorts before every lowercase name), so one that stops
+    // at a file that sorts after it leaves the rest with no readme at the old address, and a second
+    // move finds no collection there.
     #[test]
     fn a_move_that_stops_part_way_leaves_the_readme_at_the_old_address() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let r = dir.path();
-        for f in ["a/readme.md", "a/e1.md", "a/z/x.md", "b/z/y.md"] {
-            put(r, f, f);
+        for readme in ["readme.md", "README.md"] {
+            let dir = tempfile::tempdir().unwrap();
+            let r = dir.path();
+            let source = format!("a/{readme}");
+            for f in [source.as_str(), "a/e1.md", "a/z/x.md", "b/z/y.md"] {
+                put(r, f, f);
+            }
+            let z = r.join("b/z");
+            let mode =
+                |m| std::fs::set_permissions(&z, std::fs::Permissions::from_mode(m)).unwrap();
+            mode(0o555);
+            if std::fs::write(z.join("probe"), "").is_ok() {
+                eprintln!("skipped: permissions do not bind this user, so no move fails");
+                return;
+            }
+            let failed = move_folder(r, "a", "b");
+            mode(0o755);
+            assert!(failed.is_err(), "{readme}");
+            assert!(r.join("b/e1.md").is_file(), "{readme}");
+            assert!(r.join(&source).is_file(), "{readme}");
+            assert!(!r.join("b").join(readme).exists(), "{readme}");
+            move_folder(r, "a", "b").unwrap();
+            assert!(r.join("b").join(readme).is_file(), "{readme}");
+            assert!(r.join("b/z/x.md").is_file(), "{readme}");
+            assert!(!r.join("a").exists(), "{readme}");
         }
-        let z = r.join("b/z");
-        let mode = |m| std::fs::set_permissions(&z, std::fs::Permissions::from_mode(m)).unwrap();
-        mode(0o555);
-        if std::fs::write(z.join("probe"), "").is_ok() {
-            eprintln!("skipped: permissions do not bind this user, so no move fails");
-            return;
-        }
-        let failed = move_folder(r, "a", "b");
-        mode(0o755);
-        assert!(failed.is_err());
-        assert!(r.join("b/e1.md").is_file());
-        assert!(r.join("a/readme.md").is_file());
-        assert!(!r.join("b/readme.md").exists());
-        move_folder(r, "a", "b").unwrap();
-        assert!(r.join("b/readme.md").is_file() && r.join("b/z/x.md").is_file());
-        assert!(!r.join("a").exists());
     }
 
     // mutation: the help leaves out the record or the limit, or states the limit as paths only.
