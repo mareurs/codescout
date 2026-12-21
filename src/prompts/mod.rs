@@ -4962,7 +4962,7 @@ mod tests {
     /// fails [`memories_name_no_retired_tool`], so the list cannot hold stale permissions.
     const MEMORY_RETIRED_TOOL_MENTIONS: &[(&str, &str)] = &[
         (
-            "architecture.md",
+            "repo-architecture.md",
             "it lists the call forms the tool-surface collapse retired, so no surface reintroduces them",
         ),
     ];
