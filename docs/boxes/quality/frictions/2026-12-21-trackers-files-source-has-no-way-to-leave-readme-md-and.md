@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: trackers files source has no way to leave README.md and index.md of the folder out of the records
 tags:
 - trackers
+closed: 2026-12-21
 created: 2026-12-21
 entry_kind: friction
 friction_kind: missing-capability
 log:
 - '2026-12-21 inbox created codescout:e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4'
 - '2026-12-21 inbox -> fixing codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-21 fixing -> fixed-verified codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 session: e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4
 severity: low
 status_since: 2026-12-21
@@ -29,3 +31,7 @@ Promoted from a consumer repository's frictions box (filed there 2026-11-27).
 ## Now
 
 Fix landed in 0549be1e6 on experiments (not pushed, binary not yet rebuilt). Re-verify live after ./scripts/rb.sh and /mcp before closing fixed-verified.
+
+## Closed
+
+Live-verified on rebuilt target/release/codescout (2026-12-21 14:04:57, includes 0549be1e6) in a scratch repo: `codescout trackers apply` with `kind = "files"` and `exclude = ["README.md", "index.md"]` exited 0 and migrated only `ic-1.md` (`README.md` and `index.md` excluded). CLI behavioral friction; verified by live replay rather than a usage.db error-rate probe.

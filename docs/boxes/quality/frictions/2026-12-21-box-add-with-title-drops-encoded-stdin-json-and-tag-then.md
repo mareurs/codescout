@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: box add with --title drops --encoded - stdin JSON and --tag, then files and commits the entry with exit 0 and only a note
 tags:
 - box
+closed: 2026-12-21
 created: 2026-12-21
 entry_kind: friction
 friction_kind: silent-failure
 log:
 - '2026-12-21 inbox created codescout:e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4'
 - '2026-12-21 inbox -> fixing codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-21 fixing -> fixed-verified codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 session: e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4
 severity: med
 status_since: 2026-12-21
@@ -34,3 +36,7 @@ Promoted from a consumer repository's frictions box (two entries of 2026-12-18).
 ## Now
 
 Fix landed in 0549be1e6 on experiments (not pushed, binary not yet rebuilt). Re-verify live after ./scripts/rb.sh and /mcp before closing fixed-verified.
+
+## Closed
+
+Live-verified on rebuilt target/release/codescout (2026-12-21 14:04:57, includes 0549be1e6) in a scratch repo: (1) `box memories/notes add --title T1 --tag eval --tag cli --text body -` exited 0 with tags [eval, cli] and body "hello"; (2) `add --title T2 --encoded -` with `{"tags":["area"],"body":"hello"}` exited 0 with tag [area] and body "hello"; (3) `add --title T3 --encoded -` with invalid key `text` exited 2 (`NOT DONE`) and created no file. CLI behavioral friction; verified by live replay rather than a usage.db error-rate probe.

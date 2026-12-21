@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: run_command heartbeat test leaks its sh child, which keeps the gate slot lock after the gate dies
+closed: 2026-12-21
 created: 2026-12-21
 entry_kind: bug
 log:
 - '2026-12-21 open created codescout:0ce94214-127a-4c6c-942a-cb8e0be46caf'
 - '2026-12-21 open -> landed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-21 landed confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-21 landed -> fixed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 severity: med
 status_since: 2026-12-21
 ---
@@ -28,3 +30,7 @@ status_since: 2026-12-21
 ## Now
 
 Fixed in 0549be1e6 (src/tools/run_command/tests.rs): bounded the heartbeat sh loop by `[ -d <dir> ]` and a 600-iteration cap so an aborted test run cannot leave an immortal sh holding the slot lock. `run_command_heartbeat_emits_progress_text` passed in slot-0; clippy clean.
+
+## Closed
+
+Verified fix 0549be1e6: `run_command_heartbeat_emits_progress_text` passed in slot-0 (883/883 suite green, clippy clean), and live replay of the bounded `sh` loop (`[ -d <dir> ] && [ ! -e <release> ] && [ $i -lt 600 ]`) exited cleanly with code 0 in 0.167s after removing the temp directory. Fix provenance 0549be1e6 already recorded.
