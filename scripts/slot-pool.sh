@@ -773,7 +773,9 @@ gate_rustflags_apply() {
 # 25 Nov 2026: four held slots grew 26 to 99 GiB in 34 minutes, and no rule looked at the other leases.
 # When it does not fit, FREE slots other than the new one are emptied, largest first, each under its own
 # lock and whatever its age or number, until it fits. A held slot is never touched. BUDGET=0 turns the rule
-# off. Returns 0 admitted, 1 over budget (says so on stderr), 2 a setting that is not a whole number.
+# off. Returns 0 admitted, 1 over budget, 2 a setting that is not a whole number (says so on stderr). Over budget it says
+# nothing: it sets DISK_REFUSAL_MSG (the text), DISK_REFUSAL_EVT (the pool-log fields) and DISK_PEERS (the held slots
+# other than the new one), and lease_gate_target decides whether to wait (a peer that ends frees budget) or to refuse.
 disk_budget_admit() {
     local who="$1" pool="$2" budget="${CODESCOUT_GATE_DISK_BUDGET_MB:-131072}" cold="${CODESCOUT_GATE_DISK_COLD_MB:-16384}"
     local min_free="${CODESCOUT_GATE_DISK_MIN_FREE_MB:-20480}" sizes=0 disk_free limit
@@ -825,8 +827,9 @@ disk_budget_admit() {
         done < <(printf '%s' "$free" | sort -t: -k1,1nr)
     fi
     [ "$committed" -gt "$budget" ] || return 0
-    echo "$who: the disk pool needs ${committed}M (slot sizes, and the growth $held held slot(s) still owe at ${cold}M per cold build), over the ${budget}M limit (the budget CODESCOUT_GATE_DISK_BUDGET_MB, or the disk's free space less CODESCOUT_GATE_DISK_MIN_FREE_MB; CODESCOUT_GATE_DISK_COLD_MB); no free slot is left to empty; nothing was run" >&2
-    gate_pool_event disk_refused who="$who" committed_mb="$committed" budget_mb="$budget" held="$held"
+    DISK_PEERS=$((held - 1))
+    DISK_REFUSAL_MSG="$who: the disk pool needs ${committed}M (slot sizes, and the growth $held held slot(s) still owe at ${cold}M per cold build), over the ${budget}M limit (the budget CODESCOUT_GATE_DISK_BUDGET_MB, or the disk's free space less CODESCOUT_GATE_DISK_MIN_FREE_MB; CODESCOUT_GATE_DISK_COLD_MB); no free slot is left to empty; nothing was run"
+    DISK_REFUSAL_EVT=(who="$who" committed_mb="$committed" budget_mb="$budget" held="$held")
     return 1
 }
 
@@ -868,6 +871,25 @@ mem_floor_wait() {
     return 2
 }
 
+# pool_wait_load <who> — read CODESCOUT_GATE_POOL_WAIT_S (default 1800; 0 refuses at once) and
+# CODESCOUT_GATE_POOL_POLL_S (default 10) into POOL_WAIT_S and POOL_POLL_S. Returns 2, "nothing was run", for a value
+# that is not a whole number with at most 9 digits. It is the wait of lease_gate_target for a free disk slot, as
+# mem_floor_wait is its wait for memory: a waiting run holds no slot.
+pool_wait_load() {
+    local who="$1" pair name val
+    POOL_WAIT_S="${CODESCOUT_GATE_POOL_WAIT_S:-1800}"; POOL_POLL_S="${CODESCOUT_GATE_POOL_POLL_S:-10}"
+    for pair in "CODESCOUT_GATE_POOL_WAIT_S:$POOL_WAIT_S" "CODESCOUT_GATE_POOL_POLL_S:$POOL_POLL_S"; do
+        name="${pair%%:*}"; val="${pair#*:}"
+        case "$val" in ''|*[!0-9]*|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*)
+            echo "$who: $name must be a whole number with at most 9 digits, got '$val'; nothing was run" >&2
+            return 2 ;;
+        esac
+    done
+    POOL_WAIT_S=$((10#$POOL_WAIT_S)); POOL_POLL_S=$((10#$POOL_POLL_S))
+    [ "$POOL_POLL_S" -gt 0 ] || POOL_POLL_S=1
+    return 0
+}
+
 # lease_gate_target <who> [slot] — lease a cargo target dir and export CARGO_TARGET_DIR. Sets
 # GATE_POOL and GATE_TIER (ram|disk). <slot> is:
 #   (none)   the lowest free RAM slot when the opt-in RAM tier is configured and admitted,
@@ -907,7 +929,7 @@ slot_reset_on_settings_change() {
 }
 
 lease_gate_target() {
-    local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0 max
+    local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0 max waited refused first_refused
     GATE_POOL="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}"
     disk_pool="$GATE_POOL"
     GATE_TIER=disk
@@ -977,24 +999,52 @@ lease_gate_target() {
             return 2 ;;
         esac
         max=$((10#$max)); [ "$max" -gt 0 ] && [ -z "$slot" ] || max=""
-        rc=0; slot_lease "$GATE_POOL" slot- "$who" "$slot" "$max" || rc=$?
-        if [ "$rc" -eq 1 ]; then
-            echo "$who: all $max disk slots are held by other runs (CODESCOUT_GATE_POOL_MAX); nothing was run. Run again when one ends, or raise the setting" >&2
-            gate_pool_event pool_full who="$who" max="$max"
-            return 2
-        fi
-        [ "$rc" -eq 0 ] || return 2
-        # KEEP follows the bound: a free slot numbered 2 or higher is a burst's leftover.
-        slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP 2 "$SLOT_DIR" slot_remove_dir || return 2
-        lease_evict_lessee "$who"
-        # A NAMED slot is the operator's choice and is never budgeted, as a named ram-N slot is not.
-        if [ -z "$slot" ]; then
-            rc=0; disk_budget_admit "$who" "$GATE_POOL" || rc=$?
-            if [ "$rc" -ne 0 ]; then
-                exec {SLOT_FD}>&-
-                unset SLOT SLOT_DIR SLOT_FD
+        # An unnamed lease that finds the pool full, or over the disk budget while a peer holds a slot, WAITS for that
+        # peer (pool_wait_load), holding nothing between polls. A named slot never waits, and a budget that no peer can
+        # cure (no other slot is held) refuses at once. The refusal is said once, when the wait ends.
+        pool_wait_load "$who" || return 2
+        waited=0
+        while :; do
+            refused=""
+            rc=0; slot_lease "$GATE_POOL" slot- "$who" "$slot" "$max" || rc=$?
+            if [ "$rc" -eq 1 ]; then
+                refused="all $max disk slots are held (CODESCOUT_GATE_POOL_MAX)"
+                POOL_REFUSAL_MSG="$who: all $max disk slots are held by other runs (CODESCOUT_GATE_POOL_MAX); nothing was run. Run again when one ends, or raise the setting"
+                POOL_REFUSAL_EVT=(pool_full who="$who" max="$max")
+            else
+                [ "$rc" -eq 0 ] || return 2
+                # KEEP follows the bound: a free slot numbered 2 or higher is a burst's leftover.
+                slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP 2 "$SLOT_DIR" slot_remove_dir || return 2
+                lease_evict_lessee "$who"
+                # A NAMED slot is the operator's choice and is never budgeted, as a named ram-N slot is not.
+                if [ -z "$slot" ]; then
+                    rc=0; disk_budget_admit "$who" "$GATE_POOL" || rc=$?
+                    if [ "$rc" -ne 0 ]; then
+                        exec {SLOT_FD}>&-
+                        unset SLOT SLOT_DIR SLOT_FD
+                        [ "$rc" -eq 1 ] || return 2
+                        refused="the disk pool is over its budget and $DISK_PEERS other slot(s) are held"
+                        POOL_REFUSAL_MSG="$DISK_REFUSAL_MSG"
+                        POOL_REFUSAL_EVT=(disk_refused "${DISK_REFUSAL_EVT[@]}")
+                        [ "$DISK_PEERS" -gt 0 ] || waited="$POOL_WAIT_S"
+                    fi
+                fi
+            fi
+            [ -n "$refused" ] || break
+            if [ "$waited" -ge "$POOL_WAIT_S" ]; then
+                echo "$POOL_REFUSAL_MSG" >&2
+                gate_pool_event "${POOL_REFUSAL_EVT[@]}"
                 return 2
             fi
+            if [ "$waited" -eq 0 ]; then
+                echo "$who: $refused; waiting up to ${POOL_WAIT_S}s for a slot (CODESCOUT_GATE_POOL_WAIT_S), no slot held" >&2
+                first_refused="$refused"
+            fi
+            sleep "$POOL_POLL_S"; waited=$((waited + POOL_POLL_S))
+        done
+        if [ "$waited" -gt 0 ]; then
+            echo "$who: a slot is free after ${waited}s; going on" >&2
+            gate_pool_event pool_waited who="$who" waited_s="$waited" reason="$first_refused"
         fi
     fi
     # Build settings that halve a slot and drop `incremental`, the main source of slot growth (pool log, 2026-12-14

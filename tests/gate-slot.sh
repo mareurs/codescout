@@ -103,6 +103,9 @@ export CODESCOUT_GATE_DISK_MIN_FREE_MB=0
 # The memory floor (case AL) reads the real /proc/meminfo, so a busy machine would make every lease below wait. It is
 # off for every case but AL, which sets it on purpose.
 export CODESCOUT_GATE_MEM_FLOOR_MB=0
+# The wait for a free slot (case AM) would hold every refusal case below for up to 30 minutes. It is off for every case
+# but AM, which sets it on purpose.
+export CODESCOUT_GATE_POOL_WAIT_S=0
 
 POOL="$WORK/pool"
 mkdir -p "$WORK/repo/scripts" "$WORK/repo/bundled" "$WORK/bin" "$WORK/home"
@@ -2692,6 +2695,96 @@ POOL="$WORK/pool-al9"
 run_gate al9 sid-al9 CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-low" CODESCOUT_GATE_MEM_FLOOR_MB=6144 CODESCOUT_GATE_MEM_WAIT_S=0; rc=$?
 eq "AL9 the gate leases through the same rule: exit 2" "$rc" "2"
 eq "AL9 and runs no cargo lane" "$([ -e "$WORK/seen-al9" ] && echo ran || echo none)" "none"
+
+echo "AM. a lease waits for a free slot, under the pool bound or the disk budget, up to CODESCOUT_GATE_POOL_WAIT_S"
+# 2026-12-19 to 21: with two peers holding the pool, with-slot.sh and gate.sh exited 2 at once and the caller had to
+# run again by hand (a pipeline through `tail` even hid the exit status). A refusal that a slot ending would cure now
+# waits instead, holding nothing: it polls every CODESCOUT_GATE_POOL_POLL_S (default 10) for at most
+# CODESCOUT_GATE_POOL_WAIT_S (default 1800; 0 refuses at once). A budget refusal that no peer can cure (no other slot
+# is held) still refuses at once. Every other case runs with the wait off (the export at the top).
+am_run() { # am_run <tag> [VAR=value ...] — one anonymous lease through with-slot.sh that records the target it ran in
+    local tag="$1"; shift
+    rm -f "$WORK/tdir-$tag"
+    run_with "$tag" CODESCOUT_GATE_POOL_POLL_S=1 "$@" bash "$WITH" \
+        sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-$tag"
+}
+am_release() { ( sleep "$1"; rm -f "$WORK/hold-$2" ) & PIDS+=("$!"); } # am_release <seconds> <holder tag>
+POOL="$WORK/pool-am1"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock am1a "$POOL/slot-0.lock" && hold_lock am1b "$POOL/slot-1.lock"; then
+    am_run am1 CODESCOUT_GATE_POOL_WAIT_S=0; rc=$?
+    eq "AM1 a wait of 0 refuses at once: exit 2, nothing run" "$rc:$(ac_ran am1)" "2:none"
+    eq "AM1 and says nothing of waiting" "$(grep -c 'waiting up to' "$WORK/out-am1")" "0"
+    eq "AM1 the refusal names the bound" "$(grep -c 'all 2 disk slots are held by other runs (CODESCOUT_GATE_POOL_MAX)' "$WORK/out-am1")" "1"
+else
+    no "the AM1 holders took their locks" "they never did"
+fi
+rm -f "$WORK/hold-am1a" "$WORK/hold-am1b"
+POOL="$WORK/pool-am2"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock am2a "$POOL/slot-0.lock" && hold_lock am2b "$POOL/slot-1.lock"; then
+    am_release 2 am2a
+    am_run am2 CODESCOUT_GATE_POOL_WAIT_S=30; rc=$?
+    eq "AM2 a slot that frees during the wait: the command runs" "$rc:$(ac_ran am2)" "0:ran"
+    eq "AM2 and it leased the freed slot" "$(cat "$WORK/tdir-am2" 2>/dev/null)" "$POOL/slot-0"
+    eq "AM2 the lease said it waits, and for how long at most" "$(grep -c 'waiting up to 30s' "$WORK/out-am2")" "1"
+    eq "AM2 and that it goes on" "$(grep -c 'going on' "$WORK/out-am2")" "1"
+    eq "AM2 the pool log records the wait" "$(grep -c 'pool_waited' "$CODESCOUT_GATE_POOL_LOG" 2>/dev/null)" "1"
+else
+    no "the AM2 holders took their locks" "they never did"
+fi
+rm -f "$WORK/hold-am2a" "$WORK/hold-am2b"
+POOL="$WORK/pool-am3"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock am3a "$POOL/slot-0.lock" && hold_lock am3b "$POOL/slot-1.lock"; then
+    t0=$SECONDS; n0=$(grep -c 'pool_full' "$CODESCOUT_GATE_POOL_LOG" 2>/dev/null)
+    am_run am3 CODESCOUT_GATE_POOL_WAIT_S=2; rc=$?
+    eq "AM3 a wait that ends with the pool still full: exit 2, nothing run" "$rc:$(ac_ran am3)" "2:none"
+    eq "AM3 and it did wait the 2 seconds" "$([ $((SECONDS - t0)) -ge 2 ] && echo yes || echo no)" "yes"
+    eq "AM3 the refusal is said once, not at every poll" "$(grep -c 'all 2 disk slots are held by other runs' "$WORK/out-am3")" "1"
+    eq "AM3 and says nothing was run" "$(grep -c 'nothing was run' "$WORK/out-am3")" "1"
+    eq "AM3 the pool log records the refusal once" "$(( $(grep -c 'pool_full' "$CODESCOUT_GATE_POOL_LOG" 2>/dev/null) - n0 ))" "1"
+else
+    no "the AM3 holders took their locks" "they never did"
+fi
+rm -f "$WORK/hold-am3a" "$WORK/hold-am3b"
+POOL="$WORK/pool-am4"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock am4a "$POOL/slot-0.lock" && hold_lock am4b "$POOL/slot-1.lock"; then
+    am_release 2 am4a
+    am_run am4 CODESCOUT_GATE_POOL_WAIT_S=30 CODESCOUT_GATE_DISK_BUDGET_MB=20 CODESCOUT_GATE_DISK_COLD_MB=8 CODESCOUT_GATE_POOL_MAX=0; rc=$?
+    eq "AM4 a disk budget over by two held slots waits, and runs when one ends" "$rc:$(ac_ran am4)" "0:ran"
+    eq "AM4 and said it waits" "$(grep -c 'waiting up to 30s' "$WORK/out-am4")" "1"
+else
+    no "the AM4 holders took their locks" "they never did"
+fi
+rm -f "$WORK/hold-am4a" "$WORK/hold-am4b"
+POOL="$WORK/pool-am5"; ac_slot "$POOL/slot-0"
+t0=$SECONDS
+am_run am5 CODESCOUT_GATE_POOL_WAIT_S=30 CODESCOUT_GATE_DISK_BUDGET_MB=5 CODESCOUT_GATE_DISK_COLD_MB=8 CODESCOUT_GATE_POOL_MAX=0; rc=$?
+eq "AM5 a budget that no peer can cure refuses at once: exit 2, nothing run" "$rc:$(ac_ran am5)" "2:none"
+eq "AM5 without waiting" "$([ $((SECONDS - t0)) -lt 10 ] && echo yes || echo no)" "yes"
+eq "AM5 and says nothing of waiting" "$(grep -c 'waiting up to' "$WORK/out-am5")" "0"
+eq "AM5 the refusal is the budget text" "$(grep -c 'the disk pool needs' "$WORK/out-am5")" "1"
+POOL="$WORK/pool-am6"
+am_run am6 CODESCOUT_GATE_POOL_WAIT_S=ten; rc=$?
+eq "AM6 a wait that is not a whole number: exit 2, nothing run" "$rc:$(ac_ran am6)" "2:none"
+eq "AM6 and the message names the knob" "$(grep -c 'CODESCOUT_GATE_POOL_WAIT_S must be a whole number' "$WORK/out-am6")" "1"
+POOL="$WORK/pool-am7"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock am7a "$POOL/slot-0.lock" && hold_lock am7b "$POOL/slot-1.lock"; then
+    am_release 2 am7a
+    am_run am7 CODESCOUT_GATE_POOL_WAIT_S=; rc=$?
+    eq "AM7 the default wait lets the lease run when a slot frees" "$rc:$(ac_ran am7)" "0:ran"
+    eq "AM7 and the default is 1800 seconds" "$(grep -c 'waiting up to 1800s' "$WORK/out-am7")" "1"
+else
+    no "the AM7 holders took their locks" "they never did"
+fi
+rm -f "$WORK/hold-am7a" "$WORK/hold-am7b"
+POOL="$WORK/pool-am8"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock am8a "$POOL/slot-0.lock" && hold_lock am8b "$POOL/slot-1.lock"; then
+    am_release 2 am8a
+    run_gate am8 sid-am8 CODESCOUT_GATE_POOL_WAIT_S=30 CODESCOUT_GATE_POOL_POLL_S=1; rc=$?
+    eq "AM8 gate.sh waits through the same rule and runs its lanes" "$rc:$([ -e "$WORK/seen-am8" ] && echo ran || echo none)" "0:ran"
+else
+    no "the AM8 holders took their locks" "they never did"
+fi
+rm -f "$WORK/hold-am8a" "$WORK/hold-am8b"
 
 echo
 echo "  $PASS passed, $FAIL failed"
