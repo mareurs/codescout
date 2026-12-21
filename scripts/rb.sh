@@ -60,7 +60,9 @@ set -u
 warn_uncommitted_rust() {
     local top dirty
     top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
-    dirty=$(git -C "$top" status --short -- src crates Cargo.toml Cargo.lock 2>/dev/null) || return 0
+    # --untracked-files=all: without it git collapses a new untracked directory to `?? crates/`, and the
+    # warning would not name the file (tests/rb-guard.sh "a crate source counts").
+    dirty=$(git -C "$top" status --short --untracked-files=all -- src crates Cargo.toml Cargo.lock 2>/dev/null) || return 0
     [ -n "$dirty" ] || return 0
     cat >&2 <<EOF
 rb.sh: WARNING — the working tree holds uncommitted changes to Rust sources or manifests:
