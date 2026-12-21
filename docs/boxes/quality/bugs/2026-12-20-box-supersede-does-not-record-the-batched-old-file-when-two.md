@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: 'box supersede does not record the batched old file when two boxes have a collection of the same name: the file stays on the commit line'
 created: 2026-12-20
 entry_kind: bug
 log:
 - '2026-12-20 open created codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
+- '2026-12-21 open -> landed codescout:054d2aa0-e1a8-4cc1-a84d-8027a7417525'
 severity: low
-status_since: 2026-12-20
+status_since: 2026-12-21
 unverified: Cause read from the code (hint_target returns the bare collection name; Reach::of loads it with load_collection_lenient), not run under a debugger; the symptom reproduces on the installed build of e963dc7d9.
 ---
 
@@ -34,3 +35,9 @@ Run 2026-12-21 on the installed build of `e963dc7d9`, in throwaway repositories 
 ## Fix
 
 Give `supersede_reach` the full box address of the old entry, not `hint_target()`, or resolve a bare name through the address of the entry's own path. Test: two boxes whose collections share a name, the old one batched; assert the second output line and the record.
+
+## Landed
+
+Fixed in `715bc7ff3` (merged as `a13e3f08e`, not pushed, not gated, in no build). `resolve_olds` (`src/memory/intent/decisions.rs`) now keys the closed decision by `lookup_key_of`: the bare collection name when `collection::resolve` reads it back to the same address, else the full address (`j/c`). A unique name keeps the bare key, so existing records and messages do not change. Test `a_supersede_of_a_batched_old_whose_collection_name_two_boxes_share_records_it` (`src/cli/boxes/write.rs`): RED (2 answer lines, the commit line named the old file), GREEN with the fix, RED again when `lookup_key_of` returns the bare name. 96 tests passed on the branch (`supersede`, `reaffirm`, `decisions::`); `FakeDoor::file_of` now also looks in `j/c`.
+
+Left before `fixed`: replay the five layouts of the table on a build that contains `a13e3f08e` (`knowledge/adr`+`lab/adr` and `k/c`+`j/c` are the two that failed). The merged tree was not run as a whole: the merge took a peer change to `src/cli/boxes/write.rs` (`0549be1e6`, `add` args) that does not touch supersede. The closed decision's `close_commands` and the `closed[].collection` field of `--json` now carry the full address in the ambiguous case only.
