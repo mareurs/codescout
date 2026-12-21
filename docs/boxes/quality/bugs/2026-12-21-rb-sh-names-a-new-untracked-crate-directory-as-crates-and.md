@@ -1,16 +1,17 @@
 ---
 kind: entry
-status: open
+status: landed
 title: rb.sh names a new untracked crate directory as crates/ and not as its files, and tests/rb-guard.sh has failed on it
+anchors:
+- scripts/rb.sh sha256:1a2f241e0a9370878ad05b0ed7f15e4272b6e664a104c3adabfee04fff0d7a6d
+- tests/rb-guard.sh sha256:164092a3096be5fd2d089f110e299c845b5da5e262661acb6ff1038b74b7ba6f
 created: 2026-12-21
 entry_kind: bug
 log:
 - '2026-12-21 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-21 open -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 severity: low
 status_since: 2026-12-21
-anchors:
-- scripts/rb.sh sha256:1a2f241e0a9370878ad05b0ed7f15e4272b6e664a104c3adabfee04fff0d7a6d
-- tests/rb-guard.sh sha256:164092a3096be5fd2d089f110e299c845b5da5e262661acb6ff1038b74b7ba6f
 ---
 
 ## Summary
