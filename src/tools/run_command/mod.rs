@@ -199,6 +199,44 @@ fn get_timeout_u64(v: &Value) -> Option<u64> {
     }
 }
 
+/// A foreground call that asks for more than this many seconds cannot return on a client that
+/// cuts a tool call at 300 s. It leaves 50 s for startup, the 5 s a filtered pipe may add, and
+/// the reply. Measured on Codex 2026-12-21: `timeout_secs=450` failed at about 300 s.
+const CODEX_FOREGROUND_LIMIT_SECS: u64 = 250;
+
+/// Does `clientInfo.name` name Codex (`codex-mcp-client`)? Codex cuts an MCP tool call at 300 s
+/// whatever `timeout_secs` says: the call fails with no exit code and no output, while the
+/// command may keep running. Pure + testable, like `client_name_can_spawn_subagents`.
+fn client_name_is_codex(name: Option<&str>) -> bool {
+    name.is_some_and(|n| n.to_lowercase().contains("codex"))
+}
+
+/// The refusal for a foreground call that Codex would cut, or `None` when the call may run.
+/// Nothing has run when it answers, so the agent pays one short call instead of 300 s.
+fn codex_foreground_cut_refusal(
+    client_name: Option<&str>,
+    timeout_secs: u64,
+    run_in_background: bool,
+) -> Option<crate::error::RecoverableError> {
+    if run_in_background
+        || timeout_secs <= CODEX_FOREGROUND_LIMIT_SECS
+        || !client_name_is_codex(client_name)
+    {
+        return None;
+    }
+    Some(crate::error::RecoverableError::with_hint(
+        format!(
+            "not run: this client cuts a tool call at 300 s, so a foreground call with \
+             timeout_secs={timeout_secs} cannot return."
+        ),
+        format!(
+            "Repeat it with run_in_background=true: the job returns a @bg_* handle at once and \
+             keeps running; read it with run_command(\"tail -50 @bg_xxxx\"). Or lower \
+             timeout_secs to {CODEX_FOREGROUND_LIMIT_SECS} or less if the command is short."
+        ),
+    ))
+}
+
 /// Parse the timeout from run_command input with leniency for:
 /// - wrong key name (`timeout` instead of `timeout_secs`)
 /// - millisecond values passed as `timeout_secs` (value > 86_400)
@@ -479,6 +517,13 @@ impl Tool for RunCommand {
             // A detached job applies no timeout: its supervisor waits on the child with no deadline.
             // A hint on how `timeout_secs` was read would name a duration nothing used.
             let timeout_hint = timeout_hint.filter(|_| !run_in_background);
+            if let Some(refusal) = codex_foreground_cut_refusal(
+                ctx.client_name().as_deref(),
+                timeout_secs,
+                run_in_background,
+            ) {
+                return Err(refusal.into());
+            }
             let interactive = parse_bool_param(&input["interactive"]);
             let cwd_param = input["cwd"].as_str();
             let root = ctx
