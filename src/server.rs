@@ -14936,6 +14936,118 @@ mod guide_hint_tests {
         );
     }
 
+    /// One `run_command` call over rmcp's real transport, after an `initialize` that names the
+    /// client `client_name`. Returns the raw JSON-RPC response of the `tools/call`.
+    async fn wire_run_command(client_name: &str, arguments: Value) -> Value {
+        async fn send(w: &mut (impl tokio::io::AsyncWrite + Unpin), msg: &Value) {
+            let mut line = msg.to_string();
+            line.push('\n');
+            tokio::io::AsyncWriteExt::write_all(w, line.as_bytes())
+                .await
+                .expect("write to duplex transport");
+            tokio::io::AsyncWriteExt::flush(w)
+                .await
+                .expect("flush duplex transport");
+        }
+        async fn recv_id(r: &mut (impl tokio::io::AsyncBufRead + Unpin), id: u64) -> Value {
+            loop {
+                let mut line = String::new();
+                let n = tokio::io::AsyncBufReadExt::read_line(r, &mut line)
+                    .await
+                    .expect("read from duplex transport");
+                assert!(n > 0, "server closed the transport unexpectedly");
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let v: Value = serde_json::from_str(trimmed).expect("response line is JSON");
+                if v.get("id").and_then(|x| x.as_u64()) == Some(id) {
+                    return v;
+                }
+            }
+        }
+
+        let (_dir, server) = make_server().await;
+        let (client, transport) = tokio::io::duplex(65536);
+        let (read_half, write_half) = tokio::io::split(transport);
+        let serve_task = tokio::spawn(async move {
+            let running = server
+                .serve((read_half, write_half))
+                .await
+                .expect("server should start serving over the duplex transport");
+            let _ = running.waiting().await;
+        });
+        let mut client = tokio::io::BufReader::new(client);
+        let thirty_s = std::time::Duration::from_secs(30);
+
+        send(
+            &mut client,
+            &json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": client_name, "version": "0.1"}
+                }
+            }),
+        )
+        .await;
+        tokio::time::timeout(thirty_s, recv_id(&mut client, 1))
+            .await
+            .expect("read initialize response should not time out");
+        send(
+            &mut client,
+            &json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}),
+        )
+        .await;
+        send(
+            &mut client,
+            &json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "run_command", "arguments": arguments}
+            }),
+        )
+        .await;
+        let response = tokio::time::timeout(thirty_s, recv_id(&mut client, 2))
+            .await
+            .expect("read tools/call response should not time out");
+        serve_task.abort();
+        response
+    }
+
+    /// The Codex limit over the wire: the refusal needs the real `clientInfo` of the handshake,
+    /// which no hand-built `ToolContext` carries. Without this test the wiring in
+    /// `RunCommand::call` could be deleted and the pure-function tests would stay green.
+    #[tokio::test]
+    async fn run_command_refuses_a_long_foreground_call_from_codex_only() {
+        let long = json!({"command": "echo hi", "timeout_secs": 450});
+        let refused = wire_run_command("codex-mcp-client", long.clone()).await;
+        assert!(
+            refused
+                .to_string()
+                .contains("not run: this client cuts a tool call at 300 s"),
+            "Codex with timeout_secs=450 in the foreground must be refused: {refused:?}"
+        );
+
+        let detached =
+            json!({"command": "echo hi", "timeout_secs": 450, "run_in_background": true});
+        let background = wire_run_command("codex-mcp-client", detached).await;
+        assert!(
+            !background.to_string().contains("not run: this client cuts"),
+            "a background call from Codex must run: {background:?}"
+        );
+
+        let other = wire_run_command("claude-code", long).await;
+        assert!(
+            !other.to_string().contains("not run: this client cuts"),
+            "another client is not limited: {other:?}"
+        );
+        assert!(
+            other.to_string().contains("hi"),
+            "and its call really ran: {other:?}"
+        );
+    }
+
     /// One `run_command` call with `_meta."claudecode/toolUseId"`, then the
     /// `agent_id` of its `usage.db` row.
     async fn agent_id_of_call(

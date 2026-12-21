@@ -94,6 +94,38 @@ fn client_name_can_spawn_subagents_detects_claude_family_only() {
 }
 
 #[test]
+fn client_name_is_codex_matches_the_codex_client_only() {
+    assert!(client_name_is_codex(Some("codex-mcp-client")));
+    assert!(client_name_is_codex(Some("Codex")));
+    assert!(!client_name_is_codex(Some("claude-code")));
+    assert!(!client_name_is_codex(Some("antigravity-client")));
+    assert!(!client_name_is_codex(Some("")));
+    assert!(!client_name_is_codex(None));
+}
+
+#[test]
+fn codex_foreground_cut_refusal_refuses_only_a_long_foreground_call_from_codex() {
+    let codex = Some("codex-mcp-client");
+    // The measured case: timeout_secs=450 failed at about 300 s on Codex.
+    let refusal = codex_foreground_cut_refusal(codex, 450, false)
+        .expect("a 450 s foreground call from Codex must be refused");
+    let text = format!("{refusal:?}");
+    assert!(text.contains("timeout_secs=450"), "names the value: {text}");
+    assert!(
+        text.contains("run_in_background=true"),
+        "names the fix: {text}"
+    );
+    // The boundary: the limit itself runs, one second more does not.
+    assert!(codex_foreground_cut_refusal(codex, CODEX_FOREGROUND_LIMIT_SECS, false).is_none());
+    assert!(codex_foreground_cut_refusal(codex, CODEX_FOREGROUND_LIMIT_SECS + 1, false).is_some());
+    // A detached job has no deadline of its own and returns at once.
+    assert!(codex_foreground_cut_refusal(codex, 450, true).is_none());
+    // Other clients, and an unknown one, are never limited here.
+    assert!(codex_foreground_cut_refusal(Some("claude-code"), 650, false).is_none());
+    assert!(codex_foreground_cut_refusal(None, 650, false).is_none());
+}
+
+#[test]
 fn build_heading_map_extracts_level2_headings() {
     let prompt = "# Title\n\nIntro text.\n\n## Phase 1: Explore\nStep 1.\nStep 2.\nMore.\n\n## Phase 2: Write\nA.\nB.\n\n## After\nFinal.\n";
     let sections = build_heading_map(prompt);
