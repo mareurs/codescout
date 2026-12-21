@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: An unpinned edit_file on an absolute path in a sibling linked worktree answers wrote_to with the main checkout root
 tags:
 - edit-tools
 anchors:
 - src/tools/core/types.rs#annotate_write_root sha256:2633cb57210783a4f196d96af3e84f05d47edf2d19740fc06021880d80d9ba4a
+closed: 2026-12-21
 created: 2026-12-21
 entry_kind: bug
 log:
 - '2026-12-21 open created codescout:e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4'
 - '2026-12-21 open -> landed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-21 landed -> fixed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 severity: low
 status_since: 2026-12-21
 ---
@@ -34,3 +36,7 @@ Promoted from a consumer repository's frictions box (filed there 2026-12-16).
 ## Now
 
 Fixed in `ff6d7e240` (`patch-id` `08880771b5ed197962ad15aa5d44eb1175a0628f`) on `fix/wave-e`: `annotate_write_path` now runs before `annotate_write_root` (both after `strip_paths_in_value`) in `src/tools/core/types.rs`, and `path_is_under_root` normalizes paths canonically/lexically so `..` traversal into a sibling worktree is also treated as external. Verified by targeted unit tests (623/623 passed, including new `an_unpinned_edit_file_on_an_absolute_path_in_a_sibling_worktree_omits_wrote_to` with direct, `..` traversal, and inside-root positive control) and `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Awaiting `./scripts/rb.sh` rebuild and live replay.
+
+## Closed
+
+Fixed in `1f18709ee` (`patch-id` `08880771b5ed197962ad15aa5d44eb1175a0628f`) and live-verified on rebuilt `target/release/codescout` (`2026-12-21 22:51:08`) via MCP stdio (`codescout start`) in a scratch repo with a real sibling linked worktree (`main` + `feat`): (1) `edit_file` on direct sibling path `<feat>/docs/x.md` (approved `@ack_*` replay) wrote `"after\n"`, returned `abs_path` and omitted `wrote_to`; (2) `edit_file` on traversal path `<main>/../feat/docs/x.md` (approved `@ack_*` replay) wrote `"again\n"` and omitted `wrote_to`; (3) positive control `edit_file` on `<main>/inside.txt` wrote `"two\n"` and kept `wrote_to = <main>`.
