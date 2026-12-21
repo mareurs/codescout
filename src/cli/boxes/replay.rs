@@ -73,6 +73,8 @@ pub const RELAYOUT_USAGE: &str = concat!(
     "          \"left_out\": [path] (removed on <ref>, unchanged here),\n",
     "          \"conflicts\": [path] (removed on <ref>, edited here),\n",
     "          \"applied\", \"derived_index\", \"commit\"}\n",
+    "          A stop: {\"done\": false, \"failed\", \"applied\", \"due\", \"at\", \"not_settled\": [[path, command]],\n",
+    "          \"after_the_rerun\": [[path, command]] (run after the next relayout), \"commit\"}\n",
     "          Paths are those of before the run, also after --apply.\n",
     "          chained: an earlier due move changes its folders, so a dry run leaves its rewrites\n",
     "          out of rewrites and rewritten.\n",
@@ -439,6 +441,9 @@ struct Settled {
     left_out: BTreeSet<String>,
     /// The paths before the run of the files this branch changed and `<ref>` removed.
     conflicts: BTreeSet<String>,
+    /// For each place, the moves that carry a file of it there: the index in `due`, and the path
+    /// of the file before that move.
+    carried: BTreeMap<String, BTreeSet<(usize, String)>>,
 }
 
 /// Settle the files of the collections `due` moves against `<ref>` at the commit `at`; `base` is
@@ -456,9 +461,17 @@ fn settle(root: &Path, at: &str, base: &str, due: &[Due]) -> anyhow::Result<Sett
     );
     let mut places: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     for file in due.iter().flat_map(|d| &d.files) {
-        let place = due.iter().fold(file.clone(), |at, d| {
-            moved(&at, &d.from.dir(), &d.to.dir()).unwrap_or(at)
+        let mut by = BTreeSet::new();
+        let place = due.iter().enumerate().fold(file.clone(), |at, (n, d)| {
+            match moved(&at, &d.from.dir(), &d.to.dir()) {
+                Some(next) => {
+                    by.insert((n, at));
+                    next
+                }
+                None => at,
+            }
         });
+        settled.carried.entry(place.clone()).or_default().extend(by);
         places.entry(place).or_default().insert(file);
     }
     let unchanged: BTreeMap<&str, &Held> = places
@@ -902,22 +915,54 @@ async fn relayout_with(
     let mut touched = Touched::default();
     touched.files.insert(MOVES_FILE.to_string());
     let mut done: Vec<(&Due, Option<Report>)> = Vec::new();
-    // `left`: the places of this run that are not settled, each with the command that settles it.
-    let stop_leaving = |touched: &Touched,
-                        applied: usize,
-                        wrote: bool,
-                        reason: String,
-                        left: &[(String, String)]| {
-        let commit = wrote.then(|| commit_line(root, &rref, touched));
-        stopped(json, applied, due.len(), &reason, commit, left, &at)
+    let removed: Vec<&String> = settled.remove.iter().collect();
+    let take = |place: &String| Left {
+        place: place.clone(),
+        command: show_command(root, &at, place),
+        after_the_rerun: false,
     };
-    let stop = |touched: &Touched, applied: usize, wrote: bool, reason: String| {
-        stop_leaving(touched, applied, wrote, reason, &[])
+    let remove = |place: &String| Left {
+        place: place.clone(),
+        command: remove_command(root, place),
+        after_the_rerun: false,
+    };
+    // The places the first `applied` moves carried a file to or toward, and with `failed`, the
+    // move that stopped part way, the files it moved. A second run settles none of them: it
+    // settles the files of the moves due then, and a moved file is this branch's change against
+    // the merge base. One a later move carries on reaches its place in the second run.
+    let carried = |applied: usize, failed: Option<usize>| -> Vec<Left> {
+        let done = |(n, before): &(usize, String)| {
+            *n < applied
+                || (failed == Some(*n) && std::fs::symlink_metadata(root.join(before)).is_err())
+        };
+        let places = theirs.iter().map(|(place, _)| (*place, true));
+        let places = places.chain(removed.iter().map(|place| (*place, false)));
+        let places = places.filter_map(|(place, taken)| {
+            let by = settled.carried.get(place)?;
+            let left = if taken { take(place) } else { remove(place) };
+            by.iter().any(done).then(|| Left {
+                after_the_rerun: !by.iter().all(done),
+                ..left
+            })
+        });
+        places.collect()
+    };
+    let stop = |touched: &Touched, applied: usize, wrote: bool, reason: String, left: &[Left]| {
+        let commit = wrote.then(|| commit_line(root, &rref, touched));
+        stopped(
+            json,
+            &rref,
+            &at,
+            (applied, due.len()),
+            &reason,
+            commit,
+            left,
+        )
     };
     for (n, d) in due.iter().enumerate() {
         let plan = match plan_of(root, &scope, d) {
             Ok(plan) => plan,
-            Err(why) => return stop(&touched, n, n > 0, why),
+            Err(why) => return stop(&touched, n, n > 0, why, &carried(n, None)),
         };
         // A backstop: the guard above already holds every path a chained move writes.
         let held_late = held(&dirty, &touched_by(&plan));
@@ -929,12 +974,12 @@ async fn relayout_with(
                 held_late.len(),
                 named(&held_late)
             );
-            return stop(&touched, n, n > 0, why);
+            return stop(&touched, n, n > 0, why, &carried(n, None));
         }
         touched.extend(touched_by(&plan));
         if let Err(e) = mv::apply(root, &plan) {
             let why = format!("{} -> {}: {e:#}", d.rec.from, d.rec.to);
-            return stop(&touched, n, true, why);
+            return stop(&touched, n, true, why, &carried(n, Some(n)));
         }
         // A box the move makes gets `<ref>`'s readme when `<ref>` has one, so an edit `<ref>` made
         // to it after its move merges with no conflict.
@@ -942,8 +987,9 @@ async fn relayout_with(
             if let Ok(bytes) = git(root, &["show", &format!("{at}:./{readme}")]) {
                 if let Err(e) = write_whole(&root.join(readme), &bytes) {
                     let why = format!("cannot write {readme}: {e}");
-                    let left = [(readme.clone(), show_command(root, &at, readme))];
-                    return stop_leaving(&touched, n + 1, true, why, &left);
+                    let mut left = carried(n + 1, None);
+                    left.push(take(readme));
+                    return stop(&touched, n + 1, true, why, &left);
                 }
             }
         }
@@ -955,27 +1001,23 @@ async fn relayout_with(
     }
     // Every place lies in the destination of a move, which `touched` holds. No move is due after
     // the moves, so a run that stops here names each place it leaves, with its command.
-    let removed: Vec<&String> = settled.remove.iter().collect();
-    let left = |taken: usize, gone: usize| -> Vec<(String, String)> {
-        let take = theirs[taken..]
-            .iter()
-            .map(|(place, _)| ((*place).clone(), show_command(root, &at, place)));
-        let remove = removed[gone..]
-            .iter()
-            .map(|place| ((*place).clone(), remove_command(root, place)));
-        take.chain(remove).collect()
+    let left = |taken: usize, gone: usize| -> Vec<Left> {
+        let taken = theirs[taken..].iter().map(|(place, _)| take(place));
+        taken
+            .chain(removed[gone..].iter().map(|place| remove(place)))
+            .collect()
     };
     for (n, (place, bytes)) in theirs.iter().enumerate() {
         if let Err(e) = write_whole(&root.join(place), bytes) {
             let why = format!("cannot write {place}: {e}");
-            return stop_leaving(&touched, due.len(), true, why, &left(n, 0));
+            return stop(&touched, due.len(), true, why, &left(n, 0));
         }
     }
     for (n, place) in removed.iter().enumerate() {
         let path = root.join(place);
         if let Err(e) = std::fs::remove_file(&path) {
             let why = format!("cannot remove {place}: {e}");
-            return stop_leaving(&touched, due.len(), true, why, &left(theirs.len(), n));
+            return stop(&touched, due.len(), true, why, &left(theirs.len(), n));
         }
         // It takes an empty folder only.
         let _ = path.parent().map(std::fs::remove_dir);
@@ -983,7 +1025,7 @@ async fn relayout_with(
     if let Some(text) = &text {
         if let Err(e) = write_whole(&root.join(MOVES_FILE), text.as_bytes()) {
             let why = format!("cannot write {MOVES_FILE}: {e}");
-            return stop(&touched, due.len(), !due.is_empty(), why);
+            return stop(&touched, due.len(), !due.is_empty(), why, &[]);
         }
     }
     let derived = refresh_derived(root).await;
@@ -1005,26 +1047,33 @@ struct Applied {
 /// what it wrote (`None`: it wrote nothing). `left` names each place of the run that is not
 /// settled, with the command that settles it: a second run settles none of them, because the move
 /// that would is not due again. A second run applies the moves left and writes the map. `at` is the
-/// commit `<ref>` was read at.
+/// commit `rref` was read at.
 fn stopped(
     json: bool,
-    applied: usize,
-    of: usize,
+    rref: &str,
+    at: &str,
+    (applied, of): (usize, usize),
     reason: &str,
     commit: Option<Result<String, String>>,
-    left: &[(String, String)],
-    at: &str,
+    left: &[Left],
 ) -> Outcome {
     let commit = commit.map(|c| c.unwrap_or_else(|why| format!("by hand: {why}")));
     let stdout = if json {
+        let pairs = |later: bool| {
+            left.iter()
+                .filter(|l| l.after_the_rerun == later)
+                .map(|l| json!([l.place, l.command]))
+                .collect::<Vec<_>>()
+        };
         let v = json!({
             "done": false, "failed": reason, "applied": applied, "due": of, "at": at,
-            "not_settled": left.iter().map(|(p, c)| json!([p, c])).collect::<Vec<_>>(),
+            "not_settled": pairs(false), "after_the_rerun": pairs(true),
             "commit": commit,
         });
         format!("{v}\n")
     } else {
-        let mut out = format!("failed: {reason}\n{applied} of {of} move(s) applied");
+        let mut out =
+            format!("failed: {reason} ({rref} read at {at})\n{applied} of {of} move(s) applied");
         match &commit {
             Some(line) => {
                 out.push_str("; what was written stays");
@@ -1032,8 +1081,12 @@ fn stopped(
                     out.push_str("; a re-run settles none of the places below");
                 }
                 out.push('\n');
-                for (place, command) in left {
-                    out.push_str(&format!("not settled {place}: {command}\n"));
+                for l in left {
+                    let when = match l.after_the_rerun {
+                        true => ", after the re-run",
+                        false => "",
+                    };
+                    out.push_str(&format!("not settled {}{when}: {}\n", l.place, l.command));
                 }
                 let then = match applied < of {
                     true => "it applies the moves left and writes",
@@ -1048,6 +1101,15 @@ fn stopped(
         out
     };
     Outcome { code: 1, stdout }
+}
+
+/// A place a stopped run leaves to a human, with the command that settles it.
+struct Left {
+    place: String,
+    command: String,
+    /// The file reaches the place only when a second run applies the moves left, so the command
+    /// runs after that run.
+    after_the_rerun: bool,
 }
 
 /// Add `lines` to `out`, each after `label`: the first [`SHOWN`], then how many more there are.
@@ -1324,7 +1386,7 @@ mod tests {
         assert_eq!(v["at"], at, "nothing is due, and the commit is named: {v}");
     }
 
-    // mutation: a read of the run (the map, the files, the box readme) names `<ref>`, not the
+    // mutation: a read of the run (the map, the merge base, the files, the box readme) names `<ref>`, not the
     // commit it had at the start, so a commit that lands on `<ref>` during the run mixes in: the
     // map of one commit with the files of the other, and an entry only the newer commit removed
     // is deleted here.
@@ -1334,8 +1396,18 @@ mod tests {
         let r = f.t.repo.path();
         let start = f.t.g(&["rev-parse", "dev"]);
         let e1 = "docs/boxes/codescout/recon/e1.md";
+        let e2 = "docs/boxes/codescout/recon/e2.md";
         let readme = "docs/boxes/codescout/readme.md";
-        let map = format!("{}# later\n", shown(&f, &start, MOVES_FILE));
+        let mine = format!("{}mine\n", read(r, "docs/boxes/runtime/recon/e2.md"));
+        put(r, "docs/boxes/runtime/recon/e2.md", &mine);
+        put(r, "docs/work.md", "# Work\n");
+        commit_all(r, "work: an edit and another file");
+        // The later commit merges this branch, so its merge base with the branch is the branch's
+        // tip: read there, the branch's own edit of e2 would look untouched and be replaced.
+        f.t.g(&["checkout", "-q", "dev"]);
+        f.t.g(&["merge", "-q", "--no-edit", "work"]);
+        f.t.g(&["checkout", "-q", "work"]);
+        let map = format!("{}# later\n", shown(&f, "dev", MOVES_FILE));
         on_dev(
             &f,
             &[
@@ -1345,9 +1417,11 @@ mod tests {
             ],
         );
         let later = f.t.g(&["rev-parse", "dev"]);
+        assert_eq!(
+            f.t.g(&["merge-base", "work", &later]),
+            f.t.g(&["rev-parse", "work"])
+        );
         f.t.g(&["branch", "-f", "dev", &start]);
-        put(r, "docs/work.md", "# Work\n");
-        commit_all(r, "work: another file");
         let words = ["--apply".to_string()];
         // The seam: `dev` moves once the run has resolved it, before any read of it.
         let out = relayout_with(r, &words, false, false, || {
@@ -1363,6 +1437,7 @@ mod tests {
         assert!(r.join(e1).is_file(), "{}", out.stdout);
         assert_eq!(read(r, e1), shown(&f, &start, e1), "{}", out.stdout);
         assert!(!out.stdout.contains("left out"), "{}", out.stdout);
+        assert_eq!(read(r, e2), mine, "{}", out.stdout);
         assert_eq!(read(r, readme), shown(&f, &start, readme));
         assert_eq!(read(r, MOVES_FILE), shown(&f, &start, MOVES_FILE));
         assert!(
@@ -1795,22 +1870,23 @@ mod tests {
     }
 
     // mutation: a run that stopped after writing prints no commit line, or one when it wrote
-    // nothing.
+    // nothing; or a place to settle after the re-run is listed as one to settle now.
     #[test]
     fn a_stopped_run_prints_the_commit_line_of_what_it_wrote() {
         let line = "git ls-files -z -dmo --exclude-standard -- a | xargs -0 git add -- && git commit -m x -- a";
         let out = stopped(
             false,
-            1,
-            2,
+            "dev",
+            "c0",
+            (1, 2),
             "a -> b: boom",
             Some(Ok(line.to_string())),
             &[],
-            "c0",
         );
         assert_eq!(out.code, 1);
         assert!(
-            out.stdout.starts_with("failed: a -> b: boom\n1 of 2"),
+            out.stdout
+                .starts_with("failed: a -> b: boom (dev read at c0)\n1 of 2"),
             "{}",
             out.stdout
         );
@@ -1826,8 +1902,38 @@ mod tests {
             "{}",
             out.stdout
         );
-        let left = [("a/x.md".to_string(), "rm -- a/x.md".to_string())];
-        let out = stopped(true, 1, 2, "boom", Some(Ok(line.to_string())), &left, "c0");
+        let left = |place: &str, after_the_rerun| Left {
+            place: place.to_string(),
+            command: format!("rm -- {place}"),
+            after_the_rerun,
+        };
+        let left = [left("a/x.md", false), left("a/y.md", true)];
+        let out = stopped(
+            false,
+            "dev",
+            "c0",
+            (1, 2),
+            "boom",
+            Some(Ok(line.to_string())),
+            &left,
+        );
+        assert!(
+            out.stdout.contains("\nnot settled a/x.md: rm -- a/x.md\n")
+                && out
+                    .stdout
+                    .contains("\nnot settled a/y.md, after the re-run: rm -- a/y.md\n"),
+            "{}",
+            out.stdout
+        );
+        let out = stopped(
+            true,
+            "dev",
+            "c0",
+            (1, 2),
+            "boom",
+            Some(Ok(line.to_string())),
+            &left,
+        );
         let v = parse(&out);
         assert_eq!(v["commit"], line);
         assert_eq!(v["at"], "c0");
@@ -1835,7 +1941,11 @@ mod tests {
             v["not_settled"],
             serde_json::json!([["a/x.md", "rm -- a/x.md"]])
         );
-        let out = stopped(false, 0, 2, "boom", None, &[], "c0");
+        assert_eq!(
+            v["after_the_rerun"],
+            serde_json::json!([["a/y.md", "rm -- a/y.md"]])
+        );
+        let out = stopped(false, "dev", "c0", (0, 2), "boom", None, &[]);
         assert!(!out.stdout.contains("commit:"), "{}", out.stdout);
         assert!(out.stdout.contains("nothing was written"), "{}", out.stdout);
     }
@@ -1877,7 +1987,6 @@ mod tests {
     // no command that settles it, or the commands do not bring the branch to the target's files.
     #[tokio::test]
     async fn a_stop_after_the_moves_names_each_place_left_and_its_command() {
-        use std::os::unix::fs::PermissionsExt;
         let entry = |n: &str| format!("---\nkind: entry\ntitle: {n}\n---\n\nbody\n");
         let (x1, x2) = (entry("X1"), entry("X2"));
         let base = [
@@ -1896,20 +2005,18 @@ mod tests {
         put(r, "docs/work.md", "# Work\n");
         commit_all(r, "work: another file");
         // A folder that takes no new file and gives none up, moved whole by the move.
-        let sub = r.join("docs/boxes/runtime/recon/sub");
-        let mode = |dir: &Path, m: u32| {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(m)).unwrap()
-        };
-        mode(&sub, 0o555);
-        if std::fs::write(sub.join("probe"), "").is_ok() {
-            // Permissions do not bind this user (root): nothing to test.
-            mode(&sub, 0o755);
+        if !locked(&r.join("docs/boxes/runtime/recon/sub")) {
             return;
         }
         let out = run(r, &["--apply"]).await;
-        mode(&r.join("docs/boxes/codescout/recon/sub"), 0o755);
+        set_mode(&r.join("docs/boxes/codescout/recon/sub"), 0o755);
         let s = &out.stdout;
         assert_eq!(out.code, 1, "{s}");
+        assert!(
+            s.starts_with(&format!("failed: cannot write {p1}: ")),
+            "{s}"
+        );
+        assert!(s.contains(&format!(" (dev read at {at})\n1 of 1")), "{s}");
         let quote = |p: &Path| shell_quote(&p.to_string_lossy()).unwrap();
         let show = format!(
             "not settled {p1}: git -C {} show {at}:./{p1} > {}\n",
@@ -1936,18 +2043,7 @@ mod tests {
             "{names:?}"
         );
         // The printed commands, the commit line and a second run bring the target's files.
-        for line in s.lines() {
-            if let Some((_, command)) = line
-                .strip_prefix("not settled ")
-                .and_then(|l| l.split_once(": "))
-            {
-                let ran = std::process::Command::new("sh")
-                    .args(["-c", command])
-                    .output()
-                    .unwrap();
-                assert!(ran.status.success(), "{command}");
-            }
-        }
+        settle_by_the_printed_lines(&out, false);
         commit_by_the_printed_line(&f, &out);
         let again = run(r, &["--apply"]).await;
         assert_eq!(again.code, 0, "{}", again.stdout);
@@ -1956,6 +2052,291 @@ mod tests {
         assert!(clean, "{said}");
         assert_eq!(read(r, p1), theirs);
         assert!(!r.join(p2).exists());
+    }
+
+    fn set_mode(dir: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Make `dir` take no new file and give none up; false, with a line on stderr, where
+    /// permissions do not bind this user (root), and the folder is as it was.
+    fn locked(dir: &Path) -> bool {
+        set_mode(dir, 0o555);
+        if std::fs::write(dir.join("probe"), "").is_ok() {
+            let _ = std::fs::remove_file(dir.join("probe"));
+            set_mode(dir, 0o755);
+            eprintln!("skipped: permissions do not bind this user, so no write fails");
+            return false;
+        }
+        true
+    }
+
+    /// Run each `not settled` command `out` printed: with `after_the_rerun`, the ones to run after
+    /// a second run, else the others. How many ran.
+    fn settle_by_the_printed_lines(out: &Outcome, after_the_rerun: bool) -> usize {
+        let mut ran = 0;
+        for line in out.stdout.lines() {
+            let Some((place, command)) = line
+                .strip_prefix("not settled ")
+                .and_then(|l| l.split_once(": "))
+            else {
+                continue;
+            };
+            if place.ends_with(", after the re-run") != after_the_rerun {
+                continue;
+            }
+            let done = std::process::Command::new("sh")
+                .args(["-c", command])
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{command}");
+            ran += 1;
+        }
+        ran
+    }
+
+    // mutation: a stop during the moves names no place that the moves already applied leave
+    // unsettled (a second run settles none of them), or names a place a second run settles, or
+    // the commands do not bring the branch to the target's files.
+    #[tokio::test]
+    async fn a_stop_during_the_moves_names_the_places_the_applied_moves_leave() {
+        let f = behind_moves(&[], &TWO).await;
+        let r = f.t.repo.path();
+        let (e1, e2) = (
+            "docs/boxes/codescout/recon/e1.md",
+            "docs/boxes/codescout/recon/e2.md",
+        );
+        let b1 = "docs/boxes/codescout/bugs/b1.md";
+        let theirs = |p: &str| format!("{}Edited on dev.\n", shown(&f, "dev", p));
+        let (t2, t1) = (theirs(e2), theirs(b1));
+        on_dev(&f, &[(e2, Some(&t2)), (e1, None), (b1, Some(&t1))]);
+        let at = f.t.g(&["rev-parse", "dev"]);
+        put(r, "docs/work.md", "# Work\n");
+        commit_all(r, "work: another file");
+        // The second move cannot take its folder to another box.
+        let bugs = r.join("docs/boxes/quality/bugs");
+        if !locked(&bugs) {
+            return;
+        }
+        let out = run(r, &["--apply"]).await;
+        set_mode(&bugs, 0o755);
+        let s = &out.stdout;
+        assert_eq!(out.code, 1, "{s}");
+        assert!(
+            s.starts_with("failed: quality/bugs -> codescout/bugs: "),
+            "{s}"
+        );
+        assert!(s.contains(&format!(" (dev read at {at})\n")), "{s}");
+        assert!(
+            s.contains("\n1 of 2 move(s) applied; what was written stays; a re-run settles none of the places below\n"),
+            "{s}"
+        );
+        let quote = |p: &Path| shell_quote(&p.to_string_lossy()).unwrap();
+        let show = format!(
+            "not settled {e2}: git -C {} show {at}:./{e2} > {}\n",
+            quote(r),
+            quote(&r.join(e2))
+        );
+        let rm = format!("not settled {e1}: rm -- {}\n", quote(&r.join(e1)));
+        assert!(s.contains(&show) && s.contains(&rm), "{s}");
+        assert!(
+            !s.contains(b1),
+            "the second run settles the second move: {s}"
+        );
+        assert!(
+            s.ends_with("then run codescout box relayout again: it applies the moves left and writes docs/boxes/moves.toml\n"),
+            "{s}"
+        );
+        assert_eq!(settle_by_the_printed_lines(&out, false), 2);
+        commit_by_the_printed_line(&f, &out);
+        let again = run(r, &["--apply"]).await;
+        assert_eq!(again.code, 0, "{}", again.stdout);
+        commit_by_the_printed_line(&f, &again);
+        let (clean, said) = merge_dev(&f);
+        assert!(clean, "{said}");
+        assert_eq!(read(r, e2), t2);
+        assert_eq!(read(r, b1), t1);
+        assert!(!r.join(e1).exists());
+    }
+
+    // mutation: a stop inside a chain names no place of a file the applied link carried and a later
+    // link carries on (a second run keeps the branch's text there), or names it as one to settle now,
+    // where the file is not yet.
+    #[tokio::test]
+    async fn a_stop_inside_a_chain_names_the_places_to_settle_after_the_rerun() {
+        let f = behind(true).await;
+        let r = f.t.repo.path();
+        let end = "docs/boxes/codescout/ops/recon/e2.md";
+        let t2 = format!("{}Edited on dev.\n", shown(&f, "dev", end));
+        on_dev(&f, &[(end, Some(&t2))]);
+        let at = f.t.g(&["rev-parse", "dev"]);
+        // The branch has the box and the first destination already: the first link moves the files
+        // in one by one, and the box folder, locked, takes no `ops` folder for the second link.
+        let readme = "docs/boxes/codescout/readme.md";
+        let box_readme = shown(&f, "dev", readme);
+        put(r, readme, &box_readme);
+        let recon = read(r, "docs/boxes/runtime/recon/readme.md");
+        put(r, "docs/boxes/codescout/recon/readme.md", &recon);
+        put(
+            r,
+            "docs/boxes/codescout/recon/x.md",
+            "---\nkind: entry\ntitle: X\n---\n\nx\n",
+        );
+        commit_all(r, "work: the box and a collection");
+        let boxed = r.join("docs/boxes/codescout");
+        if !locked(&boxed) {
+            return;
+        }
+        let out = run(r, &["--apply"]).await;
+        set_mode(&boxed, 0o755);
+        let s = &out.stdout;
+        assert_eq!(out.code, 1, "{s}");
+        assert!(
+            s.contains(&format!(" (dev read at {at})\n1 of 2 move(s) applied; ")),
+            "{s}"
+        );
+        let quote = |p: &Path| shell_quote(&p.to_string_lossy()).unwrap();
+        let later = format!(
+            "not settled {end}, after the re-run: git -C {} show {at}:./{end} > {}\n",
+            quote(r),
+            quote(&r.join(end))
+        );
+        assert!(s.contains(&later), "{s}");
+        assert!(!s.contains(&format!("not settled {end}: ")), "{s}");
+        commit_by_the_printed_line(&f, &out);
+        let again = run(r, &["--apply"]).await;
+        assert_eq!(again.code, 0, "{}", again.stdout);
+        commit_by_the_printed_line(&f, &again);
+        assert!(settle_by_the_printed_lines(&out, true) >= 1);
+        assert_eq!(read(r, end), t2);
+        f.t.g(&["add", "-A", "--", "docs/boxes/codescout/ops"]);
+        f.t.g(&[
+            "commit",
+            "-q",
+            "-m",
+            "settled",
+            "--",
+            "docs/boxes/codescout/ops",
+        ]);
+        let (clean, said) = merge_dev(&f);
+        assert!(clean, "{said}");
+        assert_eq!(read(r, end), t2);
+    }
+
+    // mutation: a move that stops part way, file by file into a folder the branch has, names no
+    // place of a file it moved before it stopped (a second run moves the rest and keeps the
+    // branch's text there), or names a place of a file it did not move.
+    #[tokio::test]
+    async fn a_move_that_stops_part_way_names_the_places_of_the_files_it_moved() {
+        let g = "---\nkind: entry\ntitle: G\n---\n\ng\n";
+        let f = behind_moves(
+            &[("docs/boxes/runtime/recon/g/x.md", g)],
+            &[("runtime/recon", "codescout")],
+        )
+        .await;
+        let r = f.t.repo.path();
+        let (e2, x) = (
+            "docs/boxes/codescout/recon/e2.md",
+            "docs/boxes/codescout/recon/g/x.md",
+        );
+        let theirs = |p: &str| format!("{}Edited on dev.\n", shown(&f, "dev", p));
+        let (t2, tx) = (theirs(e2), theirs(x));
+        on_dev(&f, &[(e2, Some(&t2)), (x, Some(&tx))]);
+        let at = f.t.g(&["rev-parse", "dev"]);
+        // The branch has the box and the destination already, so the move goes file by file; the
+        // folder `g` there, locked, takes no file: the files before it move, the one for it and the
+        // collection's readme after it stay (a re-run needs the readme at the old address).
+        let readme = "docs/boxes/codescout/readme.md";
+        let box_readme = shown(&f, "dev", readme);
+        put(r, readme, &box_readme);
+        let recon = read(r, "docs/boxes/runtime/recon/readme.md");
+        put(r, "docs/boxes/codescout/recon/readme.md", &recon);
+        put(
+            r,
+            "docs/boxes/codescout/recon/g/y.md",
+            "---\nkind: entry\ntitle: Y\n---\n\ny\n",
+        );
+        commit_all(r, "work: the box and a collection");
+        let g_dir = r.join("docs/boxes/codescout/recon/g");
+        if !locked(&g_dir) {
+            return;
+        }
+        let out = run(r, &["--apply"]).await;
+        set_mode(&g_dir, 0o755);
+        let s = &out.stdout;
+        assert_eq!(out.code, 1, "{s}");
+        assert!(
+            s.starts_with("failed: runtime/recon -> codescout/recon: "),
+            "{s}"
+        );
+        assert!(
+            s.contains(&format!(" (dev read at {at})\n0 of 1 move(s) applied; what was written stays; a re-run settles none of the places below\n")),
+            "{s}"
+        );
+        let quote = |p: &Path| shell_quote(&p.to_string_lossy()).unwrap();
+        let show = format!(
+            "\nnot settled {e2}: git -C {} show {at}:./{e2} > {}\n",
+            quote(r),
+            quote(&r.join(e2))
+        );
+        assert!(s.contains(&show), "{s}");
+        // e1, moved too, differs on dev by the citations dev's move rewrote; x did not move.
+        let e1 = "docs/boxes/codescout/recon/e1.md";
+        assert!(s.contains(&format!("\nnot settled {e1}: ")), "{s}");
+        assert!(!s.contains(&format!("not settled {x}")), "{s}");
+        assert_eq!(settle_by_the_printed_lines(&out, false), 2);
+        commit_by_the_printed_line(&f, &out);
+        let again = run(r, &["--apply"]).await;
+        assert_eq!(again.code, 0, "{}", again.stdout);
+        commit_by_the_printed_line(&f, &again);
+        let (clean, said) = merge_dev(&f);
+        assert!(clean, "{said}");
+        assert_eq!(read(r, e2), t2);
+        assert_eq!(read(r, x), tx);
+    }
+
+    // mutation: a stop at a removal after the moves names a file it already wrote, or does not name
+    // the removal it could not make.
+    #[tokio::test]
+    async fn a_stop_at_a_removal_names_only_the_places_left() {
+        let x2 = "---\nkind: entry\ntitle: X2\n---\n\nbody\n";
+        let f = behind_moves(
+            &[("docs/boxes/runtime/recon/sub/x2.md", x2)],
+            &[("runtime/recon", "codescout")],
+        )
+        .await;
+        let r = f.t.repo.path();
+        let e2 = "docs/boxes/codescout/recon/e2.md";
+        let gone = "docs/boxes/codescout/recon/sub/x2.md";
+        let t2 = format!("{}Edited on dev.\n", shown(&f, "dev", e2));
+        on_dev(&f, &[(e2, Some(&t2)), (gone, None)]);
+        // The removal on dev leaves its folders empty here: the move takes the folder whole.
+        for dir in ["codescout/recon/sub", "codescout/recon", "codescout"] {
+            let _ = std::fs::remove_dir(r.join("docs/boxes").join(dir));
+        }
+        let at = f.t.g(&["rev-parse", "dev"]);
+        put(r, "docs/work.md", "# Work\n");
+        commit_all(r, "work: another file");
+        if !locked(&r.join("docs/boxes/runtime/recon/sub")) {
+            return;
+        }
+        let out = run(r, &["--apply"]).await;
+        set_mode(&r.join("docs/boxes/codescout/recon/sub"), 0o755);
+        let s = &out.stdout;
+        assert_eq!(out.code, 1, "{s}");
+        assert!(
+            s.starts_with(&format!("failed: cannot remove {gone}: ")),
+            "{s}"
+        );
+        assert!(s.contains(&format!(" (dev read at {at})\n1 of 1")), "{s}");
+        let rm = format!(
+            "\nnot settled {gone}: rm -- {}\n",
+            shell_quote(&r.join(gone).to_string_lossy()).unwrap()
+        );
+        assert!(s.contains(&rm), "{s}");
+        assert_eq!(s.matches("not settled ").count(), 1, "{s}");
+        assert_eq!(read(r, e2), t2, "the write before the removal is done");
     }
 
     // mutation: a box the move makes gets the generated stub while the target edited its readme,
