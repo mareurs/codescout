@@ -74,7 +74,7 @@ pub const RELAYOUT_USAGE: &str = concat!(
     "          \"conflicts\": [path] (removed on <ref>, edited here),\n",
     "          \"applied\", \"derived_index\", \"commit\"}\n",
     "          A stop: {\"done\": false, \"failed\", \"applied\", \"due\", \"at\", \"not_settled\": [[path, command]],\n",
-    "          \"after_the_rerun\": [[path, command]] (run after the next relayout), \"commit\"}\n",
+    "          \"after_the_rerun\": [[path, command]] (run after the next relayout, before its commit), \"commit\"}\n",
     "          Paths are those of before the run, also after --apply.\n",
     "          chained: an earlier due move changes its folders, so a dry run leaves its rewrites\n",
     "          out of rewrites and rewritten.\n",
@@ -1083,7 +1083,7 @@ fn stopped(
                 out.push('\n');
                 for l in left {
                     let when = match l.after_the_rerun {
-                        true => ", after the re-run",
+                        true => ", after the re-run, before its commit",
                         false => "",
                     };
                     out.push_str(&format!("not settled {}{when}: {}\n", l.place, l.command));
@@ -1108,7 +1108,7 @@ struct Left {
     place: String,
     command: String,
     /// The file reaches the place only when a second run applies the moves left, so the command
-    /// runs after that run.
+    /// runs after that run, before its commit line, which takes the place too.
     after_the_rerun: bool,
 }
 
@@ -1919,9 +1919,9 @@ mod tests {
         );
         assert!(
             out.stdout.contains("\nnot settled a/x.md: rm -- a/x.md\n")
-                && out
-                    .stdout
-                    .contains("\nnot settled a/y.md, after the re-run: rm -- a/y.md\n"),
+                && out.stdout.contains(
+                    "\nnot settled a/y.md, after the re-run, before its commit: rm -- a/y.md\n"
+                ),
             "{}",
             out.stdout
         );
@@ -2083,7 +2083,7 @@ mod tests {
             else {
                 continue;
             };
-            if place.ends_with(", after the re-run") != after_the_rerun {
+            if place.ends_with(", after the re-run, before its commit") != after_the_rerun {
                 continue;
             }
             let done = std::process::Command::new("sh")
@@ -2198,7 +2198,7 @@ mod tests {
         );
         let quote = |p: &Path| shell_quote(&p.to_string_lossy()).unwrap();
         let later = format!(
-            "not settled {end}, after the re-run: git -C {} show {at}:./{end} > {}\n",
+            "not settled {end}, after the re-run, before its commit: git -C {} show {at}:./{end} > {}\n",
             quote(r),
             quote(&r.join(end))
         );
@@ -2207,18 +2207,11 @@ mod tests {
         commit_by_the_printed_line(&f, &out);
         let again = run(r, &["--apply"]).await;
         assert_eq!(again.code, 0, "{}", again.stdout);
-        commit_by_the_printed_line(&f, &again);
+        // The re-run's commit line takes the settled place too.
         assert!(settle_by_the_printed_lines(&out, true) >= 1);
         assert_eq!(read(r, end), t2);
-        f.t.g(&["add", "-A", "--", "docs/boxes/codescout/ops"]);
-        f.t.g(&[
-            "commit",
-            "-q",
-            "-m",
-            "settled",
-            "--",
-            "docs/boxes/codescout/ops",
-        ]);
+        commit_by_the_printed_line(&f, &again);
+        assert_eq!(f.t.g(&["status", "--porcelain"]), "");
         let (clean, said) = merge_dev(&f);
         assert!(clean, "{said}");
         assert_eq!(read(r, end), t2);
@@ -2226,27 +2219,28 @@ mod tests {
 
     // mutation: a move that stops part way, file by file into a folder the branch has, names no
     // place of a file it moved before it stopped (a second run moves the rest and keeps the
-    // branch's text there), or names a place of a file it did not move.
+    // branch's text there), or names a place of a file it did not move; or the move takes the
+    // collection's readme before a file that sorts after it, so the re-run refuses the rest.
     #[tokio::test]
     async fn a_move_that_stops_part_way_names_the_places_of_the_files_it_moved() {
-        let g = "---\nkind: entry\ntitle: G\n---\n\ng\n";
+        let z = "---\nkind: entry\ntitle: Z\n---\n\nz\n";
         let f = behind_moves(
-            &[("docs/boxes/runtime/recon/g/x.md", g)],
+            &[("docs/boxes/runtime/recon/z/x.md", z)],
             &[("runtime/recon", "codescout")],
         )
         .await;
         let r = f.t.repo.path();
         let (e2, x) = (
             "docs/boxes/codescout/recon/e2.md",
-            "docs/boxes/codescout/recon/g/x.md",
+            "docs/boxes/codescout/recon/z/x.md",
         );
         let theirs = |p: &str| format!("{}Edited on dev.\n", shown(&f, "dev", p));
         let (t2, tx) = (theirs(e2), theirs(x));
         on_dev(&f, &[(e2, Some(&t2)), (x, Some(&tx))]);
         let at = f.t.g(&["rev-parse", "dev"]);
         // The branch has the box and the destination already, so the move goes file by file; the
-        // folder `g` there, locked, takes no file: the files before it move, the one for it and the
-        // collection's readme after it stay (a re-run needs the readme at the old address).
+        // folder `z` there, locked, takes no file: the files before it move; the one for it stays,
+        // and so does the collection's readme, which moves last, so a re-run finds the collection.
         let readme = "docs/boxes/codescout/readme.md";
         let box_readme = shown(&f, "dev", readme);
         put(r, readme, &box_readme);
@@ -2254,16 +2248,16 @@ mod tests {
         put(r, "docs/boxes/codescout/recon/readme.md", &recon);
         put(
             r,
-            "docs/boxes/codescout/recon/g/y.md",
+            "docs/boxes/codescout/recon/z/y.md",
             "---\nkind: entry\ntitle: Y\n---\n\ny\n",
         );
         commit_all(r, "work: the box and a collection");
-        let g_dir = r.join("docs/boxes/codescout/recon/g");
-        if !locked(&g_dir) {
+        let z_dir = r.join("docs/boxes/codescout/recon/z");
+        if !locked(&z_dir) {
             return;
         }
         let out = run(r, &["--apply"]).await;
-        set_mode(&g_dir, 0o755);
+        set_mode(&z_dir, 0o755);
         let s = &out.stdout;
         assert_eq!(out.code, 1, "{s}");
         assert!(
