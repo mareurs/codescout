@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: derived-index refusal names one exact .gitignore line and does not say that a broader pattern such as .codescout/* does not count
 created: 2026-12-21
 entry_kind: friction
 friction_kind: misleading-output
 log:
 - '2026-12-21 inbox created codescout:e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4'
+- '2026-12-21 inbox -> fixing codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 session: e6a6c9f6-3468-4317-b3d1-de4b6b3f56c4
 severity: low
 status_since: 2026-12-21
@@ -24,3 +25,7 @@ tool: box
 **Recovery:** the operator was asked, the line was added and committed alone; one extra commit and two refused calls.
 
 Promoted from a consumer repository's frictions box (filed there 2026-11-27).
+
+## Now
+
+Fixed in `ff6d7e240` (`patch-id` `08880771b5ed197962ad15aa5d44eb1175a0628f`) on `fix/wave-e`: `opt_in_remedy()` and `members_remedy()` in `src/librarian/tools/mod.rs` now state that only the exact line `/.codescout/derived.db*` committed at `HEAD` counts and broader patterns such as `.codescout/*` do not. Verified by targeted unit tests (623/623 passed, including new `a_broader_gitignore_pattern_does_not_opt_in_and_the_refusal_says_so`) and `cargo clippy --lib --bins --tests -- -D warnings` (0 warnings). Awaiting `./scripts/rb.sh` rebuild and live replay before closing as `fixed-verified`.
