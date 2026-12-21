@@ -482,6 +482,9 @@ enum Commands {
         /// Ledger path. Defaults to docs/trackers/operator-rules.md.
         #[arg(long)]
         ledger: Option<std::path::PathBuf>,
+        /// Overwrite unrecognized content between the BEGIN and END markers during `compile`.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -899,7 +902,11 @@ async fn run_main() -> Result<()> {
         Commands::ConstitutionCheck(args) => {
             codescout::cli::constitution_check::run(args).await;
         }
-        Commands::OperatorRules { mode, ledger } => {
+        Commands::OperatorRules {
+            mode,
+            ledger,
+            force,
+        } => {
             use codescout::operator_rules as ops;
             let path = ledger.unwrap_or_else(|| ops::LEDGER_PATH.into());
             let doc = std::fs::read_to_string(&path)
@@ -907,7 +914,7 @@ async fn run_main() -> Result<()> {
             let profiles = ops::OperatorProfiles::from_env()?;
             match mode.as_str() {
                 "compile" => {
-                    let written = ops::compile(&doc, &profiles)?;
+                    let written = ops::compile_force(&doc, &profiles, force)?;
                     if written.is_empty() {
                         println!(
                             "operator-rules: already current in all {} profiles",
@@ -920,6 +927,9 @@ async fn run_main() -> Result<()> {
                     }
                 }
                 "check" => {
+                    if force {
+                        anyhow::bail!("--force applies only to `operator-rules compile`");
+                    }
                     let drift = ops::check(&doc, &profiles)?;
                     for d in &drift {
                         eprintln!("operator-rules: DRIFT {} — {}", d.path.display(), d.reason);

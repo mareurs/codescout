@@ -40,12 +40,57 @@ pub fn exit_code(drift: &[Drift]) -> i32 {
     }
 }
 
-/// Parse, validate and budget-check the ledger, then render the resident block.
-fn resident_block(ledger: &str) -> Result<String> {
+/// Parse, validate and budget-check the ledger, returning the full rule list
+/// alongside the rendered resident block.
+fn parse_and_render(ledger: &str) -> Result<(Vec<rule::Rule>, String)> {
     let rules = rule::parse_ledger(ledger)?;
     validate::validate(&rules)?;
     budget::check_budget(&rules)?;
-    Ok(render::render_block(&rules))
+    let block = render::render_block(&rules);
+    Ok((rules, block))
+}
+
+/// Return trimmed non-empty lines inside a generated block that do not match
+/// any marker, manifest line, or imperative line from ANY rule in the ledger
+/// (active, candidate, or retired). Counting all statuses prevents false
+/// refusals when a rule is retired or re-bound between compiles.
+fn unrecognized_lines(block: &str, rules: &[rule::Rule]) -> Vec<String> {
+    let known: std::collections::HashSet<&str> = rules
+        .iter()
+        .flat_map(|r| r.imperative.lines())
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    block
+        .lines()
+        .map(str::trim)
+        .filter(|trimmed| {
+            !trimmed.is_empty()
+                && *trimmed != render::BEGIN
+                && *trimmed != render::END
+                && !(trimmed.starts_with("<!-- rules:") && trimmed.ends_with("-->"))
+                && !known.contains(*trimmed)
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Concise summary of unrecognized lines inside the generated block, with a
+/// UTF-8-safe preview of the first line (at most 80 characters).
+fn unrecognized_summary(lines: &[String]) -> String {
+    let first = &lines[0];
+    let preview: String = if first.chars().count() > 80 {
+        let mut s: String = first.chars().take(77).collect();
+        s.push_str("...");
+        s
+    } else {
+        first.clone()
+    };
+    format!(
+        "unrecognized content inside the generated block ({} line(s), first: {:?})",
+        lines.len(),
+        preview
+    )
 }
 
 /// Extract the `<!-- rules: … -->` manifest from a rendered or on-disk block.
@@ -79,7 +124,36 @@ fn manifest_of(block: &str) -> Vec<String> {
 /// truncate one with no backup and no regeneration path for the prose outside the
 /// markers.
 pub fn compile(ledger: &str, profiles: &OperatorProfiles) -> Result<Vec<PathBuf>> {
-    let block = resident_block(ledger)?;
+    compile_force(ledger, profiles, false)
+}
+
+/// Same as [`compile`], optionally allowing unrecognized content between the
+/// `BEGIN` and `END` markers to be overwritten when `force` is true.
+pub fn compile_force(
+    ledger: &str,
+    profiles: &OperatorProfiles,
+    force: bool,
+) -> Result<Vec<PathBuf>> {
+    let (rules, block) = parse_and_render(ledger)?;
+    if !force {
+        for path in &profiles.paths {
+            let Ok(doc) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            if let profiles::BlockScan::Present(found) = profiles::extract_block(&doc) {
+                let unrecognized = unrecognized_lines(found, &rules);
+                if !unrecognized.is_empty() {
+                    return Err(anyhow::anyhow!(
+                        "refusing to overwrite {}: {} — move hand-written text outside the \
+                         BEGIN/END markers, or re-run `codescout operator-rules compile --force`\n\n\
+                         profiles already written before this error: none",
+                        path.display(),
+                        unrecognized_summary(&unrecognized)
+                    ));
+                }
+            }
+        }
+    }
     let mut written = Vec::new();
     for path in &profiles.paths {
         let step: Result<()> = (|| {
@@ -129,7 +203,7 @@ pub fn compile(ledger: &str, profiles: &OperatorProfiles) -> Result<Vec<PathBuf>
 /// markers is never compared, which is what lets an operator keep hand-written
 /// prose in one profile without it reading as drift.
 pub fn check(ledger: &str, profiles: &OperatorProfiles) -> Result<Vec<Drift>> {
-    let expected = resident_block(ledger)?;
+    let (rules, expected) = parse_and_render(ledger)?;
     let want_ids = manifest_of(&expected);
     let mut drift = Vec::new();
 
@@ -195,19 +269,39 @@ pub fn check(ledger: &str, profiles: &OperatorProfiles) -> Result<Vec<Drift>> {
             profiles::BlockScan::Present(found) => found,
         };
         let got_ids = manifest_of(found);
+        let unrecognized = unrecognized_lines(found, &rules);
         if got_ids != want_ids {
             let missing: Vec<&String> = want_ids.iter().filter(|i| !got_ids.contains(i)).collect();
             let extra: Vec<&String> = got_ids.iter().filter(|i| !want_ids.contains(i)).collect();
+            let reason = if unrecognized.is_empty() {
+                format!("rule set differs — missing: {missing:?}, unexpected: {extra:?}")
+            } else {
+                format!(
+                    "rule set differs — missing: {missing:?}, unexpected: {extra:?}; {} — \
+                     move hand-written text outside the BEGIN/END markers before compiling \
+                     (or pass --force)",
+                    unrecognized_summary(&unrecognized)
+                )
+            };
             drift.push(Drift {
                 path: path.clone(),
-                reason: format!("rule set differs — missing: {missing:?}, unexpected: {extra:?}"),
+                reason,
             });
             continue;
         }
         if found.trim_end() != expected.trim_end() {
+            let reason = if unrecognized.is_empty() {
+                "same rules, different rendered text — recompile".to_string()
+            } else {
+                format!(
+                    "same rules, different rendered text — {}; move hand-written text outside \
+                     the BEGIN/END markers before compiling (or pass --force)",
+                    unrecognized_summary(&unrecognized)
+                )
+            };
             drift.push(Drift {
                 path: path.clone(),
-                reason: "same rules, different rendered text — recompile".to_string(),
+                reason,
             });
         }
     }
@@ -480,5 +574,135 @@ entry_prefix: OP
             }]),
             1
         );
+    }
+
+    #[test]
+    fn check_reports_unrecognized_text_even_when_rule_set_also_differs() {
+        let dir = tempfile::tempdir().unwrap();
+        let profiles = profiles_in(dir.path(), 1);
+        compile(LEDGER, &profiles).unwrap();
+
+        let p = &profiles.paths[0];
+        let doc = std::fs::read_to_string(p).unwrap();
+        let injected = doc.replace(
+            render::END,
+            "## Decision Conflicts\n\nHand-written note.\n\n<!-- END operator-rules -->",
+        );
+        std::fs::write(p, injected).unwrap();
+
+        let extended = format!(
+            "{LEDGER}\n## OP-2 — Prefer the tracker\n\n\
+             **Imperative:** Record durable facts in a tracker.\n\
+             **Binding:** always\n**Shape:** imperative\n\
+             **Covers:** durable-fact-placement\n**Evidence:** unmeasured\n\
+             **Status:** active\n"
+        );
+        let drift = check(&extended, &profiles).unwrap();
+        assert_eq!(drift.len(), 1, "{drift:#?}");
+        assert!(drift[0].reason.contains("OP-2"), "{}", drift[0].reason);
+        assert!(
+            drift[0]
+                .reason
+                .contains("unrecognized content inside the generated block"),
+            "{}",
+            drift[0].reason
+        );
+        assert!(
+            drift[0].reason.contains("Decision Conflicts"),
+            "{}",
+            drift[0].reason
+        );
+    }
+
+    #[test]
+    fn compile_refuses_to_delete_unrecognized_text_and_writes_no_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let profiles = profiles_in(dir.path(), 2);
+        compile(LEDGER, &profiles).unwrap();
+
+        let extended = format!(
+            "{LEDGER}\n## OP-2 — Prefer the tracker\n\n\
+             **Imperative:** Record durable facts in a tracker.\n\
+             **Binding:** always\n**Shape:** imperative\n\
+             **Covers:** durable-fact-placement\n**Evidence:** unmeasured\n\
+             **Status:** active\n"
+        );
+        // Put the unrecognized text in the SECOND profile so the pre-pass is
+        // proven not to have written the first profile before refusing.
+        let p1 = &profiles.paths[1];
+        let before_p0 = std::fs::read_to_string(&profiles.paths[0]).unwrap();
+        let before_p1 = std::fs::read_to_string(p1).unwrap().replace(
+            render::END,
+            "## Decision Conflicts\n\nKeep me.\n\n<!-- END operator-rules -->",
+        );
+        std::fs::write(p1, &before_p1).unwrap();
+
+        let err = compile(&extended, &profiles)
+            .expect_err("compile must refuse when unrecognized text sits inside markers");
+        let text = format!("{err:#}");
+        assert!(text.contains("refusing to overwrite"), "{text}");
+        assert!(text.contains("Decision Conflicts"), "{text}");
+        assert!(text.contains("--force"), "{text}");
+        assert!(
+            text.contains("profiles already written before this error: none"),
+            "{text}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&profiles.paths[0]).unwrap(),
+            before_p0,
+            "first profile must remain untouched when second profile refuses"
+        );
+        assert_eq!(
+            std::fs::read_to_string(p1).unwrap(),
+            before_p1,
+            "second profile must remain untouched"
+        );
+    }
+
+    #[test]
+    fn compile_force_overwrites_unrecognized_text_when_explicitly_requested() {
+        let dir = tempfile::tempdir().unwrap();
+        let profiles = profiles_in(dir.path(), 1);
+        compile(LEDGER, &profiles).unwrap();
+
+        let p = &profiles.paths[0];
+        let injected = std::fs::read_to_string(p).unwrap().replace(
+            render::END,
+            "## Decision Conflicts\n\nDrop me.\n\n<!-- END operator-rules -->",
+        );
+        std::fs::write(p, injected).unwrap();
+
+        let written = compile_force(LEDGER, &profiles, true).unwrap();
+        assert_eq!(written, vec![p.clone()]);
+        let after = std::fs::read_to_string(p).unwrap();
+        assert!(!after.contains("Decision Conflicts"), "{after}");
+        assert!(check(LEDGER, &profiles).unwrap().is_empty());
+    }
+
+    #[test]
+    fn compile_without_force_allows_adding_and_retiring_ledger_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let profiles = profiles_in(dir.path(), 1);
+
+        let with_op2 = format!(
+            "{LEDGER}\n## OP-2 — Prefer the tracker\n\n\
+             **Imperative:** Record durable facts in a tracker.\n\
+             **Binding:** always\n**Shape:** imperative\n\
+             **Covers:** durable-fact-placement\n**Evidence:** unmeasured\n\
+             **Status:** active\n"
+        );
+        compile(&with_op2, &profiles).unwrap();
+
+        let with_op2_retired = format!(
+            "{LEDGER}\n## OP-2 — Prefer the tracker\n\n\
+             **Imperative:** Record durable facts in a tracker.\n\
+             **Binding:** always\n**Shape:** imperative\n\
+             **Covers:** durable-fact-placement\n**Evidence:** unmeasured\n\
+             **Status:** retired\n"
+        );
+        let written = compile(&with_op2_retired, &profiles)
+            .expect("retiring a ledger rule must not trigger the unrecognized-text refusal");
+        assert_eq!(written.len(), 1);
+        assert!(check(&with_op2_retired, &profiles).unwrap().is_empty());
     }
 }
