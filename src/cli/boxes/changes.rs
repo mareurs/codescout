@@ -444,18 +444,6 @@ fn usage_line() -> &'static str {
     USAGE.lines().next().unwrap_or_default()
 }
 
-/// Whether the call asks for the help of `changes`: `--help` the parser took, or `--help` or `-h`
-/// among the words after the key.
-pub(super) fn asks_for_help(args: &BoxArgs) -> bool {
-    args.key.as_deref() == Some("changes")
-        && (args.help
-            || args
-                .verb
-                .iter()
-                .chain(args.args.iter())
-                .any(|a| super::is_help_word(a)))
-}
-
 /// The session id that can keep a baseline: set, and not a Codex root.
 fn usable_id(session: &Session) -> Option<&str> {
     session
