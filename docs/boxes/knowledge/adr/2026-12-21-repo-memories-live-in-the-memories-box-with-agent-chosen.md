@@ -2,11 +2,16 @@
 kind: entry
 status: accepted
 title: Repo memories live in the memories box with agent-chosen categories on one core memory type
+anchors:
+- src/librarian/lifecycle/types/memory.md sha256:17f3e710cb15b3cd5c41eaf918f9eb23e6477a4301810317f69033587348c29d
+- src/cli/boxes/templates/memory/readme.md sha256:df593898737460cbb0641a88025a23b2cac16309d689947cf05624bcf304297a
+- src/map/mod.rs#render_rows sha256:5f1c3484ae0dbeb45479de1748a346b35e3d70889f4a961ae174331c8740cf40
 confidence: med
 created: 2026-12-21
 entry_kind: decision
 log:
 - '2026-12-21 accepted created codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
+- '2026-12-21 accepted confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 source: operator decision 2026-12-21 (Variant A), after usage.db and anchor audit
 status_since: 2026-12-21
 ---
@@ -46,4 +51,8 @@ The earlier proposed ADR [[2026-11-23-repo-memories-live-in-boxes-only-with-an-e
 - The core type set in [[2026-12-08-box-v2-partition-a-core-set-of-entry-types-is-named-once]] grows past about 8 types.
 - [[2026-11-22-a-local-box-the-box-structure-outside-git-with-a-local-git]] and external consumer repos finish migrating, enabling removal of `memory(topic=…)` and `.codescout/memories/` fallback.
 
-**Unanchored (pending Phase 2-3):** to be anchored via `reaffirm` to `src/librarian/lifecycle/types/memory.md`, `src/cli/boxes/templates/memory/readme.md`, and `src/map/mod.rs#render_rows` once built.
+**Anchored:** `src/librarian/lifecycle/types/memory.md`, `src/cli/boxes/templates/memory/readme.md`, and `src/map/mod.rs#render_rows`.
+
+## Reaffirmed
+
+2026-12-21: 2026-12-21: fixed supersede verb syntax in src/cli/boxes/templates/memory/readme.md (supersede <old> --title ... --text body -).

@@ -4,7 +4,7 @@ status: accepted
 title: 'Box v2 partition: a core set of entry types is named once, apart from the places that hold them'
 anchors:
 - src/librarian/lifecycle/types.rs#TYPE_KEYS sha256:74a6d3d7d29fa323b4284edd0af847a2682b84edc4a2d4cb72604b736e8f5908
-- src/librarian/lifecycle/types.rs#CORE_FILES sha256:df44f89e8d66275ddc4fffe3180fdbdd0df91255eb5a2a9f9eaaf1a967c4b08a
+- src/librarian/lifecycle/types.rs#CORE_FILES sha256:fcec27855499a8d02cd50cf6d955a0b417a1d1d6567c4ee0dfdd20fac561fc87
 - src/librarian/lifecycle/types.rs#expand_types sha256:e6349e0bbc46c487b5c1e6bd6a07d2592f471861ee408423832e89d573f5b325
 confidence: med
 created: 2026-12-08
@@ -12,7 +12,8 @@ entry_kind: decision
 log:
 - '2026-12-08 accepted created codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
 - '2026-12-20 accepted confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
-status_since: 2026-12-20
+- '2026-12-21 accepted confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+status_since: 2026-12-21
 ---
 
 **What happened or what I chose:** Accepted by the operator on 2026-12-08 (option C of three). A box entry type (schema, statuses and their lifecycle, natural verbs, body sections) is defined once and named by collections; it is no longer copied into each collection readme.
@@ -42,8 +43,10 @@ status_since: 2026-12-20
 
 ## Amendments
 
-2026-12-21: `memory` is added as the 5th core type (`bug`, `decision`, `law`, `memory`, `task` — within the `Revisit when: core set grows past about 8 types` bound) per [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]]. The existing anchors in `src/librarian/lifecycle/types.rs` remain unchanged.
+2026-12-21: `memory` is added as the 5th core type (`bug`, `decision`, `law`, `memory`, `task` — within the `Revisit when: core set grows past about 8 types` bound) per [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]]. The `#CORE_FILES` anchor in `src/librarian/lifecycle/types.rs` was refreshed on 2026-12-21 (`TYPE_KEYS` and `expand_types` remain unchanged).
 
 ## Reaffirmed
 
 2026-12-20: Added code anchors for the implemented core types table and expansion helpers.
+
+2026-12-21: added memory as the 5th core type in CORE_FILES (see 2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen).
