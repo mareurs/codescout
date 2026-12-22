@@ -118,6 +118,9 @@ fn py(fx: &Fixture, args: &[&str]) -> Command {
         .env_remove("LIBRARIAN_EMBED_API_KEY")
         .env_remove("CODESCOUT_SESSION_ID")
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("ANTIGRAVITY_AGENT")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA")
         .stdin(Stdio::null());
     for name in codescout::config::embedding_env::all_names() {
         cmd.env_remove(name);

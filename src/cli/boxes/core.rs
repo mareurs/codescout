@@ -226,7 +226,7 @@ pub fn core_line() -> String {
 /// the JSON of `ANTIGRAVITY_SOURCE_METADATA` (`rootConversationId`), so the subagent shares the
 /// box of its root, as a Claude Code subagent does.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Agy {
+pub(crate) enum Agy {
     /// Not an agy shell: the Claude and Codex ids decide.
     Absent,
     /// The root conversation of this agy shell.
@@ -237,7 +237,7 @@ pub(super) enum Agy {
 }
 
 impl Agy {
-    pub(super) fn from_vars(
+    pub(crate) fn from_vars(
         agent: Option<String>,
         conversation: Option<String>,
         metadata: Option<String>,

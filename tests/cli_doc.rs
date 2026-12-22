@@ -156,6 +156,9 @@ fn run_cmd(tmp: &TempDir) -> Command {
     // no repository, so a verb that reads there is refused as not opted in and writes no
     // `derived.db`.
     cmd.env_remove("CLAUDE_CODE_SESSION_ID");
+    cmd.env_remove("ANTIGRAVITY_AGENT");
+    cmd.env_remove("ANTIGRAVITY_CONVERSATION_ID");
+    cmd.env_remove("ANTIGRAVITY_SOURCE_METADATA");
     cmd.env_remove("CODESCOUT_SESSION_ID");
     cmd.env("XDG_STATE_HOME", tmp.path().join("state"));
     cmd.current_dir(tmp.path());

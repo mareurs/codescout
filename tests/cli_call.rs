@@ -56,6 +56,9 @@ fn codescout(fx: &Fixture, args: &[&str]) -> Command {
         .env_remove("LIBRARIAN_EMBED_API_KEY")
         .env_remove("CODESCOUT_SESSION_ID")
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("ANTIGRAVITY_AGENT")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA")
         .stdin(Stdio::null());
     for name in codescout::config::embedding_env::all_names() {
         cmd.env_remove(name);
@@ -675,6 +678,23 @@ fn a_write_records_the_session_actor() {
         text.contains(" created codescout:sid-door"),
         "the log line names the session: {text}"
     );
+
+    // Without an explicit id, an agy shell writes as its agy conversation, not as the Claude
+    // session whose id it inherited.
+    let input = json!({"action": "create", "collection": "l", "kind": "f", "title": "Agy actor"})
+        .to_string();
+    let out = codescout(&fx, &["call", "doc", &input, "--project", &project])
+        .env("CLAUDE_CODE_SESSION_ID", "sess-9")
+        .env("ANTIGRAVITY_AGENT", "1")
+        .env("ANTIGRAVITY_CONVERSATION_ID", "agy-1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let logs: String = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    assert!(logs.contains(" created codescout:agy-1"), "{logs}");
 }
 
 // mutation: make `--schema` open the project context; the empty directory has no project.
@@ -992,11 +1012,21 @@ fn the_session_id_comes_from_the_environment() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
 
+    // An agy shell keeps the Claude id of the shell that started agy.
+    let out = codescout(&fx, &["call", "doc", &input, "--project", &dir])
+        .env("CLAUDE_CODE_SESSION_ID", "sess-9")
+        .env("ANTIGRAVITY_AGENT", "1")
+        .env("ANTIGRAVITY_CONVERSATION_ID", "agy-1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+
     let rows = usage_rows(&fx);
-    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows.len(), 4, "{rows:?}");
     assert_eq!(rows[0].2.as_deref(), Some("sess-9"), "{rows:?}");
     assert_eq!(rows[1].2, None, "unset is NULL: {rows:?}");
     assert_eq!(rows[2].2, None, "empty is NULL: {rows:?}");
+    assert_eq!(rows[3].2.as_deref(), Some("agy-1"), "{rows:?}");
 }
 
 // mutation: call `record_call` before the lock is taken, so a refusal leaves no row.

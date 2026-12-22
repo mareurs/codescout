@@ -93,7 +93,10 @@ fn box_command_with(
         .env_remove("CODESCOUT_EMBEDDER_MODEL")
         .env_remove("CODESCOUT_EMBED_MODEL")
         .env_remove("CODEX_SESSION_ID")
-        .env_remove("CODEX_THREAD_ID");
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("ANTIGRAVITY_AGENT")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA");
     for (name, value) in extra {
         cmd.env(name, value);
     }
@@ -315,6 +318,9 @@ fn boxed_stdin(fx: &Fixture, args: &[&str], input: &str) -> Output {
         .env_remove("LIBRARIAN_EMBED_API_KEY")
         .env_remove("CODESCOUT_SESSION_ID")
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("ANTIGRAVITY_AGENT")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA")
         .env_remove("CODEX_SESSION_ID")
         .env_remove("CODEX_THREAD_ID")
         .stdin(std::process::Stdio::piped())
@@ -5795,6 +5801,9 @@ fn door_in(fx: &Fixture, root: &std::path::Path, input: &serde_json::Value) -> O
         .env_remove("LIBRARIAN_EMBED_API_KEY")
         .env_remove("CODESCOUT_SESSION_ID")
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("ANTIGRAVITY_AGENT")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA")
         .env_remove("CODEX_SESSION_ID")
         .env_remove("CODEX_THREAD_ID")
         .stdin(std::process::Stdio::null())
