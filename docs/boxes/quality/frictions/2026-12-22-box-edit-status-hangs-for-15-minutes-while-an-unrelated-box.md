@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: box writes hang for minutes (edit --status, frictions note) while a box merge-dev of another project runs
+closed: 2026-12-22
 created: 2026-12-22
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-22 inbox created codescout:f8aaf596-abf8-4804-9e1e-3611adbc35cc'
+- '2026-12-22 inbox -> fixed-verified codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 session: f8aaf596-abf8-4804-9e1e-3611adbc35cc
 severity: low
 status_since: 2026-12-22
@@ -20,3 +22,7 @@ tool: box
 **Cost:** one status change had to be written by hand into the entry's frontmatter; a box write cannot be trusted to return inside a tool limit.
 
 **Worth checking:** whether box writes wait on a lock or index refresh that a merge-dev of an unrelated project holds, and whether they can say so instead of staying silent.
+
+## Closed
+
+Same root cause as `2026-12-22-the-drift-guard-ran-git-log-p-over-every-code-commit-of-a` (`fixed` in `69238d1c1`, merged `8c76cb10e`, released at `92052cbe4`). Verified live on rebuilt `target/release/codescout` on `experiments`: 7 box writes completed in 12 s on Dec 22 08:38, and close+commit completed in 13 s on Dec 22 16:56 (replays recorded on the branch tip).
