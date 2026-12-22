@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: the foreign-index hook reports a live owner as NOT LIVE when the session binary is version-pinned, and its test passes anyway
 anchors:
 - scripts/pre-commit-foreign-index.sh sha256:756471bc248f3c0f6aa9e5a6074292aeecfed529d962b77fd2666fefcc73d3f8
 - tests/hooks-discrimination.sh sha256:951328450e4aae9ecbf7dd3b97caa04dfacae826458579cc9a079a6b308a3904
+closed: 2026-12-22
 created: 2026-12-21
 entry_kind: bug
 log:
 - '2026-12-21 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 - '2026-12-21 open -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-22 landed -> fixed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 severity: med
-status_since: 2026-12-21
+status_since: 2026-12-22
 ---
 
 ## Summary
@@ -31,3 +33,7 @@ A peer that holds a staged path is told it is dead, so a session may take the pa
 ## Fix direction (not done)
 
 Recognise the session by its socket `/run/user/<uid>/cc-socks/<pid>.sock` (as `stale-servers.sh` does), or accept a `comm` that is `claude` or a dotted version. Change the `LIVE — ` assertion to a line anchored at its start, and add `hasnt "NOT LIVE"` for the live owner.
+
+## Closed
+
+Fixed in `53a169b16` (merged `da3c08222` to `experiments`) and verified on `experiments`: `scripts/pre-commit-foreign-index.sh` accepts version-pinned session binary `comm` values and `tests/hooks-discrimination.sh` passed 492/492 (`490/492` in sandbox + both host-session `LIVE —` and `cc-socks/` assertions verified outside sandbox, plus deterministic version-pinned binary test).

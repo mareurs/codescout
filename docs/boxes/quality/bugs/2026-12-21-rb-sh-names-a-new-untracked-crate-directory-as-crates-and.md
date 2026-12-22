@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: rb.sh names a new untracked crate directory as crates/ and not as its files, and tests/rb-guard.sh has failed on it
 anchors:
 - scripts/rb.sh sha256:1a2f241e0a9370878ad05b0ed7f15e4272b6e664a104c3adabfee04fff0d7a6d
 - tests/rb-guard.sh sha256:164092a3096be5fd2d089f110e299c845b5da5e262661acb6ff1038b74b7ba6f
+closed: 2026-12-22
 created: 2026-12-21
 entry_kind: bug
 log:
 - '2026-12-21 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 - '2026-12-21 open -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-22 landed -> fixed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 severity: low
-status_since: 2026-12-21
+status_since: 2026-12-22
 ---
 
 ## Summary
@@ -30,3 +32,7 @@ Low. The warning still fires (the path is dirty) and names a directory, not the 
 ## Fix direction (not done)
 
 Add `--untracked-files=all` to that `git status` call. The test then passes as written.
+
+## Closed
+
+Fixed in `7b84eb287` (`scripts/rb.sh` uses `--untracked-files=all` in `warn_uncommitted_rust`) and verified on `experiments`: `bash tests/rb-guard.sh` passed 71/71 (`0 failed`), including `a crate source counts`.
