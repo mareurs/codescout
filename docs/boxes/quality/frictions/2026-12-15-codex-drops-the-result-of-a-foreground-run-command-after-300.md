@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: Codex drops the result of a foreground run_command after 300 seconds despite a longer timeout_secs
 created: 2026-12-15
 entry_kind: friction
@@ -9,8 +9,9 @@ log:
 - '2026-12-15 inbox created codescout:anonymous'
 - '2026-12-21 inbox -> open codescout:f8aaf596-abf8-4804-9e1e-3611adbc35cc'
 - '2026-12-21 open -> fixing codescout:f8aaf596-abf8-4804-9e1e-3611adbc35cc'
+- '2026-12-22 fixing -> fixed-verified codescout:f8aaf596-abf8-4804-9e1e-3611adbc35cc'
 severity: low
-status_since: 2026-12-21
+status_since: 2026-12-22
 tool: run_command
 ---
 
@@ -25,3 +26,5 @@ A worktree test run passed timeout_secs=650 to run_command. Codex returned "time
 **Second live test 2026-12-21 (same setup, `sleep 400`):** the 300 s client cut is reproduced. Call 1 had no timeout_secs (30 s default cut it). Call 2 had timeout_secs=450 in the foreground and the MCP call failed at about 300 s. Only then did the agent say the maximum was 300 s and start the same command with run_in_background=true. So the agent reaches run_in_background after the failure, never before it: the schema sentence did not steer it (whether Codex shows parameter descriptions to the agent is not checked). The final 'finished' it reported is not checked against the job's output: the whole run took about 6 min, less than the 400 s job plus the 300 s lost call.
 
 **Server refusal 2026-12-22:** since the schema text alone did not steer the agent, `run_command` now refuses, before it starts, a foreground call with timeout_secs over 250 from a client whose `clientInfo.name` contains "codex"; the error hint says to repeat it with run_in_background=true or to lower timeout_secs. Other clients and background calls are unchanged. Commit 8249fff13, merged to experiments in 2d94c4b38 (not pushed, in no release). Checked: 521 run_command tests pass (3 new: name match, the 250/251 boundary, a wire test over rmcp's transport); a mutation (client_name() replaced by None) fails the wire test. No gate run on the merged tree. Left to verify: a real Codex session gets the refusal on a long foreground call and then uses run_in_background (then fixed-verified). A padded `timeout_secs=300` on a short command is also refused; the 250 threshold is a choice, not a measurement.
+
+**Third live test 2026-12-22 (codex-cli 0.179.0, gpt-5.6-luna, binary built from experiments at 2d94c4b38, `sleep 400`): verified.** Call 1: foreground, timeout_secs=450 → refused at once ("this client cuts a tool call at 300 s"), no 300 s lost. The agent read the hint and repeated it with run_in_background=true (@bg_*), then polled with `sleep 250; tail` (timeout_secs=260, refused again, a padded wait), lowered it to 250 and 170 (both accepted), and the last poll returned `finished` with exit 0. Whole run 7 min 34 s. Side effect to know: an agent that waits with a long `sleep N; tail` poll is also refused over 250 s, and it adapted in one call.
