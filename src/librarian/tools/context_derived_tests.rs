@@ -1209,12 +1209,16 @@ async fn a_body_preview_cut_at_thirty_lines_says_so() {
 
 /// An oversized file-grain anchor does not starve its neighbours: it is cut to half the budget and
 /// the neighbours it cites and those citing it are all packed.
+///
+/// Each section header holds the file's full path, and a test directory can be long (the gate puts
+/// it under `~/.cache`), so the half left for the neighbours must hold three headers with paths of
+/// 200 bytes: the budget is 4000 bytes, the anchor is 6000 and is cut to 2000.
 // mutation: give the anchor the whole budget.
 #[tokio::test]
 async fn an_oversized_file_anchor_does_not_starve_its_neighbours() {
     let anchor = format!(
         "# Anchor\n\nCites [[nb]] and [[nc]].\n\n{}\n",
-        "x".repeat(2000)
+        "x".repeat(6000)
     );
     let (_tmp, root, ctx) = plain_fx(&[
         ("docs/anchor.md", &anchor),
@@ -1223,7 +1227,7 @@ async fn an_oversized_file_anchor_does_not_starve_its_neighbours() {
         ("docs/nd.md", "# Neighbor D\n\nCites [[anchor]].\n"),
     ]);
 
-    let v = call(&ctx, json!({"anchor_id": "anchor", "max_tokens": 300}))
+    let v = call(&ctx, json!({"anchor_id": "anchor", "max_tokens": 1000}))
         .await
         .unwrap();
 
