@@ -1,11 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: the drift guard ran git log -p over every code commit of a long branch before it looked at the target, so a box write held write.lock 25+ min
+closed: 2026-12-22
 created: 2026-12-22
 entry_kind: bug
 log:
 - '2026-12-22 open created codescout:0ce94214-127a-4c6c-942a-cb8e0be46caf'
+- '2026-12-22 open -> landed codescout:0ce94214-127a-4c6c-942a-cb8e0be46caf'
+- '2026-12-22 landed -> fixed codescout:0ce94214-127a-4c6c-942a-cb8e0be46caf'
 severity: high
 status_since: 2026-12-22
 ---
@@ -21,3 +24,12 @@ status_since: 2026-12-22
 **Introduced by:** the drift guard of merge 4ce530caa (box entries across branches).
 
 **Related:** the friction [[2026-12-22-box-edit-status-hangs-for-15-minutes-while-an-unrelated-box]] is very likely this cause: its stuck writes ran on experiments with the old binary.
+
+## Fix provenance
+
+- **SHA:** `69238d1c15170a5752bec2082ea9ca5f930f11d3` (`experiments`)
+- **patch-id:** `5b2a8e1f1f37b275ef068621c4e06b3b6a7f561c`
+
+## Closed
+
+Fixed by 69238d1c1 (merged 8c76cb10e), released 2026-12-22 at 92052cbe4. Verified on the installed binary: a quality/bugs add on experiments committed in 4.75 s, where box writes had hung 22 to 27+ min.
