@@ -535,13 +535,6 @@ fn topics_line(topics: &[(String, usize)]) -> String {
     format!("topics: {}\n", named.join(", "))
 }
 
-/// `list`: the live entries of the box `key`, one line each, newest first, then a footer that
-/// counts what is not shown and names the flag that shows it. `--status S` keeps one status (a
-/// terminal one is shown when asked for by name; archived entries still need `--all`). An entry
-/// file that does not parse is counted in the footer, which names `check`; an entry file that
-/// cannot be read is counted and named there with its reason (and in `unread` of `--json`). A box
-/// whose schema declares `topics` as a list gets a `topics:` line after the footer that sums the
-/// topics of its live entries ([`topics_line`]), and `topics: [{topic, count}]` in `--json`.
 /// First prose sentence of a markdown entry body, skipping headings, blank lines, and rules.
 pub(super) fn first_sentence(body: &str) -> Option<String> {
     let mut para = Vec::new();
@@ -648,6 +641,15 @@ pub(super) fn read_entry_body_and_bytes(root: &Path, rel_path: &str) -> (usize, 
     (bytes, body)
 }
 
+/// `list`: the live entries of the box `key`, one line each, newest first, then a footer that
+/// counts what is not shown and names the flag that shows it. `--status S` keeps one status (a
+/// terminal one is shown when asked for by name; archived entries still need `--all`). Under a
+/// filter the footer counts the matches instead of the live entries. `hidden` of `--json` counts,
+/// filtered or not, what `--all` would add. An entry file that does not parse is counted in the
+/// footer, which names `check`; an entry file that cannot be read is counted and named there with
+/// its reason (and in `unread` of `--json`). A box whose schema declares `topics` as a list gets a
+/// `topics:` line after the footer that sums the topics of its live entries ([`topics_line`]), and
+/// `topics: [{topic, count}]` in `--json`.
 pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
     list_in(root, key, args, json, true)
 }
@@ -843,27 +845,23 @@ pub(super) fn list_in(
                 clipped(&row.node.meta.title)
             ));
         }
-        if shown.is_empty()
-            && (opts.status.is_some()
-                || opts.tag.is_some()
-                || !opts.kind.is_empty()
-                || !opts.fields.is_empty())
-        {
+        // What the filters ask for, in words; empty when `list` has no filter.
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(word) = &opts.status {
+            parts.push(format!("the status {word}"));
+        }
+        if let Some(tag) = &opts.tag {
+            parts.push(format!("the tag {tag}"));
+        }
+        if !opts.kind.is_empty() {
+            parts.push(format!("the kind {}", opts.kind.join(" or ")));
+        }
+        for (name, value) in &opts.fields {
+            parts.push(format!("{name} {value}"));
+        }
+        let asked = parts.join(" and ");
+        if shown.is_empty() && !asked.is_empty() {
             let searched_count = all.iter().filter(|row| searched(row)).count();
-            let mut parts: Vec<String> = Vec::new();
-            if let Some(word) = &opts.status {
-                parts.push(format!("the status {word}"));
-            }
-            if let Some(tag) = &opts.tag {
-                parts.push(format!("the tag {tag}"));
-            }
-            if !opts.kind.is_empty() {
-                parts.push(format!("the kind {}", opts.kind.join(" or ")));
-            }
-            for (name, value) in &opts.fields {
-                parts.push(format!("{name} {value}"));
-            }
-            let asked = parts.join(" and ");
             text.push_str(&format!(
                 "no entry has {asked} among the {searched_count} entries searched"
             ));
@@ -877,14 +875,35 @@ pub(super) fn list_in(
             }
             text.push('\n');
         }
-        let tail = if opts.all {
-            "all shown".to_string()
+        if asked.is_empty() {
+            let tail = if opts.all {
+                "all shown".to_string()
+            } else {
+                format!(
+                    "{hidden_terminal} terminal and {hidden_archived} archived are not shown (--all)"
+                )
+            };
+            text.push_str(&format!("{live} live of {} entries; {tail}\n", all.len()));
         } else {
-            format!(
-                "{hidden_terminal} terminal and {hidden_archived} archived are not shown (--all)"
-            )
-        };
-        text.push_str(&format!("{live} live of {} entries; {tail}\n", all.len()));
+            // A filtered list counts its matches, shown or not, and names only a class that
+            // hides one: `0 terminal` under `--status open` reads as a box with none.
+            let matched = all.iter().filter(|row| asked_for(row)).count();
+            let hidden: Vec<String> =
+                [(hidden_terminal, "terminal"), (hidden_archived, "archived")]
+                    .iter()
+                    .filter(|(count, _)| *count > 0)
+                    .map(|(count, class)| format!("{count} {class}"))
+                    .collect();
+            let tail = if hidden.is_empty() {
+                String::new()
+            } else {
+                format!("; {} of them not shown (--all)", hidden.join(" and "))
+            };
+            text.push_str(&format!(
+                "{matched} of {} entries have {asked}{tail}\n",
+                all.len()
+            ));
+        }
         if let Some(topics) = &topics {
             text.push_str(&topics_line(topics));
         }
@@ -2763,17 +2782,20 @@ mod tests {
     #[test]
     fn list_filters_on_a_declared_field() {
         let r = ranked_box();
-        let want = "2026-11-01-high-open  open  high  High open\n\
-                    2026-11-05-high-zombie  zombie  high  High zombie\n\
-                    4 live of 5 entries; 1 terminal and 0 archived are not shown (--all)\n";
-        for rest in [
-            &["--severity", "high"][..],
-            &["--severity=high"][..],
-            &["--severity", "HIGH"][..],
+        let rows = "2026-11-01-high-open  open  high  High open\n\
+                    2026-11-05-high-zombie  zombie  high  High zombie\n";
+        // The footer repeats the value as it was typed.
+        for (rest, typed) in [
+            (&["--severity", "high"][..], "high"),
+            (&["--severity=high"][..], "high"),
+            (&["--severity", "HIGH"][..], "HIGH"),
         ] {
             let out = list_of(&r, rest);
             assert_eq!(out.code, 0, "{out:?}");
-            assert!(out.stdout.starts_with(want), "{rest:?}: {}", out.stdout);
+            let want = format!(
+                "{rows}3 of 5 entries have severity {typed}; 1 terminal of them not shown (--all)\n"
+            );
+            assert!(out.stdout.starts_with(&want), "{rest:?}: {}", out.stdout);
         }
     }
 
@@ -2932,7 +2954,7 @@ mod tests {
         assert_eq!(
             out.stdout,
             "2026-11-03-done  fixed  Done one\n\
-             2 live of 4 entries; 0 terminal and 0 archived are not shown (--all)\n"
+             1 of 4 entries have the status fixed\n"
         );
         let out = list_of(&r, &["--status", "open"]);
         assert!(out
@@ -3008,7 +3030,7 @@ mod tests {
         assert_eq!(
             out.stdout,
             "2026-11-03-done  fixed  Done one\n\
-             2 live of 5 entries; 0 terminal and 1 archived are not shown (--all)\n"
+             2 of 5 entries have the status fixed; 1 archived of them not shown (--all)\n"
         );
         let out = call(
             &r,
@@ -3036,7 +3058,86 @@ mod tests {
         let out = list_of(&r, &["--status", "open"]);
         assert!(
             out.stdout.ends_with(
-                "2 live of 5 entries; 0 terminal and 1 archived are not shown (--all)\n"
+                "3 of 5 entries have the status open; 1 archived of them not shown (--all)\n"
+            ),
+            "{out:?}"
+        );
+    }
+
+    // A filtered `list` counts what the filter matches, not what is live, and names only the hidden
+    // classes that hold a match: with `waiting` entries, terminal entries of another status and an
+    // archived `open` one, `--status open` must not print `0 terminal`.
+    // mutation: the filtered footer counts the live entries, or only the matches that are shown,
+    // instead of every match; or it prints a class that hides nothing; or the unfiltered footer
+    // takes the filtered wording.
+    #[test]
+    fn a_filtered_list_footer_counts_the_matches_and_names_only_what_hides() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, waiting: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
+        );
+        for (name, status) in [
+            ("2026-11-06-a", "open"),
+            ("2026-11-05-b", "open"),
+            ("2026-11-04-w", "waiting"),
+            ("2026-11-03-d", "fixed"),
+            ("2026-11-02-e", "fixed"),
+            ("2026-11-01-f", "fixed"),
+        ] {
+            r.entry_with("k", name, "T", status, &name[..10], false);
+        }
+        let json_of = |rest: &[&str]| parse(&call(&r, Some("k"), Some("list"), rest, false, true));
+
+        let out = list_of(&r, &["--status", "open"]);
+        assert_eq!(
+            out.stdout,
+            "2026-11-06-a  open  T\n\
+             2026-11-05-b  open  T\n\
+             2 of 6 entries have the status open\n"
+        );
+        let v = json_of(&["--status", "open"]);
+        assert_eq!(v["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            v["hidden"],
+            serde_json::json!({"terminal": 0, "archived": 0})
+        );
+
+        r.entry_with("k", "2026-10-01-gone", "T", "open", "2026-10-01", true);
+        let out = list_of(&r, &["--status", "open"]);
+        assert!(
+            out.stdout.ends_with(
+                "\n3 of 7 entries have the status open; 1 archived of them not shown (--all)\n"
+            ),
+            "{out:?}"
+        );
+        let v = json_of(&["--status", "open"]);
+        assert_eq!(v["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            v["hidden"],
+            serde_json::json!({"terminal": 0, "archived": 1})
+        );
+        let out = list_of(&r, &["--status", "open", "--all"]);
+        assert!(
+            out.stdout
+                .ends_with("\n3 of 7 entries have the status open\n"),
+            "{out:?}"
+        );
+
+        // A filter that hides matches of both classes names both.
+        let out = list_of(&r, &["--kind", "f"]);
+        assert!(
+            out.stdout.ends_with(
+                "\n7 of 7 entries have the kind f; 3 terminal and 1 archived of them not shown (--all)\n"
+            ),
+            "{out:?}"
+        );
+
+        // Unfiltered, the footer stays the count of live entries.
+        let out = list_of(&r, &[]);
+        assert!(
+            out.stdout.ends_with(
+                "\n3 live of 7 entries; 3 terminal and 1 archived are not shown (--all)\n"
             ),
             "{out:?}"
         );
@@ -4227,7 +4328,7 @@ mod tests {
             out.stdout,
             "no entry has the status fixed among the 1 entries searched; \
              --all searches the 1 archived ones too\n\
-             1 live of 2 entries; 0 terminal and 1 archived are not shown (--all)\n"
+             1 of 2 entries have the status fixed; 1 archived of them not shown (--all)\n"
         );
         r.entry_with("k", "2026-11-02-done", "Done", "fixed", "2026-11-02", false);
         let out = list_of(&r, &["--status", "fixed"]);
@@ -6305,7 +6406,7 @@ mod tests {
             assert_eq!(
                 out.stdout,
                 "2026-11-05-new  open  New one\n\
-                 3 live of 5 entries; 0 terminal and 1 archived are not shown (--all)\n",
+                 2 of 5 entries have the tag harness-script; 1 archived of them not shown (--all)\n",
                 "{rest:?}"
             );
         }
@@ -6314,7 +6415,7 @@ mod tests {
             out.stdout,
             "2026-11-05-new  open  New one\n\
              2026-11-01-old  open  Old one\n\
-             3 live of 5 entries; 1 terminal and 0 archived are not shown (--all)\n"
+             3 of 5 entries have the tag system; 1 terminal of them not shown (--all)\n"
         );
         let out = list_of(&r, &["--all", "--tag", "system"]);
         assert_eq!(
@@ -6322,7 +6423,7 @@ mod tests {
             "2026-11-05-new  open  New one\n\
              2026-11-03-done  fixed  Done one\n\
              2026-11-01-old  open  Old one\n\
-             3 live of 5 entries; all shown\n"
+             3 of 5 entries have the tag system\n"
         );
     }
 
