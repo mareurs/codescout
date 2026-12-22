@@ -1106,10 +1106,18 @@ fn streams_summary(can_end: &[&str], stalled: &[Stalled]) -> String {
 
 /// One line of the box list of the root view, and whether it is a warning (a box that cannot be
 /// loaded, or one with files that were not read): a warning is never dropped to fit the cap, but
-/// the view shows at most [`WARNINGS_SHOWN`] of them and counts the rest. The line is at most
-/// [`BOX_LINE_BYTES`].
+/// the view shows at most [`WARNINGS_SHOWN`] of them and counts the rest. When the box key and
+/// collection path differ, the full `<box>/<collection>` address is shown so the parent box is
+/// not hidden. The line is at most [`BOX_LINE_BYTES`].
 fn box_line(c: &CollectionLine) -> (String, bool) {
-    collection_text(c, "  ", &c.key, true)
+    let address;
+    let name = if c.address.box_key.as_str() == c.address.collection.to_string() {
+        c.key.as_str()
+    } else {
+        address = c.address.to_string();
+        address.as_str()
+    };
+    collection_text(c, "  ", name, true)
 }
 
 /// The line of the collection `c` named `name` after `indent`, with its first sentence when
@@ -3314,6 +3322,18 @@ mod tests {
             text.contains("runtime: none; make it with: codescout box new runtime --title Runtime"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn single_collection_box_with_different_name_shows_box_prefix_in_root_view() {
+        let d = checkout(&[
+            ("docs/boxes/team/bugs/readme.md", RUNTIME_README.as_bytes()),
+            ("docs/boxes/alpha/alpha/readme.md", STREAM_README.as_bytes()),
+        ]);
+        let text = root_text(&d);
+        assert!(text.contains("\n  team/bugs (ledger) "), "{text}");
+        assert!(!text.contains("\n  bugs (ledger)"), "{text}");
+        assert!(text.contains("\n  alpha (stream) "), "{text}");
     }
 
     /// A root ledger that has ended is there and has no hot view: the line says so, and offers no

@@ -429,20 +429,21 @@ pub(super) fn aim(root: &Path, target: &str) -> Aim {
 }
 
 /// Every collection of `root` with the shortest target that names it: its last key when no other
-/// collection ends with that key, else its address. Sorted by address.
+/// collection ends with that key and no box key shadows it, else its address. Sorted by address.
 pub fn collection_targets(root: &Path) -> Vec<(String, Address)> {
     let all = collection_addresses(root);
+    let boxes = box_keys(root);
     all.iter()
         .map(|a| {
-            let shared = all
-                .iter()
-                .filter(|b| b.collection.leaf() == a.collection.leaf())
-                .count()
-                > 1;
-            let target = if shared {
+            let leaf = a.collection.leaf();
+            let shared = all.iter().filter(|b| b.collection.leaf() == leaf).count() > 1;
+            let same_box_count = all.iter().filter(|b| &b.box_key == leaf).count();
+            let shadowed_by_box = (boxes.contains(leaf) || same_box_count > 0)
+                && (&a.box_key != leaf || same_box_count != 1);
+            let target = if shared || shadowed_by_box {
                 a.to_string()
             } else {
-                a.collection.leaf().to_string()
+                leaf.to_string()
             };
             (target, a.clone())
         })
@@ -821,6 +822,23 @@ mod tests {
                 "runtime/inbox=runtime/inbox"
             ]
         );
+    }
+
+    #[test]
+    fn a_collection_target_uses_full_address_when_another_box_holds_its_leaf_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for rel in ["docs/boxes/team/bugs", "docs/boxes/bugs/inbox"] {
+            std::fs::create_dir_all(root.join(rel)).unwrap();
+            std::fs::write(root.join(rel).join("readme.md"), "---\ntitle: X\n---\n").unwrap();
+        }
+        let targets: Vec<String> = collection_targets(root)
+            .into_iter()
+            .map(|(t, a)| format!("{t}={a}"))
+            .collect();
+        assert_eq!(targets, ["inbox=bugs/inbox", "team/bugs=team/bugs"]);
+        assert_eq!(aim(root, "team/bugs"), Aim::Collection("team/bugs".into()));
+        assert_eq!(aim(root, "bugs"), Aim::Collection("bugs/inbox".into()));
     }
 
     #[test]
