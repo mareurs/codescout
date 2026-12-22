@@ -1,7 +1,8 @@
 //! Native MCP identity for this invocation's spawned shells.
 //!
 //! The observed Codex client sends a shared root `sessionId` and an executing
-//! `threadId` in request metadata. These are distinct from guide-ledger keys.
+//! `threadId` in request metadata, and agy sends its conversation and root
+//! conversation ids. These are distinct from guide-ledger keys.
 //! Scope the owned snapshot to the request future; never mutate process env.
 
 use super::ClientIdentity;
@@ -84,9 +85,46 @@ pub(crate) fn codex_fields(
     }))
 }
 
+/// The `_meta` keys agy sends on every `tools/call`. It passes no session variable to its MCP
+/// servers, so these are the only identity of an agy caller.
+const AGY_CONVERSATION_META_KEY: &str = "antigravity.google/conversation_id";
+const AGY_ROOT_META_KEY: &str = "antigravity.google/root_conversation_id";
+
+/// The conversation that makes an agy call, and the root conversation it runs under; the two are
+/// equal outside a subagent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgyIds {
+    pub conversation_id: String,
+    pub root_id: String,
+}
+
+impl AgyIds {
+    /// `None` when an id cannot be a session owner. A missing root key leaves the conversation as
+    /// its own root; an unreadable one does not, so a subagent is never read as a root.
+    fn read(conversation: &serde_json::Value, root: Option<&serde_json::Value>) -> Option<Self> {
+        let id = |value: &serde_json::Value| {
+            value
+                .as_str()
+                .filter(|id| crate::cli::boxes::core::Session::valid_owner_id(id))
+                .map(str::to_owned)
+        };
+        let conversation_id = id(conversation)?;
+        let root_id = match root {
+            Some(root) => id(root)?,
+            None => conversation_id.clone(),
+        };
+        Some(Self {
+            conversation_id,
+            root_id,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum NativeInvocation {
     Absent,
+    /// An agy call; `None` when its ids cannot be read.
+    Agy(Option<AgyIds>),
     Codex {
         session_id: String,
         thread_id: Option<String>,
@@ -105,6 +143,10 @@ impl NativeInvocation {
         meta: Option<&serde_json::Map<String, serde_json::Value>>,
         client: Option<&ClientIdentity>,
     ) -> Self {
+        if let Some(conversation) = meta.and_then(|m| m.get(AGY_CONVERSATION_META_KEY)) {
+            let root = meta.and_then(|m| m.get(AGY_ROOT_META_KEY));
+            return Self::Agy(AgyIds::read(conversation, root));
+        }
         match codex_fields(meta, client) {
             Ok(Some(fields)) => match fields.session_id {
                 Some(session_id) => Self::Codex {
@@ -124,6 +166,29 @@ impl NativeInvocation {
     fn apply(&self, command: &mut tokio::process::Command) -> anyhow::Result<()> {
         match self {
             Self::Absent => {}
+            Self::Agy(ids) => {
+                // The server holds the ids of the shell that started agy; the caller is none of
+                // those. agy's own shell gets the three agy variables, which
+                // `cli::boxes::core::Agy` and `bundled/session_context.py` read.
+                for stale in [
+                    "CLAUDE_CODE_SESSION_ID",
+                    "CODEX_SESSION_ID",
+                    "CODEX_THREAD_ID",
+                    "CODEX_VERSION",
+                    "ANTIGRAVITY_AGENT",
+                    "ANTIGRAVITY_CONVERSATION_ID",
+                    "ANTIGRAVITY_SOURCE_METADATA",
+                ] {
+                    command.env_remove(stale);
+                }
+                if let Some(ids) = ids {
+                    let metadata = serde_json::json!({ "rootConversationId": ids.root_id });
+                    command
+                        .env("ANTIGRAVITY_AGENT", "1")
+                        .env("ANTIGRAVITY_CONVERSATION_ID", &ids.conversation_id)
+                        .env("ANTIGRAVITY_SOURCE_METADATA", metadata.to_string());
+                }
+            }
             Self::Invalid(field) => {
                 return Err(RecoverableError::with_hint(
                     format!("invalid native Codex {field} in MCP request metadata"),
@@ -156,6 +221,25 @@ impl NativeInvocation {
 
 tokio::task_local! {
     static INVOCATION: NativeInvocation;
+}
+
+impl NativeInvocation {
+    /// The root conversation of an agy call, `Some(None)` when its ids do not parse; `None` for
+    /// every other caller.
+    pub(crate) fn agy_root(&self) -> Option<Option<&str>> {
+        match self {
+            Self::Agy(ids) => Some(ids.as_ref().map(|ids| ids.root_id.as_str())),
+            _ => None,
+        }
+    }
+}
+
+/// [`NativeInvocation::agy_root`] of the call being served.
+pub(crate) fn current_agy_root() -> Option<Option<String>> {
+    INVOCATION
+        .try_with(|identity| identity.agy_root().map(|root| root.map(str::to_owned)))
+        .ok()
+        .flatten()
 }
 
 pub(crate) async fn scope<F: Future>(identity: NativeInvocation, future: F) -> F::Output {
@@ -258,11 +342,14 @@ pub(crate) fn path_allowed_in_locked_root(
 ///
 /// The link directory goes on `PATH` before the provenance step, because a trusted formatter
 /// command has its environment rebuilt there and keeps the sanitised `PATH` it sets.
+///
+/// The request's native identity goes last of the two identity steps: an agy call removes
+/// `CLAUDE_CODE_SESSION_ID`, which the Claude step would otherwise set back.
 pub(crate) fn apply_to_shell(command: &mut tokio::process::Command) -> anyhow::Result<()> {
+    let _ = CLAUDE_SESSION.try_with(|session| command.env("CLAUDE_CODE_SESSION_ID", session));
     INVOCATION
         .try_with(|identity| identity.apply(command))
         .unwrap_or(Ok(()))?;
-    let _ = CLAUDE_SESSION.try_with(|session| command.env("CLAUDE_CODE_SESSION_ID", session));
     put_on_path(command, super::self_path::link_dir());
     super::provenance_fence_context::apply_to_shell(command)
 }
@@ -369,6 +456,137 @@ mod tests {
             None,
             "nothing is set outside a scope"
         );
+    }
+
+    /// The shell of one call that carries `pairs` as `_meta`, under a server that inherited a
+    /// Claude conversation and the Codex and agy variables of the shell that started it.
+    async fn shell_of_call(pairs: &[(&str, serde_json::Value)]) -> tokio::process::Command {
+        let meta: serde_json::Map<String, serde_json::Value> = pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.clone()))
+            .collect();
+        let identity = NativeInvocation::from_meta(Some(&meta), None);
+        let mut command = tokio::process::Command::new("unused");
+        for stale in [
+            "CODEX_SESSION_ID",
+            "CODEX_THREAD_ID",
+            "CODEX_VERSION",
+            "ANTIGRAVITY_AGENT",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "ANTIGRAVITY_SOURCE_METADATA",
+        ] {
+            command.env(stale, "stale");
+        }
+        let claude = claude_conversation_env(Some("claude-shell"), Some("claude-shell"));
+        scope_claude_session(
+            claude,
+            scope(identity, async { apply_to_shell(&mut command).unwrap() }),
+        )
+        .await;
+        command
+    }
+
+    fn var(command: &tokio::process::Command, name: &str) -> Option<String> {
+        command
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new(name))
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    /// What `codescout box` reads from the shell's agy variables.
+    fn agy_of(command: &tokio::process::Command) -> crate::cli::boxes::core::Agy {
+        crate::cli::boxes::core::Agy::from_vars(
+            var(command, "ANTIGRAVITY_AGENT"),
+            var(command, "ANTIGRAVITY_CONVERSATION_ID"),
+            var(command, "ANTIGRAVITY_SOURCE_METADATA"),
+        )
+    }
+
+    // agy 1.6.1 sends these two keys on every `tools/call` (wire capture, 2026-12-22).
+    // mutation: the meta is not read; an inherited id stays in the shell; the child's id is taken
+    // for the root; the Claude override runs after the agy variables.
+    #[tokio::test]
+    async fn an_agy_call_gives_its_shell_the_agy_conversation_and_no_inherited_one() {
+        use crate::cli::boxes::core::Agy;
+        let command = shell_of_call(&[
+            ("antigravity.google/conversation_id", "child-1".into()),
+            ("antigravity.google/root_conversation_id", "root-1".into()),
+        ])
+        .await;
+        assert_eq!(
+            var(&command, "ANTIGRAVITY_CONVERSATION_ID").as_deref(),
+            Some("child-1")
+        );
+        assert_eq!(agy_of(&command), Agy::Root("root-1".to_string()));
+        for name in [
+            "CLAUDE_CODE_SESSION_ID",
+            "CODEX_SESSION_ID",
+            "CODEX_THREAD_ID",
+            "CODEX_VERSION",
+        ] {
+            assert_eq!(var(&command, name), None, "{name}");
+        }
+
+        // Without a root key the conversation is its own root.
+        let command =
+            shell_of_call(&[("antigravity.google/conversation_id", "solo-1".into())]).await;
+        assert_eq!(agy_of(&command), Agy::Root("solo-1".to_string()));
+    }
+
+    // An agy call whose ids cannot be read is still an agy call: no session is better than the
+    // one of the shell that started agy.
+    // mutation: an unreadable id is read as "not agy", or a bad root falls back to the child.
+    #[tokio::test]
+    async fn an_unreadable_agy_id_leaves_the_shell_with_no_session() {
+        for pairs in [
+            &[("antigravity.google/conversation_id", serde_json::json!(7))][..],
+            &[("antigravity.google/conversation_id", "a b".into())],
+            &[
+                ("antigravity.google/conversation_id", "child-1".into()),
+                ("antigravity.google/root_conversation_id", "".into()),
+            ],
+        ] {
+            let command = shell_of_call(pairs).await;
+            for name in [
+                "CLAUDE_CODE_SESSION_ID",
+                "CODEX_SESSION_ID",
+                "ANTIGRAVITY_AGENT",
+                "ANTIGRAVITY_CONVERSATION_ID",
+                "ANTIGRAVITY_SOURCE_METADATA",
+            ] {
+                assert_eq!(var(&command, name), None, "{name}: {pairs:?}");
+            }
+        }
+    }
+
+    // A doc or memory write stamps its author while the call is served: in an agy call that is the
+    // agy root, never an id of the server's environment.
+    // mutation: `resolve_actor` reads the environment in an agy call.
+    #[tokio::test]
+    async fn the_actor_of_an_agy_call_is_its_agy_root() {
+        for (root, actor) in [
+            (serde_json::json!("agy-root"), "codescout:agy-root"),
+            (serde_json::json!(""), "codescout:anonymous"),
+        ] {
+            let meta = serde_json::json!({
+                "antigravity.google/conversation_id": "agy-child",
+                "antigravity.google/root_conversation_id": root,
+            });
+            let identity = NativeInvocation::from_meta(meta.as_object(), None);
+            let got = scope(identity, async { crate::session_key::resolve_actor() }).await;
+            assert_eq!(got, actor);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_without_agy_meta_keeps_its_claude_conversation() {
+        let command = shell_of_call(&[("claudecode/toolUseId", "toolu_1".into())]).await;
+        assert_eq!(
+            var(&command, "CLAUDE_CODE_SESSION_ID").as_deref(),
+            Some("claude-shell")
+        );
+        assert_eq!(var(&command, "ANTIGRAVITY_AGENT").as_deref(), Some("stale"));
     }
 
     #[test]

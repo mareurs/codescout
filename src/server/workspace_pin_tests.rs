@@ -603,6 +603,7 @@ async fn a_pin_that_vanishes_before_the_write_lock_is_a_recoverable_refusal() {
             "memory",
             &serde_json::from_str(WRITE_TOPIC).unwrap(),
             Some(&gone),
+            None,
         )
         .await
     {
@@ -644,6 +645,7 @@ async fn a_box_write_builds_a_cold_derived_index_before_it_waits_for_the_write_l
             "memory",
             &serde_json::from_str(WRITE_TOPIC).unwrap(),
             Some(&root),
+            None,
         )
         .await
         .expect("no protocol error")
@@ -657,7 +659,7 @@ async fn a_box_write_builds_a_cold_derived_index_before_it_waits_for_the_write_l
         "precondition: this box call is a write"
     );
     let refusal = match server
-        .acquire_write_guard_if_writing("memory", &box_write, Some(&root))
+        .acquire_write_guard_if_writing("memory", &box_write, Some(&root), None)
         .await
     {
         Ok(Err(refusal)) => refusal,
@@ -697,7 +699,7 @@ async fn only_a_box_write_builds_the_derived_index_before_the_lock() {
         ),
     ] {
         let _guard = server
-            .acquire_write_guard_if_writing(name, &input, Some(&root))
+            .acquire_write_guard_if_writing(name, &input, Some(&root), None)
             .await
             .expect("no protocol error")
             .expect("no refusal");

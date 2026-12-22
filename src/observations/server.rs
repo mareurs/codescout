@@ -103,7 +103,8 @@ impl ObservationContext {
                     .into(),
                 );
             }
-            NativeInvocation::Absent => {
+            // The observation contract knows no agy harness, so an agy call stays `unknown`.
+            NativeInvocation::Absent | NativeInvocation::Agy(_) => {
                 if let Ok(Some(fields)) = codex_fields(meta, client) {
                     context.caller.thread_id = fields.thread_id;
                     context.call_id = fields.call_id;

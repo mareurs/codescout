@@ -148,6 +148,8 @@ impl ServerEnv {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
             session_id_explicit: std::env::var("CODESCOUT_SESSION_ID").ok(),
+            // Not `session_key::harness_ids`: agy gives its MCP servers no `ANTIGRAVITY_*`
+            // variable, and a Claude Code server started from an agy shell inherits them.
             harness_session_ids: crate::session_key::HARNESS_SESSION_VARS
                 .iter()
                 .filter_map(|name| std::env::var(name).ok().map(|v| (*name, v)))
@@ -1370,6 +1372,7 @@ impl CodeScoutServer {
         name: &str,
         input: &Value,
         override_root: Option<&std::path::Path>,
+        agy: Option<Option<&str>>,
     ) -> std::result::Result<
         std::result::Result<Option<crate::agent::WriteGuard>, CallToolResult>,
         McpError,
@@ -1416,9 +1419,7 @@ impl CodeScoutServer {
         };
         let session = crate::session_key::resolve(
             std::env::var("CODESCOUT_SESSION_ID").ok(),
-            crate::session_key::HARNESS_SESSION_VARS
-                .iter()
-                .filter_map(|v| std::env::var(v).ok().map(|val| (*v, val))),
+            crate::session_key::caller_ids(agy),
         );
         let holder = format!("codescout:{} {name}", session.id().unwrap_or("anonymous"));
         // `doc` is no MCP tool: a `memory` write that names a `box` reaches the `doc` writers
@@ -2242,8 +2243,8 @@ impl CodeScoutServer {
             .and_then(|p| p.split_once('/'))
             .map(|(_, agent)| agent.to_string());
 
-        // The native Codex root the request itself carries, parsed once for the recorder (here
-        // and in `refuse_pin`) and for the task-local scope below. It is per-call, unlike the
+        // The native Codex or agy root the request itself carries, parsed once for the recorder
+        // (here and in `refuse_pin`) and for the task-local scope below. It is per-call, unlike the
         // rendezvous slot: several Codex servers share one ppid, so a slot can name ANOTHER
         // thread's session, and the commit guard reads `usage.db.cc_session_id` as the writer of
         // a path (ce484db75532c7f0). Read from `peer` before `build_context`
@@ -2256,12 +2257,14 @@ impl CodeScoutServer {
         // The BARE root id, never `codex:<id>`: usage.db holds bare ids and the guard strips the
         // qualifier from commit trailers before comparing (`foreign_writer` in
         // `scripts/post-index-change-stage-log.sh`). Ranked below an asserted principal or
-        // conversation, above the rendezvous slot and the construction-time snapshot. A client
-        // that is not Codex, or a Codex call without a root, yields `Absent` and keeps the
-        // order it always had.
+        // conversation, above the rendezvous slot and the construction-time snapshot. A request
+        // that names no Codex or agy root keeps the order it always had.
         let native_root = match &native {
             crate::tools::invocation_context::NativeInvocation::Codex { session_id, .. } => {
                 Some(session_id.clone())
+            }
+            crate::tools::invocation_context::NativeInvocation::Agy(Some(ids)) => {
+                Some(ids.root_id.clone())
             }
             _ => None,
         };
@@ -2602,9 +2605,14 @@ impl CodeScoutServer {
                 .ok()
         };
 
-        let recorded_session = serving_session
-            .clone()
-            .unwrap_or_else(|| self.cc_session_id.clone());
+        // An agy call whose ids do not parse has no session: the construction-time id is the one
+        // of the shell that started agy, so the server's own id, which names no session, is kept.
+        let recorded_session = match native.agy_root() {
+            Some(None) => self.session_id.clone(),
+            _ => serving_session
+                .clone()
+                .unwrap_or_else(|| self.cc_session_id.clone()),
+        };
         let recorder = UsageRecorder::new(
             self.agent.clone(),
             self.debug,
@@ -2635,6 +2643,7 @@ impl CodeScoutServer {
                 &req.name,
                 &input_for_record,
                 ctx.workspace_override.as_deref(),
+                native.agy_root(),
             )
             .await
         {
@@ -16867,6 +16876,105 @@ mod guide_hint_tests {
             text.contains("sid=[convB0]"),
             "the shell must carry the conversation after the /clear: {text}"
         );
+    }
+
+    /// agy passes its MCP server no session variable and names the conversation in `_meta`; the
+    /// server inherits the Claude id of the shell that started agy. The shell of an agy call must
+    /// carry the agy conversation and no Claude id, and `usage.db`, which the commit guard reads
+    /// as the writer of a path, must record the same root.
+    ///
+    /// mutation: the agy root is not the call's native root; or the Claude override of the shell
+    /// runs after the agy variables.
+    #[tokio::test]
+    async fn an_agy_call_is_recorded_and_shelled_under_its_own_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let env = ServerEnv {
+            cc_session_id: Some("claude-shell".to_string()),
+            librarian: crate::server::test_support::librarian_env(dir.path()),
+            ..test_env(dir.path())
+        };
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let server =
+            CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
+
+        let command = "printf 'agy=[%s %s] claude=[%s]' \"$ANTIGRAVITY_AGENT\" \
+                       \"$ANTIGRAVITY_CONVERSATION_ID\" \"$CLAUDE_CODE_SESSION_ID\"";
+        let mut req = CallToolRequestParams::new("run_command")
+            .with_arguments(json!({ "command": command }).as_object().unwrap().clone());
+        let mut meta = rmcp::model::Meta::new();
+        meta.insert(
+            "antigravity.google/conversation_id".into(),
+            json!("agy-child"),
+        );
+        meta.insert(
+            "antigravity.google/root_conversation_id".into(),
+            json!("agy-root"),
+        );
+        req.meta = Some(meta);
+
+        let result = server
+            .call_tool_inner(req, None, None, tokio_util::sync::CancellationToken::new())
+            .await
+            .expect("dispatch ok");
+        let text = all_text(&result);
+        assert!(
+            text.contains("agy=[1 agy-child] claude=[]"),
+            "the shell must carry the agy conversation alone: {text}"
+        );
+        let recorded: String =
+            rusqlite::Connection::open(dir.path().join(".codescout").join("usage.db"))
+                .unwrap()
+                .query_row(
+                    "SELECT cc_session_id FROM tool_calls ORDER BY id DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        assert_eq!(recorded, "agy-root");
+
+        let mut req = CallToolRequestParams::new("run_command")
+            .with_arguments(json!({ "command": "true" }).as_object().unwrap().clone());
+        let mut meta = rmcp::model::Meta::new();
+        meta.insert("antigravity.google/conversation_id".into(), json!(7));
+        req.meta = Some(meta);
+        server
+            .call_tool_inner(req, None, None, tokio_util::sync::CancellationToken::new())
+            .await
+            .expect("dispatch ok");
+        let recorded: String =
+            rusqlite::Connection::open(dir.path().join(".codescout").join("usage.db"))
+                .unwrap()
+                .query_row(
+                    "SELECT cc_session_id FROM tool_calls ORDER BY id DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        assert_eq!(
+            recorded, server.session_id,
+            "an unreadable agy id must not be recorded as the inherited Claude id"
+        );
+
+        // mutation: the lock holder reads the server's environment in an agy call.
+        let guard = server
+            .acquire_write_guard_if_writing(
+                "create_file",
+                &json!({ "path": "a.txt", "content": "" }),
+                Some(dir.path()),
+                Some(Some("agy-root")),
+            )
+            .await
+            .expect("no protocol error")
+            .expect("the lock is free");
+        let holder = std::fs::read_to_string(crate::agent::holder_record_path(dir.path())).unwrap();
+        assert!(
+            holder.ends_with("codescout:agy-root create_file"),
+            "{holder}"
+        );
+        drop(guard);
     }
 
     /// The wiring for `docs/issues/archive/2026-08-31-post-compact-clears-the-ledger-with-no-compaction-check.md`:

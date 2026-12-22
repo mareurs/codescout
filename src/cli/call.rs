@@ -15,7 +15,7 @@
 //! It runs no server-side session state: a CLI process has no agent state to read.
 //!
 //! **Output contract.** One JSON value on stdout. Success prints the tool's result and exits 0; in a
-//! Claude Code session (`CLAUDE_CODE_SESSION_ID` set) the first call of each shape also carries one
+//! Claude Code or agy session the first call of each shape also carries one
 //! `_guide` key with the guide section an MCP call would receive (see [`attach_door_guide`]).
 //! Failure exits 1 and prints `{"ok":false,"error":…}`; a recoverable error is rendered
 //! by the MCP server's own renderer (`RecoverableError::to_body`), so it carries its guidance
@@ -207,9 +207,7 @@ impl<'a> CallRecord<'a> {
         Self::build(
             project,
             tool,
-            std::env::var("CLAUDE_CODE_SESSION_ID")
-                .ok()
-                .filter(|s| !s.is_empty()),
+            crate::session_key::harness_session_id(),
             guide_hints_dir(),
         )
     }
@@ -661,17 +659,16 @@ fn registered_tool(tool: &str) -> Option<std::sync::Arc<dyn crate::librarian::to
 /// This is the tail of the door, not all of it: the control-character guard, the `--text` fields
 /// and the `workspace` refusal run only in [`call_tool`], not here.
 ///
-/// The session id is the process's `CLAUDE_CODE_SESSION_ID` and the guide ledger is the process's
-/// own ([`guide_hints_dir`]); [`run_recorded_in`] takes both as arguments.
+/// The session id is the process's harness session ([`crate::session_key::harness_session_id`]) and
+/// the guide ledger is the process's own ([`guide_hints_dir`]); [`run_recorded_in`] takes both as
+/// arguments.
 pub(crate) async fn run_recorded(
     ctx: &ToolContext,
     tool: &str,
     input: Value,
     via: &'static str,
 ) -> anyhow::Result<Value> {
-    let session = std::env::var("CLAUDE_CODE_SESSION_ID")
-        .ok()
-        .filter(|s| !s.is_empty());
+    let session = crate::session_key::harness_session_id();
     run_recorded_in(ctx, tool, input, via, session, guide_hints_dir()).await
 }
 

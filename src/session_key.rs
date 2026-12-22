@@ -89,16 +89,58 @@ where
     SessionKey::Anonymous
 }
 
+/// The harness identity variables of a process whose environment `var` reads, in probe order.
+///
+/// An agy shell ([`Agy`](crate::cli::boxes::core::Agy)) answers alone, with its root
+/// conversation or, when that cannot be read, with nothing: agy leaves it the
+/// `CLAUDE_CODE_SESSION_ID` of the shell that started agy. Otherwise the
+/// [`HARNESS_SESSION_VARS`] that are set.
+pub(crate) fn harness_ids(var: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
+    use crate::cli::boxes::core::Agy;
+    let agy = Agy::from_vars(
+        var("ANTIGRAVITY_AGENT"),
+        var("ANTIGRAVITY_CONVERSATION_ID"),
+        var("ANTIGRAVITY_SOURCE_METADATA"),
+    );
+    match agy {
+        Agy::Root(id) => vec![("ANTIGRAVITY_CONVERSATION_ID", id)],
+        Agy::Unreadable => Vec::new(),
+        Agy::Absent => HARNESS_SESSION_VARS
+            .iter()
+            .filter_map(|name| var(name).map(|value| (*name, value)))
+            .collect(),
+    }
+}
+
+/// The harness ids of a caller. An agy call names itself in `_meta`
+/// (`NativeInvocation::agy_root`), so the ids in this server's environment are another
+/// session's; any other caller has the [`harness_ids`] of the environment.
+pub(crate) fn caller_ids(agy: Option<Option<&str>>) -> Vec<(&'static str, String)> {
+    match agy {
+        Some(root) => root
+            .map(|id| ("ANTIGRAVITY_CONVERSATION_ID", id.to_string()))
+            .into_iter()
+            .collect(),
+        None => harness_ids(|name| std::env::var(name).ok()),
+    }
+}
+
+/// The session a CLI process works for, from [`harness_ids`] of its own environment; `None`
+/// outside a harness session.
+pub(crate) fn harness_session_id() -> Option<String> {
+    let harness = harness_ids(|name| std::env::var(name).ok());
+    resolve(None, harness).id().map(str::to_string)
+}
+
 /// "codescout:<session-id>" for an identified connection, "codescout:anonymous"
 /// for a codescout connection with no harness id. NEVER returns "unknown" —
 /// 'unknown' is reserved for writers that did not identify themselves at all
 /// (foreign processes), and the distinction is the forensic value.
 pub(crate) fn resolve_actor() -> String {
+    let agy = crate::tools::invocation_context::current_agy_root();
     let key = resolve(
         std::env::var("CODESCOUT_SESSION_ID").ok(),
-        HARNESS_SESSION_VARS
-            .iter()
-            .filter_map(|v| std::env::var(v).ok().map(|val| (*v, val))),
+        caller_ids(agy.as_ref().map(Option::as_deref)),
     );
     match key.id() {
         Some(id) => format!("codescout:{id}"),
@@ -117,14 +159,14 @@ pub(crate) fn resolve_actor() -> String {
 /// **No client populates these keys yet — and the precise claim matters, because
 /// the shorter one is false.** `_meta` IS populated: Claude Code sends
 /// `claudecode/toolUseId` and `progressToken` on every call; Codex CLI sends turn
-/// metadata; Pi sends no `_meta` at all. What no client sends is a
-/// CONVERSATION-scoped identifier. (Claude Code issue #76391 is the open ask for
-/// one; #41836 is a neighbouring HTTP-scoped request that never mentions
-/// `_meta`.) So this returns `None` on every live call today. It ships ahead of
-/// its sender
-/// because it is the only tier that can tell a subagent's call from its
-/// parent's: they share the session id, the process and the connection, and
-/// differ only in what a client could choose to stamp here.
+/// metadata; Pi sends no `_meta` at all; agy sends its conversation ids under its
+/// own keys, which `tools::invocation_context` reads as the call's native root.
+/// Claude Code sends no CONVERSATION-scoped identifier. (Claude Code issue #76391
+/// is the open ask for one; #41836 is a neighbouring HTTP-scoped request that
+/// never mentions `_meta`.) So this returns `None` on every live call today. It
+/// ships ahead of its sender because it is the only tier that can tell a Claude
+/// subagent's call from its parent's: they share the session id, the process and
+/// the connection, and differ only in what a client could choose to stamp here.
 pub fn conversation_from_meta(
     meta: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Option<String> {
@@ -308,6 +350,44 @@ pub fn current_agent_caller() -> Option<Caller> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // agy leaves its shell the Claude id of the shell that started it, so that id must not name
+    // the writer. The flag and the conversation read as `codescout box` reads them.
+    // mutation: the agy variables are not probed; they are probed after the Claude id; an
+    // unreadable root falls back to the Claude id; a conversation without the flag counts.
+    #[test]
+    fn an_agy_shell_outranks_the_claude_id_it_inherited() {
+        let actor = |vars: &[(&str, &str)]| {
+            let harness = harness_ids(|name| {
+                vars.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            });
+            resolve(None, harness).id().map(str::to_string)
+        };
+        let claude = ("CLAUDE_CODE_SESSION_ID", "claude-1");
+        let agent = ("ANTIGRAVITY_AGENT", "1");
+        let conversation = ("ANTIGRAVITY_CONVERSATION_ID", "child-1");
+        let metadata = |raw| ("ANTIGRAVITY_SOURCE_METADATA", raw);
+
+        assert_eq!(
+            actor(&[claude, agent, conversation]).as_deref(),
+            Some("child-1")
+        );
+        assert_eq!(
+            actor(&[
+                claude,
+                agent,
+                conversation,
+                metadata(r#"{"rootConversationId":"root-1"}"#)
+            ])
+            .as_deref(),
+            Some("root-1")
+        );
+        assert_eq!(actor(&[claude, agent, conversation, metadata("{}")]), None);
+        assert_eq!(actor(&[claude, conversation]).as_deref(), Some("claude-1"));
+        assert_eq!(actor(&[claude]).as_deref(), Some("claude-1"));
+    }
 
     #[test]
     fn an_explicit_id_wins_over_every_harness_var() {
