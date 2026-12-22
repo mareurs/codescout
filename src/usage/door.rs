@@ -176,6 +176,11 @@ pub fn record_call(
             None
         };
 
+        let output_json = result
+            .as_ref()
+            .ok()
+            .and_then(|v| v.get("output_summary"))
+            .and_then(|summary| serde_json::to_string(summary).ok());
         // `output_bytes` is the length of what the caller printed, named by the caller; NULL
         // reads "not recorded".
         db::insert_record(
@@ -190,7 +195,7 @@ pub fn record_call(
             None,
             &session_id,
             input_json.as_deref(),
-            None,
+            output_json.as_deref(),
             cc_session_id.filter(|s| !s.is_empty()),
             friction_target.as_deref(),
             None,
@@ -854,6 +859,50 @@ mod tests {
             r.project_root.as_deref(),
             Some(dir.path().to_string_lossy().as_ref())
         );
+    }
+
+    #[test]
+    fn record_run_persists_output_summary_into_output_json_and_leaves_absent_null() {
+        let dir = git_fixture();
+        let input = json!({"key": "k", "verb": "add", "args": []});
+        let summary = json!({"preview": "2026-12-22-x", "truncated": false, "notes": ["ok"]});
+        assert!(record_run(
+            dir.path(),
+            "box",
+            &input,
+            "2026-12-22 10:00:00.000",
+            9,
+            Some("s1"),
+            &Ok(json!({"code": 0, "output_bytes": 12, "output_summary": summary})),
+        )
+        .unwrap());
+        assert!(record_run(
+            dir.path(),
+            "box",
+            &input,
+            "2026-12-22 10:00:01.000",
+            9,
+            Some("s1"),
+            &Ok(json!({"code": 0, "output_bytes": 0})),
+        )
+        .unwrap());
+        let conn = Connection::open_with_flags(
+            dir.path().join(".codescout").join("usage.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let mut stmt = conn
+            .prepare("SELECT output_json FROM tool_calls ORDER BY id")
+            .unwrap();
+        let stored: Vec<Option<String>> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(stored.len(), 2);
+        let parsed: Value = serde_json::from_str(stored[0].as_deref().unwrap()).unwrap();
+        assert_eq!(parsed, summary);
+        assert!(stored[1].is_none(), "{stored:?}");
     }
 
     /// The `output_bytes` column of every row, oldest first.

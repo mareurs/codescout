@@ -67,7 +67,7 @@ Count is not friction: a gate that is obeyed on the next call is healthy teachin
 1. Evidence or nothing: every number names its SQL or script, UTC window and corpus.
 2. Cite the recovery: sample five rows or more and say what the next calls were.
 3. A friction that is also a defect gets an entry in the `bugs` box; each cites the other.
-4. A fix cites its entry in the commit message. `fixed-verified` needs a re-measurement by `scripts/friction-probe.py`.
+4. A fix cites its entry in the commit message. `fixed-verified` needs a re-measurement by `scripts/friction-probe.py`, or—when the fixed behavior is a success answer or outside `friction-probe.py`'s error-family scope—a logged row or a recorded replay on a build that holds the fix, naming the exact command, build SHA, and observed output.
 
 ## Statuses and severity
 

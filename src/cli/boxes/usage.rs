@@ -198,9 +198,59 @@ fn box_result(verb: &str, code: i32, reason: &str) -> anyhow::Result<serde_json:
     crate::usage::door::run_result(code, reason)
 }
 
+/// Maximum bytes kept in `output_summary.preview` of a `call:box` usage row.
+// cap-class: NOT_A_CAP — bounds the preview stored in a `call:box` usage row; the caller receives the full stdout
+const OUTPUT_PREVIEW_BYTES: usize = 512;
+/// Maximum lines kept in `output_summary.preview` of a `call:box` usage row.
+// cap-class: NOT_A_CAP — bounds the preview stored in a `call:box` usage row; the caller receives the full stdout
+const OUTPUT_PREVIEW_LINES: usize = 8;
+/// Maximum `note:` lines extracted into `output_summary.notes` of a `call:box` usage row.
+// cap-class: NOT_A_CAP — bounds the notes stored in a `call:box` usage row; the caller receives the full stdout
+const OUTPUT_NOTES_MAX: usize = 8;
+/// Maximum bytes kept per `note:` line in `output_summary.notes` of a `call:box` usage row.
+// cap-class: NOT_A_CAP — bounds each note stored in a `call:box` usage row; the caller receives the full stdout
+const OUTPUT_NOTE_BYTES: usize = 200;
+
+/// Clip `s` to at most `max_bytes` on a UTF-8 character boundary, appending `…` when cut.
+fn clip_utf8(s: &str, max_bytes: usize) -> (String, bool) {
+    if s.len() <= max_bytes {
+        return (s.to_string(), false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    (format!("{}…", &s[..end]), true)
+}
+
+/// Strictly bounded summary of a successful `codescout box` run's stdout for `tool_calls.output_json`.
+/// Never mirrors full `list`/`show` bodies: keeps the first few lines (capped by bytes) and up to
+/// [`OUTPUT_NOTES_MAX`] `note:` lines (even when they trail past the preview lines).
+fn bounded_output_summary(stdout: &str) -> serde_json::Value {
+    let mut lines = stdout.lines();
+    let head: Vec<&str> = lines.by_ref().take(OUTPUT_PREVIEW_LINES).collect();
+    let more_lines = lines.next().is_some();
+    let (preview, byte_cut) = clip_utf8(&head.join("\n"), OUTPUT_PREVIEW_BYTES);
+    let mut summary = json!({
+        "preview": preview,
+        "truncated": more_lines || byte_cut,
+    });
+    let notes: Vec<String> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("note: "))
+        .take(OUTPUT_NOTES_MAX)
+        .map(|note| clip_utf8(note, OUTPUT_NOTE_BYTES).0)
+        .collect();
+    if !notes.is_empty() {
+        summary["notes"] = json!(notes);
+    }
+    summary
+}
+
 /// `result` with the bytes of the run's stdout in its `output_bytes` key, which the door writes to
 /// the `output_bytes` column of the row. An error stays an error: its text is the size the column
 /// would hold, and the door does not record it.
+#[cfg(test)]
 fn with_output_bytes(
     result: anyhow::Result<serde_json::Value>,
     bytes: usize,
@@ -208,6 +258,21 @@ fn with_output_bytes(
     result.map(|mut value| {
         if let Some(object) = value.as_object_mut() {
             object.insert("output_bytes".to_string(), json!(bytes));
+        }
+        value
+    })
+}
+
+/// `result` with both `output_bytes` and the strictly bounded `output_summary` for a successful
+/// `call:box` row. An error stays an error (`error_msg` records the refusal/failure).
+fn with_output_metadata(
+    result: anyhow::Result<serde_json::Value>,
+    stdout: &str,
+) -> anyhow::Result<serde_json::Value> {
+    result.map(|mut value| {
+        if let Some(object) = value.as_object_mut() {
+            object.insert("output_bytes".to_string(), json!(stdout.len()));
+            object.insert("output_summary".to_string(), bounded_output_summary(stdout));
         }
         value
     })
@@ -233,9 +298,9 @@ pub(super) fn record_box_run(
     }
     let latency_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
     let verb = input["verb"].as_str().unwrap_or_default();
-    let result = with_output_bytes(
+    let result = with_output_metadata(
         box_result(verb, done.outcome.code, &done.reason),
-        done.outcome.stdout.len(),
+        &done.outcome.stdout,
     );
     if let Err(e) = crate::usage::door::record_run(
         root,
@@ -304,5 +369,39 @@ mod tests {
             Some(&*"a".repeat(64))
         );
         assert_eq!(caller_of(None), None);
+    }
+
+    #[test]
+    fn bounded_output_summary_keeps_short_output_and_extracts_notes() {
+        let stdout =
+            "2026-12-22-example\nnote: read `--field severity=high` as `--severity high`\n";
+        let summary = bounded_output_summary(stdout);
+        assert_eq!(
+            summary,
+            json!({
+                "preview": "2026-12-22-example\nnote: read `--field severity=high` as `--severity high`",
+                "truncated": false,
+                "notes": ["read `--field severity=high` as `--severity high`"],
+            })
+        );
+    }
+
+    #[test]
+    fn bounded_output_summary_caps_long_output_and_keeps_trailing_notes() {
+        let mut lines: Vec<String> = (0..30)
+            .map(|i| format!("line-{i} {}", "é".repeat(40)))
+            .collect();
+        lines.push("note: trailing note kept".to_string());
+        let stdout = lines.join("\n");
+        let summary = bounded_output_summary(&stdout);
+        assert_eq!(summary["truncated"], json!(true));
+        let preview = summary["preview"].as_str().unwrap();
+        assert!(
+            preview.len() <= OUTPUT_PREVIEW_BYTES + '…'.len_utf8(),
+            "preview len {} exceeded bound",
+            preview.len()
+        );
+        assert!(preview.ends_with('…'), "{preview:?}");
+        assert_eq!(summary["notes"], json!(["trailing note kept"]));
     }
 }
