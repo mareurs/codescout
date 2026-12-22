@@ -22,4 +22,4 @@ Calling `codescout box scratch list` or `scratch add` through the MCP `run_comma
 
 **Still to check:** after a release, one `codescout box scratch list` through `run_command` from a live agy session. Until then, use agy's native shell tool for `codescout box scratch`.
 
-**Not covered:** the entry log actor of an MCP `doc` write by agy still reads the server's environment, not the request.
+Also fixed by `ec3fc013c` (patch-id `a719f03cd33208e9d6b256ddb343f4069723e72f`): the entry log actor, the write-lock holder label and the `usage.db` row of a call with unreadable ids no longer name the inherited Claude id.
