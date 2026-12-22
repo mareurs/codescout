@@ -16,4 +16,10 @@ Calling `codescout box scratch list` or `scratch add` through the MCP `run_comma
 
 ## Now
 
-Verified live on `antigravity-client` (`usage.db` row `489258`): the persistent `codescout start` MCP server receives neither `ANTIGRAVITY_AGENT`/`ANTIGRAVITY_CONVERSATION_ID` in process env nor a conversation-scoped key in `params._meta`. Per `2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id` (and `2026-12-18-after-an-agy-run-run-command-in-the-outer-claude-session`), guessing or scraping session identity from disk is refused; this stays blocked on `antigravity-client` populating a conversation-scoped key in `params._meta`. Workaround: run `codescout box scratch` via the harness native shell tool (which exports `ANTIGRAVITY_AGENT=1` and `ANTIGRAVITY_CONVERSATION_ID`) rather than through MCP `run_command`.
+**Cause corrected 2026-12-22 (wire capture, agy 1.6.1).** agy does send its identity: every `tools/call` carries `params._meta` keys `antigravity.google/conversation_id` and `antigravity.google/root_conversation_id`. It sends no `ANTIGRAVITY_*` variable to the MCP server, whose environment keeps the `CLAUDE_CODE_SESSION_ID` of a shell that started agy, so `run_command` shells and `usage.db` could also carry a foreign Claude id. The fix is not client-blocked.
+
+**Fixed, not yet released:** `de6f615ee` (patch-id `49b407d48481eb37e52918950fa1975ef29deb6f`) on `fix-agy-session-and-list-footer`. The shell of an agy call gets `ANTIGRAVITY_AGENT`, `ANTIGRAVITY_CONVERSATION_ID` and `ANTIGRAVITY_SOURCE_METADATA` and no inherited Claude or Codex id; `usage.db` records the agy root.
+
+**Still to check:** after a release, one `codescout box scratch list` through `run_command` from a live agy session. Until then, use agy's native shell tool for `codescout box scratch`.
+
+**Not covered:** the entry log actor of an MCP `doc` write by agy still reads the server's environment, not the request.
