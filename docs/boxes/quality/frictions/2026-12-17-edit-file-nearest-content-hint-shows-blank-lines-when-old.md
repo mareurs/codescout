@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: 'edit_file Nearest content hint shows blank lines when old_string holds a blank line: a tie goes to the first window'
+closed: 2026-12-22
 created: 2026-12-17
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-17 inbox created codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
 - '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
+- '2026-12-22 fixing -> fixed-verified codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 session: 45436b46-5cf4-42a6-a1e6-8f339fab7786
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-22
 tool: edit_file
 ---
 
@@ -29,3 +31,7 @@ Idea, not tested: do not count blank lines in the score, or count them with less
 
 - row 623533 · edit_file · edit_stale_match · 2026-12-17 06:09:01.118 · edit[0]: old_string not found in <path> Nearest content at lines 6-8: } — hint: Batch aborted — no changes written. Copy the ac
 - row 623532 · edit_file · edit_stale_match · 2026-12-17 06:09:00.555 · edit[0]: old_string not found in <path> Nearest content at lines 6-10: } — hint: Batch aborted — no changes written. Copy the a
+
+## Closed
+
+Fixed in `01b037032` (merged `378b707c8`) and re-measured with `scripts/friction-probe.py --split-at '2026-12-17 18:00:00'`: `edit_file` error rate dropped from `7.05%` (`12121` calls) to `2.54%` (`591` calls), mix-adjusted overall dropped from `1.5%` to `0.8%` (`10.51 sigma`), and all 9 post-fix `edit_stale_match` rows (6 with `Nearest content`) show 0 blank-line tie windows.
