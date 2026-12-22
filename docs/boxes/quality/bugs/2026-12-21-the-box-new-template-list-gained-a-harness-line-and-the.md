@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: open
+status: landed
 title: the box new template list gained a harness line and the control-character test still counts three extra lines
+anchors:
+- src/cli/boxes/new.rs sha256:f598e2fb2ee687fd22048fa9d11561c8254427c9d39751cf0cca13810d69ff4d
 created: 2026-12-21
 entry_kind: bug
 log:
 - '2026-12-21 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-22 open -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 severity: low
-status_since: 2026-12-21
-anchors:
-- src/cli/boxes/new.rs sha256:f598e2fb2ee687fd22048fa9d11561c8254427c9d39751cf0cca13810d69ff4d
+status_since: 2026-12-22
 ---
 
 **What happens:** `cargo test --lib cli::boxes` on `experiments` fails `cli::boxes::new::tests::a_file_name_with_control_characters_is_shown_on_one_line_in_the_list` (`new.rs:1862`): `text.lines().count()` is 14 and the test expects `templates::builtin().len() + 3` = 13.
