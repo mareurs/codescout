@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: open
+status: landed
 title: the oversized-anchor context test fails when the test temp directory path is long
+anchors:
+- src/librarian/tools/context_derived_tests.rs sha256:7d61291b2a6b2c4b7f99eee80000b6c7289f918310e68adf5be2de5faeef56ae
 created: 2026-12-22
 entry_kind: bug
 log:
 - '2026-12-22 open created codescout:53442150-b8fe-42da-8e11-5db8672645c2'
+- '2026-12-22 open -> landed codescout:53442150-b8fe-42da-8e11-5db8672645c2'
 severity: low
 status_since: 2026-12-22
-anchors:
-- src/librarian/tools/context_derived_tests.rs sha256:7d61291b2a6b2c4b7f99eee80000b6c7289f918310e68adf5be2de5faeef56ae
 ---
 
 **What happens:** `an_oversized_file_anchor_does_not_starve_its_neighbours` expected four packed sections and got three in both gate lanes (gate run on 8c76cb10e). It passed under `/tmp`.
