@@ -1203,7 +1203,10 @@ eq "S11 saying so" "$(grep -c "must be 0 to 64, got '65'" "$WORK/out-s11c")" "1"
 # $HOME aborts a `set -u` script under `env -i` even for a lease that never needed the file. No
 # directory means no file; the environment can still name the whole config.
 rm -rf "$POOL" "$WORK/ram"; rm -f "$WORK/tdir-s12" "$WORK/tdir-s12b"
+# env -i drops the MIN_FREE=0 exported above, so the disk rule returns at its default 20 GiB: say it again,
+# or the lease is refused on a host whose $TMPDIR filesystem has less than that free (a small tmpfs).
 ( cd "$WORK/repo" && exec env -i PATH="$WORK/bin:$PATH" CODESCOUT_GATE_POOL="$POOL" CARGO_HOME="$WORK/home/.cargo" \
+    CODESCOUT_GATE_DISK_MIN_FREE_MB=0 \
     bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-s12" ) > "$WORK/out-s12" 2>&1; rc=$?
 eq "S12 a lease with HOME and XDG_CONFIG_HOME unset exits 0" "$rc" "0"
 eq "S12 with no unbound variable" "$(grep -c 'unbound variable' "$WORK/out-s12")" "0"

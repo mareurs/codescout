@@ -2176,6 +2176,16 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
+    /// An empty repository on `trunk`, unsigned, with its own identity. `g` passes an identity
+    /// with `-c`, which a printed line run through `sh` does not get: the repository holds it, so
+    /// that line commits on a machine with no global identity.
+    fn init_repo(root: &Path) {
+        g(root, &["init", "-q", "-b", "trunk"]);
+        g(root, &["config", "commit.gpgsign", "false"]);
+        g(root, &["config", "user.name", "t"]);
+        g(root, &["config", "user.email", "t@example.com"]);
+    }
+
     /// Write `text` at `rel` below `root`, making its folders.
     fn put(root: &Path, rel: &str, text: &str) {
         let p = root.join(rel);
@@ -2189,8 +2199,7 @@ mod tests {
     fn old_repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        g(root, &["init", "-q", "-b", "trunk"]);
-        g(root, &["config", "commit.gpgsign", "false"]);
+        init_repo(root);
         let put = |rel: &str, text: &str| put(root, rel, text);
         put(
             "docs/trackers/ledgers/runtime/readme.md",
@@ -2231,8 +2240,7 @@ mod tests {
     fn boxes_repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        g(root, &["init", "-q", "-b", "trunk"]);
-        g(root, &["config", "commit.gpgsign", "false"]);
+        init_repo(root);
         let put = |rel: &str, text: &str| put(root, rel, text);
         put(
             "docs/boxes/quality/readme.md",

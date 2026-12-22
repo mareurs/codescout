@@ -6697,6 +6697,7 @@ mod tests {
     /// never a `RecoverableError`), reached with an aliased `file_path` — the reproduction
     /// shape named in
     /// `docs/issues/archive/2026-09-11-the-alias-advisory-still-does-not-reach-the-plain-anyhow-error-path.md`.
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_dispatch_boundary_prefixes_the_repair_onto_a_fatal_error_too() {
         use std::os::unix::fs::PermissionsExt;

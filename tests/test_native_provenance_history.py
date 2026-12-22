@@ -208,6 +208,10 @@ class HistoryCheckpointTests(unittest.TestCase):
             lines.append(json.dumps(dict(body=body, sha256=previous)))
         prior = Path(str(self.history) + ".provenance-prior.journal")
         prior.write_text("\n".join(lines) + "\n")
+        # The verifier refuses a prior journal that is group or world writable. write_text honours the
+        # umask, so under 0002 (the Ubuntu default) the fixture would be refused for its mode, not for
+        # the property each test names: say the mode.
+        prior.chmod(0o600)
         digest = hashlib.sha256(prior.read_bytes()).hexdigest()
 
         with self.history.open("a") as stream:

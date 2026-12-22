@@ -22,7 +22,7 @@ use super::super::record::{
 use super::{
     attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg, no_value_note,
     pending_answer_with, project_flag, refusal_of, refused, size_fields, take_last, text_arg,
-    unknown_box, Flag, Refusal, Source,
+    text_flag, unknown_box, Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
@@ -144,13 +144,6 @@ struct RewriteArgs {
     untag: Vec<String>,
 }
 
-/// Whether the `--text` at `args[i]` is `--text -`: the dash and nothing after it that could be a
-/// source (the end of the arguments, or the next flag).
-fn lone_dash_text(args: &[String], i: usize) -> bool {
-    args.get(i + 1).is_some_and(|a| a == "-")
-        && args.get(i + 2).is_none_or(|next| next.starts_with("--"))
-}
-
 /// Read the arguments of `verb`: the entry, the status after it (`close`), `--old`, `--new` and
 /// `--status` (`edit`), `--text`, `--encoded` and one JSON object. A repeated `--old` and `--new` are
 /// further pairs of the body edit, and a different number of the two is refused; any other flag given
@@ -210,18 +203,15 @@ fn rewrite_flags(
                 }
                 i += 1;
             }
-            "--text" if matches!(verb, RewriteVerb::Now) && lone_dash_text(args, i) => {
-                // `--text -` with no source: the text of `now` has one field, `body`, and `-` is stdin.
-                a.texts.push(TextArg {
-                    field: "body".to_string(),
-                    source: "-".to_string(),
-                });
-                notes.push("read `--text -` as `--text body -`: the text on stdin".to_string());
-                i += 2;
-            }
             "--text" => {
-                a.texts.push(text_arg(args, i)?);
-                i += 3;
+                // The text of `now` has one field, `body`: `--text -` alone is that field on stdin.
+                let (text, used) = if matches!(verb, RewriteVerb::Now) {
+                    text_flag(args, i, "body", notes)?
+                } else {
+                    (text_arg(args, i)?, 3)
+                };
+                a.texts.push(text);
+                i += used;
             }
             _ if is_attach(arg) => {
                 let (path, used) = attach_arg(args, i, notes);
