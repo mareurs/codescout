@@ -12657,7 +12657,7 @@ fn the_root_view_names_a_box_of_one_collection_when_the_box_has_a_summary() {
     assert_eq!(lines[at + 1], "    bugs (ledger) 0 hot", "{stdout}");
     // A box with no summary has no filing rule to show: its collection stays one line.
     assert!(!stdout.contains("notes (box)"), "{stdout}");
-    assert!(stdout.contains("\n  jots (ledger) 0 hot"), "{stdout}");
+    assert!(stdout.contains("\n  notes/jots (ledger) 0 hot"), "{stdout}");
     // The root ledger is shown by the head, not by the box list.
     assert!(!stdout.contains("runtime (box)"), "{stdout}");
 }
