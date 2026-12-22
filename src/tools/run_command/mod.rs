@@ -202,6 +202,7 @@ fn get_timeout_u64(v: &Value) -> Option<u64> {
 /// A foreground call that asks for more than this many seconds cannot return on a client that
 /// cuts a tool call at 300 s. It leaves 50 s for startup, the 5 s a filtered pipe may add, and
 /// the reply. Measured on Codex 2026-12-21: `timeout_secs=450` failed at about 300 s.
+// cap-class: NOT_A_CAP — bounds the `timeout_secs` a Codex client may ask of a foreground call; a call over it is refused whole with a hint (`run_in_background`), so no result is cut and nothing is presented as complete
 const CODEX_FOREGROUND_LIMIT_SECS: u64 = 250;
 
 /// Does `clientInfo.name` name Codex (`codex-mcp-client`)? Codex cuts an MCP tool call at 300 s
