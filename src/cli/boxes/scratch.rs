@@ -1229,12 +1229,11 @@ impl Scratch<'_> {
             }
         }
         let declared = write::declared_fields(root, &aimed);
-        let (mut seen, mut ignored) = (serde_json::Map::new(), Vec::new());
         let mut i = 0;
         while let Some(flag) = flags.get(i) {
             let next = flags.get(i + 1).map(String::as_str);
-            let Some(used) =
-                write::consume_field_flag(&mut seen, flag, next, &declared, &mut ignored)
+            let Some((name, _ty, word, used, via_field_flag)) =
+                write::parse_field_flag(flag, next, &declared)
             else {
                 return Err(not_done(
                     self.json,
@@ -1243,12 +1242,14 @@ impl Scratch<'_> {
                     ),
                 ));
             };
-            match flag[2..].split_once('=') {
-                Some((name, value)) if !value.trim().is_empty() => {
+            match word {
+                Some(value) => {
                     fields.push((name.to_string(), value.to_string()));
+                    if via_field_flag {
+                        notes.push(write::field_repair_note(name, value));
+                    }
                 }
-                None if used == 2 => fields.push((flag[2..].to_string(), flags[i + 1].clone())),
-                _ => notes.push(write::no_value_note(flag)),
+                None => notes.push(write::no_value_note(&format!("--{name}"))),
             }
             i += used;
         }

@@ -564,6 +564,47 @@ pub(super) fn declared_fields(
         .collect()
 }
 
+/// Parse one declared field flag and its value, accepting `--field <name>=<value>` and
+/// `--field=<name>=<value>` as an unadvertised repair when `<name>` is declared and the collection
+/// does not declare a field literally named `field`. Returns
+/// `(declared_name, type, value, args_consumed, via_field_flag)`.
+pub(super) fn parse_field_flag<'a, 'd>(
+    flag: &'a str,
+    next: Option<&'a str>,
+    declared: &'d BTreeMap<String, FieldType>,
+) -> Option<(&'d str, &'d FieldType, Option<&'a str>, usize, bool)> {
+    if let Some((name, ty, joined)) = field_flag(flag, declared) {
+        let (word, used) = match (joined, next) {
+            (Some(word), _) => (Some(word), 1),
+            (None, Some(word)) if !word.starts_with("--") => (Some(word), 2),
+            _ => (None, 1),
+        };
+        return Some((name, ty, word.filter(|w| !w.trim().is_empty()), used, false));
+    }
+    let (pair, used) = if flag == "--field" {
+        (next.filter(|w| !w.starts_with("--"))?, 2)
+    } else {
+        (flag.strip_prefix("--field=")?, 1)
+    };
+    let (raw_name, raw_val) = pair.split_once('=')?;
+    let (name, ty) = declared
+        .iter()
+        .find(|(d, _)| d.eq_ignore_ascii_case(raw_name))?;
+    Some((
+        name,
+        ty,
+        (!raw_val.trim().is_empty()).then_some(raw_val),
+        used,
+        true,
+    ))
+}
+
+/// The teaching note emitted when `--field <name>=<value>` is accepted for a declared field.
+pub(super) fn field_repair_note(name: &str, value: &str) -> String {
+    let clipped = super::read::clipped(value);
+    format!("read `--field {name}={clipped}` as `--{name} {clipped}`")
+}
+
 /// Consume one declared field flag and its value, using the same rules for add and promote.
 pub(super) fn consume_field_flag(
     fields: &mut Map<String, Value>,
@@ -572,14 +613,14 @@ pub(super) fn consume_field_flag(
     declared: &BTreeMap<String, FieldType>,
     notes: &mut Vec<String>,
 ) -> Option<usize> {
-    let (name, ty, joined) = field_flag(flag, declared)?;
-    let (word, used) = match (joined, next) {
-        (Some(word), _) => (Some(word), 1),
-        (None, Some(word)) if !word.starts_with("--") => (Some(word), 2),
-        _ => (None, 1),
-    };
-    match word.filter(|w| !w.trim().is_empty()) {
-        Some(word) => take_field(fields, name, ty, word, notes),
+    let (name, ty, word, used, via_field_flag) = parse_field_flag(flag, next, declared)?;
+    match word {
+        Some(word) => {
+            take_field(fields, name, ty, word, notes);
+            if via_field_flag {
+                notes.push(field_repair_note(name, word));
+            }
+        }
         None => notes.push(no_value_note(&format!("--{name}"))),
     }
     Some(used)
@@ -716,6 +757,18 @@ fn add_args(
                     notes,
                 ) {
                     i += used;
+                } else if arg == "--field" || arg.starts_with("--field=") {
+                    if declared.is_empty() {
+                        return Err(
+                            "`--field` cannot set a field: this collection declares no fields"
+                                .into(),
+                        );
+                    }
+                    let names: Vec<String> = declared.keys().map(|n| format!("--{n}")).collect();
+                    return Err(format!(
+                        "`--field` requires a declared field as `--<field> <value>` (declared: {})",
+                        names.join(", ")
+                    ));
                 } else {
                     rest.push(arg);
                     i += 1;
@@ -1903,7 +1956,8 @@ async fn file(
 }
 
 /// A hint naming the exact `--<field> <value>` flag for each missing required field, or `None`
-/// when none are missing. Shared by `add` and `promote` so callers never guess `--field k=v`.
+/// when none are missing. Shared by `add` and `promote` so callers learn the canonical
+/// `--<field> <value>` form.
 pub(super) fn required_field_flag_hint(
     missing: &[crate::librarian::lifecycle::entry::EntryProblem],
 ) -> Option<String> {
@@ -5141,6 +5195,84 @@ mod tests {
         obj.insert("fields".into(), json!({"revisit_by": "2026-12-30"}));
         let (a, _) = notes_of(&["--revisit_by", "2026-12-31"]);
         assert!(merge_field_flags(&mut obj, a.fields).is_err());
+    }
+
+    #[test]
+    fn add_accepts_field_equals_repair_and_teaches_the_field_flag() {
+        let declared = BTreeMap::from([(
+            "severity".to_string(),
+            FieldType::Enum(vec!["low".into(), "med".into(), "high".into()]),
+        )]);
+        for args in [
+            vec!["--title", "T", "--field", "severity=high"],
+            vec!["--title", "T", "--field=severity=high"],
+        ] {
+            let mut notes = Vec::new();
+            let a = add_args(&strings(&args), &declared, &mut notes).unwrap();
+            assert_eq!(a.fields.get("severity"), Some(&json!("high")), "{args:?}");
+            assert_eq!(
+                notes,
+                ["read `--field severity=high` as `--severity high`"],
+                "{args:?}"
+            );
+        }
+        // Empty value after `=` emits a no-value note for the resolved field.
+        let mut notes = Vec::new();
+        let a = add_args(
+            &strings(&["--title", "T", "--field", "severity="]),
+            &declared,
+            &mut notes,
+        )
+        .unwrap();
+        assert!(a.fields.get("severity").is_none());
+        assert_eq!(notes, [no_value_note("--severity")]);
+    }
+
+    #[test]
+    fn add_prefers_a_declared_field_named_field_over_the_field_repair() {
+        let declared = BTreeMap::from([("field".to_string(), FieldType::Scalar)]);
+        let mut notes = Vec::new();
+        let a = add_args(
+            &strings(&["--title", "T", "--field", "alpha"]),
+            &declared,
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(a.fields.get("field"), Some(&json!("alpha")));
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn add_refuses_unknown_or_malformed_field_flag() {
+        let declared = BTreeMap::from([
+            (
+                "severity".to_string(),
+                FieldType::Enum(vec!["low".into(), "high".into()]),
+            ),
+            ("tool".to_string(), FieldType::Scalar),
+        ]);
+        for args in [
+            vec!["--title", "T", "--field", "bogus=high"],
+            vec!["--title", "T", "--field", "severity"],
+            vec!["--title", "T", "--field=severity"],
+            vec!["--title", "T", "--field"],
+        ] {
+            let mut notes = Vec::new();
+            let err = add_args(&strings(&args), &declared, &mut notes).unwrap_err();
+            assert!(
+                err.contains("--severity") && err.contains("--tool"),
+                "{args:?}: {err}"
+            );
+        }
+        let empty = BTreeMap::new();
+        let mut notes = Vec::new();
+        let err = add_args(
+            &strings(&["--title", "T", "--field", "severity=high"]),
+            &empty,
+            &mut notes,
+        )
+        .unwrap_err();
+        assert!(err.contains("declares no fields"), "{err}");
     }
 
     #[tokio::test]

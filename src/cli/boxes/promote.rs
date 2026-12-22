@@ -2338,6 +2338,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn promote_accepts_field_equals_repair_and_teaches_the_field_flag() {
+        let r = boxes();
+        r.write(
+            "docs/boxes/t/t/readme.md",
+            "---\ntitle: T\nlifetime: ledger\nentry_kinds: [lesson]\n\
+         statuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n\
+         \x20 severity: {type: enum, values: [med, high], required: true}\n---\n",
+        );
+        let door = PromoteDoor::new(&r);
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to", "t", "--field", "severity=high"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("note: read `--field severity=high` as `--severity high`"),
+            "{out:?}"
+        );
+        let calls = door.calls.lock().unwrap();
+        let create = calls
+            .iter()
+            .find(|call| call["action"] == "create")
+            .unwrap();
+        assert_eq!(create["extra"], json!({"severity": "high"}));
+    }
+
+    #[tokio::test]
     async fn promote_to_a_box_that_refuses_the_entry_leaves_the_source_byte_identical() {
         let r = boxes();
         let before = text_of(&r, SRC);
