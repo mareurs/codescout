@@ -57,7 +57,7 @@
  {
   "name": "memory cite",
   "expect": "OK",
-  "bullet": "- glossary - memory:domain-glossary - \"Workspace Domain Glossary\""
+  "bullet": "- glossary - memory:domain-glossary - \"Shared across all 5 language fixture libraries\""
  },
  {
   "name": "absolute path of this checkout, right line",

@@ -9,7 +9,7 @@ RUNS.json is a list of {"item", "arm", "brief"}. Stdout is one JSON object per r
 What it grades, per Evidence bullet (a line that starts with "-", "*" or "1." in the Evidence section):
   - quotes: every double-quoted string, after the escape backslash-quote is unescaped, cut at "..." and at the single
     character U+2026 into segments; a segment of 10 characters or more (after normalization) is a quote to check;
-  - cites: [[key]] (a box entry file under docs/boxes), memory:<topic> (a file under .codescout/memories),
+  - cites: [[key]] (a box entry file under docs/boxes), memory:<topic> (a file under .codescout/memories or docs/boxes/memories),
     and every path that ends in a known extension, with an optional :N or :N-M;
   - the bullet is OK when it has at least one quote segment, at least one resolved cite, and every segment occurs
     in the normalized text of the resolved cites of that bullet. A path:N cite reads lines N-3 to M+3; a path with no
@@ -42,6 +42,7 @@ COMMENT = re.compile(r"^\s*(?://[/!]?|#+|\*|--)\s?")
 PATH = re.compile(r"(?<![\w/.\[-])((?:[\w.-]+/)*[\w.-]+\.(?:rs|md|mjs|py|toml|json|jsonl|sh|txt|yml|yaml|ts|js))(?::(\d+)(?:-(\d+))?)?")
 KEY = re.compile(r"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]")
 MEMORY = re.compile(r"memory:([\w/-]+)")
+MEMORY_ROOTS = (".codescout/memories", "docs/boxes/memories")
 QUOTE = re.compile(r'"((?:[^"\\]|\\.)+)"')
 LABELS = ("Known", "Contradictions", "Not searched / empty", "Filed")
 ESC = '\\"'
@@ -86,7 +87,8 @@ def resolve(bullet, whole=False):
         if files:
             texts.append(norm(read_lines(files[0])))
     for m in MEMORY.finditer(bullet):
-        files = [f for f in glob.glob(".codescout/memories/**/%s.md" % m.group(1), recursive=True) if "/.history/" not in f]
+        files = [f for root in MEMORY_ROOTS for f in glob.glob("%s/**/%s.md" % (root, m.group(1)), recursive=True)
+                 if "/.history/" not in f]
         if files:
             texts.append(norm(read_lines(files[0])))
     for m in PATH.finditer(bullet):
