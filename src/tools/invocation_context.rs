@@ -223,6 +223,25 @@ tokio::task_local! {
     static INVOCATION: NativeInvocation;
 }
 
+impl NativeInvocation {
+    /// The root conversation of an agy call, `Some(None)` when its ids do not parse; `None` for
+    /// every other caller.
+    pub(crate) fn agy_root(&self) -> Option<Option<&str>> {
+        match self {
+            Self::Agy(ids) => Some(ids.as_ref().map(|ids| ids.root_id.as_str())),
+            _ => None,
+        }
+    }
+}
+
+/// [`NativeInvocation::agy_root`] of the call being served.
+pub(crate) fn current_agy_root() -> Option<Option<String>> {
+    INVOCATION
+        .try_with(|identity| identity.agy_root().map(|root| root.map(str::to_owned)))
+        .ok()
+        .flatten()
+}
+
 pub(crate) async fn scope<F: Future>(identity: NativeInvocation, future: F) -> F::Output {
     INVOCATION.scope(identity, future).await
 }
@@ -538,6 +557,25 @@ mod tests {
             ] {
                 assert_eq!(var(&command, name), None, "{name}: {pairs:?}");
             }
+        }
+    }
+
+    // A doc or memory write stamps its author while the call is served: in an agy call that is the
+    // agy root, never an id of the server's environment.
+    // mutation: `resolve_actor` reads the environment in an agy call.
+    #[tokio::test]
+    async fn the_actor_of_an_agy_call_is_its_agy_root() {
+        for (root, actor) in [
+            (serde_json::json!("agy-root"), "codescout:agy-root"),
+            (serde_json::json!(""), "codescout:anonymous"),
+        ] {
+            let meta = serde_json::json!({
+                "antigravity.google/conversation_id": "agy-child",
+                "antigravity.google/root_conversation_id": root,
+            });
+            let identity = NativeInvocation::from_meta(meta.as_object(), None);
+            let got = scope(identity, async { crate::session_key::resolve_actor() }).await;
+            assert_eq!(got, actor);
         }
     }
 

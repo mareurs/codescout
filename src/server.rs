@@ -1372,6 +1372,7 @@ impl CodeScoutServer {
         name: &str,
         input: &Value,
         override_root: Option<&std::path::Path>,
+        agy: Option<Option<&str>>,
     ) -> std::result::Result<
         std::result::Result<Option<crate::agent::WriteGuard>, CallToolResult>,
         McpError,
@@ -1418,9 +1419,7 @@ impl CodeScoutServer {
         };
         let session = crate::session_key::resolve(
             std::env::var("CODESCOUT_SESSION_ID").ok(),
-            crate::session_key::HARNESS_SESSION_VARS
-                .iter()
-                .filter_map(|v| std::env::var(v).ok().map(|val| (*v, val))),
+            crate::session_key::caller_ids(agy),
         );
         let holder = format!("codescout:{} {name}", session.id().unwrap_or("anonymous"));
         // `doc` is no MCP tool: a `memory` write that names a `box` reaches the `doc` writers
@@ -2606,9 +2605,14 @@ impl CodeScoutServer {
                 .ok()
         };
 
-        let recorded_session = serving_session
-            .clone()
-            .unwrap_or_else(|| self.cc_session_id.clone());
+        // An agy call whose ids do not parse has no session: the construction-time id is the one
+        // of the shell that started agy, so the server's own id, which names no session, is kept.
+        let recorded_session = match native.agy_root() {
+            Some(None) => self.session_id.clone(),
+            _ => serving_session
+                .clone()
+                .unwrap_or_else(|| self.cc_session_id.clone()),
+        };
         let recorder = UsageRecorder::new(
             self.agent.clone(),
             self.debug,
@@ -2639,6 +2643,7 @@ impl CodeScoutServer {
                 &req.name,
                 &input_for_record,
                 ctx.workspace_override.as_deref(),
+                native.agy_root(),
             )
             .await
         {
@@ -16929,6 +16934,47 @@ mod guide_hint_tests {
                 )
                 .unwrap();
         assert_eq!(recorded, "agy-root");
+
+        let mut req = CallToolRequestParams::new("run_command")
+            .with_arguments(json!({ "command": "true" }).as_object().unwrap().clone());
+        let mut meta = rmcp::model::Meta::new();
+        meta.insert("antigravity.google/conversation_id".into(), json!(7));
+        req.meta = Some(meta);
+        server
+            .call_tool_inner(req, None, None, tokio_util::sync::CancellationToken::new())
+            .await
+            .expect("dispatch ok");
+        let recorded: String =
+            rusqlite::Connection::open(dir.path().join(".codescout").join("usage.db"))
+                .unwrap()
+                .query_row(
+                    "SELECT cc_session_id FROM tool_calls ORDER BY id DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        assert_eq!(
+            recorded, server.session_id,
+            "an unreadable agy id must not be recorded as the inherited Claude id"
+        );
+
+        // mutation: the lock holder reads the server's environment in an agy call.
+        let guard = server
+            .acquire_write_guard_if_writing(
+                "create_file",
+                &json!({ "path": "a.txt", "content": "" }),
+                Some(dir.path()),
+                Some(Some("agy-root")),
+            )
+            .await
+            .expect("no protocol error")
+            .expect("the lock is free");
+        let holder = std::fs::read_to_string(crate::agent::holder_record_path(dir.path())).unwrap();
+        assert!(
+            holder.ends_with("codescout:agy-root create_file"),
+            "{holder}"
+        );
+        drop(guard);
     }
 
     /// The wiring for `docs/issues/archive/2026-08-31-post-compact-clears-the-ledger-with-no-compaction-check.md`:

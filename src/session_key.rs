@@ -112,6 +112,19 @@ pub(crate) fn harness_ids(var: impl Fn(&str) -> Option<String>) -> Vec<(&'static
     }
 }
 
+/// The harness ids of a caller. An agy call names itself in `_meta`
+/// (`NativeInvocation::agy_root`), so the ids in this server's environment are another
+/// session's; any other caller has the [`harness_ids`] of the environment.
+pub(crate) fn caller_ids(agy: Option<Option<&str>>) -> Vec<(&'static str, String)> {
+    match agy {
+        Some(root) => root
+            .map(|id| ("ANTIGRAVITY_CONVERSATION_ID", id.to_string()))
+            .into_iter()
+            .collect(),
+        None => harness_ids(|name| std::env::var(name).ok()),
+    }
+}
+
 /// The session a CLI process works for, from [`harness_ids`] of its own environment; `None`
 /// outside a harness session.
 pub(crate) fn harness_session_id() -> Option<String> {
@@ -124,9 +137,10 @@ pub(crate) fn harness_session_id() -> Option<String> {
 /// 'unknown' is reserved for writers that did not identify themselves at all
 /// (foreign processes), and the distinction is the forensic value.
 pub(crate) fn resolve_actor() -> String {
+    let agy = crate::tools::invocation_context::current_agy_root();
     let key = resolve(
         std::env::var("CODESCOUT_SESSION_ID").ok(),
-        harness_ids(|name| std::env::var(name).ok()),
+        caller_ids(agy.as_ref().map(Option::as_deref)),
     );
     match key.id() {
         Some(id) => format!("codescout:{id}"),
