@@ -13,6 +13,14 @@ status_since: 2026-12-22
 tool: edit_code
 ---
 
+**What happens:** `edit_code` on a Rust file fails with `mux startup failed for rust: ... No such file or directory`. The answer carries two hints: the right one ("`rust-analyzer` was not found on PATH") and then one about an orphaned Kotlin LSP (`fuser <kotlin-lsp-home>/.../rocks/*/LOCK`), which does not apply.
+
+**Measured 2026-12-24 (`.codescout/usage.db`, `tool_calls`, `err_family='mux_startup_fail'`, `edit_code` on `.rs` paths, 2026-12-20 to 2026-12-23):** 7 failures in 3 sessions, beside 9 successes in 4 other sessions.
+
+**Cause on this machine (checked 2026-12-24):** `rust-analyzer` is installed (a rustup component), and its only launcher is `/usr/lib/rustup/bin/rust-analyzer`, which `/etc/profile.d/rustup.sh` puts on PATH for a login shell. Of 12 running `codescout start` processes, 10 had a PATH without that folder. `~/.cargo/bin` holds no `rust-analyzer` shim.
+
+**Two separate things to fix:** (1) the machine: a launcher in a folder that every session has on PATH; (2) codescout: the Kotlin hint must appear only for a Kotlin server.
+
 ## Evidence (auto)
 
-- row 504695 · edit_code · mux_startup_fail · 2026-12-22 07:57:39.148 · mux startup failed for rust: mux process failed to start: Error: failed to spawn LSP server: rust-analyzer Caused by: No such file or directory (os error 2) — hint: The language server `rust-analyzer`
+- row 504695 · edit_code · mux_startup_fail · 2026-12-22 07:57:39.148 · mux startup failed for rust: mux process failed to start: Error: failed to spawn LSP server: rust-analyzer Caused by: No such file or directory (os error 2)
