@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: A review base recorded before dispatch silently widened to three peers' commits — and one git identity means `%an` cannot separate them
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-23 open -> landed codescout:168eeee2-0dad-42e3-b499-e332aecc7bf6'
 severity: high
-status_since: 2026-12-17
+status_since: 2026-12-23
 ---
 
 ## F-47 — A review base recorded before dispatch silently widened to three peers' commits — and one git identity means `%an` cannot separate them
@@ -16,7 +17,7 @@ status_since: 2026-12-17
 
 **Severity:** high — would have spent an Opus review seat on three other sessions' diffs and returned Important findings against work the task never touched, which I would then have routed into a fix loop aimed at the wrong implementer.
 
-**Status:** open
+**Status:** landed — claude-plugins `a9d72529` adds the rule to `codescout-companion:reconnaissance`: a review takes its base from the commits of the dispatch, `<first>^ <last>`, and replaces the recorded `BASE` of the SDD skill. Live after the next companion release. The text of `superpowers:subagent-driven-development` is unchanged.
 
 **Observed:** The SDD skill prescribes recording `BASE = git rev-parse HEAD` *before* dispatching an implementer, and warns explicitly against `HEAD~1` because it "silently drops all but the last commit of a multi-commit task". Both halves are correct — and on a shared checkout the guard **inverts**.
 

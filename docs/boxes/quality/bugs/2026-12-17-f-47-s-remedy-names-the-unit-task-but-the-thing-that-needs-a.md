@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: F-47's remedy names the unit "task", but the thing that needs a base is the DISPATCH — so a fix round re-uses the implementation commit and widens 14×
 created: 2026-12-17
 entry_kind: bug
 log:
 - '2026-12-17 open created codescout:28c74d07-82b2-4a16-82e4-2beddb82a7ad'
+- '2026-12-23 open -> landed codescout:168eeee2-0dad-42e3-b499-e332aecc7bf6'
 severity: high
-status_since: 2026-12-17
+status_since: 2026-12-23
 ---
 
 ## F-48 — F-47's remedy names the unit "task", but the thing that needs a base is the DISPATCH — so a fix round re-uses the implementation commit and widens 14×
@@ -16,7 +17,7 @@ status_since: 2026-12-17
 
 **Severity:** high — the same counterfactual as `prompt-surface-measurement-session-log:F-47`, deliberately rated the same: an Opus review seat spent on ten other commits, returning Important findings against work the dispatch never touched, which the controller then routes into a fix loop aimed at the wrong author.
 
-**Status:** open
+**Status:** landed — claude-plugins `a9d72529` adds the rule to `codescout-companion:reconnaissance`: a review takes its base from the commits of the dispatch, `<first>^ <last>`, and replaces the recorded `BASE` of the SDD skill. Live after the next companion release. The text of `superpowers:subagent-driven-development` is unchanged.
 
 **Observed:** `prompt-surface-measurement-session-log:F-47`'s remedy reads *"derive the base from the task's own first commit after the fact — `<first-task-sha>^`"*. I wrote that remedy into Plan 2's stop-and-resume note as the range `cb6aed69..aab0c4ef`, annotated *"that range is the fix commit's true parent → head"*, and cited [[knowledge-log-prompt-surface-measurement-session-log:F-47]] in the same sentence as the reason. **The annotation is false.** `aab0c4ef`'s parent is `dde26886`; `cb6aed69` is Plan 2's *implementation* commit, ten commits earlier.
 
