@@ -12,7 +12,7 @@ log:
 status_since: 2026-12-13
 ---
 
-**Holds:** The bullet: read the memory topics that match the task; architecture, gotchas and conventions usually pay off.
+**Holds:** Two bullets: read memories for the task via `codescout box memories` when present; fall back to `memory(action="list")` then `read` for topic stores (split so withholding `memory` keeps the box line).
 
 **Part of:** [[2026-12-13-a-session-reads-the-text-of-its-opening-guide-whole-short-or]]
 

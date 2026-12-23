@@ -1,2 +1,2 @@
-- Read the memory topics that match your task (`memory(action="read", topic=…)`).
-  `architecture`, `gotchas` and `conventions` usually pay off.
+- Read memories for your task (`codescout box memories` when present).
+- Topic store: `memory(action="list")`, then `read` matching topics.

@@ -3060,6 +3060,42 @@ mod tests {
         assert!(!short.contains("project-activation-bootstrap"), "{short}");
     }
 
+    /// ADR 2026-12-21: the session opener and restart reminder prefer `codescout box memories`,
+    /// keep `memory(action="list")` only as the topic-store fallback, name no deleted hardcoded
+    /// topic (`architecture`, `gotchas`, `conventions`), and keep the box line when `memory` is
+    /// withheld.
+    #[test]
+    fn the_openers_prefer_the_memories_box_and_keep_the_box_line_under_withholding() {
+        let full = crate::prompts::topic_body("project-activation-bootstrap").unwrap();
+        let reminder = crate::prompts::REMINDER_OPENING_BODY.as_str();
+        for (label, text) in [("bootstrap", full), ("reminder", reminder)] {
+            assert!(
+                text.contains("codescout box memories"),
+                "{label} must prefer `codescout box memories`: {text}"
+            );
+            assert!(
+                text.contains(r#"memory(action="list")"#),
+                "{label} must keep `memory(action=\"list\")` for topic-store repos: {text}"
+            );
+            for deleted in ["architecture", "gotchas", "conventions"] {
+                assert!(
+                    !text.contains(deleted),
+                    "{label} still hardcodes deleted topic {deleted:?}: {text}"
+                );
+            }
+        }
+        let withheld = [String::from("memory")];
+        let cut = crate::prompts::withhold::withhold_prose(full, &withheld);
+        assert!(
+            cut.contains("codescout box memories"),
+            "withholding `memory` must not drop `codescout box memories`: {cut}"
+        );
+        assert!(
+            !cut.contains("memory("),
+            "withholding `memory` must cut the topic-store fallback: {cut}"
+        );
+    }
+
     /// Pin the usage and safety details in the scripting reference.
     #[test]
     fn scripting_guide_carries_its_required_content_within_its_size_cap() {
