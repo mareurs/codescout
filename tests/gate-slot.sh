@@ -2501,6 +2501,7 @@ if command -v sccache >/dev/null 2>&1 && command -v ss >/dev/null 2>&1; then
     ah_pid() { ss -H -ltnp "sport = :$AH_PORT" 2>/dev/null | sed -n 's/.*users:(("sccache",pid=\([0-9]*\),.*/\1/p' | head -n 1; }
     ah_tmp() { tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | sed -n 's/^TMPDIR=//p'; }
     ah_scc() { env SCCACHE_SERVER_PORT="$AH_PORT" SCCACHE_DIR="$AH_CACHE" "$@"; }
+    AH_LOG="$WORK/ah-server.log"
     ah_fix() { # ah_fix <tag> <command word> [VAR=value ...]: the helper alone, in the TMPDIR $WORK/ah-ok
         local tag="$1" word="$2"; shift 2
         ah_scc CODESCOUT_SCCACHE_PREFLIGHT=on TMPDIR="$WORK/ah-ok" "$@" bash -c '. "$1"; sccache_server_fix "$2"' _ "$AH_POOLSH" "$word" > "$WORK/out-$tag" 2>&1
@@ -2527,6 +2528,19 @@ if command -v sccache >/dev/null 2>&1 && command -v ss >/dev/null 2>&1; then
     ah_scc sccache --stop-server >/dev/null 2>&1; ah_fix ah3 cargo
     eq "AH3 with no server one is started" "$([ -n "$(ah_pid)" ] && echo up)" "up"
     eq "AH3 under the TMPDIR of the caller" "$(ah_tmp "$(ah_pid)")" "$WORK/ah-ok"
+
+    # A server that goes away mid-request fails the client with `Failed to read response header` and leaves no
+    # trace. The server the helper starts keeps a log of its starts and stops, under HOME unless the caller names one.
+    ah_scc sccache --stop-server >/dev/null 2>&1; rm -rf "$WORK/ah-home"; mkdir -p "$WORK/ah-home/.cache"
+    ah_fix ah7 cargo HOME="$WORK/ah-home"; ah_scc sccache --stop-server >/dev/null 2>&1; sleep 1
+    eq "AH7 the started server logs its start under HOME" "$(grep -c 'server started' "$WORK/ah-home/.cache/sccache-server.log" 2>/dev/null)" "1"
+    eq "AH7 and its stop" "$(grep -c 'shutting down due to' "$WORK/ah-home/.cache/sccache-server.log" 2>/dev/null)" "1"
+    ah_fix ah8 cargo SCCACHE_ERROR_LOG="$AH_LOG"; ah_scc sccache --stop-server >/dev/null 2>&1; sleep 1
+    eq "AH8 a log the caller names is used" "$(grep -c 'server started' "$AH_LOG" 2>/dev/null)" "1"
+    # sccache refuses to start when it cannot open its log, so a log that cannot be written is left out.
+    ah_scc sccache --stop-server >/dev/null 2>&1; rm -rf "$WORK/ah-nocache"; mkdir -p "$WORK/ah-nocache"
+    ah_fix ah9 cargo HOME="$WORK/ah-nocache"
+    eq "AH9 a log that cannot be written does not stop the server from starting" "$([ -n "$(ah_pid)" ] && echo up)" "up"
 
     ah_broken; ah_fix ah4a sh
     eq "AH4 a command that is not cargo leaves a broken server" "$(ah_pid)" "$AH_OLD"

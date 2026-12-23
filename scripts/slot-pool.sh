@@ -1214,6 +1214,19 @@ tmp_marker_above() {
 # replaces the config value) is unset or names sccache, and CODESCOUT_SCCACHE_PREFLIGHT is not `off`. The
 # port is SCCACHE_SERVER_PORT or 4226. A server of another user, or one whose environment cannot be read, is
 # left alone. Always returns 0: it is a courtesy, never a reason to fail a run.
+# The server it starts appends its starts and stops to SCCACHE_ERROR_LOG (default ~/.cache/sccache-server.log):
+# a server stopped while a client waits fails that client with `Failed to read response header`, and a server
+# with no log leaves no record of when it went. SCCACHE_LOG and SCCACHE_ERROR_LOG set by the caller win.
+# sccache does not start when it cannot open its log, so a log that cannot be written is left out.
+sccache_server_start() {
+    local log="${SCCACHE_ERROR_LOG-${HOME:-}/.cache/sccache-server.log}"
+    if { : >> "$log"; } 2>/dev/null; then
+        SCCACHE_ERROR_LOG="$log" SCCACHE_LOG="${SCCACHE_LOG-sccache::server=info}" sccache --start-server >/dev/null 2>&1
+    else
+        (unset SCCACHE_ERROR_LOG; sccache --start-server) >/dev/null 2>&1
+    fi
+}
+
 sccache_server_fix() {
     [ "${CODESCOUT_SCCACHE_PREFLIGHT:-on}" = off ] && return 0
     [ "$(basename -- "${1:-}")" = cargo ] || return 0
@@ -1222,13 +1235,13 @@ sccache_server_fix() {
     local port="${SCCACHE_SERVER_PORT:-4226}" pid tmp
     pid=$(ss -H -ltnp "sport = :$port" 2>/dev/null | sed -n 's/.*users:(("sccache",pid=\([0-9]*\),.*/\1/p' | head -n 1)
     if [ -z "$pid" ]; then
-        sccache --start-server >/dev/null 2>&1
+        sccache_server_start
         return 0
     fi
     tmp=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^TMPDIR=//p' | head -n 1)
     if [ -n "$tmp" ] && [ ! -d "$tmp" ]; then
         sccache --stop-server >/dev/null 2>&1
-        sccache --start-server >/dev/null 2>&1
+        sccache_server_start
         echo "sccache: restarted the server on port $port (pid $pid): its TMPDIR $tmp no longer exists, so every compile through it failed with 'Failed to create temp dir'." >&2
     fi
     return 0
