@@ -1498,7 +1498,7 @@ mod tests {
         );
         assert!(
             s.body.contains(
-                "(a box with only closed entries stays unlisted until then and is removed with nothing added to `expired.log`); an empty box, or a box with only open `plan` entries, goes 1 hour after its newest change, a plan-only box with no line. A Codex session never counts as running, so its box expires this way while the thread runs too, but its plan-only box goes 14 days after its newest change."
+                "(a box with only closed entries stays unlisted until then and is removed with nothing added to `expired.log`); a box with only open `plan` entries goes the same way, with no line; an empty box goes 1 hour after its newest change. A Codex session never counts as running, so its box expires this way while the thread runs too."
             ),
             "{}",
             s.body

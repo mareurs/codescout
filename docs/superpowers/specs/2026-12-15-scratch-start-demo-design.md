@@ -2,6 +2,8 @@
 
 Status: built and released in `codescout-companion` 1.27.3 and 1.27.4. Amended 2026-12-17: the seed runs on every `source`, and the text is longer (see § Amendment 2026-12-17). Small change across two repositories.
 
+**Superseded 2026-12-23** where it says that the hook files an empty plan and that a box with only open plans goes after an hour: the hook files nothing, one start text asks for a plan with its body before the first change of every task, and such a box stays 14 days. Of 54 headless sessions, 0 of 6 saved a plan with the text of this spec and 23 of 24 with the new one (`tests/acceptance/scratch-pointer/plan.py` in `claude-plugins`).
+
 ## Intent and why
 
 A session learns `codescout box scratch` from one paragraph of prose at session start. A simulation on 2026-12-15 (six fresh `claude -p` sessions, sonnet; measurement in the root ledger, key `2026-12-15-scratch-start-text-measured-0-of-6-fresh-claude-p-sessions`) showed that the text reaches the model and is quoted back, yet 0 of 6 sessions ran any `box scratch` command. The Prompt Hamsa audit of the same text (box `prompt-hamsa`, key `2026-12-15-scratch-start-text-the-duty-to-list-an-empty-box-is-moot-the`) names three gaps: no trigger tied to a step of the task, no stated reader, and an end-of-work duty ("list the box") that is moot when the box is empty.

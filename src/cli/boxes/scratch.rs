@@ -587,6 +587,14 @@ impl Scratch<'_> {
                         body = Some(text);
                         i += used;
                     }
+                    "--body" => {
+                        let source = value_of(args, i)?;
+                        notes.push("read `--body` as `--text`".to_string());
+                        let as_text = ["--text".to_string(), source];
+                        let (text, _) = text_of(&as_text, 0, "body", &mut notes, stdin)?;
+                        body = Some(text);
+                        i += 2;
+                    }
                     word if title.is_none() && !word.starts_with('-') => {
                         notes.push(format!("read {word:?} as the title"));
                         title = Some(word.to_string());
@@ -1629,7 +1637,7 @@ pub(super) struct ScratchLine {
 }
 
 /// What the sweep of the root view did with one scratch box. `RemovedPlansOnly`: every open entry
-/// is a `plan`; the box costs a later session nothing and gets no line.
+/// is a `plan`; the box was [`SCRATCH_TTL_DAYS`] old and gets no line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ScratchAction {
     Listed { expires: NaiveDate },
@@ -1647,10 +1655,9 @@ pub(super) enum ScratchAction {
 /// Per box folder (skipping `own`, [`EXPIRED_LOG`] and any name [`resident::check_session_id`]
 /// refuses): a live session's box is left alone; a box with a file changed less than
 /// [`SCRATCH_FRESH_GUARD_SECS`] ago is only listed; a box with no open entry is removed; a box
-/// whose open entries are all `plan` is removed with no line (a plan is neither counted nor
-/// listed), except that of a session the registry cannot vouch for (a Codex thread), which stays
-/// until it is [`SCRATCH_TTL_DAYS`] old; a box with other open entries is listed until its newest
-/// file is that old, then each
+/// whose open entries are all `plan` stays, unlisted, until it is [`SCRATCH_TTL_DAYS`] old, then is
+/// removed with no line (a plan is neither counted nor listed): the session may be resumed and
+/// work on from its plan; a box with other open entries is listed until its newest file is that old, then each
 /// open entry, plans included, gets one line in [`EXPIRED_LOG`] and, only when every line is
 /// written, the box is removed. A box that cannot be read is never removed. A missing or
 /// unreadable `boxes_dir` reports nothing.
@@ -2071,8 +2078,7 @@ fn sweep_one(
     now: SystemTime,
     expire: bool,
 ) -> Option<(usize, ScratchAction)> {
-    let alive = liveness(id);
-    if matches!(alive, Liveness::Live { .. }) {
+    if matches!(liveness(id), Liveness::Live { .. }) {
         return None;
     }
     let dir = boxes_dir.join(id);
@@ -2097,8 +2103,8 @@ fn sweep_one(
     };
     let all = rows(&loaded);
     let open: Vec<_> = all.iter().filter(|row| row.live).collect();
-    // A `plan` is the session's own seed: it costs a later session nothing, so it is not counted
-    // or listed; expiry still names it.
+    // A `plan` is for the session that wrote it: a later session has nothing to do about it, so it is
+    // not counted or listed; expiry still names it.
     let counted = open
         .iter()
         .filter(|row| row.node.meta.entry_kind != PLAN_KIND)
@@ -2116,22 +2122,19 @@ fn sweep_one(
         if !expire {
             return None;
         }
+        // A box with entries stays, unlisted, for the documented 14 days: closed entries and their
+        // reasons stay auditable, and a session resumed the next day finds its open plan. An empty
+        // box (no entries at all) can be removed once past the fresh guard.
         let old = age.unwrap_or_default().as_secs() >= SCRATCH_TTL_DAYS * 86_400;
-        if open.is_empty() {
-            // Keep boxes with closed entries unlisted until the 14-day TTL so closed entries and
-            // their close reasons remain auditable for the documented retention window. An empty
-            // box (no entries at all) can be removed once past the fresh guard.
-            if !all.is_empty() && !old {
-                return None;
-            }
-            return Some((0, remove_box(&dir, ScratchAction::RemovedTerminal)));
-        }
-        // Plans only. A session the registry cannot vouch for (a Codex thread) may still run and
-        // use its plan: its box stays, unlisted, until it is `SCRATCH_TTL_DAYS` old.
-        if alive != Liveness::Dead && !old {
+        if !all.is_empty() && !old {
             return None;
         }
-        return Some((0, remove_box(&dir, ScratchAction::RemovedPlansOnly)));
+        let done = if open.is_empty() {
+            ScratchAction::RemovedTerminal
+        } else {
+            ScratchAction::RemovedPlansOnly
+        };
+        return Some((0, remove_box(&dir, done)));
     }
     if age.unwrap_or_default().as_secs() < SCRATCH_TTL_DAYS * 86_400 {
         return Some((count, ScratchAction::Listed { expires }));
@@ -3598,6 +3601,33 @@ mod tests {
         }
     }
 
+    // mutation: `add` ignores `--body` and files the entry with no text, or takes it with no note.
+    #[tokio::test]
+    async fn scratch_add_reads_body_as_text_body() {
+        let t = T::new();
+        // `-` is stdin, words are the text; the flag after either is still read.
+        for (source, title) in [("-", "From stdin"), ("**Goal:** x", "Inline")] {
+            let args = ["add", "--body", source, "--kind", "plan", "--title", title];
+            let out = t
+                .call_json_stdin(&session("s-1"), &args, "**Goal:** x\n")
+                .await;
+            assert_eq!(out.code, 0, "{out:?}");
+            let v: Value = serde_json::from_str(&out.stdout).unwrap();
+            let notes = v["notes"].to_string();
+            assert!(notes.contains("read `--body` as `--text`"), "{v}");
+            assert!(!notes.contains("ignored"), "{v}");
+            let key = v["key"].as_str().unwrap();
+            let text = std::fs::read_to_string(t.entry_path("s-1", key)).unwrap();
+            assert!(text.contains(&format!("title: {title}\n")), "{text}");
+            assert!(text.contains("entry_kind: plan\n"), "{text}");
+            assert!(text.trim_end().ends_with("\n**Goal:** x"), "{text}");
+        }
+        let out = t
+            .call(&session("s-1"), &["add", "--title", "Q", "--body"], "")
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+    }
+
     // mutation: a lone `--text` that is JSON, a path or a flag is read as the text.
     #[tokio::test]
     async fn scratch_refuses_a_lone_text_that_two_readings_fit_and_writes_nothing() {
@@ -4795,27 +4825,17 @@ mod expiry_tests {
         assert!(!e.dir("s-empty").exists());
     }
 
-    // mutation: count a plan as open, or report the removal of a plan-only box.
+    // mutation: remove a dead session's plan-only box before its 14 days, or list it.
     #[tokio::test]
-    async fn a_dead_box_with_only_a_plan_is_removed_without_a_line() {
+    async fn a_dead_sessions_plan_only_box_stays_until_14_days_and_has_no_line() {
         let e = E::new();
         e.add_kind("s-1", "plan", "P").await;
-        e.age("s-1", 2 * 3_600);
-        let lines = e.sweep(None, &dead);
-        assert_eq!(
-            lines,
-            [ScratchLine {
-                session: "s-1".into(),
-                open: 0,
-                action: ScratchAction::RemovedPlansOnly,
-            }]
-        );
-        assert!(!e.dir("s-1").exists());
-        assert_eq!(scratch_text(&lines), "");
-        assert!(
-            !e.boxes().join(EXPIRED_LOG).exists(),
-            "a plan-only box drops nothing"
-        );
+        for age in [2 * 3_600, 14 * DAY - 1] {
+            e.age("s-1", age);
+            let lines = e.sweep(None, &dead);
+            assert!(lines.is_empty(), "{age}: {lines:?}");
+            assert!(e.dir("s-1").is_dir(), "{age}");
+        }
     }
 
     // mutation: count a plan in `open`, or drop a box with a plan and another open entry.
@@ -4868,16 +4888,18 @@ mod expiry_tests {
         assert_eq!(got, want);
     }
 
-    // mutation: remove a plan-only box of a session whose liveness is unknown (a Codex thread) an
-    // hour after its last write, or list it.
+    // mutation: remove a plan-only box of a session whose liveness is unknown (a Codex thread)
+    // before its 14 days, or list it.
     #[tokio::test]
     async fn an_unknown_sessions_plan_only_box_stays_and_has_no_line() {
         let e = E::new();
         e.add_kind("s-1", "plan", "P").await;
-        e.age("s-1", 2 * 3_600);
-        let lines = e.sweep(None, &|_: &str| Liveness::Unknown);
-        assert!(lines.is_empty(), "{lines:?}");
-        assert!(e.dir("s-1").is_dir());
+        for age in [2 * 3_600, 14 * DAY - 1] {
+            e.age("s-1", age);
+            let lines = e.sweep(None, &|_: &str| Liveness::Unknown);
+            assert!(lines.is_empty(), "{age}: {lines:?}");
+            assert!(e.dir("s-1").is_dir(), "{age}");
+        }
     }
 
     // mutation: keep an unknown session's plan-only box past 14 days, or write expired.log for it.
@@ -4901,10 +4923,10 @@ mod expiry_tests {
 
     // mutation: route a dead session's old plan-only box to the expiry log.
     #[tokio::test]
-    async fn a_dead_sessions_plan_only_box_15_days_old_is_removed_silently() {
+    async fn a_dead_sessions_plan_only_box_14_days_old_is_removed_silently() {
         let e = E::new();
         e.add_kind("s-1", "plan", "P").await;
-        e.age("s-1", 15 * DAY);
+        e.age("s-1", 14 * DAY);
         let lines = e.sweep(None, &dead);
         assert_eq!(
             lines,
@@ -4936,7 +4958,7 @@ mod expiry_tests {
         for n in 1..=30 {
             let id = format!("s-{n:02}");
             e.add_kind(&id, "plan", "P").await;
-            e.age(&id, 2 * 3_600);
+            e.age(&id, 15 * DAY);
         }
         let lines = e.sweep(None, &dead);
         assert_eq!(lines.len(), 30, "{lines:?}");
@@ -5988,21 +6010,14 @@ mod promote_dead_tests {
         assert_eq!(p.status("gone-1", &plan), "open");
         assert_eq!(p.filed("quality/frictions").len(), 1);
         // The mark of the friction changed a file of the box: the same view leaves it alone (the
-        // one-hour guard), and a view an hour later finds a plan and terminal entries only.
+        // one-hour guard), and a view an hour later finds a plan and terminal entries only: the box
+        // stays, unlisted, for its 14 days.
         let same_view = report_and_expire(&p.boxes(), None, &dead, p.now);
         assert!(same_view.is_empty(), "{same_view:?}");
         p.age("gone-1");
-        let swept = report_and_expire(&p.boxes(), None, &dead, p.now);
-        assert_eq!(
-            swept,
-            [ScratchLine {
-                session: "gone-1".into(),
-                open: 0,
-                action: ScratchAction::RemovedPlansOnly,
-            }]
-        );
-        assert_eq!(scratch_text(&swept), "");
-        assert!(!p.boxes().join("gone-1").exists());
+        let later = report_and_expire(&p.boxes(), None, &dead, p.now);
+        assert!(later.is_empty(), "{later:?}");
+        assert!(p.boxes().join("gone-1").is_dir());
     }
 
     // mutation: count a box with no friction or residual open as a line.
