@@ -1218,12 +1218,16 @@ tmp_marker_above() {
 # a server stopped while a client waits fails that client with `Failed to read response header`, and a server
 # with no log leaves no record of when it went. SCCACHE_LOG and SCCACHE_ERROR_LOG set by the caller win.
 # sccache does not start when it cannot open its log, so a log that cannot be written is left out.
+# The idle limit is the SCCACHE_IDLE_TIMEOUT line of .cargo/config.toml, which says why; one the caller set wins.
 sccache_server_start() {
-    local log="${SCCACHE_ERROR_LOG-${HOME:-}/.cache/sccache-server.log}"
+    local log="${SCCACHE_ERROR_LOG-${HOME:-}/.cache/sccache-server.log}" idle="${SCCACHE_IDLE_TIMEOUT:-}"
+    [ -n "$idle" ] || idle=$(sed -n 's/^SCCACHE_IDLE_TIMEOUT *= *"\([0-9]*\)".*/\1/p' \
+        "$(dirname "${BASH_SOURCE[0]}")/../.cargo/config.toml" 2>/dev/null)
     if { : >> "$log"; } 2>/dev/null; then
-        SCCACHE_ERROR_LOG="$log" SCCACHE_LOG="${SCCACHE_LOG-sccache::server=info}" sccache --start-server >/dev/null 2>&1
+        SCCACHE_IDLE_TIMEOUT="${idle:-600}" SCCACHE_ERROR_LOG="$log" SCCACHE_LOG="${SCCACHE_LOG-sccache::server=info}" \
+            sccache --start-server >/dev/null 2>&1
     else
-        (unset SCCACHE_ERROR_LOG; sccache --start-server) >/dev/null 2>&1
+        (unset SCCACHE_ERROR_LOG; SCCACHE_IDLE_TIMEOUT="${idle:-600}" sccache --start-server) >/dev/null 2>&1
     fi
 }
 

@@ -14,6 +14,13 @@ rustc-wrapper = "sccache"
 # oversubscribed low-core machines (16x on the 4-core VDI) and, under EDR, spawns
 # that many taxed rustc processes fighting for the cores. See WIN-16.
 
+[env]
+# The sccache server counts itself idle from its last NEW request, so with the default of 600 s it stopped in the
+# middle of one long compile and that compile failed (`Failed to read response header`). A plain cargo command
+# starts the server with this value; scripts/slot-pool.sh (sccache_server_start) reads the same line. A value
+# already set in the environment wins.
+SCCACHE_IDLE_TIMEOUT = "7200"
+
 [target.x86_64-unknown-linux-gnu]
 linker = "cc"
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]

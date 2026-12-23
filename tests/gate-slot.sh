@@ -2498,6 +2498,7 @@ if command -v sccache >/dev/null 2>&1 && command -v ss >/dev/null 2>&1; then
     echo 'pub fn f() -> u8 { 7 }' > "$WORK/ah-src/a.rs"
     ah_pid() { ss -H -ltnp "sport = :$AH_PORT" 2>/dev/null | sed -n 's/.*users:(("sccache",pid=\([0-9]*\),.*/\1/p' | head -n 1; }
     ah_tmp() { tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | sed -n 's/^TMPDIR=//p'; }
+    ah_env() { tr '\0' '\n' < "/proc/$2/environ" 2>/dev/null | sed -n "s/^$1=//p"; }
     ah_scc() { env SCCACHE_SERVER_PORT="$AH_PORT" SCCACHE_DIR="$AH_CACHE" "$@"; }
     AH_LOG="$WORK/ah-server.log"
     ah_fix() { # ah_fix <tag> <command word> [VAR=value ...]: the helper alone, in the TMPDIR $WORK/ah-ok
@@ -2539,6 +2540,17 @@ if command -v sccache >/dev/null 2>&1 && command -v ss >/dev/null 2>&1; then
     ah_scc sccache --stop-server >/dev/null 2>&1; rm -rf "$WORK/ah-nocache"; mkdir -p "$WORK/ah-nocache"
     ah_fix ah9 cargo HOME="$WORK/ah-nocache"
     eq "AH9 a log that cannot be written does not stop the server from starting" "$([ -n "$(ah_pid)" ] && echo up)" "up"
+
+    # A server counts itself idle from the last NEW request, not from the last answer. The default limit of 600 s
+    # therefore ended servers in the middle of one long compile of this crate, 10 s after the limit, and the client
+    # failed with `Failed to read response header`. The helper and .cargo/config.toml (for a server that a plain
+    # cargo starts) name one longer limit.
+    ah_scc sccache --stop-server >/dev/null 2>&1; ah_fix ah10 cargo
+    AH_IDLE=$(sed -n 's/^SCCACHE_IDLE_TIMEOUT *= *"\([0-9]*\)".*/\1/p' "$(dirname "$GATE")/../.cargo/config.toml")
+    eq "AH10 the idle limit in .cargo/config.toml is at least an hour" "$([ "${AH_IDLE:-0}" -ge 3600 ] && echo long)" "long"
+    eq "AH10 the started server has that limit" "$(ah_env SCCACHE_IDLE_TIMEOUT "$(ah_pid)")" "${AH_IDLE:-none}"
+    ah_scc sccache --stop-server >/dev/null 2>&1; ah_fix ah11 cargo SCCACHE_IDLE_TIMEOUT=77
+    eq "AH11 a limit the caller names is used" "$(ah_env SCCACHE_IDLE_TIMEOUT "$(ah_pid)")" "77"
 
     ah_broken; ah_fix ah4a sh
     eq "AH4 a command that is not cargo leaves a broken server" "$(ah_pid)" "$AH_OLD"
