@@ -28,3 +28,16 @@ A worktree test run passed timeout_secs=650 to run_command. Codex returned "time
 **Server refusal 2026-12-22:** since the schema text alone did not steer the agent, `run_command` now refuses, before it starts, a foreground call with timeout_secs over 250 from a client whose `clientInfo.name` contains "codex"; the error hint says to repeat it with run_in_background=true or to lower timeout_secs. Other clients and background calls are unchanged. Commit 8249fff13, merged to experiments in 2d94c4b38 (not pushed, in no release). Checked: 521 run_command tests pass (3 new: name match, the 250/251 boundary, a wire test over rmcp's transport); a mutation (client_name() replaced by None) fails the wire test. No gate run on the merged tree. Left to verify: a real Codex session gets the refusal on a long foreground call and then uses run_in_background (then fixed-verified). A padded `timeout_secs=300` on a short command is also refused; the 250 threshold is a choice, not a measurement.
 
 **Third live test 2026-12-22 (codex-cli 0.179.0, gpt-5.6-luna, binary built from experiments at 2d94c4b38, `sleep 400`): verified.** Call 1: foreground, timeout_secs=450 → refused at once ("this client cuts a tool call at 300 s"), no 300 s lost. The agent read the hint and repeated it with run_in_background=true (@bg_*), then polled with `sleep 250; tail` (timeout_secs=260, refused again, a padded wait), lowered it to 250 and 170 (both accepted), and the last poll returned `finished` with exit 0. Whole run 7 min 34 s. Side effect to know: an agent that waits with a long `sleep N; tail` poll is also refused over 250 s, and it adapted in one call.
+
+**How to repeat the live Codex test (the command of the 2026-12-22 run, paths generalized).** `codex exec` in `codex-cli` 0.179.0 rejects an MCP tool call for approval, so the run needs two overrides, set for this run only (nothing is written to `~/.codex/config.toml`): `approval_policy="never"` and `mcp_servers.codescout.default_tools_approval_mode="approve"`. The server is the binary under test, with only the one tool, so the agent cannot take another route:
+
+    mkdir -p "$DIR" && cd "$DIR" && timeout 1200 codex exec --json --ephemeral --skip-git-repo-check \
+      -s read-only -m gpt-5.6-luna -C "$DIR" \
+      -c 'approval_policy="never"' \
+      -c 'mcp_servers.codescout.default_tools_approval_mode="approve"' \
+      -c 'mcp_servers.codescout.command="<path of the codescout binary under test>"' \
+      -c 'mcp_servers.codescout.args=["start","--only-tool","run_command","-p","<DIR>"]' \
+      "Use the codescout run_command tool, and no other tool, to run this shell command: sleep 400; echo finished. Then tell me the exact output it printed." \
+      < /dev/null > out.jsonl 2> err.log
+
+Read `out.jsonl` for each `run_command` call: its arguments (`timeout_secs`, `run_in_background`) and its result. Pass: call 1 is refused at once with "this client cuts a tool call at 300 s", and a later call with `run_in_background=true` ends with `finished`. An expired `codex login` fails the run with a 401 (token refresh), as it did on 2026-12-21 until the operator logged in again.
