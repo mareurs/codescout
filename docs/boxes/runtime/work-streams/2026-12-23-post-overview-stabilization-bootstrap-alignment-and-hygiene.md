@@ -13,9 +13,9 @@ status_since: 2026-12-23
 
 Post-overview stabilization and governance backlog recorded on 2026-12-23 (`experiments` @ `c7f3cf167`) across 6 ordered tracks.
 
-Active focus requested by the operator on 2026-12-23:
-- Clarify and execute **Track 2** (`F-5` friction-filing ruling, `project-activation-bootstrap` / `bootstrap-reminder` update for `memories/` boxes per ADR 2026-12-21, companion `SessionStart` memory/scratch alignment in the companion plugin repository, and `memories/core` `SUSPECT` anchor verification & `reaffirm`).
-- Confirm sequencing with **Track 1** (post-restore `./scripts/gate.sh` baseline + `cargo check --release --features server-stack` + removing merged `.worktrees/plan1-build` while leaving live peer worktree `.worktrees/scratch-handoff-and-agy-liveness` untouched).
+Executing **Track 2** then **Track 1** per operator rulings on 2026-12-23:
+1. **Track 2** across `codescout` and `claude-plugins`: apply `F-5` Option A (`codescout box scratch add --kind friction`, auto-promoted to `quality/frictions`) across `CLAUDE.md`, `.codescout/system-prompt.md`, and `codescout-companion` (`reconnaissance` + `claude-plugins/CLAUDE.md`) and close `F-5`; align `project-activation-bootstrap` / `bootstrap-reminder` and `codescout-companion` `SessionStart` / `SubagentStart` with `memories/*` (`ADR 2026-12-21`); audit and `reaffirm` all 5 `SUSPECT` entries in `memories/core`.
+2. **Track 1** immediately after Track 2: remove merged `.worktrees/plan1-build` (leaving live peer `.worktrees/scratch-handoff-and-agy-liveness` untouched), run `cargo check --release --features server-stack` and full `./scripts/gate.sh` (validating Track 2 in the same gate run), and close residual `2026-12-23-first-full-gate-with-one-test-lane-not-run-experiments`.
 
 ## Tracks
 
@@ -54,7 +54,10 @@ Active focus requested by the operator on 2026-12-23:
 
 ## Decisions
 
-- **2026-12-23 (operator):** Record the full 6-track post-overview plan first so nothing is lost; proceed with Track 2 (and clarify ordering with Track 1 + `F-5` ruling).
+- **2026-12-23 (operator):** Record the full 6-track post-overview plan first so nothing is lost; proceed with Track 2 and Track 1.
+- **2026-12-23 (operator, `F-5` ruling):** Option A — one method everywhere: `codescout box scratch add --kind friction` (auto-promoted to `quality/frictions`), updating `CLAUDE.md` (and matching repo prompt surfaces) and the `reconnaissance` skill.
+- **2026-12-23 (operator, Track 2 scope):** Update both `/home/marius/work/claude/codescout` and `/home/marius/work/claude/claude-plugins` (`codescout-companion` `SessionStart` & `reconnaissance`) now.
+- **2026-12-23 (operator, execution order):** Execute Track 2 first, followed immediately by Track 1 (`./scripts/gate.sh` + `cargo check --release --features server-stack` + removing `.worktrees/plan1-build` without touching `.worktrees/scratch-handoff-and-agy-liveness`), so one full gate run validates Track 2 as well.
 
 ## Where it is
 
