@@ -24,3 +24,9 @@ tool: edit_code
 ## Evidence (auto)
 
 - row 504695 · edit_code · mux_startup_fail · 2026-12-22 07:57:39.148 · mux startup failed for rust: mux process failed to start: Error: failed to spawn LSP server: rust-analyzer Caused by: No such file or directory (os error 2)
+
+## Now
+
+The machine half is fixed 2026-12-24: `~/.cargo/bin/rust-analyzer` is a symlink to `/usr/bin/rustup`, a folder that every running server had on PATH. Checked from a server started before the link and without `/usr/lib/rustup/bin` on PATH: `edit_code` rename in a two-function throwaway crate changed both places. The first two tries, seconds after the language server started and under high machine load, were refused ("No references found at position", then "LSP cancelled non-idempotent request") and wrote nothing.
+
+Left: the code half. A failed start of a Rust server must not print the hint about an orphaned Kotlin LSP.
