@@ -2545,12 +2545,21 @@ if command -v sccache >/dev/null 2>&1 && command -v ss >/dev/null 2>&1; then
     # therefore ended servers in the middle of one long compile of this crate, 10 s after the limit, and the client
     # failed with `Failed to read response header`. The helper and .cargo/config.toml (for a server that a plain
     # cargo starts) name one longer limit.
-    ah_scc sccache --stop-server >/dev/null 2>&1; ah_fix ah10 cargo
-    AH_IDLE=$(sed -n 's/^SCCACHE_IDLE_TIMEOUT *= *"\([0-9]*\)".*/\1/p' "$(dirname "$GATE")/../.cargo/config.toml")
-    eq "AH10 the idle limit in .cargo/config.toml is at least an hour" "$([ "${AH_IDLE:-0}" -ge 3600 ] && echo long)" "long"
+    # The value comes from a TOML reader, so a line outside the [env] table, which cargo ignores, does not count.
+    AH_IDLE=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["env"]["SCCACHE_IDLE_TIMEOUT"])' \
+        "$(dirname "$GATE")/../.cargo/config.toml" 2>/dev/null)
+    eq "AH10 the idle limit in [env] of .cargo/config.toml is at least an hour" "$([ "${AH_IDLE:-0}" -ge 3600 ] && echo long)" "long"
+    ah_scc sccache --stop-server >/dev/null 2>&1; ah_fix ah10 cargo SCCACHE_IDLE_TIMEOUT=
     eq "AH10 the started server has that limit" "$(ah_env SCCACHE_IDLE_TIMEOUT "$(ah_pid)")" "${AH_IDLE:-none}"
+    ah_scc sccache --stop-server >/dev/null 2>&1; ah_fix ah10b cargo SCCACHE_IDLE_TIMEOUT= HOME="$WORK/ah-nocache"
+    eq "AH10 also when its log cannot be written" "$(ah_env SCCACHE_IDLE_TIMEOUT "$(ah_pid)")" "${AH_IDLE:-none}"
     ah_scc sccache --stop-server >/dev/null 2>&1; ah_fix ah11 cargo SCCACHE_IDLE_TIMEOUT=77
     eq "AH11 a limit the caller names is used" "$(ah_env SCCACHE_IDLE_TIMEOUT "$(ah_pid)")" "77"
+    # A copy of the script with no .cargo/config.toml beside it, in a caller that stops at the first failure.
+    ah_scc sccache --stop-server >/dev/null 2>&1; mkdir -p "$WORK/ah-copy/scripts"; cp "$AH_POOLSH" "$WORK/ah-copy/scripts/"
+    ah_scc CODESCOUT_SCCACHE_PREFLIGHT=on TMPDIR="$WORK/ah-ok" SCCACHE_IDLE_TIMEOUT= bash -euc '. "$1"; sccache_server_fix cargo; echo went-on' _ "$WORK/ah-copy/scripts/slot-pool.sh" > "$WORK/out-ah12" 2>&1
+    eq "AH12 a missing config does not end a set -e caller" "$(cat "$WORK/out-ah12")" "went-on"
+    eq "AH12 and the server starts with the default of sccache" "$(ah_env SCCACHE_IDLE_TIMEOUT "$(ah_pid)")" "600"
 
     ah_broken; ah_fix ah4a sh
     eq "AH4 a command that is not cargo leaves a broken server" "$(ah_pid)" "$AH_OLD"

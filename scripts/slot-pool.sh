@@ -1222,7 +1222,7 @@ tmp_marker_above() {
 sccache_server_start() {
     local log="${SCCACHE_ERROR_LOG-${HOME:-}/.cache/sccache-server.log}" idle="${SCCACHE_IDLE_TIMEOUT:-}"
     [ -n "$idle" ] || idle=$(sed -n 's/^SCCACHE_IDLE_TIMEOUT *= *"\([0-9]*\)".*/\1/p' \
-        "$(dirname "${BASH_SOURCE[0]}")/../.cargo/config.toml" 2>/dev/null)
+        "$(dirname "${BASH_SOURCE[0]}")/../.cargo/config.toml" 2>/dev/null) || :
     if { : >> "$log"; } 2>/dev/null; then
         SCCACHE_IDLE_TIMEOUT="${idle:-600}" SCCACHE_ERROR_LOG="$log" SCCACHE_LOG="${SCCACHE_LOG-sccache::server=info}" \
             sccache --start-server >/dev/null 2>&1
