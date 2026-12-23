@@ -1,0 +1,62 @@
+---
+kind: entry
+status: open
+title: Post-overview stabilization, bootstrap alignment and hygiene (6-track plan)
+created: 2026-12-23
+entry_kind: stream
+log:
+- '2026-12-23 open created codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-23
+---
+
+## Now
+
+Post-overview stabilization and governance backlog recorded on 2026-12-23 (`experiments` @ `c7f3cf167`) across 6 ordered tracks.
+
+Active focus requested by the operator on 2026-12-23:
+- Clarify and execute **Track 2** (`F-5` friction-filing ruling, `project-activation-bootstrap` / `bootstrap-reminder` update for `memories/` boxes per ADR 2026-12-21, companion `SessionStart` memory/scratch alignment in the companion plugin repository, and `memories/core` `SUSPECT` anchor verification & `reaffirm`).
+- Confirm sequencing with **Track 1** (post-restore `./scripts/gate.sh` baseline + `cargo check --release --features server-stack` + removing merged `.worktrees/plan1-build` while leaving live peer worktree `.worktrees/scratch-handoff-and-agy-liveness` untouched).
+
+## Tracks
+
+1. **Track 1 — Post-restore gate baseline & stale worktree cleanup**
+   - Coordinate via `session-bridge` and do not touch `.worktrees/scratch-handoff-and-agy-liveness` (active peer edits in `src/cli/boxes/liveness.rs` and `src/cli/boxes/scratch.rs`).
+   - Remove clean merged worktree `.worktrees/plan1-build` (`9f0bc5c94`, merged via `4ce530caa`) with `./scripts/worktree-remove.sh`.
+   - Run `./scripts/gate.sh` (single default-features test lane, clearing residual `2026-12-23-first-full-gate-with-one-test-lane-not-run-experiments`) plus `cargo check --release --features server-stack` (the feature set `rb.sh` ships), and sync `codescout py` if needed.
+   - *Done when:* `gate-pool.log` records a green full gate on `experiments`, `server-stack` compiles cleanly, `.worktrees/plan1-build` is removed, and the Dec 23 gate residual entry is closed `done`.
+
+2. **Track 2 — `F-5` friction ruling, memory bootstrap prompt fix & `memories/core` anchor reaffirm**
+   - Record operator ruling on `runtime/runtime/2026-12-15-f-5-two-ways-to-file-a-friction-in-this-repo-scratch` (`scratch add --kind friction` with root-view auto-promote vs direct `box frictions note`, per `CLAUDE.md`, `reconnaissance` skill, and `codescout-companion/hooks/scratch-pointer.mjs`).
+   - Update `project-activation-bootstrap` (`bootstrap-read-memory-topics`) and `bootstrap-reminder` in `docs/boxes/context-engineering/composition/` (repo-neutral: prefer `memories/*` collections via `codescout box` when present, keeping `memory(action="list")` only for legacy `.codescout/memories/` stores, removing deleted hardcoded topic examples `architecture`, `gotchas`, `conventions` that cause `26.7%` 404 recoverable errors).
+   - Align `codescout-companion` `SessionStart` memory/scratch banner in the companion plugin repository with `ADR 2026-12-21` and the `F-5` ruling.
+   - Audit and `codescout box memories/core reaffirm` all 5 `SUSPECT` entries (`conventions`, `development-commands`, `domain-glossary`, `project-overview`, `repo-architecture`).
+   - *Done when:* `F-5` is closed with the applied ruling across `CLAUDE.md`/companion/skills, `cargo test --lib prompt` and `context-engineering/composition` checks pass with updated snapshots/anchors, and `codescout box memories/core check` reports `0` suspect anchors.
+
+3. **Track 3 — Overdue `runtime/runtime` 30-day review & stale `horizon` / `work-streams` / `knowledge-log` closure**
+   - Run `codescout box runtime/runtime measure` for `2026-11-22-review-of-the-runtime-box-on-2026-12-22-worked-failed-or` and record the pre-registered rule verdict (`Extend by 30 days once, with a named change`).
+   - Close 4 obsolete Project-2 `when=now` entries (`2026-12-20-doc-and-librarian-are-door-only...` whose Stage-4 short CLI verbs already shipped in `src/cli/doc.rs`, plus three `2026-11-18` `doc`-over-MCP entries) and close `2026-12-01-semantic-search-over-claude-code-session-transcripts` as `adopted` (`5cec737ab`).
+   - Close shipped `runtime/work-streams` entries (`2026-12-13-artifact-identity-redesign`, `2026-12-13-python-script-runner-the-boxes-and-the-ledger-refactoring`) and end finished streams in `knowledge-log` (`box-timeline-session-log`, `tracker-organization-session-log` once terminal).
+   - *Done when:* `runtime/runtime` 30-day verdict is recorded with its next review date and all 9 obsolete/shipped entries/streams above are closed or ended.
+
+4. **Track 4 — External consumer poll-traffic tagging / isolation in `.codescout/usage.db` before Dec 26–27 reads**
+   - Add caller attribution (`client_name` env/flag on CLI doors, addressing `2026-11-23-door-rows-have-no-client-label...`) or an opt-out env flag (`CODESCOUT_NO_USAGE_LOG=1`) for the external box-contract consumer's ~88s and ~230s polling loops (`~177.6k` null-session `call:box` rows/7d).
+   - Ensure Dec 26/27 re-measurements (`FR-19` box refusal classes and `default_kind` refusals) filter `cc_session_id IS NOT NULL` (or exclude poller labels).
+   - *Done when:* automated external consumer polling is distinguishable or excluded in `.codescout/usage.db`, and Dec 26/27 measurement scripts filter real agent sessions.
+
+5. **Track 5 — External consumer repository Gate 2 ruling & `runtime/carbon-migration` closure**
+   - Obtain operator ruling on pre-Dec-9 deleted-worktree delivery rows in the external Gate 2 consumer repository (exclude pre-snapshot rows vs include via sensitivity ruling) and run `s2_live_measure.py` against `.codescout/s2-roots/`.
+   - Close the open Gate 2 entry in `runtime/carbon-migration` once `>=20` authoring sessions and `G2-S2` criteria are evaluated, then run `codescout box runtime/carbon-migration end`.
+   - *Done when:* Gate 2 verdict is recorded and `runtime/carbon-migration` (`17/18` closed today) is ended.
+
+6. **Track 6 — Off-machine git backup durability (`8,036` local-only commits on `experiments`)**
+   - Re-derive publishable range (`scripts/hold-publish.sh list` and `docs/RELEASE.md` § Concurrent-Work Rules) and push an off-machine backup ref/branch (noting `desktop` points to `/home/marius/restore-staging/...` on the same local disk).
+   - *Done when:* committed work since `2026-11-10` (`034e4783f`) has verified off-machine backup durability.
+
+## Decisions
+
+- **2026-12-23 (operator):** Record the full 6-track post-overview plan first so nothing is lost; proceed with Track 2 (and clarify ordering with Track 1 + `F-5` ruling).
+
+## Where it is
+
+- Branch: `experiments` @ `c7f3cf167` (read from git on 2026-12-23).
+- Main checkout: `/home/marius/work/claude/codescout` (clean prior to filing this work-stream entry).
