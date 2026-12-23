@@ -218,7 +218,6 @@ def gate_fixture(tmp_path):
         "[ -z \"${TMPDIR_LITTER:-}\" ] || touch \"$TMPDIR/litter-$$\"\n"
         "lane=default\n"
         "[ \"$1\" = clippy ] && lane=clippy\n"
-        "case \"$*\" in *--no-default-features*) [ \"$1\" = clippy ] || lane=lean ;; esac\n"
         "case \"$*\" in *--doc*) lane=$lane-doc ;; esac\n"
         "if [ \"$lane\" = default ] && [ -n \"${HOLD_DEFAULT:-}\" ]; then\n"
         "  touch \"$DEFAULT_STARTED\"\n"
@@ -292,8 +291,6 @@ def assert_gate_calls(root, fmt_args=None, interrupted=False):
     expected += [
         "cargo clippy --workspace --all-targets --features local-embed -- -D warnings",
         "cargo clippy --workspace --all-targets --no-default-features -- -D warnings",
-        "cargo nextest run --workspace --no-default-features --no-fail-fast",
-        "cargo test --workspace --doc --no-default-features",
         "cargo nextest run --workspace --no-fail-fast",
         "cargo test --workspace --doc",
     ]
@@ -306,11 +303,11 @@ def assert_gate_calls(root, fmt_args=None, interrupted=False):
     calls = (root / "calls.txt").read_text().splitlines()
     assert calls.count(python_call) == 1
     assert [call for call in calls if call != python_call] == expected
-    cargo_calls = 5 if interrupted else 6
+    cargo_calls = 3 if interrupted else 4
     assert (root / "targets.txt").read_text().splitlines() == [str(root / "target")] * cargo_calls
 
 
-@pytest.mark.parametrize("failed_lane", ["none", "python", "fmt", "clippy", "lean", "lean-doc", "default", "default-doc"])
+@pytest.mark.parametrize("failed_lane", ["none", "python", "fmt", "clippy", "default", "default-doc"])
 @pytest.mark.parametrize("mode", ["claude-code", "codex", "check"])
 def test_gate_runs_every_lane_and_keeps_default_cargo_last(tmp_path, failed_lane, mode):
     fixture = gate_fixture(tmp_path)
@@ -323,11 +320,12 @@ def test_gate_runs_every_lane_and_keeps_default_cargo_last(tmp_path, failed_lane
     result = run_gate_fixture(fixture, *args)
     assert_gate_calls(root, "--check" if mode == "check" else "")
     assert result.returncode == (0 if failed_lane == "none" else 1), result.stderr
-    fields = {"PYTHON_LIGHT": "python", "FMT": "fmt", "CLIPPY": "clippy", "LEAN": "lean", "DEFAULT": "default"}
+    fields = {"PYTHON_LIGHT": "python", "FMT": "fmt", "CLIPPY": "clippy", "DEFAULT": "default"}
     # A lane's doctest step belongs to that lane: its failure turns the lane's own field red.
     failed_field_lane = failed_lane.removesuffix("-doc")
     for field, lane in fields.items():
         assert f"{field}={1 if failed_field_lane == lane else 0}" in result.stdout
+    assert "LEAN=" not in result.stdout
     state = ("differences" if mode == "check" else "ownership-refused") if failed_lane == "fmt" else "passed"
     assert f"FMT_STATE={state}" in result.stdout
     if mode != "check":
@@ -340,14 +338,14 @@ def test_gate_runs_every_lane_and_keeps_default_cargo_last(tmp_path, failed_lane
         assert not Path(record["path"]).exists()
 def test_gate_lane_is_red_when_only_its_doctests_fail(tmp_path):
     # nextest does not run doctests, so each test lane has a second command. A green nextest run
-    # followed by a red doctest run must still turn the lane red, and the other lane must still run.
+    # followed by a red doctest run must still turn the lane red.
     fixture = gate_fixture(tmp_path)
     root, env = fixture
     env["CODEX_SESSION_ID"] = "runner-gate-fixture"
-    result = run_gate_fixture(fixture, FAILED_LANE="lean-doc")
+    result = run_gate_fixture(fixture, FAILED_LANE="default-doc")
     assert_gate_calls(root, "")
     assert result.returncode == 1, result.stderr
-    assert "LEAN=1" in result.stdout and "DEFAULT=0" in result.stdout
+    assert "DEFAULT=1" in result.stdout and "CLIPPY=0" in result.stdout
 
 
 def test_gate_without_nextest_exits_2_before_any_lane(tmp_path):
@@ -565,10 +563,10 @@ def test_nextest_lanes_get_a_private_tmpfs_tmpdir(tmp_path):
     assert result.returncode == 0, result.stderr
     lines = tmpdir_lines(root)
     original = str(root / "orig-tmp")
-    # clippy, lean clippy, lean nextest, lean doctests, default nextest, default doctests
-    assert len(lines) == 6
-    assert lines[0] == lines[1] == lines[3] == lines[5] == original
-    assert lines[2] == lines[4] != original
+    # clippy, lean clippy, nextest, doctests
+    assert len(lines) == 4
+    assert lines[0] == lines[1] == lines[3] == original
+    assert lines[2] != original
     private = Path(lines[2])
     assert private.parent == root / "tmpbase" and private.name.startswith("codescout-gate-tmp.")
     assert f"test temp files in {private}" in result.stdout
@@ -594,7 +592,7 @@ def test_a_machine_that_names_a_disk_tmpdir_gets_the_private_tmpdir_there(tmp_pa
     assert not private.exists()
 
 
-@pytest.mark.parametrize("failed_lane", ["none", "python", "lean", "default"])
+@pytest.mark.parametrize("failed_lane", ["none", "python", "clippy", "default"])
 def test_the_private_tmpdir_is_removed_whatever_the_outcome(tmp_path, failed_lane):
     fixture = gate_fixture(tmp_path)
     root, _ = fixture

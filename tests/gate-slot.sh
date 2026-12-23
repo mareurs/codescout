@@ -143,10 +143,8 @@ if [ -e "$w/hold-$tag" ] && [ ! -e "$w/started-$tag" ] && { [ "${GATE_TEST_HOLD_
     : > "$w/started-$tag"
     for _ in $(seq 1 300); do [ -e "$w/hold-$tag" ] || break; sleep 0.1; done
 fi
-# Case AB: a lane prints what a red nextest or doctest run prints. The lean nextest call has
-# --no-default-features, the default one has none; the doctest text goes with the default doctest call.
+# Case AB: a lane prints what a red nextest or doctest run prints.
 case "$*" in
-    "nextest run --workspace --no-default-features"*) [ -z "${GATE_TEST_NEXTEST_LEAN_OUT:-}" ] || printf '%b\n' "$GATE_TEST_NEXTEST_LEAN_OUT" ;;
     "nextest run --workspace"*)                       [ -z "${GATE_TEST_NEXTEST_DEFAULT_OUT:-}" ] || printf '%b\n' "$GATE_TEST_NEXTEST_DEFAULT_OUT" ;;
     "test --workspace --doc")                         [ -z "${GATE_TEST_DOC_OUT:-}" ] || printf '%b\n' "$GATE_TEST_DOC_OUT" ;;
 esac
@@ -229,11 +227,11 @@ hold_lock() {
 echo "A. an empty pool leases slot-0 for the whole run"
 run_gate a sid-a
 eq "first run leases slot-0" "$(first_seen a)" "$POOL/slot-0"
-eq "the stub was reached once per cargo command" "$(wc -l < "$WORK/seen-a" | tr -d ' ')" "6"
-eq "all six cargo commands share ONE target dir" "$(sort -u "$WORK/seen-a" | wc -l | tr -d ' ')" "1"
+eq "the stub was reached once per cargo command" "$(wc -l < "$WORK/seen-a" | tr -d ' ')" "4"
+eq "all four cargo commands share ONE target dir" "$(sort -u "$WORK/seen-a" | wc -l | tr -d ' ')" "1"
 # The remedy for bug 097aa5ca2222a91d has to sit where the path appears, or the path
 # stays the invitation.
-eq "the printed path names the leased way to reuse it" "$(grep -c 'scripts/with-slot.sh' "$WORK/out-a")" "1"
+eq "the printed path names the leased way to reuse it" "$(grep -c 'leased for THIS run only.*scripts/with-slot.sh' "$WORK/out-a")" "1"
 
 echo "B. a later run from a DIFFERENT session reuses the freed slot"
 run_gate b sid-b
@@ -1659,7 +1657,7 @@ run_gate w0 sid-w0; rc=$?
 eq "W0 an unconfigured green run exits 0" "$rc" "0"
 eq "W0 with no unbound variable" "$(w_count w0 'unbound variable')" "0"
 eq "W0 and no command not found" "$(w_count w0 'command not found')" "0"
-eq "W0 the GATE EXITS line is reached, all four lanes at 0" "$(w_count w0 'GATE EXITS -> FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0')" "1"
+eq "W0 the GATE EXITS line is reached, every lane at 0" "$(w_count w0 'GATE EXITS -> FMT=0 CLIPPY=0 DEFAULT=0')" "1"
 eq "W0 and so is what green does not cover" "$(w_count w0 'gate.sh: green here does not cover:')" "1"
 eq "W0 no 'RAM tier' text" "$(w_count w0 'RAM tier')" "0"
 eq "W0 no 'tier RAM' line" "$(w_count w0 'tier RAM')" "0"
@@ -1747,7 +1745,7 @@ eq "W6 a preset CARGO_TARGET_DIR with an inherited GATE_TIER=ram: exits 0" "$rc"
 eq "W6 with no unbound variable" "$(w_count w6 'unbound variable')" "0"
 eq "W6 and no command not found" "$(w_count w6 'command not found')" "0"
 eq "W6 every lane ran, in the preset tree" "$(seen_all w6)" "$WORK/mine-w6"
-eq "W6 the normal summary is printed" "$(w_count w6 'GATE EXITS -> FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0')" "1"
+eq "W6 the normal summary is printed" "$(w_count w6 'GATE EXITS -> FMT=0 CLIPPY=0 DEFAULT=0')" "1"
 eq "W6 no tier line" "$(w_count w6 'tier RAM')" "0"
 eq "W6 and no RAM pool total" "$(w_count w6 'RAM pool total')" "0"
 run_gate w6b sid-w6b CARGO_TARGET_DIR="$WORK/mine-w6" GATE_TIER=ram RAM_DEV=zram9 GATE_TEST_EXIT=1; rc=$?
@@ -2038,27 +2036,28 @@ ram_cfg; POOL="$WORK/pool-z"; ZLOG="$WORK/pool-z.log"; rm -rf "$POOL" "$ZLOG"
 z_n()     { grep -c -F 'event=result who=gate.sh' "$ZLOG" 2>/dev/null; }
 z_line()  { grep -F 'event=result who=gate.sh' "$ZLOG" 2>/dev/null | sed -n "${1}p"; }
 z_field() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1; }
-z_exits() { for k in python fmt clippy lean default; do z_field "$1" "exit_$k"; done | tr '\n' ' '; }
+z_exits() { for k in python fmt clippy default; do z_field "$1" "exit_$k"; done | tr '\n' ' '; }
 run_gate z1 sid-z1 CODESCOUT_GATE_POOL_LOG="$ZLOG"; rc=$?
 eq "Z1 a green run exits 0" "$rc" "0"
 eq "Z2 and leaves exactly one result line" "$(z_n)" "1"
 zl="$(z_line 1)"
-eq "Z3 whose five lane exits are all 0" "$(z_exits "$zl")" "0 0 0 0 0 "
+eq "Z3 whose four lane exits are all 0" "$(z_exits "$zl")" "0 0 0 0 "
+eq "Z3b and it writes no lean field" "$(printf '%s' "$zl" | grep -c -E 'exit_lean|seconds_lean')" "0"
 eq "Z4 its pid is the gate's own, which pairs it with the lease and end lines" "$(z_field "$zl" pid)" "$(cat "$WORK/gatepid-z1")"
 eq "Z5 a plain checkout is kind=main" "$(z_field "$zl" kind)" "main"
 eq "Z6 its checkout is the toplevel the gate ran in" "$(z_field "$zl" checkout)" "$(git -C "$WORK/repo" rev-parse --show-toplevel)"
 eq "Z7 head is HEAD of that checkout, or none when it has no commit" "$(z_field "$zl" head)" "$(git -C "$WORK/repo" rev-parse --verify -q HEAD 2>/dev/null || echo none)"
 eq "Z8 the total seconds are a whole number" "$(z_field "$zl" seconds_total | grep -c -E '^[0-9]+$')" "1"
-eq "Z9 and each lane has its seconds" "$(for k in python fmt clippy lean default; do z_field "$zl" "seconds_$k"; done | grep -c -E '^[0-9]+$')" "5"
+eq "Z9 and each lane has its seconds" "$(for k in python fmt clippy default; do z_field "$zl" "seconds_$k"; done | grep -c -E '^[0-9]+$')" "4"
 eq "Z10 the line is not printed on the gate's own output" "$(grep -c -F 'event=result' "$WORK/out-z1")" "0"
 eq "Z10b a disk lease is recorded as tier=disk" "$(z_field "$zl" tier)" "disk"
 run_gate z2 sid-z2 CODESCOUT_GATE_POOL_LOG="$ZLOG" GATE_TEST_EXIT=1; rc=$?
 eq "Z11 a red run still exits non-zero" "$([ "$rc" -ne 0 ] && echo nonzero || echo "$rc")" "nonzero"
-eq "Z12 and its line names the red cargo lanes and the green others" "$(z_exits "$(z_line 2)")" "0 0 1 1 1 "
+eq "Z12 and its line names the red cargo lanes and the green others" "$(z_exits "$(z_line 2)")" "0 0 1 1 "
 run_gate z3 sid-z3 CODESCOUT_GATE_POOL_LOG="$ZLOG" GATE_TEST_PY_EXIT=1; rc=$?
-eq "Z13 a red Python lane alone is exit_python=1 and no other lane" "$(z_exits "$(z_line 3)")" "1 0 0 0 0 "
+eq "Z13 a red Python lane alone is exit_python=1 and no other lane" "$(z_exits "$(z_line 3)")" "1 0 0 0 "
 run_gate z3b sid-z3b CODESCOUT_GATE_POOL_LOG="$ZLOG" GATE_TEST_FMT_EXIT=2; rc=$?
-eq "Z13b a formatter that could not run is exit_fmt=2 with its state named" "$(z_exits "$(z_line 4)")$(z_field "$(z_line 4)" fmt_state)" "0 2 0 0 0 tool-error"
+eq "Z13b a formatter that could not run is exit_fmt=2 with its state named" "$(z_exits "$(z_line 4)")$(z_field "$(z_line 4)" fmt_state)" "0 2 0 0 tool-error"
 rm -f "$ZLOG"
 run_gate z4 sid-z4 CODESCOUT_GATE_POOL_LOG=off; rc=$?
 # No assertion on a missing file: the watchers of the runs above append their `end` lines to $ZLOG after the
@@ -2071,7 +2070,7 @@ run_gate z1r sid-z1r CODESCOUT_GATE_POOL_LOG="$ZLOG" >/dev/null 2>&1
 run_gate z2r sid-z2r CODESCOUT_GATE_POOL_LOG="$ZLOG" GATE_TEST_EXIT=1 >/dev/null 2>&1
 eq "Z14b gate_runs.py reads both real lines: two runs, one red, the red lanes named" \
     "$(python3 -I "$POOLDIR/gate_runs.py" --log "$ZLOG" --json | python3 -I -c 'import json,sys; o=json.load(sys.stdin); print(o["summary"]["runs"], o["summary"]["red"], ",".join(o["runs"][1]["red_lanes"]))')" \
-    "2 1 clippy,lean,default"
+    "2 1 clippy,default"
 # A linked worktree, with a fake gate_pool_event that records what gate.sh passes it.
 ZR="$WORK/z-main"; ZW="$WORK/z-linked"; ZE="$WORK/z-events"; rm -rf "$ZR" "$ZW" "$ZE"
 git init -q "$ZR"
@@ -2162,34 +2161,33 @@ echo "AB. a red test lane names what failed, next to GATE EXITS (the wake says o
 rm -rf "$POOL"
 # The shape nextest printed in the gate run of 2026-11-23: a time in brackets, then a progress counter in
 # parentheses, which differs between the two lines a failing test gets (the counter is not part of the name).
-AB_LEAN='        FAIL [   0.120s] (  851/13007) codescout::lib tools::foo::tests::lean_one\n        FAIL [   0.200s] ( 13007/13007) codescout::lib tools::foo::tests::lean_one\n        TIMEOUT [  60.001s] (  900/13007) codescout::lib tools::bar::tests::slow'
-AB_DEFAULT='error[E0432]: unresolved import `x`\nerror: could not compile `codescout` (lib test) due to 1 previous error'
+AB_NEXTEST='        FAIL [   0.120s] (  851/13007) codescout::lib tools::foo::tests::lean_one\n        FAIL [   0.200s] ( 13007/13007) codescout::lib tools::foo::tests::lean_one\n        TIMEOUT [  60.001s] (  900/13007) codescout::lib tools::bar::tests::slow\nerror[E0432]: unresolved import `x`\nerror: could not compile `codescout` (lib test) due to 1 previous error'
 AB_DOC='test src/lib.rs - widget::make (line 12) ... FAILED\ntest src/lib.rs - widget::ok (line 30) ... ok'
-run_gate ab1 sid-ab1 GATE_TEST_EXIT=101 GATE_TEST_NEXTEST_LEAN_OUT="$AB_LEAN" GATE_TEST_NEXTEST_DEFAULT_OUT="$AB_DEFAULT" GATE_TEST_DOC_OUT="$AB_DOC"; rc=$?
+run_gate ab1 sid-ab1 GATE_TEST_EXIT=101 GATE_TEST_NEXTEST_DEFAULT_OUT="$AB_NEXTEST" GATE_TEST_DOC_OUT="$AB_DOC"; rc=$?
 eq "AB1 a red run still exits non-zero" "$([ "$rc" -ne 0 ] && echo nonzero || echo "$rc")" "nonzero"
 eq "AB1 one GATE FAILURES block is printed" "$(grep -c '^GATE FAILURES' "$WORK/out-ab1")" "1"
 eq "AB1 it comes before GATE EXITS" "$(awk '/^GATE FAILURES/{a=NR} /^GATE EXITS/{b=NR} END{print (a>0 && a<b) ? "before" : "after"}' "$WORK/out-ab1")" "before"
-eq "AB1 it names the failing lean test once, with no timing" "$(grep -c -x 'lean: FAIL codescout::lib tools::foo::tests::lean_one' "$WORK/out-ab1")" "1"
-eq "AB1 it names a test that timed out" "$(grep -c -x 'lean: TIMEOUT codescout::lib tools::bar::tests::slow' "$WORK/out-ab1")" "1"
-eq "AB1 it names the build error of the default lane" "$(grep -c -F 'default: error[E0432]: unresolved import `x`' "$WORK/out-ab1")" "1"
+eq "AB1 it names the failing test once, with no timing" "$(grep -c -x 'default: FAIL codescout::lib tools::foo::tests::lean_one' "$WORK/out-ab1")" "1"
+eq "AB1 it names a test that timed out" "$(grep -c -x 'default: TIMEOUT codescout::lib tools::bar::tests::slow' "$WORK/out-ab1")" "1"
+eq "AB1 it names the build error" "$(grep -c -F 'default: error[E0432]: unresolved import `x`' "$WORK/out-ab1")" "1"
 eq "AB1 it names the failing doctest" "$(grep -c -F 'default-doc: test src/lib.rs - widget::make (line 12) ... FAILED' "$WORK/out-ab1")" "1"
 eq "AB1 the last 50 lines of the run hold the block" "$(tail -50 "$WORK/out-ab1" | grep -c '^GATE FAILURES')" "1"
 # A red lane with no line to name: say so, so a reader does not take silence for green.
 run_gate ab2 sid-ab2 GATE_TEST_EXIT=101; rc=$?
-eq "AB2 a red lane with no recognisable line says so" "$(grep -c -F 'lean: red (exit 101), no FAIL or error line found in its output' "$WORK/out-ab2")" "1"
+eq "AB2 a red lane with no recognisable line says so" "$(grep -c -F 'default: red (exit 101), no FAIL or error line found in its output' "$WORK/out-ab2")" "1"
 # A green run prints no block, whatever the lane printed.
-run_gate ab3 sid-ab3 GATE_TEST_NEXTEST_LEAN_OUT="$AB_LEAN"; rc=$?
+run_gate ab3 sid-ab3 GATE_TEST_NEXTEST_DEFAULT_OUT="$AB_NEXTEST"; rc=$?
 eq "AB3 a green run prints no GATE FAILURES block" "$(grep -c '^GATE FAILURES' "$WORK/out-ab3")" "0"
 eq "AB3 and exits 0" "$rc" "0"
 # The names also reach the pool log, so scripts/gate_runs.py can say why a run was red, not only that it was.
 ABLOG="$WORK/pool-ab.log"; rm -f "$ABLOG"
-run_gate ab5 sid-ab5 CODESCOUT_GATE_POOL_LOG="$ABLOG" GATE_TEST_EXIT=101 GATE_TEST_NEXTEST_LEAN_OUT="$AB_LEAN" GATE_TEST_NEXTEST_DEFAULT_OUT="$AB_DEFAULT"; rc=$?
-eq "AB5 the result line of a red run carries the failing test names" "$(grep -F 'event=result who=gate.sh' "$ABLOG" | grep -c -F 'lean: FAIL codescout::lib tools::foo::tests::lean_one')" "1"
-eq "AB5 and the build error of the other lane" "$(grep -F 'event=result who=gate.sh' "$ABLOG" | grep -c -F 'default: error[E0432]')" "1"
+run_gate ab5 sid-ab5 CODESCOUT_GATE_POOL_LOG="$ABLOG" GATE_TEST_EXIT=101 GATE_TEST_NEXTEST_DEFAULT_OUT="$AB_NEXTEST"; rc=$?
+eq "AB5 the result line of a red run carries the failing test names" "$(grep -F 'event=result who=gate.sh' "$ABLOG" | grep -c -F 'default: FAIL codescout::lib tools::foo::tests::lean_one')" "1"
+eq "AB5 and the build error" "$(grep -F 'event=result who=gate.sh' "$ABLOG" | grep -c -F 'default: error[E0432]')" "1"
 run_gate ab6 sid-ab6 CODESCOUT_GATE_POOL_LOG="$ABLOG.green"; rc=$?
 eq "AB6 a green run writes an empty failed field" "$(grep -F 'event=result who=gate.sh' "$ABLOG.green" | grep -c -F 'failed=""')" "1"
 # The lane's exit code must survive the pipe that keeps its output.
-eq "AB4 GATE EXITS keeps the lane codes" "$(grep -c -F 'GATE EXITS -> FMT=0 CLIPPY=101 LEAN=101 DEFAULT=101' "$WORK/out-ab1")" "1"
+eq "AB4 GATE EXITS keeps the lane codes" "$(grep -c -F 'GATE EXITS -> FMT=0 CLIPPY=101 DEFAULT=101' "$WORK/out-ab1")" "1"
 rm -rf "$POOL"
 
 echo "AC. a disk lease is admitted against a pool budget: sizes plus what the cold leases still have to grow"

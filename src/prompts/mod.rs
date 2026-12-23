@@ -4816,7 +4816,7 @@ mod tests {
         const GATE: [&str; 4] = [
             "`./bundled/fmt-mine.sh`",
             "`cargo clippy --workspace --all-targets --features local-embed -- -D warnings`",
-            "`cargo nextest run --workspace --no-default-features`",
+            "`--no-default-features`",
             "`cargo nextest run --workspace`",
         ];
 
@@ -4825,16 +4825,21 @@ mod tests {
             let offset = directive[cursor..].find(needle).unwrap_or_else(|| {
                 panic!(
                     "gate directive does not list {needle} after byte {cursor}. \
-                     The four commands must appear in GATE order, and the lean lane \
-                     ({lean}) must come immediately before the default one. \
-                     Directive as found: {directive:?}",
-                    lean = GATE[2],
+                     The four commands must appear in GATE order: the formatter, clippy, \
+                     lean clippy, the test lane. Directive as found: {directive:?}",
                 )
             });
             cursor += offset + needle.len();
         }
 
-        // nextest runs no doctests, so each test lane has a second command, `cargo test --doc`.
+        // The gate has one test lane, on default features: the lean set is linted, not run.
+        assert!(
+            !directive.contains("cargo nextest run --workspace --no-default-features"),
+            "gate directive names a lean test lane, which gate.sh does not run. \
+             Directive as found: {directive:?}"
+        );
+
+        // nextest runs no doctests, so the test lane has a second command, `cargo test --doc`.
         // The sentence a session executes by hand must say so, or it skips them. This is a
         // presence check, not an order check:
         // the doctest step belongs to its lane and is described, not listed as a fifth command.
@@ -4856,11 +4861,11 @@ mod tests {
         const SURFACES: [&str; 1] = [
             "docs/boxes/knowledge/reference/the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of.md",
         ];
-        const LANES: [&str; 2] = [
+        const LANES: [&str; 1] = ["cargo nextest run --workspace"];
+        const RETIRED_LEAN: [&str; 2] = [
             "cargo nextest run --workspace --no-default-features",
-            "cargo nextest run --workspace",
+            "cargo test --workspace --no-default-features",
         ];
-        const RETIRED_LEAN: &str = "cargo test --workspace --no-default-features";
 
         for rel in SURFACES {
             let path = format!("{}/{rel}", env!("CARGO_MANIFEST_DIR"));
@@ -4873,12 +4878,13 @@ mod tests {
                      (CLAUDE.md § Development Commands); update this surface with them."
                 );
             }
-            assert!(
-                !text.contains(RETIRED_LEAN),
-                "{rel} still names the retired lean lane `{RETIRED_LEAN}`; the gate runs \
-                 `cargo nextest run --workspace --no-default-features` followed by a \
-                 `cargo test --workspace --doc --no-default-features` doctest step."
-            );
+            for retired in RETIRED_LEAN {
+                assert!(
+                    !text.contains(retired),
+                    "{rel} names a lean test lane `{retired}`; the gate runs one test lane, on \
+                     default features, and lints the lean set with clippy."
+                );
+            }
         }
     }
 
@@ -4902,11 +4908,18 @@ mod tests {
             .collect();
 
         const GUARD_FN: &str = "every_declared_feature_has_a_lane_or_a_reason";
-        for needle in ["server-stack", "test-server-stack", GUARD_FN, "local-embed"] {
+        for needle in [
+            "server-stack",
+            "test-server-stack",
+            GUARD_FN,
+            "local-embed",
+            "--lib --no-default-features",
+        ] {
             assert!(
                 printed.iter().any(|l| l.contains(needle)),
                 "scripts/gate.sh no longer PRINTS {needle:?}.\n\n\
-             Green from the four lanes says nothing about server-stack (cargo rb ships it, \
+             Green from the gate says nothing about lean tests (clippy compiles them, no lane \
+             runs them), about server-stack (cargo rb ships it, \
              no lane compiles it), or about the local ONNX \
              path (clippy compiles it, no test lane runs it). The gate's own output is \
              where a session reads \"green\", so that is where the bound must stay. If you \

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run the light Python lane and the Rust lanes (clippy, then for each of the lean and default test lanes a
-# nextest run and a doctest run) in a `target/` LEASED for this run, so the
+# Run the light Python lane and the Rust lanes (clippy on the default and the lean feature set, then one test
+# lane on default features: a nextest run and a doctest run) in a `target/` LEASED for this run, so the
 # lane cannot be corrupted by — or corrupt — another session sharing this checkout.
 #
 # WHY THIS EXISTS, and why ordering the lanes correctly is not enough.
@@ -71,12 +71,12 @@ ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "gate.sh: not inside
 cd "$ROOT" || exit 2
 ROOT=$(pwd -P)
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-# nextest runs both test lanes (docs/conventions/gate-ordering.md, "Why the test lanes run nextest").
+# nextest runs the test lane (docs/conventions/gate-ordering.md, "Why the test lanes run nextest").
 # The check comes before the formatter context, the lease and every lane, and there is NO fallback to
 # `cargo test`: a gate that silently ran libtest on one machine and nextest on another would be two
 # different gates under one name. `cargo nextest --version` is a subcommand lookup, not a lane.
 cargo nextest --version >/dev/null 2>&1 || {
-    echo "gate.sh: cargo-nextest is not installed, and the gate's test lanes need it (no fallback to libtest)." >&2
+    echo "gate.sh: cargo-nextest is not installed, and the gate's test lane needs it (no fallback to libtest)." >&2
     echo "gate.sh: install it with: cargo install cargo-nextest --locked" >&2
     exit 2
 }
@@ -383,23 +383,18 @@ CLIPPY=$?
 # that an error. Until 2026-11-09 no clippy command anywhere ran this set, and it was red on
 # `ReadDenyList` (docs/issues/archive/2026-11-09-no-lane-runs-clippy-on-the-lean-feature-set-and-it-is-red-on-readdenylist.md).
 # The lane is red when EITHER command is, and `;` and `||` only, never `&&`: both always run.
+# The lean set is linted and NOT test-run here: the lint catches what no default-feature command compiles. A diff
+# that touches `cfg(not(feature...))` or `cfg!(feature...)` runs those tests targeted (printed below).
 cargo clippy --workspace --all-targets --no-default-features -- -D warnings
 CLIPPY_LEAN=$?
 [ "$CLIPPY" -ne 0 ] || CLIPPY=$CLIPPY_LEAN
 T_CLIPPY=$((SECONDS - T_PREV)); T_PREV=$SECONDS
-gate_lane "$PY_DIR/lean.out" ${GATE_TMP_ENV[@]+"${GATE_TMP_ENV[@]}"} cargo nextest run --workspace --no-default-features --no-fail-fast
-LEAN=$?
-LEAN_NEXTEST=$LEAN
-# nextest does not run doctests, so each test lane has a second command. A lane is red when EITHER is:
-# the nextest exit wins when it is non-zero, else the doctest exit is the lane's. `;` and `||` only,
-# never `&&` (see the heredoc above): the doctest step must run even when the nextest step is red.
-gate_lane "$PY_DIR/lean-doc.out" cargo test --workspace --doc --no-default-features
-LEAN_DOC=$?
-[ "$LEAN" -ne 0 ] || LEAN=$LEAN_DOC
-T_LEAN=$((SECONDS - T_PREV)); T_PREV=$SECONDS
 gate_lane "$PY_DIR/default.out" ${GATE_TMP_ENV[@]+"${GATE_TMP_ENV[@]}"} cargo nextest run --workspace --no-fail-fast
 DEFAULT=$?
 DEFAULT_NEXTEST=$DEFAULT
+# nextest does not run doctests, so the test lane has a second command. The lane is red when EITHER is:
+# the nextest exit wins when it is non-zero, else the doctest exit is the lane's. `;` and `||` only,
+# never `&&` (see the heredoc above): the doctest step must run even when the nextest step is red.
 gate_lane "$PY_DIR/default-doc.out" cargo test --workspace --doc
 DEFAULT_DOC=$?
 [ "$DEFAULT" -ne 0 ] || DEFAULT=$DEFAULT_DOC
@@ -426,12 +421,11 @@ fi
 # The RAM figures are how the revisit trigger (a ratio worse than 1/2.2) becomes visible.
 if [ "${GATE_TIER:-}" = ram ]; then ram_tier_report; fi
 # Before GATE SECONDS and GATE EXITS, so the names sit inside the last 50 lines a wake tells the reader to read.
-gate_failure_digest "$LEAN_NEXTEST" lean "$PY_DIR/lean.out" "$LEAN_DOC" lean-doc "$PY_DIR/lean-doc.out" \
-    "$DEFAULT_NEXTEST" default "$PY_DIR/default.out" "$DEFAULT_DOC" default-doc "$PY_DIR/default-doc.out"
-echo "GATE SECONDS -> TOTAL=$T_TOTAL PYTHON=$T_PYTHON FMT=$T_FMT CLIPPY=$T_CLIPPY LEAN=$T_LEAN DEFAULT=$T_DEFAULT"
+gate_failure_digest "$DEFAULT_NEXTEST" default "$PY_DIR/default.out" "$DEFAULT_DOC" default-doc "$PY_DIR/default-doc.out"
+echo "GATE SECONDS -> TOTAL=$T_TOTAL PYTHON=$T_PYTHON FMT=$T_FMT CLIPPY=$T_CLIPPY DEFAULT=$T_DEFAULT"
 echo "gate.sh: PYTHON ran beside the Rust lanes, so TOTAL is not the sum of the lane times"
 echo "PYTHON LIGHT EXIT -> PYTHON_LIGHT=$PYTHON_LIGHT"
-echo "GATE EXITS -> FMT=$FMT CLIPPY=$CLIPPY LEAN=$LEAN DEFAULT=$DEFAULT FMT_STATE=$FMT_STATE"
+echo "GATE EXITS -> FMT=$FMT CLIPPY=$CLIPPY DEFAULT=$DEFAULT FMT_STATE=$FMT_STATE"
 # One result line in the pool log, read by scripts/gate_runs.py: the lane exits and seconds printed above, and the kind of
 # checkout. The rule of 2026-11-21 (a linked worktree gates once, at integration) is judged by how often that gate is red,
 # and the two summary lines above reach stdout only. Best effort and silent like every pool-log line; a fixture whose
@@ -443,13 +437,13 @@ if declare -F gate_pool_event >/dev/null 2>&1; then
         head="$(git -C "$ROOT" rev-parse --verify -q HEAD 2>/dev/null || echo none)" \
         dirty_tracked="$(( $(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | wc -l) ))" \
         check_only="$CHECK_ONLY" tier="${GATE_TIER:-none}" base="$GATE_BASE" behind="$GATE_BEHIND" ahead="$GATE_AHEAD" \
-        exit_python="$PYTHON_LIGHT" exit_fmt="$FMT" exit_clippy="$CLIPPY" exit_lean="$LEAN" exit_default="$DEFAULT" fmt_state="$FMT_STATE" \
-        seconds_total="$T_TOTAL" seconds_python="$T_PYTHON" seconds_fmt="$T_FMT" seconds_clippy="$T_CLIPPY" seconds_lean="$T_LEAN" seconds_default="$T_DEFAULT" \
+        exit_python="$PYTHON_LIGHT" exit_fmt="$FMT" exit_clippy="$CLIPPY" exit_default="$DEFAULT" fmt_state="$FMT_STATE" \
+        seconds_total="$T_TOTAL" seconds_python="$T_PYTHON" seconds_fmt="$T_FMT" seconds_clippy="$T_CLIPPY" seconds_default="$T_DEFAULT" \
         failed="$(printf '%s' "$GATE_FAILED" | cut -c1-1200)"
 fi
 # A red lane in a RAM slot may be the tier, not the code. The gate does not read lane output, so this
 # is printed on every red RAM run, with the figures a reader needs to judge it.
-if [ "${GATE_TIER:-}" = ram ] && { [ "$PYTHON_LIGHT" -ne 0 ] || [ "$FMT" -ne 0 ] || [ "$CLIPPY" -ne 0 ] || [ "$LEAN" -ne 0 ] || [ "$DEFAULT" -ne 0 ]; }; then
+if [ "${GATE_TIER:-}" = ram ] && { [ "$PYTHON_LIGHT" -ne 0 ] || [ "$FMT" -ne 0 ] || [ "$CLIPPY" -ne 0 ] || [ "$DEFAULT" -ne 0 ]; }; then
     echo "gate.sh: this red run built in the RAM tier (${RAM_DEV:-?}; $(ram_tier_figures)): a 'No space left on device' or I/O error in a lane's output above means the RAM tier, not the code (CODESCOUT_GATE_RAM_POOL, CODESCOUT_GATE_RAM_GROWTH_MB, CODESCOUT_GATE_RAM_COLD_MB)"
 fi
 
@@ -457,6 +451,7 @@ fi
 # session reads when it decides "green". Pinned by gate_script_prints_what_green_does_not_cover
 # (src/prompts/mod.rs), which reads these echo lines.
 echo "gate.sh: green here does not cover:"
+echo "  - lean tests (--no-default-features), which clippy compiles and no lane runs: after a change to cfg(not(feature..)) or cfg!(feature..) run scripts/with-slot.sh cargo nextest run -p codescout --lib --no-default-features <filter> (CI matrix config no-features)"
 echo "  - the three heavy Python suites: install requirements-python-heavy.txt and run python3 scripts/python-tests.py --lane heavy (CI job python-heavy)"
 echo "  - server-stack, which cargo rb ships and no lane compiles: read CI job test-server-stack (kept alive by every_declared_feature_has_a_lane_or_a_reason)"
 echo "  - the local ONNX path (local-embed): clippy compiles it but no test lane here runs it, the two weight tests included: CI's local-embed job runs them"
@@ -468,4 +463,4 @@ fi
 # Exit non-zero if ANY lane failed. The five codes above are the real report — this
 # status exists so a caller that checks `$?` is not told everything passed, which is
 # exactly what a trailing `echo` does to a `;`-chained sequence.
-[ "$PYTHON_LIGHT" -eq 0 ] && [ "$FMT" -eq 0 ] && [ "$CLIPPY" -eq 0 ] && [ "$LEAN" -eq 0 ] && [ "$DEFAULT" -eq 0 ]
+[ "$PYTHON_LIGHT" -eq 0 ] && [ "$FMT" -eq 0 ] && [ "$CLIPPY" -eq 0 ] && [ "$DEFAULT" -eq 0 ]

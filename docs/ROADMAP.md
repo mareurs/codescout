@@ -133,6 +133,9 @@ module. A reader following this pointer did everything right and landed on the w
 list. That is the argument for one definition and references everywhere else, and it is
 why the pointer now names CLAUDE.md.
 
+**Update 2026-12-23.** The gate runs one test lane, on default features; the lean set is linted, not
+test-run, so the `no-features` cell is again covered locally by clippy only.
+
 **Tracker cross-linking stream (2026-07-05, research-validated, SHIPPED W1–W3 + seed).**
 Plan: `~/.claude-sdd/plans/eager-pondering-brook.md`. `link_scan` derives scanner-owned
 `rel="cites"` edges from prose citations (dc35c70e); cross-linking convention +

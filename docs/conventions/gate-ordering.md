@@ -38,6 +38,15 @@ which command they justify.
 > bare-substring index finds the wrong lane; and both forms appear several times in surrounding
 > prose, so any whole-file index is arbitrary.
 
+## One test lane, on default features (2026-12-23)
+
+The gate runs one Rust test lane, on default features. The lean set (`--no-default-features`) is linted
+with clippy and not test-run. A diff that touches `cfg(not(feature…))` or `cfg!(feature…)` runs its tests
+targeted: `scripts/with-slot.sh cargo nextest run -p codescout --lib --no-default-features <filter>`.
+Why, what it gives up and when to revisit: the decision "The gate runs one test lane, on default features"
+(`codescout box knowledge/adr find "one test lane"`). The sections below that name a lean test lane are the
+record of the gate that had one.
+
 ## Why the order is load-bearing — the shared `target/` trap
 
 **Current state.** The librarian is compiled into every feature set, so a lean binary still has
@@ -147,6 +156,8 @@ Measured 2026-08-27: ten task gates, ten task reviews and a whole-branch review 
 
 ## Why the lean lane exists at all
 
+**History.** The gate has no lean test lane since 2026-12-23; lean clippy covers the compile breaks below.
+
 The lean `cargo nextest run --workspace --no-default-features` is there for the same reason one command
 over: every other gate command runs **with** default features, so an unconditional module reaching a
 `#[cfg(feature = "http")]` one (any default feature) compiles clean locally and fails only in CI's `no-features`
@@ -217,6 +228,8 @@ catches: an unconditional module reaching feature-gated code. That failure is a 
 and a compile error is the one class the lane can still see with the feature off.
 
 ## Why it is `test`, not `check` — and that upgrade is load-bearing
+
+**History.** The lean lane this argues for left the gate on 2026-12-23; the case below is what a targeted lean run is for.
 
 A `check` — even with `--all-targets` — compiles the lean test targets and never runs them, so a
 lean-only *runtime* failure is invisible to it; the older form of this line omitted `--all-targets`

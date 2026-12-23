@@ -21,7 +21,7 @@ sys.path.insert(0, str(SCRIPTS))
 import gate_pool_log as gpl  # noqa: E402
 import gate_runs  # noqa: E402
 
-LANES = ("python", "fmt", "clippy", "lean", "default")
+LANES = ("python", "fmt", "clippy", "default")
 
 
 def result_line(checkout="/w/a", head="h1", kind="linked", who="gate.sh", total=500, behind=None, ahead=None, failed=None,
@@ -45,14 +45,14 @@ def result_line(checkout="/w/a", head="h1", kind="linked", who="gate.sh", total=
 
 class Parse(unittest.TestCase):
     def test_the_failed_names_of_a_red_run_are_read_and_a_line_without_them_has_none(self):
-        names = "lean: FAIL codescout::lib a::b | default: error[E0432]: unresolved import `x`"
-        rows = gate_runs.parse_results([result_line(head="h1", failed=names, lean=100), result_line(head="h2", lean=100)])
+        names = "default: FAIL codescout::lib a::b | default: error[E0432]: unresolved import `x`"
+        rows = gate_runs.parse_results([result_line(head="h1", failed=names, default=100), result_line(head="h2", default=100)])
         self.assertEqual(rows[0]["failed"], names)
         self.assertEqual(rows[1]["failed"], "")
 
     def test_a_row_prints_the_failed_names_only_when_it_has_them(self):
-        rows = gate_runs.parse_results([result_line(head="h1", failed="lean: FAIL x::y", lean=100), result_line(head="h2", lean=100)])
-        self.assertTrue(gate_runs.render_row(rows[0]).endswith("failed: lean: FAIL x::y"))
+        rows = gate_runs.parse_results([result_line(head="h1", failed="default: FAIL x::y", default=100), result_line(head="h2", default=100)])
+        self.assertTrue(gate_runs.render_row(rows[0]).endswith("failed: default: FAIL x::y"))
         self.assertNotIn("failed:", gate_runs.render_row(rows[1]))
 
     def test_only_gate_result_lines_are_read(self):
@@ -66,17 +66,22 @@ class Parse(unittest.TestCase):
         self.assertEqual([r["head"] for r in rows], ["h-keep"])
 
     def test_exits_and_seconds_are_integers_and_a_red_lane_is_named(self):
-        (row,) = gate_runs.parse_results([result_line(lean=100, clippy=101)])
-        self.assertEqual(row["exits"]["lean"], 100)
+        (row,) = gate_runs.parse_results([result_line(default=100, clippy=101)])
+        self.assertEqual(row["exits"]["default"], 100)
         self.assertEqual(row["seconds"]["total"], 500)
-        self.assertEqual(gate_runs.red_lanes(row), ["clippy", "lean"])
+        self.assertEqual(gate_runs.red_lanes(row), ["clippy", "default"])
+
+    def test_a_row_of_a_gate_that_had_a_lean_lane_keeps_that_lane_red(self):
+        old = result_line().replace("exit_default=0", "exit_lean=100 exit_default=0")
+        (row,) = gate_runs.parse_results([old])
+        self.assertEqual(gate_runs.red_lanes(row), ["lean"])
 
     def test_a_green_row_has_no_red_lane(self):
         (row,) = gate_runs.parse_results([result_line()])
         self.assertEqual(gate_runs.red_lanes(row), [])
 
     def test_a_line_with_a_non_integer_exit_is_skipped_and_the_rest_are_read(self):
-        bad = result_line().replace("exit_lean=0", "exit_lean=oops")
+        bad = result_line().replace("exit_default=0", "exit_default=oops")
         rows = gate_runs.parse_results([bad, result_line(head="h2")])
         self.assertEqual([r["head"] for r in rows], ["h2"])
 
@@ -91,7 +96,7 @@ class Summary(unittest.TestCase):
 
     def test_first_runs_are_counted_per_checkout_and_head_and_a_repeat_is_a_rerun(self):
         rows = self.rows(
-            result_line(checkout="/w/a", head="h1", lean=100),   # first run of a/h1: red
+            result_line(checkout="/w/a", head="h1", default=100),   # first run of a/h1: red
             result_line(checkout="/w/a", head="h1"),             # rerun of the same head: green
             result_line(checkout="/w/b", head="h2"),             # first run of b/h2: green
         )
@@ -100,23 +105,23 @@ class Summary(unittest.TestCase):
         self.assertEqual(s["reruns"], {"runs": 1, "green": 1})
 
     def test_a_new_head_in_the_same_checkout_is_a_first_run_again(self):
-        rows = self.rows(result_line(head="h1"), result_line(head="h2", lean=1))
+        rows = self.rows(result_line(head="h1"), result_line(head="h2", default=1))
         self.assertEqual(gate_runs.summarize(rows)["first_runs"], {"runs": 2, "red": 1})
     def test_a_rerun_that_is_still_red_is_not_counted_green(self):
-        rows = self.rows(result_line(lean=1), result_line(lean=1), result_line())
+        rows = self.rows(result_line(default=1), result_line(default=1), result_line())
         s = gate_runs.summarize(rows)
         self.assertEqual(s["first_runs"], {"runs": 1, "red": 1})
         self.assertEqual(s["reruns"], {"runs": 2, "green": 1})
 
     def test_main_checkout_runs_do_not_enter_the_first_run_count(self):
-        rows = self.rows(result_line(kind="main", checkout="/w/m", head="m1", lean=1),
+        rows = self.rows(result_line(kind="main", checkout="/w/m", head="m1", default=1),
                          result_line(kind="linked", head="h1"))
         s = gate_runs.summarize(rows)
         self.assertEqual(s["first_runs"], {"runs": 1, "red": 0})
         self.assertEqual(s["by_kind"], {"main": {"runs": 1, "red": 1}, "linked": {"runs": 1, "red": 0}})
 
     def test_totals_and_median_seconds(self):
-        rows = self.rows(result_line(total=300), result_line(head="h2", total=500, lean=1),
+        rows = self.rows(result_line(total=300), result_line(head="h2", total=500, default=1),
                          result_line(head="h3", total=900))
         s = gate_runs.summarize(rows)
         self.assertEqual((s["runs"], s["red"], s["green"]), (3, 1, 2))
@@ -154,10 +159,10 @@ class Position(unittest.TestCase):
 
     def test_the_summary_counts_first_runs_by_position_and_names_the_red_candidates(self):
         rows = gate_runs.parse_results([
-            result_line(checkout="/w/a", head="h1", behind=0, ahead=1, lean=1),   # candidate, red
+            result_line(checkout="/w/a", head="h1", behind=0, ahead=1, default=1),   # candidate, red
             result_line(checkout="/w/a", head="h1", behind=0, ahead=1),           # rerun: not counted again
             result_line(checkout="/w/b", head="h2", behind=0, ahead=2),           # candidate, green
-            result_line(checkout="/w/c", head="h3", behind=4, ahead=1, lean=1),   # before the rebase
+            result_line(checkout="/w/c", head="h3", behind=4, ahead=1, default=1),   # before the rebase
             result_line(checkout="/w/d", head="h4", behind=0, ahead=0),           # level
             result_line(checkout="/w/e", head="h5"),                              # no position
         ])
@@ -179,7 +184,7 @@ def run_cli(*args, log_text=None):
 class Cli(unittest.TestCase):
     def text(self):
         return "\n".join([
-            result_line(checkout="/w/a", head="h1", lean=100),
+            result_line(checkout="/w/a", head="h1", default=100),
             result_line(checkout="/w/a", head="h1"),
             result_line(checkout="/w/b", head="h2"),
         ]) + "\n"
@@ -189,7 +194,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         rows = [ln for ln in r.stdout.splitlines() if "/w/" in ln]
         self.assertEqual(len(rows), 3)
-        self.assertIn("lean", rows[0])
+        self.assertIn("default", rows[0])
         self.assertIn("first runs of linked checkouts: 2, red: 1", r.stdout)
         self.assertIn("reruns of a head already run: 1", r.stdout)
 
@@ -199,7 +204,7 @@ class Cli(unittest.TestCase):
         obj = json.loads(r.stdout)
         self.assertEqual(len(obj["runs"]), 3)
         self.assertEqual(obj["summary"]["first_runs"], {"runs": 2, "red": 1})
-        self.assertEqual(obj["runs"][0]["red_lanes"], ["lean"])
+        self.assertEqual(obj["runs"][0]["red_lanes"], ["default"])
         self.assertEqual(obj["runs"][1]["red_lanes"], [])
         self.assertEqual(obj["runs"][2]["red_lanes"], [])
 

@@ -11,8 +11,8 @@ The line, written at the end of gate.sh (the contract between the two scripts, p
 tests/gate-slot.sh and by tests/test_gate_runs.py):
 
   event=result who=gate.sh pid= checkout= kind=main|linked head=<sha>|none dirty_tracked=N check_only=0|1
-  tier=ram|disk|none base=experiments behind=N|none ahead=N|none exit_python= exit_fmt= exit_clippy= exit_lean=
-  exit_default= fmt_state= seconds_total= seconds_python= seconds_fmt= seconds_clippy= seconds_lean= seconds_default=
+  tier=ram|disk|none base=experiments behind=N|none ahead=N|none exit_python= exit_fmt= exit_clippy=
+  exit_default= fmt_state= seconds_total= seconds_python= seconds_fmt= seconds_clippy= seconds_default=
 
 `pid` is the gate's own, so it pairs the line with the `lease` and `end` lines of the same run. `behind` and `ahead`
 are `git rev-list --left-right --count experiments...HEAD`, read before the lanes ran: the commits of `experiments`
@@ -44,7 +44,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_pool_log as gpl  # noqa: E402
 
-LANES = ("python", "fmt", "clippy", "lean", "default")
+LANES = ("python", "fmt", "clippy", "default")
+# A lane the gate no longer runs. A row written when it did still holds its exit, and a red there stays red.
+OLD_LANES = ("lean",)
 
 
 def parse_results(lines):
@@ -55,9 +57,10 @@ def parse_results(lines):
         if fields.get("event") != "result" or fields.get("who") != "gate.sh":
             continue
         try:
-            exits = {lane: int(fields[f"exit_{lane}"]) for lane in LANES}
+            lanes = LANES + tuple(lane for lane in OLD_LANES if f"exit_{lane}" in fields)
+            exits = {lane: int(fields[f"exit_{lane}"]) for lane in lanes}
             seconds = {"total": int(fields["seconds_total"])}
-            for lane in LANES:
+            for lane in lanes:
                 if f"seconds_{lane}" in fields:
                     seconds[lane] = int(fields[f"seconds_{lane}"])
         except (KeyError, ValueError):
@@ -86,7 +89,7 @@ def parse_results(lines):
 
 def red_lanes(row):
     """The lanes of one row whose exit is not 0, in lane order."""
-    return [lane for lane in LANES if row["exits"][lane] != 0]
+    return [lane for lane, code in row["exits"].items() if code != 0]
 
 
 def last_green(rows):

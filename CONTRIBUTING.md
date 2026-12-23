@@ -162,29 +162,21 @@ dead-code errors; no other clippy invocation can see that. The gate and CI's `cl
 
 ```bash
 python3 -m pip install -r requirements-python-light.txt
-cargo install cargo-nextest --locked   # once: the two test lanes below run under nextest
+cargo install cargo-nextest --locked   # once: the test lane below runs under nextest
 python3 scripts/python-tests.py --lane light
 cargo fmt
 cargo clippy -- -D warnings
 cargo clippy --workspace --all-targets --features local-embed -- -D warnings
 cargo clippy --workspace --all-targets --no-default-features -- -D warnings
-cargo nextest run --workspace --no-default-features --no-fail-fast
-cargo test --workspace --doc --no-default-features
 cargo nextest run --workspace --no-fail-fast
 cargo test --workspace --doc
 ```
 
-The two test lanes follow the same logic as the two clippy ones. Each is a `cargo nextest run` plus a
-`cargo test --doc` step, because nextest does not run doctests; `./scripts/gate.sh` runs all four and
-needs nextest installed. CI's test matrix is
-three configs — `default`, `local-embed`, `no-features` (`.github/workflows/ci.yml:70`) — and
-the lean lane is what mirrors `no-features`. A test that reaches a `#[cfg(feature = "http")]`
-item without gating itself compiles and passes under default features, so the default lane
-cannot see it by construction.
-
-Run them in that order. Both lanes share one `target/`, and `tests/cli_doc.rs` resolves
-`target/debug/codescout` by path at run time, so the lean lane leaves a binary built without the
-default features sitting there; ending on the default lane puts it back.
+The test lane is a `cargo nextest run` plus a `cargo test --doc` step, because nextest does not run
+doctests; `./scripts/gate.sh` runs both and needs nextest installed. CI's test matrix is three configs —
+`default`, `local-embed`, `no-features` (`.github/workflows/ci.yml:70`). The local gate only lints the
+`no-features` set, so if you changed `cfg(not(feature…))` or `cfg!(feature…)` code, run its tests too:
+`cargo nextest run -p codescout --lib --no-default-features <filter>`.
 
 This block is a deliberate second copy, kept because a contributor should not have to read an
 internal agent contract to find out how to verify a patch. **[`CLAUDE.md`](CLAUDE.md) §

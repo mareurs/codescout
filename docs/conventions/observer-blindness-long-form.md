@@ -34,7 +34,7 @@ prevented none of the four. A standing policy caught one.
    sample**: a different scope, sample time or instrument. State the scope and the unit of what you
    checked, so the peer can tell whether their sample is independent of yours.
 3. **The check that runs when nobody is worried.** Best shape is making the correct path end in a
-   safe state, so compliance leaves nothing armed (`73066479` — the lean lane runs third precisely
+   safe state, so compliance leaves nothing armed (`73066479` — the lean lane ran third precisely
    so the gate cannot be *followed correctly* and still arm the next session). Next best is an
    unconditional policy tied to a trigger that happens anyway. For a durable claim, first **state a
    property, not a measurement**, wherever a property will carry the argument: a property holds on
