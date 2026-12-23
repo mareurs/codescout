@@ -337,6 +337,7 @@ fn with_foreign_pending(mut out: Outcome, foreign: Option<&Path>, json: bool) ->
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show(
     args: &BoxArgs,
     root: &Path,
@@ -345,6 +346,7 @@ fn show(
     json: bool,
     reason: &mut String,
     session: &Session,
+    rec: &record::Recorder,
 ) -> Result<Outcome> {
     // A key-less verb's refusal: a core verb that a box has as its key, or no root ledger (which
     // the help of a key-less verb does not need).
@@ -424,7 +426,7 @@ fn show(
             open::open_box(root, key, today, json, session, true)
         }
         // `key` is filled before `verb`, so a verb always comes with a key.
-        (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason, session),
+        (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason, rec),
         // A root verb: `moved` (through `as_root_verb`) moved the name of
         // `docs/boxes/scripts/<verb>.py` into `verb` and left the key empty, so a verb with no box
         // key is a verb of the root.
@@ -496,7 +498,7 @@ fn run_a_verb(
     exe: Result<&Path, &str>,
     json: bool,
     reason: &mut String,
-    session: &Session,
+    rec: &record::Recorder,
 ) -> Result<Outcome> {
     if asks_for_help(args) {
         return help(json, root, Some(key), Some(verb));
@@ -513,7 +515,7 @@ fn run_a_verb(
                 root_form: false,
                 ..args.clone()
             };
-            let out = run_a_verb(&aimed, root, target, verb, exe, json, reason, session)?;
+            let out = run_a_verb(&aimed, root, target, verb, exe, json, reason, rec)?;
             return Ok(read::with_notes(
                 out,
                 &[format!("read `{verb} {target}` as `box {target} {verb}`")],
@@ -536,7 +538,7 @@ fn run_a_verb(
                 root_form: false,
                 ..args.clone()
             };
-            let out = run_a_verb(&aimed, root, &target, verb, exe, json, reason, session)?;
+            let out = run_a_verb(&aimed, root, &target, verb, exe, json, reason, rec)?;
             return Ok(read::with_notes(
                 out,
                 &[format!(
@@ -558,7 +560,7 @@ fn run_a_verb(
         }
         if names::box_script(root, &box_key, verb).is_some() {
             return Ok(run_a_box_verb(
-                args, root, &box_key, verb, exe, json, reason, session,
+                args, root, &box_key, verb, exe, json, reason, rec,
             ));
         }
     }
@@ -586,7 +588,7 @@ fn run_a_verb(
             }
         }
     };
-    let out = run_in_collection(args, root, &target, verb, exe, json, reason, session)?;
+    let out = run_in_collection(args, root, &target, verb, exe, json, reason, rec)?;
     Ok(match note {
         Some(why) => read::with_notes(out, &[format!("ran in {target}: {why}")], json),
         None => out,
@@ -603,7 +605,7 @@ fn run_in_collection(
     exe: Result<&Path, &str>,
     json: bool,
     reason: &mut String,
-    session: &Session,
+    rec: &record::Recorder,
 ) -> Result<Outcome> {
     // The core is asked before a script, so a script with a core name is never run as a verb; the
     // exception is `check.py`, which runs after the findings of the core `check`. `check` is the
@@ -654,8 +656,7 @@ fn run_in_collection(
         Ok(exe) => exe,
         Err(why) => return Ok(not_done(json, &format!("no codescout binary: {why}"))),
     };
-    let rec = record::Recorder::of(session);
-    match run_verb::run_and_commit(exe, root, key, verb, &args.args, &rec, reason) {
+    match run_verb::run_and_commit(exe, root, key, verb, &args.args, rec, reason) {
         Ok(code) => Ok(Outcome {
             code,
             stdout: String::new(),
@@ -679,20 +680,19 @@ fn run_a_box_verb(
     exe: Result<&Path, &str>,
     json: bool,
     reason: &mut String,
-    session: &Session,
+    rec: &record::Recorder,
 ) -> Outcome {
     let exe = match exe {
         Ok(exe) => exe,
         Err(why) => return not_done(json, &format!("no codescout binary: {why}")),
     };
-    let rec = record::Recorder::of(session);
     let ran = run_verb::run_box_and_commit_to(
         exe,
         root,
         box_key,
         verb,
         &args.args,
-        &rec,
+        rec,
         &mut std::io::stderr(),
         reason,
     );
@@ -1174,6 +1174,8 @@ struct Evaluated {
     /// The one-line reason of a refusal (`NOT DONE` or `NOT SHOWN`), else empty. Taken before the
     /// card is put in front, so the card is never part of it.
     reason: String,
+    /// Repo-relative paths this call actually wrote, recorded on `call:box` usage rows.
+    written_paths: Vec<String>,
 }
 
 /// [`evaluate_in`], and the root and the refusal reason the call used.
@@ -1188,6 +1190,7 @@ fn evaluate_run(
     let answer = answer_of(args);
     let card = core::first_box_call(session);
     let mut ran_reason = String::new();
+    let rec = record::Recorder::of(session);
     if card && !json && matches!(answer, Answer::Script | Answer::Check) {
         use std::io::Write;
         let mut stdout = std::io::stdout();
@@ -1196,8 +1199,17 @@ fn evaluate_run(
     }
     let (out, root) = match project_root(args, cwd) {
         Ok(root) => {
-            let out = show(args, &root, today, exe, json, &mut ran_reason, session)
-                .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+            let out = show(
+                args,
+                &root,
+                today,
+                exe,
+                json,
+                &mut ran_reason,
+                session,
+                &rec,
+            )
+            .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
             (out, Some(root))
         }
         Err(e) => (not_shown(json, &one_line(&e)), None),
@@ -1212,6 +1224,7 @@ fn evaluate_run(
         outcome: with_core(out, answer, card, json),
         root,
         reason,
+        written_paths: rec.written_paths(),
     }
 }
 /// Whether the call makes a box: the key is `new`, a template follows, and it is not a request for
@@ -1233,6 +1246,7 @@ async fn make_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
         outcome: with_core(out, Answer::Whole, card, json),
         root,
         reason,
+        written_paths: Vec::new(),
     }
 }
 
@@ -1272,6 +1286,7 @@ async fn scratch_run_in(
         outcome: with_core(out, Answer::Whole, card, json),
         root,
         reason,
+        written_paths: Vec::new(),
     }
 }
 
@@ -1292,9 +1307,10 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     let json = wants_json(args);
     let card = core::first_box_call(session);
     let mut ran_reason = String::new();
+    let rec = record::Recorder::of(session);
     let (out, root) = match project_root(args, cwd) {
         Ok(root) => {
-            let mut out = write(args, &root, json, &mut ran_reason, session)
+            let mut out = write(args, &root, json, &mut ran_reason, &rec)
                 .await
                 .unwrap_or_else(|e| not_done(json, &one_line(&e)));
             out.stdout = record::commit_line_from(&out.stdout, &root, cwd, json);
@@ -1311,6 +1327,7 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
         outcome: with_core(out, Answer::Whole, card, json),
         root,
         reason,
+        written_paths: rec.written_paths(),
     }
 }
 /// Whether the call asks the semantic index: a box key, the verb `find` with `--meaning` among its
@@ -1367,6 +1384,7 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
         outcome: with_core(out, Answer::Whole, card, json),
         root,
         reason,
+        written_paths: Vec::new(),
     }
 }
 
@@ -1377,7 +1395,7 @@ async fn write(
     root: &Path,
     json: bool,
     reason: &mut String,
-    session: &Session,
+    rec: &record::Recorder,
 ) -> Result<Outcome> {
     use std::io::IsTerminal;
     let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
@@ -1409,7 +1427,6 @@ async fn write(
             on_box::Routed::Done(out) => return Ok(out),
         },
     };
-    let rec = record::Recorder::of(session);
     let stdin = std::io::stdin();
     let mut empty = std::io::empty();
     let mut locked;
@@ -1419,7 +1436,7 @@ async fn write(
         locked = stdin.lock();
         &mut locked
     };
-    let (rec, mut input) = rec.of_call(&rest, input);
+    let (rec, mut input) = rec.clone().of_call(&rest, input);
     let input: &mut dyn std::io::Read = &mut input;
     let out = match verb {
         "add" => write::add(root, key, &rest, json, input, reason, &rec).await,
@@ -1429,7 +1446,7 @@ async fn write(
         "promote" => promote::promote(root, key, &rest, json, input, &rec).await,
         "supersede" => write::supersede(root, key, &rest, json, input, reason, &rec).await,
         "reaffirm" => write::reaffirm(root, key, &rest, json, input, reason, &rec).await,
-        "end" => end::end(root, key, &rest, json).await,
+        "end" => end::end(root, key, &rest, json, &rec).await,
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
     }?;
     Ok(match note {

@@ -253,7 +253,7 @@ async fn promote_in(
 ) -> Outcome {
     let guard = BranchGuard::new(door.root());
     guard.before_write();
-    let out = match steps(door, key, args, &guard).await {
+    let out = match steps(door, key, args, &guard, rec).await {
         Ok(done) => {
             // The new entry comes wholly from the source and the call, so the target makes it
             // again from its own copy of the source.
@@ -661,6 +661,7 @@ async fn steps(
     key: &str,
     args: &PromoteArgs,
     guard: &BranchGuard<'_>,
+    rec: &Recorder,
 ) -> Result<Done, Stop> {
     let root = door.root();
     let source = source_of(root, key, &args.entry)?;
@@ -703,12 +704,17 @@ async fn steps(
         }
         Target::File(_) => false,
     };
-    deliver(door, key, args, source, files, &target, gitignore, guard)
-        .await
-        .map_err(|stop| {
-            let dirty = gitignore_dirty(root, gitignore);
-            stop.map(|r| with_gitignore_note(r, key, gitignore, dirty, guard))
-        })
+    if gitignore {
+        rec.note_written(".gitignore");
+    }
+    deliver(
+        door, key, args, source, files, &target, gitignore, guard, rec,
+    )
+    .await
+    .map_err(|stop| {
+        let dirty = gitignore_dirty(root, gitignore);
+        stop.map(|r| with_gitignore_note(r, key, gitignore, dirty, guard))
+    })
 }
 
 /// The files of the entry as the contract counts them once they stand under the target: each by its
@@ -1036,6 +1042,7 @@ async fn deliver(
     target: &TargetPlan,
     gitignore: bool,
     guard: &BranchGuard<'_>,
+    rec: &Recorder,
 ) -> Result<Done, Stop> {
     let root = door.root();
     let mut notes = target.notes.clone();
@@ -1133,6 +1140,9 @@ async fn deliver(
             }
         }
     };
+    for entry in &filed {
+        rec.note_written(&entry.rel);
+    }
     let line = match &placed {
         Placed::Entry { key, .. } => format!("**Promoted to:** [[{key}]]"),
         Placed::File(path) => format!("**Promoted to:** {path}"),
@@ -1178,6 +1188,9 @@ async fn deliver(
             })?;
             // The target entry holds the hash lines its own contract wants, planned before anything
             // was filed (`target_planned`); only an error of the file system can remain here.
+            for p in committed_paths(root, &moved, parent_of(rel)) {
+                rec.note_written(&p);
+            }
             let any_moved = !moved.is_empty();
             if let Some(plan) = &target.hashes {
                 let dir = parent_of(rel);
@@ -1211,8 +1224,14 @@ async fn deliver(
                     moved.retain(|(_, new)| *new != new_hash);
                 }
                 if in_moved != stands {
-                    hash_pair =
-                        Some((hash_file_rel(parent_of(&source.rel), &source.key), new_hash));
+                    let pair = (hash_file_rel(parent_of(&source.rel), &source.key), new_hash);
+                    for p in committed_paths(root, std::slice::from_ref(&pair), dir)
+                        .into_iter()
+                        .filter(|p| p != &pair.1 || root.join(p).exists())
+                    {
+                        rec.note_written(&p);
+                    }
+                    hash_pair = Some(pair);
                 }
             }
             if any_moved {
@@ -1260,6 +1279,7 @@ async fn deliver(
                 Placed::File(_) => Stop::Refused(r),
             }
         })?;
+    rec.note_written(&source.rel);
     let committed = match &placed {
         Placed::Entry { rel, .. } => {
             let dir = parent_of(rel);

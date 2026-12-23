@@ -802,6 +802,7 @@ async fn flush_run_at(
                 outcome: super::not_done(json, &reason),
                 root: None,
                 reason,
+                written_paths: Vec::new(),
             };
         }
     };
@@ -825,6 +826,7 @@ async fn flush_run_at(
         outcome,
         root: Some(root),
         reason,
+        written_paths: Vec::new(),
     }
 }
 

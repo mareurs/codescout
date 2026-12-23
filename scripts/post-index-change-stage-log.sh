@@ -589,7 +589,10 @@ main_checkout_root() {
 #     `create` action, since a `find` carries the same key as a shorthand. The tool name is not
 #     tested: `doc` is the only live tool whose calls carry both keys, so a `tool_name = 'doc'`
 #     conjunct could not be false on any input (a mutation of it survived, and it was deleted);
-#   * only calls that SUCCEEDED -- a refused edit wrote nothing.
+#   * call:box, by its `written_paths` array (repo-relative paths the box call actually wrote,
+#     including exit-1 partial writes whose `written_paths` array is present);
+#   * only calls that SUCCEEDED (except `call:box` rows carrying a `written_paths` array, since
+#     an exit-1 partial write can still leave landed files) -- a refused edit wrote nothing.
 # A SUBAGENT's rows are filed under `<parent session id>/<agent id>` and read as the PARENT
 # (the stager's id and every commit trailer name the parent alone; the suffix is stripped).
 # A RELATIVE path (`path`, `rel_path`, `new_rel_path`) counts only for a call whose `project_root` column
@@ -751,10 +754,15 @@ for p in sys.stdin.buffer.read().split(b"\0")[:-1]:
            SELECT id AS rowid_, cc_session_id AS sid,
                   CAST(strftime('%s', called_at) AS INTEGER) AS epoch, tool_name AS tool,
                   $(jx path) AS p, $(jx id) AS jid, $(jx action) AS act,
-                  $(jx rel_path) AS rp, $(jx new_rel_path) AS nrp, $pr AS proot
+                  $(jx rel_path) AS rp, $(jx new_rel_path) AS nrp,
+                  CASE WHEN json_valid(input_json) AND json_type(input_json, '\$.written_paths') = 'array'
+                       THEN json_extract(input_json, '\$.written_paths') END AS wpaths,
+                  $pr AS proot
            FROM tool_calls
            WHERE id > (SELECT max(id) - 50000 FROM tool_calls)
-             AND outcome = 'success'
+             AND (outcome = 'success'
+                  OR (tool_name = 'call:box' AND json_valid(input_json)
+                      AND json_type(input_json, '\$.written_paths') = 'array'))
              AND called_at >= datetime('now', '-3 days')
              AND cc_session_id IS NOT NULL AND cc_session_id != '';
          SELECT DISTINCT w.n, c.sid || '|' || c.epoch || '|' || c.rowid_, c.rowid_
@@ -764,7 +772,9 @@ for p in sys.stdin.buffer.read().split(b"\0")[:-1]:
             OR (c.tool IN ('doc','call:doc') AND c.jid = w.id
                 AND c.act IN ('update','append_entry','update_entry','move','delete'))
             OR (c.act = 'create' AND c.rp = w.rel AND $here_c)
-            OR (c.nrp = w.rel AND $here_c))
+            OR (c.nrp = w.rel AND $here_c)
+            OR (c.tool = 'call:box' AND c.wpaths IS NOT NULL AND $here_c
+                AND EXISTS (SELECT 1 FROM json_each(c.wpaths) WHERE value = w.rel)))
          ORDER BY c.rowid_ DESC;"
     # No `[ -r db ]`, `command -v sqlite3`, `timeout` or `|| return` guards, on purpose: each
     # was removed in turn and the suite stayed green, because a missing database, a missing

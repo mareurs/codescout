@@ -3133,6 +3133,87 @@ eq "u61: a recorder run waits while the log's lock is held" "$_u61_while_held" "
 eq "u61: and records once it is released" "$(owner_of f.txt)" "$S_A"
 rm -rf "$T"
 
+# ------------------------------------------------ call:box written_paths attribution (I3)
+echo "== call:box written_paths"
+
+# 1. Own call:box write clears a peer's older edit_file write.
+new_repo
+mkdir -p docs/boxes/q
+echo base > docs/boxes/q/e.md
+git add -A > /dev/null 2>&1
+git commit -qm base
+DB="$T/.codescout/usage.db"
+mkdir -p "$T/.codescout"
+mkdb "$DB"
+wrote "$DB" "$B" edit_file '{"path":"docs/boxes/q/e.md"}' success "$(date -u -d '-10 minutes' '+%Y-%m-%d %H:%M:%S.000')"
+wrote "$DB" "$A" call:box '{"key":"q","verb":"edit","args":[],"written_paths":["docs/boxes/q/e.md"]}' success "$(date -u -d '-1 minutes' '+%Y-%m-%d %H:%M:%S.000')"
+echo changed-by-a > docs/boxes/q/e.md
+CODESCOUT_USAGE_DB="$DB" CLAUDE_CODE_SESSION_ID="$A" git add -- docs/boxes/q/e.md
+eq "call:box own write clears peer's older edit_file (owner)" "$(owner_of docs/boxes/q/e.md)" "$A"
+eq "call:box own write clears peer's older edit_file (route)" "$(route_of docs/boxes/q/e.md)" "named"
+has "call:box own write lets guard pass" "$(guard "$A")" "EXIT=0"
+rm -rf "$T"
+
+# 2. Peer's call:box write triggers foreign-writer refusal.
+new_repo
+mkdir -p docs/boxes/q
+echo base > docs/boxes/q/e.md
+git add -A > /dev/null 2>&1
+git commit -qm base
+DB="$T/.codescout/usage.db"
+mkdir -p "$T/.codescout"
+mkdb "$DB"
+wrote "$DB" "$B" call:box '{"key":"q","verb":"edit","args":[],"written_paths":["docs/boxes/q/e.md"]}' success
+echo changed-by-b > docs/boxes/q/e.md
+CODESCOUT_USAGE_DB="$DB" CLAUDE_CODE_SESSION_ID="$A" git add -- docs/boxes/q/e.md
+eq "call:box peer write records peer as owner" "$(owner_of docs/boxes/q/e.md)" "$B"
+eq "call:box peer write records named-foreign route" "$(route_of docs/boxes/q/e.md)" "named-foreign"
+out="$(guard "$A")"
+has "call:box peer write refuses guard" "$out" "EXIT=1"
+has "call:box peer write names peer" "$out" "$B"
+rm -rf "$T"
+
+# 3. Partial call:box write (outcome=error with written_paths) still attributes;
+#    refused call:box (outcome=error without written_paths) does not.
+new_repo
+mkdir -p docs/boxes/q
+echo base > docs/boxes/q/e.md
+echo base > docs/boxes/q/r.md
+git add -A > /dev/null 2>&1
+git commit -qm base
+DB="$T/.codescout/usage.db"
+mkdir -p "$T/.codescout"
+mkdb "$DB"
+wrote "$DB" "$B" call:box '{"key":"q","verb":"promote","args":[],"written_paths":["docs/boxes/q/e.md"]}' error
+wrote "$DB" "$B" call:box '{"key":"q","verb":"edit","args":[]}' error
+echo partial-b > docs/boxes/q/e.md
+echo mine-a > docs/boxes/q/r.md
+CODESCOUT_USAGE_DB="$DB" CLAUDE_CODE_SESSION_ID="$A" git add -- docs/boxes/q/e.md docs/boxes/q/r.md
+eq "call:box partial exit-1 write still attributes peer" "$(owner_of docs/boxes/q/e.md)" "$B"
+eq "call:box partial exit-1 write sets named-foreign" "$(route_of docs/boxes/q/e.md)" "named-foreign"
+has "call:box partial exit-1 write refuses guard" "$(guard "$A")" "EXIT=1"
+eq "call:box refused error without written_paths does not attribute" "$(owner_of docs/boxes/q/r.md)" "$A"
+eq "call:box refused error keeps named route" "$(route_of docs/boxes/q/r.md)" "named"
+rm -rf "$T"
+
+# 4. Worktree project_root isolation for call:box written_paths.
+new_repo
+mkdir -p docs/boxes/q
+echo base > docs/boxes/q/e.md
+git add -A > /dev/null 2>&1
+git commit -qm base
+DB="$T/.codescout/usage.db"
+mkdir -p "$T/.codescout"
+mkdb "$DB"
+wrote "$DB" "$B" call:box '{"key":"q","verb":"edit","args":[],"written_paths":["docs/boxes/q/e.md"]}' success
+in_tree "$DB" "/some/other/worktree"
+echo mine-here > docs/boxes/q/e.md
+CODESCOUT_USAGE_DB="$DB" CLAUDE_CODE_SESSION_ID="$A" git add -- docs/boxes/q/e.md
+eq "call:box write in another project_root does not match here" "$(owner_of docs/boxes/q/e.md)" "$A"
+eq "call:box other project_root keeps named route" "$(route_of docs/boxes/q/e.md)" "named"
+has "call:box other project_root lets guard pass" "$(guard "$A")" "EXIT=0"
+rm -rf "$T"
+
 echo
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = "0" ]

@@ -28,12 +28,14 @@ use crate::util::text::shell_quote;
 pub(super) const PENDING: &str = "pending: committed at the end of the turn (codescout box flush)";
 
 /// Whose write it is: the session whose chain a record joins, and the home directory whose
-/// `.claude*/sessions` folders say which process owns the session; and the call that made it.
+/// `.claude*/sessions` folders say which process owns the session; the call that made it; and the
+/// repo-relative paths this call actually wrote (for `call:box` usage attribution).
 #[derive(Debug, Clone, Default)]
 pub struct Recorder {
     session: Option<String>,
     home: Option<PathBuf>,
     call: Option<Call>,
+    written: Arc<parking_lot::Mutex<Vec<String>>>,
 }
 
 /// The words of a call after its verb, and whether it read a text on stdin.
@@ -65,7 +67,35 @@ impl Recorder {
             session: session.filter(|s| !s.is_empty()),
             home,
             call: None,
+            written: Arc::new(parking_lot::Mutex::new(Vec::new())),
         }
+    }
+
+    /// Record a repo-relative path that this call wrote. Normalizes `\` to `/` and strips a
+    /// leading `./`, ignores empty, NUL-containing, absolute, Windows-drive, or `../` paths, and
+    /// deduplicates while preserving insertion order.
+    pub(super) fn note_written(&self, rel: &str) {
+        let normalized = rel.replace('\\', "/");
+        let trimmed = normalized.strip_prefix("./").unwrap_or(&normalized);
+        let bytes = trimmed.as_bytes();
+        if trimmed.is_empty()
+            || trimmed.contains('\0')
+            || trimmed.starts_with('/')
+            || trimmed == ".."
+            || trimmed.starts_with("../")
+            || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        {
+            return;
+        }
+        let mut written = self.written.lock();
+        if !written.iter().any(|p| p == trimmed) {
+            written.push(trimmed.to_string());
+        }
+    }
+
+    /// The repo-relative paths this call recorded as written, in insertion order.
+    pub(super) fn written_paths(&self) -> Vec<String> {
+        self.written.lock().clone()
     }
 
     /// The same recorder for the call with the words `words` after its verb, and the stdin that
@@ -210,6 +240,18 @@ pub(super) enum Step {
 /// On a spent branch ([`BranchGuard`]) the commit step and the record are both refused: new files
 /// give the refusal, a changed entry asks for the commit line, which is the refusal too.
 pub(super) fn record_or_commit(l: &Landing<'_>, writes: Writes<'_>) -> Step {
+    match writes {
+        Writes::Created(run) => {
+            for p in &run.created {
+                l.rec.note_written(p);
+            }
+        }
+        Writes::Changed(items) => {
+            for (p, _) in items {
+                l.rec.note_written(p);
+            }
+        }
+    }
     if l.schema.commit != CommitMode::Batched {
         return match writes {
             Writes::Created(run) => Step::Commit(commit_new_entries(
@@ -534,6 +576,46 @@ mod tests {
         assert_eq!(
             batch::read_records(root).unwrap().by_session["s-two"].len(),
             2
+        );
+    }
+
+    #[test]
+    fn note_written_normalizes_deduplicates_and_ignores_non_repo_paths() {
+        let rec = Recorder::new(None, None);
+        rec.note_written("docs\\boxes\\q\\a.md");
+        rec.note_written("./docs/boxes/q/a.md");
+        rec.note_written("docs/boxes/q/b.md");
+        for ignored in [
+            "",
+            "/abs/path.md",
+            "../outside.md",
+            "..",
+            "C:\\abs\\path.md",
+            "docs/bad\0name.md",
+        ] {
+            rec.note_written(ignored);
+        }
+        let cloned = rec.clone();
+        cloned.note_written("docs/boxes/q/c.md");
+        assert_eq!(
+            rec.written_paths(),
+            vec![
+                "docs/boxes/q/a.md",
+                "docs/boxes/q/b.md",
+                "docs/boxes/q/c.md",
+            ]
+        );
+        let mut empty = std::io::empty();
+        let (sub, _) = rec.of_call(&[], &mut empty);
+        sub.note_written("docs/boxes/q/d.md");
+        assert_eq!(
+            cloned.written_paths(),
+            vec![
+                "docs/boxes/q/a.md",
+                "docs/boxes/q/b.md",
+                "docs/boxes/q/c.md",
+                "docs/boxes/q/d.md",
+            ]
         );
     }
 }

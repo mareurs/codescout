@@ -102,6 +102,7 @@ pub(super) async fn relayout_run(args: &BoxArgs, cwd: &Path) -> Evaluated {
                 outcome: super::not_done(json, &reason),
                 root: None,
                 reason,
+                written_paths: Vec::new(),
             };
         }
     };
@@ -113,6 +114,7 @@ pub(super) async fn relayout_run(args: &BoxArgs, cwd: &Path) -> Evaluated {
         outcome,
         root: Some(root),
         reason,
+        written_paths: Vec::new(),
     }
 }
 

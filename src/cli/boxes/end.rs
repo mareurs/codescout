@@ -218,7 +218,13 @@ fn parse(args: &[String]) -> Result<(), Refusal> {
 
 /// `codescout box <target> end` in the checkout `root`: refuse an argument, take the project write
 /// lock and end the stream as of today ([`end_in`]).
-pub async fn end(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
+pub async fn end(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    rec: &super::record::Recorder,
+) -> Result<Outcome> {
     if let Err(r) = parse(args) {
         return Ok(refused(json, &r));
     }
@@ -233,6 +239,7 @@ pub async fn end(root: &Path, key: &str, args: &[String], json: bool) -> Result<
         json,
         &roots,
         &mut std::io::stderr(),
+        rec,
     ))
 }
 
@@ -247,11 +254,13 @@ fn end_in(
     json: bool,
     roots: &[PathBuf],
     notes: &mut dyn std::io::Write,
+    rec: &super::record::Recorder,
 ) -> Outcome {
     let guard = BranchGuard::new(root);
     guard.before_write();
     match ended(root, key, today, roots) {
         Ok(done) => {
+            rec.note_written(&done.readme);
             let out = answer(json, key, today, &done, &guard);
             guard.say(notes);
             out
@@ -659,7 +668,15 @@ mod tests {
 
     /// `end` of the stream `key` in `r` on [`today`], with no managed root.
     fn end_of(r: &Repo, key: &str, json: bool) -> Outcome {
-        end_in(r.path(), key, today(), json, &[], &mut Vec::new())
+        end_in(
+            r.path(),
+            key,
+            today(),
+            json,
+            &[],
+            &mut Vec::new(),
+            &super::super::record::Recorder::default(),
+        )
     }
 
     fn readme(r: &Repo, key: &str) -> String {

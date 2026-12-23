@@ -1632,7 +1632,12 @@ async fn file(
     let mut gitignore_added = false;
     if let (true, Some((dir, _, _))) = (entry.hidden, &plan) {
         match super::files::prepare_hidden(root, dir) {
-            Ok(added) => gitignore_added = added,
+            Ok(added) => {
+                gitignore_added = added;
+                if gitignore_added {
+                    rec.note_written(".gitignore");
+                }
+            }
             Err(r) => return refused(json, &r),
         }
     }
@@ -1728,6 +1733,7 @@ async fn file(
             if let Some(setup) = &readme_setup {
                 let dir = setup.rel.strip_suffix("/readme.md").unwrap_or(&setup.rel);
                 if let Err(why) = update_readme(door, dir, &setup.undo).await {
+                    rec.note_written(&setup.rel);
                     let mut out = refused(
                         json,
                         &Refusal {
@@ -1799,6 +1805,18 @@ async fn file(
     created_rels.extend(children.iter().map(|(_, rel)| rel.clone()));
     if let (Some(a), false) = (&attach, batched) {
         created_rels.extend(a.committed());
+    }
+    rec.note_written(&rel);
+    for (_, child_rel) in &children {
+        rec.note_written(child_rel);
+    }
+    if let Some(a) = &attach {
+        for p in a.committed() {
+            rec.note_written(&p);
+        }
+    }
+    if let Some(setup) = &readme_setup {
+        rec.note_written(&setup.rel);
     }
     guard.wrote(&created_rels);
     if let Some(a) = &attach {
@@ -2388,6 +2406,12 @@ fn land_decision(
         Some(g) => g.1.push((rel.to_string(), pre)),
         None => groups.push((b.to_string(), vec![(rel.to_string(), pre)])),
     };
+    if let Some((_, rel)) = new {
+        rec.note_written(rel);
+    }
+    for (_, rel) in &touched.changed {
+        rec.note_written(rel);
+    }
     if let Some((b, rel)) = new {
         match reach.plans.get(b) {
             Some((dir, _)) => match new_file_refusal(root, dir, rel, &BTreeSet::new()) {
@@ -6923,14 +6947,25 @@ mod tests {
             );
             let door = FakeDoor::new(&r);
             let add = ["--title", "Retry budget", "--text", "body", "-"];
-            let (out, notes) = add_as(&door, &rec("s1"), &add, "b\n", true).await;
+            let add_rec = rec("s1");
+            let (out, notes) = add_as(&door, &add_rec, &add, "b\n", true).await;
             assert_eq!(out.code, 0, "{out:?}");
             assert_eq!(notes.matches(off).count(), 1, "batched={batched}: {notes}");
+            assert!(
+                add_rec
+                    .written_paths()
+                    .iter()
+                    .any(|p| p.ends_with("-retry-budget.md")),
+                "batched={batched}: {:?}",
+                add_rec.written_paths()
+            );
             serde_json::from_str::<Value>(&out.stdout).unwrap();
             let now = ["cache", "{\"text\": \"x\"}"];
-            let (out, notes) = rewrite_as(&door, &rec("s1"), "now", &now, "", true).await;
+            let now_rec = rec("s1");
+            let (out, notes) = rewrite_as(&door, &now_rec, "now", &now, "", true).await;
             assert_eq!(out.code, 0, "{out:?}");
             assert_eq!(notes, off, "batched={batched}");
+            assert_eq!(now_rec.written_paths(), vec![CACHE.to_string()]);
             serde_json::from_str::<Value>(&out.stdout).unwrap();
             let reach = Reach::of(r.path(), "k", &[("k".into(), CACHE.into())]);
             let mut notes: Vec<u8> = Vec::new();
@@ -6939,16 +6974,18 @@ mod tests {
                 unreadable: Vec::new(),
             };
             let guard = BranchGuard::new(r.path());
+            let dec_rec = rec("s1");
             land_decision(
                 &guard,
                 r.path(),
                 "reaffirm",
-                &rec("s1"),
+                &dec_rec,
                 &mut notes,
                 &reach,
                 None,
                 &touched,
             );
+            assert_eq!(dec_rec.written_paths(), vec![CACHE.to_string()]);
             guard.say(&mut notes);
             assert_eq!(String::from_utf8(notes).unwrap(), off, "batched={batched}");
         }

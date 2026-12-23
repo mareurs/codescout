@@ -278,6 +278,16 @@ fn with_output_metadata(
     })
 }
 
+/// Attach `written_paths` to a `call:box` usage row's `input` whenever the call recorded at least
+/// one written repo-relative path (including exit-1 partial writes). Empty lists (read verbs,
+/// refusals, scratch) leave the key omitted.
+fn with_written_paths(mut input: serde_json::Value, written_paths: &[String]) -> serde_json::Value {
+    if !written_paths.is_empty() {
+        input["written_paths"] = json!(written_paths);
+    }
+    input
+}
+
 /// Write the `call:box` row of a run, after the run and before its output is printed. It never
 /// changes the run: a failure to write goes to `tracing::warn!`, and no `usage.db` means no row.
 /// `before` is the snapshot of the entry an editing verb was about to change
@@ -296,6 +306,7 @@ pub(super) fn record_box_run(
     if let Some(before) = before {
         input["entry"] = entry_facts::object(root, before);
     }
+    input = with_written_paths(input, &done.written_paths);
     let latency_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
     let verb = input["verb"].as_str().unwrap_or_default();
     let result = with_output_metadata(
@@ -403,5 +414,19 @@ mod tests {
         );
         assert!(preview.ends_with('…'), "{preview:?}");
         assert_eq!(summary["notes"], json!(["trailing note kept"]));
+    }
+
+    #[test]
+    fn with_written_paths_sets_array_only_when_non_empty() {
+        let base = json!({"key": "quality/bugs", "verb": "edit", "args": []});
+        assert!(with_written_paths(base.clone(), &[])
+            .get("written_paths")
+            .is_none());
+        let paths = vec![
+            "docs/boxes/quality/bugs/a.md".to_string(),
+            "docs/boxes/quality/bugs/b.md".to_string(),
+        ];
+        let with = with_written_paths(base, &paths);
+        assert_eq!(with["written_paths"], json!(paths));
     }
 }

@@ -872,7 +872,12 @@ pub(super) async fn rewrite(
     let mut gitignore_added = false;
     if let (true, Some((dir, _, _))) = (rw.hidden, &plan) {
         match prepare_hidden(root, dir) {
-            Ok(added) => gitignore_added = added,
+            Ok(added) => {
+                gitignore_added = added;
+                if gitignore_added {
+                    rec.note_written(".gitignore");
+                }
+            }
             Err(r) => return refused(json, &r),
         }
     }
@@ -1033,6 +1038,11 @@ pub(super) async fn rewrite(
         step.tell(&guard);
     }
     let Some(change) = change else {
+        if let Some(step) = &attach {
+            for p in step.committed() {
+                rec.note_written(&p);
+            }
+        }
         if attach
             .as_ref()
             .is_some_and(|step| step.wrote || !step.committed().is_empty())
@@ -1045,6 +1055,12 @@ pub(super) async fn rewrite(
             None => out,
         };
     };
+    rec.note_written(&rel);
+    if let Some(step) = &attach {
+        for p in step.committed() {
+            rec.note_written(&p);
+        }
+    }
     let verb = change.verb().name();
     guard.again(&rel, rec.redo(key, verb, entry, &entry_key));
     let step = match plan {
