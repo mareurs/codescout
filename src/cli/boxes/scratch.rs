@@ -27,6 +27,7 @@ use super::templates;
 use super::{not_done, write, BoxArgs, Session};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::cli::text_fields::read_text;
+use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::box_folder::box_keys;
 use crate::librarian::lifecycle::collection::{
@@ -84,7 +85,7 @@ const PROMOTE_TARGETS: &[(&str, &str)] = &[
 const PROMOTE_FIELDS: &[(&str, &str, &str)] = &[("friction", "severity", "med")];
 
 /// The verbs, in the order the refusal of an unknown one names them.
-const VERBS: &str = "add, list, show, edit, close, promote, end";
+const VERBS: &str = "add, list, show, edit, close, promote, handoff, end";
 
 const USAGE: &str = concat!(
     "codescout box scratch <verb>: this session's notes, outside git; nothing is committed\n",
@@ -95,6 +96,7 @@ const USAGE: &str = concat!(
     "  edit <entry> [--old T --new T]... [--title T] [--text body|old|new -]  update a live entry\n",
     "  close <entry> done|dropped [--text reason -]\n",
     "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual and question have a default target; --<field> V goes to the destination\n",
+    "  handoff --to <session> [--to-project <dir>] [--label <text>]  move the open entries, plans excepted, to that session's box\n",
     "  end             remove the box; every entry closed or promoted first\n",
     "  --session <id>  on any verb but add: the box of another session\n",
 );
@@ -104,8 +106,10 @@ const USAGE: &str = concat!(
 struct Place<'a> {
     /// The git root of the checkout (`promote` files there).
     root: &'a Path,
-    /// The scratch folder of a session id, or why there is none.
-    dir_of: &'a dyn Fn(&str) -> Result<PathBuf, String>,
+    /// The folder the call runs in: a relative `handoff --to-project` starts here.
+    cwd: &'a Path,
+    /// The scratch folder of a session id in the checkout given first, or why there is none.
+    dir_in: &'a dyn Fn(&Path, &str) -> Result<PathBuf, String>,
     rec: &'a Recorder,
     today: NaiveDate,
 }
@@ -209,11 +213,12 @@ pub(super) async fn run(
             )
         }
     };
-    let dir_of = |id: &str| resident::scratch_dir(&root, id);
+    let dir_in = |root: &Path, id: &str| resident::scratch_dir(root, id);
     let rec = Recorder::of(session);
     let place = Place {
         root: &root,
-        dir_of: &dir_of,
+        cwd,
+        dir_in: &dir_in,
         rec: &rec,
         today: Utc::now().date_naive(),
     };
@@ -255,7 +260,7 @@ async fn run_in(
     let Some(id) = other.or_else(|| session.id.clone()) else {
         return not_done(json, NO_SESSION);
     };
-    let dir = match (place.dir_of)(&id) {
+    let dir = match (place.dir_in)(place.root, &id) {
         Ok(dir) => dir,
         Err(why) => return not_done(json, &why),
     };
@@ -272,7 +277,8 @@ async fn run_in(
             &format!("`{verb}` is not a verb of a scratch box; the verbs are {VERBS} (codescout box scratch --help)"),
         );
     }
-    if verb != "add" && !scratch.exists() {
+    // `handoff` answers a missing box itself: there is nothing to move.
+    if !matches!(verb, "add" | "handoff") && !scratch.exists() {
         return scratch.missing(verb == "list");
     }
     let done = match verb {
@@ -282,6 +288,7 @@ async fn run_in(
         "edit" => scratch.edit(rest, stdin),
         "close" => scratch.close(rest, stdin),
         "promote" => scratch.promote(rest, place).await,
+        "handoff" => scratch.handoff(rest, place),
         _ => scratch.end(),
     };
     done.unwrap_or_else(|e| not_done(json, &one_line(&e)))
@@ -1390,6 +1397,306 @@ impl Scratch<'_> {
             })
     }
 
+    /// `handoff --to <session> [--to-project <dir>] [--label <text>]`: the open entries that are
+    /// not plans move to the scratch box of the session `--to`, under the same kind, and are `done`
+    /// here. A plan stays, open: it is the task of this session. An entry the target holds already
+    /// ([`Scratch::handed_as`]) is not written a second time, so a call that stopped halfway is
+    /// run again. An entry that cannot move stays open and is named; the others still move.
+    fn handoff(&self, args: &[String], place: &Place<'_>) -> Result<Outcome, anyhow::Error> {
+        let (mut to, mut to_project, mut label) = (None, None, None);
+        let mut notes = Vec::new();
+        let mut i = 0;
+        while i < args.len() {
+            let arg = args[i].as_str();
+            let (name, inline) = match arg.split_once('=') {
+                Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+                _ => (arg, None),
+            };
+            let slot = match name {
+                "--to" => &mut to,
+                "--to-project" => &mut to_project,
+                "--label" => &mut label,
+                _ => {
+                    notes.push(format!(
+                        "ignored {arg:?}: handoff takes --to, --to-project and --label"
+                    ));
+                    i += 1;
+                    continue;
+                }
+            };
+            match inline {
+                Some(value) => {
+                    *slot = Some(value.to_string());
+                    i += 1;
+                }
+                None => match args.get(i + 1).filter(|next| !next.starts_with("--")) {
+                    Some(value) => {
+                        *slot = Some(value.clone());
+                        i += 2;
+                    }
+                    None => {
+                        return Ok(not_done(self.json, &format!("`{arg}` needs a value")));
+                    }
+                },
+            }
+        }
+        let Some(target) = to else {
+            return Ok(not_done(
+                self.json,
+                &format!(
+                    "handoff needs the session that takes the entries; codescout box {} handoff --to <session id>",
+                    self.named()
+                ),
+            ));
+        };
+        if let Err(why) = resident::check_session_id(&target) {
+            return Ok(not_done(self.json, &why));
+        }
+        let root = match to_project.as_deref() {
+            None => place.root.to_path_buf(),
+            Some(dir) => {
+                let found = std::fs::canonicalize(place.cwd.join(dir))
+                    .ok()
+                    .and_then(|start| lookup_git_root(&start));
+                match found {
+                    Some(root) => root,
+                    None => {
+                        return Ok(not_done(
+                            self.json,
+                            &format!("`--to-project {dir}` is not a folder of a git checkout; give the path of one"),
+                        ))
+                    }
+                }
+            }
+        };
+        let dir = match (place.dir_in)(&root, &target) {
+            Ok(dir) => dir,
+            Err(why) => return Ok(not_done(self.json, &why)),
+        };
+        // One folder is one box: the same session in this repository, from any of its checkouts.
+        if dir == self.dir {
+            return Ok(not_done(
+                self.json,
+                "source and target scratch boxes are the same; give --to the id of another session",
+            ));
+        }
+        let mut done = Handoff::default();
+        if !self.exists() {
+            done.no_box = true;
+            return Ok(self.handed_off(&target, &done, &notes));
+        }
+        let loaded = self.load()?;
+        let mut moving = Vec::new();
+        for row in rows(&loaded).iter().filter(|row| row.live) {
+            let key = row.node.key.to_string();
+            if row.node.meta.entry_kind == PLAN_KIND {
+                done.plans_open.push(key);
+            } else {
+                moving.push(key);
+            }
+        }
+        for unparsed in &loaded.node().unparsed {
+            notes.push(format!("{unparsed} does not parse and stays where it is"));
+        }
+        if moving.is_empty() {
+            return Ok(self.handed_off(&target, &done, &notes));
+        }
+        let dest = Scratch {
+            dir: &dir,
+            id: &target,
+            own: false,
+            json: self.json,
+            today: self.today,
+        };
+        match dest.ensure(Some(&root)) {
+            Ok(true) => notes.push(format!(
+                "made the scratch box of session {target} in {}",
+                dir.display()
+            )),
+            Ok(false) => {}
+            Err(why) => return Ok(not_done(self.json, &why)),
+        }
+        let held = dest.load()?;
+        let label = label.as_deref().and_then(label_of);
+        for key in &moving {
+            let moved = self.entry(&loaded, key).and_then(|found| {
+                self.hand_over(&loaded, &found, &dest, &held, label.as_deref())
+                    .map(|(to_key, held_already)| {
+                        let entry =
+                            json!({"from_key": found.key, "to_key": to_key, "kind": found.kind});
+                        (entry, held_already)
+                    })
+            });
+            match moved {
+                Ok((entry, true)) => done.skipped.push(entry),
+                Ok((entry, false)) => done.moved.push(entry),
+                Err(why) => done.failed.push((key.clone(), why)),
+            }
+        }
+        Ok(self.handed_off(&target, &done, &notes))
+    }
+
+    /// One entry of this box into `dest`, then `done` here: its key there, and whether `dest`
+    /// held it before this call. The source is closed only after the target holds the entry.
+    fn hand_over(
+        &self,
+        loaded: &LoadedCollection,
+        found: &Found,
+        dest: &Scratch<'_>,
+        held: &LoadedCollection,
+        label: Option<&str>,
+    ) -> Result<(String, bool), String> {
+        let (to_key, held_already) = match dest.handed_as(held, self.id, found) {
+            Some(key) => (key, true),
+            None => (dest.take_over(held, found, self.id, label)?, false),
+        };
+        let reason = format!("Handed off to session {} as {to_key}.", dest.id);
+        let text = self.closed_text(loaded, &found.text, "done", Some(&reason))?;
+        atomic_write(&found.path, &text)
+            .map_err(|e| format!("cannot write {}: {e}", found.path.display()))?;
+        Ok((to_key, held_already))
+    }
+
+    /// The key of the entry of this box, open or closed, that is the copy of the entry `found` of
+    /// session `from`: its kind, its title (under any label) and its text ([`is_copy_of`]). The
+    /// handoff line alone is not enough: a key is free again once the box that held it is removed,
+    /// and an entry closed for an older one of that key would be lost.
+    fn handed_as(&self, held: &LoadedCollection, from: &str, found: &Found) -> Option<String> {
+        let labelled = format!("] {}", found.title);
+        held.node()
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.meta.entry_kind == found.kind
+                    && (entry.meta.title == found.title || entry.meta.title.ends_with(&labelled))
+            })
+            .find(|entry| {
+                std::fs::read_to_string(self.dir.join(&entry.rel_path))
+                    .is_ok_and(|text| is_copy_of(&text, from, found))
+            })
+            .map(|entry| entry.key.to_string())
+    }
+
+    /// The entry `found` of session `from` written as a new entry of this box, under its handoff
+    /// line; its key.
+    fn take_over(
+        &self,
+        held: &LoadedCollection,
+        found: &Found,
+        from: &str,
+        label: Option<&str>,
+    ) -> Result<String, String> {
+        if !held.schema().entry_kinds.contains(&found.kind) {
+            return Err(format!(
+                "the box of session {} takes no kind {:?}",
+                self.id, found.kind
+            ));
+        }
+        let line = handoff_line(label, from, &found.key);
+        let body = match body_of(&found.text) {
+            "" => format!("{line}\n"),
+            body => format!("{line}\n\n{body}\n"),
+        };
+        let title = match label {
+            Some(label) if !found.title.starts_with(&format!("[{label}] ")) => {
+                format!("[{label}] {}", found.title)
+            }
+            _ => found.title.clone(),
+        };
+        let entry = new_entry(
+            held.schema(),
+            &held.dir,
+            held.template.as_deref(),
+            &NewEntry {
+                entry_kind: &found.kind,
+                title: &title,
+                status: None,
+                tags: Vec::new(),
+                valid: None,
+                revisit_by: None,
+                revisit_when: None,
+                fields: Default::default(),
+                body: Some(&body),
+            },
+            self.today,
+            &actor(from),
+        )
+        .map_err(|problems| problems_text(&problems))?;
+        self.write_free(&held.dir, &entry)
+            .map(|(key, _)| key.to_string())
+    }
+
+    /// The answer of a `handoff` that ran to its end.
+    fn handed_off(&self, target: &str, done: &Handoff, notes: &[String]) -> Outcome {
+        let nothing = done.no_box.then(|| {
+            format!(
+                "nothing to hand off: session {} has no scratch box",
+                self.id
+            )
+        });
+        let not_moved = (!done.failed.is_empty()).then(|| {
+            let failed: Vec<String> = done
+                .failed
+                .iter()
+                .map(|(key, why)| format!("{key}: {why}"))
+                .collect();
+            format!(
+                "not handed off, still open here: {}; run the same call again once that is fixed",
+                failed.join("; ")
+            )
+        });
+        let stdout = if self.json {
+            let mut answer = json!({
+                "done": not_moved.is_none(),
+                "from": self.id,
+                "to": target,
+                "moved": done.moved,
+                "skipped": done.skipped,
+                "plans_open": done.plans_open,
+            });
+            if let Some(nothing) = &nothing {
+                answer["note"] = json!(nothing);
+            }
+            if let Some(not_moved) = &not_moved {
+                answer["not_done"] = json!(not_moved);
+            }
+            format!("{answer}\n")
+        } else {
+            let entries = |n: usize| if n == 1 { "entry" } else { "entries" };
+            let (moved, skipped) = (done.moved.len(), done.skipped.len());
+            let mut text = match nothing {
+                Some(nothing) => nothing,
+                None if moved + skipped == 0 && done.failed.is_empty() => {
+                    format!("nothing to hand off to session {target}: no open entry to move")
+                }
+                None => format!("handed off {moved} {} to session {target}", entries(moved)),
+            };
+            if skipped > 0 {
+                let _ = write!(
+                    text,
+                    "; {skipped} {} already there, closed here",
+                    entries(skipped)
+                );
+            }
+            text.push('\n');
+            let plans = done.plans_open.len();
+            if plans > 0 {
+                let _ = writeln!(
+                    text,
+                    "{plans} open {} not moved: {}",
+                    if plans == 1 { "plan" } else { "plans" },
+                    done.plans_open.join(", ")
+                );
+            }
+            match &not_moved {
+                Some(not_moved) => format!("NOT DONE — {not_moved}\n{text}"),
+                None => text,
+            }
+        };
+        let code = if not_moved.is_some() { 2 } else { 0 };
+        read::with_notes(Outcome { code, stdout }, notes, self.json)
+    }
+
     /// `end`: remove the box when no entry is open, else refuse and name the open ones.
     fn end(&self) -> Result<Outcome, anyhow::Error> {
         let loaded = self.load()?;
@@ -1478,6 +1785,63 @@ fn carries_promoted_from(text: &str, id: &str, key: &str) -> bool {
             || l.strip_prefix(line.as_str())
                 .is_some_and(|rest| rest.starts_with(" (moved by "))
     })
+}
+
+/// What one `handoff` did.
+#[derive(Default)]
+struct Handoff {
+    /// `{from_key, to_key, kind}` of each entry written in the target.
+    moved: Vec<Value>,
+    /// The same of each entry the target held already.
+    skipped: Vec<Value>,
+    /// The keys of the open plans, which stay.
+    plans_open: Vec<String>,
+    /// The key of each entry that could not move, and why.
+    failed: Vec<(String, String)>,
+    /// The source session has no scratch box.
+    no_box: bool,
+}
+
+/// `--label` on one line: control characters and backticks as spaces, runs of spaces as one.
+/// `None` when nothing is left.
+fn label_of(text: &str) -> Option<String> {
+    let text = text.replace(|c: char| c.is_control() || c == '`', " ");
+    let words: Vec<&str> = text.split_whitespace().collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// The line at the top of an entry handed off: the entry `key` of session `from`, under the label
+/// of that session when it has one.
+fn handoff_line(label: Option<&str>, from: &str, key: &str) -> String {
+    match label {
+        Some(label) => format!("**Handed off from:** `{label}` (`{from}`, `{key}`)"),
+        None => format!("**Handed off from:** `{from}` (`{key}`)"),
+    }
+}
+
+/// The body of the entry file `text`, trimmed; empty when the file does not parse.
+fn body_of(text: &str) -> &str {
+    frontmatter::parse(text).map_or("", |(_, body)| body.trim())
+}
+
+/// Whether the entry file `text` is the copy of the entry `found` of session `from`: its first line
+/// is the [`handoff_line`] of that entry, under any label or none, and the rest is the text of
+/// `found`, with or without a `## Closed` section the target added.
+fn is_copy_of(text: &str, from: &str, found: &Found) -> bool {
+    let body = body_of(text);
+    let (first, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let first = first.trim_end();
+    let labelled_end = format!("` (`{from}`, `{}`)", found.key);
+    let of_found = first == handoff_line(None, from, &found.key)
+        || (first.starts_with("**Handed off from:** `") && first.ends_with(&labelled_end));
+    of_found
+        && rest
+            .trim_start()
+            .strip_prefix(body_of(&found.text))
+            .is_some_and(|after| {
+                let after = after.trim_start();
+                after.is_empty() || after.starts_with("## Closed")
+            })
 }
 
 /// The collections of the checkout `root` that `to` names: the one it aims at, or each collection of
@@ -1825,10 +2189,11 @@ pub(super) async fn promote_dead_in(
     budget: Duration,
 ) -> Vec<Promoted> {
     let today = DateTime::<Utc>::from(now).date_naive();
-    let dir_of = |id: &str| Ok(boxes_dir.join(id));
+    let dir_in = |_: &Path, id: &str| Ok(boxes_dir.join(id));
     let place = Place {
         root,
-        dir_of: &dir_of,
+        cwd: root,
+        dir_in: &dir_in,
         rec,
         today,
     };
@@ -2375,13 +2740,13 @@ mod tests {
         /// `codescout box scratch <words>` as `session`, with `stdin`.
         async fn call(&self, session: &Session, words: &[&str], stdin: &str) -> Outcome {
             let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-            let dir_of = |id: &str| {
-                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
-            };
+            let dir_in =
+                |root: &Path, id: &str| resident::scratch_dir_under(root, self.resident.path(), id);
             let rec = Recorder::none();
             let place = Place {
                 root: self.checkout.path(),
-                dir_of: &dir_of,
+                cwd: self.checkout.path(),
+                dir_in: &dir_in,
                 rec: &rec,
                 today: today(),
             };
@@ -2391,13 +2756,13 @@ mod tests {
         /// [`T::call`] with `--json`.
         async fn call_json(&self, session: &Session, words: &[&str]) -> Outcome {
             let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-            let dir_of = |id: &str| {
-                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
-            };
+            let dir_in =
+                |root: &Path, id: &str| resident::scratch_dir_under(root, self.resident.path(), id);
             let rec = Recorder::none();
             let place = Place {
                 root: self.checkout.path(),
-                dir_of: &dir_of,
+                cwd: self.checkout.path(),
+                dir_in: &dir_in,
                 rec: &rec,
                 today: today(),
             };
@@ -2407,13 +2772,13 @@ mod tests {
         /// [`T::call_json`] with `stdin`.
         async fn call_json_stdin(&self, session: &Session, words: &[&str], stdin: &str) -> Outcome {
             let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-            let dir_of = |id: &str| {
-                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
-            };
+            let dir_in =
+                |root: &Path, id: &str| resident::scratch_dir_under(root, self.resident.path(), id);
             let rec = Recorder::none();
             let place = Place {
                 root: self.checkout.path(),
-                dir_of: &dir_of,
+                cwd: self.checkout.path(),
+                dir_in: &dir_in,
                 rec: &rec,
                 today: today(),
             };
@@ -2471,6 +2836,434 @@ mod tests {
         let node = loaded.node();
         let entry = node.entries.iter().find(|e| e.key.as_str() == key).unwrap();
         entry.meta.status.clone()
+    }
+
+    /// The text of the entry `key` of the box of `id`.
+    fn text_of_entry(t: &T, id: &str, key: &str) -> String {
+        std::fs::read_to_string(t.entry_path(id, key)).unwrap()
+    }
+
+    /// The body of the entry `key` of the box of `id`.
+    fn body_of_entry(t: &T, id: &str, key: &str) -> String {
+        frontmatter::parse(&text_of_entry(t, id, key))
+            .unwrap()
+            .1
+            .trim()
+            .to_string()
+    }
+
+    /// `(key, entry_kind, title)` of every entry of the box of `id`, by kind.
+    fn entries_of(t: &T, id: &str) -> Vec<(String, String, String)> {
+        let mut entries: Vec<_> = t
+            .loaded(id)
+            .node()
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.key.to_string(),
+                    e.meta.entry_kind.clone(),
+                    e.meta.title.clone(),
+                )
+            })
+            .collect();
+        entries.sort_by(|a, b| a.1.cmp(&b.1));
+        entries
+    }
+
+    /// An entry of `kind` with the body `body` in the box of `id`; its key.
+    async fn add_body(t: &T, id: &str, kind: &str, title: &str, body: &str) -> String {
+        let args = [
+            "add", "--kind", kind, "--title", title, "--text", "body", "-",
+        ];
+        let out = t.call(&session(id), &args, body).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        out.stdout.lines().next().unwrap().to_string()
+    }
+
+    const MOVED_KINDS: [&str; 6] = ["friction", "note", "question", "residual", "ruling", "todo"];
+
+    // mutation: change the kind on the way, drop the label prefix or the handoff line, leave the
+    // source open, close it `dropped`, or commit or write anything in the checkout.
+    #[tokio::test]
+    async fn handoff_moves_the_open_entries_to_the_target_under_their_kinds() {
+        let t = T::new();
+        t.commit_all();
+        let head = t.git(&["rev-parse", "HEAD"]);
+        let mut keys = Vec::new();
+        for kind in MOVED_KINDS {
+            let title = format!("T {kind}");
+            keys.push(add_body(&t, "child", kind, &title, "What happened.\n").await);
+        }
+        let closed = t.add("child", "Done already").await;
+        t.call(&session("child"), &["close", &closed, "done"], "")
+            .await;
+
+        let args = ["handoff", "--to", "parent", "--label", "wt-x"];
+        let out = t.call(&session("child"), &args, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("handed off 6 entries to session parent\n"),
+            "{out:?}"
+        );
+
+        let held = entries_of(&t, "parent");
+        assert_eq!(
+            held.iter().map(|e| e.1.as_str()).collect::<Vec<_>>(),
+            MOVED_KINDS,
+            "{held:?}"
+        );
+        for ((to_key, kind, title), from_key) in held.iter().zip(&keys) {
+            assert_eq!(title, &format!("[wt-x] T {kind}"));
+            assert_eq!(status_of(&t, "parent", to_key), "open");
+            assert_eq!(
+                body_of_entry(&t, "parent", to_key),
+                format!("**Handed off from:** `wt-x` (`child`, `{from_key}`)\n\nWhat happened.")
+            );
+            assert_eq!(status_of(&t, "child", from_key), "done");
+            let source = text_of_entry(&t, "child", from_key);
+            assert!(
+                source.contains(&format!(
+                    "## Closed\n\nHanded off to session parent as {to_key}.\n"
+                )),
+                "{source}"
+            );
+        }
+        assert_eq!(t.git_status(), "");
+        assert_eq!(t.git(&["rev-parse", "HEAD"]), head);
+        let record = std::fs::read_to_string(t.dir("parent").join(CHECKOUT_RECORD)).unwrap();
+        assert_eq!(
+            record.trim_end(),
+            resident::checkout_id(t.checkout.path()).unwrap()
+        );
+    }
+
+    // mutation: copy a plan, close it, or leave it out of `plans_open`.
+    #[tokio::test]
+    async fn handoff_leaves_an_open_plan_where_it_is() {
+        let t = T::new();
+        let plan = add_body(&t, "child", "plan", "The task", "Steps.\n").await;
+        add_body(&t, "child", "note", "A fact", "").await;
+        let before = text_of_entry(&t, "child", &plan);
+
+        let out = t
+            .call_json(&session("child"), &["handoff", "--to", "parent"])
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let answer: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(answer["done"], json!(true));
+        assert_eq!(answer["from"], json!("child"));
+        assert_eq!(answer["to"], json!("parent"));
+        assert_eq!(answer["plans_open"], json!([plan]));
+        assert_eq!(answer["skipped"], json!([]));
+        assert_eq!(answer["moved"].as_array().unwrap().len(), 1, "{answer}");
+        assert_eq!(answer["moved"][0]["kind"], json!("note"));
+        assert_eq!(text_of_entry(&t, "child", &plan), before);
+        let held = entries_of(&t, "parent");
+        assert_eq!(held.len(), 1, "{held:?}");
+        assert_eq!(held[0].2, "A fact");
+        assert_eq!(json!(held[0].0), answer["moved"][0]["to_key"]);
+        // An entry with no body is the handoff line alone.
+        let from_key = answer["moved"][0]["from_key"].as_str().unwrap();
+        assert_eq!(
+            body_of_entry(&t, "parent", &held[0].0),
+            format!("**Handed off from:** `child` (`{from_key}`)")
+        );
+        let text = t
+            .call(&session("child"), &["handoff", "--to", "parent"], "")
+            .await;
+        assert_eq!(
+            text.stdout,
+            format!("nothing to hand off to session parent: no open entry to move\n1 open plan not moved: {plan}\n")
+        );
+    }
+
+    // mutation: make the target box before there is an entry to put in it, or refuse a session
+    // that has no box.
+    #[tokio::test]
+    async fn handoff_with_nothing_to_move_makes_no_target_box() {
+        let t = T::new();
+        let out = t
+            .call_json(&session("empty"), &["handoff", "--to", "parent"])
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let answer: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            answer,
+            json!({
+                "done": true,
+                "from": "empty",
+                "to": "parent",
+                "moved": [],
+                "skipped": [],
+                "plans_open": [],
+                "note": "nothing to hand off: session empty has no scratch box",
+            })
+        );
+        add_body(&t, "child", "plan", "The task", "").await;
+        let out = t
+            .call(&session("child"), &["handoff", "--to", "parent"], "")
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!t.dir("parent").exists(), "{out:?}");
+        assert!(!t.dir("empty").exists());
+    }
+
+    // mutation: write the entry again, leave the source open, or look for the labelled form of the
+    // handoff line only.
+    #[tokio::test]
+    async fn a_handoff_run_again_writes_no_second_entry_and_closes_the_source() {
+        for label in [&["--label", "wt-x"][..], &[]] {
+            let t = T::new();
+            let key = add_body(&t, "child", "note", "A fact", "Body.\n").await;
+            let open = text_of_entry(&t, "child", &key);
+            let args = [&["handoff", "--to", "parent"][..], label].concat();
+            let out = t.call(&session("child"), &args, "").await;
+            assert_eq!(out.code, 0, "{out:?}");
+            let held = entries_of(&t, "parent");
+            // The state of a run that stopped between the write and the close.
+            std::fs::write(t.entry_path("child", &key), &open).unwrap();
+            // The target closing its copy does not bring a second one.
+            t.call(&session("parent"), &["close", &held[0].0, "done"], "")
+                .await;
+
+            let out = t.call_json(&session("child"), &args).await;
+            assert_eq!(out.code, 0, "{out:?}");
+            let answer: Value = serde_json::from_str(&out.stdout).unwrap();
+            assert_eq!(answer["moved"], json!([]), "{label:?}");
+            assert_eq!(
+                answer["skipped"],
+                json!([{"from_key": key, "to_key": held[0].0, "kind": "note"}]),
+                "{label:?}"
+            );
+            assert_eq!(entries_of(&t, "parent"), held, "{label:?}");
+            assert_eq!(status_of(&t, "child", &key), "done");
+        }
+    }
+
+    // mutation: take the source checkout in place of `--to-project`, or record the source in the
+    // target box.
+    #[tokio::test]
+    async fn handoff_to_another_project_writes_the_box_of_that_checkout() {
+        let t = T::new();
+        let other = Repo::new();
+        add_body(&t, "child", "todo", "Follow up", "").await;
+        let dest = other.path().to_str().unwrap();
+        // The same session id in another repository is another box.
+        let args = ["handoff", "--to", "child", "--to-project", dest];
+        let out = t.call(&session("child"), &args, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let dir = resident::scratch_dir_under(other.path(), t.resident.path(), "child").unwrap();
+        assert_ne!(dir, t.dir("child"));
+        let held = load_collection_dir(&dir, COLLECTION_DIR).unwrap();
+        assert_eq!(held.node().entries.len(), 1);
+        assert_eq!(held.node().entries[0].meta.entry_kind, "todo");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(CHECKOUT_RECORD))
+                .unwrap()
+                .trim_end(),
+            resident::checkout_id(other.path()).unwrap()
+        );
+    }
+
+    // mutation: accept a missing or unsafe `--to`, the box of the source itself (also named through
+    // `--to-project`), or a `--to-project` that is no checkout.
+    #[tokio::test]
+    async fn handoff_refuses_a_target_it_cannot_take() {
+        let t = T::new();
+        let key = add_body(&t, "child", "note", "A fact", "").await;
+        let here = t.checkout.path().to_str().unwrap().to_string();
+        let outside = tempfile::tempdir().unwrap();
+        let outside = outside.path().to_str().unwrap().to_string();
+        let cases: [(&[&str], &str); 6] = [
+            (&["handoff"], "handoff needs the session"),
+            (&["handoff", "--to"], "`--to` needs a value"),
+            (
+                &["handoff", "--to", "../up"],
+                "not one plain path component",
+            ),
+            (&["handoff", "--to", "child"], "are the same"),
+            (
+                &["handoff", "--to", "child", "--to-project", &here],
+                "are the same",
+            ),
+            (
+                &["handoff", "--to", "parent", "--to-project", &outside],
+                "is not a folder of a git checkout",
+            ),
+        ];
+        for (args, why) in cases {
+            let out = t.call(&session("child"), args, "").await;
+            assert_eq!(out.code, 2, "{args:?} {out:?}");
+            assert!(out.stdout.contains(why), "{args:?} {out:?}");
+        }
+        assert_eq!(status_of(&t, "child", &key), "open");
+        assert!(!t.dir("parent").exists());
+    }
+
+    // mutation: keep the control characters or backticks of a label, or prefix a title that has
+    // the label already.
+    #[tokio::test]
+    async fn a_label_is_one_line_and_is_not_prefixed_twice() {
+        let t = T::new();
+        add_body(&t, "child", "note", "[wt x] A fact", "").await;
+        let args = ["handoff", "--to=parent", "--label", " wt`\n x "];
+        let out = t.call(&session("child"), &args, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let held = entries_of(&t, "parent");
+        assert_eq!(held[0].2, "[wt x] A fact");
+        assert!(
+            body_of_entry(&t, "parent", &held[0].0).starts_with("**Handed off from:** `wt x` ("),
+            "{held:?}"
+        );
+    }
+
+    // mutation: match the handoff line without the source session, or without its key.
+    #[tokio::test]
+    async fn a_handoff_tells_apart_the_sources_and_keys_of_alike_entries() {
+        let t = T::new();
+        add_body(&t, "child-a", "note", "Same", "Body.\n").await;
+        add_body(&t, "child-b", "note", "Same", "Body.\n").await;
+        for child in ["child-a", "child-b"] {
+            let args = ["handoff", "--to", "parent"];
+            let out = t.call(&session(child), &args, "").await;
+            assert_eq!(out.code, 0, "{out:?}");
+        }
+        assert_eq!(entries_of(&t, "parent").len(), 2);
+        add_body(&t, "child-a", "note", "Other", "Body.\n").await;
+        let out = t
+            .call_json(&session("child-a"), &["handoff", "--to", "parent"])
+            .await;
+        let answer: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(answer["moved"].as_array().unwrap().len(), 1, "{answer}");
+        assert_eq!(entries_of(&t, "parent").len(), 3);
+    }
+
+    /// A key is free again once its box is removed: the entry that takes it is another entry, and
+    /// closing it as "already there" would lose it.
+    // mutation: match on the handoff line alone, or on it and the title.
+    #[tokio::test]
+    async fn a_new_entry_under_a_freed_key_is_handed_off() {
+        for (kind, body) in [("note", "Second.\n"), ("note", ""), ("todo", "First.\n")] {
+            let t = T::new();
+            let args = ["handoff", "--to", "parent"];
+            let first = add_body(&t, "child", "note", "Flaky test", "First.\n").await;
+            t.call(&session("child"), &args, "").await;
+            let out = t.call(&session("child"), &["end"], "").await;
+            assert_eq!(out.code, 0, "{out:?}");
+            let second = add_body(&t, "child", kind, "Flaky test", body).await;
+            assert_eq!(first, second, "the fixture needs the same key");
+
+            let out = t.call_json(&session("child"), &args).await;
+            let answer: Value = serde_json::from_str(&out.stdout).unwrap();
+            assert_eq!(answer["skipped"], json!([]), "{kind} {body:?}");
+            let to_key = answer["moved"][0]["to_key"].as_str().unwrap();
+            assert_eq!(entries_of(&t, "parent").len(), 2, "{kind} {body:?}");
+            assert!(
+                body_of_entry(&t, "parent", to_key).ends_with(body.trim()),
+                "{kind} {body:?}"
+            );
+        }
+    }
+
+    // mutation: compare the whole body of the target, so its closing reason makes a second copy.
+    #[tokio::test]
+    async fn a_copy_the_target_closed_with_a_reason_is_still_the_copy() {
+        let t = T::new();
+        let args = ["handoff", "--to", "parent"];
+        let key = add_body(&t, "child", "note", "A fact", "Body.\n").await;
+        let open = text_of_entry(&t, "child", &key);
+        t.call(&session("child"), &args, "").await;
+        std::fs::write(t.entry_path("child", &key), &open).unwrap();
+        let held = entries_of(&t, "parent");
+        let close = ["close", &held[0].0, "done", "--text", "reason", "-"];
+        let out = t.call(&session("parent"), &close, "Seen.\n").await;
+        assert_eq!(out.code, 0, "{out:?}");
+
+        let out = t.call(&session("child"), &args, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(entries_of(&t, "parent"), held);
+        assert_eq!(status_of(&t, "child", &key), "done");
+    }
+
+    // mutation: close the source before the target holds the entry, stop at the first entry that
+    // cannot move, or drop the note of a file that does not parse.
+    #[tokio::test]
+    async fn an_entry_that_cannot_move_stays_open_and_the_others_move() {
+        let t = T::new();
+        t.add("parent", "Theirs").await;
+        let readme = t.dir("parent").join(COLLECTION_DIR).join("readme.md");
+        let schema = std::fs::read_to_string(&readme).unwrap();
+        std::fs::write(&readme, schema.replace("- note\n", "")).unwrap();
+        let note = add_body(&t, "child", "note", "A fact", "").await;
+        let todo = add_body(&t, "child", "todo", "Follow up", "").await;
+        std::fs::write(
+            t.entry_path("child", "2026-11-29-broken"),
+            "---\n: [\n---\n",
+        )
+        .unwrap();
+
+        let out = t
+            .call(&session("child"), &["handoff", "--to", "parent"], "")
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE"), "{out:?}");
+        assert!(out.stdout.contains(&note), "{out:?}");
+        assert!(out.stdout.contains("handed off 1 entry"), "{out:?}");
+        assert!(out.stdout.contains("does not parse"), "{out:?}");
+        assert_eq!(status_of(&t, "child", &note), "open");
+        assert_eq!(status_of(&t, "child", &todo), "done");
+        // Nothing moves this time, and there is still an entry to move.
+        let out = t
+            .call(&session("child"), &["handoff", "--to", "parent"], "")
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(!out.stdout.contains("nothing to hand off"), "{out:?}");
+    }
+
+    // mutation: take a relative `--to-project` from the source checkout in place of the cwd.
+    #[tokio::test]
+    async fn a_relative_to_project_starts_at_the_folder_of_the_call() {
+        let t = T::new();
+        let other = Repo::new();
+        add_body(&t, "child", "note", "A fact", "").await;
+        let cwd = other.path().join("sub");
+        std::fs::create_dir(&cwd).unwrap();
+        let dir_in =
+            |root: &Path, id: &str| resident::scratch_dir_under(root, t.resident.path(), id);
+        let rec = Recorder::none();
+        let place = Place {
+            root: t.checkout.path(),
+            cwd: &cwd,
+            dir_in: &dir_in,
+            rec: &rec,
+            today: today(),
+        };
+        let words: Vec<String> = ["handoff", "--to", "parent", "--to-project", ".."]
+            .map(String::from)
+            .into();
+        let child = session("child");
+        let out = run_in(&words, false, false, &child, &mut "".as_bytes(), &place).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let dir = resident::scratch_dir_under(other.path(), t.resident.path(), "parent").unwrap();
+        assert!(dir.join(COLLECTION_DIR).is_dir(), "{out:?}");
+        assert!(!t.dir("parent").exists());
+    }
+
+    /// `--session` names the source: the entries of a finished session move, and two entries of one
+    /// title both arrive.
+    // mutation: take the box of the caller as the source, or overwrite the entry of the same key.
+    #[tokio::test]
+    async fn handoff_of_another_session_keeps_entries_of_one_title_apart() {
+        let t = T::new();
+        add_body(&t, "child", "note", "Same", "one\n").await;
+        t.add("parent", "Same").await;
+        let args = ["--session", "child", "handoff", "--to", "parent"];
+        let out = t.call(&session("caller"), &args, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(entries_of(&t, "parent").len(), 2);
+        assert!(!t.dir("caller").exists());
     }
 
     /// The line `add` of a friction or residual appends where the checkout has no target for it.
@@ -3975,7 +4768,7 @@ mod tests {
         assert!(
             unknown
                 .stdout
-                .contains("add, list, show, edit, close, promote, end"),
+                .contains("add, list, show, edit, close, promote, handoff, end"),
             "{unknown:?}"
         );
     }
@@ -4200,9 +4993,12 @@ mod tests {
             };
             let (words, json) = words_of(&args);
             let rec = Recorder::none();
+            let dir_in =
+                |root: &Path, id: &str| resident::scratch_dir_under(root, self.resident.path(), id);
             let place = Place {
                 root,
-                dir_of: &dir_of,
+                cwd: root,
+                dir_in: &dir_in,
                 rec: &rec,
                 today: today(),
             };
@@ -4528,13 +5324,13 @@ mod expiry_tests {
 
         async fn call(&self, id: &str, words: &[&str]) -> Outcome {
             let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-            let dir_of = |id: &str| {
-                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
-            };
+            let dir_in =
+                |root: &Path, id: &str| resident::scratch_dir_under(root, self.resident.path(), id);
             let rec = Recorder::none();
             let place = Place {
                 root: self.checkout.path(),
-                dir_of: &dir_of,
+                cwd: self.checkout.path(),
+                dir_in: &dir_in,
                 rec: &rec,
                 today: Utc::now().date_naive(),
             };
@@ -5255,13 +6051,13 @@ mod promote_dead_tests {
             .iter()
             .map(|w| w.to_string())
             .collect();
-            let dir_of = |id: &str| {
-                resident::scratch_dir_under(self.checkout.path(), self.resident.path(), id)
-            };
+            let dir_in =
+                |root: &Path, id: &str| resident::scratch_dir_under(root, self.resident.path(), id);
             let rec = Recorder::none();
             let place = Place {
                 root: self.checkout.path(),
-                dir_of: &dir_of,
+                cwd: self.checkout.path(),
+                dir_in: &dir_in,
                 rec: &rec,
                 today: Utc::now().date_naive(),
             };
@@ -5357,6 +6153,59 @@ mod promote_dead_tests {
                 .map(|p| std::fs::read_to_string(p).unwrap())
                 .collect()
         }
+    }
+
+    /// The entries a child handed off to a live Antigravity CLI parent stay in the parent's box,
+    /// however old: only when no process holds the parent's presence lock are they promoted.
+    // mutation: leave the presence locks out of the liveness answer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_entries_handed_off_to_a_live_agy_session_are_not_promoted() {
+        use super::super::liveness::{agy_live_sessions_in, liveness_with};
+
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        p.add("child-1", "residual", "Left over").await;
+        let dir_in =
+            |root: &Path, id: &str| resident::scratch_dir_under(root, p.resident.path(), id);
+        let rec = Recorder::none();
+        let place = Place {
+            root: p.checkout.path(),
+            cwd: p.checkout.path(),
+            dir_in: &dir_in,
+            rec: &rec,
+            today: Utc::now().date_naive(),
+        };
+        let words: Vec<String> = ["handoff", "--to", "parent-1"].map(String::from).into();
+        let child = Session::new(Some("child-1".to_string()), None);
+        let out = run_in(&words, false, false, &child, &mut "".as_bytes(), &place).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        p.age("child-1");
+        p.age("parent-1");
+
+        let fake = tempfile::tempdir().unwrap();
+        let process = fake.path().join("41");
+        std::fs::create_dir_all(process.join("fd")).unwrap();
+        std::fs::write(process.join("cmdline"), "/usr/bin/agy\0").unwrap();
+        std::os::unix::fs::symlink(
+            fake.path().join("presence/parent-1.lock"),
+            process.join("fd/7"),
+        )
+        .unwrap();
+        let proc_root = fake.path().to_path_buf();
+        let liveness = liveness_with(None, move || agy_live_sessions_in(&proc_root));
+        assert!(p.promote(None, &*liveness, &rec).await.is_empty());
+        assert!(p.filed("runtime/residuals").is_empty());
+
+        // The same box once the process is gone.
+        std::fs::remove_dir_all(&process).unwrap();
+        let proc_root = fake.path().to_path_buf();
+        let liveness = liveness_with(None, move || agy_live_sessions_in(&proc_root));
+        assert_eq!(
+            p.promote(None, &*liveness, &rec).await,
+            ["scratch: parent-1: promoted 1, left open 0"]
+        );
     }
 
     // mutation: leave `question` out of the kinds the root view promotes, or aim it at a
