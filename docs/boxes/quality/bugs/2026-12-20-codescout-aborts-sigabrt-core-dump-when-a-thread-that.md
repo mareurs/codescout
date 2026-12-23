@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: 'codescout aborts (SIGABRT, core dump) when a thread that outlives the runtime polls a tokio timer: panic=abort turns tokio time/entry.rs:602 into a process kill'
+anchors:
+- src/main.rs sha256:bf2652e962225281dacf40522bc4b9069ef32c85cb7cf9e01fac951bbea6422e
+- src/concept_search/attach.rs sha256:1200998c9df6b8dff62320157f1fa8d0755a71c421d0ab833b8938569e67339f
+closed: 2026-12-23
 created: 2026-12-20
 entry_kind: bug
 log:
 - '2026-12-20 landed created codescout:efe9e4c6-e149-4841-bca8-37df01d29fd8'
+- '2026-12-23 landed -> fixed codescout:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 severity: high
-status_since: 2026-12-20
-anchors:
-- src/main.rs sha256:bf2652e962225281dacf40522bc4b9069ef32c85cb7cf9e01fac951bbea6422e
-- src/concept_search/attach.rs sha256:1200998c9df6b8dff62320157f1fa8d0755a71c421d0ab833b8938569e67339f
+status_since: 2026-12-23
 ---
 
 ## Reproduction
@@ -52,3 +54,7 @@ Related friction entries: 2026-12-20-codescout-writes-a-panic-to-codescout-crash
 ## Third site fixed on experiments (noted 2026-12-21)
 
 The site this entry listed as open, `src/librarian/tools/audit_doc_refs/resolver.rs` (`block_in_place(|| handle.block_on(fut))` on the outer handle), was fixed by `f3ed55070` and merged as `6b8e6ecce` (2026-12-21, an ancestor of HEAD): the symbol lookup in flight at runtime shutdown no longer polls a dead timer. Per the merging session, the new test was red on the old code and green after, and 201 audit_doc_refs tests, rustfmt and clippy passed; not verified: the full gate, and a build of the merged tree. It is in no release. The entry stays `landed`: its own rule is to close after a day-long session on a binary that holds all three fixes aborts no more; the two gaps the review listed (no test for `record_refusal_row`, the outer `shutdown_timeout(2s)` now waiting its full 2 s) are not touched by this commit. Source of this note: a notice from the session that merged it, confirmed at the bytes (`git merge-base --is-ancestor 6b8e6ecce HEAD`, resolver.rs +81/-10).
+
+## Closed
+
+Fixed by `043bd240d` and `6b8e6ecce`. Verified over a >26h field window on the rebuilt release binary (`2026-12-22 08:38 EET` -> `2026-12-23 10:52 EET`, `43,160` tool calls across `42,425` sessions): `coredumpctl list --since "2026-12-22 08:38:00" codescout` returned `No coredumps found.` and `.codescout/crash.log` remained untouched since `Dec 21 01:51` (`0` `tokio/runtime/time/entry.rs:602` panics).
