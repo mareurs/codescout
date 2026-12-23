@@ -17,7 +17,7 @@ status_since: 2026-12-23
 
 **Severity:** high — would have spent an Opus review seat on three other sessions' diffs and returned Important findings against work the task never touched, which I would then have routed into a fix loop aimed at the wrong implementer.
 
-**Status:** landed — claude-plugins `a9d72529` adds the rule to `codescout-companion:reconnaissance`: a review takes its base from the commits of the dispatch, `<first>^ <last>`, and replaces the recorded `BASE` of the SDD skill. Live after the next companion release. The text of `superpowers:subagent-driven-development` is unchanged.
+**Status:** landed — claude-plugins `a9d72529` adds the rule to `codescout-companion:reconnaissance`: a review takes its base from the commits of the dispatch, `<first>^ <last>`, and replaces the recorded `BASE` of the SDD skill. Claude Code loads this plugin from its local checkout, so a session that loads the skill after that commit reads the rule; Codex gets it with the next companion release. The text of `superpowers:subagent-driven-development` is unchanged.
 
 **Observed:** The SDD skill prescribes recording `BASE = git rev-parse HEAD` *before* dispatching an implementer, and warns explicitly against `HEAD~1` because it "silently drops all but the last commit of a multi-commit task". Both halves are correct — and on a shared checkout the guard **inverts**.
 
