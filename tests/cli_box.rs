@@ -2120,6 +2120,25 @@ fn box_rows(fx: &Fixture) -> Vec<UsageRow> {
     tool_rows(fx, "call:box")
 }
 
+/// A `call:box` row's `input` split into the recorded call (`key`, `verb`, `args`) and the
+/// repo-relative paths the run wrote. A run that wrote nothing (a refusal, a read verb) has no
+/// `written_paths` key, so its list is empty.
+fn call_and_written_paths(row: &UsageRow) -> (serde_json::Value, Vec<String>) {
+    let mut call = row.input.clone();
+    let written = call
+        .as_object_mut()
+        .and_then(|o| o.remove("written_paths"))
+        .map(|v| {
+            v.as_array()
+                .expect("written_paths is an array")
+                .iter()
+                .map(|p| p.as_str().expect("a path is a string").to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    (call, written)
+}
+
 /// Every row of the project's `usage.db` whose tool is `tool` (a stored name, `call:` included),
 /// oldest first.
 fn tool_rows(fx: &Fixture, tool: &str) -> Vec<UsageRow> {
@@ -7255,7 +7274,16 @@ fn a_core_write_is_recorded_as_a_call_box_row_with_its_verb() {
         "verb": "add",
         "args": ["--title", "Rowed", "--kind", "residual", "--text", "body", body],
     });
-    assert_eq!(rows[0].input, input, "{:?}", rows[0]);
+    // The write is attributed: one repo-relative path, the new entry (its key holds today's date).
+    let (call, written) = call_and_written_paths(&rows[0]);
+    assert_eq!(call, input, "{:?}", rows[0]);
+    assert_eq!(written.len(), 1, "{:?}", rows[0]);
+    assert!(
+        written[0].starts_with("docs/boxes/residuals/residuals/")
+            && written[0].ends_with("-rowed.md"),
+        "{:?}",
+        rows[0]
+    );
     assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
     assert_eq!(
         rows[1].input, input,
@@ -8332,12 +8360,19 @@ fn a_now_run_and_its_refusal_are_recorded_as_call_box_rows_with_the_verb_and_the
     let rows = box_rows(&fx);
     let rows = &rows[rows_before..];
     assert_eq!(rows.len(), 2, "one row per run: {rows:?}");
+    let (call, written) = call_and_written_paths(&rows[0]);
     assert_eq!(
-        rows[0].input,
+        call,
         serde_json::json!({
             "key": "residuals", "verb": "now",
             "args": [key, "--text", "body", body],
         }),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(
+        written,
+        [format!("docs/boxes/residuals/residuals/{key}.md")],
         "{:?}",
         rows[0]
     );
@@ -8440,16 +8475,24 @@ fn an_edit_and_a_close_run_and_their_refusals_are_recorded_as_call_box_rows_with
     assert_eq!(rows.len(), runs.len(), "one row per run: {rows:?}");
     let mut refused = reasons.iter();
     for ((args, ok), row) in runs.iter().zip(rows) {
+        let (call, written) = call_and_written_paths(row);
         assert_eq!(
-            row.input,
+            call,
             serde_json::json!({"key": "residuals", "verb": args[1], "args": &args[2..]}),
             "{row:?}"
         );
         if *ok {
+            // A run that changed the entry names its file; a refusal names none.
+            assert_eq!(
+                written,
+                [format!("docs/boxes/residuals/residuals/{}.md", args[2])],
+                "{row:?}"
+            );
             assert_eq!(row.outcome, "success", "{row:?}");
             assert_eq!(row.error_msg, None, "{row:?}");
         } else {
             let reason = refused.next().unwrap();
+            assert!(written.is_empty(), "a refusal writes nothing: {row:?}");
             assert_eq!(row.outcome, "error", "{row:?}");
             assert_eq!(
                 row.error_msg.as_deref(),

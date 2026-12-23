@@ -931,13 +931,6 @@ const ANCHOR_FALSE_POSITIVES: &[AnchorFalsePositive] = &[
         tool: "for",
         snippet: "for(i=3;i<=n;i++)",
     },
-    // "a test that reaches a `#[cfg(feature = \"http\")]` item" — a Rust attribute
-    // quoted in prose, not a call.
-    AnchorFalsePositive {
-        file: "CONTRIBUTING.md",
-        tool: "cfg",
-        snippet: "#[cfg(feature = \"http\")]",
-    },
     // `doc.find_iter(kind="bug", ...)` in the scripting guide's worked example: a method of the
     // Python helper behind `codescout py`, not a tool. The `doc` tool's one `find` action is
     // `doc.find`; `find_iter` pages that action client-side.
