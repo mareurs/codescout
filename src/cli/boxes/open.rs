@@ -288,6 +288,7 @@ pub fn open_box(
     let list = own_verbs(root, &loaded.address);
     let shadowed = shadowed(root, &loaded.address);
     let index = script_index::summary(root, &loaded.address);
+    let entry_scripts = script_index::entry_scripts(root, &loaded.dir);
     // A box of one collection opens on this view, so the verbs of the whole box are listed here.
     let one_collection = collection_addresses(root)
         .iter()
@@ -367,6 +368,9 @@ pub fn open_box(
         }
         if let Some((path, count)) = &index {
             value["scripts_index"] = json!({"path": path, "count": count});
+        }
+        if let Some((count, entries)) = entry_scripts {
+            value["entry_scripts"] = json!({"count": count, "entries": entries});
         }
         if let Some((in_force, suspect)) = decisions {
             value["decisions"] = json!({"in_force": in_force, "suspect": suspect});
@@ -483,6 +487,14 @@ pub fn open_box(
         }
         if let Some((path, count)) = &index {
             let _ = writeln!(text, "scripts: {count} listed in {path}");
+        }
+        if let Some((count, entries)) = entry_scripts {
+            let _ = writeln!(
+                text,
+                "scripts: {count} in the files of {entries} {}; `codescout box {key} show <entry>` prints {}",
+                if entries == 1 { "entry" } else { "entries" },
+                if count == 1 { "its path" } else { "their paths" }
+            );
         }
         text.push_str(&box_script_lines(&box_list, &box_shadowed));
         text.push('\n');
@@ -3915,11 +3927,56 @@ mod tests {
         );
     }
 
+    /// Put the files `rel` in the collection of [`carded`].
+    fn put_files(d: &tempfile::TempDir, rels: &[&str]) {
+        for rel in rels {
+            let p = d.path().join("docs/boxes/bugs/bugs").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x\n").unwrap();
+        }
+    }
+
+    #[test]
+    fn entry_scripts_are_named_in_the_open_view() {
+        let d = carded(BUGS);
+        put_files(&d, &["files/a/x.py", "files/a/y.sh", "files/b/z.py"]);
+        std::fs::create_dir_all(d.path().join("docs/boxes/bugs/bugs/scripts")).unwrap();
+        put_files(&d, &["scripts/index.md"]);
+        let out = card_of(&d, false);
+        // The index of `scripts/` keeps its own line beside this one.
+        assert!(
+            out.contains(
+                "scripts: 0 listed in docs/boxes/bugs/bugs/scripts/index.md\n\
+                 scripts: 3 in the files of 2 entries; \
+                 `codescout box bugs/bugs show <entry>` prints their paths\n"
+            ),
+            "{out}"
+        );
+        let v: Value = serde_json::from_str(&card_of(&d, true)).unwrap();
+        assert_eq!(v["entry_scripts"], json!({"count": 3, "entries": 2}));
+        assert_eq!(v["schema_version"], json!(1));
+    }
+
+    #[test]
+    fn one_entry_script_reads_in_the_singular() {
+        let d = carded(BUGS);
+        put_files(&d, &["files/a/x.py"]);
+        let out = card_of(&d, false);
+        assert!(
+            out.contains(
+                "scripts: 1 in the files of 1 entry; \
+                 `codescout box bugs/bugs show <entry>` prints its path\n"
+            ),
+            "{out}"
+        );
+    }
+
     #[test]
     fn a_collection_without_an_index_prints_no_scripts_line() {
         let d = carded(BUGS);
         let out = card_of(&d, false);
         assert!(!out.contains("\nscripts: "), "{out}");
         assert!(card_json(BUGS).get("scripts_index").is_none());
+        assert!(card_json(BUGS).get("entry_scripts").is_none());
     }
 }

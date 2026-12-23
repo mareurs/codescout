@@ -36,7 +36,7 @@ A probe reports on the system's state or history and is meant to be re-run and c
 
 ## Rules
 
-- Attach the script with `add --attach <file>`; do not copy it to another folder. A script that CI, a hook or another script runs or loads by path stays where it is: the **Run** line of its entry names that path and says why.
+- Attach the script with `add --attach <file>`; do not copy it to another folder. A script that CI, a hook or another script runs or loads by path stays where it is: the **Run** line of its entry names that path and says why. The test of a script is not such a caller: it moves with the script.
 - A script that needs a package the Python environment does not have says so in its first lines.
 - A probe reads; a script that writes states it in **Measures** and takes `--apply` or `--dry-run`.
 - `codescout py` runs the script in your working directory.

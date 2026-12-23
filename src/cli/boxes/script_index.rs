@@ -3,12 +3,15 @@
 //! A collection may keep scripts that are not verbs (`.ts`, `.sh`, ...) in its `scripts/` folder. It
 //! then lists them in `scripts/index.md`, one line each: ``- `name.ext`: what it does. Run: `cmd`.``
 //! The check compares the index with the folder; the open view points to it. A `.py` file directly
-//! in `scripts/` is a verb and is not listed. These rules read text and files only.
+//! in `scripts/` is a verb and is not listed. The scripts among the files of the entries are
+//! counted here too ([`entry_scripts`]). These rules read text and files only.
 
 use std::path::{Component, Path};
 
+use super::files::walk_files;
 use super::names::{is_root_ledger, scripts_rel};
 use crate::librarian::lifecycle::address::Address;
+use crate::librarian::lifecycle::layout::FILES_DIR;
 
 /// The name of the index, in the `scripts/` folder of a collection.
 pub const INDEX: &str = "index.md";
@@ -65,6 +68,42 @@ pub fn summary(root: &Path, address: &Address) -> Option<(String, usize)> {
     let path = format!("{}/{INDEX}", scripts_rel(Some(address)));
     let text = std::fs::read_to_string(root.join(&path)).ok()?;
     Some((path, listed(&text).len()))
+}
+
+/// The scripts among the committed files of the entries of the collection folder `collection_dir`
+/// (`files/<entry-key>/`, at any depth), and the number of entries that hold one; `None` without a
+/// script. A script is a `.py` file or one with a [`SCRIPT_EXTENSIONS`] extension; a file in a
+/// `tests` or `__pycache__` folder of its entry is none. `.hidden/` is not read.
+pub fn entry_scripts(root: &Path, collection_dir: &str) -> Option<(usize, usize)> {
+    let read = std::fs::read_dir(root.join(collection_dir).join(FILES_DIR)).ok()?;
+    let (mut scripts, mut entries) = (0, 0);
+    for entry in read.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let top = entry.path();
+        let held = walk_files(top.clone())
+            .iter()
+            .filter(|f| f.path.strip_prefix(&top).is_ok_and(is_entry_script))
+            .count();
+        scripts += held;
+        entries += usize::from(held > 0);
+    }
+    (scripts > 0).then_some((scripts, entries))
+}
+
+/// Whether the file at `below`, a path relative to its entry folder, is a script of the entry.
+fn is_entry_script(below: &Path) -> bool {
+    let is_script = below.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        std::iter::once("py")
+            .chain(SCRIPT_EXTENSIONS)
+            .any(|x| x.eq_ignore_ascii_case(e))
+    });
+    let aside = below.parent().is_some_and(|dir| {
+        dir.components()
+            .any(|c| matches!(c.as_os_str().to_str(), Some("tests" | "__pycache__")))
+    });
+    is_script && !aside
 }
 
 /// Whether a listed `name` stays inside the `scripts/` folder: not absolute, no `..` part.
@@ -243,6 +282,57 @@ mod tests {
         let p = problems(d.path(), &addr());
         assert_eq!(p.len(), 1, "{p:?}");
         assert!(p[0].contains("which is not in"), "{p:?}");
+    }
+
+    /// Write a file below the collection folder `docs/boxes/l/l`.
+    fn put_in_collection(d: &tempfile::TempDir, rel: &str) {
+        let p = d.path().join("docs/boxes/l/l").join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b"x").unwrap();
+    }
+
+    // mutation: count a test, a data file, a hidden file or a file of no entry; count an entry once
+    // per script.
+    #[test]
+    fn entry_scripts_counts_scripts_and_the_entries_that_hold_them() {
+        let d = repo();
+        for f in [
+            "files/one/a.py",
+            "files/one/B.SH",
+            "files/one/deep/er/c.mjs",
+            "files/two/d.ts",
+            // Not counted:
+            "files/one/tests/test_a.py",
+            "files/one/deep/tests/t.sh",
+            "files/one/__pycache__/a.py",
+            "files/one/data.json",
+            "files/data-only/rows.csv",
+            "files/loose.py",
+            ".hidden/three/e.py",
+            "scripts/verb.py",
+        ] {
+            put_in_collection(&d, f);
+        }
+        assert_eq!(entry_scripts(d.path(), "docs/boxes/l/l"), Some((4, 2)));
+    }
+
+    // The folder names that leave a file out are read below the entry, not in the path to it.
+    #[test]
+    fn an_entry_or_a_repository_named_tests_still_counts() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("tests");
+        let entry = root.join("docs/boxes/l/l/files/tests");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("a.py"), b"x").unwrap();
+        assert_eq!(entry_scripts(&root, "docs/boxes/l/l"), Some((1, 1)));
+    }
+
+    #[test]
+    fn entry_scripts_is_none_without_a_script() {
+        let d = repo();
+        assert_eq!(entry_scripts(d.path(), "docs/boxes/l/l"), None);
+        put_in_collection(&d, "files/one/data.json");
+        assert_eq!(entry_scripts(d.path(), "docs/boxes/l/l"), None);
     }
 
     #[test]

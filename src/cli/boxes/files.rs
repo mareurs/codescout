@@ -1088,8 +1088,8 @@ fn git_ignored(root: &Path, paths: &[String]) -> HashSet<String> {
 }
 
 /// A file found by [`walk_files`].
-struct Walked {
-    path: PathBuf,
+pub(super) struct Walked {
+    pub(super) path: PathBuf,
     /// The size of the file, or of the target when it is a link.
     bytes: u64,
     /// The directory entry is a link (to a file).
@@ -1099,7 +1099,7 @@ struct Walked {
 /// The files below `top`: a link to a file is a file of its own name and the size of its target; a
 /// folder, a link to a folder and a link that does not resolve are skipped, so a link loop is never
 /// followed. A folder that cannot be read is skipped. The order is the walk's.
-fn walk_files(top: PathBuf) -> Vec<Walked> {
+pub(super) fn walk_files(top: PathBuf) -> Vec<Walked> {
     let (mut out, mut dirs) = (Vec::new(), vec![top]);
     while let Some(path) = dirs.pop() {
         let Ok(read) = std::fs::read_dir(&path) else {
