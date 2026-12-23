@@ -3,13 +3,14 @@ kind: entry
 status: current
 title: 'bootstrap-read-memory-topics: read the memory topics for the task'
 anchors:
-- docs/boxes/context-engineering/composition/files/2026-12-13-bootstrap-read-memory-topics-read-the-memory-topics-for-the/bootstrap-read-memory-topics.md sha256:daf724f0a08f6a1ab6cdf616915791c2ba50cbc172260d607584ddef2ed23474
+- docs/boxes/context-engineering/composition/files/2026-12-13-bootstrap-read-memory-topics-read-the-memory-topics-for-the/bootstrap-read-memory-topics.md sha256:55cd48116952c3927649889d51c6f058dfd930fa3da5f764d5b33c14f0936da1
 created: 2026-12-13
 entry_kind: fragment
 log:
 - '2026-12-13 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 - '2026-12-13 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
-status_since: 2026-12-13
+- '2026-12-23 current confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-23
 ---
 
 **Holds:** Two bullets: read memories for the task via `codescout box memories` when present; fall back to `memory(action="list")` then `read` for topic stores (split so withholding `memory` keeps the box line).
@@ -17,3 +18,7 @@ status_since: 2026-12-13
 **Part of:** [[2026-12-13-a-session-reads-the-text-of-its-opening-guide-whole-short-or]]
 
 **Provides:** [[2026-12-13-the-prompt-has-the-agent-load-the-project-s-memories-before]]
+
+## Reaffirmed
+
+2026-12-23: Updated for ADR 2026-12-21 (24c33dd32): prefer `codescout box memories` when present, keep `memory(action="list")` as topic-store fallback in a separate bullet so withholding `memory` preserves the box line, and drop deleted hardcoded topic names.

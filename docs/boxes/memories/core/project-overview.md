@@ -4,19 +4,20 @@ status: in-force
 title: Project overview
 anchors:
 - Cargo.toml sha256:e0510ff99b0d15ff975c64570a6c0831cb2df6fcc3f910be2bd96c0729a00858
-- src/server.rs sha256:218e856a2002bf18f5317e3016fd4fda26c45ecdd26aa1ff7161255d9a6534aa
-- src/librarian/tools/mod.rs sha256:896711ba5105dcdc38ab5e37e24374c290545edac9ce29d10a6597617e7be572
+- src/server.rs sha256:0f9156cc33f8d6d73bf42afdbf6ed6331688110bf41a9c3127181aae3c461a1a
+- src/librarian/tools/mod.rs sha256:cd53094e4a3a94181991c70bb5c9e835896db87ada51d560de712ecc0e997a6e
 - src/tools/guide.rs sha256:350a23d99c9d3b9a8a17915d52b17b51710b14bbd8053e6b845653ffa2e0c2aa
 - src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
-- src/main.rs sha256:8b9ee8132ff00da9b8927e5cea090dbdaf0c6f1bf157d4f93596ccefffc9e4ac
-- src/cli/call.rs sha256:9b7069d8116582e9e8aca3bff09223c753d43d60b739b76a9c12e018c7148035
+- src/main.rs sha256:3dca179b052eff2f7cf3d9ea16e7fa93ce7b127346af4d03a614d5cd4dcde8ab
+- src/cli/call.rs sha256:adcee295b7ef6f0e436adeeee16a772d142b1a5f90648ba30c88c08767fcc4e9
 created: 2026-12-21
 entry_kind: memory
 log:
 - '2026-12-21 in-force created codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 revisit_by: 2027-03-21
-status_since: 2026-12-21
+status_since: 2026-12-23
 ---
 
 ## Purpose
@@ -57,3 +58,5 @@ The user plans to decrease codescout's MCP tool surface and make the harness lig
 ## Reaffirmed
 
 2026-12-21: Checked src/main.rs diff (ea381c757, SIGPIPE default for print-and-exit subcommands); no claim in project-overview changed. Updated architecture topic pointer to [[repo-architecture]].
+
+2026-12-23: Audited `Cargo.toml` (`0.15.0`), `src/server.rs` (`8249fff13`, `de6f615ee`, `ec3fc013c`), `src/librarian/tools/mod.rs` (`1f18709ee` `.gitignore` exact-line remedy wording), `src/main.rs` (`e8299856c` `operator-rules compile --force`, `c9f6f6b16`/`4ce530caa` box `target`/`relayout`/`merge-entry`), and `src/cli/call.rs` (`de6f615ee`, `CALLABLE_TOOLS`/`SERVER_CALLABLE` unchanged): all claims hold.

@@ -3,16 +3,17 @@ kind: entry
 status: in-force
 title: Development commands
 anchors:
-- CLAUDE.md sha256:e939533f55419bf8585870e6765b43c6e71ffd7996e3a86cb2426f98c6f06270
-- docs/conventions/gate-ordering.md sha256:36ed60bf7dc8e03493625e6d0dc7183269025b335365aa96481e5a5bf09d7233
+- CLAUDE.md sha256:e6cc951cd4d3d397f4017611fee0e68d66b390b5f1dde71cda0711b722947dc4
+- docs/conventions/gate-ordering.md sha256:5f85128dfb237e07e772712a9eb1c931488d724e3342a02279ea01f07a545bf0
 - Cargo.toml sha256:e0510ff99b0d15ff975c64570a6c0831cb2df6fcc3f910be2bd96c0729a00858
 created: 2026-12-21
 entry_kind: memory
 log:
 - '2026-12-21 in-force created codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 revisit_by: 2027-03-21
-status_since: 2026-12-21
+status_since: 2026-12-23
 ---
 
 ## The pre-commit gate — `./scripts/gate.sh`
@@ -119,3 +120,5 @@ tsc    # compile src/ → dist/ (no test runner configured)
 ## Reaffirmed
 
 2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.
+
+2026-12-23: Audited `2b196ea73` (`CLAUDE.md`, `docs/conventions/gate-ordering.md`: single default-features test lane in `gate.sh`, lean linted via clippy) and `24c33dd32` (`CLAUDE.md` F-5 Option A): commands, `rb.sh` preconditions, and workspace notes hold.

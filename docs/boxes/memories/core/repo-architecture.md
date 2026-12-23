@@ -5,21 +5,21 @@ title: Repo architecture
 anchors:
 - src/tools/mod.rs sha256:7f6adf0140aeb3cf7e9298d661b190c545eba961be19b28c38500ba592fb7313
 - src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
-- src/server.rs sha256:218e856a2002bf18f5317e3016fd4fda26c45ecdd26aa1ff7161255d9a6534aa
-- src/prompts/mod.rs sha256:f2c42476a5b6855d75d740722504c84bb2a5ab089c67729b04cfdc919d710a03
+- src/server.rs sha256:0f9156cc33f8d6d73bf42afdbf6ed6331688110bf41a9c3127181aae3c461a1a
+- src/prompts/mod.rs sha256:db918199ec1dfafc5ab861ddfb76c46d346a9aeb48387b870ff82286131e96d6
 - src/tools/core/path_strip.rs sha256:ad4f20f617a046afb998298ac8948d7c796a4a4d5e187776397e438d5dba9a5d
 - src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
-- '.codescout/system-prompt.md sha256:5b2402e8ef3a6fb3833e225d73d8f6fe02edf9d505668560b87725c3ed539a57'
+- '.codescout/system-prompt.md sha256:a92da99702f248dd76e62f4390e44958d6c39f7159487f19aeb9788081dfea9b'
 - src/prompts/workspace_onboarding_prompt.md sha256:58345da0fe64c497b08e98389e055a80daa673d790305686175eb8878440aef7
 - Cargo.toml sha256:e0510ff99b0d15ff975c64570a6c0831cb2df6fcc3f910be2bd96c0729a00858
-- src/tools/core/types.rs sha256:a453127bf1205cee0ad6e482955b53663106a182a0fca5ef6c427338e1a0da6a
+- src/tools/core/types.rs sha256:d1c1dc1c6e60747c66db1b80071d23d7fce2ba734e1e28b27f88f9512ea92f76
 - src/tools/output.rs sha256:6630f22cab5214e5dd95d9a7e23eb6c13af3525b3ff9f7f3db49e7fd62cadf67
 - src/agent/mod.rs sha256:c18dab824cdaa4f08648a3f87b9e348419589c363776c12e35fb6bae4ba83778
 - src/lsp/ops.rs sha256:1eaae78f9a2ccb41ac95763bb6d4c08ebbe62ee9bc3a66a460c5790f831dcef4
 - src/tools/output_buffer.rs sha256:35967c134d3b8a19ef7892debb95996ed943b49df785f936361b01ce6f281de9
 - src/agent/write_guard.rs sha256:2f72f4e468c61d9c5fabb7e081e14f656ba8aa638e2c44f69c4185613c12a5a2
 - src/util/path_security.rs sha256:2d3114dc9bf0aab83ec47422389323c734f15b92b3ffd359e95de81165aa20f4
-- CLAUDE.md sha256:e939533f55419bf8585870e6765b43c6e71ffd7996e3a86cb2426f98c6f06270
+- CLAUDE.md sha256:e6cc951cd4d3d397f4017611fee0e68d66b390b5f1dde71cda0711b722947dc4
 - src/tools/section_coverage.rs sha256:bed7385025dae418150bdd82a8e4bc1a71345e5e9a32dc3fefaae6f36bc598ab
 - src/library/auto_register.rs sha256:9a9818a2c91ce9a16f175b9e9b667252da184bb8ae978b7c9c0e8a4a9ad29c56
 - src/lsp/manager.rs sha256:3292f706ebeb739b4f0c6b799746a5f68ad69d0b9538ba984ef4113f16c37163
@@ -30,8 +30,9 @@ entry_kind: memory
 log:
 - '2026-12-21 in-force created codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 revisit_by: 2027-03-21
-status_since: 2026-12-21
+status_since: 2026-12-23
 ---
 
 ## Module Structure (src/)
@@ -134,3 +135,5 @@ A reader of the raw prompt files sees only markers for a moved segment: read the
 ## Reaffirmed
 
 2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.
+
+2026-12-23: Audited `src/server.rs` (`from_parts_with_env` 14 core tools + `PeerTool`/`ProbeTool`, `8249fff13`, `de6f615ee`, `ec3fc013c`), `src/prompts/mod.rs` (`2b196ea73`, `24c33dd32`), `src/tools/core/types.rs` (`1f18709ee`), `CLAUDE.md` and `.codescout/system-prompt.md` (`24c33dd32`): tool registry, dispatch flow, and prompt surfaces hold.

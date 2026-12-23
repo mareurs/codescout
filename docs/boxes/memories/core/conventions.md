@@ -3,17 +3,17 @@ kind: entry
 status: in-force
 title: Conventions
 anchors:
-- CLAUDE.md sha256:e939533f55419bf8585870e6765b43c6e71ffd7996e3a86cb2426f98c6f06270
+- CLAUDE.md sha256:e6cc951cd4d3d397f4017611fee0e68d66b390b5f1dde71cda0711b722947dc4
 - docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md sha256:234c1376920b22f86d1846c4782daf4bd666c79b76e51e6b3086ab9699a0eef3
-- src/tools/core/types.rs sha256:a453127bf1205cee0ad6e482955b53663106a182a0fca5ef6c427338e1a0da6a
+- src/tools/core/types.rs sha256:d1c1dc1c6e60747c66db1b80071d23d7fce2ba734e1e28b27f88f9512ea92f76
 - docs/PROGRESSIVE_DISCOVERABILITY.md sha256:3bb2521e9e18f622d510b0f98cccaca536326332041c9912837922f044b830e3
-- src/prompts/mod.rs sha256:f2c42476a5b6855d75d740722504c84bb2a5ab089c67729b04cfdc919d710a03
-- src/prompts/README.md sha256:8b7723156a54b525da4adf71735ceafee6f4f51bb7dac37e7a17540faa039f3b
+- src/prompts/mod.rs sha256:db918199ec1dfafc5ab861ddfb76c46d346a9aeb48387b870ff82286131e96d6
+- src/prompts/README.md sha256:9693ec72acb349e320606d04484882f09e6df68bf38a82d02c3871d6c3ca15e1
 - src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
 - src/prompts/builders.rs sha256:490049a96ed9dde7ccec824ff31d80152c25df568456c47b8e02a5a77f381efe
-- '.codescout/system-prompt.md sha256:5b2402e8ef3a6fb3833e225d73d8f6fe02edf9d505668560b87725c3ed539a57'
+- '.codescout/system-prompt.md sha256:a92da99702f248dd76e62f4390e44958d6c39f7159487f19aeb9788081dfea9b'
 - docs/RELEASE.md sha256:54afb3540d6cb8d1dda557721384ee85228fdf96a19518e4473358bda16594f7
-- docs/conventions/gate-ordering.md sha256:36ed60bf7dc8e03493625e6d0dc7183269025b335365aa96481e5a5bf09d7233
+- docs/conventions/gate-ordering.md sha256:5f85128dfb237e07e772712a9eb1c931488d724e3342a02279ea01f07a545bf0
 - docs/conventions/test-env-isolation.md sha256:5891367f5d8c1866cc9b9690da68363f6f9f72f95944f03783730b66416ae316
 - src/tools/output.rs sha256:6630f22cab5214e5dd95d9a7e23eb6c13af3525b3ff9f7f3db49e7fd62cadf67
 - src/tools/write_report.rs sha256:94859a655e8c7423f7dcf1c5e145eaba034cc911ea779fe602896dbdacdde880
@@ -22,8 +22,9 @@ entry_kind: memory
 log:
 - '2026-12-21 in-force created codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
+- '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 revisit_by: 2027-03-21
-status_since: 2026-12-21
+status_since: 2026-12-23
 ---
 
 ## Pre-Commit Requirements
@@ -96,3 +97,5 @@ Full release + ship procedures: `docs/RELEASE.md`. SHA-citation and cross-repo-p
 ## Reaffirmed
 
 2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.
+
+2026-12-23: Audited all changed anchors (`2b196ea73` single default-features gate test lane in `CLAUDE.md`/`gate-ordering.md`/`src/prompts/mod.rs`, `1f18709ee` `annotate_write_path` before `annotate_write_root` in `src/tools/core/types.rs`, `d3d878939` harness TOC in `src/prompts/README.md`, and `24c33dd32` F-5 Option A scratch friction rule in `CLAUDE.md`/`.codescout/system-prompt.md`): every rule and invariant in this entry still holds.
