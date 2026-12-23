@@ -70,17 +70,14 @@ pub fn summary(root: &Path, address: &Address) -> Option<(String, usize)> {
     Some((path, listed(&text).len()))
 }
 
-/// The scripts among the committed files of the entries of the collection folder `collection_dir`
-/// (`files/<entry-key>/`, at any depth), and the number of entries that hold one; `None` without a
+/// The scripts below `files/<entry-key>/`, at any depth, in the collection folder `collection_dir`
+/// (git is not asked, so an ignored script counts), and the number of entries that hold one; `None` without a
 /// script. A script is a `.py` file or one with a [`SCRIPT_EXTENSIONS`] extension; a file in a
 /// `tests` or `__pycache__` folder of its entry is none. `.hidden/` is not read.
 pub fn entry_scripts(root: &Path, collection_dir: &str) -> Option<(usize, usize)> {
     let read = std::fs::read_dir(root.join(collection_dir).join(FILES_DIR)).ok()?;
     let (mut scripts, mut entries) = (0, 0);
     for entry in read.flatten() {
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
         let top = entry.path();
         let held = walk_files(top.clone())
             .iter()
@@ -333,6 +330,18 @@ mod tests {
         assert_eq!(entry_scripts(d.path(), "docs/boxes/l/l"), None);
         put_in_collection(&d, "files/one/data.json");
         assert_eq!(entry_scripts(d.path(), "docs/boxes/l/l"), None);
+    }
+
+    // `show` lists the files of an entry folder that is a link, so the count follows it too.
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_folder_that_is_a_link_counts() {
+        let d = repo();
+        put_in_collection(&d, "elsewhere/a.py");
+        let files = d.path().join("docs/boxes/l/l/files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::os::unix::fs::symlink("../elsewhere", files.join("one")).unwrap();
+        assert_eq!(entry_scripts(d.path(), "docs/boxes/l/l"), Some((1, 1)));
     }
 
     #[test]

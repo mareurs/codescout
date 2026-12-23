@@ -3957,18 +3957,23 @@ mod tests {
         assert_eq!(v["schema_version"], json!(1));
     }
 
+    // mutation: read the number of the entry noun from the scripts, or of the path from the entries.
     #[test]
-    fn one_entry_script_reads_in_the_singular() {
+    fn the_entry_and_the_path_each_take_their_own_number() {
         let d = carded(BUGS);
         put_files(&d, &["files/a/x.py"]);
-        let out = card_of(&d, false);
-        assert!(
-            out.contains(
-                "scripts: 1 in the files of 1 entry; \
-                 `codescout box bugs/bugs show <entry>` prints its path\n"
-            ),
-            "{out}"
-        );
+        for (more, count, path) in [
+            (None, 1, "its path"),
+            (Some("files/a/y.py"), 2, "their paths"),
+        ] {
+            put_files(&d, more.as_slice());
+            let out = card_of(&d, false);
+            let line = format!(
+                "scripts: {count} in the files of 1 entry; \
+                 `codescout box bugs/bugs show <entry>` prints {path}\n"
+            );
+            assert!(out.contains(&line), "{out}");
+        }
     }
 
     #[test]

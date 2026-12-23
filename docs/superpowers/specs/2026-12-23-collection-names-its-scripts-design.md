@@ -1,6 +1,6 @@
 # A collection names the scripts its entries hold: design
 
-Status: draft for the operator's approval, 2026-12-23. Size: small.
+Status: approved 2026-12-23. Sections 1 and 3 are built; section 2, the move of four scripts, waits in `runtime/residuals` until 2026-12-30. Size: small.
 
 ## Intent
 

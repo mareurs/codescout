@@ -4097,7 +4097,7 @@ mod tests {
         assert_eq!(out.stdout.matches("\n  - ").count(), 20, "{out:?}");
         assert!(
             out.stdout.ends_with(
-                "  - docs/boxes/k/k/files/2026-11-05-new/f19.txt (1 B, committed)\n  … 3 more\n"
+                "  - docs/boxes/k/k/files/2026-11-05-new/f19.txt (1 B, committed)\n  … 3 more: --json lists all\n"
             ),
             "{out:?}"
         );

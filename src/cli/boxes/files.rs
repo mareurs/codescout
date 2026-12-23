@@ -1185,8 +1185,8 @@ fn repo_path(dir: &str, f: &EntryFile) -> String {
 }
 
 /// The lines `show` the files of one entry of the box folder `dir` are printed with: `files:`, one
-/// line per file (repo-relative) up to [`FILES_SHOWN`], then `  … N more`. Empty when there is no
-/// file.
+/// line per file (repo-relative) up to [`FILES_SHOWN`], then `  … N more: --json lists all`.
+/// Empty when there is no file.
 pub(super) fn file_lines(dir: &str, files: &[EntryFile]) -> String {
     if files.is_empty() {
         return String::new();
@@ -1201,7 +1201,10 @@ pub(super) fn file_lines(dir: &str, files: &[EntryFile]) -> String {
         ));
     }
     if files.len() > FILES_SHOWN {
-        text.push_str(&format!("  … {} more\n", files.len() - FILES_SHOWN));
+        text.push_str(&format!(
+            "  … {} more: --json lists all\n",
+            files.len() - FILES_SHOWN
+        ));
     }
     text
 }
