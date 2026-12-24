@@ -307,7 +307,7 @@ impl Session {
     /// [`Session::from_ids`] plus what the agy variables say. An agy answer decides alone: a
     /// readable root is the session, an unreadable one is no session, and the Claude and Codex
     /// ids are not consulted either way.
-    pub(super) fn from_native(
+    pub(crate) fn from_native(
         claude: Option<String>,
         codex: Option<String>,
         agy: Agy,
@@ -352,7 +352,7 @@ impl Session {
     }
 
     /// The usage database stores the native root without a harness qualifier.
-    pub(super) fn native_id(&self) -> Option<&str> {
+    pub(crate) fn native_id(&self) -> Option<&str> {
         self.id
             .as_deref()
             .map(|owner| Self::codex_root(owner).unwrap_or(owner))

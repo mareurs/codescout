@@ -77,19 +77,146 @@ pub fn rewrite_trailing_help(root: &Command, mut args: Vec<OsString>) -> Vec<OsS
 
 /// Whether `word` is an option of `cmd` that reads its value from the next argument.
 fn takes_a_value_next(cmd: &Command, word: &str) -> bool {
+    option_arity(cmd, word) > 0
+}
+
+/// How many separate arguments `word` consumes after itself on `cmd` (`0` for flags, `--opt=val`,
+/// or unknown options; `1` for single-value options; `2` for two-value options such as `--text`).
+fn option_arity(cmd: &Command, word: &str) -> usize {
     if word.contains('=') {
-        return false;
+        return 0;
     }
     let long = word.strip_prefix("--");
     let short = word
         .strip_prefix('-')
         .filter(|s| s.chars().count() == 1)
         .and_then(|s| s.chars().next());
-    cmd.get_arguments().any(|arg| {
-        arg.get_action().takes_values()
-            && ((long.is_some() && arg.get_long() == long)
-                || (short.is_some() && arg.get_short() == short))
-    })
+    cmd.get_arguments()
+        .find(|arg| {
+            arg.get_action().takes_values()
+                && ((long.is_some() && arg.get_long() == long)
+                    || (short.is_some() && arg.get_short() == short))
+        })
+        .map(|arg| {
+            let min = arg.get_num_args().map(|r| r.min_values()).unwrap_or(1);
+            min.max(1)
+        })
+        .unwrap_or(0)
+}
+
+/// Lift `--client <NAME>` / `--client=<NAME>` passed to one of the four CLI doors (`box`, `py`,
+/// `call`, `doc`) up to the root `codescout --client` slot before clap parses the command line.
+///
+/// Why this is scoped rather than `#[arg(global = true)]`:
+/// - `codescout box` passes arbitrary `--<field>` flags to `add`/`list`/`promote` and arbitrary
+///   flags to script verbs (`docs/boxes/**/scripts/<verb>.py`). On `box` and `py`, `--client`
+///   belongs to `codescout` ONLY when it appears before the first positional argument (`<key>` on
+///   `box`, `<script.py>` or `-` on `py`); any `--client` after that belongs to the box verb,
+///   declared entry field, or Python script.
+/// - `codescout call` and `codescout doc` have fixed clap grammars with no free-form `--<field>`
+///   flags, so `--client` anywhere before `--` (outside values consumed by options like `--text`)
+///   is lifted to the root slot.
+pub fn lift_door_client(root: &Command, args: Vec<OsString>) -> Vec<OsString> {
+    if args.len() < 3 {
+        return args;
+    }
+    let mut sub_at = None;
+    let mut sub_name = String::new();
+    let mut i = 1;
+    while i < args.len() {
+        let Some(word) = args[i].to_str() else {
+            return args;
+        };
+        if word == "--" {
+            return args;
+        }
+        if word.starts_with('-') && word != "-" {
+            i += 1 + option_arity(root, word);
+            continue;
+        }
+        sub_at = Some(i);
+        sub_name = word.to_string();
+        break;
+    }
+    let Some(sub_idx) = sub_at else {
+        return args;
+    };
+    if !matches!(sub_name.as_str(), "box" | "py" | "call" | "doc") {
+        return args;
+    }
+    let Some(mut cur_cmd) = root.find_subcommand(&sub_name) else {
+        return args;
+    };
+    let stop_at_first_positional = matches!(sub_name.as_str(), "box" | "py");
+
+    let mut lifted: Vec<OsString> = Vec::new();
+    let mut tail: Vec<OsString> = Vec::with_capacity(args.len() - sub_idx);
+    tail.push(args[sub_idx].clone());
+    let mut j = sub_idx + 1;
+    let mut passthrough = false;
+    while j < args.len() {
+        if passthrough {
+            tail.push(args[j].clone());
+            j += 1;
+            continue;
+        }
+        let Some(word) = args[j].to_str() else {
+            if stop_at_first_positional {
+                passthrough = true;
+            }
+            tail.push(args[j].clone());
+            j += 1;
+            continue;
+        };
+        if word == "--" {
+            passthrough = true;
+            tail.push(args[j].clone());
+            j += 1;
+            continue;
+        }
+        if word == "--client" {
+            lifted.push(args[j].clone());
+            if j + 1 < args.len() {
+                lifted.push(args[j + 1].clone());
+                j += 2;
+            } else {
+                j += 1;
+            }
+            continue;
+        }
+        if word.starts_with("--client=") {
+            lifted.push(args[j].clone());
+            j += 1;
+            continue;
+        }
+        if word.starts_with('-') && word != "-" {
+            let arity = option_arity(cur_cmd, word);
+            let end = (j + 1 + arity).min(args.len());
+            tail.extend_from_slice(&args[j..end]);
+            j = end;
+            continue;
+        }
+        if stop_at_first_positional {
+            passthrough = true;
+            tail.push(args[j].clone());
+            j += 1;
+            continue;
+        }
+        if let Some(next_sub) = cur_cmd.find_subcommand(word) {
+            cur_cmd = next_sub;
+        }
+        tail.push(args[j].clone());
+        j += 1;
+    }
+
+    if lifted.is_empty() {
+        return args;
+    }
+    let mut out = Vec::with_capacity(args.len());
+    out.extend_from_slice(&args[..sub_idx]);
+    out.extend(lifted);
+    out.extend(tail);
+    out
 }
 
 #[cfg(test)]
@@ -203,5 +330,151 @@ mod tests {
         );
         same(&["t", "--client", "help"]);
         same(&["t", "leaf", "--client", "help"]);
+    }
+
+    #[test]
+    fn lift_door_client_lifts_only_door_positions_and_preserves_box_and_py_script_args() {
+        let mut root =
+            Command::new("codescout")
+                .arg(Arg::new("client").long("client").num_args(1))
+                .subcommand(
+                    Command::new("box")
+                        .disable_help_flag(true)
+                        .arg(Arg::new("project").long("project").num_args(1))
+                        .arg(Arg::new("json").long("json").action(ArgAction::SetTrue)),
+                )
+                .subcommand(Command::new("py").arg(Arg::new("project").long("project").num_args(1)))
+                .subcommand(
+                    Command::new("call")
+                        .arg(Arg::new("project").long("project").num_args(1))
+                        .arg(Arg::new("text").long("text").num_args(2)),
+                )
+                .subcommand(Command::new("doc").subcommand(
+                    Command::new("find").arg(Arg::new("kind").long("kind").num_args(1)),
+                ));
+        root.build();
+        let lift = |args: &[&str]| -> Vec<String> {
+            lift_door_client(&root, args.iter().map(OsString::from).collect())
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+
+        // Leading `box --client` (before `<key>`) lifts to root.
+        assert_eq!(
+            lift(&[
+                "codescout",
+                "box",
+                "--project",
+                ".",
+                "--client",
+                "poller",
+                "bugs",
+                "list"
+            ]),
+            [
+                "codescout",
+                "--client",
+                "poller",
+                "box",
+                "--project",
+                ".",
+                "bugs",
+                "list"
+            ]
+        );
+        // `--client` AFTER `<key>` on `box` (script arg or declared `client` field) is NOT lifted!
+        assert_eq!(
+            lift(&["codescout", "box", "probe", "--client", "Acme Corp"]),
+            ["codescout", "box", "probe", "--client", "Acme Corp"]
+        );
+        assert_eq!(
+            lift(&[
+                "codescout",
+                "--client",
+                "outer",
+                "box",
+                "sales/leads",
+                "sprobe",
+                "--client",
+                "inner space"
+            ]),
+            [
+                "codescout",
+                "--client",
+                "outer",
+                "box",
+                "sales/leads",
+                "sprobe",
+                "--client",
+                "inner space"
+            ]
+        );
+        // Leading `py --client` lifts; script's own `--client` after script path or `-` stays!
+        assert_eq!(
+            lift(&[
+                "codescout",
+                "py",
+                "--client",
+                "py-bot",
+                "script.py",
+                "--client",
+                "inner space"
+            ]),
+            [
+                "codescout",
+                "--client",
+                "py-bot",
+                "py",
+                "script.py",
+                "--client",
+                "inner space"
+            ]
+        );
+        assert_eq!(
+            lift(&["codescout", "py", "-", "--client", "inner space"]),
+            ["codescout", "py", "-", "--client", "inner space"]
+        );
+        // `call` and `doc` lift `--client`, while respecting multi-arg `--text FIELD SOURCE`.
+        assert_eq!(
+            lift(&[
+                "codescout",
+                "doc",
+                "find",
+                "--kind",
+                "entry",
+                "--client",
+                "doc-bot"
+            ]),
+            [
+                "codescout",
+                "--client",
+                "doc-bot",
+                "doc",
+                "find",
+                "--kind",
+                "entry"
+            ]
+        );
+        assert_eq!(
+            lift(&[
+                "codescout",
+                "call",
+                "doc",
+                "{}",
+                "--text",
+                "body",
+                "--client"
+            ]),
+            [
+                "codescout",
+                "call",
+                "doc",
+                "{}",
+                "--text",
+                "body",
+                "--client"
+            ]
+        );
     }
 }

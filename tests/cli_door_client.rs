@@ -174,17 +174,84 @@ fn cli_doors_record_explicit_flag_env_hook_harness_and_terminal_client_labels() 
     .unwrap();
     assert!(out.status.success(), "{out:?}");
 
-    // 7. `codescout py --client py-poller <script>` -> records `"py-poller"` on `call:py` AND
-    // propagates `CODESCOUT_CLIENT=py-poller` to nested `codescout.doc` door calls.
+    // 7. `codescout py --client py-poller <script> --client "inner arg"` -> records `"py-poller"`
+    // on `call:py`, propagates `CODESCOUT_CLIENT=py-poller` to nested `codescout.doc` door calls,
+    // and leaves trailing `--client` arguments for the script itself.
     let script = fx.project.path().join("probe.py");
     std::fs::write(
         &script,
-        "from codescout import doc\nassert isinstance(doc.find(kind='entry'), dict)\n",
+        "import sys\nfrom codescout import doc\nassert sys.argv[1:] == ['--client', 'inner arg'], sys.argv\nassert isinstance(doc.find(kind='entry'), dict)\n",
     )
     .unwrap();
     let out = codescout_cmd(
         &fx,
-        &["py", "--client", "py-poller", script.to_str().unwrap()],
+        &[
+            "py",
+            "--client",
+            "py-poller",
+            script.to_str().unwrap(),
+            "--client",
+            "inner arg",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(out.status.success(), "{out:?}");
+
+    // 8. Codex session (`CODEX_SESSION_ID` alone) on `codescout call doc` and `codescout py` ->
+    // records BOTH `client_name = "door:codex"` and `cc_session_id = "sess-codex-1"`, while keeping
+    // Codex stdout free of `_guide` injection.
+    let out = codescout_cmd(&fx, &["call", "doc", r#"{"action":"find","kind":"entry"}"#])
+        .env("CODEX_SESSION_ID", "sess-codex-1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let codex_json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        codex_json.get("_guide").is_none(),
+        "Codex stdout must stay free of _guide: {codex_json}"
+    );
+    let codex_py = fx.project.path().join("codex_noop.py");
+    std::fs::write(&codex_py, "x = 1\n").unwrap();
+    let out = codescout_cmd(&fx, &["py", codex_py.to_str().unwrap()])
+        .env("CODEX_SESSION_ID", "sess-codex-1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+
+    // 9. Box script verbs (`docs/boxes/scripts/rootprobe.py` and `docs/boxes/quality/bugs/scripts/sprobe.py`)
+    // receive their own `--client` arguments untouched (including spaces), even when an outer
+    // `--client` is given before the box `<key>` (and a root script's inner `call:py` inherits
+    // `CODESCOUT_CLIENT` too).
+    let root_scripts = fx.project.path().join("docs/boxes/scripts");
+    std::fs::create_dir_all(&root_scripts).unwrap();
+    std::fs::write(
+        root_scripts.join("rootprobe.py"),
+        "\"\"\"Root probe.\"\"\"\nimport sys\nassert sys.argv[1:] == ['--client', 'Acme Corp'], sys.argv\n",
+    )
+    .unwrap();
+    let coll_scripts = fx.project.path().join("docs/boxes/quality/bugs/scripts");
+    std::fs::create_dir_all(&coll_scripts).unwrap();
+    std::fs::write(
+        coll_scripts.join("sprobe.py"),
+        "\"\"\"Coll probe.\"\"\"\nimport os, sys\nassert sys.argv[1:] == ['--client', 'inner space'], sys.argv\nassert os.environ.get('CODESCOUT_CLIENT') == 'outer-box'\n",
+    )
+    .unwrap();
+    let out = codescout_cmd(&fx, &["box", "rootprobe", "--client", "Acme Corp"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let out = codescout_cmd(
+        &fx,
+        &[
+            "--client",
+            "outer-box",
+            "box",
+            "quality/bugs",
+            "sprobe",
+            "--client",
+            "inner space",
+        ],
     )
     .output()
     .unwrap();
@@ -214,6 +281,19 @@ fn cli_doors_record_explicit_flag_env_hook_harness_and_terminal_client_labels() 
             ("call:doc".to_string(), Some("doc-poller".to_string()), None),
             ("call:doc".to_string(), Some("py-poller".to_string()), None),
             ("call:py".to_string(), Some("py-poller".to_string()), None),
+            (
+                "call:doc".to_string(),
+                Some("door:codex".to_string()),
+                Some("sess-codex-1".to_string()),
+            ),
+            (
+                "call:py".to_string(),
+                Some("door:codex".to_string()),
+                Some("sess-codex-1".to_string()),
+            ),
+            ("call:py".to_string(), Some("door".to_string()), None),
+            ("call:box".to_string(), Some("door".to_string()), None),
+            ("call:box".to_string(), Some("outer-box".to_string()), None),
         ]
     );
 }

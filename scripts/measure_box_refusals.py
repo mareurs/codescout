@@ -53,6 +53,11 @@ DEFAULT_KIND_NOTE_SUBSTR = "no kind was given; filed as"
 KIND_MISSING_SUBSTR = "no entry kind was given"
 STATUS_WORD_SUBSTR = "is not a status that box"
 LIVE_PROBE_SUBSTR = "live probe of"
+AGENT_DOOR_CLIENTS = frozenset({"door", "door:claude-code", "door:codex", "door:agy"})
+_TRUNCATED_JSON_KIND_RE = re.compile(
+    r'"(?:entry_)?kind"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"'
+)
+_SINGLE_VALUE_ADD_FLAGS = frozenset({"--title", "--status", "--tag", "--anchor", "--attach"})
 
 
 def parse_utc_timestamp(raw: str) -> str:
@@ -131,14 +136,56 @@ def parse_json_dict(raw: str | None) -> dict | None:
 
 
 def extract_notes(output_json: str | None) -> list[str]:
-    """Extract `note:` lines stored in `call:box` `output_json` (`{"notes": [...]}`)."""
+    """Extract `note:` lines stored in `call:box` `output_json` (`{"notes": [...]}`), falling back
+    to `preview` when an older `--json` box write stored `"notes"` only inside JSON `preview`."""
     data = parse_json_dict(output_json)
     if data is None:
         return []
     notes = data.get("notes")
     if isinstance(notes, list):
-        return [n for n in notes if isinstance(n, str)]
+        extracted = [n for n in notes if isinstance(n, str)]
+        if extracted:
+            return extracted
+    preview = data.get("preview")
+    if isinstance(preview, str) and preview.lstrip().startswith("{"):
+        preview_obj = parse_json_dict(preview)
+        if preview_obj is not None and isinstance(preview_obj.get("notes"), list):
+            return [n for n in preview_obj["notes"] if isinstance(n, str)]
     return []
+
+
+def classify_repair_note(note: str) -> str | None:
+    """Return the grammar/leniency repair bucket for a `call:box` note, or `None` for informational
+    non-repair notes (e.g. `find` multi-word search fallback, multi-pair `--old/--new` count)."""
+    if DEFAULT_KIND_NOTE_SUBSTR in note:
+        return "default_kind"
+    if note.startswith("took the kind `"):
+        return "promote_source_kind"
+    if note.startswith("read the status `"):
+        return "status_alias"
+    if (
+        note.startswith("read `--text")
+        or note.startswith("read `body` as `reason`")
+        or note.startswith("read the words after the ")
+    ):
+        return "text_form"
+    if (
+        note.startswith("moved `")
+        or note.startswith("read `--field ")
+        or note.startswith("read `--revisit_")
+    ):
+        return "field_key"
+    if note.startswith("read `"):
+        return "verb_or_alias"
+    if (
+        note.startswith("ignored ")
+        or "was given twice; used the last" in note
+        or "had no value; ignored" in note
+        or "applies to `--attach`" in note
+        or note.startswith("carried ")
+    ):
+        return "flag_leniency"
+    return None
 
 
 def classify_fr19_error(error_msg: str | None) -> str | None:
@@ -155,19 +202,46 @@ def args_have_explicit_kind(args: object) -> bool:
     """Whether `call:box` `input_json.args` explicitly specifies `--kind` or inline JSON kind."""
     if not isinstance(args, list):
         return False
-    for item in args:
+    i = 0
+    n = len(args)
+    while i < n:
+        item = args[i]
         if not isinstance(item, str):
+            i += 1
             continue
         if item == "--kind" or item.startswith("--kind="):
             return True
+        if item in _SINGLE_VALUE_ADD_FLAGS:
+            i += 2 if (i + 1 < n and isinstance(args[i + 1], str) and not args[i + 1].startswith("--")) else 1
+            continue
+        if item == "--text":
+            # `--text FIELD SOURCE` or `--text <lone>`: skip non-flag arguments consumed by `--text`.
+            step = 1
+            if i + 1 < n and isinstance(args[i + 1], str) and not args[i + 1].startswith("--"):
+                step = 2
+                if (
+                    i + 2 < n
+                    and isinstance(args[i + 2], str)
+                    and not args[i + 2].startswith("--")
+                    and not args[i + 2].lstrip().startswith("{")
+                ):
+                    step = 3
+            i += step
+            continue
         stripped = item.strip()
-        if stripped.startswith("{") and stripped.endswith("}"):
+        if stripped.startswith("{"):
             obj = parse_json_dict(stripped)
             if obj is not None:
                 for key in ("kind", "entry_kind"):
                     val = obj.get(key)
                     if isinstance(val, str) and val.strip():
                         return True
+            elif stripped.endswith("…"):
+                # `door::capped_args` clips >1,000-char inline JSON args with a trailing `…`.
+                for m in _TRUNCATED_JSON_KIND_RE.finditer(stripped):
+                    if m.group(1).strip():
+                        return True
+        i += 1
     return False
 
 
@@ -180,16 +254,20 @@ def classify_non_agent_reason(
     """Return why a `call:box` row is NOT an interactive agent call, or `None` when it is one.
 
     Checked in deterministic attribution order so an external consumer setting `CODESCOUT_CLIENT`
-    is attributed to `external_client` whether or not its environment carried a session id.
+    is attributed to `external_client` whether or not its environment carried a session id, and
+    only the explicit native harness allowlist (`AGENT_DOOR_CLIENTS`) counts as an agent door.
     """
     if client_name and client_name in exclude_clients:
         return "excluded_client"
     if client_name is not None and client_name != "door" and not client_name.startswith("door:"):
         return "external_client"
     if (input_data and input_data.get("caller")) or (
-        client_name is not None and client_name.startswith("door:hook")
+        client_name is not None
+        and (client_name.startswith("door:hook") or client_name.startswith("door:caller:"))
     ):
         return "hook_caller"
+    if client_name is not None and client_name not in AGENT_DOOR_CLIENTS:
+        return "external_client"
     if root_session_id(cc_session_id) is None:
         return "null_session"
     return None
@@ -226,6 +304,7 @@ def measure_databases(
     success_without_output_json = 0
     calls_with_repair_notes = 0
     total_repair_notes = 0
+    informational_notes = 0
     repair_note_kinds: Counter[str] = Counter()
     projects_with_calls = 0
     distinct_agent_roots: set[str] = set()
@@ -311,6 +390,8 @@ def measure_databases(
             if tool == "memory":
                 if root_sid and root_sid in exclude_sessions:
                     continue
+                if r["client_name"] and r["client_name"] in exclude_clients:
+                    continue
                 if input_data is not None and input_data.get("box") is not None:
                     mcp_memory_box_calls += 1
                     err = r["error_msg"] or ""
@@ -368,13 +449,17 @@ def measure_databases(
                 else:
                     success_without_output_json += 1
                 if notes:
-                    calls_with_repair_notes += 1
-                    total_repair_notes += len(notes)
+                    call_had_repair = False
                     for note in notes:
-                        if DEFAULT_KIND_NOTE_SUBSTR in note:
-                            repair_note_kinds["default_kind"] += 1
+                        bucket = classify_repair_note(note)
+                        if bucket is not None:
+                            call_had_repair = True
+                            total_repair_notes += 1
+                            repair_note_kinds[bucket] += 1
                         else:
-                            repair_note_kinds["other_repair"] += 1
+                            informational_notes += 1
+                    if call_had_repair:
+                        calls_with_repair_notes += 1
 
             # `default_kind` analysis for `box ... add`.
             verb = input_data.get("verb") if input_data else None
@@ -470,6 +555,7 @@ def measure_databases(
                 "success_without_output_json": success_without_output_json,
                 "calls_with_repair_notes": calls_with_repair_notes,
                 "total_repair_notes": total_repair_notes,
+                "informational_notes": informational_notes,
                 "by_kind": dict(repair_note_kinds),
             },
             "mcp_memory_box": {
@@ -541,7 +627,8 @@ def format_report(report: dict, mode: str) -> str:
         lines += [
             (
                 f"Repairs (`output_json.notes`): {rep['calls_with_repair_notes']} calls "
-                f"({rep['total_repair_notes']} notes: {rep['by_kind']}) out of "
+                f"({rep['total_repair_notes']} repair notes: {rep['by_kind']}; "
+                f"{rep['informational_notes']} non-repair informational notes excluded) out of "
                 f"{rep['success_with_output_json']} successes with output_json "
                 f"({rep['success_without_output_json']} successes predated output_json)"
             ),

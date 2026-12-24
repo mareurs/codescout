@@ -781,9 +781,18 @@ class DoorClientAndSessionKeyTests(unittest.TestCase):
                     cc="sess-c", client="ext-poller", called="2026-12-24 10:00:04.000")
         self.db.add("call:box", "success", input_json=box_input("runtime/work-streams", "list"),
                     cc=None, client="ext-poller", called="2026-12-24 10:00:05.000")
+        # Non-`"hook"` helper/external `door:*` label with ambient session must NOT count as agent.
+        self.db.add("call:doc", "success", input_json=json.dumps({"action": "find"}),
+                    cc="sess-a", client="door:poller",
+                    started="2026-12-24 10:00:00.000", called="2026-12-24 10:00:10.000")
+        # Real agent call whose interval overlaps the `door:poller` call above must NOT be dropped as
+        # `nested` when `--agents-only` or `--exclude-client door:poller` runs!
+        self.db.add("call:doc", "success", input_json=json.dumps({"action": "get"}),
+                    cc="sess-a", client="door:claude-code",
+                    started="2026-12-24 10:00:06.000", called="2026-12-24 10:00:07.000")
 
         all_report = json.loads(self.run_probe("--rows", "door", "--json").stdout)
-        self.assertEqual(all_report["calls"], 5)
+        self.assertEqual(all_report["calls"], 6)
         clients_map = {c["client"]: c for c in all_report["door_clients"]}
         self.assertEqual(clients_map["ext-poller"],
                          {"client": "ext-poller", "calls": 2, "sessions": 1, "no_conversation": 1})
@@ -793,16 +802,31 @@ class DoorClientAndSessionKeyTests(unittest.TestCase):
         agents_report = json.loads(
             self.run_probe("--rows", "door", "--agents-only", "--json").stdout
         )
-        self.assertEqual(agents_report["calls"], 2)
+        self.assertEqual(agents_report["calls"], 3)
         self.assertEqual(
             {r["unit"] for r in agents_report["class_table"]},
-            {"call:box/bugs/list", "call:box/bugs/show"},
+            {"call:box/bugs/list", "call:box/bugs/show", "call:doc/get"},
+        )
+
+        # `--adoption` applies `--exclude-session` and `--since` to `door_clients` as well as `adoption`.
+        adopt_scoped = json.loads(
+            self.run_probe(
+                "--rows", "door", "--agents-only", "--adoption",
+                "--exclude-session", "sess-a", "--since", "2026-12-24 10:00:02.000", "--json",
+            ).stdout
+        )
+        self.assertEqual(
+            adopt_scoped["door_clients"],
+            [{"client": "door", "calls": 1, "sessions": 1, "no_conversation": 0}],
         )
 
         excluded_report = json.loads(
-            self.run_probe("--rows", "door", "--exclude-client", "ext-poller", "--json").stdout
+            self.run_probe(
+                "--rows", "door",
+                "--exclude-client", "ext-poller", "--exclude-client", "door:poller", "--json",
+            ).stdout
         )
-        self.assertEqual(excluded_report["calls"], 3)
+        self.assertEqual(excluded_report["calls"], 4)
 
         only_poller = json.loads(
             self.run_probe("--rows", "door", "--client", "ext-poller", "--json").stdout
@@ -841,6 +865,13 @@ class DoorClientAndSessionKeyTests(unittest.TestCase):
         self.db.add("call:box", "success", input_json=box_input("bugs", "open"),
                     cc="root-3", client="door:claude-code",
                     started="2026-12-24 10:03:01.000", called="2026-12-24 10:03:02.000")
+        # External poller / `door:hook` child overlapping Parent 1 must NOT count as a mismatch!
+        self.db.add("call:doc", "success", input_json=json.dumps({"action": "find"}),
+                    cc="unrelated-sess", client="ext-poller",
+                    started="2026-12-24 10:00:02.500", called="2026-12-24 10:00:03.500")
+        self.db.add("call:doc", "success", input_json=json.dumps({"action": "find"}),
+                    cc="unrelated-sess", client="door:hook",
+                    started="2026-12-24 10:00:03.600", called="2026-12-24 10:00:04.000")
 
         sk = self.probe.verify_door_session_key(self.db.path)
         self.assertTrue(sk["available"])

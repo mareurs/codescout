@@ -293,8 +293,18 @@ fn write_crash_record(dir: &Path, msg: &str) {
 /// subcommand's arguments: a script's arguments (`codescout py`) and a JSON argument (`codescout
 /// call`) are free-form text that can hold any word.
 pub fn debug_requested(args: &[String]) -> bool {
-    args.get(1).is_some_and(|command| command == "start")
-        && args[2..]
+    let mut i = 1;
+    while let Some(arg) = args.get(i) {
+        if arg == "--client" {
+            i += 2;
+        } else if arg.starts_with("--client=") {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    args.get(i).is_some_and(|command| command == "start")
+        && args[i + 1..]
             .iter()
             .any(|arg| arg == "--debug" || arg == "--diagnostic")
 }
@@ -882,6 +892,29 @@ mod tests {
             "codescout",
             "py",
             "start",
+            "--debug"
+        ])));
+        // Leading root `--client` before `start --debug` still enables debug logging, while
+        // `--client` before `py` still ignores script `--debug`.
+        assert!(debug_requested(&args(&[
+            "codescout",
+            "--client",
+            "mcp-launcher",
+            "start",
+            "--debug"
+        ])));
+        assert!(debug_requested(&args(&[
+            "codescout",
+            "--client=mcp-launcher",
+            "start",
+            "--diagnostic"
+        ])));
+        assert!(!debug_requested(&args(&[
+            "codescout",
+            "--client",
+            "py-launcher",
+            "py",
+            "script.py",
             "--debug"
         ])));
     }

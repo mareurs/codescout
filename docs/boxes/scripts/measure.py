@@ -310,8 +310,7 @@ def navigation(conn, since):
     """The root-first share, the `no collection` refusals and the memory writes into `runtime`."""
     have = {r[1] for r in conn.execute("pragma table_info(tool_calls)")}
     agent_client = (
-        " and (client_name is null or client_name = 'door' or "
-        "(client_name like 'door:%' and client_name not like 'door:hook%'))"
+        " and (client_name is null or client_name in ('door', 'door:claude-code', 'door:codex', 'door:agy'))"
         if "client_name" in have
         else ""
     )

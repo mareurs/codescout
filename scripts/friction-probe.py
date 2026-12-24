@@ -194,6 +194,9 @@ def mark_nested(rows: list[dict]) -> int:
 
 
 
+AGENT_DOOR_CLIENTS = frozenset({"door", "door:claude-code", "door:codex", "door:agy"})
+
+
 def is_agent_door_row(row: dict) -> bool:
     """Whether a door row belongs to an interactive agent session rather than a hook, a terminal
     user without a harness session, or an external consumer / polling loop."""
@@ -202,11 +205,7 @@ def is_agent_door_row(row: dict) -> bool:
     if row.get("caller"):
         return False
     client = row.get("client")
-    if client is None or client == "door":
-        return True
-    if client.startswith("door:") and not client.startswith("door:hook"):
-        return True
-    return False
+    return client is None or client in AGENT_DOOR_CLIENTS
 
 
 def load_rows(db: Path, days: int | None, session_key: str, rows: str = "mcp",
@@ -286,14 +285,17 @@ def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str 
             "sha": r["codescout_sha"], "dirty": bool(r["codescout_dirty"]), "process": r["session_id"],
             "client": r["client_name"], "caller": caller,
         })
-    mark_nested(out)
-    return [
+    filtered = [
         r for r in out
-        if (include_nested or not r["nested"])
-        and (unit is None or r["unit"].startswith(unit))
-        and (not clients or (r["client"] or "<null>") in clients or r["client"] in clients)
+        if (not clients or (r["client"] or "<null>") in clients or r["client"] in clients)
         and (not exclude_clients or (r["client"] not in exclude_clients and (r["client"] or "<null>") not in exclude_clients))
         and (not agents_only or is_agent_door_row(r))
+    ]
+    mark_nested(filtered)
+    return [
+        r for r in filtered
+        if (include_nested or not r["nested"])
+        and (unit is None or r["unit"].startswith(unit))
     ]
 
 
@@ -872,13 +874,19 @@ _SESSION_ENV_OVERRIDE = re.compile(
 )
 
 
-def verify_door_session_key(db: Path, days: int | None = None) -> dict:
+def verify_door_session_key(
+    db: Path,
+    days: int | None = None,
+    clients: set[str] | None = None,
+    exclude_clients: set[str] | None = None,
+) -> dict:
     """Compare `cc_session_id` on door rows against enclosing MCP `run_command` parent intervals.
 
     A door process (`codescout box`, `codescout call`, `codescout doc`, `codescout py`) started from
     an MCP `run_command` call has `[started_at, called_at]` inside the parent `run_command`'s
     interval. Commands that explicitly override a session variable in the shell (for example a test
-    invocation setting `CLAUDE_CODE_SESSION_ID=...`) are excluded and counted apart.
+    invocation setting `CLAUDE_CODE_SESSION_ID=...`) are excluded and counted apart, and non-agent
+    door rows (`caller`, `door:hook*`, or external `client_name`) are skipped.
     """
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
@@ -887,6 +895,7 @@ def verify_door_session_key(db: Path, days: int | None = None) -> dict:
         needed = {"started_at", "cc_session_id", "input_json"}
         if not needed <= have:
             return {"available": False, "reason": "tool_calls lacks started_at/cc_session_id/input_json"}
+        client_col = "client_name" if "client_name" in have else "NULL AS client_name"
         where = (
             "started_at IS NOT NULL AND cc_session_id IS NOT NULL AND cc_session_id <> '' "
             "AND (tool_name LIKE 'call:%' OR (tool_name = 'run_command' AND input_json LIKE '%codescout%'))"
@@ -896,7 +905,7 @@ def verify_door_session_key(db: Path, days: int | None = None) -> dict:
             where += " AND called_at >= datetime('now', ?)"
             params.append(f"-{days} days")
         raw = [dict(r) for r in conn.execute(
-            f"SELECT id, tool_name, started_at, called_at, cc_session_id, input_json "
+            f"SELECT id, tool_name, started_at, called_at, cc_session_id, input_json, {client_col} "
             f"FROM tool_calls WHERE {where} ORDER BY started_at, id",
             params,
         )]
@@ -924,6 +933,13 @@ def verify_door_session_key(db: Path, days: int | None = None) -> dict:
             else:
                 parents.append(r)
         else:
+            cname = r["client_name"]
+            if cname is not None and cname not in AGENT_DOOR_CLIENTS:
+                continue
+            if clients and (cname or "<null>") not in clients and cname not in clients:
+                continue
+            if exclude_clients and (cname in exclude_clients or (cname or "<null>") in exclude_clients):
+                continue
             if r["input_json"]:
                 try:
                     parsed = json.loads(r["input_json"])
@@ -1227,10 +1243,15 @@ def main() -> int:
         return 1
 
     if args.adoption:
-        table = adoption(rows, set(args.exclude_session), args.since)
+        exclude_set = set(args.exclude_session)
+        scoped = [
+            r for r in rows
+            if r["skey"] not in exclude_set and (args.since is None or r["called_at"] >= args.since)
+        ]
+        table = adoption(scoped)
         if args.json:
             print(json.dumps({"rows": "door", "adoption": table,
-                              "door_clients": door_clients(rows),
+                              "door_clients": door_clients(scoped),
                               "excluded_sessions": args.exclude_session, "since": args.since,
                               "nested_excluded": nested_excluded,
                               "session_key_note": DOOR_SESSION_NOTE}, indent=2))
@@ -1259,7 +1280,9 @@ def main() -> int:
         report["nested_excluded"] = nested_excluded
         report["class_table"] = class_table(rows)
         report["door_clients"] = door_clients(rows)
-        report["session_key_verification"] = verify_door_session_key(args.db, args.days)
+        report["session_key_verification"] = verify_door_session_key(
+            args.db, args.days, clients=clients, exclude_clients=exclude_clients
+        )
         report["no_conversation_calls"] = sum(1 for r in rows if r["no_conv"])
         report["session_key_note"] = DOOR_SESSION_NOTE
     else:

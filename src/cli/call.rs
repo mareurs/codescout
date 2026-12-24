@@ -187,7 +187,12 @@ struct CallRecord<'a> {
     tool: &'a str,
     started_at: String,
     timer: std::time::Instant,
-    cc_session_id: Option<String>,
+    /// Session id for guide/teach ledger injection (Claude Code or agy; never Codex so Codex CLI
+    /// stdout stays unchanged).
+    guide_session_id: Option<String>,
+    /// Session id written to `tool_calls.cc_session_id` (Claude Code, Codex, or agy, matching
+    /// `codescout box` and `door_client_from_env`).
+    usage_session_id: Option<String>,
     /// Where the door's guide ledger lives. The process's own ([`guide_hints_dir`]) unless a test
     /// names another.
     hints_dir: Option<PathBuf>,
@@ -209,6 +214,7 @@ impl<'a> CallRecord<'a> {
             project,
             tool,
             crate::session_key::harness_session_id(),
+            crate::usage::door::door_session_id_from_env(),
             guide_hints_dir(),
             crate::usage::door::door_client_from_env(),
         )
@@ -217,7 +223,8 @@ impl<'a> CallRecord<'a> {
     fn build(
         project: Option<std::sync::Arc<crate::librarian::current_project::CurrentProject>>,
         tool: &'a str,
-        cc_session_id: Option<String>,
+        guide_session_id: Option<String>,
+        usage_session_id: Option<String>,
         hints_dir: Option<PathBuf>,
         client_name: String,
     ) -> Self {
@@ -226,7 +233,8 @@ impl<'a> CallRecord<'a> {
             tool,
             started_at: crate::usage::db::now_timestamp(),
             timer: std::time::Instant::now(),
-            cc_session_id,
+            guide_session_id,
+            usage_session_id,
             hints_dir,
             client_name,
         }
@@ -260,7 +268,7 @@ impl<'a> CallRecord<'a> {
             input,
             &self.started_at,
             latency_ms,
-            self.cc_session_id.as_deref(),
+            self.usage_session_id.as_deref(),
             result,
             output_bytes,
             Some(&self.client_name),
@@ -662,9 +670,20 @@ pub(crate) async fn run_recorded(
     input: Value,
     via: &'static str,
 ) -> anyhow::Result<Value> {
-    let session = crate::session_key::harness_session_id();
+    let guide_session = crate::session_key::harness_session_id();
+    let usage_session = crate::usage::door::door_session_id_from_env();
     let client = crate::usage::door::door_client_from_env();
-    run_recorded_with_client(ctx, tool, input, via, session, guide_hints_dir(), client).await
+    run_recorded_with_client(
+        ctx,
+        tool,
+        input,
+        via,
+        guide_session,
+        usage_session,
+        guide_hints_dir(),
+        client,
+    )
+    .await
 }
 
 /// [`run_recorded`] with the session id and the guide ledger directory given, so a test neither
@@ -683,6 +702,7 @@ pub(crate) async fn run_recorded_in(
         tool,
         input,
         via,
+        session.clone(),
         session,
         hints_dir,
         crate::usage::door::DEFAULT_DOOR_CLIENT.to_string(),
@@ -690,12 +710,14 @@ pub(crate) async fn run_recorded_in(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_recorded_with_client(
     ctx: &ToolContext,
     tool: &str,
     input: Value,
     via: &'static str,
-    session: Option<String>,
+    guide_session: Option<String>,
+    usage_session: Option<String>,
     hints_dir: Option<PathBuf>,
     client_name: String,
 ) -> anyhow::Result<Value> {
@@ -711,7 +733,8 @@ async fn run_recorded_with_client(
     let record = CallRecord::build(
         ctx.current_project.clone(),
         tool,
-        session,
+        guide_session,
+        usage_session,
         hints_dir,
         client_name,
     );
@@ -746,7 +769,7 @@ async fn run_recorded_tail(
             answer,
             tool,
             &input,
-            record.cc_session_id.as_deref(),
+            record.guide_session_id.as_deref(),
             record.hints_dir.clone(),
         );
         let root = std::env::current_dir()
@@ -756,7 +779,7 @@ async fn run_recorded_tail(
             answer,
             tool,
             &input,
-            record.cc_session_id.as_deref(),
+            record.guide_session_id.as_deref(),
             record.hints_dir.clone(),
             root.as_deref(),
         );

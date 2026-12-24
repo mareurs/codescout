@@ -641,8 +641,10 @@ def test_navigation_excludes_external_client_and_null_session_rows(world):
             ("call:box", stamp(2), json.dumps({"key": "other", "verb": "list", "args": []}), "s-poller", None, "ext-poller"),
             ("call:box", stamp(1), json.dumps({"key": "gone", "verb": "open", "args": []}), "s-poller", 'exit code 2: no collection "gone"', "ext-poller"),
             ("call:box", stamp(1), json.dumps({"key": "gone2", "verb": "open", "args": []}), None, 'exit code 2: no collection "gone2"', "door"),
-            # Companion hook refusal must be excluded.
+            # Companion hook and non-harness `door:*` helper refusals must be excluded.
             ("call:box", stamp(1), json.dumps({"key": "gone3", "verb": "open", "args": [], "caller": "hook"}), "s-agent", 'exit code 2: no collection "gone3"', "door:hook"),
+            ("call:box", stamp(1), json.dumps({"key": "gone4", "verb": "open", "args": []}), "s-poller2", 'exit code 2: no collection "gone4"', "door:poller"),
+            ("call:box", stamp(1), json.dumps({"key": "gone5", "verb": "open", "args": []}), "s-poller3", 'exit code 2: no collection "gone5"', "door:caller:claude-code"),
         ],
     )
     conn.commit()

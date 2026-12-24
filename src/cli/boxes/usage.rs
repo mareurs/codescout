@@ -235,12 +235,26 @@ fn bounded_output_summary(stdout: &str) -> serde_json::Value {
         "preview": preview,
         "truncated": more_lines || byte_cut,
     });
-    let notes: Vec<String> = stdout
+    let mut notes: Vec<String> = stdout
         .lines()
         .filter_map(|line| line.strip_prefix("note: "))
         .take(OUTPUT_NOTES_MAX)
         .map(|note| clip_utf8(note, OUTPUT_NOTE_BYTES).0)
         .collect();
+    if notes.is_empty() && stdout.trim_start().starts_with('{') {
+        if let Ok(serde_json::Value::Object(obj)) =
+            serde_json::from_str::<serde_json::Value>(stdout.trim())
+        {
+            if let Some(serde_json::Value::Array(arr)) = obj.get("notes") {
+                notes = arr
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .take(OUTPUT_NOTES_MAX)
+                    .map(|note| clip_utf8(note, OUTPUT_NOTE_BYTES).0)
+                    .collect();
+            }
+        }
+    }
     if !notes.is_empty() {
         summary["notes"] = json!(notes);
     }
@@ -416,6 +430,29 @@ mod tests {
         );
         assert!(preview.ends_with('…'), "{preview:?}");
         assert_eq!(summary["notes"], json!(["trailing note kept"]));
+    }
+
+    #[test]
+    fn bounded_output_summary_extracts_notes_array_from_json_stdout_past_preview_bound() {
+        let stdout = format!(
+            "{}\n",
+            json!({
+                "done": true,
+                "key": "2026-12-24-example",
+                "core_card": "x".repeat(800),
+                "notes": [
+                    "no kind was given; filed as `residual`, the `default_kind` of box `residuals`; `--kind` names another"
+                ],
+            })
+        );
+        let summary = bounded_output_summary(&stdout);
+        assert_eq!(summary["truncated"], json!(true));
+        assert_eq!(
+            summary["notes"],
+            json!([
+                "no kind was given; filed as `residual`, the `default_kind` of box `residuals`; `--kind` names another"
+            ])
+        );
     }
 
     #[test]

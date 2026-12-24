@@ -303,7 +303,7 @@ fn record_script_run(
         .file_name()
         .map_or_else(|| script.to_string(), |n| n.to_string_lossy().into_owned());
     let input = serde_json::json!({ "script": name, "args": door::capped_args(args) });
-    let session = crate::session_key::harness_session_id();
+    let session = door::door_session_id_from_env();
     let client = door::door_client_from_env();
     let latency_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
     if let Err(e) = door::record_run_with_client(

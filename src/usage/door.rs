@@ -36,6 +36,9 @@ pub const CALLER_ENV: &str = "CODESCOUT_CALLER";
 /// Default `tool_calls.client_name` of an unlabelled door call outside any agent harness.
 pub const DEFAULT_DOOR_CLIENT: &str = "door";
 
+/// Reserved `tool_calls.client_name` labels of interactive native agent harnesses on door rows.
+pub const HARNESS_DOOR_CLIENTS: &[&str] = &["door:agy", "door:claude-code", "door:codex"];
+
 /// Maximum length in characters of a door client label.
 // cap-class: NOT_A_CAP — bounds the length of a client label stored in a usage row; a longer or malformed env value falls back instead of failing the CLI call, and no result is shortened
 const CLIENT_MAX: usize = 64;
@@ -106,15 +109,14 @@ pub fn resolve_door_client(
         return explicit;
     }
     if let Some(helper) = clean_door_client(caller) {
-        if helper.starts_with("door:") {
-            return helper;
-        }
-        let prefixed = format!("door:{helper}");
-        return if prefixed.chars().count() <= CLIENT_MAX {
-            prefixed
+        let stem = helper.strip_prefix("door:").unwrap_or(helper.as_str());
+        let prefixed = format!("door:{stem}");
+        let candidate = if HARNESS_DOOR_CLIENTS.contains(&prefixed.as_str()) {
+            format!("door:caller:{stem}")
         } else {
-            helper
+            prefixed
         };
+        return candidate.chars().take(CLIENT_MAX).collect();
     }
     use crate::cli::boxes::core::{Agy, Session};
     match Agy::from_vars(
@@ -151,6 +153,48 @@ pub fn door_client_from_env() -> String {
         process_client_override(),
         env_client.as_deref(),
         caller.as_deref(),
+        agy_agent.as_deref(),
+        agy_conv.as_deref(),
+        agy_meta.as_deref(),
+        claude_sid.as_deref(),
+        codex_sid.as_deref(),
+    )
+}
+
+/// Resolve the `tool_calls.cc_session_id` of a CLI door call without touching `std::env`, using
+/// the same native harness precedence and conflict rules as `codescout box` ([`Session::from_native`])
+/// and [`resolve_door_client`].
+pub fn resolve_door_session_id(
+    agy_agent: Option<&str>,
+    agy_conv: Option<&str>,
+    agy_meta: Option<&str>,
+    claude_sid: Option<&str>,
+    codex_sid: Option<&str>,
+) -> Option<String> {
+    use crate::cli::boxes::core::{Agy, Session};
+    Session::from_native(
+        claude_sid.map(|s| s.trim().to_string()),
+        codex_sid.map(|s| s.trim().to_string()),
+        Agy::from_vars(
+            agy_agent.map(str::to_string),
+            agy_conv.map(str::to_string),
+            agy_meta.map(str::to_string),
+        ),
+        None,
+    )
+    .native_id()
+    .map(str::to_string)
+}
+
+/// Resolve the `tool_calls.cc_session_id` of a live CLI door process from its environment.
+pub fn door_session_id_from_env() -> Option<String> {
+    let var = |name: &str| std::env::var(name).ok();
+    let agy_agent = var("ANTIGRAVITY_AGENT");
+    let agy_conv = var("ANTIGRAVITY_CONVERSATION_ID");
+    let agy_meta = var("ANTIGRAVITY_SOURCE_METADATA");
+    let claude_sid = var("CLAUDE_CODE_SESSION_ID");
+    let codex_sid = var("CODEX_SESSION_ID");
+    resolve_door_session_id(
         agy_agent.as_deref(),
         agy_conv.as_deref(),
         agy_meta.as_deref(),
@@ -2186,6 +2230,21 @@ mod tests {
             ),
             "door:custom"
         );
+        // A `CODESCOUT_CALLER` that names a reserved native harness cannot impersonate Tier 4, and
+        // a 64-character caller keeps its `door:` prefix instead of masquerading as `CODESCOUT_CLIENT`.
+        for reserved in ["claude-code", "door:claude-code", "codex", "agy"] {
+            let got = resolve_door_client(None, None, Some(reserved), None, None, None, None, None);
+            assert!(
+                got.starts_with("door:caller:"),
+                "{reserved} -> {got} must not collide with {HARNESS_DOOR_CLIENTS:?}"
+            );
+            assert!(!HARNESS_DOOR_CLIENTS.contains(&got.as_str()));
+        }
+        let long_caller = "h".repeat(64);
+        let got_long =
+            resolve_door_client(None, None, Some(&long_caller), None, None, None, None, None);
+        assert!(got_long.starts_with("door:"), "{got_long}");
+        assert_eq!(got_long.chars().count(), CLIENT_MAX);
 
         // Tier 4: Native agent harnesses (Agy outranks leftover Claude/Codex; unreadable Agy does
         // not fall back to leftover Claude; simultaneous Claude + Codex conflicts to "door").
@@ -2254,6 +2313,35 @@ mod tests {
         assert_eq!(
             resolve_door_client(None, None, None, None, None, None, None, None),
             "door"
+        );
+
+        // `resolve_door_session_id` matches `resolve_door_client` across all native harnesses.
+        assert_eq!(
+            resolve_door_session_id(Some("1"), Some("agy-root-1"), None, Some("claude-1"), None)
+                .as_deref(),
+            Some("agy-root-1")
+        );
+        assert_eq!(
+            resolve_door_session_id(
+                Some("1"),
+                Some("agy-sub"),
+                Some("{}"),
+                Some("claude-1"),
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_door_session_id(None, None, None, Some("claude-1"), None).as_deref(),
+            Some("claude-1")
+        );
+        assert_eq!(
+            resolve_door_session_id(None, None, None, None, Some("codex-1")).as_deref(),
+            Some("codex-1")
+        );
+        assert_eq!(
+            resolve_door_session_id(None, None, None, Some("claude-1"), Some("codex-1")),
+            None
         );
     }
 

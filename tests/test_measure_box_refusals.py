@@ -183,6 +183,42 @@ class MeasureBoxRefusalsTests(unittest.TestCase):
             client_name="door:claude-code",
         )
 
+        # 5. Non-`"hook"` `CODESCOUT_CALLER` (`door:cron`) or `door:poller` label with an ambient
+        # session id must ALSO be isolated (not misclassified as a native `door:<harness>` agent).
+        add_row(
+            db_a,
+            outcome="error",
+            input_obj={"key": "runtime/work-streams", "verb": "done", "args": []},
+            error_msg="exit code 2: NOT DONE — box has no verb \"done\"",
+            cc_session_id="sess-1",
+            client_name="door:poller",
+        )
+        add_row(
+            db_a,
+            outcome="error",
+            input_obj={"key": "runtime/work-streams", "verb": "done", "args": []},
+            error_msg="exit code 2: NOT DONE — box has no verb \"done\"",
+            cc_session_id="sess-1",
+            client_name="door:caller:claude-code",
+        )
+
+        # Informational non-repair `note:` lines (`find` multi-word search fallback, multi-pair
+        # `--old/--new`) must NOT inflate `calls_with_repair_notes`.
+        add_row(
+            db_a,
+            outcome="success",
+            input_obj={"key": "knowledge/adr", "verb": "find", "args": ["two words"]},
+            output_obj={
+                "preview": "0 of 38 live entries",
+                "truncated": False,
+                "notes": [
+                    'no entry searched holds "two words" as one text; searched for the entries that hold every word of it'
+                ],
+            },
+            cc_session_id="sess-1",
+            client_name="door:claude-code",
+        )
+
         # MCP `memory(box=...)` status-word refusal check.
         add_row(
             db_a,
@@ -207,16 +243,22 @@ class MeasureBoxRefusalsTests(unittest.TestCase):
             rep["excluded"],
             {
                 "live_probe": 1,
-                "external_client": 2,
+                "external_client": 3,
                 "excluded_client": 0,
-                "hook_caller": 1,
+                "hook_caller": 2,
                 "null_session": 25,
                 "excluded_session": 0,
-                "by_client": {"door": 25, "ext-poller": 2, "door:hook": 1},
+                "by_client": {
+                    "door": 25,
+                    "ext-poller": 2,
+                    "door:hook": 1,
+                    "door:poller": 1,
+                    "door:caller:claude-code": 1,
+                },
             },
         )
         fr = rep["fr19"]
-        self.assertEqual(fr["total_box_calls"], 9)
+        self.assertEqual(fr["total_box_calls"], 10)
         self.assertEqual(fr["failed_box_calls"], 8)
         self.assertEqual(fr["grammar_refusals"], 8)
         by_cls = {c["class"]: c for c in fr["classes"]}
@@ -229,6 +271,7 @@ class MeasureBoxRefusalsTests(unittest.TestCase):
             self.assertEqual(by_cls[single]["calls"], 1, single)
 
         self.assertEqual(fr["repairs"]["calls_with_repair_notes"], 1)
+        self.assertEqual(fr["repairs"]["informational_notes"], 1)
         self.assertEqual(
             fr["mcp_memory_box"],
             {
@@ -243,7 +286,7 @@ class MeasureBoxRefusalsTests(unittest.TestCase):
         raw_rep = self.mod.measure_databases(
             [db_a, db_b], since="2026-12-19 00:00:00", agents_only=False
         )
-        self.assertEqual(raw_rep["fr19"]["total_box_calls"], 9 + 25 + 2 + 1)
+        self.assertEqual(raw_rep["fr19"]["total_box_calls"], 10 + 25 + 3 + 2)
 
     def test_default_kind_counts_filed_notes_refusals_and_excludes_scratch_adds(self):
         proj = self.work / "proj-dk"
@@ -316,15 +359,41 @@ class MeasureBoxRefusalsTests(unittest.TestCase):
             error_msg="exit code 2: NOT DONE — no entry kind was given",
             cc_session_id="sess-a",
         )
+        # 8. >1,000-char truncated inline JSON `add` (`door::capped_args` appends `…`) carrying `"kind"`.
+        truncated_arg = '{"title":"Long","kind":"residual","body":"' + ("x" * 1000) + "…"
+        add_row(
+            db,
+            outcome="success",
+            input_obj={"key": "runtime/residuals", "verb": "add", "args": [truncated_arg]},
+            output_obj={"preview": "2026-12-23-long", "truncated": False},
+            cc_session_id="sess-a",
+        )
+        # 9. Older `--json` `box add` where `notes` lived only inside JSON `preview`.
+        json_stdout_preview = json.dumps(
+            {
+                "done": True,
+                "key": "2026-12-23-json-dk",
+                "notes": [
+                    "no kind was given; filed as `residual`, the `default_kind` of box `residuals`; `--kind` names another"
+                ],
+            }
+        )
+        add_row(
+            db,
+            outcome="success",
+            input_obj={"key": "runtime/residuals", "verb": "add", "args": ["--title", "JsonDk"]},
+            output_obj={"preview": json_stdout_preview, "truncated": False},
+            cc_session_id="sess-a",
+        )
 
-        rep = self.mod.measure_databases([db], since="2026-12-20 22:26:00")
+        rep = self.mod.measure_databases([db], since="2026-12-20 20:26:00")
         dk = rep["default_kind"]
-        self.assertEqual(dk["collection_adds"], 6)
+        self.assertEqual(dk["collection_adds"], 8)
         self.assertEqual(dk["scratch_adds_excluded"], 1)
-        self.assertEqual(dk["explicit_kind_in_args"], 2)
-        self.assertEqual(dk["kindless_in_args"], 4)
-        self.assertEqual(dk["filed_via_default_kind"], 1)
-        self.assertEqual(dk["filed_by_box"], {"runtime/residuals": 1})
+        self.assertEqual(dk["explicit_kind_in_args"], 3)
+        self.assertEqual(dk["kindless_in_args"], 5)
+        self.assertEqual(dk["filed_via_default_kind"], 2)
+        self.assertEqual(dk["filed_by_box"], {"runtime/residuals": 2})
         self.assertEqual(dk["refused_no_entry_kind"], 1)
         self.assertEqual(dk["refused_by_box"], {"<root>": 1})
         self.assertEqual(dk["kindless_succeeded_single_kind_or_stdin"], 1)

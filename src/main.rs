@@ -12,11 +12,10 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
     about = "High-performance coding agent MCP server"
 )]
 struct Cli {
-    /// Client label recorded in `tool_calls.client_name` for CLI door calls
-    /// (overrides `CODESCOUT_CLIENT`).
+    /// Client label recorded in `tool_calls.client_name` for CLI door calls (`box`, `call`, `doc`,
+    /// `py`; place before `<key>` on `box` and before `<script>` on `py`; overrides `CODESCOUT_CLIENT`).
     #[arg(
         long,
-        global = true,
         value_name = "NAME",
         value_parser = codescout::cli::parse_door_client
     )]
@@ -503,6 +502,7 @@ enum Commands {
 fn cli_from(args: Vec<std::ffi::OsString>) -> Result<Cli, clap::Error> {
     let mut cmd = Cli::command();
     cmd.build();
+    let args = codescout::cli::help_grammar::lift_door_client(&cmd, args);
     Cli::try_parse_from(codescout::cli::help_grammar::rewrite_trailing_help(
         &cmd, args,
     ))
@@ -1153,7 +1153,8 @@ mod tests {
             _ => panic!("expected Py"),
         }
 
-        // A `--client` flag AFTER the script path belongs to the script's own arguments, not clap.
+        // A `--client` flag AFTER the script path belongs to the script's own arguments, not clap,
+        // even when an outer `--client` was also passed to `codescout`.
         let script_own_flag =
             parse(&["codescout", "py", "tool-cost.py", "--client", "claude-code"]);
         assert_eq!(script_own_flag.client, None);
@@ -1163,26 +1164,88 @@ mod tests {
             }
             _ => panic!("expected Py"),
         }
+        let both_py = parse(&[
+            "codescout",
+            "--client",
+            "outer",
+            "py",
+            "tool-cost.py",
+            "--client",
+            "inner with space",
+        ]);
+        assert_eq!(both_py.client.as_deref(), Some("outer"));
+        match both_py.command {
+            super::Commands::Py(py) => {
+                assert_eq!(
+                    py.rest,
+                    vec!["tool-cost.py", "--client", "inner with space"]
+                )
+            }
+            _ => panic!("expected Py"),
+        }
 
-        // Invalid `--client` values are rejected by clap's value_parser.
+        // A `--client` flag AFTER `<key>` on `box` belongs to the box verb/script or declared
+        // `client` field, never stolen by `Cli.client`.
+        let box_script_flag = parse(&["codescout", "box", "probe", "--client", "Acme Corp"]);
+        assert_eq!(box_script_flag.client, None);
+        match box_script_flag.command {
+            super::Commands::Box(b) => {
+                assert_eq!(b.key.as_deref(), Some("probe"));
+                assert_eq!(b.verb.as_deref(), Some("--client"));
+                assert_eq!(b.args, vec!["Acme Corp"]);
+            }
+            _ => panic!("expected Box"),
+        }
+        let both_box = parse(&[
+            "codescout",
+            "--client",
+            "outer",
+            "box",
+            "sales/leads",
+            "sprobe",
+            "--client",
+            "inner with space",
+        ]);
+        assert_eq!(both_box.client.as_deref(), Some("outer"));
+        match both_box.command {
+            super::Commands::Box(b) => {
+                assert_eq!(b.key.as_deref(), Some("sales/leads"));
+                assert_eq!(b.verb.as_deref(), Some("sprobe"));
+                assert_eq!(b.args, vec!["--client", "inner with space"]);
+            }
+            _ => panic!("expected Box"),
+        }
+
+        // Invalid or duplicate `--client` values on doors are rejected by clap.
         assert_eq!(
             kind(&["codescout", "--client", "bad value", "box"]),
+            Some(ErrorKind::ValueValidation)
+        );
+        assert_eq!(
+            kind(&["codescout", "box", "--client", "bad value", "list"]),
             Some(ErrorKind::ValueValidation)
         );
         assert_eq!(
             kind(&["codescout", "--client", "", "box"]),
             Some(ErrorKind::ValueValidation)
         );
+        assert_eq!(
+            kind(&["codescout", "--client", "a", "box", "--client", "b", "list"]),
+            Some(ErrorKind::ArgumentConflict)
+        );
 
-        // Help grammar respects `--client` values before and after subcommands.
+        // Help grammar respects `--client` values before and after door subcommands.
         assert_eq!(
             kind(&["codescout", "--client", "box", "index", "help"]),
             Some(ErrorKind::DisplayHelp)
         );
         assert_eq!(
-            kind(&["codescout", "index", "--client", "ci", "help"]),
+            kind(&["codescout", "call", "--client", "ci", "help"]),
             Some(ErrorKind::DisplayHelp)
         );
-        assert_eq!(kind(&["codescout", "index", "--client", "help"]), None);
+        assert_eq!(
+            kind(&["codescout", "call", "--client", "help"]),
+            Some(ErrorKind::MissingRequiredArgument)
+        );
     }
 }
