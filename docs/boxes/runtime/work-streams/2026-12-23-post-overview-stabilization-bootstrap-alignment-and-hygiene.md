@@ -11,11 +11,17 @@ status_since: 2026-12-23
 
 ## Now
 
-Post-overview stabilization and governance backlog recorded on 2026-12-23 (`experiments` @ `c7f3cf167`) across 6 ordered tracks.
+**Tracks 1 & 2 completed (2026-12-24); Tracks 3–6 remain queued.**
 
-Executing **Track 2** then **Track 1** per operator rulings on 2026-12-23:
-1. **Track 2** across `codescout` and `claude-plugins`: apply `F-5` Option A (`codescout box scratch add --kind friction`, auto-promoted to `quality/frictions`) across `CLAUDE.md`, `.codescout/system-prompt.md`, and `codescout-companion` (`reconnaissance` + `claude-plugins/CLAUDE.md`) and close `F-5`; align `project-activation-bootstrap` / `bootstrap-reminder` and `codescout-companion` `SessionStart` / `SubagentStart` with `memories/*` (`ADR 2026-12-21`); audit and `reaffirm` all 5 `SUSPECT` entries in `memories/core`.
-2. **Track 1** immediately after Track 2: remove merged `.worktrees/plan1-build` (leaving live peer `.worktrees/scratch-handoff-and-agy-liveness` untouched), run `cargo check --release --features server-stack` and full `./scripts/gate.sh` (validating Track 2 in the same gate run), and close residual `2026-12-23-first-full-gate-with-one-test-lane-not-run-experiments`.
+- **Track 2 (done):**
+  - Applied operator ruling `F-5` Option A (`codescout box scratch add --kind friction`, auto-promoted to `quality/frictions`) across `CLAUDE.md` and `.codescout/system-prompt.md` (`24c33dd329339f6f386a3ff7c7425185d5e958ea`, patch-id `216a84a0727ef1fa15c8417cc8a85a614d07c9c2`) and in `codescout-companion` (`reconnaissance` `SKILL.md` + `references/tool-friction-routing.md`, `CLAUDE.md`) as `claude-plugins:0e274076bc3a17e73979d5b1e315a2071d28ce3d` (patch-id `b3b012872b458510851620b81208467ba97265fb`); closed `F-5` `done`.
+  - Updated `bootstrap-read-memory-topics` and `bootstrap-reminder` (`24c33dd32`) plus `codescout-companion` `session-start.mjs` / `subagent-guidance.mjs` (`claude-plugins:0e274076`) per `ADR 2026-12-21` to prefer `codescout box memories` when `docs/boxes/memories/*` exists, filter the `.codescout/memories/onboarding.md` marker, and drop deleted hardcoded topic examples (`architecture`, `gotchas`, `conventions`).
+  - Audited and reaffirmed all 5 `memories/core` entries (`conventions`, `development-commands`, `domain-glossary`, `project-overview`, `repo-architecture` — `d985b8d860f0e77f48a1d959b3d890d16addd353` / patch-id `f935412cb14ee09dd4e6e12a10c420e7b882898a`, plus `repo-architecture` re-reaffirmed after peer merge `b37058167`): `codescout box memories/core check` reports `0` findings.
+- **Track 1 (done):**
+  - Removed clean merged `.worktrees/plan1-build` (`9f0bc5c94`) without touching peer worktrees; confirmed `codescout py status` (`current: yes`).
+  - Fixed 6 spawned-child test helpers leaking ambient `ANTIGRAVITY_*` / `CODEX_THREAD_ID` env vars (`95d10eb32f3328a7baa5fa0205a09f7cbaf8bb99`, patch-id `bc20e3bc6fc9e9cafc57e40da5a304e044ec546d`).
+  - Verified `cargo check --release --features server-stack` (`exit 0`) and full `./scripts/gate.sh` green on `experiments` @ `b2c13cef9a95d98d402c96b091a42cc24324aa37` (`TOTAL=1529s PYTHON=293s FMT=10s CLIPPY=406s DEFAULT=1113s`, `15,054/15,054` nextest + doctests + `3,508` Python light tests passed); closed residual `2026-12-23-first-full-gate-with-one-test-lane-not-run-experiments` (`bb7eae0`).
+- **Next open track:** Track 3 (overdue `runtime/runtime` 30-day review + 9 obsolete/shipped entries/streams).
 
 ## Tracks
 

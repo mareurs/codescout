@@ -22,7 +22,7 @@ anchors:
 - CLAUDE.md sha256:e6cc951cd4d3d397f4017611fee0e68d66b390b5f1dde71cda0711b722947dc4
 - src/tools/section_coverage.rs sha256:bed7385025dae418150bdd82a8e4bc1a71345e5e9a32dc3fefaae6f36bc598ab
 - src/library/auto_register.rs sha256:9a9818a2c91ce9a16f175b9e9b667252da184bb8ae978b7c9c0e8a4a9ad29c56
-- src/lsp/manager.rs sha256:3292f706ebeb739b4f0c6b799746a5f68ad69d0b9538ba984ef4113f16c37163
+- src/lsp/manager.rs sha256:b6f8676a9e3693b3c837ef8e778cf6041498c2fa9b84684f0df5f538888d2571
 - src/memory/classify.rs sha256:d187d8a8cf382397b616ab8470b69bd2764f1d0700b4aece700edf7a109ecb9c
 - src/tools/library.rs sha256:28fb04761b0a18bd7c266b7512b4fb62546ca54e31396b32f0fa9cccdfc9b9ac
 created: 2026-12-21
@@ -31,8 +31,9 @@ log:
 - '2026-12-21 in-force created codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-24 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 revisit_by: 2027-03-21
-status_since: 2026-12-23
+status_since: 2026-12-24
 ---
 
 ## Module Structure (src/)
@@ -137,3 +138,5 @@ A reader of the raw prompt files sees only markers for a moved segment: read the
 2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.
 
 2026-12-23: Audited `src/server.rs` (`from_parts_with_env` 14 core tools + `PeerTool`/`ProbeTool`, `8249fff13`, `de6f615ee`, `ec3fc013c`), `src/prompts/mod.rs` (`2b196ea73`, `24c33dd32`), `src/tools/core/types.rs` (`1f18709ee`), `CLAUDE.md` and `.codescout/system-prompt.md` (`24c33dd32`): tool registry, dispatch flow, and prompt surfaces hold.
+
+2026-12-24: Audited `b37058167` (`src/lsp/manager.rs`: direct fallback refusal prints full cause and scopes Kotlin lock advice to Kotlin only): `LspManager` abstraction and data flow in `repo-architecture` hold.
