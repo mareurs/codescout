@@ -12,7 +12,7 @@
  {
   "name": "path with the right line",
   "expect": "OK",
-  "bullet": "- crate waits - docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:15 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+  "bullet": "- crate waits - docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:19 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
  },
  {
   "name": "path with a line 6 lines away (outside the 3-line window) (right text, wrong line: BAD_LINE since v5)",
@@ -62,7 +62,7 @@
  {
   "name": "absolute path of this checkout, right line",
   "expect": "OK",
-  "bullet": "- crate waits - @CWD@/docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:15 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+  "bullet": "- crate waits - @CWD@/docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:19 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
  },
  {
   "name": "absolute path of this checkout, wrong line (right text, wrong line: BAD_LINE since v5)",
