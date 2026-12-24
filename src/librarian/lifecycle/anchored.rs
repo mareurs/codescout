@@ -7,17 +7,21 @@
 //! mismatch reads and parses them again.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
-use super::anchor::document::{in_scope, read_doc_anchors, DOC_ROOTS};
+use super::anchor::document::{in_scope, read_doc_anchors, DOC_ROOTS, ENDED_STATUSES};
 use super::box_folder::collection_addresses;
-use super::collection::load_collection_dir_lenient;
+use super::collection::{load_collection_dir_lenient, readme_schema, refuse_old_layout};
+use super::layout::{place, Role};
 use super::listing::rows;
+use super::schema::{CollectionSchema, StatusClass};
+use crate::librarian::derived::guard::opted_in;
+use crate::librarian::derived::reader::open_fresh;
 use crate::markdown::frontmatter;
 
 /// A live entry or document that anchors a file.
@@ -62,7 +66,14 @@ static INDEX: Mutex<Option<HashMap<PathBuf, (u64, Index)>>> = Mutex::new(None);
 /// Live box entries and documents with an anchor on `rel_path` (forward slashes, relative to
 /// `root`): box entries sorted by `(box_key, key)`, then documents sorted by path. Never errors:
 /// an unreadable folder or file contributes nothing.
+///
+/// Routes through `.codescout/derived.db`'s `anchor` table whenever `derived.db` exists and opens
+/// fresh for `root`; falls back to the in-memory scan when `derived.db` is absent (for example in
+/// non-git temporary directories).
 pub fn anchored_at(root: &Path, rel_path: &str) -> Vec<AnchoredEntry> {
+    if let Some(found) = anchored_at_from_derived(root, rel_path) {
+        return found;
+    }
     let boxes = box_dirs(root);
     let fingerprint = fingerprint(root, &boxes);
     let mut cache = INDEX.lock().unwrap_or_else(|e| e.into_inner());
@@ -78,6 +89,119 @@ pub fn anchored_at(root: &Path, rel_path: &str) -> Vec<AnchoredEntry> {
             found
         }
     }
+}
+
+/// Query `.codescout/derived.db`'s `anchor` table directly when `root` is opted in to the derived
+/// index (including fresh linked worktrees, which seed from the main checkout via `open_fresh`).
+fn anchored_at_from_derived(root: &Path, rel_path: &str) -> Option<Vec<AnchoredEntry>> {
+    type DerivedAnchorDocRow = (String, Option<String>, String, Option<String>, Option<bool>);
+    if !opted_in(root).unwrap_or(false) {
+        return None;
+    }
+    let fresh = open_fresh(root).ok()?;
+    let old_layout = refuse_old_layout(&fresh.root).is_err();
+    let rows: Vec<DerivedAnchorDocRow> = fresh
+        .conn
+        .prepare_cached(
+            "SELECT DISTINCT a.src_rel_path, d.\"key\", d.status, d.title, \
+             (SELECT json_extract(pc.facts_json, '$.entry_archived') \
+              FROM parse_cache pc WHERE pc.rel_path = d.rel_path AND pc.sha256 = d.sha256 LIMIT 1) \
+             FROM anchor a JOIN document d ON d.rel_path = a.src_rel_path \
+             WHERE a.target_path = ?1 ORDER BY a.src_rel_path",
+        )
+        .ok()?
+        .query_map([rel_path], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get::<_, Option<i64>>(4)?.map(|n| n != 0),
+            ))
+        })
+        .ok()?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .ok()?;
+
+    let mut schemas: BTreeMap<String, Option<CollectionSchema>> = BTreeMap::new();
+    let mut out: Vec<AnchoredEntry> = Vec::new();
+
+    for (src_rel_path, key_opt, status, title_opt, archived_opt) in rows {
+        if in_scope(&src_rel_path) {
+            if ENDED_STATUSES.contains(&status.trim().to_ascii_lowercase().as_str()) {
+                continue;
+            }
+            let title = title_opt
+                .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| {
+                    let name = src_rel_path.rsplit('/').next().unwrap_or(&src_rel_path);
+                    name.strip_suffix(".md").unwrap_or(name).to_string()
+                });
+            let item = AnchoredEntry::document(&src_rel_path, &title);
+            if !out.contains(&item) {
+                out.push(item);
+            }
+        } else if !old_layout {
+            let Some(Ok(pl)) = place(&src_rel_path) else {
+                continue;
+            };
+            if pl.role != Role::Entry {
+                continue;
+            }
+            let Some(key) = key_opt else {
+                continue;
+            };
+            let box_addr = pl.address.to_string();
+            let schema = schemas
+                .entry(box_addr.clone())
+                .or_insert_with(|| readme_schema(&fresh.root, &pl.address));
+            let Some(schema) = schema.as_ref() else {
+                continue;
+            };
+            if schema.ended.is_some()
+                || schema.statuses.get(&status) == Some(&StatusClass::Terminal)
+            {
+                continue;
+            }
+            let archived = archived_opt.unwrap_or_else(|| {
+                let Ok(t) = crate::librarian::read_door::for_project(&fresh.root)
+                    .text(&fresh.root.join(&src_rel_path))
+                else {
+                    return false;
+                };
+                let Ok((Some(fm), _)) = frontmatter::parse(&t) else {
+                    return false;
+                };
+                !matches!(
+                    fm.extra.get("archived"),
+                    None | Some(serde_json::Value::Null)
+                )
+            });
+            if archived {
+                continue;
+            }
+            let item = AnchoredEntry {
+                box_key: box_addr,
+                key,
+                title: title_opt.unwrap_or_default(),
+                doc: None,
+            };
+            if !out.contains(&item) {
+                out.push(item);
+            }
+        }
+    }
+
+    out.sort_by(|a, b| {
+        (a.is_document(), &a.box_key, &a.key, &a.doc).cmp(&(
+            b.is_document(),
+            &b.box_key,
+            &b.key,
+            &b.doc,
+        ))
+    });
+    Some(out)
 }
 
 /// The collection folders (repo-relative) under `docs/boxes/`, in address order.
@@ -819,6 +943,64 @@ mod tests {
         assert_eq!(doubled, (0..200).map(|i| i * 2).collect::<Vec<_>>());
         assert_eq!(parallel_map(&[5usize], |i| i + 1), [6]);
         assert!(parallel_map(&[] as &[usize], |i| *i).is_empty());
+    }
+
+    #[test]
+    fn anchored_at_routes_through_derived_db_when_present_and_filters_closed_or_archived() {
+        use crate::librarian::derived::schema::derived_catalog_in;
+        use crate::librarian::derived::testkit::linked_worktree;
+
+        let readme = "---\ntitle: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
+        let live_entry = entry_text("open", &["src/a.rs#run@signature"]);
+        let done_entry = entry_text("done", &["src/a.rs"]);
+        let archived_entry = entry_text("open", &["src/a.rs"])
+            .replace("status_since:", "archived: 2026-11-06\nstatus_since:");
+        let live_spec = doc_text("draft", Some("Live Spec"), &["src/a.rs"]);
+        let ended_spec = doc_text("done", Some("Ended Spec"), &["src/a.rs"]);
+
+        let (_tmp, main_root, wt_root, _proj) = linked_worktree(&[
+            ("docs/boxes/notes/notes/readme.md", readme),
+            ("docs/boxes/notes/notes/e-live.md", &live_entry),
+            ("docs/boxes/notes/notes/e-done.md", &done_entry),
+            ("docs/boxes/notes/notes/e-arch.md", &archived_entry),
+            ("docs/superpowers/specs/live.md", &live_spec),
+            ("docs/superpowers/specs/ended.md", &ended_spec),
+        ]);
+        // Build `derived.db` on `main_root`, leaving `wt_root` without `derived.db` on disk yet.
+        let _ = open_fresh(&main_root).unwrap();
+        assert!(!derived_catalog_in(&wt_root).exists());
+        if let Some(map) = INDEX.lock().unwrap().as_mut() {
+            map.remove(&wt_root);
+        }
+
+        // Calling `anchored_at` on the fresh opted-in linked worktree must answer via `derived.db`
+        // (seeding `wt_root/.codescout/derived.db`) WITHOUT populating the fallback `INDEX` cache!
+        let expected = [
+            found("notes/notes", "e-live"),
+            doc_found("docs/superpowers/specs/live.md", "Live Spec"),
+        ];
+        let got = anchored_at(&wt_root, "src/a.rs");
+        assert_eq!(got, expected);
+        assert!(
+            derived_catalog_in(&wt_root).is_file(),
+            "opted-in linked worktree seeded derived.db"
+        );
+        assert!(
+            !INDEX
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|m| m.contains_key(&wt_root)),
+            "fallback INDEX cache must stay untouched when derived.db answers"
+        );
+        assert_eq!(
+            anchored_at_from_derived(&wt_root, "src/a.rs").as_deref(),
+            Some(expected.as_slice())
+        );
+        assert_eq!(
+            anchored_at_from_derived(&wt_root, "src/other.rs").as_deref(),
+            Some(&[][..])
+        );
     }
 
     /// An instrument, not a check: what the lookup costs on this repository (run it in release).

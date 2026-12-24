@@ -125,6 +125,7 @@ fn uninitialized_repo_json_reads_write_zero_files_and_exit_2() {
         &["box", "quality/bugs", "list", "--json"][..],
         &["box", "decisions", "--json"][..],
         &["box", "timeline", "--json"][..],
+        &["box", "graph", "--json"][..],
     ] {
         let out = run_cs(dir.path(), args, &[], None);
         assert_eq!(
@@ -184,7 +185,7 @@ fn builtin_rulings_template_and_enriched_decisions_timeline_json() {
         String::from_utf8_lossy(&made.stderr)
     );
     let mv = parse_json(&made);
-    assert_eq!(mv["schema_version"], 1, "{mv}");
+    assert_eq!(mv["schema_version"], 2, "{mv}");
     assert_eq!(mv["done"], true, "{mv}");
     assert_eq!(mv["address"], "knowledge/mining/rulings", "{mv}");
 
@@ -227,7 +228,7 @@ fn builtin_rulings_template_and_enriched_decisions_timeline_json() {
         String::from_utf8_lossy(&added.stderr)
     );
     let av = parse_json(&added);
-    assert_eq!(av["schema_version"], 1, "{av}");
+    assert_eq!(av["schema_version"], 2, "{av}");
     assert_eq!(av["done"], true, "{av}");
     let entry_key = av["key"].as_str().unwrap().to_string();
 
@@ -235,7 +236,7 @@ fn builtin_rulings_template_and_enriched_decisions_timeline_json() {
     let dec = run_cs(dir.path(), &["box", "decisions", "--json"], &[], None);
     assert_eq!(dec.status.code(), Some(0));
     let dv = parse_json(&dec);
-    assert_eq!(dv["schema_version"], 1, "{dv}");
+    assert_eq!(dv["schema_version"], 2, "{dv}");
     let d0 = &dv["boxes"][0]["decisions"][0];
     assert_eq!(d0["key"], entry_key);
     assert_eq!(
@@ -267,7 +268,7 @@ fn builtin_rulings_template_and_enriched_decisions_timeline_json() {
     let tl = run_cs(dir.path(), &["box", "timeline", "--json"], &[], None);
     assert_eq!(tl.status.code(), Some(0));
     let tv = parse_json(&tl);
-    assert_eq!(tv["schema_version"], 1, "{tv}");
+    assert_eq!(tv["schema_version"], 2, "{tv}");
     let items = tv["items"].as_array().unwrap();
     assert!(!items.is_empty(), "{tv}");
     for item in items {
@@ -341,7 +342,7 @@ fn list_show_and_gitignored_collection_now_close_json() {
     );
     assert_eq!(listed.status.code(), Some(0));
     let lv = parse_json(&listed);
-    assert_eq!(lv["schema_version"], 1, "{lv}");
+    assert_eq!(lv["schema_version"], 2, "{lv}");
     let row = &lv["entries"][0];
     assert_eq!(row["key"], key);
     assert_eq!(row["fields"]["session"], "sess-42");
@@ -374,7 +375,7 @@ fn list_show_and_gitignored_collection_now_close_json() {
         String::from_utf8_lossy(&updated.stderr)
     );
     let uv = parse_json(&updated);
-    assert_eq!(uv["schema_version"], 1, "{uv}");
+    assert_eq!(uv["schema_version"], 2, "{uv}");
     assert_eq!(uv["done"], true, "{uv}");
 
     let shown = run_cs(
@@ -385,7 +386,7 @@ fn list_show_and_gitignored_collection_now_close_json() {
     );
     assert_eq!(shown.status.code(), Some(0));
     let sv = parse_json(&shown);
-    assert_eq!(sv["schema_version"], 1, "{sv}");
+    assert_eq!(sv["schema_version"], 2, "{sv}");
     assert_eq!(sv["now"], "Updated live picture");
     assert_eq!(sv["fields"]["session"], "sess-42");
     assert_eq!(sv["sessions"], serde_json::json!(["sess-42"]));
@@ -640,7 +641,7 @@ fn gitignored_collection_list_all_reopen_and_edit_frontmatter_json() {
     );
     assert_eq!(live_list.status.code(), Some(0));
     let llv = parse_json(&live_list);
-    assert_eq!(llv["schema_version"], 1, "{llv}");
+    assert_eq!(llv["schema_version"], 2, "{llv}");
     assert!(llv["entries"].as_array().unwrap().is_empty(), "{llv}");
     assert_eq!(llv["hidden"]["terminal"], 1, "{llv}");
 
@@ -652,7 +653,7 @@ fn gitignored_collection_list_all_reopen_and_edit_frontmatter_json() {
     );
     assert_eq!(all_list.status.code(), Some(0));
     let alv = parse_json(&all_list);
-    assert_eq!(alv["schema_version"], 1, "{alv}");
+    assert_eq!(alv["schema_version"], 2, "{alv}");
     assert_eq!(alv["shown"], true, "{alv}");
     assert_eq!(alv["hidden"]["terminal"], 0, "{alv}");
     let rows = alv["entries"].as_array().unwrap();
@@ -810,7 +811,7 @@ fn gitignored_collection_list_all_reopen_and_edit_frontmatter_json() {
         String::from_utf8_lossy(&reopened.stderr)
     );
     let rv = parse_json(&reopened);
-    assert_eq!(rv["schema_version"], 1, "{rv}");
+    assert_eq!(rv["schema_version"], 2, "{rv}");
     assert_eq!(rv["done"], true, "{rv}");
     assert_eq!(rv["box"], "live/sessions", "{rv}");
     assert_eq!(rv["key"], key, "{rv}");
@@ -871,7 +872,7 @@ fn gitignored_collection_list_all_reopen_and_edit_frontmatter_json() {
         String::from_utf8_lossy(&now2.stderr)
     );
     let n2v = parse_json(&now2);
-    assert_eq!(n2v["schema_version"], 1, "{n2v}");
+    assert_eq!(n2v["schema_version"], 2, "{n2v}");
     assert_eq!(n2v["done"], true, "{n2v}");
 
     let field_edit = run_cs(
@@ -897,7 +898,7 @@ fn gitignored_collection_list_all_reopen_and_edit_frontmatter_json() {
         String::from_utf8_lossy(&field_edit.stderr)
     );
     let fev = parse_json(&field_edit);
-    assert_eq!(fev["schema_version"], 1, "{fev}");
+    assert_eq!(fev["schema_version"], 2, "{fev}");
     assert_eq!(fev["done"], true, "{fev}");
 
     // Undeclared field on git-ignored entry is refused (exit 2, writes nothing).
@@ -1141,6 +1142,8 @@ fn json_read_verbs_do_not_sweep_write_or_commit_pending_batched_work() {
         vec!["box", "decisions", "--at", "2026-12-01", "--json"],
         vec!["box", "timeline", "--json"],
         vec!["box", "timeline", "--since", "2026-12-01", "--json"],
+        vec!["box", "graph", "--json"],
+        vec!["box", "l/l", "graph", "--json"],
         vec!["box", "l/l", "check", "--json"],
         vec!["box", "umbrella", "--json"],
         vec!["box", "new", "--json"],
@@ -1283,7 +1286,7 @@ fn schema_field_values_anchors_and_list_full_json_contract() {
         String::from_utf8_lossy(&opened.stderr)
     );
     let ov = parse_json(&opened);
-    assert_eq!(ov["schema_version"], 1, "{ov}");
+    assert_eq!(ov["schema_version"], 2, "{ov}");
     assert_eq!(
         keys_of(&ov["schema"]),
         [
@@ -1318,7 +1321,7 @@ fn schema_field_values_anchors_and_list_full_json_contract() {
     let opened_plain = run_cs(dir.path(), &["box", "design/notes", "--json"], &[], None);
     assert_eq!(opened_plain.status.code(), Some(0));
     let pv = parse_json(&opened_plain);
-    assert_eq!(pv["schema_version"], 1, "{pv}");
+    assert_eq!(pv["schema_version"], 2, "{pv}");
     assert_eq!(pv["schema"]["field_values"], serde_json::json!({}), "{pv}");
 
     // 2. Add an anchored surface entry with scalar + list fields and structured body.
@@ -1377,7 +1380,7 @@ fn schema_field_values_anchors_and_list_full_json_contract() {
     );
     assert_eq!(listed.status.code(), Some(0));
     let lv = parse_json(&listed);
-    assert_eq!(lv["schema_version"], 1, "{lv}");
+    assert_eq!(lv["schema_version"], 2, "{lv}");
     let row = &lv["entries"][0];
     assert_eq!(
         keys_of(row),
@@ -1483,7 +1486,7 @@ fn schema_field_values_anchors_and_list_full_json_contract() {
     );
     assert_eq!(shown.status.code(), Some(0));
     let sv = parse_json(&shown);
-    assert_eq!(sv["schema_version"], 1, "{sv}");
+    assert_eq!(sv["schema_version"], 2, "{sv}");
     assert_eq!(
         keys_of(&sv),
         [
@@ -1493,6 +1496,7 @@ fn schema_field_values_anchors_and_list_full_json_contract() {
             "bytes",
             "created",
             "created_by",
+            "edges",
             "fields",
             "key",
             "kind",
@@ -1509,6 +1513,20 @@ fn schema_field_values_anchors_and_list_full_json_contract() {
             "summary",
             "text",
             "title",
+        ]
+    );
+    assert_eq!(
+        keys_of(&sv["edges"]),
+        [
+            "conflicts",
+            "dependency_abandoned",
+            "in_cycle",
+            "incoming",
+            "outgoing",
+            "peer_activity",
+            "ready",
+            "suspect",
+            "waiting_on",
         ]
     );
     assert_eq!(sv["anchors"], row["anchors"]);

@@ -18,6 +18,17 @@ statuses:
   current: open
   superseded: terminal
   dropped: terminal
+relations:
+  provides:
+    to_types:
+    - feature
+    to_status:
+    - current
+  requires:
+    to_types:
+    - fragment
+    to_status:
+    - current
 initial_status: current
 commit: new-entries
 key_style: dated
@@ -54,13 +65,11 @@ One relation line each, at column 0, with `[[key]]` targets. A target may contin
 
 ## Verbs
 
-- `graph [<key or word>] [--rel R]...`: the edges around one entry, or the out-edges of every live entry.
-- `neighbors <key> [--in|--out|--both] [--rel R]... [--depth N]`: the entries within N hops.
-- `path <from> <to> [--rel R]... [--depth N]`: the shortest chain of edges between two entries.
+- `graph [<entry>] [--in|--out|--both] [--rel R]... [--depth N] [--to <dst>] [--json]`: the typed out-edges of live entries, the entries within N hops of one entry, or (`--to <dst>`) the shortest chain of edges between two entries.
 - `compose <feature>...`: the fragments that give those features, with their text, in order.
 - `check`: the graph's own findings.
 
-`graph`, `neighbors` and `path` take `--rel`, which repeats and replaces the default rels. `--rel any` walks every edge, citations included.
+`graph` takes `--rel`, which repeats and filters the traversed relations. `--rel any` walks every edge, prose citations included.
 
 ## Not here
 

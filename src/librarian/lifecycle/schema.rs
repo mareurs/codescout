@@ -164,6 +164,9 @@ impl std::fmt::Display for FieldType {
 /// The time fields every entry carries, which `rank` may name beside declared fields.
 pub const RANK_TIME_FIELDS: [&str; 4] = ["created", "status_since", "revisit_by", "closed"];
 
+/// Virtual KG rank term counting transitive downstream live work items unblocked by an entry.
+pub const VIRTUAL_RANK_UNBLOCKS: &str = "unblocks";
+
 /// One `rank` term: a field name, reversed when `descending` (written `-name`): newest, largest, or
 /// an enum's declared order backwards.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,6 +271,8 @@ pub struct CollectionSchema {
     /// none. No alias equals a declared status or a natural verb (see
     /// [`CollectionSchema::status_named`]).
     pub status_aliases: BTreeMap<String, String>,
+    /// Closed-world relation shapes declared under `relations:`; empty when the readme declares none.
+    pub relations: BTreeMap<String, crate::librarian::kg::shapes::RelationShape>,
 }
 
 /// The `files` contract of one entry kind: which files an entry folder must hold.
@@ -548,6 +553,8 @@ pub const KEY_STATUS_ALIASES: &str = "status_aliases";
 /// The readme key that names the entry kind of an `add` that gives none; absent, a box of several
 /// kinds asks for one.
 pub const KEY_DEFAULT_KIND: &str = "default_kind";
+/// The readme key that maps a relation name to its closed-world [`crate::librarian::kg::shapes::RelationShape`].
+pub const KEY_RELATIONS: &str = "relations";
 
 /// The words `codescout box` reads as `show` when one stands in the verb slot. They live here, not
 /// in the CLI, so that `status_aliases` can refuse them without the schema depending on the CLI.
@@ -558,7 +565,7 @@ pub const READ_WORDS: [&str; 4] = ["read", "get", "view", "cat"];
 pub const README_WORDS: [&str; 2] = ["readme", "--readme"];
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 31] = [
+pub const SCHEMA_KEYS: [&str; 32] = [
     KEY_LIFETIME,
     KEY_TYPE,
     KEY_TYPES,
@@ -590,6 +597,7 @@ pub const SCHEMA_KEYS: [&str; 31] = [
     KEY_ENTRY_TAGS,
     KEY_STATUS_ALIASES,
     KEY_DEFAULT_KIND,
+    KEY_RELATIONS,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -1120,7 +1128,7 @@ fn parse_ranking(
                         KEY_RANK,
                         format!("{name} is not an enum, number or date field"),
                     )),
-                    None if RANK_TIME_FIELDS.contains(&name) => {}
+                    None if RANK_TIME_FIELDS.contains(&name) || name == VIRTUAL_RANK_UNBLOCKS => {}
                     None => errs.push(malformed(
                         KEY_RANK,
                         format!("{written} is not a declared field or a time field"),
@@ -1439,6 +1447,21 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
         &facts.verbs,
         &mut errs,
     );
+    let relations = match present(fm, KEY_RELATIONS) {
+        None => BTreeMap::new(),
+        Some(v) => match crate::librarian::kg::shapes::parse_relation_shapes(
+            v,
+            statuses.as_ref().map(|(declared, _)| declared.as_slice()),
+        ) {
+            Ok(shapes) => shapes,
+            Err(details) => {
+                for detail in details {
+                    errs.push(malformed(KEY_RELATIONS, detail));
+                }
+                BTreeMap::new()
+            }
+        },
+    };
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -1499,6 +1522,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             kind_required: facts.kind_required,
             verbs: facts.verbs,
             status_aliases,
+            relations,
         }),
         _ => Err(errs),
     }
@@ -1715,11 +1739,13 @@ mod tests {
 
     #[test]
     fn schema_keys_hold_files_and_collection_readme_keeps_it() {
-        assert_eq!(SCHEMA_KEYS.len(), 31);
+        assert_eq!(SCHEMA_KEYS.len(), 32);
         assert_eq!(SCHEMA_KEYS[27], "files");
         assert_eq!(KEY_FILES, "files");
         assert_eq!(SCHEMA_KEYS[29], "status_aliases");
         assert_eq!(KEY_STATUS_ALIASES, "status_aliases");
+        assert_eq!(SCHEMA_KEYS[31], "relations");
+        assert_eq!(KEY_RELATIONS, "relations");
     }
 
     /// The `status_aliases` refusals of a readme: the `detail` of each `Malformed` under that key.
@@ -2039,8 +2065,9 @@ mod tests {
 
     #[test]
     fn schema_keys_has_thirty_one_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 31);
-        assert_eq!(SCHEMA_KEYS.last(), Some(&"default_kind"));
+        assert_eq!(SCHEMA_KEYS.len(), 32);
+        assert_eq!(SCHEMA_KEYS[30], "default_kind");
+        assert_eq!(SCHEMA_KEYS.last(), Some(&"relations"));
         assert_eq!(SCHEMA_KEYS[0], "lifetime");
         assert_eq!(SCHEMA_KEYS[1], "type");
         assert_eq!(SCHEMA_KEYS[2], "types");
@@ -3041,5 +3068,30 @@ mod tests {
                 t.name
             );
         }
+    }
+
+    #[test]
+    fn relations_shapes_parse_and_malformed_shapes_report_under_relations_key() {
+        let s = parse_schema(&fm(&format!(
+            "{LEDGER}relations:\n  provides:\n    to_types: [feature]\n    to_status: [open]\n    min: 1\n    when_status: [open]\n"
+        )))
+        .unwrap();
+        assert_eq!(s.relations.len(), 1);
+        assert_eq!(s.relations["provides"].min, 1);
+        assert_eq!(s.relations["provides"].to_types, ["feature"]);
+
+        // Malformed shape key is wrapped in `SchemaError::Malformed { key: "relations", .. }`.
+        let errs = parse_schema(&fm(&format!(
+            "{LEDGER}relations:\n  provides:\n    bogus_key: [x]\n"
+        )))
+        .unwrap_err();
+        assert!(
+            errs.iter().any(|e| matches!(
+                e,
+                SchemaError::Malformed { key: "relations", detail }
+                    if detail.contains("bogus_key")
+            )),
+            "{errs:?}"
+        );
     }
 }

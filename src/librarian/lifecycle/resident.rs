@@ -152,6 +152,47 @@ pub fn checkout_id(start: &Path) -> Result<String, String> {
     Ok(resolve(&common_dir(start)?).display().to_string())
 }
 
+/// `<resident_repo_root>/overlay.db`: the repo-wide liveness-filtered live session overlay.
+/// Does not create the directory or database file.
+pub fn overlay_db(start: &Path) -> Result<PathBuf, String> {
+    overlay_db_under(start, &default_root()?)
+}
+
+/// [`overlay_db`] with the resident root given.
+pub fn overlay_db_under(start: &Path, root: &Path) -> Result<PathBuf, String> {
+    Ok(resident_repo_root_under(start, root)?.join("overlay.db"))
+}
+
+/// Canonicalized top-level working-tree directory (`git rev-parse --show-toplevel`) for `start`.
+/// Distinguishes the main checkout from each linked git worktree while sharing [`checkout_id`].
+pub fn worktree_root(start: &Path) -> Result<String, String> {
+    let toplevel = git(start, &["rev-parse", "--show-toplevel"]).map_err(|_| {
+        format!(
+            "'{}' is not inside a git checkout; run from a checkout",
+            start.display()
+        )
+    })?;
+    Ok(resolve(Path::new(&toplevel)).display().to_string())
+}
+
+/// Prefix marking Codex batch thread session identifiers (outside legacy owner grammar and safe as
+/// a filename on Windows).
+pub const CODEX_BATCH_PREFIX: &str = "_codex-";
+
+/// Strip [`CODEX_BATCH_PREFIX`] from a Codex batch owner identifier, returning the raw thread ID.
+pub fn codex_session_root(owner: &str) -> Option<&str> {
+    owner.strip_prefix(CODEX_BATCH_PREFIX)
+}
+
+/// Short human-readable owner label for CLI views and double-take refusal messages.
+pub fn short_session_label(owner: &str) -> String {
+    if let Some(root) = codex_session_root(owner) {
+        format!("codex:{}", root.chars().take(8).collect::<String>())
+    } else {
+        owner.chars().take(8).collect()
+    }
+}
+
 /// `realpath -m`: canonicalise the longest existing prefix, then join the rest, resolving `.` and
 /// `..` lexically.
 fn resolve(path: &Path) -> PathBuf {

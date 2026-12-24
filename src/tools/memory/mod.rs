@@ -1306,7 +1306,7 @@ impl Tool for Memory {
                     "items": { "type": "string" },
                     "description": "For read: only these sections (the shallowest heading level below the title)."
                 },
-                "force": { "type": "boolean", "default": false, "description": "For write: bypass the shrink guard. write REPLACES the whole topic." },
+                "force": { "type": "boolean", "default": false, "description": "For write: bypass the shrink guard. write REPLACES the whole topic. For box edit(status='taken'): reclaim an active peer claim." },
                 "private": { "type": "boolean", "default": false, "description": "Use gitignored private store." },
                 "include_private": { "type": "boolean", "default": false, "description": "For list: include private topics." },
                 "project_id": { "type": "string", "description": "Scope to a workspace project ID. Default: focused project." }

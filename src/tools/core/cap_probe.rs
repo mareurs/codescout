@@ -1587,4 +1587,33 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             cited_test: "a_long_collision_list_is_capped_and_the_remainder_is_counted",
         },
     },
+    // -- src/cli/boxes/graph.rs --
+    ProbeRow {
+        // BOUND: the cited test seeds 350 `depends_on` out-edges from `hub` against `ENTRY_BUDGET`
+        // 200 and asserts text mode prints `budget_line()` without claiming `no path between` and
+        // JSON mode sets `"truncated": true`.
+        id: "box_graph.entry_budget",
+        coverage: Coverage::Probed {
+            marker: Marker::JsonPath("$.truncated"),
+            mutation: Mutation::NotYet(
+                "the truncated/budget_line emission in mode_path/mode_bfs was not deleted and the row observed red",
+            ),
+            cited_test: "mode_path_depth_one_caps_large_hub_fanout_at_entry_budget_without_claiming_no_path",
+        },
+    },
+    // -- src/librarian/kg/garden.rs --
+    ProbeRow {
+        // BOUND: the cited test seeds 12 `typed_edge_upgrades` proposals against
+        // `DEFAULT_GARDEN_SHOWN` 10 under default `GardenOptions`, asserting 10 rows are kept,
+        // JSON sets `"truncated": true` alongside `counts.typed_edge_upgrades == 12`, and text
+        // renders `"showing 10 of 12; pass --all or --limit N for more"`.
+        id: "box_garden.proposals_per_category",
+        coverage: Coverage::Probed {
+            marker: Marker::JsonPath("$.truncated"),
+            mutation: Mutation::NotYet(
+                "the truncated flag and showing-X-of-Y header in run_garden/render_text were not deleted and the row observed red",
+            ),
+            cited_test: "garden_default_limit_caps_at_ten_proposals_and_discloses_truncation",
+        },
+    },
 ];

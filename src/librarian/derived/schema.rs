@@ -7,7 +7,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// The schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 /// The path of the derived catalog under the root of a checkout. A path relative to the root,
 /// so no text built from it names an absolute path.
 pub const DERIVED_CATALOG_REL: &str = ".codescout/derived.db";
@@ -121,17 +121,33 @@ CREATE TABLE entry (
     PRIMARY KEY (rel_path, token, heading_line)
 ) WITHOUT ROWID;
 CREATE TABLE edge (
-    src_rel_path TEXT NOT NULL,
-    ord          INTEGER NOT NULL,
-    line         INTEGER NOT NULL,
-    kind         TEXT NOT NULL,
-    target_repo  TEXT,
-    target_key   TEXT,
-    target_token TEXT,
-    dst_key      TEXT,
-    rel          TEXT,
+    src_rel_path  TEXT NOT NULL,
+    ord           INTEGER NOT NULL,
+    line          INTEGER NOT NULL,
+    kind          TEXT NOT NULL,
+    target_repo   TEXT,
+    target_key    TEXT,
+    target_token  TEXT,
+    dst_key       TEXT,
+    rel           TEXT,
+    origin        TEXT NOT NULL,
+    canonical_rel TEXT,
+    direction     TEXT,
     PRIMARY KEY (src_rel_path, ord)
 ) WITHOUT ROWID;
+CREATE INDEX edge_dst_canonical ON edge (dst_key, canonical_rel);
+CREATE TABLE anchor (
+    src_rel_path    TEXT NOT NULL,
+    ord             INTEGER NOT NULL,
+    target_path     TEXT NOT NULL,
+    target_fragment TEXT,
+    kind            TEXT NOT NULL,
+    anchor_scope    TEXT NOT NULL,
+    recorded_sha256 TEXT,
+    PRIMARY KEY (src_rel_path, ord)
+) WITHOUT ROWID;
+CREATE INDEX anchor_target_fragment ON anchor (target_path, target_fragment);
+CREATE INDEX anchor_target_path ON anchor (target_path);
 CREATE TABLE chunk (
     chunk_id     TEXT NOT NULL PRIMARY KEY,
     rel_path     TEXT NOT NULL,
@@ -229,9 +245,29 @@ CREATE TABLE worktree_layer (
 "#;
 
 /// The tables of schema version 2, sorted (versions 3 and 4 have the same tables, with other
-/// columns): a file at `user_version` 2 or 3 with exactly these is a derived file this build can
+/// columns): a file at `user_version` 2, 3 or 4 with exactly these is a derived file this build can
 /// drop and rebuild.
 const V2_TABLES: [&str; 14] = [
+    "augmentation",
+    "checkout",
+    "chunk",
+    "doc_history",
+    "document",
+    "edge",
+    "entry",
+    "entry_doc",
+    "event",
+    "history_meta",
+    "parse_cache",
+    "problem",
+    "skipped",
+    "worktree_layer",
+];
+
+/// The tables of schema version 5, sorted.
+#[cfg(test)]
+const V5_TABLES: [&str; 15] = [
+    "anchor",
     "augmentation",
     "checkout",
     "chunk",
@@ -359,7 +395,7 @@ fn init_schema(conn: &Connection, path: Option<&Path>) -> rusqlite::Result<()> {
         // "newer".
         let tables: &[&str] = match found {
             1 => &V1_TABLES,
-            2 | 3 => &V2_TABLES,
+            2..=4 => &V2_TABLES,
             _ => return Err(refuse_older(found, path)),
         };
         if !holds_exactly(&tx, tables)? {
@@ -405,7 +441,7 @@ fn refuse_older(found: i64, path: Option<&Path>) -> rusqlite::Error {
         rusqlite::ffi::SQLITE_NOTADB,
         format!(
             "{name} is not a derived index this build can rebuild: it has user_version {found}, \
-             below schema {SCHEMA_VERSION}, and only a version-1, version-2 or version-3 file of exactly \
+             below schema {SCHEMA_VERSION}, and only a version-1..4 file of exactly \
              that version's tables is rebuilt; refusing to change it"
         ),
     )
@@ -590,7 +626,7 @@ mod tests {
     fn insert_edge(conn: &Connection, src: &str, ord: i64, line: i64) {
         conn.execute(
             "INSERT INTO edge (src_rel_path, ord, line, kind, target_repo, target_key, \
-             target_token) VALUES (?1, ?2, ?3, 'file', NULL, 'k', NULL)",
+             target_token, origin) VALUES (?1, ?2, ?3, 'file', NULL, 'k', NULL, 'prose_cite')",
             params![src, ord, line],
         )
         .unwrap();
@@ -619,7 +655,7 @@ mod tests {
 
         let conn = open(&path).unwrap();
         assert_eq!(user_version(&conn), SCHEMA_VERSION);
-        assert_eq!(table_names(&conn), V2_TABLES);
+        assert_eq!(table_names(&conn), V5_TABLES);
         insert_document(&conn, "docs/a.md", "k-a");
         let before = master_snapshot(&conn);
         drop(conn);
@@ -742,7 +778,7 @@ mod tests {
 
         let conn = open(&path).expect("a v1 file made of the v1 tables is rebuilt");
         assert_eq!(user_version(&conn), SCHEMA_VERSION);
-        assert_eq!(table_names(&conn), V2_TABLES);
+        assert_eq!(table_names(&conn), V5_TABLES);
         let rows: i64 = conn
             .query_row("SELECT count(*) FROM document", [], |r| r.get(0))
             .unwrap();
@@ -755,7 +791,7 @@ mod tests {
 
         // A second open keeps what the rebuild made.
         let conn = open(&path).unwrap();
-        assert_eq!(table_names(&conn), V2_TABLES);
+        assert_eq!(table_names(&conn), V5_TABLES);
     }
 
     // mutation: drop the table-set comparison (any version-1 file is rebuilt).
@@ -1149,13 +1185,13 @@ CREATE TABLE worktree_layer (
 
         let conn = open(&path).expect("a v2 file made of the v2 tables is rebuilt");
         assert_eq!(user_version(&conn), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 4);
+        assert_eq!(SCHEMA_VERSION, 5);
         assert!(
             !column_names(&conn, "augmentation").contains(&"render_template".to_owned()),
             "the augmentation table has no render_template column"
         );
-        assert_eq!(table_names(&conn), V2_TABLES);
-        for table in V2_TABLES {
+        assert_eq!(table_names(&conn), V5_TABLES);
+        for table in V5_TABLES {
             let rows: i64 = conn
                 .query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |r| {
                     r.get(0)
@@ -1206,6 +1242,31 @@ CREATE TABLE worktree_layer (
             .query_row("SELECT count(*) FROM augmentation", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 0, "the old rows are dropped, not read");
+    }
+
+    #[test]
+    fn a_version_four_file_is_emptied_and_rebuilt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("derived.db");
+        {
+            let raw = Connection::open(&path).unwrap();
+            raw.execute_batch(V2_SCHEMA_SQL).unwrap();
+            raw.execute_batch(
+                "INSERT INTO edge VALUES ('docs/a.md', 0, 3, 'file', NULL, 'b', NULL, 'b', 'depends_on'); \
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).expect("a version-4 derived index is rebuilt on open");
+        assert_eq!(user_version(&conn), SCHEMA_VERSION);
+        assert_eq!(table_names(&conn), V5_TABLES);
+        assert!(column_names(&conn, "edge").contains(&"origin".to_owned()));
+        assert!(column_names(&conn, "edge").contains(&"canonical_rel".to_owned()));
+        assert!(column_names(&conn, "edge").contains(&"direction".to_owned()));
+        let rows: i64 = conn
+            .query_row("SELECT count(*) FROM edge", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "the old v4 rows are dropped and rebuilt cleanly");
     }
 
     // mutation: compare only the table count of a version-2 file, or rebuild any version 2.
@@ -1292,8 +1353,8 @@ CREATE TABLE worktree_layer (
 
         let conn = open(&path).expect("a real v1 file is rebuilt");
         assert_eq!(user_version(&conn), SCHEMA_VERSION);
-        assert_eq!(table_names(&conn), V2_TABLES);
-        for table in V2_TABLES {
+        assert_eq!(table_names(&conn), V5_TABLES);
+        for table in V5_TABLES {
             let rows: i64 = conn
                 .query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |r| {
                     r.get(0)
@@ -1370,6 +1431,7 @@ CREATE TABLE worktree_layer (
         assert_eq!(
             tables,
             [
+                "anchor",
                 "augmentation",
                 "checkout",
                 "chunk",
@@ -1453,17 +1515,23 @@ CREATE TABLE worktree_layer (
                 "target_key",
                 "target_token",
                 "dst_key",
-                "rel"
+                "rel",
+                "origin",
+                "canonical_rel",
+                "direction"
             ]
         );
         let dst_at = names.iter().position(|n| *n == "dst_key").unwrap();
         assert_eq!(columns[dst_at].1, 0, "dst_key may be NULL");
-        assert_eq!(columns.last().unwrap().1, 0, "rel may be NULL");
+        assert_eq!(columns[8].1, 0, "rel may be NULL");
+        assert_eq!(columns[9].1, 1, "origin is NOT NULL");
+        assert_eq!(columns[10].1, 0, "canonical_rel may be NULL");
+        assert_eq!(columns[11].1, 0, "direction may be NULL");
 
         for (ord, dst) in [(0_i64, Some("dst-doc")), (1, None)] {
             conn.execute(
                 "INSERT INTO edge (src_rel_path, ord, line, kind, target_repo, target_key, \
-                 target_token, dst_key) VALUES ('a.md', ?1, 1, 'file', NULL, 'k', NULL, ?2)",
+                 target_token, dst_key, origin) VALUES ('a.md', ?1, 1, 'file', NULL, 'k', NULL, ?2, 'prose_cite')",
                 params![ord, dst],
             )
             .unwrap();
@@ -1474,6 +1542,52 @@ CREATE TABLE worktree_layer (
         assert!(
             dump["edge"].iter().all(|r| r[8] == "N"),
             "rel is NULL when no relation label gives it"
+        );
+    }
+
+    #[test]
+    fn a_version_four_file_is_emptied_and_rebuilt_with_anchor_and_kg_edge_indexes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("derived.db");
+        older_file(&path, 4, &V2_TABLES);
+        {
+            let raw = Connection::open(&path).unwrap();
+            raw.execute_batch("INSERT INTO document VALUES ('docs/a.md');")
+                .unwrap();
+        }
+
+        let conn = open(&path).expect("a v4 file made of the v2..v4 tables is rebuilt");
+        assert_eq!(user_version(&conn), 5);
+        assert_eq!(table_names(&conn), V5_TABLES);
+        assert_eq!(
+            column_names(&conn, "anchor"),
+            [
+                "src_rel_path",
+                "ord",
+                "target_path",
+                "target_fragment",
+                "kind",
+                "anchor_scope",
+                "recorded_sha256",
+            ]
+        );
+        let indexes: Vec<String> = conn
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'index' \
+                 AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            indexes,
+            [
+                "anchor_target_fragment",
+                "anchor_target_path",
+                "edge_dst_canonical",
+            ]
         );
     }
 
@@ -1681,7 +1795,7 @@ CREATE TABLE worktree_layer (
         }
         let conn = open(&emptied).unwrap();
         assert_eq!(user_version(&conn), SCHEMA_VERSION);
-        assert_eq!(table_names(&conn).len(), V2_TABLES.len());
+        assert_eq!(table_names(&conn).len(), V5_TABLES.len());
     }
 
     // mutation: return the old directory (`root.join("derived.db")`).

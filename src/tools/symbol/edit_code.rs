@@ -287,7 +287,7 @@ impl Tool for EditCode {
         // No more specific name exists for those, so a line is the only key left.
         let at_line = input["at_line"].as_u64().map(|n| n as u32);
 
-        match action {
+        let result = match action {
             "rename" => {
                 let Some(new_name) = input["new_name"].as_str() else {
                     return Err(RecoverableError::new("action 'rename' requires 'new_name'").into());
@@ -379,7 +379,29 @@ impl Tool for EditCode {
                     .await
             }
             _ => Err(RecoverableError::new(format!("unknown action '{action}'")).into()),
+        }?;
+
+        if action != "rename"
+            && (result.get("removed_lines").is_some()
+                || result.get("replaced_lines").is_some()
+                || result.get("inserted_at_line").is_some())
+        {
+            if let Ok(root) = ctx
+                .agent
+                .require_project_root_for(ctx.workspace_override.as_deref())
+                .await
+            {
+                let sid = ctx.caller_session_for_overlay();
+                crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
+                    &root.join(rel_path),
+                    name_path,
+                    "edit_code",
+                    sid.as_deref(),
+                );
+            }
         }
+
+        Ok(result)
     }
 }
 
@@ -1128,6 +1150,23 @@ impl EditCode {
             ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), path.clone())
                 .await;
+        }
+        if !lsp_files.is_empty() {
+            let sid = ctx.caller_session_for_overlay();
+            let recorded_sym = renamed_name_path(name_path, new_name);
+            for path in &lsp_files {
+                let sym = if *path == full_path {
+                    recorded_sym.as_str()
+                } else {
+                    ""
+                };
+                crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
+                    path,
+                    sym,
+                    "edit_code",
+                    sid.as_deref(),
+                );
+            }
         }
 
         let mut corruption_hints: Vec<Value> = vec![];

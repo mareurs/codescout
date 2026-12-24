@@ -84,7 +84,7 @@ pub(super) fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
                 ),
                 // A root view is the verb with no box: its help is `help` of the verb, and a run is
                 // the verb with what follows the key.
-                (Some(view @ ("decisions" | "timeline")), verb) => (
+                (Some(view @ ("decisions" | "timeline" | "graph")), verb) => (
                     None,
                     view,
                     verb.map(str::to_string).into_iter().chain(rest()).collect(),

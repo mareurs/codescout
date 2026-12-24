@@ -2054,7 +2054,7 @@ fn a_box_or_a_collection_named_scripts_is_refused() {
 
 const CARD_START: &str = "box core: the verbs every box has";
 const CORE_LINE: &str =
-    "core: add check close decisions edit end find help list now promote reaffirm show supersede timeline (codescout box help)\n";
+    "core: add check close decisions edit end find graph help list now promote reaffirm show supersede timeline (codescout box help)\n";
 
 #[test]
 fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
@@ -3156,6 +3156,7 @@ fn bugs_and_frictions_share_an_anchor_where_decisions_and_laws_do_not() {
     opt_in(&fx);
     std::fs::create_dir_all(fx.root.join("src")).unwrap();
     std::fs::write(fx.root.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(fx.root.join("src/b.rs"), "fn b() {}\n").unwrap();
     commit_all(&fx);
     // The `add` of a committed `commit: new-entries` collection commits its entry.
     git(&fx.root, &["config", "user.name", "t"]);
@@ -3169,17 +3170,18 @@ fn bugs_and_frictions_share_an_anchor_where_decisions_and_laws_do_not() {
         assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
     }
     commit_all(&fx);
-    // `add` anchored at src/a.rs: the exit code and the answer.
-    let add = |target: &str, more: &[&str]| -> (Option<i32>, String) {
-        let args = [&[target, "add", "--anchor", "src/a.rs"], more].concat();
+    // `add` anchored at `anchor`: the exit code and the answer.
+    let add_at = |target: &str, anchor: &str, more: &[&str]| -> (Option<i32>, String) {
+        let args = [&[target, "add", "--anchor", anchor], more].concat();
         let out = boxed(&fx, &args);
         (out.status.code(), text(&out.stdout))
     };
-    let filed = |target: &str, more: &[&str]| -> (String, String) {
-        let (code, shown) = add(target, more);
+    let filed_at = |target: &str, anchor: &str, more: &[&str]| -> (String, String) {
+        let (code, shown) = add_at(target, anchor, more);
         assert_eq!(code, Some(0), "{more:?}: {shown}");
         (shown.lines().next().unwrap().to_string(), shown)
     };
+    let filed = |target: &str, more: &[&str]| filed_at(target, "src/a.rs", more);
 
     let bug = |title: &'static str| ["--severity", "med", "--title", title];
     let (first, _) = filed("work/bugs", &bug("Parser drops trailing commas"));
@@ -3204,15 +3206,23 @@ fn bugs_and_frictions_share_an_anchor_where_decisions_and_laws_do_not() {
         "{entry}"
     );
 
-    for target in ["work/adr", "work/laws"] {
-        let (held, _) = filed(target, &["--title", "Parser keeps trailing commas"]);
-        let (code, shown) = add(target, &["--title", "Window repaints on resize"]);
+    for (target, anchor) in [("work/adr", "src/a.rs"), ("work/laws", "src/b.rs")] {
+        let (held, _) = filed_at(target, anchor, &["--title", "Parser keeps trailing commas"]);
+        let (code, shown) = add_at(target, anchor, &["--title", "Window repaints on resize"]);
         assert_eq!(code, Some(2), "{target}: {shown}");
         assert!(
             shown.contains("a live entry holds the same anchor") && shown.contains(&held),
             "{target}: {shown}"
         );
     }
+    // Cross-box judged clash: `work/laws` attempting to anchor `src/a.rs` (already held in force by `work/adr`) is also refused.
+    let (cross_code, cross_shown) = add_at("work/laws", "src/a.rs", &["--title", "Cross law on a"]);
+    assert_eq!(cross_code, Some(2), "{cross_shown}");
+    assert!(
+        cross_shown.contains("a live entry holds the same anchor")
+            && cross_shown.contains("work/adr"),
+        "{cross_shown}"
+    );
     let check = boxed(&fx, &["work/bugs", "check"]);
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
 }
@@ -3877,15 +3887,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new/new", "--title", "T"][..],
-            "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
+            "the box name \"new\" is reserved (at, batched, changes, decisions, flush, graph, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
         ),
         (
             &["new", "worklog", "help/help", "--title", "T"][..],
-            "the box name \"help\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
+            "the box name \"help\" is reserved (at, batched, changes, decisions, flush, graph, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
         ),
         (
             &["new", "worklog", "scratch/scratch", "--title", "T"][..],
-            "the box name \"scratch\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
+            "the box name \"scratch\" is reserved (at, batched, changes, decisions, flush, graph, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -5683,7 +5693,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the box name \"new\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline); give another name",
+        "the box name \"new\" is reserved (at, batched, changes, decisions, flush, graph, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline); give another name",
         "{v}"
     );
 }
@@ -6920,7 +6930,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the box name \"{key}\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)"
+                "NOT DONE — the box name \"{key}\" is reserved (at, batched, changes, decisions, flush, graph, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)"
             )),
             "{shown}"
         );
@@ -7074,11 +7084,11 @@ fn the_help_of_decisions_and_timeline_is_their_usage_at_the_root_and_in_a_box() 
     for (args, usage) in [
         (
             &["decisions", "--help"][..],
-            "codescout box [<key>] decisions [--at YYYY-MM-DD] [--json]",
+            "codescout box [<key>] decisions [--at YYYY-MM-DD] [--judged] [--json]",
         ),
         (
             &["l", "decisions", "--help"],
-            "codescout box [<key>] decisions [--at YYYY-MM-DD] [--json]",
+            "codescout box [<key>] decisions [--at YYYY-MM-DD] [--judged] [--json]",
         ),
         (&["help", "decisions"], "codescout box [<key>] decisions"),
         (
@@ -9523,7 +9533,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the box name \"flush\" is reserved (at, batched, changes, decisions, flush, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)"
+            "NOT DONE — the box name \"flush\" is reserved (at, batched, changes, decisions, flush, graph, help, merge-entry, migrate, mv, new, relayout, scratch, scripts, target, timeline)"
         ),
         "{shown}"
     );
@@ -11704,7 +11714,7 @@ fn root_check_without_a_ledger_still_names_an_old_folder() {
 fn a_refusal_of_a_verb_or_a_template_points_at_the_old_folder() {
     let fx = fixture();
     box_with_verb(&fx, "file", "print('RAN file')\n");
-    let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file; core verbs: add, check, close, decisions, edit, end, find, help, list, now, promote, reaffirm, show, supersede, timeline\n";
+    let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file; core verbs: add, check, close, decisions, edit, end, find, graph, help, list, now, promote, reaffirm, show, supersede, timeline\n";
     let no_template =
         "NOT DONE — no template named \"nope\"; the templates are: adr, constitution, issues, laws, memory, residuals, rulings, runtime, scratch, worklog\n";
     let verb = |fx: &Fixture| text(&boxed(fx, &["l", "nope"]).stdout);
@@ -13085,7 +13095,7 @@ fn the_json_skeleton_view_carries_the_lines_in_one_object() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     let v: serde_json::Value = serde_json::from_str(&shown).expect("one JSON object");
-    assert_eq!(v["schema_version"], 1, "{v}");
+    assert_eq!(v["schema_version"], 2, "{v}");
     assert_eq!(v["shown"], true, "{v}");
     assert!(v.get("skeleton").is_none(), "{v}");
     assert!(!fx.root.join(".codescout/harness.md").exists());
@@ -13099,7 +13109,7 @@ fn the_json_skeleton_view_carries_the_lines_in_one_object() {
     let again = boxed(&fx, &["--json"]);
     assert_eq!(again.status.code(), Some(0), "{}", text(&again.stdout));
     let v: serde_json::Value = serde_json::from_str(&text(&again.stdout)).unwrap();
-    assert_eq!(v["schema_version"], 1, "{v}");
+    assert_eq!(v["schema_version"], 2, "{v}");
     assert_eq!(v["shown"], true, "{v}");
     assert!(v.get("skeleton").is_none(), "{v}");
 }
@@ -17212,4 +17222,2293 @@ fn a_reaffirm_refused_on_a_spent_branch_is_made_again_on_the_target() {
             w.nothing_left();
         }
     }
+}
+
+/// Split a `codescout box ...` remedy line into argv tokens (respecting single quotes) after
+/// `codescout box `.
+fn parse_box_remedy_args(remedy: &str) -> Vec<String> {
+    let rest = remedy
+        .strip_prefix("codescout box ")
+        .unwrap_or_else(|| panic!("expected `codescout box ...` remedy, got: {remedy}"));
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_single = false;
+    for ch in rest.chars() {
+        match ch {
+            '\'' => in_single = !in_single,
+            ' ' | '\t' if !in_single => {
+                if !cur.is_empty() {
+                    args.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    assert!(!in_single, "unclosed quote in remedy: {remedy}");
+    if !cur.is_empty() {
+        args.push(cur);
+    }
+    args
+}
+
+#[test]
+fn kg_remedy_round_trip_executes_and_clears_inverse_token_frontmatter_ref_and_conflict_witnesses() {
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    let root = &fx.root;
+
+    // Box `a/bugs`: holds `bug-holder` which writes inverse `**Blocks:** [[task-target]]`.
+    std::fs::create_dir_all(root.join("docs/boxes/a/bugs")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/a/readme.md"),
+        "---\nkind: box\ntitle: A\n---\nBox A.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/a/bugs/readme.md"),
+        "---\nkind: collection\ntitle: Bugs\nlifetime: ledger\nentry_kinds: [bug]\n\
+         statuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBugs.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/a/bugs/bug-holder.md"),
+        "---\nentry_kind: bug\ntitle: Bug holder\nstatus: open\nstatus_since: 2026-12-01\n\
+         created: 2026-12-01\n---\n## Relations\n\n**Blocks:** [[task-target]]\n",
+    )
+    .unwrap();
+
+    // Box `c/cases`: target collection for `FrontmatterRef` fields (`case_one` scalar, `case_many` list).
+    std::fs::create_dir_all(root.join("docs/boxes/c/cases")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/c/readme.md"),
+        "---\nkind: box\ntitle: C\n---\nBox C.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/c/cases/readme.md"),
+        "---\nkind: collection\ntitle: Cases\nlifetime: ledger\nentry_kinds: [case]\n\
+         statuses: {open: open, done: terminal}\ninitial_status: open\n---\nCases.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/c/cases/case-valid.md"),
+        "---\nentry_kind: case\ntitle: Valid case\nstatus: open\nstatus_since: 2026-12-01\n\
+         created: 2026-12-01\n---\nValid.\n",
+    )
+    .unwrap();
+
+    // Standalone doc `docs/spec-doc.md` defining `## F-1 — one` (so `[[spec-doc:Z-99]]` is an undefined entry token).
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/spec-doc.md"), "# Spec\n\n## F-1 — one\n").unwrap();
+
+    // Box `b/tasks`: declares `depends_on: {to_types: [task]}` + `case_one` (`ref`) + `case_many` (`ref, many: true`).
+    // Holds `task-target` with:
+    //   (a) incoming inverse `**Blocks:** [[task-target]]` from `bug-holder` (breaching `depends_on.to_types: [task]`),
+    //   (b) broken `**Rests on:** [[spec-doc:Z-99]]` entry token citation,
+    //   (c) broken `case_one: case-ghost` AND `case_many: [case-valid, case-ghost]` frontmatter refs,
+    //   (d) `**Conflicts with:** [[task-peer]]` active conflict with live `task-peer`!
+    std::fs::create_dir_all(root.join("docs/boxes/b/tasks")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/b/readme.md"),
+        "---\nkind: box\ntitle: B\n---\nBox B.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/b/tasks/readme.md"),
+        "---\nkind: collection\ntitle: Tasks\nlifetime: ledger\nentry_kinds: [task]\n\
+         statuses: {open: open, done: terminal}\ninitial_status: open\n\
+         fields:\n  case_one: {type: ref, to: cases}\n  case_many: {type: ref, to: cases, many: true}\n\
+         relations:\n  depends_on:\n    to_types: [task]\n---\nTasks.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/b/tasks/task-peer.md"),
+        "---\nentry_kind: task\ntitle: Task peer\nstatus: open\nstatus_since: 2026-12-01\n\
+         created: 2026-12-01\n---\nPeer.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/b/tasks/task-target.md"),
+        "---\nentry_kind: task\ntitle: Task target\nstatus: open\nstatus_since: 2026-12-01\n\
+         created: 2026-12-01\ncase_one: case-ghost\ncase_many: [case-valid, case-ghost]\n---\n\
+         ## Relations\n\n\
+         **Conflicts with:** [[task-peer]]\n\n\
+         **Rests on:** [[spec-doc:Z-99]]\n",
+    )
+    .unwrap();
+
+    let out = boxed(&fx, &["b/tasks", "check", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected findings:\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let witnesses = report["graph_witnesses"].as_array().unwrap();
+    assert_eq!(
+        witnesses.len(),
+        5,
+        "expected all 5 witnesses (inverse shape, broken :Z-99 token, scalar ref, list ref, active conflict): {witnesses:?}"
+    );
+
+    // Execute EVERY exact `FailureWitness.remedy` command verbatim through `codescout box ...`!
+    for w in witnesses {
+        let remedy = w["remedy"].as_str().unwrap();
+        let owned_args = parse_box_remedy_args(remedy);
+        let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
+        let run_out = boxed(&fx, &arg_refs);
+        assert_eq!(
+            run_out.status.code(),
+            Some(0),
+            "remedy `{remedy}` failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&run_out.stdout),
+            String::from_utf8_lossy(&run_out.stderr)
+        );
+    }
+
+    // Re-run `codescout box b/tasks check --json` (and `a/bugs check --json`): 0 graph witnesses and exit 0!
+    for box_key in ["b/tasks", "a/bugs"] {
+        let after = boxed(&fx, &[box_key, "check", "--json"]);
+        let stdout_str = String::from_utf8_lossy(&after.stdout);
+        assert_eq!(
+            after.status.code(),
+            Some(0),
+            "`{box_key}` check must be completely clean after running emitted remedies:\n{stdout_str}"
+        );
+        let after_json: serde_json::Value = serde_json::from_slice(&after.stdout).unwrap();
+        assert_eq!(
+            after_json["graph_witnesses"].as_array().unwrap().len(),
+            0,
+            "{after_json}"
+        );
+    }
+}
+
+fn boxed_stdin_slice2(fx: &Fixture, args: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut cmd = box_command(fx, &fx.root, None, args);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn slice2_graph_verb_summary_neighbors_and_path_parity_with_retired_python_scripts() {
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    let root = &fx.root;
+
+    let comp_dir = root.join("docs/boxes/comp/pieces");
+    let extra_dir = root.join("docs/boxes/comp/tasks");
+    std::fs::create_dir_all(&comp_dir).unwrap();
+    std::fs::create_dir_all(&extra_dir).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/comp/readme.md"),
+        "---\nkind: box\ntitle: Comp\n---\nComp.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        comp_dir.join("readme.md"),
+        "---\nkind: collection\ntitle: Pieces\nlifetime: ledger\nentry_kinds: [fragment, feature]\n\
+         statuses: {current: open, superseded: terminal, dropped: terminal}\ninitial_status: current\n\
+         relations:\n  provides: {to_types: [feature], to_status: [current]}\n  requires: {to_types: [fragment], to_status: [current]}\n---\nPieces.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        extra_dir.join("readme.md"),
+        "---\nkind: collection\ntitle: Tasks\nlifetime: ledger\nentry_kinds: [task]\n\
+         statuses: {open: open, done: terminal}\ninitial_status: open\n---\nTasks.\n",
+    )
+    .unwrap();
+
+    let write_piece = |key: &str, kind: &str, title: &str, status: &str, body: &str| {
+        std::fs::write(
+            comp_dir.join(format!("{key}.md")),
+            format!(
+                "---\nentry_kind: {kind}\ntitle: {title}\nstatus: {status}\n\
+                 status_since: 2026-12-10\ncreated: 2026-12-10\n---\n{body}"
+            ),
+        )
+        .unwrap();
+    };
+
+    // Graph nodes covering summary, neighbors, cycles, prose cites, missing/colliding far ends, and title matching.
+    write_piece(
+        "frag-a",
+        "fragment",
+        "Verify at the bytes",
+        "current",
+        "Prose mention of [[note-prose]].\n\n## Relations\n\n**Provides:** [[feat-x]]\n\n**Requires:** [[frag-b]]\n",
+    );
+    write_piece(
+        "frag-b",
+        "fragment",
+        "Verify",
+        "current",
+        "## Relations\n\n**Provides:** [[feat-x]]\n\n**Requires:** [[frag-c]]\n",
+    );
+    write_piece(
+        "frag-c",
+        "fragment",
+        "Step C",
+        "current",
+        "## Relations\n\n**Requires:** [[frag-d]]\n",
+    );
+    write_piece("frag-d", "fragment", "Step D", "current", "Leaf D.\n");
+    write_piece("feat-x", "feature", "Feature X", "current", "Feature.\n");
+    write_piece("note-prose", "fragment", "Prose note", "current", "Note.\n");
+    write_piece(
+        "frag-dropped",
+        "fragment",
+        "Dropped fragment",
+        "dropped",
+        "## Relations\n\n**Provides:** [[feat-x]]\n",
+    );
+    // Cycle pair + missing/colliding far ends for resilience tests.
+    write_piece(
+        "cyc-1",
+        "fragment",
+        "Cycle one",
+        "current",
+        "## Relations\n\n**Requires:** [[cyc-2]]\n",
+    );
+    write_piece(
+        "cyc-2",
+        "fragment",
+        "Cycle two",
+        "current",
+        "## Relations\n\n**Requires:** [[cyc-1]]\n",
+    );
+    write_piece(
+        "with-ghost",
+        "fragment",
+        "Has ghost and dup",
+        "current",
+        "## Relations\n\n**Requires:** [[ghost-key]]\n\n**Requires:** [[dup-key]]\n\n**Requires:** [[frag-c]]\n",
+    );
+    write_piece(
+        "iso-node",
+        "fragment",
+        "Isolated node",
+        "current",
+        "Alone.\n",
+    );
+    write_piece("dup-title-1", "fragment", "SameTitle", "current", "One.\n");
+    write_piece("dup-title-2", "fragment", "SameTitle", "current", "Two.\n");
+
+    // Colliding key outside boxes so `dup-key` resolves as `KeyCollision` (`NodeStatus::Ambiguous`).
+    std::fs::create_dir_all(root.join("docs/d1")).unwrap();
+    std::fs::create_dir_all(root.join("docs/d2")).unwrap();
+    std::fs::write(root.join("docs/d1/dup-key.md"), "# Dup 1\n").unwrap();
+    std::fs::write(root.join("docs/d2/dup-key.md"), "# Dup 2\n").unwrap();
+
+    // Inverse edge in `comp/tasks`: `task-1` writes `**Blocks:** [[task-2]]` -> canonical `task-2 --depends_on--> task-1`.
+    std::fs::write(
+        extra_dir.join("task-1.md"),
+        "---\nentry_kind: task\ntitle: Task one\nstatus: open\nstatus_since: 2026-12-10\ncreated: 2026-12-10\n---\n\
+         ## Relations\n\n**Blocks:** [[task-2]]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        extra_dir.join("task-2.md"),
+        "---\nentry_kind: task\ntitle: Task two\nstatus: open\nstatus_since: 2026-12-10\ncreated: 2026-12-10\n---\nTwo.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // 1. Mode A (Summary): live out-edges only; dropped entry and untyped prose citation excluded.
+    let sum = boxed(&fx, &["comp/pieces", "graph"]);
+    let sum_txt = text(&sum.stdout);
+    assert_eq!(sum.status.code(), Some(0), "{sum_txt}");
+    assert!(sum_txt.starts_with("graph: comp/pieces: "), "{sum_txt}");
+    assert!(
+        sum_txt.contains("frag-a --provides--> feat-x\n"),
+        "{sum_txt}"
+    );
+    assert!(
+        sum_txt.contains("frag-a --requires--> frag-b\n"),
+        "{sum_txt}"
+    );
+    assert!(
+        !sum_txt.contains("frag-dropped"),
+        "dropped entry must not appear: {sum_txt}"
+    );
+    assert!(
+        !sum_txt.contains("--cites-->"),
+        "prose cite excluded by default: {sum_txt}"
+    );
+
+    // Multi-collection box summary (`codescout box comp graph`) and root JSON summary.
+    let box_sum = boxed(&fx, &["comp", "graph", "--json"]);
+    assert_eq!(box_sum.status.code(), Some(0), "{}", text(&box_sum.stdout));
+    let bsv: serde_json::Value = serde_json::from_slice(&box_sum.stdout).unwrap();
+    assert_eq!(bsv["schema_version"], 2, "{bsv}");
+    assert_eq!(bsv["mode"], "summary", "{bsv}");
+    assert_eq!(bsv["scope"], "comp", "{bsv}");
+    assert!(
+        bsv["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["src"] == "task-2" && e["rel"] == "depends_on" && e["dst"] == "task-1"),
+        "inverse `Blocks` normalized to `task-2 --depends_on--> task-1`: {bsv}"
+    );
+
+    // Keyless `codescout box graph` and `codescout box graph --json` succeed on an initialized
+    // repository with collections and NO `runtime/runtime` root ledger!
+    assert!(
+        !root.join("docs/boxes/runtime").exists(),
+        "precondition: no runtime/runtime root ledger exists"
+    );
+    let root_graph_txt = boxed(&fx, &["graph"]);
+    assert_eq!(
+        root_graph_txt.status.code(),
+        Some(0),
+        "{}",
+        text(&root_graph_txt.stdout)
+    );
+    assert!(
+        text(&root_graph_txt.stdout).contains("graph: every box:"),
+        "{}",
+        text(&root_graph_txt.stdout)
+    );
+    let root_graph_json = boxed(&fx, &["graph", "--json"]);
+    assert_eq!(
+        root_graph_json.status.code(),
+        Some(0),
+        "{}",
+        text(&root_graph_json.stdout)
+    );
+    let rgv: serde_json::Value = serde_json::from_slice(&root_graph_json.stdout).unwrap();
+    assert_eq!(rgv["schema_version"], 2, "{rgv}");
+    assert_eq!(rgv["mode"], "summary", "{rgv}");
+    assert!(rgv["scope"].is_null(), "{rgv}");
+
+    // 2. Mode B (Neighborhood BFS): default `--both` depth 1, `--out --depth 2`, `--in --depth 3`, `--rel any`.
+    let nb_default = boxed(&fx, &["comp/pieces", "graph", "frag-b"]);
+    let nb_txt = text(&nb_default.stdout);
+    assert_eq!(nb_default.status.code(), Some(0), "{nb_txt}");
+    assert!(nb_txt.contains("frag-b --provides--> feat-x\n"), "{nb_txt}");
+    assert!(nb_txt.contains("frag-b --requires--> frag-c\n"), "{nb_txt}");
+    assert!(nb_txt.contains("frag-a --requires--> frag-b\n"), "{nb_txt}");
+    assert!(!nb_txt.contains("frag-c --requires--> frag-d"), "{nb_txt}");
+
+    let nb_out2 = boxed(
+        &fx,
+        &["comp/pieces", "graph", "frag-a", "--out", "--depth", "2"],
+    );
+    let nb_out2_txt = text(&nb_out2.stdout);
+    assert_eq!(nb_out2.status.code(), Some(0), "{nb_out2_txt}");
+    assert!(
+        nb_out2_txt.contains("frag-a --requires--> frag-b\n"),
+        "{nb_out2_txt}"
+    );
+    assert!(
+        nb_out2_txt.contains("frag-b --requires--> frag-c\n"),
+        "{nb_out2_txt}"
+    );
+    assert!(
+        !nb_out2_txt.contains("frag-c --requires--> frag-d"),
+        "{nb_out2_txt}"
+    );
+
+    let nb_in3 = boxed(
+        &fx,
+        &["comp/pieces", "graph", "frag-d", "--in", "--depth", "3"],
+    );
+    let nb_in3_txt = text(&nb_in3.stdout);
+    assert_eq!(nb_in3.status.code(), Some(0), "{nb_in3_txt}");
+    for expected in [
+        "frag-c --requires--> frag-d",
+        "frag-b --requires--> frag-c",
+        "frag-a --requires--> frag-b",
+    ] {
+        assert!(nb_in3_txt.contains(expected), "{nb_in3_txt}");
+    }
+
+    // Prose citation appears with `--rel any`; `--rel provides` excludes `requires`.
+    let nb_any = boxed(&fx, &["comp/pieces", "graph", "frag-a", "--rel", "any"]);
+    assert!(
+        text(&nb_any.stdout).contains("frag-a --cites--> note-prose"),
+        "{}",
+        text(&nb_any.stdout)
+    );
+    let nb_prov = boxed(
+        &fx,
+        &["comp/pieces", "graph", "frag-a", "--rel", "provides"],
+    );
+    let nb_prov_txt = text(&nb_prov.stdout);
+    assert!(
+        nb_prov_txt.contains("frag-a --provides--> feat-x")
+            && !nb_prov_txt.contains("--requires-->"),
+        "{nb_prov_txt}"
+    );
+
+    // Inverse `--rel blocks` normalizes to canonical `depends_on` with a note.
+    let nb_inv = boxed(&fx, &["comp/tasks", "graph", "task-2", "--rel", "blocks"]);
+    let nb_inv_txt = text(&nb_inv.stdout);
+    assert_eq!(nb_inv.status.code(), Some(0), "{nb_inv_txt}");
+    assert!(
+        nb_inv_txt.contains("task-2 --depends_on--> task-1"),
+        "{nb_inv_txt}"
+    );
+    assert!(
+        nb_inv_txt.contains("note: read `--rel blocks` as canonical relation `depends_on`"),
+        "{nb_inv_txt}"
+    );
+
+    // Cycle is walked once with no infinite loop; multiple direction flags emit the walking-both note.
+    let cyc = boxed(&fx, &["comp/pieces", "graph", "cyc-1", "--depth", "5"]);
+    let cyc_txt = text(&cyc.stdout);
+    let cyc_lines: Vec<&str> = cyc_txt
+        .lines()
+        .filter(|l| l.contains("--requires-->"))
+        .collect();
+    assert_eq!(cyc_lines.len(), 2, "{cyc_lines:?}");
+
+    let multi_dir = boxed(&fx, &["comp/pieces", "graph", "frag-b", "--in", "--out"]);
+    let multi_txt = text(&multi_dir.stdout);
+    assert!(
+        multi_txt.starts_with(
+            "more than one of --in, --out, --both was given: walking both directions\n"
+        ),
+        "{multi_txt}"
+    );
+
+    // Negative result names direction, rels, and depth; missing/ambiguous far ends do not fail the walk.
+    let iso = boxed(&fx, &["comp/pieces", "graph", "iso-node"]);
+    assert_eq!(
+        text(&iso.stdout).trim(),
+        "no edges of iso-node (direction both, rels typed, depth 1)"
+    );
+    let ghost = boxed(&fx, &["comp/pieces", "graph", "with-ghost", "--depth", "2"]);
+    let ghost_txt = text(&ghost.stdout);
+    assert_eq!(ghost.status.code(), Some(0), "{ghost_txt}");
+    assert!(
+        ghost_txt.contains("ghost-key: (not in the index)"),
+        "{ghost_txt}"
+    );
+    assert!(
+        ghost_txt.contains("dup-key: (cannot be read:"),
+        "{ghost_txt}"
+    );
+    assert!(
+        ghost_txt.contains("frag-c --requires--> frag-d"),
+        "{ghost_txt}"
+    );
+
+    // Title-word matching: exact whole title `"Verify"` beats `"Verify at the bytes"`; phrase `"verify at"` matches `frag-a`; duplicate whole title refuses.
+    let exact_title = boxed(&fx, &["comp/pieces", "graph", "verify"]);
+    assert!(
+        text(&exact_title.stdout).starts_with("graph of frag-b (matched \"verify\")\n"),
+        "{}",
+        text(&exact_title.stdout)
+    );
+    let phrase_title = boxed(&fx, &["comp/pieces", "graph", "verify at"]);
+    assert!(
+        text(&phrase_title.stdout).starts_with("graph of frag-a (matched \"verify at\")\n"),
+        "{}",
+        text(&phrase_title.stdout)
+    );
+    let ambig = boxed(&fx, &["comp/pieces", "graph", "sametitle"]);
+    assert_eq!(ambig.status.code(), Some(2), "{}", text(&ambig.stdout));
+    assert!(
+        text(&ambig.stdout).contains("matches 2 entries"),
+        "{}",
+        text(&ambig.stdout)
+    );
+    let unknown = boxed(&fx, &["comp/pieces", "graph", "zz-nonexistent"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    for bad_depth in ["0", "6"] {
+        let bad = boxed(
+            &fx,
+            &["comp/pieces", "graph", "frag-a", "--depth", bad_depth],
+        );
+        assert_eq!(bad.status.code(), Some(2));
+    }
+
+    // 3. Mode C (Shortest Path `--to <dst>`): bidirectional hop arrows, shortest path, 0 hops, depth bounds 1..=10, title resolution, JSON.
+    let bidir = boxed(
+        &fx,
+        &[
+            "comp/pieces",
+            "graph",
+            "frag-a",
+            "--to",
+            "frag-b",
+            "--rel",
+            "provides",
+        ],
+    );
+    let bidir_txt = text(&bidir.stdout);
+    let bidir_lines: Vec<&str> = bidir_txt.lines().collect();
+    assert_eq!(
+        &bidir_lines[..2],
+        &["frag-a --provides--> feat-x", "feat-x <--provides-- frag-b"],
+        "{bidir_lines:?}"
+    );
+
+    let zero_hop = boxed(&fx, &["comp/pieces", "graph", "frag-a", "--to", "frag-a"]);
+    assert_eq!(text(&zero_hop.stdout).trim(), "frag-a is frag-a (0 hops)");
+
+    let too_short = boxed(
+        &fx,
+        &[
+            "comp/pieces",
+            "graph",
+            "frag-a",
+            "--to",
+            "frag-c",
+            "--depth",
+            "1",
+            "--rel",
+            "requires",
+        ],
+    );
+    assert!(
+        text(&too_short.stdout).contains("no path between frag-a and frag-c within 1 hops"),
+        "{}",
+        text(&too_short.stdout)
+    );
+
+    let matched_path = boxed(
+        &fx,
+        &[
+            "comp/pieces",
+            "graph",
+            "verify at",
+            "--to",
+            "frag-c",
+            "--rel",
+            "requires",
+        ],
+    );
+    let mp_txt = text(&matched_path.stdout);
+    assert!(
+        mp_txt.starts_with("path from frag-a (matched \"verify at\")\n"),
+        "{mp_txt}"
+    );
+    assert!(
+        mp_txt.contains("frag-a --requires--> frag-b\nfrag-b --requires--> frag-c\n"),
+        "{mp_txt}"
+    );
+
+    for bad_depth in ["0", "11"] {
+        let bad = boxed(
+            &fx,
+            &[
+                "comp/pieces",
+                "graph",
+                "frag-a",
+                "--to",
+                "frag-c",
+                "--depth",
+                bad_depth,
+            ],
+        );
+        assert_eq!(bad.status.code(), Some(2));
+    }
+
+    let path_json = boxed(
+        &fx,
+        &[
+            "comp/pieces",
+            "graph",
+            "frag-a",
+            "--to",
+            "frag-c",
+            "--rel",
+            "requires",
+            "--json",
+        ],
+    );
+    assert_eq!(path_json.status.code(), Some(0));
+    let pjv: serde_json::Value = serde_json::from_slice(&path_json.stdout).unwrap();
+    assert_eq!(pjv["schema_version"], 2);
+    assert_eq!(pjv["mode"], "path");
+    assert_eq!(pjv["found"], true);
+    assert_eq!(pjv["hops"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn slice2_graph_verb_enforces_200_entry_budget_in_summary_neighbors_and_path() {
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    let col = fx.root.join("docs/boxes/big/graphcol");
+    std::fs::create_dir_all(&col).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/big/readme.md"),
+        "---\nkind: box\ntitle: Big\n---\nBig.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        col.join("readme.md"),
+        "---\nkind: collection\ntitle: GraphCol\nlifetime: ledger\nentry_kinds: [node]\n\
+         statuses: {open: open, done: terminal}\ninitial_status: open\n---\nNodes.\n",
+    )
+    .unwrap();
+    for i in 0..215 {
+        let next = if i + 1 < 215 {
+            format!("## Relations\n\n**Depends on:** [[node-{:03}]]\n", i + 1)
+        } else {
+            String::from("Tail.\n")
+        };
+        std::fs::write(
+            col.join(format!("node-{i:03}.md")),
+            format!(
+                "---\nentry_kind: node\ntitle: Node {i:03}\nstatus: open\n\
+                 status_since: 2026-12-10\ncreated: 2026-12-10\n---\n{next}"
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        col.join("hub.md"),
+        {
+            let mut s = String::from(
+                "---\nentry_kind: node\ntitle: Hub\nstatus: open\nstatus_since: 2026-12-10\ncreated: 2026-12-10\n---\n## Relations\n\n",
+            );
+            for i in 0..210 {
+                s.push_str(&format!("**Relates to:** [[node-{i:03}]]\n\n"));
+            }
+            s
+        },
+    )
+    .unwrap();
+    std::fs::write(
+        col.join("far-away.md"),
+        "---\nentry_kind: node\ntitle: Far away\nstatus: open\nstatus_since: 2026-12-10\ncreated: 2026-12-10\n---\nFar.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    let sum = boxed(&fx, &["big/graphcol", "graph"]);
+    assert!(
+        text(&sum.stdout).contains("stopped after reading 200 entries; narrow --rel or --depth"),
+        "{}",
+        text(&sum.stdout)
+    );
+
+    let nb = boxed(&fx, &["big/graphcol", "graph", "hub", "--out"]);
+    assert!(
+        text(&nb.stdout).contains("stopped after reading 200 entries; narrow --rel or --depth"),
+        "{}",
+        text(&nb.stdout)
+    );
+
+    let p = boxed(&fx, &["big/graphcol", "graph", "hub", "--to", "far-away"]);
+    let p_txt = text(&p.stdout);
+    assert!(
+        p_txt.contains("stopped after reading 200 entries") && !p_txt.contains("no path between"),
+        "{p_txt}"
+    );
+}
+
+#[test]
+fn slice2_cross_box_judged_anchor_clash_hard_gate_escapes_and_write_shortlist() {
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    let root = &fx.root;
+    git(root, &["config", "user.name", "t"]);
+    git(root, &["config", "user.email", "t@example.com"]);
+
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("src/engine.rs"),
+        "pub fn dispatch() -> u32 {\n    1\n}\n\npub fn helper() -> u32 {\n    2\n}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(
+        root.join("docs/guide.md"),
+        "<!-- @seg intro -->\nAlways verify facts.\n<!-- @end intro -->\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // Create `knowledge/laws` (`type: law`), `knowledge/adr` (`type: decision`), `work/tasks` (`type: task`), and `ce/comp` (`shared_anchor_kinds: [fragment]`).
+    assert_eq!(
+        boxed(&fx, &["new", "laws", "--title", "Laws"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["new", "adr", "--title", "ADR"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["new", "residuals", "work/tasks", "--title", "Tasks"])
+            .status
+            .code(),
+        Some(0)
+    );
+    std::fs::create_dir_all(root.join("docs/boxes/ce/comp")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/ce/readme.md"),
+        "---\nkind: box\ntitle: CE\n---\nCE.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/ce/comp/readme.md"),
+        "---\nkind: collection\ntitle: Comp\nlifetime: ledger\nentry_kinds: [fragment]\n\
+         anchored_kinds: [fragment]\njudged_kinds: [fragment]\nshared_anchor_kinds: [fragment]\n\
+         statuses: {current: open, dropped: terminal}\ninitial_status: current\n---\nComp.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // File an `in-force` law in `knowledge/laws` anchored on `src/engine.rs#dispatch@signature`.
+    let law_add = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/laws",
+            "add",
+            "--kind",
+            "law",
+            "--title",
+            "Enforce deterministic SQLite WAL dispatch lock ordering",
+            "--anchor",
+            "src/engine.rs#dispatch@signature",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Every SQLite WAL dispatch call acquires locks in deterministic canonical order.\n",
+    );
+    assert_eq!(law_add.status.code(), Some(0), "{}", text(&law_add.stdout));
+    let law_key = serde_json::from_slice::<serde_json::Value>(&law_add.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // File an open task on the same domain so `candidate_links` also has an associative hit.
+    let task_add = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Audit SQLite WAL dispatch lock ordering benchmarks",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Measure SQLite WAL dispatch lock ordering latency under contention.\n",
+    );
+    assert_eq!(
+        task_add.status.code(),
+        Some(0),
+        "{}",
+        text(&task_add.stdout)
+    );
+    let commit_if_dirty = |fx: &Fixture| {
+        if !git(&fx.root, &["status", "--porcelain"]).trim().is_empty() {
+            commit_all(fx);
+        }
+    };
+    let task_key = serde_json::from_slice::<serde_json::Value>(&task_add.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    commit_if_dirty(&fx);
+
+    // 1. Cross-box judged anchor clash on `src/engine.rs#dispatch` (overlapping `@signature`) MUST refuse (exit 2)!
+    let clash = boxed_stdin_slice2(
+        &fx,
+        &[
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Dispatch without lock ordering",
+            "--anchor",
+            "src/engine.rs#dispatch",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Try skipping lock order.\n",
+    );
+    let clash_txt = text(&clash.stdout);
+    assert_eq!(clash.status.code(), Some(2), "{clash_txt}");
+    assert!(
+        clash_txt.contains(&law_key) && clash_txt.contains("knowledge/laws"),
+        "{clash_txt}"
+    );
+    assert!(
+        !clash_txt.contains(&format!("supersede {law_key}"))
+            && clash_txt.contains("codescout box knowledge/adr add --status proposed --conflicts-with")
+            && clash_txt.contains("--distinct-from"),
+        "clashing against a non-decision `law` must name concrete `knowledge/adr` remedies and not suggest `supersede <law>`: {clash_txt}"
+    );
+
+    // 2. Escape 2: `--status proposed --conflicts-with <law_key>` succeeds!
+    let prop = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--status",
+            "proposed",
+            "--conflicts-with",
+            &law_key,
+            "--title",
+            "Proposal: optimistic lock-free dispatch",
+            "--anchor",
+            "src/engine.rs#dispatch",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Competing proposal on dispatch.\n",
+    );
+    assert_eq!(prop.status.code(), Some(0), "{}", text(&prop.stdout));
+    let prop_key = serde_json::from_slice::<serde_json::Value>(&prop.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    commit_if_dirty(&fx);
+
+    // Trying to accept `prop_key` while removing `conflicts_with` (`--status accepted --unrel conflicts_with=<law_key>`) is refused by the cross-box anchor-clash gate!
+    let loophole = boxed(
+        &fx,
+        &[
+            "knowledge/adr",
+            "edit",
+            &prop_key,
+            "--status",
+            "accepted",
+            "--unrel",
+            &format!("conflicts_with={law_key}"),
+        ],
+    );
+    assert_eq!(
+        loophole.status.code(),
+        Some(2),
+        "{}",
+        text(&loophole.stdout)
+    );
+    assert!(
+        text(&loophole.stdout).contains(&law_key),
+        "{}",
+        text(&loophole.stdout)
+    );
+
+    // `adopt <prop_key>` (rewritten to `close <prop_key> adopted`) and `close <prop_key> adopted`
+    // MUST also be refused (exit 2, nothing written) by `box_close_with`'s judged in-force gate!
+    let prop_disk_path = root.join(format!("docs/boxes/knowledge/adr/{prop_key}.md"));
+    let prop_before_adopt = std::fs::read(&prop_disk_path).unwrap();
+    for adopt_args in [
+        &["knowledge/adr", "adopt", prop_key.as_str()][..],
+        &["knowledge/adr", "close", prop_key.as_str(), "adopted"][..],
+    ] {
+        let adopt_out = boxed(&fx, adopt_args);
+        assert_eq!(
+            adopt_out.status.code(),
+            Some(2),
+            "adopt/close adopted must refuse clashing/conflicting proposal: {}",
+            text(&adopt_out.stdout)
+        );
+        assert_eq!(
+            std::fs::read(&prop_disk_path).unwrap(),
+            prop_before_adopt,
+            "refused adopt must leave proposal file byte-identical"
+        );
+    }
+    // Even without anchor overlap, `adopt` on a proposal carrying an unresolved `conflicts_with`
+    // against an in-force rule is refused by `validate_close_into_in_force` (`conflict.active_conflict`)!
+    let unanchored_prop = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--status",
+            "proposed",
+            "--conflicts-with",
+            &law_key,
+            "--title",
+            "Unanchored conflicting proposal",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Conflicts without anchors.\n",
+    );
+    assert_eq!(unanchored_prop.status.code(), Some(0));
+    let uprop_key = serde_json::from_slice::<serde_json::Value>(&unanchored_prop.stdout).unwrap()
+        ["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    commit_if_dirty(&fx);
+    let uprop_adopt = boxed(&fx, &["knowledge/adr", "adopt", &uprop_key]);
+    assert_eq!(
+        uprop_adopt.status.code(),
+        Some(2),
+        "adopt on unanchored conflicting proposal must fail `conflict.active_conflict`: {}",
+        text(&uprop_adopt.stdout)
+    );
+    assert!(
+        text(&uprop_adopt.stdout).contains("conflict.active_conflict"),
+        "{}",
+        text(&uprop_adopt.stdout)
+    );
+
+    // 3. Escape 3: `--distinct-from <law_key>` succeeds AND persists `**Relates to:** [[<law_key>]]` so later `reaffirm` remembers orthogonality!
+    let orth = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--distinct-from",
+            &law_key,
+            "--title",
+            "Orthogonal telemetry span on dispatch",
+            "--anchor",
+            "src/engine.rs#dispatch",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Emit a tracing span around dispatch.\n",
+    );
+    assert_eq!(orth.status.code(), Some(0), "{}", text(&orth.stdout));
+    let orth_json: serde_json::Value = serde_json::from_slice(&orth.stdout).unwrap();
+    let orth_key = orth_json["key"].as_str().unwrap().to_owned();
+    let orth_body =
+        std::fs::read_to_string(root.join(orth_json["path"].as_str().unwrap())).unwrap();
+    assert!(
+        orth_body.contains(&format!("**Relates to:** [[{law_key}]]")),
+        "orthogonality relation must be persisted on disk:\n{orth_body}"
+    );
+    commit_if_dirty(&fx);
+
+    // Reaffirming `orth_key` without repeating `--distinct-from` succeeds!
+    let reaff_ok = boxed(&fx, &["knowledge/adr", "reaffirm", &orth_key]);
+    assert_eq!(
+        reaff_ok.status.code(),
+        Some(0),
+        "{}",
+        text(&reaff_ok.stdout)
+    );
+    commit_if_dirty(&fx);
+
+    // Superseding `orth_key` (whose anchor `src/engine.rs#dispatch` is ALSO held orthogonally by
+    // cross-box `law_key`): without `--distinct-from`, `supersede` refuses with a concrete
+    // `codescout box knowledge/adr supersede <orth_key> --distinct-from <law_key>` remedy;
+    // with `--distinct-from <law_key>`, `supersede` succeeds and persists `**Relates to:** [[<law_key>]]`!
+    let sup_clash = boxed_stdin_slice2(
+        &fx,
+        &[
+            "knowledge/adr",
+            "supersede",
+            &orth_key,
+            "--title",
+            "Orthogonal telemetry span v2",
+            "--anchor",
+            "src/engine.rs#dispatch",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Telemetry span v2.\n",
+    );
+    let sup_clash_txt = text(&sup_clash.stdout);
+    assert_eq!(sup_clash.status.code(), Some(2), "{sup_clash_txt}");
+    assert!(
+        sup_clash_txt.contains(&format!(
+            "codescout box knowledge/adr supersede {orth_key} --distinct-from {law_key}"
+        )),
+        "supersede NearDuplicate hint must name concrete box, old key, and `--distinct-from`: {sup_clash_txt}"
+    );
+    let sup_orth_ok = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "supersede",
+            &orth_key,
+            "--distinct-from",
+            &law_key,
+            "--title",
+            "Orthogonal telemetry span v2",
+            "--anchor",
+            "src/engine.rs#dispatch",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Telemetry span v2.\n",
+    );
+    assert_eq!(
+        sup_orth_ok.status.code(),
+        Some(0),
+        "{}",
+        text(&sup_orth_ok.stdout)
+    );
+    let sup_orth_json: serde_json::Value = serde_json::from_slice(&sup_orth_ok.stdout).unwrap();
+    let sup_orth_body =
+        std::fs::read_to_string(root.join(sup_orth_json["path"].as_str().unwrap())).unwrap();
+    assert!(
+        sup_orth_body.contains(&format!("**Relates to:** [[{law_key}]]")),
+        "supersede `--distinct-from` must persist orthogonality:\n{sup_orth_body}"
+    );
+    commit_if_dirty(&fx);
+
+    // 4. Write-time shortlist (`possible_conflicts` + `candidate_links`) on a non-clashing same-file symbol (`src/engine.rs#helper`), and silence on an unrelated note!
+    let helper_adr = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Helper SQLite WAL dispatch lock ordering retry",
+            "--anchor",
+            "src/engine.rs#helper",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Helper retries SQLite WAL dispatch lock ordering.\n",
+    );
+    assert_eq!(
+        helper_adr.status.code(),
+        Some(0),
+        "{}",
+        text(&helper_adr.stdout)
+    );
+    let hj: serde_json::Value = serde_json::from_slice(&helper_adr.stdout).unwrap();
+    let p_conf = hj["possible_conflicts"]
+        .as_array()
+        .expect("possible_conflicts present");
+    assert!(
+        p_conf
+            .iter()
+            .any(|c| c["key"] == law_key && c["collection"] == "knowledge/laws"),
+        "{hj}"
+    );
+    let c_links = hj["candidate_links"]
+        .as_array()
+        .expect("candidate_links present");
+    assert!(
+        c_links
+            .iter()
+            .any(|c| c["key"] == task_key && c["collection"] == "work/tasks"),
+        "{hj}"
+    );
+    let helper_key = hj["key"].as_str().unwrap().to_owned();
+    commit_if_dirty(&fx);
+
+    // Escape 1 (`supersede`): superseding `helper_key` on `src/engine.rs#helper` succeeds!
+    let sup = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "supersede",
+            &helper_key,
+            "--title",
+            "Updated helper retry rule",
+            "--anchor",
+            "src/engine.rs#helper",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Updated helper retries SQLite WAL dispatch lock ordering.\n",
+    );
+    assert_eq!(sup.status.code(), Some(0), "{}", text(&sup.stdout));
+    let sup_helper_key = serde_json::from_slice::<serde_json::Value>(&sup.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    commit_if_dirty(&fx);
+
+    // `reaffirm` shortlist + concrete `reaffirm` NearDuplicate remedy round-trip:
+    // 1) Reaffirming `sup_helper_key` on its own `src/engine.rs#helper` anchor emits `possible_conflicts` and `candidate_links`!
+    let reaff_shortlist = boxed(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "reaffirm",
+            &sup_helper_key,
+            "--anchor",
+            "src/engine.rs#helper",
+        ],
+    );
+    assert_eq!(
+        reaff_shortlist.status.code(),
+        Some(0),
+        "{}",
+        text(&reaff_shortlist.stdout)
+    );
+    let rsj: serde_json::Value = serde_json::from_slice(&reaff_shortlist.stdout).unwrap();
+    assert!(
+        rsj["possible_conflicts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["key"] == law_key),
+        "reaffirm must surface possible_conflicts: {rsj}"
+    );
+    assert!(
+        rsj["candidate_links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["key"] == task_key),
+        "reaffirm must surface candidate_links: {rsj}"
+    );
+    commit_if_dirty(&fx);
+
+    // 2) Reaffirming `sup_helper_key` onto clashing `src/engine.rs#dispatch` emits a concrete
+    //    `codescout box knowledge/adr reaffirm <key> --distinct-from ...` remedy (without bogus `--status proposed` or JSON)!
+    let reaff_clash = boxed(
+        &fx,
+        &[
+            "knowledge/adr",
+            "reaffirm",
+            &sup_helper_key,
+            "--anchor",
+            "src/engine.rs#dispatch",
+        ],
+    );
+    let rc_txt = text(&reaff_clash.stdout);
+    assert_eq!(reaff_clash.status.code(), Some(2), "{rc_txt}");
+    assert!(
+        rc_txt.contains(&format!(
+            "codescout box knowledge/adr reaffirm {sup_helper_key} --distinct-from"
+        )) && !rc_txt.contains("--status proposed")
+            && !rc_txt.contains("distinct_from\":"),
+        "reaffirm NearDuplicate hint must be strictly valid for `reaffirm`: {rc_txt}"
+    );
+
+    // Unrelated task write stays quiet (no `possible_conflicts` or `candidate_links`).
+    let quiet = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Polish CSS button border radius",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Adjust CSS border radius in dark theme.\n",
+    );
+    assert_eq!(quiet.status.code(), Some(0));
+    let qj: serde_json::Value = serde_json::from_slice(&quiet.stdout).unwrap();
+    assert!(
+        qj.get("possible_conflicts").is_none() && qj.get("candidate_links").is_none(),
+        "{qj}"
+    );
+
+    // 5. Same-box `shared_anchor_kinds` allows two fragments in `ce/comp` to share `docs/guide.md#@intro`, while cross-box ADR clashing on `docs/guide.md#@intro` is refused!
+    for idx in [1, 2] {
+        let f_add = boxed_stdin_slice2(
+            &fx,
+            &[
+                "ce/comp",
+                "add",
+                "--kind",
+                "fragment",
+                "--title",
+                &format!("Intro fragment {idx}"),
+                "--anchor",
+                "docs/guide.md#@intro",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Fragment.\n",
+        );
+        assert_eq!(f_add.status.code(), Some(0), "{}", text(&f_add.stdout));
+        commit_if_dirty(&fx);
+    }
+    // Descriptive `ce/comp` (`fragment`) emits soft `possible_conflicts:` without hard-blocking an ADR.
+    let cross_frag_soft = boxed_stdin_slice2(
+        &fx,
+        &[
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "ADR alongside intro fragment",
+            "--anchor",
+            "docs/guide.md#@intro",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Descriptive fragments advise via possible_conflicts without hard-blocking ADRs.\n",
+    );
+    assert_eq!(
+        cross_frag_soft.status.code(),
+        Some(0),
+        "descriptive fragment must not falsely hard-block ADR: {}",
+        text(&cross_frag_soft.stdout)
+    );
+    assert!(
+        text(&cross_frag_soft.stdout).contains("possible_conflicts:"),
+        "expected soft possible_conflicts advisory for overlapping fragment: {}",
+        text(&cross_frag_soft.stdout)
+    );
+    commit_if_dirty(&fx);
+
+    // Normative `shared_anchor_kinds: [law]` allows same-box laws, while still hard-blocking cross-box clashes.
+    std::fs::create_dir_all(root.join("docs/boxes/ce/shared-laws")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/ce/shared-laws/readme.md"),
+        "---\nkind: collection\ntitle: Shared Laws\nlifetime: ledger\n\
+         entry_kinds: [law]\nanchored_kinds: [law]\njudged_kinds: [law]\n\
+         shared_anchor_kinds: [law]\n\
+         statuses: {in-force: open, proposed: open, superseded: terminal, dropped: terminal}\n\
+         initial_status: in-force\n---\nShared laws.\n",
+    )
+    .unwrap();
+    commit_if_dirty(&fx);
+    for idx in [1, 2] {
+        let l_add = boxed_stdin_slice2(
+            &fx,
+            &[
+                "ce/shared-laws",
+                "add",
+                "--kind",
+                "law",
+                "--title",
+                &format!("Shared law {idx}"),
+                "--anchor",
+                "docs/guide.md#@intro",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Normative law clashing with cross-box ADR.\n",
+        );
+        assert_eq!(
+            l_add.status.code(),
+            Some(2),
+            "shared_anchor_kinds in ce/shared-laws must not disable cross-box normative clash gate (attempt {idx}): {}",
+            text(&l_add.stdout)
+        );
+    }
+}
+
+#[test]
+fn slice2_decisions_judged_proposed_separation_active_conflicts_and_multihop_suspect() {
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    let root = &fx.root;
+    git(root, &["config", "user.name", "t"]);
+    git(root, &["config", "user.email", "t@example.com"]);
+
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let code_v1 = "pub fn boot() -> u32 {\n    10\n}\n";
+    std::fs::write(root.join("src/boot.rs"), code_v1).unwrap();
+    commit_all(&fx);
+
+    assert_eq!(
+        boxed(&fx, &["new", "adr", "--title", "ADR"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["new", "laws", "--title", "Laws"])
+            .status
+            .code(),
+        Some(0)
+    );
+    // Stream collection holding a staging decision (`scope == "staging"`).
+    std::fs::create_dir_all(root.join("docs/boxes/streams/run1")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/streams/readme.md"),
+        "---\nkind: box\ntitle: Streams\n---\nStreams.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/streams/run1/readme.md"),
+        "---\nkind: collection\ntitle: Run 1\nlifetime: stream\nexit_when: done\n\
+         entry_kinds: [decision]\nanchored_kinds: [decision]\njudged_kinds: [decision]\n\
+         statuses: {proposed: open, accepted: open, superseded: terminal, dropped: terminal}\n\
+         initial_status: accepted\n---\nRun 1.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // `adr-root` anchored on `src/boot.rs#boot`; `adr-mid` rests on `adr-root`; `law-top` implements `adr-mid`;
+    // `adr-prop` is `proposed` and conflicts with `adr-root`.
+    let a_root = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Root boot invariant",
+            "--anchor",
+            "src/boot.rs#boot",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Boot returns 10.\n",
+    );
+    let root_key = serde_json::from_slice::<serde_json::Value>(&a_root.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let a_mid = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--rests-on",
+            &root_key,
+            "--title",
+            "Middle boot policy",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Rests on root boot invariant.\n",
+    );
+    let mid_key = serde_json::from_slice::<serde_json::Value>(&a_mid.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let l_top = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/laws",
+            "add",
+            "--kind",
+            "law",
+            "--implements",
+            &mid_key,
+            "--title",
+            "Law implementing middle boot policy",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Implements middle boot policy.\n",
+    );
+    let law_key = serde_json::from_slice::<serde_json::Value>(&l_top.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let a_prop = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--status",
+            "proposed",
+            "--conflicts-with",
+            &root_key,
+            "--title",
+            "Proposed alternative boot contract",
+            "--anchor",
+            "src/boot.rs#boot",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Alternative proposal.\n",
+    );
+    let prop_key = serde_json::from_slice::<serde_json::Value>(&a_prop.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let stg = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "streams/run1",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Stream local decision",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Local to stream.\n",
+    );
+    assert_eq!(stg.status.code(), Some(0));
+    commit_all(&fx);
+
+    // 1. Default root `decisions --json`: includes `decision` boxes (`adr` ledger + `run1` staging), separates `proposed` from `in_force`, omits `laws` unless `--judged`!
+    let dec_default = boxed(&fx, &["decisions", "--json"]);
+    assert_eq!(dec_default.status.code(), Some(0));
+    let dv: serde_json::Value = serde_json::from_slice(&dec_default.stdout).unwrap();
+    assert_eq!(dv["schema_version"], 2, "{dv}");
+    let boxes = dv["boxes"].as_array().unwrap();
+    assert!(
+        !boxes
+            .iter()
+            .any(|b| b["dir"] == "docs/boxes/knowledge/laws"),
+        "default root decisions stays decision-only: {dv}"
+    );
+    let adr_box = boxes
+        .iter()
+        .find(|b| b["dir"] == "docs/boxes/knowledge/adr")
+        .unwrap();
+    assert_eq!(adr_box["scope"], "ledger");
+    assert_eq!(adr_box["in_force"], 2);
+    assert_eq!(adr_box["proposed"].as_array().unwrap().len(), 1);
+    assert_eq!(adr_box["proposed"][0]["key"], prop_key);
+    assert_eq!(
+        adr_box["conflicts"], 0,
+        "proposed conflict is not an active in_force conflict"
+    );
+    let stream_box = boxes
+        .iter()
+        .find(|b| b["dir"] == "docs/boxes/streams/run1")
+        .unwrap();
+    assert_eq!(stream_box["scope"], "staging");
+
+    // 2. Mutate `src/boot.rs#boot` on disk -> 2-hop transitive `SUSPECT` reaches `law_key` in `knowledge/laws` via `decisions --judged --json`, without mutating any `.md` file!
+    let law_path = root.join(format!("docs/boxes/knowledge/laws/{law_key}.md"));
+    let law_bytes_before = std::fs::read(&law_path).unwrap();
+    std::fs::write(
+        root.join("src/boot.rs"),
+        "pub fn boot() -> u32 {\n    99\n}\n",
+    )
+    .unwrap();
+
+    let dec_judged = boxed(&fx, &["decisions", "--judged", "--json"]);
+    assert_eq!(dec_judged.status.code(), Some(0));
+    let jv: serde_json::Value = serde_json::from_slice(&dec_judged.stdout).unwrap();
+    let laws_box = jv["boxes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["dir"] == "docs/boxes/knowledge/laws")
+        .expect("--judged includes knowledge/laws");
+    let law_entry = &laws_box["decisions"][0];
+    assert_eq!(law_entry["key"], law_key);
+    assert_eq!(law_entry["state"], "suspect", "{law_entry}");
+    let reason_text = law_entry["reasons"][0]["text"].as_str().unwrap();
+    assert!(
+        reason_text.contains(&format!("implements [[{mid_key}]] -> [[{root_key}]]"))
+            && reason_text.contains("src/boot.rs#boot changed"),
+        "expected 2-hop provenance chain, got: {reason_text}"
+    );
+    assert_eq!(
+        std::fs::read(&law_path).unwrap(),
+        law_bytes_before,
+        "SUSPECT propagation must never mutate downstream markdown files"
+    );
+
+    // 3. Hand-edit `prop_key` to `status: accepted` on disk to simulate an unmediated active conflict -> `decisions` reports `CONFLICT` + `"state": "conflict"` while preserving `"reasons"`!
+    let prop_path = root.join(format!("docs/boxes/knowledge/adr/{prop_key}.md"));
+    let prop_raw = std::fs::read_to_string(&prop_path).unwrap();
+    std::fs::write(
+        &prop_path,
+        prop_raw
+            .replace("status: proposed", "status: accepted")
+            .replace("revisit_when: ruling on proposal\n", ""),
+    )
+    .unwrap();
+
+    let dec_conflict_txt = text(&boxed(&fx, &["knowledge/adr", "decisions"]).stdout);
+    assert!(dec_conflict_txt.contains("CONFLICT"), "{dec_conflict_txt}");
+    let dec_conflict_json: serde_json::Value =
+        serde_json::from_slice(&boxed(&fx, &["knowledge/adr", "decisions", "--json"]).stdout)
+            .unwrap();
+    let c_box = &dec_conflict_json["boxes"][0];
+    assert_eq!(c_box["conflicts"], 2, "{c_box}");
+    let root_row = c_box["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["key"] == root_key)
+        .unwrap();
+    assert_eq!(root_row["state"], "conflict", "{root_row}");
+    assert_eq!(
+        root_row["conflicts"],
+        serde_json::json!([prop_key]),
+        "{root_row}"
+    );
+    assert!(
+        !root_row["reasons"].as_array().unwrap().is_empty(),
+        "anchor drift suspect reasons must still be preserved when state is conflict: {root_row}"
+    );
+
+    // 4. Dropping `prop_key` (`codescout box knowledge/adr drop <prop_key>`) clears `"conflicts"`
+    //    to `[]` on `root_key` and `"conflicts": 0` on `knowledge/adr` (zero stale conflict pollution)!
+    let dropped = boxed(&fx, &["knowledge/adr", "drop", &prop_key]);
+    assert_eq!(dropped.status.code(), Some(0), "{}", text(&dropped.stdout));
+    let dec_after_drop: serde_json::Value =
+        serde_json::from_slice(&boxed(&fx, &["knowledge/adr", "decisions", "--json"]).stdout)
+            .unwrap();
+    let after_box = &dec_after_drop["boxes"][0];
+    assert_eq!(after_box["conflicts"], 0, "{after_box}");
+    let root_after = after_box["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["key"] == root_key)
+        .unwrap();
+    assert_eq!(
+        root_after["conflicts"],
+        serde_json::json!([]),
+        "{root_after}"
+    );
+    assert_eq!(root_after["state"], "suspect", "{root_after}");
+}
+
+#[test]
+fn slice_3_ready_dag_and_garden_cli_contracts_respect_zero_write_and_read_only_rules() {
+    // 1. Uninitialized git repo: `codescout box --json list --ready` and `codescout box --json check --garden`
+    //    return exit 2 `not_shown` writing ZERO files on disk.
+    let uninit = bare_repo_fixture();
+    std::fs::remove_dir_all(uninit.root.join(".codescout")).unwrap();
+    for args in [
+        &["--json", "list", "--ready"][..],
+        &["--json", "check", "--garden"][..],
+    ] {
+        let out = boxed(&uninit, args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["shown"], false, "{args:?}: {v}");
+        assert!(!uninit.root.join(".codescout").exists(), "{args:?}");
+        assert!(!uninit.root.join("docs/boxes").exists(), "{args:?}");
+    }
+
+    // 2. Populated repo (without `runtime/runtime`): verify `list --ready`, `show` `Edges:`, and `check --garden`.
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    std::fs::create_dir_all(fx.root.join("src")).unwrap();
+    std::fs::write(fx.root.join("src/worker.rs"), "pub fn tick() {}\n").unwrap();
+    commit_all(&fx);
+
+    assert_eq!(
+        boxed(&fx, &["new", "adr", "--title", "ADR"]).status.code(),
+        Some(0)
+    );
+    std::fs::create_dir_all(fx.root.join("docs/boxes/work/tasks")).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/work/tasks/readme.md"),
+        "---\ntitle: Tasks\nlifetime: ledger\ntype: task\n---\nTasks.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    let add_adr = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Tick scheduling contract",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Governed by `src/worker.rs` and `tick`.\n",
+    );
+    assert_eq!(add_adr.status.code(), Some(0), "{}", text(&add_adr.stdout));
+    let adr_key = serde_json::from_slice::<serde_json::Value>(&add_adr.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let add_prereq = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Prerequisite worker hook",
+            "--text",
+            "body",
+            "-",
+        ],
+        &format!("Follows [[{adr_key}]] for tick scheduling.\n"),
+    );
+    assert_eq!(
+        add_prereq.status.code(),
+        Some(0),
+        "{}",
+        text(&add_prereq.stdout)
+    );
+    let prereq_key = serde_json::from_slice::<serde_json::Value>(&add_prereq.stdout).unwrap()
+        ["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let add_child = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Downstream consumer",
+            "--rel",
+            &format!("depends_on={prereq_key}"),
+            "--text",
+            "body",
+            "-",
+        ],
+        "Downstream task.\n",
+    );
+    assert_eq!(
+        add_child.status.code(),
+        Some(0),
+        "{}",
+        text(&add_child.stdout)
+    );
+    let child_key = serde_json::from_slice::<serde_json::Value>(&add_child.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    commit_all(&fx);
+
+    // Keyless `codescout box list --ready --json` surfaces `prereq_key` with `unblocks == 1` and excludes `child_key` + in-force `adr_key`.
+    let ready_out = boxed(&fx, &["list", "--ready", "--json"]);
+    assert_eq!(
+        ready_out.status.code(),
+        Some(0),
+        "{}",
+        text(&ready_out.stdout)
+    );
+    let ready_json: serde_json::Value = serde_json::from_slice(&ready_out.stdout).unwrap();
+    assert_eq!(ready_json["ready"], true, "{ready_json}");
+    let entries = ready_json["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{ready_json}");
+    assert_eq!(entries[0]["key"], prereq_key);
+    assert_eq!(entries[0]["unblocks"], 1);
+
+    // `show <child_key>` prints `Edges:` with `depends_on ->` and `dag: waiting_on`.
+    let show_child = boxed(&fx, &["work/tasks", "show", &child_key]);
+    assert_eq!(show_child.status.code(), Some(0));
+    let show_txt = text(&show_child.stdout);
+    assert!(show_txt.contains("Edges:"), "{show_txt}");
+    assert!(
+        show_txt.contains(&format!("depends_on -> [[{prereq_key}]] (open)")),
+        "{show_txt}"
+    );
+    assert!(
+        show_txt.contains(&format!("dag: waiting_on [[{prereq_key}]] (open)")),
+        "{show_txt}"
+    );
+
+    // `codescout box check --garden --json` proposes upgrading `prereq_key -> adr_key` to `implements`
+    // and anchoring `adr_key` to `src/worker.rs#tick`, exiting 0 without mutating any entry file.
+    let garden_out = boxed(&fx, &["check", "--garden", "--json"]);
+    assert_eq!(
+        garden_out.status.code(),
+        Some(0),
+        "{}",
+        text(&garden_out.stdout)
+    );
+    let gv: serde_json::Value = serde_json::from_slice(&garden_out.stdout).unwrap();
+    assert_eq!(gv["shown"], true, "{gv}");
+    assert_eq!(gv["propose_only"], true, "{gv}");
+    assert!(
+        gv["typed_edge_upgrades"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["src_key"] == prereq_key && p["dst_key"] == adr_key),
+        "{gv}"
+    );
+    assert!(
+        gv["missing_anchors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["key"] == adr_key
+                && p["proposed_anchors"] == serde_json::json!(["src/worker.rs#tick"])),
+        "{gv}"
+    );
+}
+
+#[test]
+fn slice3_readonly_kg_verbs_create_zero_files_under_codescout_and_garden_emits_executable_commands()
+{
+    fn snapshot_tree(dir: &std::path::Path) -> Vec<(String, u64)> {
+        fn walk(base: &std::path::Path, cur: &std::path::Path, out: &mut Vec<(String, u64)>) {
+            let Ok(rd) = std::fs::read_dir(cur) else {
+                return;
+            };
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if p.is_dir() {
+                    out.push((format!("{rel}/"), 0));
+                    walk(base, &p, out);
+                } else {
+                    let len = entry.metadata().map_or(0, |m| m.len());
+                    out.push((rel, len));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    fn split_cli_words(cmd: &str) -> Vec<String> {
+        let mut words = Vec::new();
+        let mut cur = String::new();
+        let mut in_single = false;
+        let mut in_double = false;
+        for ch in cmd.chars() {
+            match ch {
+                '\'' if !in_double => in_single = !in_single,
+                '"' if !in_single => in_double = !in_double,
+                c if c.is_whitespace() && !in_single && !in_double => {
+                    if !cur.is_empty() {
+                        words.push(std::mem::take(&mut cur));
+                    }
+                }
+                c => cur.push(c),
+            }
+        }
+        if !cur.is_empty() {
+            words.push(cur);
+        }
+        words
+    }
+
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    std::fs::create_dir_all(fx.root.join("src")).unwrap();
+    std::fs::write(
+        fx.root.join("src/worker.rs"),
+        "pub fn tick() -> u32 {\n    1\n}\n\npub fn schedule() -> u32 {\n    2\n}\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // Collections:
+    // 1. `knowledge/adr` (`type: decision`, `proposed: deferred` -> needs `revisit_when`!)
+    // 2. `knowledge/laws` (`entry_kinds: [law]`, `judged_kinds: [law]`, `anchored_kinds: [law]`, NO `proposed` status!)
+    // 3. `work/tasks` (`type: task`, `rank: [-unblocks]`)
+    assert_eq!(
+        boxed(&fx, &["new", "adr", "--title", "ADR"]).status.code(),
+        Some(0)
+    );
+    std::fs::create_dir_all(fx.root.join("docs/boxes/knowledge/laws")).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/knowledge/laws/readme.md"),
+        "---\ntitle: Laws\nlifetime: ledger\nentry_kinds: [law]\njudged_kinds: [law]\nanchored_kinds: [law]\n\
+         statuses: {in-force: open, dropped: terminal}\ninitial_status: in-force\n---\nLaws.\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(fx.root.join("docs/boxes/work/tasks")).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/work/tasks/readme.md"),
+        "---\ntitle: Tasks\nlifetime: ledger\ntype: task\nrank: [-unblocks]\n---\nTasks.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // Add 4 anchored `law` entries on `src/worker.rs#tick` (`>3` overlapping peers!) via `--distinct-from`.
+    let mut law_keys: Vec<String> = Vec::new();
+    for i in 1..=4 {
+        let mut args: Vec<String> = vec![
+            "--json".into(),
+            "knowledge/laws".into(),
+            "add".into(),
+            "--kind".into(),
+            "law".into(),
+            "--title".into(),
+            format!("Worker tick invariant {i}"),
+            "--anchor".into(),
+            "src/worker.rs#tick".into(),
+        ];
+        for prev in &law_keys {
+            args.push("--distinct-from".into());
+            args.push(prev.clone());
+        }
+        args.extend(["--text".into(), "body".into(), "-".into()]);
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = boxed_stdin_slice2(
+            &fx,
+            &arg_refs,
+            &format!("Tick scheduling worker invariant {i} for router contract.\n"),
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+        let k = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        law_keys.push(k);
+    }
+
+    // Add two overlapping unanchored ADRs (`adr_a` and `adr_b`):
+    // `adr_a` mentions committed `src/worker.rs#tick` AND an untracked `src/untracked.rs#draft`!
+    std::fs::write(
+        fx.root.join("src/untracked.rs"),
+        "pub fn draft() -> bool {\n    false\n}\n",
+    )
+    .unwrap();
+
+    let add_adr_a = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Tick scheduling worker dispatch contract",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Tick scheduling worker dispatch contract in `src/worker.rs#tick` (and draft `src/untracked.rs#draft`).\n",
+    );
+    assert_eq!(
+        add_adr_a.status.code(),
+        Some(0),
+        "{}",
+        text(&add_adr_a.stdout)
+    );
+    let adr_a = serde_json::from_slice::<serde_json::Value>(&add_adr_a.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let add_adr_b = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Tick scheduling worker dispatch rules",
+            "--anchor",
+            "src/worker.rs#schedule",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Tick scheduling worker dispatch contract rules for tick scheduling.\n",
+    );
+    assert_eq!(
+        add_adr_b.status.code(),
+        Some(0),
+        "{}",
+        text(&add_adr_b.stdout)
+    );
+    let adr_b = serde_json::from_slice::<serde_json::Value>(&add_adr_b.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Add task prose-citing `adr_a` + downstream dependent task.
+    let add_task1 = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Implement tick worker",
+            "--text",
+            "body",
+            "-",
+        ],
+        &format!("Implements [[{adr_a}]] in worker.\n"),
+    );
+    assert_eq!(
+        add_task1.status.code(),
+        Some(0),
+        "{}",
+        text(&add_task1.stdout)
+    );
+    let task1 = serde_json::from_slice::<serde_json::Value>(&add_task1.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let add_task2 = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Verify tick worker",
+            "--rel",
+            &format!("depends_on={task1}"),
+            "--text",
+            "body",
+            "-",
+        ],
+        "Downstream verification.\n",
+    );
+    assert_eq!(
+        add_task2.status.code(),
+        Some(0),
+        "{}",
+        text(&add_task2.stdout)
+    );
+    let task2 = serde_json::from_slice::<serde_json::Value>(&add_task2.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Commit tracked docs/boxes (keeping `src/untracked.rs` untracked!).
+    git(&fx.root, &["add", "docs"]);
+    git(&fx.root, &["commit", "-q", "-m", "boxes"]);
+
+    // PART A (Finding 2.3): Remove any `derived.db*` / `.build-lock` under `.codescout/`, snapshot
+    // `.codescout/`, run all read-only KG verbs (`check --garden`, `list --ready`, `find`, `show`,
+    // `graph`, and `hot-view`), and assert ZERO files were created or modified under `.codescout/`!
+    for name in [
+        "derived.db",
+        "derived.db-wal",
+        "derived.db-shm",
+        "derived.db.vectors",
+        "derived.db.vectors-wal",
+        "derived.db.vectors-shm",
+        ".build-lock",
+    ] {
+        let _ = std::fs::remove_file(fx.root.join(".codescout").join(name));
+    }
+    let cs_dir = fx.root.join(".codescout");
+    assert!(cs_dir.is_dir(), "repo is opted-in with .codescout/");
+    let before_cs = snapshot_tree(&cs_dir);
+
+    let garden_out = boxed(&fx, &["check", "--garden", "--all", "--json"]);
+    assert_eq!(
+        garden_out.status.code(),
+        Some(0),
+        "{}",
+        text(&garden_out.stdout)
+    );
+    assert_eq!(
+        boxed(&fx, &["list", "--ready", "--json"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["find", "Tick scheduling", "--json"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["work/tasks", "show", &task2, "--json"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["knowledge/adr", "show", &adr_b, "--json"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(boxed(&fx, &["decisions", "--json"]).status.code(), Some(0));
+    assert_eq!(boxed(&fx, &["graph", "--json"]).status.code(), Some(0));
+    let hv_out = std::process::Command::new(env!("CARGO_BIN_EXE_codescout"))
+        .current_dir(&fx.root)
+        .args(["hot-view", "work/tasks", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(hv_out.status.code(), Some(0), "{}", text(&hv_out.stdout));
+    let hv_json: serde_json::Value = serde_json::from_slice(&hv_out.stdout).unwrap();
+    assert_eq!(hv_json["entries"][0]["row"]["key"], task1, "{hv_json}");
+    assert_eq!(
+        hv_json["entries"][0]["rank"],
+        serde_json::json!(["unblocks:1"]),
+        "{hv_json}"
+    );
+
+    let after_cs = snapshot_tree(&cs_dir);
+    assert_eq!(
+        before_cs, after_cs,
+        "read-only KG verbs must create or modify ZERO files under .codescout/"
+    );
+
+    // PART B (Finding 1.5): Parse and EXECUTE the verbatim CLI commands emitted by `check --garden`
+    // across `typed_edge_upgrades`, `missing_anchors` (with 4 > 3 overlapping peers and skipping
+    // untracked `src/untracked.rs`), and `latent_conflicts` (both `proposed: deferred` ADR and
+    // non-`proposed` `knowledge/laws`), asserting exit code 0 on every command!
+    let gv: serde_json::Value = serde_json::from_slice(&garden_out.stdout).unwrap();
+
+    // 1. Execute `typed_edge_upgrades` command (`task1 -> adr_a`).
+    let upgrade_cmd = gv["typed_edge_upgrades"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["src_key"] == task1 && p["dst_key"] == adr_a)
+        .expect("upgrade proposal")["command"]
+        .as_str()
+        .unwrap();
+    let up_words = split_cli_words(upgrade_cmd);
+    assert_eq!(&up_words[..2], ["codescout", "box"]);
+    let up_args: Vec<&str> = up_words[2..].iter().map(String::as_str).collect();
+    let up_exec = boxed(&fx, &up_args);
+    assert_eq!(
+        up_exec.status.code(),
+        Some(0),
+        "executing `{upgrade_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&up_exec.stdout),
+        text(&up_exec.stderr)
+    );
+
+    // 2. Execute `missing_anchors` command on `adr_a` (must include all 4 `--distinct-from` law peers
+    //    and omit untracked `src/untracked.rs`!).
+    let anchor_prop = gv["missing_anchors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["key"] == adr_a)
+        .expect("missing_anchors proposal for adr_a");
+    let anchor_cmd = anchor_prop["command"].as_str().unwrap();
+    assert!(
+        !anchor_cmd.contains("untracked.rs"),
+        "untracked file must never be proposed: {anchor_cmd}"
+    );
+    assert_eq!(
+        anchor_cmd.matches("--distinct-from").count(),
+        4,
+        "all 4 overlapping law peers must get --distinct-from (no .take(3) truncation): {anchor_cmd}"
+    );
+    let anc_words = split_cli_words(anchor_cmd);
+    let anc_args: Vec<&str> = anc_words[2..].iter().map(String::as_str).collect();
+    let anc_exec = boxed(&fx, &anc_args);
+    assert_eq!(
+        anc_exec.status.code(),
+        Some(0),
+        "executing `{anchor_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&anc_exec.stdout),
+        text(&anc_exec.stderr)
+    );
+
+    // 3. Re-run `check --garden --all --json` and execute `latent_conflicts`:
+    //    - ADR vs ADR (`proposed: deferred` -> `conflict_command` includes `revisit_when` JSON and exits 0!)
+    //    - ADR vs Law or Law vs Law (test BOTH `distinct_command` AND non-`proposed` `law` `conflict_command`!)
+    let gv2: serde_json::Value =
+        serde_json::from_slice(&boxed(&fx, &["check", "--garden", "--all", "--json"]).stdout)
+            .unwrap();
+    let conflicts = gv2["latent_conflicts"].as_array().unwrap();
+
+    // 3a. Execute `conflict_command` on the `(adr_a, adr_b)` pair (`proposed: deferred`).
+    let adr_pair = conflicts
+        .iter()
+        .find(|c| {
+            (c["key_a"] == adr_a && c["key_b"] == adr_b)
+                || (c["key_a"] == adr_b && c["key_b"] == adr_a)
+        })
+        .expect("latent conflict between adr_a and adr_b");
+    let adr_conflict_cmd = adr_pair["conflict_command"].as_str().unwrap();
+    assert!(
+        adr_conflict_cmd.contains("revisit_when"),
+        "`proposed: deferred` ADR conflict command must include revisit_when: {adr_conflict_cmd}"
+    );
+    let ac_words = split_cli_words(adr_conflict_cmd);
+    let ac_args: Vec<&str> = ac_words[2..].iter().map(String::as_str).collect();
+    let ac_exec = boxed(&fx, &ac_args);
+    assert_eq!(
+        ac_exec.status.code(),
+        Some(0),
+        "executing ADR conflict_command `{adr_conflict_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&ac_exec.stdout),
+        text(&ac_exec.stderr)
+    );
+
+    // 3b. Add two unlinked lexical-twin `knowledge/laws` entries (no `proposed` status!) so
+    //     `latent_conflicts` emits a non-`proposed` law-pair `distinct_command` and `conflict_command`,
+    //     then execute both verbatim and assert exit 0!
+    let law_u1 = serde_json::from_slice::<serde_json::Value>(
+        &boxed_stdin_slice2(
+            &fx,
+            &[
+                "--json",
+                "knowledge/laws",
+                "add",
+                "--kind",
+                "law",
+                "--title",
+                "Quorum lease fencing epoch protocol",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Quorum lease fencing epoch validation consensus protocol.\n",
+        )
+        .stdout,
+    )
+    .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let law_u2 = serde_json::from_slice::<serde_json::Value>(
+        &boxed_stdin_slice2(
+            &fx,
+            &[
+                "--json",
+                "knowledge/laws",
+                "add",
+                "--kind",
+                "law",
+                "--title",
+                "Quorum lease fencing epoch validation",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Quorum lease fencing epoch validation consensus protocol.\n",
+        )
+        .stdout,
+    )
+    .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let law_u3 = serde_json::from_slice::<serde_json::Value>(
+        &boxed_stdin_slice2(
+            &fx,
+            &[
+                "--json",
+                "knowledge/laws",
+                "add",
+                "--kind",
+                "law",
+                "--title",
+                "Quorum lease fencing epoch consensus",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Quorum lease fencing epoch validation consensus protocol.\n",
+        )
+        .stdout,
+    )
+    .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let gv3: serde_json::Value =
+        serde_json::from_slice(&boxed(&fx, &["check", "--garden", "--all", "--json"]).stdout)
+            .unwrap();
+    let law_conflicts = gv3["latent_conflicts"].as_array().unwrap();
+    let pair_12 = law_conflicts
+        .iter()
+        .find(|c| {
+            (c["key_a"] == law_u1 && c["key_b"] == law_u2)
+                || (c["key_a"] == law_u2 && c["key_b"] == law_u1)
+        })
+        .expect("latent conflict between law_u1 and law_u2");
+    let dist_cmd = pair_12["distinct_command"].as_str().unwrap();
+    let dist_words = split_cli_words(dist_cmd);
+    let dist_args: Vec<&str> = dist_words[2..].iter().map(String::as_str).collect();
+    let dist_exec = boxed(&fx, &dist_args);
+    assert_eq!(
+        dist_exec.status.code(),
+        Some(0),
+        "executing law distinct_command `{dist_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&dist_exec.stdout),
+        text(&dist_exec.stderr)
+    );
+
+    let pair_23 = law_conflicts
+        .iter()
+        .find(|c| {
+            (c["key_a"] == law_u2 && c["key_b"] == law_u3)
+                || (c["key_a"] == law_u3 && c["key_b"] == law_u2)
+        })
+        .expect("latent conflict between law_u2 and law_u3");
+    let law_conf_cmd = pair_23["conflict_command"].as_str().unwrap();
+    assert!(
+        !law_conf_cmd.contains("--conflicts-with"),
+        "non-`proposed` law box must never emit active-conflict `edit --conflicts-with`: {law_conf_cmd}"
+    );
+    let lc_words = split_cli_words(law_conf_cmd);
+    let lc_args: Vec<&str> = lc_words[2..].iter().map(String::as_str).collect();
+    let lc_exec = boxed(&fx, &lc_args);
+    assert_eq!(
+        lc_exec.status.code(),
+        Some(0),
+        "executing law conflict_command `{law_conf_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&lc_exec.stdout),
+        text(&lc_exec.stderr)
+    );
 }

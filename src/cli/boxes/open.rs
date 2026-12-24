@@ -24,7 +24,7 @@ use super::readme;
 use super::root::{candidates, Candidate, ROOT_LEDGER};
 use super::scratch::{self, ScratchAction, ScratchLine};
 use super::script_index;
-use crate::cli::hot_view::{self, HotViewArgs, Outcome};
+use crate::cli::hot_view::{self, build_collection_hot_view, HotViewArgs, Outcome};
 use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::librarian::identity::repo_name;
 use crate::librarian::lifecycle::address::Address;
@@ -34,7 +34,6 @@ use crate::librarian::lifecycle::box_folder::{
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection,
 };
-use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::resident;
 use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, Lifetime};
@@ -815,7 +814,9 @@ fn collection_line(
             stream: (!loaded.node().ended)
                 .then(|| end::stream_view(root, &loaded))
                 .flatten(),
-            hot: build_hot_view(&loaded, today, suspects).ok().map(|v| v.hot),
+            hot: build_collection_hot_view(root, &loaded, today, suspects)
+                .ok()
+                .map(|v| v.hot),
             lifecycle: lifecycle_word(loaded.schema().lifetime),
             unread: loaded.unread.len(),
             summary: collection_summary(root, &loaded.dir),
@@ -1014,24 +1015,26 @@ struct HotRow {
 /// `Broken` with that reason, so the view does not offer a `box new` that would be refused.
 fn runtime(root: &Path, today: NaiveDate) -> Runtime {
     match load_collection_lenient(root, ROOT_LEDGER) {
-        Ok(loaded) => match build_hot_view(&loaded, today, &suspect_reasons(root, &loaded)) {
-            Ok(view) => Runtime::Loaded {
-                lifecycle: lifecycle_word(loaded.schema().lifetime),
-                hot: view.hot,
-                entries: view
-                    .entries
-                    .iter()
-                    .map(|e| HotRow {
-                        key: e.row.key.to_string(),
-                        kind: e.row.entry_kind.clone(),
-                        status: e.row.status.clone(),
-                        title: e.row.title.clone(),
-                    })
-                    .collect(),
-                candidates: candidates(&loaded),
-            },
-            Err(ended) => Runtime::Broken(ended.to_string()),
-        },
+        Ok(loaded) => {
+            match build_collection_hot_view(root, &loaded, today, &suspect_reasons(root, &loaded)) {
+                Ok(view) => Runtime::Loaded {
+                    lifecycle: lifecycle_word(loaded.schema().lifetime),
+                    hot: view.hot,
+                    entries: view
+                        .entries
+                        .iter()
+                        .map(|e| HotRow {
+                            key: e.row.key.to_string(),
+                            kind: e.row.entry_kind.clone(),
+                            status: e.row.status.clone(),
+                            title: e.row.title.clone(),
+                        })
+                        .collect(),
+                    candidates: candidates(&loaded),
+                },
+                Err(ended) => Runtime::Broken(ended.to_string()),
+            }
+        }
         Err(e) if e.is_missing() => Runtime::Missing,
         Err(e) => Runtime::Broken(hot_view::one_line(&anyhow!(e))),
     }
@@ -3954,7 +3957,7 @@ mod tests {
         );
         let v: Value = serde_json::from_str(&card_of(&d, true)).unwrap();
         assert_eq!(v["entry_scripts"], json!({"count": 3, "entries": 2}));
-        assert_eq!(v["schema_version"], json!(1));
+        assert_eq!(v["schema_version"], json!(2));
     }
 
     // mutation: read the number of the entry noun from the scripts, or of the path from the entries.

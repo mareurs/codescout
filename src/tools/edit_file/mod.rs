@@ -770,6 +770,13 @@ async fn commit_edit(
     new_content: &str,
 ) -> anyhow::Result<()> {
     crate::util::fs::atomic_write(resolved, new_content)?;
+    let sid = ctx.caller_session_for_overlay();
+    crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
+        resolved,
+        "",
+        "edit_file",
+        sid.as_deref(),
+    );
     ctx.agent
         .reload_config_if_project_toml_for(ctx.workspace_override.as_deref(), resolved)
         .await;
@@ -1211,6 +1218,13 @@ impl Tool for EditFile {
             }
             let broke_syntax = edit_broke_syntax(path, &original, &content);
             crate::util::fs::atomic_write(&resolved, &content)?;
+            let sid = ctx.caller_session_for_overlay();
+            crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
+                &resolved,
+                "",
+                "edit_file",
+                sid.as_deref(),
+            );
             ctx.agent
                 .reload_config_if_project_toml_for(ctx.workspace_override.as_deref(), &resolved)
                 .await;
@@ -1285,6 +1299,13 @@ impl Tool for EditFile {
                 }
             };
             crate::util::fs::atomic_write(&resolved, &new_content)?;
+            let sid = ctx.caller_session_for_overlay();
+            crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
+                &resolved,
+                "",
+                "edit_file",
+                sid.as_deref(),
+            );
             ctx.lsp.notify_file_changed(&resolved).await;
             ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)

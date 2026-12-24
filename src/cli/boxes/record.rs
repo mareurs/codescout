@@ -98,6 +98,16 @@ impl Recorder {
         self.written.lock().clone()
     }
 
+    /// Session identifier recorded on this call, if any.
+    pub(super) fn session_id(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+
+    /// Home directory resolved for session-registry lookups on this call, if any.
+    pub(super) fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
     /// The same recorder for the call with the words `words` after its verb, and the stdin that
     /// call reads in place of `stdin`.
     pub(super) fn of_call<'a>(

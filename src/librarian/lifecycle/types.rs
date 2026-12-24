@@ -12,12 +12,12 @@ use serde_json::{Map, Value};
 use super::schema::{
     present, string_list, string_of, SchemaError, KEY_ANCHORED_KINDS, KEY_ENTRY_CAP,
     KEY_ENTRY_KINDS, KEY_FIELDS, KEY_FILES, KEY_HINTS, KEY_INITIAL_STATUS, KEY_JUDGED_KINDS,
-    KEY_MEMORY_KINDS, KEY_SHARED_ANCHOR_KINDS, KEY_STATUSES, KEY_TYPE, KEY_TYPES,
+    KEY_MEMORY_KINDS, KEY_RELATIONS, KEY_SHARED_ANCHOR_KINDS, KEY_STATUSES, KEY_TYPE, KEY_TYPES,
 };
 use crate::markdown::frontmatter::{self, Frontmatter};
 
 /// The readme keys that belong to an entry type.
-pub const TYPE_KEYS: [&str; 11] = [
+pub const TYPE_KEYS: [&str; 12] = [
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -29,6 +29,7 @@ pub const TYPE_KEYS: [&str; 11] = [
     KEY_ENTRY_CAP,
     KEY_FILES,
     KEY_HINTS,
+    KEY_RELATIONS,
 ];
 
 /// The embedded type files, as `(file name, text)`.
@@ -115,7 +116,10 @@ pub(crate) fn expand_types(
         }
     }
     for key in TYPE_KEYS {
-        if present(fm, key).is_some() {
+        // A collection readme that names a type may still declare collection-specific `relations:`
+        // shapes (for example `to_collections` or stricter `min`/`max` bounds), which overlay the
+        // type's `relations:`.
+        if key != KEY_RELATIONS && present(fm, key).is_some() {
             errs.push(SchemaError::TypeKeyBesideType {
                 key: key.to_string(),
                 types: names.clone(),
@@ -126,7 +130,20 @@ pub(crate) fn expand_types(
         return Err(errs);
     }
 
-    let (keys, facts) = merge(&defs)?;
+    let (mut keys, facts) = merge(&defs)?;
+    if let Some(readme_rels) = present(fm, KEY_RELATIONS) {
+        match (keys.remove(KEY_RELATIONS), readme_rels) {
+            (Some(Value::Object(mut base)), Value::Object(overlay)) => {
+                for (k, v) in overlay {
+                    base.insert(k.clone(), v.clone());
+                }
+                keys.insert(KEY_RELATIONS.to_string(), Value::Object(base));
+            }
+            _ => {
+                keys.insert(KEY_RELATIONS.to_string(), readme_rels.clone());
+            }
+        }
+    }
     let mut expanded = fm.clone();
     expanded.extra.extend(keys);
     Ok((expanded, Some(facts)))
@@ -200,12 +217,13 @@ fn merge(defs: &[&TypeDef]) -> Result<(BTreeMap<String, Value>, TypeFacts), Vec<
                         }
                     }
                 }
-                KEY_STATUSES | KEY_FIELDS | KEY_HINTS | KEY_FILES => {
-                    // `files` is keyed by entry kind; `hints` is keyed by status.
+                KEY_STATUSES | KEY_FIELDS | KEY_HINTS | KEY_FILES | KEY_RELATIONS => {
+                    // `files` is keyed by entry kind; `hints` is keyed by status; `relations` by relation name.
                     let what = match key.as_str() {
                         KEY_FIELDS => "field",
                         KEY_FILES => "kind",
                         KEY_HINTS => "hint",
+                        KEY_RELATIONS => "relation",
                         _ => "status",
                     };
                     let union = keys
@@ -462,5 +480,61 @@ mod tests {
             let name = parse_type(file, text).name;
             assert_eq!(file.strip_suffix(".md"), Some(name.as_str()), "{file}");
         }
+    }
+
+    #[test]
+    fn type_relations_merge_and_clash_and_allow_collection_overlay() {
+        let a = made(
+            "a",
+            "{finish: gone}",
+            "entry_kinds: [one]\nstatuses: {open: open, gone: terminal}\ninitial_status: open\nrelations:\n  provides: {to_types: [feature]}\n",
+        );
+        let b_ok = made(
+            "b",
+            "{finish: gone}",
+            "entry_kinds: [two]\nstatuses: {open: open, gone: terminal}\ninitial_status: open\nrelations:\n  requires: {to_types: [one]}\n",
+        );
+        let (keys, _) = merge(&[&a, &b_ok]).unwrap();
+        assert_eq!(
+            keys["relations"],
+            json!({
+                "provides": {"to_types": ["feature"]},
+                "requires": {"to_types": ["one"]}
+            })
+        );
+
+        let b_clash = made(
+            "b",
+            "{finish: gone}",
+            "entry_kinds: [two]\nstatuses: {open: open, gone: terminal}\ninitial_status: open\nrelations:\n  provides: {to_types: [two]}\n",
+        );
+        let errs = merge(&[&a, &b_clash]).unwrap_err();
+        assert!(
+            errs.contains(&SchemaError::TypeConflict {
+                what: "relation".into(),
+                name: "provides".into(),
+                types: vec!["a".into(), "b".into()],
+            }),
+            "{errs:?}"
+        );
+
+        // A collection readme naming `type: task` may still declare collection-specific `relations:`.
+        let fm = Frontmatter {
+            title: Some("Tasks".into()),
+            extra: BTreeMap::from([
+                ("lifetime".to_string(), json!("ledger")),
+                ("type".to_string(), json!("task")),
+                (
+                    "relations".to_string(),
+                    json!({"depends_on": {"to_collections": ["work/tasks"]}}),
+                ),
+            ]),
+            ..Frontmatter::default()
+        };
+        let schema = parse_schema(&fm).unwrap();
+        assert_eq!(
+            schema.relations["depends_on"].to_collections,
+            ["work/tasks"]
+        );
     }
 }

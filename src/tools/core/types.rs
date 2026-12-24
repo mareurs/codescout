@@ -344,6 +344,18 @@ pub struct ToolContext {
 /// directly) it is `None` and this is silent — no identity, no claim.
 ///
 /// docs/issues/archive/2026-09-24-residual-route-activation-warning-to-the-harmed-party.md
+impl ToolContext {
+    /// Resolve the caller's conversation/session identifier for `overlay.db` attribution.
+    pub(crate) fn caller_session_for_overlay(&self) -> Option<String> {
+        self.guide_hints_emitted
+            .lock()
+            .key()
+            .map(str::to_owned)
+            .filter(|s| !s.trim().is_empty() && s != "anonymous")
+            .or_else(|| crate::cli::boxes::Session::from_env().id)
+    }
+}
+
 pub(super) async fn displaced_default_notice(
     ctx: &ToolContext,
 ) -> Option<crate::agent::DisplacedNotice> {
