@@ -334,6 +334,31 @@ pub(super) fn mux_failure_report(stdout_line: &str, stderr_tail: &[String]) -> (
     };
     (message, hint)
 }
+
+/// The error for a mux startup failure that production does not answer with a direct LSP.
+/// `{cause:#}` prints the whole chain: the reason an I/O step failed sits below its context.
+/// The cause may be lasting (a missing binary) or pass by itself (a lost lock race), so the hint
+/// sends the caller to it and promises neither. Only a Kotlin server has the RocksDB index whose
+/// lock can be orphaned, so only Kotlin gets the advice to look for the holder.
+#[cfg(unix)]
+fn direct_fallback_refusal(
+    language: &str,
+    cause: &anyhow::Error,
+) -> crate::error::RecoverableError {
+    let hint = if language == "kotlin" {
+        "codescout will not fall back to a direct LSP for a multiplexed language — that would \
+         open a second process on the shared index. Retry in a moment; if it persists, check for \
+         an orphaned LSP with `fuser <kotlin-lsp-home>/.../rocks/*/LOCK` and stop it."
+    } else {
+        "codescout will not fall back to a direct LSP for a multiplexed language — that would \
+         open a second process on the shared index. Follow the detail above, then retry."
+    };
+    crate::error::RecoverableError::with_hint(
+        format!("mux startup failed for {language}: {cause:#}"),
+        hint,
+    )
+}
+
 /// Non-blocking POSIX (`fcntl(F_SETLK, F_WRLCK)`) whole-file write-lock probe —
 /// the SAME lock family RocksDB uses, so it detects a held RocksDB index `LOCK`
 /// (which `fs4`'s `flock`-based API is blind to). Opens `path` and attempts a
@@ -1169,15 +1194,7 @@ impl LspManager {
                     if !exe_is_test {
                         self.record_lsp_failure(&key, handshake_ms, "new_session", &e.to_string())
                             .await;
-                        return Err(crate::error::RecoverableError::with_hint(
-                            format!("mux startup failed for {language}: {e}"),
-                            "codescout will not fall back to a direct LSP for a \
-                             multiplexed language — that would open a second process \
-                             on the shared index. Retry in a moment; if it persists, \
-                             check for an orphaned LSP with \
-                             `fuser <kotlin-lsp-home>/.../rocks/*/LOCK` and stop it.",
-                        )
-                        .into());
+                        return Err(direct_fallback_refusal(language, &e).into());
                     }
                     tracing::warn!(
                         "Mux startup failed for {language} in a test runner, \
@@ -2883,6 +2900,39 @@ mod tests {
             "generic hint expected when no contention signature, got: {hint}"
         );
     }
+
+    /// The refusal of a direct fallback carries the whole cause. Only a Kotlin server has the
+    /// RocksDB index, so only its refusal may send the caller to that lock.
+    #[cfg(unix)]
+    #[test]
+    fn the_direct_fallback_refusal_shows_the_cause_and_the_kotlin_lock_for_kotlin_only() {
+        use anyhow::Context as _;
+        let refusal = |language: &str| {
+            let cause = Err::<(), _>(std::io::Error::other("no space left"))
+                .context("Failed to open mux lock file")
+                .unwrap_err();
+            super::direct_fallback_refusal(language, &cause).to_string()
+        };
+        let rust = refusal("rust");
+        assert!(
+            rust.contains(
+                "mux startup failed for rust: Failed to open mux lock file: no space left"
+            ),
+            "the reason below the context is in the text: {rust}"
+        );
+        assert!(
+            rust.contains("will not fall back") && rust.contains("Follow the detail above"),
+            "{rust}"
+        );
+        assert!(
+            !rust.contains("kotlin") && !rust.contains("LOCK"),
+            "a Rust server has no Kotlin index: {rust}"
+        );
+        let kotlin = refusal("kotlin");
+        assert!(kotlin.contains("no space left"), "{kotlin}");
+        assert!(kotlin.contains("rocks/*/LOCK"), "{kotlin}");
+    }
+
     /// Only the mux's own lock failure is a lost race. A held RocksDB index or a failed LSP
     /// spawn is not a mux that will bind our socket, so it must stay an immediate error.
     #[cfg(unix)]
