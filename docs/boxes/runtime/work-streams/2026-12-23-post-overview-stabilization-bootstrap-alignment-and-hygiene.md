@@ -11,8 +11,16 @@ status_since: 2026-12-23
 
 ## Now
 
-**Tracks 1 & 2 completed (2026-12-24); Tracks 3–6 remain queued.**
+**Tracks 1, 2 & 3 and local binary/companion releases completed (2026-12-24); Tracks 4–6 remain queued.**
 
+- **Local releases (done, 2026-12-24, no remote push):**
+  - Rebuilt `~/.cargo/bin/codescout` (`target/release/codescout`, `--features server-stack`) via `./scripts/rb.sh` on `experiments` @ `4a665f50f` (`codescout version` -> `git_sha: 4a665f50f`, `git_dirty: false`; verified live MCP wire auto-injection of `project-activation-bootstrap` and embedded `bootstrap-reminder` text with `--exclude-tool memory`).
+  - Released `codescout-companion` **`1.27.9`** locally (`NO_PUSH=1` equivalent: clean-worktree `CS_TEST_ALL=1 ./tests/run-all.sh` + `buddy` pytest `613/613` + `bump-version.sh`, fast-forwarded onto `claude-plugins` `main` as `claude-plugins:c6d8b71c2647caebc74af45b6554d6158abe7416` / patch-id `36f84486474dbcc454b8089bbb91dff08f0bd028`, then `sync-profiles.sh` across all 6 Claude Code profiles + Codex cache/20 trusted hooks; `check-profile-parity.sh codescout-companion` green; peer unstaged edits untouched).
+- **Track 3 (done, 2026-12-24):**
+  - Ran `codescout box runtime/runtime measure` -> filed [[2026-12-24-runtime-experiment-numbers-2026-12-24-30-days]] (`8b163a5bf89b0e22a89b871ca8b147e4f11d903e`, patch-id `4b650fb1e9a59d9e6088874c3b8d2e94a1ef7434`) and recorded the pre-registered 30-day review verdict on [[2026-11-22-review-of-the-runtime-box-on-2026-12-22-worked-failed-or]] (`5513e900486161a7d21490352fb1df109e43b929`, patch-id `303077a0c5b9c22c248659687338c965e75e87d2`): **Extend by 30 days once, with a named change** (`status: blocked`, `revisit_by: 2027-01-23`; named change: weekly `>30d` stale-triage/promotion sweep alongside `measure` + explicit `candidate_min: 5` grown-box or `not_a_box` disposition).
+  - Closed the 5 `knowledge/horizon` entries (`cdd278c81133a2165821b751239cc9f5abd4f02a`, patch-id `7b4e303dbd27449b97e6146b7fa3b16e54069df4`): [[2026-12-20-doc-and-librarian-are-door-only-in-every-project-the-staged]] (`adopted`, keeping the decision in force), [[2026-11-18-measure-the-project-2-baseline-without-the-builder-sessions]] (`dropped`), [[2026-11-18-what-each-doc-action-costs-in-the-mcp-tool-surface-per]] (`dropped`), [[2026-11-18-where-the-advertised-versus-callable-split-of-doc-goes-and]] (`dropped`), and [[2026-12-01-semantic-search-over-claude-code-session-transcripts-one]] (`adopted`, `5cec737ab`).
+  - Closed the 2 shipped `runtime/work-streams` entries (`0add821e2e92d69d2e5abaa9da3cfd5231826ddc`, patch-id `82b9d3351576126bc734707b17298665aa13d684`): [[2026-12-13-artifact-identity-redesign]] and [[2026-12-13-python-script-runner-the-boxes-and-the-ledger-refactoring]] (`done`).
+  - Closed the remaining open findings/frictions (promoting [[a-fix-for-a-race-that-the-server-s-write-guard-already]] and [[a-measurement-fixture-without-a-category-cannot-show-that]] to `knowledge/reference` `in-force`) and ended both finished `knowledge-log` streams (`box-timeline-session-log`, `tracker-organization-session-log` — `4193b3f39b4e3b01478828477607906ee4fe23b3`, patch-id `ea88d2f3b0d13e23b33ee745d7dc6ea869ce72e7`).
 - **Track 2 (done):**
   - Applied operator ruling `F-5` Option A (`codescout box scratch add --kind friction`, auto-promoted to `quality/frictions`) across `CLAUDE.md` and `.codescout/system-prompt.md` (`24c33dd329339f6f386a3ff7c7425185d5e958ea`, patch-id `216a84a0727ef1fa15c8417cc8a85a614d07c9c2`) and in `codescout-companion` (`reconnaissance` `SKILL.md` + `references/tool-friction-routing.md`, `CLAUDE.md`) as `claude-plugins:0e274076bc3a17e73979d5b1e315a2071d28ce3d` (patch-id `b3b012872b458510851620b81208467ba97265fb`); closed `F-5` `done`.
   - Updated `bootstrap-read-memory-topics` and `bootstrap-reminder` (`24c33dd32`, hardened in `245178ef08bed8455420784e3690fb59e3da6346` / patch-id `c5dcdd9d6dd96d14975b07be0f4412cc9394e4f8` so `bootstrap-reminder` survives `--exclude-tool memory` and both use `codescout box memories list`) plus `codescout-companion` `session-start.mjs`, `subagent-guidance.mjs`, `agent-hooks.mjs` (`explore-inject`), and `skills/explore-project/SKILL.md` (`claude-plugins:0e274076` + `claude-plugins:19b44e2412d400b53714bbd8ca5d7bb78ec8851e` / patch-id `868da1b9b78f47211af94cc33b8d26f25074b474`) per `ADR 2026-12-21` to prefer `codescout box memories list` (bounded within the 2,900 B `SessionStart` budget even with >6 nested `memories/*` collections), filter the `.codescout/memories/onboarding.md` marker, and drop deleted hardcoded topic examples (`architecture`, `gotchas`, `conventions`).
@@ -21,7 +29,7 @@ status_since: 2026-12-23
   - Removed clean merged `.worktrees/plan1-build` (`9f0bc5c94`) without touching peer worktrees; confirmed `codescout py status` (`current: yes`).
   - Fixed 6 spawned-child test helpers leaking ambient `ANTIGRAVITY_*` / `CODEX_THREAD_ID` env vars (`95d10eb32f3328a7baa5fa0205a09f7cbaf8bb99`, patch-id `bc20e3bc6fc9e9cafc57e40da5a304e044ec546d`).
   - Verified `cargo check --release --features server-stack` (`exit 0`) and full `./scripts/gate.sh` green on `experiments` @ `90467cef41ac21ee59ca1bc2cfa1ed69c7ea6570` (`TOTAL=965s PYTHON=217s FMT=10s CLIPPY=314s DEFAULT=641s`, `15,054/15,054` nextest + doctests + `3,508` Python light tests passed); closed residual `2026-12-23-first-full-gate-with-one-test-lane-not-run-experiments` (`bb7eae0`).
-- **Next open track:** Track 3 (overdue `runtime/runtime` 30-day review + 9 obsolete/shipped entries/streams).
+- **Next open track:** Track 4 (external consumer poll-traffic tagging / isolation in `.codescout/usage.db` before Dec 26–27 reads).
 
 ## Tracks
 
@@ -64,8 +72,9 @@ status_since: 2026-12-23
 - **2026-12-23 (operator, `F-5` ruling):** Option A — one method everywhere: `codescout box scratch add --kind friction` (auto-promoted to `quality/frictions`), updating `CLAUDE.md` (and matching repo prompt surfaces) and the `reconnaissance` skill.
 - **2026-12-23 (operator, Track 2 scope):** Update both `/home/marius/work/claude/codescout` and `/home/marius/work/claude/claude-plugins` (`codescout-companion` `SessionStart` & `reconnaissance`) now.
 - **2026-12-23 (operator, execution order):** Execute Track 2 first, followed immediately by Track 1 (`./scripts/gate.sh` + `cargo check --release --features server-stack` + removing `.worktrees/plan1-build` without touching `.worktrees/scratch-handoff-and-agy-liveness`), so one full gate run validates Track 2 as well.
+- **2026-12-24 (operator):** Proceed (`go`) with local binary + `codescout-companion` (`NO_PUSH=1`) releases and Track 3 hygiene/review closures.
 
 ## Where it is
 
-- Branch: `experiments` @ `c7f3cf167` (read from git on 2026-12-23).
-- Main checkout: `/home/marius/work/claude/codescout` (clean prior to filing this work-stream entry).
+- Branch: `experiments` @ `4193b3f39` (read from git on 2026-12-24); companion repo `/home/marius/work/claude/claude-plugins` `main` @ `c6d8b71c` (`codescout-companion` `1.27.9` local release).
+- Main checkout: `/home/marius/work/claude/codescout` (`~/.cargo/bin/codescout` rebuilt via `./scripts/rb.sh` at `4a665f50f`; Tracks 3 commits `8b163a5bf`..`4193b3f39` are docs-only).
