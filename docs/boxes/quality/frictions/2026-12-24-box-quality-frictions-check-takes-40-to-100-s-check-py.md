@@ -18,3 +18,7 @@ tool: run_command
 **Cause, read at the bytes:** `main` in `docs/boxes/quality/frictions/scripts/check.py` builds `docs` with one `codescout.doc.get(id=..., full=True)` for each row of `admit.entry_rows(root)`, terminal entries included, and each call runs one `codescout` subprocess. In the live process tree the core check had handed over to `check.py` after about 4 s; the rest of the time was the script. The time grows with every entry ever filed.
 
 **Direction, not tried:** read all entries in one call, or read the files directly. The copy of the script in a consumer repository has the same loop: 32 entries took 19.5 s.
+
+## Now
+
+Fixed in 1821cfefe on the branch `fix/frictions-check-one-read`, not merged into `experiments`. `check.py` and `admit.py` share one reader: one `box list --all --json`, and the file texts from disk. The same collection: 100 s and 54 s before, 1.6 s after, with the same findings. After the merge: sync the copies of the consumer repository with its `scripts/sync-frictions-box.sh`.
