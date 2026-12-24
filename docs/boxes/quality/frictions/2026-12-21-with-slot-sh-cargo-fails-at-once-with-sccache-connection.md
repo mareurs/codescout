@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: with-slot.sh cargo fails at once with sccache Connection refused while sccache answers from the same shell
 created: 2026-12-21
 entry_kind: friction
 friction_kind: misleading-output
 log:
 - '2026-12-21 inbox created codescout:efe9e4c6-e149-4841-bca8-37df01d29fd8'
+- '2026-12-24 inbox -> fixing codescout:aec19e33-e2e1-4e25-8ae3-886f5f6c76cb'
 session: efe9e4c6-e149-4841-bca8-37df01d29fd8
 severity: low
-status_since: 2026-12-21
+status_since: 2026-12-24
 tool: with-slot.sh
 ---
 
@@ -27,3 +28,13 @@ Triage 2026-12-21 14:20 (not reproduced; no fix made, since the cause is not fou
 2026-12-23, a second signature of the same family: a gate on 2026-12-22 went red in its default-doc lane with `sccache rustc -vV` exit 2, `failed to execute compile / Failed to send data to or receive data from server / Failed to read response header`. Reproduced with a private server (own port and cache, sccache 0.19.0): 8 clients in a loop while a second loop runs `sccache --stop-server`, 2 failures of 472 with that text. So it means the server went away while a client waited. NOT found: who stopped the shared server on 4226. An idle shutdown did not reproduce it (0 of 100 runs, SCCACHE_IDLE_TIMEOUT=1). The `Connection refused` signature above did not reproduce and stays unexplained. Added: the server that gate.sh and with-slot.sh start now logs its starts and stops to ~/.cache/sccache-server.log. A server that a plain cargo command starts has no log. Next failure: read that log at the time of the failure before anything else.
 
 2026-12-23, three more failures in one day, all through gate.sh or with-slot.sh (session f8aaf596). (1) 2026-12-22, a gate on 658e27a34, default-doc lane: `sccache rustc -vV` exit 2 with `Failed to send data to or receive data from server / Failed to read response header / Connection reset by peer (os error 104)`. (2) Right after, `with-slot.sh cargo test --no-default-features --test result_caps ...` in a linked worktree died in 2 s with the same text; the same command with `RUSTC_WRAPPER=` empty compiled and passed. (3) 2026-12-23 11:05-11:36 UTC, a gate on 815708f30: clippy and the python lane were green, then the default lane's `cargo test --no-run` died on `sccache rustc --crate-name codescout ... src/lib.rs` (the lib test) with exit status 2 and no compiler diagnostic, so no Rust test ran and the lane reported only `could not compile codescout (lib test)`. The doctests, run after, passed. So the failure hits a real compile, not only the `-vV` probe, and one run lost its whole test lane. The rerun with `RUSTC_WRAPPER=` empty ran all 15026 tests. ~/.cache/sccache-server.log, read at 12:09 UTC: its last start/stop lines are at 10:03:38Z (`shutting down due to being idle or request`, then `moving into the shutdown phase`, no `ok, fully shutting down now`, and the file ends with the client line `sccache: error: timed out`). Nothing is logged between 10:03Z and the failing run at 11:05-11:36Z, so the server that served that run left no start line: it was not one that gate.sh or with-slot.sh started, or it started before the log existed. Not proven which server it was.
+
+## Now
+
+**Cause of the `Failed to read response header` signature, found and fixed 2026-12-24.** The sccache 0.19.0 server measures idle time from its last NEW request, so one compile longer than the default 600 s counts as idle: the server stops, waits 10 s for running requests, and cuts the client. Reproduced with a private server and a slow compiler: idle limit 3 s and a compile of 25 s gives exit 2 after 13 s with that text; limit 60 s or 0 gives exit 0. In `~/.cache/sccache-server.log` 4 of 14 stops ended `timed out`.
+
+**Fix:** `290a7905a` (patch-id `3ba806b072722e17daf221e6d0e28b6557404347`) and `67f541de9` (patch-id `3eeb78edc7d8d315f6a4e2d9586e59f7271aa760`), on local `experiments`: a limit of 7200 s in `[env]` of `.cargo/config.toml`, which a plain cargo passes to the wrapper and `sccache_server_start` reads. Tests: cases AH10 to AH12 of `tests/gate-slot.sh`.
+
+**Not explained:** the `Connection refused` signature of the title. It did not reproduce, also not in the 10 s stop window. A server started by cargo in another repository or in a checkout without the fix keeps the 600 s limit and is not replaced while it runs.
+
+**Close when:** the log shows a week of gate runs with no `timed out` stop, and no new `Connection refused`. If that one comes back, split it into its own entry.

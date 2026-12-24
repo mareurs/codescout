@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: edit_code insert in Rust fails when rust-analyzer is absent, and its hint talks about a Kotlin LSP lock
 created: 2026-12-22
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-22 inbox created codescout:573f11e1-9f1a-4d45-b171-51872b6604e4'
+- '2026-12-24 inbox -> fixing codescout:aec19e33-e2e1-4e25-8ae3-886f5f6c76cb'
 session: 573f11e1-9f1a-4d45-b171-51872b6604e4
 severity: low
-status_since: 2026-12-22
+status_since: 2026-12-24
 tool: edit_code
 ---
 
@@ -27,6 +28,8 @@ tool: edit_code
 
 ## Now
 
-The machine half is fixed 2026-12-24: `~/.cargo/bin/rust-analyzer` is a symlink to `/usr/bin/rustup`, a folder that every running server had on PATH. Checked from a server started before the link and without `/usr/lib/rustup/bin` on PATH: `edit_code` rename in a two-function throwaway crate changed both places. The first two tries, seconds after the language server started and under high machine load, were refused ("No references found at position", then "LSP cancelled non-idempotent request") and wrote nothing.
+**The machine half, fixed 2026-12-24:** `~/.cargo/bin/rust-analyzer` is a symlink to `/usr/bin/rustup`, in a folder that every running server had on PATH. Checked with an `edit_code` rename in a throwaway crate, from a server started before the link.
 
-Left: the code half. A failed start of a Rust server must not print the hint about an orphaned Kotlin LSP.
+**The code half, fixed 2026-12-24:** `b37058167` (patch-id `416c553a8fcb9e0e8c27a87a92efac71c4ae149c`), on local `experiments`, not in the installed binary yet. Only Kotlin gets the lock advice, and the error prints its whole cause. Test: `the_direct_fallback_refusal_shows_the_cause_and_the_kotlin_lock_for_kotlin_only`; it fails when the cause chain is cut.
+
+**Close when:** after the next `./scripts/rb.sh`, a server with no `rust-analyzer` on PATH answers with the "not found on PATH" hint and no Kotlin text.
