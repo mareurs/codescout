@@ -600,6 +600,80 @@ pub(crate) fn anchored_rel_path(path: &str, root: &std::path::Path) -> Option<St
     )
 }
 
+/// Resolve a file path named by a tool call into `(own_root, rel)` for
+/// [`crate::engines::path_delivery::path_facts_in`], matching `anchor_root`
+/// (`boxes_root_of(project_root)`) as the boxes root.
+///
+/// Mirrors `codescout box at`'s linked-worktree resolution (`lookup_git_root` +
+/// `is_linked_worktree` + `worktree_main_root`):
+/// - A file directly under `anchor_root` resolves to `(anchor_root, rel)`.
+/// - A file inside a linked git worktree whose main checkout owns `anchor_root` — whether passed
+///   as `.worktrees/<wt>/<rel>`, `<main>/.worktrees/<wt>/<rel>`, or an absolute path in a
+///   sibling linked worktree — resolves to `(own_root, rel)` where `own_root` is the worktree's
+///   corresponding checkout root (so `doc_drift` and `lacks_anchors` inspect the copy the call
+///   touched, including files that exist only in the worktree) and `rel` uses the same
+///   `anchor_root`-relative spelling box anchors use.
+/// - Files in a linked worktree belonging to a different repository (or a submodule's worktree),
+///   non-files (directories, missing files), buffer refs (`@…`), and paths with `..` return `None`.
+pub(crate) fn resolve_anchored_path(
+    path: &str,
+    project_root: &std::path::Path,
+    anchor_root: &std::path::Path,
+) -> Option<(std::path::PathBuf, String)> {
+    if path.is_empty() || path.starts_with('@') {
+        return None;
+    }
+    let norm = path.replace('\\', "/");
+    if norm == "." || norm.ends_with('/') || norm.split('/').any(|s| s == "..") {
+        return None;
+    }
+    let raw_abs = if std::path::Path::new(path).is_absolute() {
+        std::path::PathBuf::from(path)
+    } else {
+        project_root.join(path)
+    };
+    // Lexical cleanup of `.` and repeated separators (`//`): safe because `..` was rejected
+    // above, and ensures `git_root` and `own_root` share one spelling with `abs_path`.
+    let abs_path: std::path::PathBuf = raw_abs.components().collect();
+    if !abs_path.is_file() {
+        return None;
+    }
+    let abs_text = abs_path.to_string_lossy();
+    if let Some(git_root) = abs_path
+        .parent()
+        .and_then(crate::librarian::current_project::lookup_git_root)
+    {
+        if git_root != anchor_root && crate::util::path_security::is_linked_worktree(&git_root) {
+            let canon_wt = std::fs::canonicalize(&git_root).unwrap_or_else(|_| git_root.clone());
+            let canon_anchor =
+                std::fs::canonicalize(anchor_root).unwrap_or_else(|_| anchor_root.to_path_buf());
+            // When `anchor_root` itself lies inside `git_root` (e.g. a call pinned to the
+            // worktree itself, or a workspace member / non-git directory inside one), `abs_path`
+            // is already in `anchor_root`'s own checkout and needs no worktree remapping.
+            if !canon_anchor.starts_with(&canon_wt) {
+                let main_root = crate::util::path_security::worktree_main_root(&canon_wt)?;
+                let canon_main = std::fs::canonicalize(&main_root).unwrap_or(main_root);
+                // `anchor_root` must live in `main_root`'s own checkout (not in another linked
+                // worktree or a different repository).
+                let anchor_git = crate::librarian::current_project::lookup_git_root(&canon_anchor);
+                if anchor_git.as_deref() != Some(canon_main.as_path()) {
+                    return None;
+                }
+                let sub = canon_anchor.strip_prefix(&canon_main).ok()?;
+                let own_root = if sub.as_os_str().is_empty() {
+                    git_root
+                } else {
+                    git_root.join(sub)
+                };
+                let rel = anchored_rel_path(&abs_text, &own_root)?;
+                return Some((own_root, rel));
+            }
+        }
+    }
+    let rel = anchored_rel_path(&abs_text, anchor_root)?;
+    Some((anchor_root.to_path_buf(), rel))
+}
+
 /// The blocks of a response, in order: the primary block, the concept-search attachment right
 /// after it, a notice that had no object to ride in, then the engines' blocks. Pure, so the
 /// position is testable without a search.
@@ -1845,33 +1919,27 @@ pub trait Tool: Send + Sync {
             .agent
             .project_root_for(ctx.workspace_override.as_deref())
             .await;
-        // The file this call names, relative to the root that holds the boxes, when it is a file
-        // the path lookups below can match, once each, in the order the tool named them.
+        // The files this call names, as `(own_root, rel)` relative to the root that holds the
+        // boxes, when each is a file the path lookups below can match, once each, in the order the
+        // tool named them. A file in a linked git worktree of `anchor_root`'s repository resolves
+        // against its own checkout root (`own_root`) so `.worktrees/<wt>/<rel>` matches `<rel>`
+        // and document lookups inspect the worktree copy the call touched.
         let anchor_root: Option<std::path::PathBuf> = project_root.as_deref().map(boxes_root_of);
-        let anchored_paths: Vec<String> = match (project_root.as_deref(), anchor_root.as_deref()) {
-            (Some(root), Some(anchor)) => {
-                let mut rels: Vec<String> = Vec::new();
-                for path in &named_files {
-                    // The path is relative to the project root or absolute; an anchor is
-                    // relative to the root that holds the boxes, which is a workspace member's
-                    // repository.
-                    let abs = if std::path::Path::new(path).is_absolute() || path.starts_with('@') {
-                        path.to_string()
-                    } else {
-                        root.join(path).to_string_lossy().into_owned()
-                    };
-                    if let Some(rel) =
-                        anchored_rel_path(&abs, anchor).filter(|rel| anchor.join(rel).is_file())
-                    {
-                        if !rels.contains(&rel) {
-                            rels.push(rel);
+        let anchored_targets: Vec<(std::path::PathBuf, String)> =
+            match (project_root.as_deref(), anchor_root.as_deref()) {
+                (Some(root), Some(anchor)) => {
+                    let mut targets: Vec<(std::path::PathBuf, String)> = Vec::new();
+                    for path in &named_files {
+                        if let Some(target) = resolve_anchored_path(path, root, anchor) {
+                            if !targets.contains(&target) {
+                                targets.push(target);
+                            }
                         }
                     }
+                    targets
                 }
-                rels
-            }
-            _ => Vec::new(),
-        };
+                _ => Vec::new(),
+            };
         // The three path lookups of `engines::path_delivery` for each file this call names: the
         // live box entries anchored at it, and, for a spec or plan, its drift and (for a write
         // that was not held) whether it lacks anchors. AFTER a successful `self.call` (a failed
@@ -1882,20 +1950,30 @@ pub trait Tool: Send + Sync {
         // that is not one (a directory, a glob, a missing file) skips the lookups and their
         // fingerprint stat of every entry file, for the cost of one stat.
         let path_facts: Vec<crate::engines::path_delivery::PathFacts> =
-            match (anchored_paths.is_empty(), anchor_root.as_ref()) {
+            match (anchored_targets.is_empty(), anchor_root.as_ref()) {
                 (false, Some(root)) => {
                     let root = root.clone();
                     let held_write = is_held_write(&val);
                     tokio::task::spawn_blocking(move || {
-                        anchored_paths
+                        anchored_targets
                             .iter()
-                            .map(|rel| {
-                                crate::engines::path_delivery::path_facts(
-                                    &root,
-                                    rel,
-                                    is_write_call,
-                                    held_write,
-                                )
+                            .map(|(own_root, rel)| {
+                                if own_root == &root {
+                                    crate::engines::path_delivery::path_facts(
+                                        &root,
+                                        rel,
+                                        is_write_call,
+                                        held_write,
+                                    )
+                                } else {
+                                    crate::engines::path_delivery::path_facts_in(
+                                        &root,
+                                        own_root,
+                                        rel,
+                                        is_write_call,
+                                        held_write,
+                                    )
+                                }
                             })
                             .collect()
                     })

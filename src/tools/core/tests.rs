@@ -4916,6 +4916,507 @@ fn anchored_rel_path_collapses_empty_and_dot_segments() {
     }
 }
 
+/// Runs `git` in `dir`, panicking with stdout/stderr on failure.
+fn git_ok(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .output()
+        .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+    assert!(
+        out.status.success(),
+        "git {args:?} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
+
+#[tokio::test]
+async fn a_call_on_a_real_linked_worktree_path_delivers_anchored_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let main = base.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    git_ok(&main, &["init", "-b", "main"]);
+    write_anchored_box(&main, &[("e1", "src/a.rs")]);
+    git_ok(&main, &["add", "."]);
+    git_ok(&main, &["commit", "-m", "init"]);
+    git_ok(
+        &main,
+        &["worktree", "add", "-b", "wt-feat", ".worktrees/feat"],
+    );
+    let sibling = base.join("sib-wt");
+    git_ok(
+        &main,
+        &["worktree", "add", "-b", "wt-sib", sibling.to_str().unwrap()],
+    );
+
+    let ctx = rooted_ctx(&main).await;
+    let tool = PathTool::new(0);
+
+    // Relative linked-worktree path from main checkout.
+    let rel_wt = path_call(&tool, &ctx, ".worktrees/feat/src/a.rs")
+        .await
+        .unwrap();
+    assert!(
+        rel_wt.contains(&format!("{ANCHORED_E2E_HEADER}\n- notes/notes e1: T")),
+        "relative worktree path must deliver main's anchored entry: {rel_wt}"
+    );
+    // Same principal reading main's copy afterwards gets no duplicate delivery.
+    let after_main = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(
+        !after_main.contains("box entries anchored"),
+        "shared ledger must suppress duplicate delivery on main path: {after_main}"
+    );
+
+    // Absolute linked-worktree path (under .worktrees/) with a fresh ledger.
+    let mut ctx_abs = rooted_ctx(&main).await;
+    let abs_wt = main.join(".worktrees/feat/src/a.rs");
+    let got_abs = path_call(&tool, &ctx_abs, abs_wt.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        got_abs.contains(&format!("{ANCHORED_E2E_HEADER}\n- notes/notes e1: T")),
+        "absolute worktree path must deliver main's anchored entry: {got_abs}"
+    );
+
+    // Absolute path in a sibling linked worktree outside the main checkout directory.
+    ctx_abs.guide_hints_emitted = std::sync::Arc::new(parking_lot::Mutex::new(
+        crate::tools::guide_ledger::GuideLedger::mid_session(),
+    ));
+    let abs_sib = sibling.join("src/a.rs");
+    let got_sib = path_call(&tool, &ctx_abs, abs_sib.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        got_sib.contains(&format!("{ANCHORED_E2E_HEADER}\n- notes/notes e1: T")),
+        "sibling linked worktree path must deliver main's anchored entry: {got_sib}"
+    );
+}
+
+/// A write tool whose `call()` creates `path` with `body` on disk, simulating `create_file`
+/// creating a brand-new file inside a linked worktree that does not exist before the call.
+struct CreatingWriteTool {
+    root: std::path::PathBuf,
+    body: String,
+}
+
+#[async_trait::async_trait]
+impl Tool for CreatingWriteTool {
+    fn name(&self) -> &str {
+        "creating_write_tool"
+    }
+    fn description(&self) -> &str {
+        "test create_file"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({})
+    }
+    fn is_write(&self, _input: &serde_json::Value) -> bool {
+        true
+    }
+    async fn call(
+        &self,
+        input: serde_json::Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<serde_json::Value> {
+        let p = input["path"].as_str().unwrap();
+        let target = if std::path::Path::new(p).is_absolute() {
+            std::path::PathBuf::from(p)
+        } else {
+            self.root.join(p)
+        };
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&target, &self.body)?;
+        Ok(serde_json::json!({"ok": true}))
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_only_created_file_and_worktree_drifted_spec_deliver_from_main_checkout() {
+    use crate::librarian::lifecycle::anchor::{hash_text, parse_target, target_text};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().canonicalize().unwrap().join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    git_ok(&main, &["init", "-b", "main"]);
+    write_anchored_box(&main, &[("wt-only", "src/only_in_wt.rs")]);
+    // Write a clean anchored spec in main.
+    let clean_src = "fn f() { 1 }\n";
+    let hash = hash_text(&target_text(clean_src, &parse_target("src/a.rs#f").unwrap()).unwrap());
+    std::fs::write(main.join("src/a.rs"), clean_src).unwrap();
+    let spec_body = format!("---\nstatus: draft\nanchors:\n- src/a.rs#f sha256:{hash}\n---\n# S\n");
+    let spec_rel = "docs/superpowers/specs/s.md";
+    std::fs::create_dir_all(main.join("docs/superpowers/specs")).unwrap();
+    std::fs::write(main.join(spec_rel), &spec_body).unwrap();
+    git_ok(&main, &["add", "."]);
+    git_ok(&main, &["commit", "-m", "init"]);
+    git_ok(
+        &main,
+        &["worktree", "add", "-b", "wt-feat", ".worktrees/feat"],
+    );
+
+    let wt = main.join(".worktrees/feat");
+    let ctx = rooted_ctx(&main).await;
+
+    // 1. Newly created spec that exists ONLY in the linked worktree (never in main) teaches anchors.
+    let new_spec_rel = "docs/superpowers/specs/only-in-wt.md";
+    assert!(!main.join(new_spec_rel).exists());
+    assert!(!wt.join(new_spec_rel).exists());
+    let spec_creator = CreatingWriteTool {
+        root: main.clone(),
+        body: "---\nstatus: draft\n---\n# New\n".to_string(),
+    };
+    let taught = teach_call(
+        &spec_creator,
+        &ctx,
+        &format!(".worktrees/feat/{new_spec_rel}"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        taught.contains(&teach_line(new_spec_rel)),
+        "newly created worktree-only spec must teach anchors: {taught}"
+    );
+
+    // 2. Newly created code file anchored in main's box, existing ONLY in the worktree, delivers.
+    assert!(!main.join("src/only_in_wt.rs").exists());
+    let code_creator = CreatingWriteTool {
+        root: main.clone(),
+        body: "pub fn only_in_wt() {}\n".to_string(),
+    };
+    let created = teach_call(&code_creator, &ctx, ".worktrees/feat/src/only_in_wt.rs")
+        .await
+        .unwrap();
+    assert!(
+        created.contains("- notes/notes wt-only: T"),
+        "newly created worktree-only file must match main's anchored entry: {created}"
+    );
+
+    // 3. Spec drifted ONLY in the worktree (clean in main) delivers drift when read via worktree path.
+    std::fs::write(wt.join("src/a.rs"), "fn f() { 2 }\n").unwrap();
+    let drifted = path_call(
+        &PathTool::new(0),
+        &ctx,
+        &format!(".worktrees/feat/{spec_rel}"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        drifted.contains(DRIFT_LINE),
+        "spec drifted only in linked worktree must deliver drift: {drifted}"
+    );
+    // Control: main's own copy is still clean.
+    let ctx_clean = rooted_ctx(&main).await;
+    let in_main = path_call(&PathTool::new(0), &ctx_clean, spec_rel)
+        .await
+        .unwrap();
+    assert!(
+        !in_main.contains("anchors changed since written"),
+        "main's clean spec must not report drift: {in_main}"
+    );
+}
+
+#[tokio::test]
+async fn a_linked_worktree_with_relative_gitdir_pointer_delivers_anchored_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().canonicalize().unwrap().join("main");
+    std::fs::create_dir_all(main.join(".git/worktrees/rel")).unwrap();
+    write_anchored_box(&main, &[("e1", "src/a.rs")]);
+    let wt = main.join(".worktrees/rel");
+    std::fs::create_dir_all(wt.join("src")).unwrap();
+    std::fs::write(wt.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(wt.join(".git"), "gitdir: ../../.git/worktrees/rel\n").unwrap();
+
+    let ctx = rooted_ctx(&main).await;
+    let got = path_call(&PathTool::new(0), &ctx, ".worktrees/rel/src/a.rs")
+        .await
+        .unwrap();
+    assert!(
+        got.contains(&format!("{ANCHORED_E2E_HEADER}\n- notes/notes e1: T")),
+        "relative gitdir worktree pointer must resolve to main: {got}"
+    );
+}
+
+#[tokio::test]
+async fn foreign_worktrees_submodules_nested_repos_and_dotdot_paths_do_not_falsely_match() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let main = base.join("main");
+    std::fs::create_dir_all(main.join(".git/worktrees/feat")).unwrap();
+    write_anchored_box(&main, &[("e1", "src/a.rs")]);
+
+    // Real linked worktree of `main` (for dotdot / dir / missing negative tests).
+    let wt = main.join(".worktrees/feat");
+    std::fs::create_dir_all(wt.join("src")).unwrap();
+    std::fs::write(wt.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(
+        wt.join(".git"),
+        format!("gitdir: {}\n", main.join(".git/worktrees/feat").display()),
+    )
+    .unwrap();
+
+    // Another repository and two linked worktrees pointing to it (one outside, one nested inside main).
+    let other = base.join("other");
+    std::fs::create_dir_all(other.join(".git/worktrees/ext")).unwrap();
+    std::fs::create_dir_all(other.join(".git/worktrees/nested")).unwrap();
+    let foreign_ext = base.join("foreign-wt");
+    std::fs::create_dir_all(foreign_ext.join("src")).unwrap();
+    std::fs::write(foreign_ext.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(
+        foreign_ext.join(".git"),
+        format!("gitdir: {}\n", other.join(".git/worktrees/ext").display()),
+    )
+    .unwrap();
+    let foreign_nested = main.join("scratch/foreign-wt");
+    std::fs::create_dir_all(foreign_nested.join("src")).unwrap();
+    std::fs::write(foreign_nested.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(
+        foreign_nested.join(".git"),
+        format!(
+            "gitdir: {}\n",
+            other.join(".git/worktrees/nested").display()
+        ),
+    )
+    .unwrap();
+
+    // Submodule inside `main` and a linked worktree of that submodule.
+    let sub = main.join("sub");
+    std::fs::create_dir_all(sub.join("src")).unwrap();
+    std::fs::write(sub.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(sub.join(".git"), "gitdir: ../.git/modules/sub\n").unwrap();
+    let sub_wt = main.join(".worktrees/sub-wt");
+    std::fs::create_dir_all(sub_wt.join("src")).unwrap();
+    std::fs::write(sub_wt.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(
+        sub_wt.join(".git"),
+        format!(
+            "gitdir: {}\n",
+            main.join(".git/modules/sub/worktrees/sub-wt").display()
+        ),
+    )
+    .unwrap();
+
+    // Independent nested git repo inside `main`.
+    let nested_repo = main.join("vendor/other");
+    std::fs::create_dir_all(nested_repo.join(".git")).unwrap();
+    std::fs::create_dir_all(nested_repo.join("src")).unwrap();
+    std::fs::write(nested_repo.join("src/a.rs"), "fn a() {}\n").unwrap();
+
+    let ctx = rooted_ctx(&main).await;
+    let tool = PathTool::new(0);
+    for bad in [
+        foreign_ext.join("src/a.rs").to_string_lossy().into_owned(),
+        "scratch/foreign-wt/src/a.rs".to_string(),
+        "sub/src/a.rs".to_string(),
+        ".worktrees/sub-wt/src/a.rs".to_string(),
+        "vendor/other/src/a.rs".to_string(),
+        ".worktrees/feat/src/../src/a.rs".to_string(),
+        "src/../.worktrees/feat/src/a.rs".to_string(),
+        ".worktrees/feat/src".to_string(),
+        ".worktrees/feat/src/".to_string(),
+        ".worktrees/feat/src/missing.rs".to_string(),
+    ] {
+        let out = path_call(&tool, &ctx, &bad).await.unwrap();
+        assert!(
+            !out.contains("box entries anchored"),
+            "{bad:?} must NOT deliver main's src/a.rs entry: {out}"
+        );
+    }
+    // Control: none of the rejected paths spent the ledger, so the real worktree file still delivers.
+    let ok = path_call(&tool, &ctx, ".worktrees/feat/src/a.rs")
+        .await
+        .unwrap();
+    assert!(
+        ok.contains("- notes/notes e1: T"),
+        "control worktree path must still deliver: {ok}"
+    );
+}
+
+#[tokio::test]
+async fn monorepo_member_and_subproject_boxes_resolve_linked_worktrees() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+
+    // 1. Workspace member in main checkout (boxes at repo root).
+    let repo = base.join("repo");
+    std::fs::create_dir_all(repo.join(".git/worktrees/feat")).unwrap();
+    let member = repo.join("crates/member");
+    std::fs::create_dir_all(member.join(".codescout")).unwrap();
+    std::fs::create_dir_all(member.join("src")).unwrap();
+    std::fs::write(member.join("src/a.rs"), "fn a() {}\n").unwrap();
+    write_anchored_box(&repo, &[("member-entry", "crates/member/src/a.rs")]);
+    let repo_wt = repo.join(".worktrees/feat");
+    std::fs::create_dir_all(repo_wt.join("crates/member/src")).unwrap();
+    std::fs::write(repo_wt.join("crates/member/src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(
+        repo_wt.join(".git"),
+        format!("gitdir: {}\n", repo.join(".git/worktrees/feat").display()),
+    )
+    .unwrap();
+
+    let mut ctx = rooted_ctx(&repo).await;
+    ctx.workspace_override = Some(member.clone());
+    let member_wt_file = repo_wt.join("crates/member/src/a.rs");
+    let got = path_call(&PathTool::new(0), &ctx, member_wt_file.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        got.contains("- notes/notes member-entry: T"),
+        "workspace member call must match worktree file against repo boxes: {got}"
+    );
+
+    // 2. Monorepo where `docs/boxes` lives in subproject `app/` (not at `.git` root).
+    let mono = base.join("mono");
+    std::fs::create_dir_all(mono.join(".git/worktrees/feat")).unwrap();
+    let app = mono.join("app");
+    write_anchored_box(&app, &[("app-entry", "src/a.rs")]);
+    let mono_wt = mono.join(".worktrees/feat");
+    std::fs::create_dir_all(mono_wt.join("app/src")).unwrap();
+    std::fs::write(mono_wt.join("app/src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::create_dir_all(mono_wt.join("other/src")).unwrap();
+    std::fs::write(mono_wt.join("other/src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(
+        mono_wt.join(".git"),
+        format!("gitdir: {}\n", mono.join(".git/worktrees/feat").display()),
+    )
+    .unwrap();
+
+    let app_ctx = rooted_ctx(&app).await;
+    let tool = PathTool::new(0);
+    // Sibling subproject in the worktree must NOT match `app`'s boxes.
+    let other_out = path_call(
+        &tool,
+        &app_ctx,
+        mono_wt.join("other/src/a.rs").to_str().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !other_out.contains("box entries anchored"),
+        "sibling subproject in worktree must not match app boxes: {other_out}"
+    );
+    // Matching subproject in the worktree MUST deliver `app`'s box entry.
+    let app_out = path_call(
+        &tool,
+        &app_ctx,
+        mono_wt.join("app/src/a.rs").to_str().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        app_out.contains("- notes/notes app-entry: T"),
+        "matching subproject in worktree must deliver app's box entry: {app_out}"
+    );
+}
+
+#[tokio::test]
+async fn a_call_pinned_to_a_linked_worktree_reads_its_own_boxes_and_isolates_sibling_worktrees() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().canonicalize().unwrap().join("main");
+    std::fs::create_dir_all(main.join(".git/worktrees/wt1")).unwrap();
+    std::fs::create_dir_all(main.join(".git/worktrees/wt2")).unwrap();
+    write_anchored_box(&main, &[("main-entry", "src/a.rs")]);
+
+    let wt1 = main.join(".worktrees/wt1");
+    std::fs::create_dir_all(wt1.join(".codescout")).unwrap();
+    write_anchored_box(&wt1, &[("wt1-entry", "src/a.rs")]);
+    std::fs::write(
+        wt1.join(".git"),
+        format!("gitdir: {}\n", main.join(".git/worktrees/wt1").display()),
+    )
+    .unwrap();
+
+    let wt2 = main.join(".worktrees/wt2");
+    std::fs::create_dir_all(wt2.join("src")).unwrap();
+    std::fs::write(wt2.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(
+        wt2.join(".git"),
+        format!("gitdir: {}\n", main.join(".git/worktrees/wt2").display()),
+    )
+    .unwrap();
+
+    let mut ctx = rooted_ctx(&main).await;
+    ctx.workspace_override = Some(wt1.clone());
+    let tool = PathTool::new(0);
+
+    // Sibling worktree wt2 must NOT match wt1's pinned boxes.
+    let other_wt = path_call(&tool, &ctx, wt2.join("src/a.rs").to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        !other_wt.contains("box entries anchored"),
+        "a call pinned to wt1 must not deliver for wt2: {other_wt}"
+    );
+
+    // Relative path in wt1 delivers wt1's own box entry, not main's.
+    let rel = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(rel.contains("- notes/notes wt1-entry: T"), "{rel}");
+    assert!(!rel.contains("main-entry"), "{rel}");
+
+    // Fresh ledger: absolute path in wt1 delivers wt1's own box entry.
+    ctx.guide_hints_emitted = std::sync::Arc::new(parking_lot::Mutex::new(
+        crate::tools::guide_ledger::GuideLedger::mid_session(),
+    ));
+    let abs = path_call(&tool, &ctx, wt1.join("src/a.rs").to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(abs.contains("- notes/notes wt1-entry: T"), "{abs}");
+    assert!(!abs.contains("main-entry"), "{abs}");
+}
+
+#[test]
+fn resolve_anchored_path_handles_dot_segments_double_slashes_and_symlinks() {
+    use crate::tools::core::types::resolve_anchored_path;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let main = base.join("main");
+    std::fs::create_dir_all(main.join(".git/worktrees/feat")).unwrap();
+    let wt = main.join(".worktrees/feat");
+    std::fs::create_dir_all(wt.join("src")).unwrap();
+    std::fs::write(wt.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(
+        wt.join(".git"),
+        format!("gitdir: {}\n", main.join(".git/worktrees/feat").display()),
+    )
+    .unwrap();
+
+    for given in [
+        ".worktrees/feat/src/a.rs",
+        "./.worktrees/feat/src/a.rs",
+        ".worktrees//feat/src//./a.rs",
+    ] {
+        let got = resolve_anchored_path(given, &main, &main);
+        assert_eq!(got, Some((wt.clone(), "src/a.rs".to_string())), "{given:?}");
+    }
+
+    #[cfg(unix)]
+    {
+        let link = base.join("main-link");
+        std::os::unix::fs::symlink(&main, &link).unwrap();
+        let got_via_link = resolve_anchored_path(".worktrees/feat/src/a.rs", &link, &link);
+        assert_eq!(
+            got_via_link,
+            Some((link.join(".worktrees/feat"), "src/a.rs".to_string())),
+            "symlinked checkout root must still resolve worktree"
+        );
+        let got_real_from_link =
+            resolve_anchored_path(wt.join("src/a.rs").to_str().unwrap(), &link, &link);
+        assert_eq!(
+            got_real_from_link,
+            Some((wt.clone(), "src/a.rs".to_string())),
+            "canonical absolute worktree path from symlinked root must resolve"
+        );
+    }
+}
+
 // ---- stale-anchors: a call that names a drifted spec or plan ----
 
 const DRIFT_SPEC: &str = "docs/superpowers/specs/s.md";
