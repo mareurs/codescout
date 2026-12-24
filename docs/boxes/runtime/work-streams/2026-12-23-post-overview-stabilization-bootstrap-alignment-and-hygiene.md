@@ -1,18 +1,24 @@
 ---
 kind: entry
-status: open
+status: done
 title: Post-overview stabilization, bootstrap alignment and hygiene (6-track plan)
+closed: 2026-12-24
 created: 2026-12-23
 entry_kind: stream
 log:
 - '2026-12-23 open created codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
-status_since: 2026-12-23
+- '2026-12-24 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 ## Now
 
-**Tracks 1, 2, 3, 4 & 6 and local binary/companion releases completed (2026-12-24); only Track 5 remains queued.**
+**All 6 tracks (Tracks 1–6) and local binary/companion releases completed (2026-12-24); stream closed `done`.**
 
+- **Track 5 (done, 2026-12-24, operator split verdict & `runtime/carbon-migration` ended):**
+  - Audited live telemetry and box logs in the external Gate 2 consumer repository (`G2-use: PASS`, `57 >= 20` distinct sessions since `2026-12-02` across `34` collections / `1,165` entries, satisfying the *"real use outside codescout"* revisit trigger of [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]]; `G2-S2: FAIL / SUPERSEDED` by [[2026-12-21-s2-experiment-anchored-box-entries-arrive-at-the-edit]] after the 2026-12-19 restore rolled `.codescout/` back to ~`2026-07-29`, with historical Dec 9 sensitivity `16/22 = 72.7%` and post-restore live `(a) = 0/0` / S1–S5 `<= 66.7%`, `(b)` pass at `1,149 B` delivered / `361 B` all pairs).
+  - Filed newly discovered MCP `.worktrees/<wt>/<path>` anchor-matching blind spot (`0/328` deliveries in `Tool::call_content` vs working `codescout box at`) as [[2026-12-24-mcp-tool-call-content-fails-to-match-anchored-box-entries]] (`e24acbd65`).
+  - Recorded the operator split verdict on [[2026-12-07-gate-2-on-mrv-poc-the-rule-is-fixed-before-its-data-is-read]] and [[2026-12-08-validation-backlog-stage-4b-hard-task-eval-non-codescout-box]], closed the sole remaining `runtime/carbon-migration` entry `done`, and ran `codescout box runtime/carbon-migration end` (`ended: 2026-12-24`, `check`: `0` findings).
 - **Track 6 (done, 2026-12-24, private off-machine backup):**
   - Audited `origin` (public, `8,077` commits behind `experiments`) and ran `python3 scripts/pre-commit-private-tokens.py --all`, which detected pre-existing private-token hits in `docs/boxes/runtime/residuals/` — ruling out a direct push to public `origin` without history sanitization; confirmed `scripts/hold-publish.sh list` was empty (`0` active holds).
   - With explicit operator authorization, created a **private** off-machine GitHub backup repository (`backup` remote, verified `isPrivate: true` / `visibility: PRIVATE`) and pushed the authorized prefix by explicit SHA refspec (`9eff7b723c086511d8b88c92e300d4b3799abaf2:refs/heads/experiments`), leaving public `origin/experiments` untouched (`034e4783f`) and excluding commits landed after the authorization window; verified `git ls-remote --heads backup` == `9eff7b723c086511d8b88c92e300d4b3799abaf2`.
@@ -38,7 +44,7 @@ status_since: 2026-12-23
   - Removed clean merged `.worktrees/plan1-build` (`9f0bc5c94`) without touching peer worktrees; confirmed `codescout py status` (`current: yes`).
   - Fixed 6 spawned-child test helpers leaking ambient `ANTIGRAVITY_*` / `CODEX_THREAD_ID` env vars (`95d10eb32f3328a7baa5fa0205a09f7cbaf8bb99`, patch-id `bc20e3bc6fc9e9cafc57e40da5a304e044ec546d`).
   - Verified `cargo check --release --features server-stack` (`exit 0`) and full `./scripts/gate.sh` green on `experiments` @ `90467cef41ac21ee59ca1bc2cfa1ed69c7ea6570` (`TOTAL=965s PYTHON=217s FMT=10s CLIPPY=314s DEFAULT=641s`, `15,054/15,054` nextest + doctests + `3,508` Python light tests passed); closed residual `2026-12-23-first-full-gate-with-one-test-lane-not-run-experiments` (`bb7eae0`).
-- **Next open track:** Track 5 (external consumer repository Gate 2 ruling & `runtime/carbon-migration` closure).
+- **Next open track:** None — all 6 tracks completed (`2026-12-24`).
 
 ## Tracks
 
@@ -88,3 +94,7 @@ status_since: 2026-12-23
 
 - Branch: `experiments` @ `0a9004683` (read from git on 2026-12-24); companion repo `/home/marius/work/claude/claude-plugins` `main` @ `c6d8b71c` (`codescout-companion` `1.27.9` local release).
 - Main checkout: `/home/marius/work/claude/codescout` (`~/.cargo/bin/codescout` rebuilt via `./scripts/rb.sh` at `0a9004683` following green full gate on `0a9004683`).
+
+## Closed
+
+All 6 tracks (Tracks 1-6) and local binary/companion releases completed on 2026-12-24.
