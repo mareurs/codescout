@@ -1,0 +1,23 @@
+---
+kind: entry
+status: open
+title: 'box find --meaning ranks nothing in three repositories: the vectors sidecar is missing and nothing embeds again'
+created: 2026-12-24
+entry_kind: bug
+log:
+- '2026-12-24 open created codescout:c659121b-e67e-423d-8549-9ff0ae95ca91'
+severity: med
+status_since: 2026-12-24
+---
+
+**Symptom (2026-12-24):** `codescout box find --meaning "background work notifies on completion"` answers `0 entries ranked` in the main checkouts of codescout and of two other repositories on the same machine. The footer says that 0 of 57649, 0 of 8019 and 0 of 7962 chunks have a vector made by the current embedding model. In codescout, 15 of 15 paraphrased queries found nothing that way.
+
+**Not affected:** `search_by_description` answers from its own index in the same checkout, so the embedder runs.
+
+**Verified:** the sidecar `.codescout/derived.db.vectors` (`src/librarian/derived/vectors.rs`, `VECTORS_REL`) does not exist in any of the three checkouts; `derived.db` does, and is refreshed on each read. The codescout `derived.db` was created on 2026-12-19 at 23:09. Earlier that day the store held almost all vectors: the bug [[2026-12-18-box-find-meaning-leaves-out-an-entry-whose-title-is-the]] quotes 1898 of 57106 chunks without one.
+
+**Not verified:** what removed the sidecars. A file `~/.codescout/usage.db.pre-desktop-restore-20261220-000908` shows a restore of the machine in the same hours, which may be the cause.
+
+**Why it matters:** the page says how to repair it in a footer after an empty answer. The database is rebuilt by itself after a loss, and the vectors are not, so the verb stays empty until someone runs a reindex by hand. It stayed so for five days.
+
+**Fix shape (not decided):** repair the three checkouts with `codescout call librarian '{"action":"reindex","scope":"project"}'`; then either embed in the background when the coverage is 0, or have `--meaning` fall back to the index of `search_by_description`, or refuse with the command instead of an empty page.
