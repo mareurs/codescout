@@ -30,7 +30,7 @@ use serde::Serialize;
 
 use super::entry::{class_of, revisit_date, revisit_due, validate_entry, EntryProblem};
 use super::layout::{reserved_text, PlacementError, BOXES_DIR};
-use super::relations::{is_backward, Relation};
+use super::relations::Relation;
 use super::schema::{Lifetime, SchemaError, StatusClass};
 use super::table::key_as_str;
 use super::tree::{CollectionNode, EntryNode, LifecycleTree, TreeProblem};
@@ -338,8 +338,12 @@ fn check_entry(
         });
     }
     if class != StatusClass::Terminal {
+        let custom_relations: BTreeSet<String> =
+            collection.schema.relations.keys().cloned().collect();
         let mut seen: BTreeSet<&Key> = BTreeSet::new();
-        let forward = entry.relations.iter().filter(|r| !is_backward(&r.label));
+        let forward = entry.relations.iter().filter(|r| {
+            crate::librarian::kg::ontology::is_forward_typed_relation(&r.label, &custom_relations)
+        });
         for target in forward.filter_map(local_target) {
             if let Some(closed) = tree.closed_dates.get(target).copied() {
                 if closed > meta.status_since && seen.insert(target) {

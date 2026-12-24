@@ -29,8 +29,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::build::{
-    AugmentationDecl, BuildInput, BuildReport, ChangeCounts, DerivedEventRow, DocMetadata,
-    EntryDoc, EntryDocRow, EntryRow, ParsedDocument, Parser,
+    AugmentationDecl, BuildInput, BuildReport, ChangeCounts, CollectionKgFacts,
+    CollectionReadmeFacts, DerivedAnchorRow, DerivedEventRow, DocMetadata, EntryDoc, EntryDocRow,
+    EntryRow, ParsedDocument, Parser,
 };
 use super::refresh::refresh;
 use super::worktree::Layer;
@@ -104,12 +105,43 @@ struct FactsJson {
     relation_rels: Vec<(u32, String)>,
     /// [`ParsedDocument::entry_doc`]. A plain field with no default: a row without it is a miss.
     entry_doc: EntryDocJson,
+    /// [`ParsedDocument::entry_archived`]. Required boolean: missing key is a miss.
+    entry_archived: bool,
+    /// [`ParsedDocument::anchors`]. Required array: missing key is a miss.
+    anchors: Vec<AnchorJson>,
+    /// [`ParsedDocument::collection_readme`]. Required nullable key: missing key is a miss.
+    #[serde(deserialize_with = "required")]
+    collection_readme: Option<CollectionReadmeJson>,
     /// [`ParsedDocument::augmentation`]. A plain field with no default: a row without it is a miss
     /// (E2-R3). The sidecar's shape is not here: it is read from the commit on every build.
     augmentation: AugmentationDeclJson,
     /// [`ParsedDocument::content_digest`]. A plain field with no default: a row without it is a
     /// miss, so a cache row written before the digest existed is parsed again.
     content_digest: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AnchorJson {
+    target_path: String,
+    #[serde(deserialize_with = "required")]
+    target_fragment: Option<String>,
+    kind: String,
+    anchor_scope: String,
+    #[serde(deserialize_with = "required")]
+    recorded_sha256: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CollectionReadmeJson {
+    collection_dir: String,
+    #[serde(deserialize_with = "required")]
+    kg: Option<CollectionKgJson>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CollectionKgJson {
+    custom_relations: Vec<String>,
+    ref_fields: Vec<(String, bool)>,
 }
 
 /// [`EntryDoc`] as the cache holds it (externally tagged: `"NotAnEntry"`, `"Unparsed"`, or
@@ -358,6 +390,28 @@ pub(super) fn encode(products: &ParsedDocument) -> serde_json::Result<Stored> {
                     fields_json: row.fields_json.clone(),
                 }),
             },
+            entry_archived: products.entry_archived,
+            anchors: products
+                .anchors
+                .iter()
+                .map(|a| AnchorJson {
+                    target_path: a.target_path.clone(),
+                    target_fragment: a.target_fragment.clone(),
+                    kind: a.kind.clone(),
+                    anchor_scope: a.anchor_scope.clone(),
+                    recorded_sha256: a.recorded_sha256.clone(),
+                })
+                .collect(),
+            collection_readme: products
+                .collection_readme
+                .as_ref()
+                .map(|r| CollectionReadmeJson {
+                    collection_dir: r.collection_dir.clone(),
+                    kg: r.kg.as_ref().map(|kg| CollectionKgJson {
+                        custom_relations: kg.custom_relations.iter().cloned().collect(),
+                        ref_fields: kg.ref_fields.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+                    }),
+                }),
             augmentation: match &products.augmentation {
                 AugmentationDecl::None => AugmentationDeclJson::None,
                 AugmentationDecl::Declared { sidecar } => AugmentationDeclJson::Declared {
@@ -382,6 +436,9 @@ pub(super) fn decode(rel_path: &str, stored: &Stored) -> Option<ParsedDocument> 
         events,
         relation_rels,
         entry_doc,
+        entry_archived,
+        anchors,
+        collection_readme,
         augmentation,
         content_digest,
     } = serde_json::from_str(&stored.facts_json).ok()?;
@@ -480,6 +537,24 @@ pub(super) fn decode(rel_path: &str, stored: &Stored) -> Option<ParsedDocument> 
                 fields_json: row.fields_json,
             }),
         },
+        entry_archived,
+        anchors: anchors
+            .into_iter()
+            .map(|a| DerivedAnchorRow {
+                target_path: a.target_path,
+                target_fragment: a.target_fragment,
+                kind: a.kind,
+                anchor_scope: a.anchor_scope,
+                recorded_sha256: a.recorded_sha256,
+            })
+            .collect(),
+        collection_readme: collection_readme.map(|r| CollectionReadmeFacts {
+            collection_dir: r.collection_dir,
+            kg: r.kg.map(|kg| CollectionKgFacts {
+                custom_relations: kg.custom_relations.into_iter().collect(),
+                ref_fields: kg.ref_fields.into_iter().collect(),
+            }),
+        }),
         augmentation: match augmentation {
             AugmentationDeclJson::None => AugmentationDecl::None,
             AugmentationDeclJson::Declared { sidecar } => AugmentationDecl::Declared { sidecar },
@@ -2591,7 +2666,7 @@ mod tests {
     /// or the shape the cache stores did. A parse change bumps `PARSER_VERSION`; a fact added to
     /// the cache with a required key does not (E2-R3: a row without it is a miss). Either way, set
     /// this to the new digest, after reading what changed.
-    const CORPUS_DIGEST: &str = "6c942414bfeb57e6f8482686deb452181b26b683df725bc727103d3f87eaab13";
+    const CORPUS_DIGEST: &str = "76d90800ed881e21fefc71c9be62d859eac0a63c01fdbb8ab08222294cec76f6";
 
     #[test]
     fn the_parse_of_a_pinned_corpus_is_tied_to_parser_version() {
@@ -2759,5 +2834,50 @@ mod tests {
         );
         assert_eq!(edges(&conn, "docs/a.md"), expected("g-log"));
         assert_eq!(dump_all(&conn), fresh_dump(&h, 1));
+    }
+
+    #[test]
+    fn a_cache_row_without_anchors_or_collection_readme_facts_is_a_miss() {
+        let hash = "d".repeat(64);
+        let readme = "---\ntitle: C\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nrelations:\n  provides: {min: 0}\n---\n";
+        let entry = format!(
+            "---\nentry_kind: note\ntitle: N\nstatus: open\nstatus_since: 2026-12-01\ncreated: 2026-12-01\nanchors:\n- src/a.rs#f@signature sha256:{hash}\n---\n"
+        );
+        let h = history(&[&[
+            REPO_TOML,
+            ("docs/boxes/b/c/readme.md", readme),
+            ("docs/boxes/b/c/e1.md", &entry),
+        ]]);
+        let mut conn = open_in_memory().unwrap();
+        build_at(&mut conn, &h, 0);
+
+        for (rel_path, missing_key) in [
+            ("docs/boxes/b/c/e1.md", "anchors"),
+            ("docs/boxes/b/c/e1.md", "entry_archived"),
+            ("docs/boxes/b/c/readme.md", "collection_readme"),
+        ] {
+            let text: String = conn
+                .query_row(
+                    "SELECT facts_json FROM parse_cache WHERE rel_path = ?1",
+                    [rel_path],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let mut facts: serde_json::Value = serde_json::from_str(&text).unwrap();
+            facts.as_object_mut().unwrap().remove(missing_key);
+            conn.execute(
+                "UPDATE parse_cache SET facts_json = ?1 WHERE rel_path = ?2",
+                params![facts.to_string(), rel_path],
+            )
+            .unwrap();
+
+            let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
+            assert_eq!(parsed, strings(&[rel_path]), "missing `{missing_key}`");
+            assert_eq!(
+                dump_all(&conn),
+                fresh_dump(&h, 0),
+                "missing `{missing_key}`"
+            );
+        }
     }
 }

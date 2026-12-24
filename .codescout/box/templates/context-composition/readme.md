@@ -18,6 +18,17 @@ statuses:
   current: open
   superseded: terminal
   dropped: terminal
+relations:
+  provides:
+    to_types:
+    - feature
+    to_status:
+    - current
+  requires:
+    to_types:
+    - fragment
+    to_status:
+    - current
 initial_status: current
 commit: new-entries
 key_style: dated

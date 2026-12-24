@@ -26,11 +26,60 @@ pub const KEY_ANCHORS: &str = "anchors";
 /// The marker between a target and its hash in a rendered anchor item.
 const HASH_MARK: &str = " sha256:";
 
+/// Granularity scope of an anchor (`full`, `signature`, `contract`, `proof`).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorScope {
+    #[default]
+    Full,
+    Signature,
+    Contract,
+    Proof,
+}
+
+impl AnchorScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AnchorScope::Full => "full",
+            AnchorScope::Signature => "signature",
+            AnchorScope::Contract => "contract",
+            AnchorScope::Proof => "proof",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "full" => Some(AnchorScope::Full),
+            "signature" => Some(AnchorScope::Signature),
+            "contract" => Some(AnchorScope::Contract),
+            "proof" => Some(AnchorScope::Proof),
+            _ => None,
+        }
+    }
+}
+
 /// What an anchor points at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnchorTarget {
-    /// A code symbol, by the name path the symbol extractor gives it (`S/new`).
-    Symbol { path: String, name_path: String },
+    /// A code symbol, by the name path the symbol extractor gives it (`S/new`), with optional
+    /// granularity scope (`@signature`, `@contract`, `@proof`; defaults to `Full`).
+    Symbol {
+        path: String,
+        name_path: String,
+        scope: AnchorScope,
+    },
     /// A markdown heading section, by the heading's text.
     Heading { path: String, heading: String },
     /// A named segment of a markdown file (`<!-- @seg name -->`), by the segment's name.
@@ -49,14 +98,52 @@ impl AnchorTarget {
             | AnchorTarget::File { path } => path,
         }
     }
+
+    /// Canonical kind stored in `derived.db`'s `anchor.kind` column.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            AnchorTarget::Symbol { .. } => "symbol",
+            AnchorTarget::Heading { .. } => "heading",
+            AnchorTarget::Segment { .. } => "segment",
+            AnchorTarget::File { .. } => "file",
+        }
+    }
+
+    /// Target fragment stored in `derived.db`'s `anchor.target_fragment` column (`None` for whole
+    /// file; `@name` for segments so segment and heading fragments in one `.md` file never collide).
+    pub fn fragment(&self) -> Option<String> {
+        match self {
+            AnchorTarget::File { .. } => None,
+            AnchorTarget::Symbol { name_path, .. } => Some(name_path.clone()),
+            AnchorTarget::Heading { heading, .. } => Some(heading.clone()),
+            AnchorTarget::Segment { name, .. } => Some(format!("@{name}")),
+        }
+    }
+
+    /// Granularity scope stored in `derived.db`'s `anchor.anchor_scope` column.
+    pub fn scope(&self) -> AnchorScope {
+        match self {
+            AnchorTarget::Symbol { scope, .. } => *scope,
+            AnchorTarget::Heading { .. }
+            | AnchorTarget::Segment { .. }
+            | AnchorTarget::File { .. } => AnchorScope::Full,
+        }
+    }
 }
 
 impl fmt::Display for AnchorTarget {
-    /// The form [`parse_target`] reads: `path#name_path`, `path.md#heading`, `path.md#@segment`
-    /// or `path`.
+    /// The form [`parse_target`] reads: `path#name_path`, `path#name_path@scope`, `path.md#heading`,
+    /// `path.md#@segment` or `path`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AnchorTarget::Symbol { path, name_path } => write!(f, "{path}#{name_path}"),
+            AnchorTarget::Symbol {
+                path,
+                name_path,
+                scope,
+            } => match scope {
+                AnchorScope::Full => write!(f, "{path}#{name_path}"),
+                _ => write!(f, "{path}#{name_path}@{}", scope.as_str()),
+            },
             AnchorTarget::Heading { path, heading } => write!(f, "{path}#{heading}"),
             AnchorTarget::Segment { path, name } => write!(f, "{path}#@{name}"),
             AnchorTarget::File { path } => write!(f, "{path}"),
@@ -195,10 +282,29 @@ pub fn parse_target(s: &str) -> Result<AnchorTarget, AnchorError> {
             path,
             heading: f.trim().to_string(),
         }),
-        Some(f) => Ok(AnchorTarget::Symbol {
-            path,
-            name_path: f.trim().to_string(),
-        }),
+        Some(f) => {
+            let trimmed = f.trim();
+            if let Some((base, suffix)) = trimmed.rsplit_once('@') {
+                let base = base.trim();
+                if !base.is_empty() {
+                    let Some(scope) = AnchorScope::parse(suffix) else {
+                        return Err(AnchorError::BadForm(format!(
+                            "`{s}` has unknown anchor scope `@{suffix}` (expected `@full`, `@signature`, `@contract` or `@proof`)"
+                        )));
+                    };
+                    return Ok(AnchorTarget::Symbol {
+                        path,
+                        name_path: base.to_string(),
+                        scope,
+                    });
+                }
+            }
+            Ok(AnchorTarget::Symbol {
+                path,
+                name_path: trimmed.to_string(),
+                scope: AnchorScope::Full,
+            })
+        }
     }
 }
 
@@ -278,7 +384,9 @@ impl Source {
     pub fn cut(&self, target: &AnchorTarget) -> Result<String, AnchorError> {
         match target {
             AnchorTarget::File { .. } => Ok(self.text.clone()),
-            AnchorTarget::Symbol { path, name_path } => self.symbol_text(path, name_path),
+            AnchorTarget::Symbol {
+                path, name_path, ..
+            } => self.symbol_text(path, name_path),
             AnchorTarget::Heading { heading, .. } => heading_text(&self.text, heading),
             AnchorTarget::Segment { name, .. } => segment_cut(&self.text, name),
         }
@@ -710,9 +818,48 @@ mod tests {
             parse_target("src/x.rs#@thing").unwrap(),
             AnchorTarget::Symbol {
                 path: "src/x.rs".into(),
-                name_path: "@thing".into()
+                name_path: "@thing".into(),
+                scope: AnchorScope::Full,
             }
         );
+    }
+
+    #[test]
+    fn symbol_anchor_scopes_parse_round_trip_and_reject_unknown_scopes() {
+        for (raw, want_scope, rendered) in [
+            ("src/foo.rs#bar", AnchorScope::Full, "src/foo.rs#bar"),
+            ("src/foo.rs#bar@full", AnchorScope::Full, "src/foo.rs#bar"),
+            (
+                "src/foo.rs#bar@signature",
+                AnchorScope::Signature,
+                "src/foo.rs#bar@signature",
+            ),
+            (
+                "src/foo.rs#S/new@contract",
+                AnchorScope::Contract,
+                "src/foo.rs#S/new@contract",
+            ),
+            (
+                "src/foo.rs#inv@proof",
+                AnchorScope::Proof,
+                "src/foo.rs#inv@proof",
+            ),
+        ] {
+            let target = parse_target(raw).unwrap();
+            assert_eq!(target.scope(), want_scope, "{raw}");
+            assert_eq!(target.kind(), "symbol", "{raw}");
+            assert_eq!(target.to_string(), rendered, "{raw}");
+            let anchor = Anchor {
+                target: target.clone(),
+                hash: "b".repeat(64),
+            };
+            assert_eq!(Anchor::parse(&anchor.render()), Some(anchor), "{raw}");
+        }
+
+        for bad in ["src/foo.rs#bar@bogus", "src/foo.rs#bar@"] {
+            let err = parse_target(bad).unwrap_err().to_string();
+            assert!(err.contains("unknown anchor scope"), "{bad}: {err}");
+        }
     }
 
     const SEGS: &str = "<!-- @seg a -->\nA\n<!-- @seg b -->\nB\n";

@@ -7,10 +7,16 @@
 //! read back from text by [`crate::librarian::lifecycle::relations::relations`]; the derived
 //! index stores none.
 
+use crate::librarian::identity::grammar::{extract_spanned, Reference};
 use crate::librarian::lifecycle::relations::{rel_of_label, relation_labels, relations};
-use crate::librarian::text::event_text::{home_lines, splice_under_home};
+use crate::librarian::text::event_text::{
+    home_lines, parse_event_sections_spanned, splice_under_home,
+};
 use crate::markdown::frontmatter;
+use crate::util::markdown_fence::FenceState;
 use anyhow::{bail, Result};
+use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// The heading that is the home of every relation line of a document.
 pub(crate) const RELATIONS_HEADING: &str = "## Relations";
@@ -92,6 +98,398 @@ pub(crate) fn splice_relation(doc: &str, label: &str, form: &str) -> Result<Opti
         );
     }
     Ok(Some(out))
+}
+
+/// `doc` with the relation `(label, form)` removed from its body (outside code fences and `## Events`
+/// sections), preserving the frontmatter block byte for byte.
+///
+/// - Matches relation paragraphs using [`relation_labels`] and [`rel_of_label`] (case-insensitively),
+///   including hard-wrapped continuation lines (`**Rests on:** [[a]]\n  [[b]]`).
+/// - Returns `Ok(None)` when no matching relation citation exists (idempotent).
+/// - Cleans surrounding punctuation (such as `**Depends on:** [[a]], [[b]].`).
+/// - When the declaring line's sole target is removed while continuation lines survive, promotes
+///   the first surviving continuation line onto the `**<Label>:**` line so remaining targets stay
+///   attached to the relation paragraph.
+/// - When all targets in the paragraph are removed, deletes the paragraph; if that empties
+///   `## Relations`, removes the empty `## Relations` heading as well.
+pub(crate) fn remove_relation(doc: &str, label: &str, form: &str) -> Result<Option<String>> {
+    if let Err(why) = valid_label(label) {
+        bail!(
+            "`{label}` is not a relation label: {why}",
+            label = label.escape_debug()
+        );
+    }
+    if !(form.starts_with("[[") && form.ends_with("]]") && !form.contains(char::is_whitespace)) {
+        bail!(
+            "relation target {:?} is not one [[…]] token without whitespace",
+            form
+        );
+    }
+    let wanted_rel = rel_of_label(label);
+    let wanted_target = form[2..form.len() - 2].trim();
+
+    let (_, body) = frontmatter::parse(doc)?;
+    let fm_byte_len = doc.len() - body.len();
+    let line_offset = frontmatter::body_line_offset(doc, body);
+    let event_spans = parse_event_sections_spanned(doc);
+    let para_labels = relation_labels(doc);
+
+    #[derive(Clone)]
+    struct WikiSpan {
+        doc_range: Range<usize>,
+        matches_target: bool,
+    }
+
+    let mut spans_by_doc_line: BTreeMap<u32, Vec<WikiSpan>> = BTreeMap::new();
+    for sc in extract_spanned(doc) {
+        if matches!(sc.citation.reference, Reference::Bare { .. }) {
+            continue;
+        }
+        let raw_slice = doc.get(sc.range.clone()).unwrap_or("");
+        let matches_target = raw_slice == form
+            || match &sc.citation.reference {
+                Reference::File { repo: None, key } => key.as_str() == wanted_target,
+                Reference::File {
+                    repo: Some(repo),
+                    key,
+                } => format!("{}/{}", repo.as_str(), key.as_str()) == wanted_target,
+                Reference::Entry {
+                    repo: None,
+                    key,
+                    token,
+                } => format!("{}:{token}", key.as_str()) == wanted_target,
+                Reference::Entry {
+                    repo: Some(repo),
+                    key,
+                    token,
+                } => format!("{}/{}:{token}", repo.as_str(), key.as_str()) == wanted_target,
+                Reference::Malformed { raw } => raw.trim() == wanted_target,
+                Reference::Bare { .. } => false,
+            };
+        spans_by_doc_line
+            .entry(sc.citation.line)
+            .or_default()
+            .push(WikiSpan {
+                doc_range: sc.range,
+                matches_target,
+            });
+    }
+
+    #[derive(Clone)]
+    struct RawLine {
+        doc_line: u32,
+        doc_byte_start: usize,
+        raw: String,
+        fenced: bool,
+        in_event: bool,
+    }
+
+    let mut fence = FenceState::new();
+    let mut cursor = fm_byte_len;
+    let mut lines: Vec<RawLine> = body
+        .split_inclusive('\n')
+        .enumerate()
+        .map(|(ix, raw)| {
+            let doc_byte_start = cursor;
+            cursor += raw.len();
+            let trimmed = raw.strip_suffix('\n').unwrap_or(raw).trim_end_matches('\r');
+            let delimiter = fence.feed(trimmed.trim_start());
+            let fenced = delimiter || fence.in_fence();
+            let doc_line = (line_offset + ix + 1) as u32;
+            let in_event = event_spans
+                .iter()
+                .any(|(_, span)| (span.heading_line..=span.end_line).contains(&doc_line));
+            RawLine {
+                doc_line,
+                doc_byte_start,
+                raw: raw.to_owned(),
+                fenced,
+                in_event,
+            }
+        })
+        .collect();
+
+    fn line_eol(s: &str) -> &'static str {
+        if s.ends_with("\r\n") {
+            "\r\n"
+        } else if s.ends_with('\n') {
+            "\n"
+        } else {
+            ""
+        }
+    }
+
+    fn bold_header_end(text: &str) -> Option<usize> {
+        let rest = text.strip_prefix("**")?;
+        let close = rest.find(":**")?;
+        Some(2 + close + 3)
+    }
+
+    let mut changed = false;
+    let mut keep = vec![true; lines.len()];
+    let mut ix = 0;
+    while ix < lines.len() {
+        if lines[ix].in_event {
+            ix += 1;
+            continue;
+        }
+        let Some(para_lbl) = para_labels.get(&lines[ix].doc_line) else {
+            ix += 1;
+            continue;
+        };
+        let text0 = lines[ix].raw.trim_end_matches(['\r', '\n']);
+        let Some(hdr_end) = bold_header_end(text0) else {
+            ix += 1;
+            continue;
+        };
+        // Find extent `ix..p_end` of this declaring line's paragraph.
+        let mut p_end = ix + 1;
+        while p_end < lines.len() {
+            if lines[p_end].in_event || !para_labels.contains_key(&lines[p_end].doc_line) {
+                break;
+            }
+            let t = lines[p_end].raw.trim_end_matches(['\r', '\n']);
+            if bold_header_end(t).is_some() {
+                break;
+            }
+            p_end += 1;
+        }
+
+        if rel_of_label(para_lbl) != wanted_rel {
+            ix = p_end;
+            continue;
+        }
+
+        let any_match = (ix..p_end).any(|k| {
+            spans_by_doc_line
+                .get(&lines[k].doc_line)
+                .is_some_and(|v| v.iter().any(|ws| ws.matches_target))
+        });
+        if !any_match {
+            ix = p_end;
+            continue;
+        }
+
+        changed = true;
+        let hdr_prefix = text0[..hdr_end].to_owned();
+
+        // Compute post-removal `(indent_prefix, cleaned_content, was_modified)` for each line `k` in `ix..p_end`.
+        let mut line_results: Vec<(String, String, bool)> = Vec::with_capacity(p_end - ix);
+        for (offset_k, line_k) in lines[ix..p_end].iter().enumerate() {
+            let k = ix + offset_k;
+            let text_k = line_k.raw.trim_end_matches(['\r', '\n']);
+            let content_start = if k == ix {
+                let after_hdr = &text_k[hdr_end..];
+                let ws = after_hdr.len() - after_hdr.trim_start_matches([' ', '\t']).len();
+                hdr_end + ws
+            } else {
+                text_k.len() - text_k.trim_start_matches([' ', '\t']).len()
+            };
+            let indent = if k == ix {
+                String::new()
+            } else {
+                text_k[..content_start].to_owned()
+            };
+            let seg = &text_k[content_start..];
+            let seg_doc_start = line_k.doc_byte_start + content_start;
+            let seg_doc_end = line_k.doc_byte_start + text_k.len();
+
+            let empty_spans = Vec::new();
+            let line_spans = spans_by_doc_line
+                .get(&line_k.doc_line)
+                .unwrap_or(&empty_spans);
+            let mut remove_ranges: Vec<Range<usize>> = Vec::new();
+            let mut surviving_cites = 0usize;
+            for ws in line_spans {
+                if ws.doc_range.start >= seg_doc_start && ws.doc_range.end <= seg_doc_end {
+                    if ws.matches_target {
+                        remove_ranges.push(
+                            (ws.doc_range.start - seg_doc_start)
+                                ..(ws.doc_range.end - seg_doc_start),
+                        );
+                    } else {
+                        surviving_cites += 1;
+                    }
+                }
+            }
+            if remove_ranges.is_empty() {
+                line_results.push((indent, seg.to_owned(), false));
+            } else {
+                let cleaned = remove_spans_from_segment(seg, &remove_ranges, surviving_cites > 0);
+                line_results.push((indent, cleaned, true));
+            }
+        }
+
+        let all_empty = line_results.iter().all(|(_, seg, _)| seg.is_empty());
+        if all_empty {
+            for flag in &mut keep[ix..p_end] {
+                *flag = false;
+            }
+            // Drop one adjacent blank separator line so removal does not leave doubled blank lines.
+            if p_end < keep.len()
+                && keep[p_end]
+                && lines[p_end].raw.trim_end_matches(['\r', '\n']).is_empty()
+            {
+                keep[p_end] = false;
+            } else if ix > 0
+                && keep[ix - 1]
+                && lines[ix - 1].raw.trim_end_matches(['\r', '\n']).is_empty()
+            {
+                keep[ix - 1] = false;
+            }
+        } else if !line_results[0].1.is_empty() {
+            if line_results[0].2 {
+                let eol0 = line_eol(&lines[ix].raw);
+                lines[ix].raw = format!("{hdr_prefix} {}{eol0}", line_results[0].1);
+            }
+            for (rel_k, (indent, seg, modified)) in line_results.into_iter().enumerate().skip(1) {
+                let k = ix + rel_k;
+                if seg.is_empty() {
+                    keep[k] = false;
+                } else if modified {
+                    let eol_k = line_eol(&lines[k].raw);
+                    lines[k].raw = format!("{indent}{seg}{eol_k}");
+                }
+            }
+        } else {
+            // Line `ix` lost its sole target while at least one continuation line survived:
+            // promote the first surviving continuation line onto `**<Label>:**` so it is never orphaned!
+            let first_surv = line_results
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find(|(_, (_, seg, _))| !seg.is_empty())
+                .map(|(idx, _)| idx)
+                .expect("checked !all_empty");
+            let eol0 = line_eol(&lines[ix].raw);
+            lines[ix].raw = format!("{hdr_prefix} {}{eol0}", line_results[first_surv].1);
+            keep[ix + first_surv] = false;
+            for (rel_k, (indent, seg, modified)) in line_results.into_iter().enumerate().skip(1) {
+                if rel_k == first_surv {
+                    continue;
+                }
+                let k = ix + rel_k;
+                if seg.is_empty() {
+                    keep[k] = false;
+                } else if modified {
+                    let eol_k = line_eol(&lines[k].raw);
+                    lines[k].raw = format!("{indent}{seg}{eol_k}");
+                }
+            }
+        }
+
+        ix = p_end;
+    }
+
+    if !changed {
+        return Ok(None);
+    }
+
+    let mut surviving: Vec<RawLine> = lines
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(l, k)| k.then_some(l))
+        .collect();
+
+    // If `## Relations` now holds only blank lines up to the next heading of level <= 2 (or EOF),
+    // drop the emptied `## Relations` section cleanly.
+    fn heading_level(rl: &RawLine) -> Option<(usize, &str)> {
+        if rl.fenced {
+            return None;
+        }
+        let t = rl.raw.trim_end_matches(['\r', '\n']).trim_start();
+        let level = t.bytes().take_while(|b| *b == b'#').count();
+        if level == 0 || level > 6 || t.as_bytes().get(level) != Some(&b' ') {
+            return None;
+        }
+        Some((level, t[level + 1..].trim()))
+    }
+
+    if let Some(h_ix) = surviving
+        .iter()
+        .position(|rl| heading_level(rl) == Some((2, "Relations")))
+    {
+        let sec_end = surviving[h_ix + 1..]
+            .iter()
+            .position(|rl| matches!(heading_level(rl), Some((lvl, _)) if lvl <= 2))
+            .map_or(surviving.len(), |p| h_ix + 1 + p);
+        let section_is_blank = surviving[h_ix + 1..sec_end]
+            .iter()
+            .all(|rl| rl.raw.trim_end_matches(['\r', '\n']).trim().is_empty());
+        if section_is_blank {
+            let mut drop_start = h_ix;
+            if sec_end == surviving.len() {
+                while drop_start > 0
+                    && surviving[drop_start - 1]
+                        .raw
+                        .trim_end_matches(['\r', '\n'])
+                        .is_empty()
+                {
+                    drop_start -= 1;
+                }
+            }
+            surviving.drain(drop_start..sec_end);
+        }
+    }
+
+    let mut new_body: String = surviving.into_iter().map(|rl| rl.raw).collect();
+    if line_offset > 0
+        && !new_body.is_empty()
+        && body.starts_with('\n')
+        && !new_body.starts_with(['\n', '\r'])
+    {
+        let eol = if body.starts_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        new_body.insert_str(0, eol);
+    }
+    let out = frontmatter::replace_body(doc, &new_body).unwrap_or(new_body);
+    Ok(Some(out))
+}
+
+/// Remove `ranges` (sorted, non-overlapping byte ranges within `seg`) from a relation line's
+/// content segment, cleaning adjacent list separators (`,`, `;`, whitespace) and returning `""`
+/// when no citations survive and only whitespace/list punctuation remains.
+fn remove_spans_from_segment(
+    seg: &str,
+    ranges: &[Range<usize>],
+    has_surviving_cites: bool,
+) -> String {
+    let mut buf = seg.to_owned();
+    for r in ranges.iter().rev() {
+        let before = &buf[..r.start];
+        let after = &buf[r.end..];
+        if before.trim_matches([' ', '\t']).is_empty() {
+            let mut rest = after.trim_start_matches([' ', '\t']);
+            if let Some(stripped) = rest.strip_prefix([',', ';']) {
+                rest = stripped.trim_start_matches([' ', '\t']);
+            }
+            buf = rest.to_owned();
+        } else {
+            let mut left = before.trim_end_matches([' ', '\t']);
+            if let Some(stripped) = left.strip_suffix([',', ';']) {
+                left = stripped.trim_end_matches([' ', '\t']);
+            }
+            let right = after.trim_start_matches([' ', '\t']);
+            if right.is_empty() || right.starts_with([',', ';', '.', ')', ']']) {
+                buf = format!("{left}{right}");
+            } else {
+                buf = format!("{left} {right}");
+            }
+        }
+    }
+    let trimmed = buf.trim_matches([' ', '\t']);
+    if !has_surviving_cites
+        && trimmed
+            .chars()
+            .all(|c| c.is_whitespace() || matches!(c, ',' | ';' | '.'))
+    {
+        String::new()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 /// Where in `body` the relation line `line` goes by text order: the byte offset of the first
@@ -541,5 +939,153 @@ mod tests {
         assert!(
             splice_relation("---\ntitle: [unclosed\n---\nbody\n", "Implements", "[[d]]").is_err()
         );
+        assert!(
+            remove_relation("---\ntitle: [unclosed\n---\nbody\n", "Implements", "[[d]]").is_err()
+        );
+    }
+
+    #[test]
+    fn remove_relation_is_idempotent_drops_empty_relations_heading_and_spares_events_and_fences() {
+        let added = splice_relation(DOC, "Implements", "[[dst]]")
+            .unwrap()
+            .unwrap();
+        let back = remove_relation(&added, "Implements", "[[dst]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            back, DOC,
+            "removing sole relation restores original document"
+        );
+        assert_eq!(
+            remove_relation(&back, "Implements", "[[dst]]").unwrap(),
+            None,
+            "second removal is a no-op"
+        );
+
+        // Two relations under `## Relations`, followed by another heading: removing one keeps the other,
+        // removing the second drops `## Relations` cleanly without disturbing `## Later`.
+        let base = "# T\n\n## Later\n\ntext\n";
+        let doc = "# T\n\n## Relations\n\n**Implements:** [[b]]\n\n**Rests on:** [[a]]\n\n## Later\n\ntext\n";
+        let one_left = remove_relation(doc, "Implements", "[[b]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            one_left,
+            "# T\n\n## Relations\n\n**Rests on:** [[a]]\n\n## Later\n\ntext\n"
+        );
+        let zero_left = remove_relation(&one_left, "Rests on", "[[a]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(zero_left, base);
+
+        // Multi-target line removes only the requested target; fenced and event lines stay untouched.
+        use crate::librarian::text::event_text::{splice_event, EventText};
+        let ev = EventText {
+            id: "ev-1".to_owned(),
+            kind: "note".to_owned(),
+            created_at_ms: 1_794_637_800_000,
+            author: Some("alice".to_owned()),
+            anchor_commit: None,
+            head_commit: None,
+            parent: None,
+            resolves: None,
+            source: None,
+            mutates: vec!["[[y]]".to_owned()],
+            payload: serde_json::json!({ "text": "hello" }),
+        };
+        let with_ev_and_fence = format!(
+            "{}\n```\n**Depends on:** [[a]]\n```\n\n## Relations\n\n**Depends on:** [[a]] [[b]]\n\n**Mutates:** [[y]]\n",
+            splice_event(DOC, &ev).unwrap().trim_end()
+        );
+        let after_a = remove_relation(&with_ev_and_fence, "Depends on", "[[a]]")
+            .unwrap()
+            .unwrap();
+        assert!(
+            after_a.contains("```\n**Depends on:** [[a]]\n```"),
+            "fenced line must remain untouched: {after_a}"
+        );
+        assert!(
+            after_a.contains("## Relations\n\n**Depends on:** [[b]]\n"),
+            "remaining token [[b]] stays on line: {after_a}"
+        );
+        let after_y = remove_relation(&after_a, "Mutates", "[[y]]")
+            .unwrap()
+            .unwrap();
+        assert!(
+            after_y.contains("<!-- event") && after_y.contains("**Mutates:** [[y]]"),
+            "event's own **Mutates:** line must remain untouched: {after_y}"
+        );
+    }
+
+    #[test]
+    fn remove_relation_handles_punctuation_case_insensitive_labels_continuations_and_entry_tokens()
+    {
+        // 1. Comma/period punctuation + case-insensitive label (`**Depends On:**`).
+        let punct = "---\ntitle: t\n---\n\n## Relations\n\n**Depends On:** [[a]], [[b]], [[c]].\n";
+        let drop_first = remove_relation(punct, "Depends on", "[[a]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            drop_first,
+            "---\ntitle: t\n---\n\n## Relations\n\n**Depends On:** [[b]], [[c]].\n"
+        );
+        let drop_mid = remove_relation(punct, "Depends on", "[[b]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            drop_mid,
+            "---\ntitle: t\n---\n\n## Relations\n\n**Depends On:** [[a]], [[c]].\n"
+        );
+        let drop_last = remove_relation(&drop_first, "Depends on", "[[c]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            drop_last,
+            "---\ntitle: t\n---\n\n## Relations\n\n**Depends On:** [[b]].\n"
+        );
+        let drop_sole = remove_relation(&drop_last, "Depends on", "[[b]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(drop_sole, "---\ntitle: t\n---\n");
+
+        // 2. Hard-wrapped continuation lines: removing line 2 drops line 2; removing line 1's sole
+        //    target promotes `[[b]]` onto `**Rests on:**` so `[[b]]` is never orphaned!
+        let wrapped = "---\ntitle: t\n---\n\n# Body\n\n**Rests on:** [[a]]\n  [[b]]\n  [[c]]\n";
+        let without_b = remove_relation(wrapped, "Rests on", "[[b]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            without_b,
+            "---\ntitle: t\n---\n\n# Body\n\n**Rests on:** [[a]]\n  [[c]]\n"
+        );
+        let promoted = remove_relation(wrapped, "Rests on", "[[a]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            promoted,
+            "---\ntitle: t\n---\n\n# Body\n\n**Rests on:** [[b]]\n  [[c]]\n"
+        );
+        let single_promoted = remove_relation(&promoted, "Rests on", "[[b]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            single_promoted,
+            "---\ntitle: t\n---\n\n# Body\n\n**Rests on:** [[c]]\n"
+        );
+
+        // 3. Entry token (`[[doc:F-9]]`) and malformed token (`[[doc:BAD_TOKEN]]`) removal.
+        let tok_doc =
+            "---\ntitle: t\n---\n\n## Relations\n\n**Rests on:** [[doc:F-9]], [[doc:BAD_TOKEN]]\n";
+        let after_f9 = remove_relation(tok_doc, "Rests on", "[[doc:F-9]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            after_f9,
+            "---\ntitle: t\n---\n\n## Relations\n\n**Rests on:** [[doc:BAD_TOKEN]]\n"
+        );
+        let after_bad = remove_relation(&after_f9, "Rests on", "[[doc:BAD_TOKEN]]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(after_bad, "---\ntitle: t\n---\n");
     }
 }

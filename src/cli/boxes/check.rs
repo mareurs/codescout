@@ -146,6 +146,10 @@ pub struct Findings {
     /// `<entry path>:<line>: [[<repo>/<key>]] <what>`. A citation that could not be checked is a
     /// note, one per repository and reason.
     pub cross_repo: Vec<String>,
+    /// Rendered one-line Knowledge Graph Datalog findings (`FailureWitness::to_string()`).
+    pub graph: Vec<String>,
+    /// Structured Rattle-style [`crate::librarian::kg::witness::FailureWitness`] records for `--json`.
+    pub graph_witnesses: Vec<crate::librarian::kg::witness::FailureWitness>,
 }
 
 impl Findings {
@@ -168,6 +172,7 @@ impl Findings {
             && self.refs.is_empty()
             && self.layout.is_empty()
             && self.cross_repo.is_empty()
+            && self.graph.is_empty()
     }
 }
 
@@ -572,6 +577,8 @@ fn findings_with(
     let (cross_repo, cross_repo_notes) = cross_repo_findings(root, &loaded, workspace);
     notes.extend(cross_repo_notes);
     let promoted_without_target = promoted_without_target(root, &loaded);
+    let graph_witnesses = graph_findings(root, &loaded);
+    let graph: Vec<String> = graph_witnesses.iter().map(ToString::to_string).collect();
     Ok(Findings {
         address: loaded.address.clone(),
         scope: format!(
@@ -599,7 +606,34 @@ fn findings_with(
         refs,
         layout: layout_findings(root, &loaded.address),
         cross_repo,
+        graph,
+        graph_witnesses,
     })
+}
+
+/// Evaluate the stratified Knowledge Graph Datalog rules across `root` and return the witnesses
+/// involving `loaded`'s entries.
+fn graph_findings(
+    root: &Path,
+    loaded: &LoadedCollection,
+) -> Vec<crate::librarian::kg::witness::FailureWitness> {
+    use std::collections::BTreeSet;
+    let collection_keys: BTreeSet<String> = loaded
+        .node()
+        .entries
+        .iter()
+        .map(|e| e.key.as_str().to_owned())
+        .collect();
+    if collection_keys.is_empty() {
+        return Vec::new();
+    }
+    let input = crate::librarian::kg::hydrate::load_kg_input(root);
+    let derived = crate::librarian::kg::datalog::evaluate_kg(&input);
+    derived
+        .witnesses
+        .into_iter()
+        .filter(|w| w.involves_any(&collection_keys))
+        .collect()
 }
 
 /// `<entry path>: <problem>` for each field of an entry of `loaded` that the readme does not
@@ -1051,6 +1085,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         ("refs", &f.refs),
         ("layout", &f.layout),
         ("cross-repo citations", &f.cross_repo),
+        ("graph", &f.graph),
     ];
     let more = extra.map_or(&[][..], |e| &e.lists[..]);
     let lists = own
@@ -1175,6 +1210,8 @@ pub(super) fn check_with(
                 "refs": f.refs,
                 "layout": f.layout,
                 "cross_repo": f.cross_repo,
+                "graph": f.graph,
+                "graph_witnesses": f.graph_witnesses,
                 "notes": f.notes,
                 "box_check": box_check,
             }),
@@ -1200,6 +1237,8 @@ pub(super) fn check_with(
                     "refs": f.refs,
                     "layout": f.layout,
                     "cross_repo": f.cross_repo,
+                    "graph": f.graph,
+                    "graph_witnesses": f.graph_witnesses,
                     "notes": f.notes,
                 });
                 let mut object = serde_json::Map::new();
@@ -1239,10 +1278,10 @@ mod tests {
 
     const README: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
 
-    struct Repo(tempfile::TempDir);
+    pub(super) struct Repo(tempfile::TempDir);
 
     impl Repo {
-        fn new() -> Repo {
+        pub(super) fn new() -> Repo {
             Repo::with_key("l")
         }
 
@@ -1265,7 +1304,7 @@ mod tests {
             self.write("docs/boxes/l/l/readme.md", &README.replace("Body.\n", body));
         }
 
-        fn write(&self, rel: &str, text: &str) {
+        pub(super) fn write(&self, rel: &str, text: &str) {
             let p = self.0.path().join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
@@ -1287,7 +1326,7 @@ mod tests {
         }
 
         /// Run the check with no `check.py` and no binary; the report as text, and the outcome.
-        fn check(&self, json: bool) -> (String, Outcome) {
+        pub(super) fn check(&self, json: bool) -> (String, Outcome) {
             self.check_key("l", json)
         }
 
@@ -3614,5 +3653,123 @@ mod cross_repo_tests {
                 );
             },
         );
+    }
+
+    #[test]
+    fn check_reports_all_six_kg_datalog_violations_and_decontaminates_prose_headers() {
+        use super::tests::Repo;
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            "---\ntitle: L\nlifetime: ledger\nentry_kinds: [task, feature]\n\
+             statuses: {proposed: open, open: open, done: terminal, dropped: terminal}\n\
+             initial_status: open\n\
+             relations:\n  provides:\n    to_types: [feature]\n    min: 0\n    max: 1\n---\nBody.\n",
+        );
+        // Clean baseline + prose bold headers citing missing/closed targets -> must exit 0!
+        r.write(
+            "docs/boxes/l/l/closed-dropped.md",
+            "---\nentry_kind: task\ntitle: Dropped\nstatus: dropped\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\nclosed: 2026-12-02\n---\nDropped.\n",
+        );
+        r.write(
+            "docs/boxes/l/l/prose-only.md",
+            "---\nentry_kind: task\ntitle: Prose\nstatus: open\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\n\
+             **Root cause:** see [[closed-dropped]] and [[nonexistent-prose-key]]\n\n\
+             **Fix wanted:** [[closed-dropped]]\n",
+        );
+        let (clean_text, clean_out) = r.check(false);
+        assert_eq!(clean_out.code, 0, "{clean_text}");
+        assert!(clean_text.contains("no findings."), "{clean_text}");
+
+        // Now add entries triggering all 6 KG Datalog violation predicates:
+        // 1. `shape_violation` (`provides` target has type `task`, expected `[feature]`)
+        r.write(
+            "docs/boxes/l/l/bad-shape.md",
+            "---\nentry_kind: task\ntitle: Bad shape\nstatus: open\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\n## Relations\n\n**Provides:** [[prose-only]]\n",
+        );
+        // 2. `broken_relation_target` (`**Rests on:** [[ghost-target]]`)
+        r.write(
+            "docs/boxes/l/l/bad-target.md",
+            "---\nentry_kind: task\ntitle: Bad target\nstatus: open\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\n**Rests on:** [[ghost-target]]\n",
+        );
+        // 3. `relation_cycle` (`cyc-a` -> `cyc-b` -> `cyc-a`)
+        r.write(
+            "docs/boxes/l/l/cyc-a.md",
+            "---\nentry_kind: task\ntitle: Cyc A\nstatus: open\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\n**Depends on:** [[cyc-b]]\n",
+        );
+        r.write(
+            "docs/boxes/l/l/cyc-b.md",
+            "---\nentry_kind: task\ntitle: Cyc B\nstatus: open\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\n**Depends on:** [[cyc-a]]\n",
+        );
+        // 4. `dependency_abandoned` (`open` depends_on `closed-dropped`)
+        r.write(
+            "docs/boxes/l/l/abandoned-waiter.md",
+            "---\nentry_kind: task\ntitle: Waiter\nstatus: open\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\n**Depends on:** [[closed-dropped]]\n",
+        );
+        // 5. `active_conflict` (two live `open` entries linked by `conflicts_with`; a `proposed` pair is clean)
+        r.write(
+            "docs/boxes/l/l/conf-1.md",
+            "---\nentry_kind: feature\ntitle: Conf 1\nstatus: open\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\n**Conflicts with:** [[conf-2]]\n",
+        );
+        r.write(
+            "docs/boxes/l/l/conf-2.md",
+            "---\nentry_kind: feature\ntitle: Conf 2\nstatus: open\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\nFeature 2.\n",
+        );
+        r.write(
+            "docs/boxes/l/l/prop-conf.md",
+            "---\nentry_kind: feature\ntitle: Prop\nstatus: proposed\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\n**Conflicts with:** [[conf-2]]\n",
+        );
+        // 6. `stale_supersession_cite` (`stale-citer` rests_on `old-feat` which is superseded by `new-feat`)
+        r.write(
+            "docs/boxes/l/l/old-feat.md",
+            "---\nentry_kind: feature\ntitle: Old\nstatus: done\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\nclosed: 2026-12-02\n---\n**Superseded by:** [[new-feat]]\n",
+        );
+        r.write(
+            "docs/boxes/l/l/new-feat.md",
+            "---\nentry_kind: feature\ntitle: New\nstatus: open\nstatus_since: 2026-12-02\n\
+             created: 2026-12-02\n---\nNew.\n",
+        );
+        r.write(
+            "docs/boxes/l/l/stale-citer.md",
+            "---\nentry_kind: task\ntitle: Stale citer\nstatus: open\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\n---\n**Rests on:** [[old-feat]]\n",
+        );
+
+        let (text, out) = r.check(false);
+        assert_eq!(out.code, 1, "{text}");
+        for expected_rule in [
+            "[shape.target_type]",
+            "[graph.broken_relation_target]",
+            "[dag.relation_cycle]",
+            "[dag.dependency_abandoned]",
+            "[conflict.active_conflict]",
+            "[drift.stale_supersession_cite]",
+        ] {
+            assert!(
+                text.contains(expected_rule),
+                "missing `{expected_rule}` in:\n{text}"
+            );
+        }
+        assert!(
+            !text.contains("prop-conf"),
+            "`proposed` conflict must not trigger `active_conflict`:\n{text}"
+        );
+
+        let (_, json_out) = r.check(true);
+        assert_eq!(json_out.code, 1);
+        let v: Value = serde_json::from_str(&json_out.stdout).unwrap();
+        let witnesses = v["graph_witnesses"].as_array().unwrap();
+        assert_eq!(witnesses.len(), 6, "{witnesses:?}");
     }
 }

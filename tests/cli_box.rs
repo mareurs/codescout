@@ -17213,3 +17213,164 @@ fn a_reaffirm_refused_on_a_spent_branch_is_made_again_on_the_target() {
         }
     }
 }
+
+/// Split a `codescout box ...` remedy line into argv tokens (respecting single quotes) after
+/// `codescout box `.
+fn parse_box_remedy_args(remedy: &str) -> Vec<String> {
+    let rest = remedy
+        .strip_prefix("codescout box ")
+        .unwrap_or_else(|| panic!("expected `codescout box ...` remedy, got: {remedy}"));
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_single = false;
+    for ch in rest.chars() {
+        match ch {
+            '\'' => in_single = !in_single,
+            ' ' | '\t' if !in_single => {
+                if !cur.is_empty() {
+                    args.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    assert!(!in_single, "unclosed quote in remedy: {remedy}");
+    if !cur.is_empty() {
+        args.push(cur);
+    }
+    args
+}
+
+#[test]
+fn kg_remedy_round_trip_executes_and_clears_inverse_token_frontmatter_ref_and_conflict_witnesses() {
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    let root = &fx.root;
+
+    // Box `a/bugs`: holds `bug-holder` which writes inverse `**Blocks:** [[task-target]]`.
+    std::fs::create_dir_all(root.join("docs/boxes/a/bugs")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/a/readme.md"),
+        "---\nkind: box\ntitle: A\n---\nBox A.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/a/bugs/readme.md"),
+        "---\nkind: collection\ntitle: Bugs\nlifetime: ledger\nentry_kinds: [bug]\n\
+         statuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBugs.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/a/bugs/bug-holder.md"),
+        "---\nentry_kind: bug\ntitle: Bug holder\nstatus: open\nstatus_since: 2026-12-01\n\
+         created: 2026-12-01\n---\n## Relations\n\n**Blocks:** [[task-target]]\n",
+    )
+    .unwrap();
+
+    // Box `c/cases`: target collection for `FrontmatterRef` fields (`case_one` scalar, `case_many` list).
+    std::fs::create_dir_all(root.join("docs/boxes/c/cases")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/c/readme.md"),
+        "---\nkind: box\ntitle: C\n---\nBox C.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/c/cases/readme.md"),
+        "---\nkind: collection\ntitle: Cases\nlifetime: ledger\nentry_kinds: [case]\n\
+         statuses: {open: open, done: terminal}\ninitial_status: open\n---\nCases.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/c/cases/case-valid.md"),
+        "---\nentry_kind: case\ntitle: Valid case\nstatus: open\nstatus_since: 2026-12-01\n\
+         created: 2026-12-01\n---\nValid.\n",
+    )
+    .unwrap();
+
+    // Standalone doc `docs/spec-doc.md` defining `## F-1 — one` (so `[[spec-doc:Z-99]]` is an undefined entry token).
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/spec-doc.md"), "# Spec\n\n## F-1 — one\n").unwrap();
+
+    // Box `b/tasks`: declares `depends_on: {to_types: [task]}` + `case_one` (`ref`) + `case_many` (`ref, many: true`).
+    // Holds `task-target` with:
+    //   (a) incoming inverse `**Blocks:** [[task-target]]` from `bug-holder` (breaching `depends_on.to_types: [task]`),
+    //   (b) broken `**Rests on:** [[spec-doc:Z-99]]` entry token citation,
+    //   (c) broken `case_one: case-ghost` AND `case_many: [case-valid, case-ghost]` frontmatter refs,
+    //   (d) `**Conflicts with:** [[task-peer]]` active conflict with live `task-peer`!
+    std::fs::create_dir_all(root.join("docs/boxes/b/tasks")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/b/readme.md"),
+        "---\nkind: box\ntitle: B\n---\nBox B.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/b/tasks/readme.md"),
+        "---\nkind: collection\ntitle: Tasks\nlifetime: ledger\nentry_kinds: [task]\n\
+         statuses: {open: open, done: terminal}\ninitial_status: open\n\
+         fields:\n  case_one: {type: ref, to: cases}\n  case_many: {type: ref, to: cases, many: true}\n\
+         relations:\n  depends_on:\n    to_types: [task]\n---\nTasks.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/b/tasks/task-peer.md"),
+        "---\nentry_kind: task\ntitle: Task peer\nstatus: open\nstatus_since: 2026-12-01\n\
+         created: 2026-12-01\n---\nPeer.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/b/tasks/task-target.md"),
+        "---\nentry_kind: task\ntitle: Task target\nstatus: open\nstatus_since: 2026-12-01\n\
+         created: 2026-12-01\ncase_one: case-ghost\ncase_many: [case-valid, case-ghost]\n---\n\
+         ## Relations\n\n\
+         **Conflicts with:** [[task-peer]]\n\n\
+         **Rests on:** [[spec-doc:Z-99]]\n",
+    )
+    .unwrap();
+
+    let out = boxed(&fx, &["b/tasks", "check", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected findings:\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let witnesses = report["graph_witnesses"].as_array().unwrap();
+    assert_eq!(
+        witnesses.len(),
+        5,
+        "expected all 5 witnesses (inverse shape, broken :Z-99 token, scalar ref, list ref, active conflict): {witnesses:?}"
+    );
+
+    // Execute EVERY exact `FailureWitness.remedy` command verbatim through `codescout box ...`!
+    for w in witnesses {
+        let remedy = w["remedy"].as_str().unwrap();
+        let owned_args = parse_box_remedy_args(remedy);
+        let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
+        let run_out = boxed(&fx, &arg_refs);
+        assert_eq!(
+            run_out.status.code(),
+            Some(0),
+            "remedy `{remedy}` failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&run_out.stdout),
+            String::from_utf8_lossy(&run_out.stderr)
+        );
+    }
+
+    // Re-run `codescout box b/tasks check --json` (and `a/bugs check --json`): 0 graph witnesses and exit 0!
+    for box_key in ["b/tasks", "a/bugs"] {
+        let after = boxed(&fx, &[box_key, "check", "--json"]);
+        let stdout_str = String::from_utf8_lossy(&after.stdout);
+        assert_eq!(
+            after.status.code(),
+            Some(0),
+            "`{box_key}` check must be completely clean after running emitted remedies:\n{stdout_str}"
+        );
+        let after_json: serde_json::Value = serde_json::from_slice(&after.stdout).unwrap();
+        assert_eq!(
+            after_json["graph_witnesses"].as_array().unwrap().len(),
+            0,
+            "{after_json}"
+        );
+    }
+}

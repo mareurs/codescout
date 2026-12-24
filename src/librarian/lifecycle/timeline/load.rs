@@ -1134,10 +1134,12 @@ mod tests {
         let alpha = AnchorTarget::Symbol {
             path: "src/x.rs".to_string(),
             name_path: "alpha".to_string(),
+            scope: crate::librarian::lifecycle::anchor::AnchorScope::Full,
         };
         let beta = AnchorTarget::Symbol {
             path: "src/x.rs".to_string(),
             name_path: "beta".to_string(),
+            scope: crate::librarian::lifecycle::anchor::AnchorScope::Full,
         };
         let gone = AnchorTarget::File {
             path: "src/none.txt".to_string(),

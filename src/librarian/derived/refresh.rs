@@ -47,23 +47,27 @@ use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use super::build::{
-    edge_dst_key, edge_kind, history_step, insert_problem, json_array, prepare, problem_row,
-    rebuild_from, reference_of_edge, store_layer, store_prepared, BuildInput, BuildReport,
-    ChangeCounts, FullReason, Parser, RefreshWork,
+    collection_readme_of, edge_dst_key, edge_kind, history_step, insert_problem, json_array,
+    prepare, problem_row, rebuild_from, reference_of_edge, store_layer, store_prepared, BuildInput,
+    BuildReport, ChangeCounts, CollectionKgFacts, CollectionReadmeFacts, FullReason, Parser,
+    Prepared, RefreshWork,
 };
 use super::changes::{plan, Base, RefreshPlan};
 use super::history;
-use super::incremental;
-use super::scan::{scan_commit, scan_paths, ScannedFile};
+use super::incremental::{self, CacheKey};
+use super::scan::{blob_text, scan_commit, scan_paths, ScannedFile};
 use super::worktree::{laid_over, stored_skips_match, Layer};
 use crate::librarian::identity::index::{defined_tokens, KeyIndex};
-use crate::librarian::identity::key::{key_of, Key};
+use crate::librarian::identity::key::{is_folder_index, key_of, Key};
 use crate::librarian::identity::repo_name::RepoName;
+use crate::librarian::lifecycle::layout::{place, Role};
+use crate::markdown::frontmatter;
 
 /// The tables whose rows each belong to one document, and the column that names it: a
 /// proportional write deletes the rows of the reread paths from each. `problem` is not here: its
 /// rows of one document are those whose `origin` is the document.
-const DOCUMENT_TABLES: [(&str, &str); 8] = [
+const DOCUMENT_TABLES: [(&str, &str); 9] = [
+    ("anchor", "src_rel_path"),
     ("document", "rel_path"),
     ("entry", "rel_path"),
     ("event", "rel_path"),
@@ -122,6 +126,8 @@ pub(super) fn refresh_between(
         .collect();
     let index_changed = index_input_changed(&stored.tokens, &reread, &paths);
     let prepared = prepare(conn, input, parser, true, files)?;
+    let collection_schemas =
+        resolve_collection_schemas(conn, input, parser, layer, &paths, &prepared)?;
     let mut tokens = stored.tokens;
     tokens.retain(|rel_path, _| !paths.contains(rel_path));
     tokens.extend(reread);
@@ -188,7 +194,14 @@ pub(super) fn refresh_between(
             .execute([rel_path])
             .with_context(|| format!("deleting the problem rows of {rel_path}"))?;
     }
-    store_prepared(&tx, &prepared, &index, false, &mut report)?;
+    store_prepared(
+        &tx,
+        &prepared,
+        &index,
+        &collection_schemas,
+        false,
+        &mut report,
+    )?;
     if index_changed {
         reresolve(&tx, &index, &mut report)
             .context("re-resolving the rows the key index decides")?;
@@ -447,6 +460,112 @@ fn reresolve(tx: &Connection, index: &KeyIndex, report: &mut BuildReport) -> any
         }
     }
     Ok(())
+}
+
+/// Resolve `collection_dir -> Option<CollectionKgFacts>` for every collection touched by
+/// `prepared`, combining reread readmes in `prepared` with unchanged stored readmes (read from
+/// `parse_cache`, or directly from layer/commit text without invoking `parser.parse` when the
+/// cache was cleared).
+fn resolve_collection_schemas(
+    conn: &Connection,
+    input: &BuildInput,
+    parser: &Parser,
+    layer: &Layer,
+    paths: &BTreeSet<String>,
+    prepared: &Prepared,
+) -> anyhow::Result<BTreeMap<String, Option<CollectionKgFacts>>> {
+    let needed_dirs: BTreeSet<String> = prepared
+        .documents
+        .iter()
+        .filter_map(|doc| match place(&doc.rel_path) {
+            Some(Ok(pl)) if matches!(pl.role, Role::Entry | Role::CollectionReadme) => {
+                Some(pl.collection_dir)
+            }
+            _ => None,
+        })
+        .collect();
+    if needed_dirs.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+
+    let mut candidates: Vec<(String, CollectionReadmeFacts)> = prepared
+        .documents
+        .iter()
+        .zip(&prepared.parsed)
+        .filter_map(|(doc, parsed)| {
+            let facts = parsed.products.collection_readme.as_ref()?;
+            needed_dirs
+                .contains(&facts.collection_dir)
+                .then(|| (doc.rel_path.clone(), facts.clone()))
+        })
+        .collect();
+
+    let rules_hash = incremental::rules_hash(&input.rules);
+    let layer_upserts: BTreeMap<&str, &str> = layer
+        .upserts
+        .iter()
+        .filter_map(|f| {
+            f.text
+                .as_ref()
+                .ok()
+                .map(|t| (f.rel_path.as_str(), t.as_str()))
+        })
+        .collect();
+
+    for dir in &needed_dirs {
+        let low = format!("{dir}/");
+        // `'0'` is ASCII 0x30, immediately after `'/'` (0x2F), bounding direct and nested children.
+        let high = format!("{dir}0");
+        let stored_readmes: Vec<(String, String)> = conn
+            .prepare_cached(
+                "SELECT rel_path, sha256 FROM document \
+                 WHERE rel_path >= ?1 AND rel_path < ?2 ORDER BY rel_path",
+            )?
+            .query_map(params![low, high], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()
+            .with_context(|| format!("reading stored readmes of {dir}"))?;
+        for (rel_path, sha256) in stored_readmes {
+            if paths.contains(&rel_path) || !is_folder_index(&rel_path) {
+                continue;
+            }
+            let Some(Ok(pl)) = place(&rel_path) else {
+                continue;
+            };
+            if pl.role != Role::CollectionReadme || &pl.collection_dir != dir {
+                continue;
+            }
+            let key = CacheKey {
+                sha256,
+                rel_path: rel_path.clone(),
+                rules_hash: rules_hash.clone(),
+                parser_version: parser.version.to_owned(),
+            };
+            let facts = match incremental::load(conn, &key)? {
+                Some(cached) => cached.collection_readme,
+                None => {
+                    let text = match layer_upserts.get(rel_path.as_str()) {
+                        Some(t) => Some((*t).to_owned()),
+                        None => blob_text(input.repo, input.commit, &rel_path)?,
+                    };
+                    let fm = text
+                        .as_deref()
+                        .and_then(|t| frontmatter::parse(t).ok())
+                        .and_then(|(fm, _)| fm);
+                    collection_readme_of(&rel_path, fm.as_ref())
+                }
+            };
+            if let Some(facts) = facts {
+                candidates.push((rel_path, facts));
+            }
+        }
+    }
+
+    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = BTreeMap::new();
+    for (_, facts) in candidates {
+        out.entry(facts.collection_dir).or_insert(facts.kg);
+    }
+    Ok(out)
 }
 
 /// The stored base: the `checkout` row's commit and digest and the `worktree_layer` rows,
@@ -1543,6 +1662,68 @@ mod tests {
         let mut derived = crate::librarian::derived::build::DERIVED_TABLES.to_vec();
         derived.sort();
         assert_eq!(covered, derived);
+    }
+
+    #[test]
+    fn editing_a_collection_readme_relations_or_ref_fields_reprojects_entries_proportionally() {
+        let base_readme = "---\ntitle: Comp\nlifetime: ledger\nentry_kinds: [fragment, feature]\n\
+            statuses: {current: open, dropped: terminal}\ninitial_status: current\n---\n";
+        let kg_readme = "---\ntitle: Comp\nlifetime: ledger\nentry_kinds: [fragment, feature]\n\
+            statuses: {current: open, dropped: terminal}\ninitial_status: current\n\
+            fields:\n  linked: {type: ref, to: comp}\n\
+            relations:\n  provides: {to_types: [feature]}\n---\n";
+        let frag =
+            "---\nentry_kind: fragment\ntitle: F1\nstatus: current\nstatus_since: 2026-12-01\n\
+            created: 2026-12-01\nlinked: feat-1\n---\n**Provides:** [[feat-1]]\n";
+        let feat =
+            "---\nentry_kind: feature\ntitle: Feat\nstatus: current\nstatus_since: 2026-12-01\n\
+            created: 2026-12-01\n---\nFeature.\n";
+        let bystander = "# Bystander\n\nUntouched prose.\n";
+
+        let f = fixture(&[
+            REPO_TOML,
+            ("docs/boxes/ce/comp/readme.md", base_readme),
+            ("docs/boxes/ce/comp/frag-1.md", frag),
+            ("docs/boxes/ce/comp/feat-1.md", feat),
+            ("docs/bystander.md", bystander),
+        ]);
+        let next = f.commit(
+            &[f.first],
+            &[
+                REPO_TOML,
+                ("docs/boxes/ce/comp/readme.md", kg_readme),
+                ("docs/boxes/ce/comp/frag-1.md", frag),
+                ("docs/boxes/ce/comp/feat-1.md", feat),
+                ("docs/bystander.md", bystander),
+            ],
+        );
+
+        let mut conn = open_in_memory().unwrap();
+        refresh_to(&mut conn, &f.repo, f.first);
+        // Before `readme.md` declares `provides` and `linked: {type: ref}`, `**Provides:**` is a
+        // `prose_cite` and `linked` produces no `frontmatter_ref` edge.
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT count(*) FROM edge WHERE canonical_rel IS NOT NULL"
+            ),
+            0
+        );
+
+        let report = refresh_to(&mut conn, &f.repo, next);
+        assert!(
+            matches!(report.work, RefreshWork::Incremental { reread: 3 }),
+            "{:?}",
+            report.work
+        );
+        assert_eq!(dump_all(&conn), fresh_dump(&f.repo, next));
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT count(*) FROM edge WHERE canonical_rel IN ('provides', 'linked')"
+            ),
+            2
+        );
     }
     /// The randomized test of E4b1-R3 and its model of a checkout; Unix only, for the symlinks.
     #[cfg(unix)]

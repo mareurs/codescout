@@ -276,6 +276,14 @@ pub(crate) async fn file_entry_in(
     if !clashes.is_empty() {
         return Err(NearDuplicate { matches: clashes }.into());
     }
+    let effective_status = entry
+        .status
+        .map(|raw| {
+            bx.schema
+                .status_named(raw)
+                .map_or(raw, |(target, _)| target)
+        })
+        .unwrap_or_else(|| bx.schema.initial_for(&kind));
     let title = format!("{:?}", entry.title);
     let write = StatusWrite {
         box_key: &bx.key,
@@ -284,11 +292,28 @@ pub(crate) async fn file_entry_in(
         entry: &title,
         entry_key: None,
         kind: &kind,
-        status: entry.status.unwrap_or_else(|| bx.schema.initial_for(&kind)),
+        status: effective_status,
         attach_via: None,
     };
     gate_status(door.root(), &bx.schema, &write, ctx.planned)
         .map_err(|r| refuse(r.reason, r.hint.unwrap_or_default()))?;
+    let box_addr = bx
+        .collection_dir
+        .strip_prefix("docs/boxes/")
+        .unwrap_or(&bx.key);
+    if let Err(witness) = crate::librarian::kg::hydrate::validate_entry_body_on_add(
+        door.root(),
+        box_addr,
+        &bx.schema,
+        entry.title,
+        &kind,
+        effective_status,
+        entry.body,
+        entry.fields,
+    ) {
+        let (reason, hint) = witness.to_reason_and_hint();
+        return Err(refuse(reason, hint));
+    }
     let mut created = match bx.entry_cap {
         Some(cap) if entry.body.trim().len() > cap as usize => {
             file_split(door, &bx, &kind, entry, cap, &live, ctx.fixed_stem).await?
@@ -462,13 +487,20 @@ fn near_entries(
     (clashes, related)
 }
 
-/// Whether two anchor targets (`path`, `path#symbol`, `doc.md#heading`) name overlapping text: the
-/// same file, and the same fragment or one of them on the whole file. Two decisions that anchor
-/// different symbols of one file do not overlap.
+/// Whether two anchor targets (`path`, `path#symbol`, `path#symbol@signature`, `doc.md#heading`,
+/// `doc.md#@segment`) name overlapping text: the same file, and the same normalized fragment or
+/// one of them on the whole file. Granularity scopes (`@signature`, `@contract`, `@proof`, `@full`)
+/// on the same symbol overlap.
 fn anchors_overlap(a: &str, b: &str) -> bool {
-    let split = |t: &str| match t.split_once('#') {
-        Some((path, fragment)) => (path.to_string(), Some(fragment.to_string())),
-        None => (t.to_string(), None),
+    let split = |t: &str| {
+        if let Ok(parsed) = crate::librarian::lifecycle::anchor::parse_target(t) {
+            (parsed.path().to_string(), parsed.fragment())
+        } else {
+            match t.split_once('#') {
+                Some((path, fragment)) => (path.to_string(), Some(fragment.to_string())),
+                None => (t.to_string(), None),
+            }
+        }
     };
     let ((pa, fa), (pb, fb)) = (split(a), split(b));
     pa == pb && (fa.is_none() || fb.is_none() || fa == fb)
@@ -519,12 +551,17 @@ async fn create_entry(
         .map_err(|e| naming_the_key_holder(bx, e))
 }
 
-/// The parts of `body` that a split cuts: the text before its first `## ` heading, then one
-/// `(heading text, section text)` per `## ` section. A section runs to the next `## ` heading and
-/// holds the deeper headings and any `# ` line under it, so the parts add up to the whole body. A
-/// heading inside a code fence is not a heading. `None` when the body has fewer than two `## `
-/// headings: a single section would give a child as big as the body.
-pub(crate) fn split_by_sections(body: &str) -> Option<(String, Vec<(String, String)>)> {
+pub(crate) struct SplitSections {
+    pub(crate) intro: String,
+    pub(crate) sections: Vec<(String, String)>,
+    pub(crate) relations_tail: Option<String>,
+}
+
+/// The parts of `body` that a split cuts: the text before its first `## ` heading, one
+/// `(heading text, section text)` per non-`Relations` `## ` section, and any `## Relations`
+/// section(s) preserved whole for the parent/index entry (never split into a `"Relations"` child).
+/// `None` when the body has fewer than two non-`Relations` `## ` headings.
+pub(crate) fn split_by_sections(body: &str) -> Option<SplitSections> {
     let lines: Vec<&str> = body.lines().collect();
     let cuts: Vec<HeadingInfo> = parse_all_headings(body)
         .into_iter()
@@ -538,18 +575,30 @@ pub(crate) fn split_by_sections(body: &str) -> Option<(String, Vec<(String, Stri
         format!("{}\n", text.trim())
     };
     let intro = text_of(0, cuts[0].line - 1);
-    let sections = cuts
-        .iter()
-        .enumerate()
-        .map(|(i, cut)| {
-            let end = cuts.get(i + 1).map_or(lines.len(), |next| next.line - 1);
-            let title = strip_inline_formatting(cut.text.trim_start_matches('#'))
-                .trim()
-                .to_string();
-            (title, text_of(cut.line, end))
-        })
-        .collect();
-    Some((intro, sections))
+    let mut sections = Vec::new();
+    let mut relations_blocks = Vec::new();
+    for (i, cut) in cuts.iter().enumerate() {
+        let end = cuts.get(i + 1).map_or(lines.len(), |next| next.line - 1);
+        let title = strip_inline_formatting(cut.text.trim_start_matches('#'))
+            .trim()
+            .to_string();
+        if cut.text.trim_end() == crate::librarian::text::link_text::RELATIONS_HEADING
+            || title.eq_ignore_ascii_case("relations")
+        {
+            relations_blocks.push(text_of(cut.line - 1, end));
+        } else {
+            sections.push((title, text_of(cut.line, end)));
+        }
+    }
+    if sections.len() < 2 {
+        return None;
+    }
+    let relations_tail = (!relations_blocks.is_empty()).then(|| relations_blocks.join("\n"));
+    Some(SplitSections {
+        intro,
+        sections,
+        relations_tail,
+    })
 }
 
 /// The refusal of a split that failed after it wrote: it names every key written so far. Before the
@@ -590,7 +639,12 @@ async fn file_split(
     let over = |what: String, n: usize| {
         format!("{what} is {n} B and box `{key}` caps an entry at {cap} B")
     };
-    let Some((intro, sections)) = split_by_sections(entry.body) else {
+    let Some(SplitSections {
+        intro,
+        sections,
+        relations_tail,
+    }) = split_by_sections(entry.body)
+    else {
         return Err(refuse(
             over("the body".to_string(), entry.body.trim().len()),
             "split it: file each part with add and link them from one index entry, or add `## ` \
@@ -703,12 +757,16 @@ async fn file_split(
         }
         seen.push((wanted, child_key, format!("the section `{title}`")));
     }
+    let relations_extra = relations_tail
+        .as_ref()
+        .map_or(0, |s| "\n\n".len() + s.trim().len());
     let estimate = intro.len()
         + "\n\n## Parts\n\n".len()
         + sections
             .iter()
             .map(|(t, _)| 2 * t.len() + 24)
-            .sum::<usize>();
+            .sum::<usize>()
+        + relations_extra;
     if estimate > cap as usize {
         return Err(refuse(
             format!(
@@ -739,7 +797,12 @@ async fn file_split(
             )
         })
         .collect();
-    let index_body = format!("{}\n\n## Parts\n\n{parts}", intro.trim_end());
+    let mut index_body = format!("{}\n\n## Parts\n\n{parts}", intro.trim_end());
+    if let Some(rel_sec) = relations_tail {
+        index_body.push('\n');
+        index_body.push_str(rel_sec.trim());
+        index_body.push('\n');
+    }
     let mut index = create_entry(door, bx, kind, entry.title, &index_body, entry, fixed_stem)
         .await
         .map_err(|e| after_writes(&keys, e))?;
@@ -1373,7 +1436,7 @@ pub(crate) async fn box_edit_all(
 }
 
 /// Writes `change` of the whole body of the live entry titled `subject` (its frontmatter is not
-/// touched).
+/// touched), checking closed-world Knowledge Graph constraints before writing.
 pub(crate) async fn box_rewrite(
     door: &dyn DocDoor,
     box_key: &str,
@@ -1382,7 +1445,37 @@ pub(crate) async fn box_rewrite(
 ) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Write).await?;
     let entry = find_entry(&bx, subject)?;
-    let bytes = rewrite(door, &bx, &entry, None, change).await?;
+    let root = door.root().to_path_buf();
+    let box_addr = bx
+        .collection_dir
+        .strip_prefix("docs/boxes/")
+        .unwrap_or(&bx.key)
+        .to_owned();
+    let schema = bx.schema.clone();
+    let entry_key = entry_key_of(&entry.path);
+    let entry_kind = entry.kind.clone();
+    let entry_status = entry.status.clone();
+    let is_live = entry.live;
+    let bytes = rewrite(door, &bx, &entry, None, move |body| {
+        let next = change(body)?;
+        if is_live {
+            if let Err(witness) = crate::librarian::kg::hydrate::validate_body_rewrite_on_edit(
+                &root,
+                &box_addr,
+                &schema,
+                &entry_key,
+                &entry_kind,
+                &entry_status,
+                body,
+                &next,
+            ) {
+                let (reason, hint) = witness.to_reason_and_hint();
+                return Err(refuse(reason, hint));
+            }
+        }
+        Ok(next)
+    })
+    .await?;
     Ok(written(&bx, &entry, Some(bytes)))
 }
 /// Sets the `title`, the declared `fields` and the `status` of the live entry titled `subject`, without
@@ -1422,10 +1515,32 @@ pub(crate) async fn box_set_with_tags(
     tags: Option<&[String]>,
     planned: &[PlannedFile],
 ) -> Result<Value> {
-    if title.is_none() && fields.is_empty() && status.is_none() && tags.is_none() {
+    box_set_with_tags_and_relations(
+        door, box_key, subject, title, fields, status, tags, None, planned,
+    )
+    .await
+}
+
+/// [`box_set_with_tags`] that also applies structural `## Relations` edits (`--rel` / `--unrel`)
+/// in the same single atomic `doc(update)` call.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn box_set_with_tags_and_relations(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    title: Option<&str>,
+    fields: &serde_json::Map<String, Value>,
+    status: Option<&str>,
+    tags: Option<&[String]>,
+    relations: Option<&crate::librarian::kg::hydrate::PreparedRelationEdits>,
+    planned: &[PlannedFile],
+) -> Result<Value> {
+    let has_relations = relations.is_some_and(|r| !r.adds.is_empty() || !r.removes.is_empty());
+    if title.is_none() && fields.is_empty() && status.is_none() && tags.is_none() && !has_relations
+    {
         return Err(refuse(
-            "nothing to change: neither a title, a field, a status nor a tag was given",
-            "give `title`, `status`, or `fields` such as {\"confidence\": \"medium\"}; `null` deletes a field; `--tag T` and `--untag T` change the tags",
+            "nothing to change: neither a title, a field, a status, a tag nor a relation was given",
+            "give `title`, `status`, `fields` such as {\"confidence\": \"medium\"}, `--tag T` / `--untag T`, or `--rel R=K` / `--unrel R=K`",
         ));
     }
     let bx = open_box(door, box_key, Opening::Write).await?;
@@ -1494,6 +1609,62 @@ pub(crate) async fn box_set_with_tags(
             ));
         }
     }
+
+    let mut new_body_opt: Option<String> = None;
+    let mut new_bytes: Option<usize> = None;
+    if let Some(rel_edits) = relations.filter(|r| !r.adds.is_empty() || !r.removes.is_empty()) {
+        let old_body = match door
+            .call(json!({ "action": "get", "id": entry.id, "full": true }))
+            .await
+        {
+            Ok(got) => {
+                if got.get("overflow").is_some_and(|o| !o.is_null()) {
+                    return Err(refuse(
+                        format!(
+                            "the entry {} is longer than `doc` returns in one read, so it cannot be rewritten here",
+                            entry.path
+                        ),
+                        "split the entry before editing its relations",
+                    ));
+                }
+                got["body"]
+                    .as_str()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "doc(get) returned no body for {}: {}",
+                            entry.path,
+                            got["body_error"]
+                        )
+                    })?
+                    .to_owned()
+            }
+            Err(_err) if gitignored => {
+                let raw = std::fs::read_to_string(&entry.path)?;
+                let (_, body) = crate::markdown::frontmatter::parse(&raw)?;
+                body.to_owned()
+            }
+            Err(err) => return Err(err),
+        };
+        let spliced =
+            crate::librarian::kg::hydrate::apply_relation_edits_to_body(&old_body, rel_edits)?;
+        let len = spliced.trim().len();
+        if let Some(cap) = bx.entry_cap {
+            if len > cap as usize && len > old_body.trim().len() {
+                return Err(refuse(
+                    format!(
+                        "the change would make the entry `{}` {len} B, and box `{box_key}` caps an entry at {cap} B",
+                        entry.path
+                    ),
+                    "move a section to a new entry with add, and link it from this one",
+                ));
+            }
+        }
+        new_bytes = Some(len);
+        if spliced != old_body {
+            new_body_opt = Some(spliced);
+        }
+    }
+
     let mut patch = json!({});
     if let Some(title) = title {
         patch["title"] = json!(title);
@@ -1507,34 +1678,60 @@ pub(crate) async fn box_set_with_tags(
     if let Some(tags) = tags {
         patch["tags"] = json!(tags);
     }
-    let updated = match door
-        .call(json!({ "action": "update", "id": entry.id, "patch": patch }))
-        .await
-    {
-        Ok(updated) => updated,
-        Err(err) => {
-            if gitignored {
-                set_gitignored_entry(
-                    door.root(),
-                    Path::new(&entry.path),
-                    title,
-                    fields,
-                    status,
-                    tags,
-                )
-                .map_err(|e| naming_the_declared(&bx, e))?
-            } else {
-                return Err(naming_the_declared(&bx, err));
+    if let Some(body_text) = &new_body_opt {
+        patch["body"] = json!(body_text);
+    }
+
+    let updated = if patch.as_object().is_some_and(serde_json::Map::is_empty) {
+        // Idempotent relation edit (for example adding a relation already present, or removing one
+        // already absent) with no frontmatter changes: no disk write required.
+        json!({})
+    } else {
+        let mut req = json!({ "action": "update", "id": entry.id, "patch": patch });
+        if new_body_opt.is_some() {
+            req["force"] = json!(true);
+        }
+        match door.call(req).await {
+            Ok(updated) => updated,
+            Err(err) => {
+                if gitignored {
+                    set_gitignored_entry(
+                        door.root(),
+                        Path::new(&entry.path),
+                        title,
+                        fields,
+                        status,
+                        tags,
+                        new_body_opt.as_deref(),
+                    )
+                    .map_err(|e| naming_the_declared(&bx, e))?
+                } else {
+                    return Err(naming_the_declared(&bx, err));
+                }
             }
         }
     };
-    let mut answer = written(&bx, &entry, None);
+
+    let mut answer = written(&bx, &entry, new_bytes);
     if let Some(status) = status {
         answer["status"] = json!(status);
     }
-    // A `ref` value read as a bare key, as `doc(update)` names it.
-    if !updated["understood"].is_null() {
-        answer["understood"] = updated["understood"].clone();
+    let mut all_understood: Vec<String> = updated["understood"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if let Some(rel_edits) = relations {
+        for note in &rel_edits.understood {
+            if !all_understood.contains(note) {
+                all_understood.push(note.clone());
+            }
+        }
+    }
+    if !all_understood.is_empty() {
+        answer["understood"] = json!(all_understood);
     }
     Ok(answer)
 }
@@ -2175,12 +2372,21 @@ fn set_gitignored_entry(
     fields: &serde_json::Map<String, Value>,
     status: Option<&str>,
     tags: Option<&[String]>,
+    new_body: Option<&str>,
 ) -> Result<Value> {
     let rel = path
         .strip_prefix(root)
         .map(crate::util::fs::to_forward_slash)
         .map_err(|_| anyhow::anyhow!("entry path is outside project root: {}", path.display()))?;
-    let raw = std::fs::read_to_string(path)?;
+    let mut raw = std::fs::read_to_string(path)?;
+    if let Some(body_text) = new_body {
+        raw = crate::markdown::frontmatter::replace_body(&raw, body_text)
+            .unwrap_or_else(|| body_text.to_owned());
+    }
+    if title.is_none() && fields.is_empty() && status.is_none() && tags.is_none() {
+        write_entry_atomically(path, &raw)?;
+        return Ok(json!({}));
+    }
     let extra: Option<BTreeMap<String, Value>> =
         (!fields.is_empty()).then(|| fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
     let today = chrono::Utc::now().date_naive();
@@ -6631,5 +6837,55 @@ mod tests {
             err.contains("artifact semantic search backend unavailable"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn anchors_overlap_normalizes_symbol_granularity_scopes() {
+        assert!(anchors_overlap(
+            "src/lib.rs#init",
+            "src/lib.rs#init@signature"
+        ));
+        assert!(anchors_overlap(
+            "src/lib.rs#init@contract",
+            "src/lib.rs#init@proof"
+        ));
+        assert!(anchors_overlap("src/lib.rs", "src/lib.rs#init@signature"));
+        assert!(!anchors_overlap(
+            "src/lib.rs#init@signature",
+            "src/lib.rs#other@signature"
+        ));
+        assert!(anchors_overlap(
+            "docs/spec.md#@seg-a",
+            "docs/spec.md#@seg-a"
+        ));
+        assert!(!anchors_overlap(
+            "docs/spec.md#@seg-a",
+            "docs/spec.md#seg-a"
+        ));
+    }
+
+    #[test]
+    fn split_by_sections_preserves_relations_heading_for_parent_index_entry() {
+        let body = "Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\npart b\n\n## Relations\n\n**Depends on:** [[dep-1]]\n";
+        let SplitSections {
+            intro,
+            sections,
+            relations_tail: rel_tail,
+        } = split_by_sections(body).expect("2 real sections");
+        assert_eq!(intro, "Intro.\n");
+        let titles: Vec<&str> = sections.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Alpha", "Beta"],
+            "Relations must not become a child entry"
+        );
+        assert_eq!(
+            rel_tail.as_deref(),
+            Some("## Relations\n\n**Depends on:** [[dep-1]]\n")
+        );
+
+        // Only 1 real section + `## Relations` cannot split into `< 2` child entries.
+        let one_sec = "Intro.\n\n## Only\n\npart\n\n## Relations\n\n**Depends on:** [[dep-1]]\n";
+        assert!(split_by_sections(one_sec).is_none());
     }
 }

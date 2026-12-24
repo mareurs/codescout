@@ -209,6 +209,8 @@ struct AddArgs {
     json: Option<String>,
     /// Each `--<field> V` of a declared field, as the value the entry gets.
     fields: Map<String, Value>,
+    /// Structural relations from `--rel` and ergonomic relation shorthands (`(raw_rel, raw_target)`).
+    relations: Vec<(String, String)>,
 }
 impl AddArgs {
     /// The input `add` reads: JSON comes from stdin when a bare `-` was given, or when no JSON
@@ -769,6 +771,11 @@ fn add_args(
                         "`--field` requires a declared field as `--<field> <value>` (declared: {})",
                         names.join(", ")
                     ));
+                } else if let Some((_, raw_rel, raw_target, used)) =
+                    crate::librarian::kg::hydrate::parse_rel_cli_arg(args, i, false)?
+                {
+                    a.relations.push((raw_rel, raw_target));
+                    i += used;
                 } else {
                     rest.push(arg);
                     i += 1;
@@ -909,7 +916,8 @@ fn inline_hint(src: &Source<'_>, field: &str, source: &str) -> Option<String> {
 }
 
 /// The keys an entry object of `add` may hold.
-const ENTRY_KEYS: &str = "entry_kind (or kind), title, body, status, fields, tags, distinct_from";
+const ENTRY_KEYS: &str =
+    "entry_kind (or kind), title, body, status, fields, tags, distinct_from, relations";
 
 /// The entry `add` files, as its input gave it.
 #[derive(Debug, Clone, PartialEq)]
@@ -920,6 +928,8 @@ struct AddEntry {
     status: Option<String>,
     fields: Option<Value>,
     tags: Vec<String>,
+    /// Structural relations `(raw_rel, raw_target)` from JSON `relations` and `--rel` / shorthands.
+    relations: Vec<(String, String)>,
     /// The `--anchor` targets; only an entry of a kind the box anchors takes them.
     anchors: Vec<String>,
     /// The keys of live entries this one is declared different from (`distinct_from` of the JSON).
@@ -931,7 +941,7 @@ struct AddEntry {
 }
 
 /// The keys an entry object of `add` may hold, as [`ENTRY_KEYS`] lists them.
-const ENTRY_KEY_NAMES: [&str; 8] = [
+const ENTRY_KEY_NAMES: [&str; 9] = [
     "entry_kind",
     "kind",
     "title",
@@ -940,6 +950,7 @@ const ENTRY_KEY_NAMES: [&str; 8] = [
     "fields",
     "tags",
     "distinct_from",
+    "relations",
 ];
 
 /// A declared field, or `revisit_by` or `revisit_when`, given at the top level of the object of
@@ -1056,6 +1067,11 @@ fn entry_of(
             "`distinct_from` must be an array of entry keys, such as [\"2026-11-01-the-other\"]",
         )),
     };
+    let relations = match obj.get("relations") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => crate::librarian::kg::hydrate::parse_json_relation_map(v, "relations")
+            .map_err(Refusal::new)?,
+    };
     Ok(AddEntry {
         kind,
         title: title.trim().to_string(),
@@ -1063,6 +1079,7 @@ fn entry_of(
         status,
         fields,
         tags,
+        relations,
         anchors: Vec::new(),
         distinct_from,
         attach: Vec::new(),
@@ -1089,6 +1106,7 @@ fn parse(
             entry.tags.push(tag);
         }
     }
+    entry.relations.extend(a.relations);
     entry.anchors = a.anchors;
     if !a.attach.is_empty() {
         entry.attach = super::files::check_sources(root, &a.attach)?;
@@ -1556,6 +1574,8 @@ async fn file(
     // Read before the entry is filed, as a script verb's run does: the files of the box folder
     // before (a created file must be new) and its commit rule. A box that cannot be loaded is
     // `file_entry`'s refusal to word.
+    let mut entry_template: Option<String> = None;
+    let mut resolved_address: Option<String> = None;
     let plan = match load_collection(root, key) {
         Ok(loaded) => {
             // No body asks for the readme's entry template; a box without one has nothing to give.
@@ -1567,6 +1587,8 @@ async fn file(
                     )),
                 );
             }
+            entry_template = loaded.template.clone();
+            resolved_address = Some(loaded.address.to_string());
             let schema = loaded
                 .tree
                 .collections
@@ -1672,6 +1694,70 @@ async fn file(
             }
         }
     }
+    let mut rel_understood: Vec<String> = Vec::new();
+    if let (Some((_, schema, _)), Some(kind)) = (&plan, kind.as_deref()) {
+        if !entry.relations.is_empty() || !schema.relations.is_empty() {
+            if !entry.relations.is_empty() && entry.body.trim().is_empty() {
+                entry.body = entry_template.unwrap_or_default();
+            }
+            let effective_status = entry
+                .status
+                .as_deref()
+                .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target))
+                .unwrap_or_else(|| schema.initial_for(kind));
+            let box_addr = resolved_address.as_deref().unwrap_or(key);
+            match crate::librarian::kg::hydrate::validate_and_apply_relations_on_add(
+                root,
+                box_addr,
+                schema,
+                &entry.title,
+                kind,
+                effective_status,
+                &entry.body,
+                &entry.relations,
+            ) {
+                Ok((spliced_body, notes)) => {
+                    entry.body = spliced_body;
+                    rel_understood = notes;
+                }
+                Err(witness) => {
+                    let (w_reason, w_hint) = witness.to_reason_and_hint();
+                    let refusal = super::files::with_gitignore_note(
+                        Refusal {
+                            reason: w_reason,
+                            hint: Some(w_hint),
+                        },
+                        key,
+                        gitignore_added,
+                        super::files::gitignore_dirty(root, gitignore_added),
+                        &guard,
+                    );
+                    if let Some(setup) = &readme_setup {
+                        let dir = setup.rel.strip_suffix("/readme.md").unwrap_or(&setup.rel);
+                        if let Err(why) = update_readme(door, dir, &setup.undo).await {
+                            rec.note_written(&setup.rel);
+                            let mut out = refused(
+                                json,
+                                &Refusal {
+                                    reason: format!(
+                                        "{}; the readme {} keeps its changes ({}) because putting it back failed: {}",
+                                        refusal.reason,
+                                        setup.rel,
+                                        setup.changes.join("; "),
+                                        one_line(&why)
+                                    ),
+                                    hint: refusal.hint,
+                                },
+                            );
+                            out.code = 1;
+                            return out;
+                        }
+                    }
+                    return refused(json, &refusal);
+                }
+            }
+        }
+    }
     let entry = &entry;
     let new = NewBoxEntry {
         kind: entry.kind.as_deref(),
@@ -1700,7 +1786,7 @@ async fn file(
         )
         .await
     };
-    let created = match filed {
+    let mut created = match filed {
         Ok(created) => created,
         Err(e) => {
             let mut refusal = refusal_of(e);
@@ -1754,6 +1840,21 @@ async fn file(
             return refused(json, &refusal);
         }
     };
+    if !rel_understood.is_empty() {
+        let mut combined: Vec<String> = created["understood"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        for note in rel_understood {
+            if !combined.contains(&note) {
+                combined.push(note);
+            }
+        }
+        created["understood"] = json!(combined);
+    }
     // A `doc(create)` answer may name the file by `abs_path`; the derived path of an opted-in
     // checkout names it by its git-root-relative `rel_path` only (E4c-2): `created_path` reads
     // either.
@@ -4522,7 +4623,7 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(
             out.stdout,
-            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, tags, distinct_from\n"
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, tags, distinct_from, relations\n"
         );
         assert!(door.calls().is_empty(), "nothing is filed");
     }
@@ -10330,5 +10431,254 @@ mod tests {
             main_before,
             "the main checkout is as it was"
         );
+    }
+
+    #[tokio::test]
+    async fn add_splices_relations_normalizes_aliases_and_enforces_closed_world_shapes() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [fragment, feature]\n\
+             statuses: {draft: open, current: open, done: terminal}\ninitial_status: draft\n\
+             relations:\n  provides:\n    to_types: [feature]\n    to_status: [current]\n    min: 1\n    max: 1\n    when_status: [current]\n---\n\
+             ## Entry template\n\n**Holds:** piece summary\n",
+        );
+        r.write(
+            "docs/boxes/k/k/feat-live.md",
+            "---\nentry_kind: feature\ntitle: Live feat\nstatus: current\nstatus_since: 2026-11-20\ncreated: 2026-11-20\n---\nLive.\n",
+        );
+        r.write(
+            "docs/boxes/k/k/feat-two.md",
+            "---\nentry_kind: feature\ntitle: Second feat\nstatus: current\nstatus_since: 2026-11-20\ncreated: 2026-11-20\n---\nSecond.\n",
+        );
+        r.write(
+            "docs/boxes/k/k/feat-draft.md",
+            "---\nentry_kind: feature\ntitle: Draft feat\nstatus: draft\nstatus_since: 2026-11-20\ncreated: 2026-11-20\n---\nDraft.\n",
+        );
+        let door = FakeDoor::new(&r);
+
+        // 1. Guard: unknown relation refused with FailureWitness and 0 writes.
+        let (bad_rel, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Bad rel",
+                "--kind",
+                "fragment",
+                "--rel",
+                "made_up=feat-live",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(bad_rel.code, 2, "{bad_rel:?}");
+        assert!(
+            bad_rel.stdout.contains("[ontology.unknown_relation]")
+                && bad_rel.stdout.contains("remedy: codescout box"),
+            "{}",
+            bad_rel.stdout
+        );
+        assert!(door.calls().is_empty());
+
+        // 2. Guard: missing target key refused with FailureWitness and 0 writes.
+        let (missing_target, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Missing target",
+                "--kind",
+                "fragment",
+                "--depends-on",
+                "no-such-key",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(missing_target.code, 2, "{missing_target:?}");
+        assert!(
+            missing_target
+                .stdout
+                .contains("[graph.broken_relation_target]")
+                && missing_target.stdout.contains("remedy: codescout box"),
+            "{}",
+            missing_target.stdout
+        );
+        assert!(door.calls().is_empty());
+
+        // 3. Guard: `when_status: [current]` requires `min: 1` `provides` -> refused without it,
+        //    while `status: draft` is exempt from `when_status: [current]`.
+        let (min_breach, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Needs provides",
+                "--kind",
+                "fragment",
+                "--status",
+                "current",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(min_breach.code, 2, "{min_breach:?}");
+        assert!(
+            min_breach.stdout.contains("[shape.min_count]"),
+            "{}",
+            min_breach.stdout
+        );
+        assert!(door.calls().is_empty());
+
+        // 4. Guard: `to_status: [current]` refuses `feat-draft`, and `max: 1` refuses 2 targets.
+        let (status_breach, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Wrong target status",
+                "--kind",
+                "fragment",
+                "--status",
+                "current",
+                "--rel",
+                "provides=feat-draft",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(status_breach.code, 2, "{status_breach:?}");
+        assert!(
+            status_breach.stdout.contains("[shape.target_status]"),
+            "{}",
+            status_breach.stdout
+        );
+
+        let (max_breach, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Too many provides",
+                "--kind",
+                "fragment",
+                "--status",
+                "current",
+                "--rel",
+                "provides=feat-live",
+                "--rel",
+                "provides",
+                "feat-two",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(max_breach.code, 2, "{max_breach:?}");
+        assert!(
+            max_breach.stdout.contains("[shape.max_count]"),
+            "{}",
+            max_breach.stdout
+        );
+        assert!(door.calls().is_empty());
+
+        // 5. Positive: valid `--rel provides=feat-live` + alias `--waits-on feat-two` succeeds in 1
+        //    create call, expands `## Entry template`, splices canonical `## Relations`, and prints
+        //    one `understood:` line for the `waits_on` alias!
+        let (ok, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Good fragment",
+                "--kind",
+                "fragment",
+                "--status",
+                "current",
+                "--rel",
+                "provides=feat-live",
+                "--waits-on",
+                "feat-two",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(ok.code, 0, "{ok:?}");
+        assert_eq!(door.calls().len(), 1, "one atomic create call");
+        assert!(
+            ok.stdout
+                .contains("understood: waits_on: read as depends_on (**Depends on:**)"),
+            "{}",
+            ok.stdout
+        );
+        let key = ok.stdout.lines().next().unwrap();
+        let written =
+            std::fs::read_to_string(r.path().join(format!("docs/boxes/k/k/{key}.md"))).unwrap();
+        assert!(written.contains("**Holds:** piece summary"), "{written}");
+        assert!(
+            written.contains(
+                "## Relations\n\n**Depends on:** [[feat-two]]\n\n**Provides:** [[feat-live]]\n"
+            ),
+            "{written}"
+        );
+
+        // 6. `status_aliases` on `add --status <alias>` resolves before checking `when_status`,
+        //    AND inverse `--blocks <target>` catches a shape breach on `<target>` at write time!
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\nkind: collection\ntitle: K\nlifetime: ledger\nentry_kinds: [fragment, feature]\n\
+             statuses: {draft: open, current: open, done: terminal}\n\
+             status_aliases: {live_alias: current}\n\
+             initial_status: draft\n\
+             relations:\n  provides:\n    to_types: [feature]\n    min: 1\n    when_status: [current]\n  depends_on:\n    to_types: [feature]\n---\n\
+             ## Entry template\n\n**Holds:** piece summary\n",
+        );
+        let door_alias = FakeDoor::new(&r);
+        let (alias_min, _) = add_through(
+            &door_alias,
+            &[
+                "--title",
+                "Alias triggers when_status",
+                "--kind",
+                "fragment",
+                "--status",
+                "live_alias",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(alias_min.code, 2, "{alias_min:?}");
+        assert!(
+            alias_min.stdout.contains("[shape.min_count]"),
+            "{}",
+            alias_min.stdout
+        );
+
+        // Adding a `fragment` with `--blocks feat-live` materializes `feat-live --depends_on--> new_fragment`,
+        // breaching `depends_on: {to_types: [feature]}` on `feat-live`!
+        let (inv_breach, _) = add_through(
+            &door_alias,
+            &[
+                "--title",
+                "Inverse shape breach",
+                "--kind",
+                "fragment",
+                "--status",
+                "draft",
+                "--blocks",
+                "feat-live",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(inv_breach.code, 2, "{inv_breach:?}");
+        assert!(
+            inv_breach.stdout.contains("[shape.target_type]"),
+            "{}",
+            inv_breach.stdout
+        );
+        assert!(door_alias.calls().is_empty());
     }
 }
