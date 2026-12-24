@@ -8,7 +8,7 @@ anchors:
 - src/librarian/tools/mod.rs sha256:cd53094e4a3a94181991c70bb5c9e835896db87ada51d560de712ecc0e997a6e
 - src/tools/guide.rs sha256:350a23d99c9d3b9a8a17915d52b17b51710b14bbd8053e6b845653ffa2e0c2aa
 - src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
-- src/main.rs sha256:8dd2624777298cca28d432b990fd93822a6627d34368d6f18f501ca80a3db777
+- src/main.rs sha256:ee7777768d969f32af1a1a624281c508b2eb619eace03f38f95ccf6edb32a7d7
 - src/cli/call.rs sha256:310f5f302dfbbdf9fc2992c36046ad69cee9bb83a77e21cc85076058a1ce47d9
 created: 2026-12-21
 entry_kind: memory
@@ -17,6 +17,7 @@ log:
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-24 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-24 in-force confirmed codescout:cb384926-e0ac-4483-bc59-6cb4d7e05c58'
 revisit_by: 2027-03-21
 status_since: 2026-12-24
 ---
@@ -63,3 +64,5 @@ The user plans to decrease codescout's MCP tool surface and make the harness lig
 2026-12-23: Audited `Cargo.toml` (`0.15.0`), `src/server.rs` (`8249fff13`, `de6f615ee`, `ec3fc013c`), `src/librarian/tools/mod.rs` (`1f18709ee` `.gitignore` exact-line remedy wording), `src/main.rs` (`e8299856c` `operator-rules compile --force`, `c9f6f6b16`/`4ce530caa` box `target`/`relayout`/`merge-entry`), and `src/cli/call.rs` (`de6f615ee`, `CALLABLE_TOOLS`/`SERVER_CALLABLE` unchanged): all claims hold.
 
 2026-12-24: Audited `6d6b06ddd` and review follow-up (`src/main.rs` scoped `--client` door label option via `lift_door_client` and `src/cli/call.rs` `CallRecord` `client_name` / Codex `usage_session_id` forwarding): `CALLABLE_TOOLS`, `SERVER_CALLABLE`, and all CLI/server overview claims hold.
+
+2026-12-24: Knowledge Graph Slices 1-4 added the core box graph verb and KG flags in src/main.rs while keeping the box CLI, versioned JSON read contract, and stack intact. Overview holds; anchors re-hashed.

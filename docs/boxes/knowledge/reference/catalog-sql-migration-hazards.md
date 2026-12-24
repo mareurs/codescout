@@ -7,14 +7,15 @@ anchors:
 - src/librarian/reindex_progress.rs sha256:6ef4a4e4caca6950fc08b01243708556d69154dfd093771d7e2829904f60d9f9
 - docs/issues/archive/2026-07-17-like-escape-idiom-duplicated-no-shared-helper.md sha256:9a0f45bddaffbbc8f6769b811861d76d40d26f405392914068b2e6e4574198dd
 - src/librarian/util.rs sha256:2fe7fc71173b6b7b6eb6ed9b210ed1c5453c810632ff7c5617d90640f2b177eb
-- src/librarian/derived/schema.rs sha256:b0ec4c1dc22b4e1906d198fefce306203b4df6a21bb54f154939616f2af38a78
+- src/librarian/derived/schema.rs sha256:37f4c401dca38106223a8752ec9e39c3a0990538d10e37627ac624099947f59c
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 - '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-24 in-force confirmed codescout:cb384926-e0ac-4483-bc59-6cb4d7e05c58'
 revisit_by: 2027-03-14
-status_since: 2026-12-13
+status_since: 2026-12-24
 ---
 
 **Moved from the topic `catalog-sql-hazards` on 2026-12-14.**
@@ -95,3 +96,11 @@ through native `Bash` is invisible to it, so a task that ran entirely on shell t
 as *zero activity* — indistinguishable from a task that did nothing. When a brief names
 `usage.db` as the audit path for host-safety, substitute target-side forensics instead:
 `git log` and `git reflog` on the remote checkout, and the `Session-Id:` trailers of its commits.
+
+## Reaffirmed
+
+2026-12-24: Knowledge Graph Slice 1 bumped derived.db SCHEMA_VERSION from 5 to 6 (adding edge origin/canonical_rel and anchor table) via init_schema drop-and-rebuild with zero table-copy migrations. All SQL & migration rules hold; anchors re-hashed.
+
+## Relations
+
+**Relates to:** [[2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and]]
