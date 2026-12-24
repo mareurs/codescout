@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: Python script runner, the boxes and the ledger refactoring
+closed: 2026-12-24
 created: 2026-12-13
 entry_kind: stream
 log:
 - '2026-12-13 open created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-status_since: 2026-12-13
+- '2026-12-24 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 **Moved from the memory topic `research/python-script-runner-state-20261117` on 2026-12-14.** Its heading was: Python script runner, the boxes and the ledger refactoring: state (updated 2026-11-19 afternoon; read this first after a compaction).
@@ -73,3 +75,7 @@ Controller session `305b2f32-c048-42f9-a16d-0fdd4ef56073` (profile `.claude`, re
 - A fix that stays red after you made the expected change means the model was wrong: measure before adding more code. Here `sh -c "git commit"` execs git, so tokio's `kill_on_drop` SIGKILLed the leader before the group's SIGTERM; one scratch script (`SIGKILL` leader then `SIGTERM` group) showed it.
 - Never signal a `pgrep` result on this shared machine; signal the group of the process the script started (`$!` after `setsid`, checked with `ps -o pgid=`).
 - A hand-written test that runs `git` must shut the machine's git configuration out (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`): `commit.gpgsign=true` is set on this machine.
+
+## Closed
+
+`codescout py`, `codescout call doc|librarian`, `codescout doc` short verbs (`src/cli/doc.rs`), `codescout box`, `runtime/residuals`, `knowledge/horizon`, and full Project-2 MCP removal (`83e5e114a`) all shipped on `experiments`; discrete follow-ups live in `runtime/residuals` and `knowledge/horizon`.

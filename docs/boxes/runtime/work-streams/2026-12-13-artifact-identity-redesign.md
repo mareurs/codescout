@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: Artifact identity redesign
+closed: 2026-12-24
 created: 2026-12-13
 entry_kind: stream
 log:
 - '2026-12-13 open created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-status_since: 2026-12-13
+- '2026-12-24 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 **Moved from the memory topic `artifact-identity-state` on 2026-12-14.** Its heading was: Artifact identity redesign — where the work stands (checked 2026-11-27).
@@ -98,3 +100,7 @@ The topic anchored these files; the entry cannot, so check them by hand when you
 - `src/librarian/tools/mod.rs`
 - `docs/superpowers/plans/2026-11-27-artifact-identity-plan-e7e1-reads-never-fall-back-to-the-old-catalog.md`
 - `docs/superpowers/plans/2026-12-06-artifact-identity-plan-e8-6-the-migration-source-goes.md`
+
+## Closed
+
+Plans A through E8-8 shipped and merged on `experiments` through `ec9290e4e`; the old catalog write/read paths are deleted and the repository runs on the derived index `.codescout/derived.db` per [[2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone]].
