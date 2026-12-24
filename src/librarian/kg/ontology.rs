@@ -118,7 +118,7 @@ pub const CORE_RELATIONS: [CoreRelationSpec; 11] = [
         inverse: Some("superseded_by"),
         inverse_label: Some("Superseded by"),
         symmetric: false,
-        aliases: &["replaces"],
+        aliases: &[],
         backward_provenance: true,
         acyclic: true,
     },
@@ -406,7 +406,6 @@ mod tests {
             ("waits-on", "depends_on", RelationDirection::Forward),
             ("assumes", "rests_on", RelationDirection::Forward),
             ("supports", "rests_on", RelationDirection::Inverse),
-            ("replaces", "supersedes", RelationDirection::Forward),
             ("superseded_by", "supersedes", RelationDirection::Inverse),
             (
                 "contradicts",
@@ -521,5 +520,18 @@ mod tests {
         );
         assert_eq!(non_canonical_core_relation("depends_on"), None);
         assert_eq!(non_canonical_core_relation("provides"), None);
+    }
+
+    #[test]
+    fn replaces_prose_header_stays_untyped_prose_cite() {
+        let empty = BTreeSet::new();
+        assert!(
+            classify_relation_label("Replaces", &empty).is_none(),
+            "`Replaces` must stay an untyped prose_cite so partial replacements do not mark open targets superseded"
+        );
+        assert!(classify_relation_label("replaces", &empty).is_none());
+        let sup = classify_relation_label("Supersedes", &empty).expect("Supersedes is canonical");
+        assert_eq!(sup.canonical_rel, "supersedes");
+        assert_eq!(sup.direction, RelationDirection::Forward);
     }
 }

@@ -785,7 +785,6 @@ pub const CLI_RELATION_SHORTHANDS: &[(&str, &str)] = &[
     ("--supports", "supports"),
     ("--assumes", "assumes"),
     ("--supersedes", "supersedes"),
-    ("--replaces", "replaces"),
     ("--conflicts-with", "conflicts_with"),
     ("--contradicts", "contradicts"),
     ("--excludes", "excludes"),
@@ -1881,6 +1880,15 @@ pub fn check_judged_anchor_clashes(
     )
 }
 
+/// Entry kinds that assert mutually exclusive normative rules and therefore participate in the
+/// Exit 2 cross-box/cross-worktree anchor-clash hard gate (§ 6.2.1). Descriptive judged entries
+/// (`memory`, `reference`, `surface`, `fragment`) still participate in `decisions --judged`,
+/// multi-hop `SUSPECT`, and soft `possible_conflicts`/`candidate_links` warnings without
+/// hard-blocking whole-file summaries like `memories/core/project-overview` against ADRs.
+pub fn is_normative_clash_kind(entry_kind: &str) -> bool {
+    matches!(entry_kind, "decision" | "law" | "gotcha")
+}
+
 /// [`check_judged_anchor_clashes`] with an optional explicit [`super::overlay::OverlayContext`]
 /// for inspecting unmerged sibling-worktree `overlay_decision` rows.
 #[allow(clippy::too_many_arguments)]
@@ -1897,7 +1905,10 @@ pub fn check_judged_anchor_clashes_with_overlay(
     superseded_keys: &[&str],
     overlay_ctx: Option<&super::overlay::OverlayContext>,
 ) -> Vec<JudgedAnchorClash> {
-    if my_anchors.is_empty() || !my_schema.judged().contains(&my_kind) {
+    if my_anchors.is_empty()
+        || !my_schema.judged().contains(&my_kind)
+        || !is_normative_clash_kind(my_kind)
+    {
         return Vec::new();
     }
     if matches!(my_status, "superseded" | "dropped" | "promoted") {
@@ -1981,6 +1992,10 @@ pub fn check_judged_anchor_clashes_with_overlay(
         if !doc.has_key
             || doc.archived
             || !doc.is_judged
+            || !doc
+                .entry_kind
+                .as_deref()
+                .is_some_and(is_normative_clash_kind)
             || !crate::librarian::lifecycle::timeline::is_in_force_status(&doc.status)
         {
             continue;
@@ -2043,7 +2058,9 @@ pub fn check_judged_anchor_clashes_with_overlay(
         .map(|d| (d.key.as_str(), d))
         .collect();
     for sib in super::overlay::active_sibling_decisions_readonly(root, eff_overlay) {
-        if !crate::librarian::lifecycle::timeline::is_in_force_status(&sib.status) {
+        if !is_normative_clash_kind(&sib.entry_kind)
+            || !crate::librarian::lifecycle::timeline::is_in_force_status(&sib.status)
+        {
             continue;
         }
         if my_key == Some(sib.entry_key.as_str()) || exempt.contains(&sib.entry_key) {

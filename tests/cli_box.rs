@@ -18458,7 +18458,8 @@ fn slice2_cross_box_judged_anchor_clash_hard_gate_escapes_and_write_shortlist() 
         assert_eq!(f_add.status.code(), Some(0), "{}", text(&f_add.stdout));
         commit_if_dirty(&fx);
     }
-    let cross_frag_clash = boxed_stdin_slice2(
+    // Descriptive `ce/comp` (`fragment`) emits soft `possible_conflicts:` without hard-blocking an ADR.
+    let cross_frag_soft = boxed_stdin_slice2(
         &fx,
         &[
             "knowledge/adr",
@@ -18466,21 +18467,65 @@ fn slice2_cross_box_judged_anchor_clash_hard_gate_escapes_and_write_shortlist() 
             "--kind",
             "decision",
             "--title",
-            "ADR clashing with intro fragment",
+            "ADR alongside intro fragment",
             "--anchor",
             "docs/guide.md#@intro",
             "--text",
             "body",
             "-",
         ],
-        "Cross-box clash against ce/comp fragment.\n",
+        "Descriptive fragments advise via possible_conflicts without hard-blocking ADRs.\n",
     );
     assert_eq!(
-        cross_frag_clash.status.code(),
-        Some(2),
-        "shared_anchor_kinds in ce/comp must not disable cross-box clash gate: {}",
-        text(&cross_frag_clash.stdout)
+        cross_frag_soft.status.code(),
+        Some(0),
+        "descriptive fragment must not falsely hard-block ADR: {}",
+        text(&cross_frag_soft.stdout)
     );
+    assert!(
+        text(&cross_frag_soft.stdout).contains("possible_conflicts:"),
+        "expected soft possible_conflicts advisory for overlapping fragment: {}",
+        text(&cross_frag_soft.stdout)
+    );
+    commit_if_dirty(&fx);
+
+    // Normative `shared_anchor_kinds: [law]` allows same-box laws, while still hard-blocking cross-box clashes.
+    std::fs::create_dir_all(root.join("docs/boxes/ce/shared-laws")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/ce/shared-laws/readme.md"),
+        "---\nkind: collection\ntitle: Shared Laws\nlifetime: ledger\n\
+         entry_kinds: [law]\nanchored_kinds: [law]\njudged_kinds: [law]\n\
+         shared_anchor_kinds: [law]\n\
+         statuses: {in-force: open, proposed: open, superseded: terminal, dropped: terminal}\n\
+         initial_status: in-force\n---\nShared laws.\n",
+    )
+    .unwrap();
+    commit_if_dirty(&fx);
+    for idx in [1, 2] {
+        let l_add = boxed_stdin_slice2(
+            &fx,
+            &[
+                "ce/shared-laws",
+                "add",
+                "--kind",
+                "law",
+                "--title",
+                &format!("Shared law {idx}"),
+                "--anchor",
+                "docs/guide.md#@intro",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Normative law clashing with cross-box ADR.\n",
+        );
+        assert_eq!(
+            l_add.status.code(),
+            Some(2),
+            "shared_anchor_kinds in ce/shared-laws must not disable cross-box normative clash gate (attempt {idx}): {}",
+            text(&l_add.stdout)
+        );
+    }
 }
 
 #[test]

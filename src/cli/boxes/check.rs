@@ -3860,7 +3860,7 @@ mod cross_repo_tests {
         r.write(
             "docs/boxes/l/l/readme.md",
             "---\ntitle: L\nlifetime: ledger\nentry_kinds: [task, feature]\n\
-             statuses: {proposed: open, open: open, done: terminal, dropped: terminal}\n\
+             statuses: {proposed: open, open: open, done: terminal, dropped: terminal, superseded: terminal}\n\
              initial_status: open\n\
              relations:\n  provides:\n    to_types: [feature]\n    min: 0\n    max: 1\n---\nBody.\n",
         );
@@ -3930,7 +3930,7 @@ mod cross_repo_tests {
         // 6. `stale_supersession_cite` (`stale-citer` rests_on `old-feat` which is superseded by `new-feat`)
         r.write(
             "docs/boxes/l/l/old-feat.md",
-            "---\nentry_kind: feature\ntitle: Old\nstatus: done\nstatus_since: 2026-12-01\n\
+            "---\nentry_kind: feature\ntitle: Old\nstatus: superseded\nstatus_since: 2026-12-01\n\
              created: 2026-12-01\nclosed: 2026-12-02\n---\n**Superseded by:** [[new-feat]]\n",
         );
         r.write(

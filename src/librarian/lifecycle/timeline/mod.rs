@@ -327,6 +327,14 @@ fn labelled_targets<'d>(doc: &'d Doc, label: &'d str) -> impl Iterator<Item = &'
         .filter_map(local_target)
 }
 
+/// Whether a non-ending lifecycle `status` represents a built/fulfilled foundation (same
+/// satisfying set as Work DAG `depends_on`, minus `promoted` which `is_ending` handles first).
+fn is_satisfying_foundation_status(status: &str) -> bool {
+    let lower = status.to_ascii_lowercase();
+    !is_ending(&lower)
+        && crate::librarian::kg::datalog::SATISFYING_STATUSES.contains(&lower.as_str())
+}
+
 /// How `cited` ended after `since` (or ended at all when `since` is `None`), when it did.
 fn ended_after(cited: &Doc, since: Option<NaiveDate>) -> Option<Ended> {
     let after_since = |end_date: NaiveDate| since.is_none_or(|s| end_date > s);
@@ -342,7 +350,7 @@ fn ended_after(cited: &Doc, since: Option<NaiveDate>) -> Option<Ended> {
                 _ => Ended::SupersededBy(successor(cited)),
             });
         }
-        if DocSet::is_decision(cited) {
+        if DocSet::is_decision(cited) || is_satisfying_foundation_status(&meta.status) {
             return None;
         }
     }

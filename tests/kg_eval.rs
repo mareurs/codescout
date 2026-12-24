@@ -503,47 +503,49 @@ fn run_eval_1_contradictions() -> Eval1Metrics {
         kg_caught += 1;
     }
 
-    // Contradiction 3: Cross-box Law (`src/db.rs#open_pool`) vs whole-file Memory (`src/db.rs`) -> Exit 2.
+    // Contradiction 3: Cross-box Law (`src/db.rs#open_pool`) vs whole-file ADR (`src/db.rs`) -> Exit 2.
     let c3 = env.run_box(
         &env.main,
         Some("sess-main-a"),
         &[
             "--json",
-            "memories/core",
+            "knowledge/adr",
             "add",
             "--title",
             "Unbounded pool connections across db module",
             "--status",
-            "in-force",
+            "accepted",
             "--anchor",
             "src/db.rs",
-            r#"{"fields":{"revisit_by":"2099-01-01"},"body":"Whole-file memory clashing with symbol law."}"#,
+            "--text",
+            "body",
+            "-",
         ],
-        None,
+        Some("Whole-file ADR clashing with symbol law."),
     );
     if c3.status.code() == Some(2) && String::from_utf8_lossy(&c3.stdout).contains(&law_db_key) {
         kg_caught += 1;
     }
 
-    // Contradiction 4: Cross-box ADR vs Composition Fragment on `CLAUDE.md#@iron-law` -> Exit 2.
+    // Contradiction 4: Cross-box ADR vs Law on `CLAUDE.md#@iron-law` -> Exit 2.
     let c4 = env.run_box(
         &env.main,
         Some("sess-main-a"),
         &[
             "--json",
-            "context-engineering/composition",
+            "knowledge/laws",
             "add",
-            "--kind",
-            "fragment",
             "--title",
             "Expand iron-law segment to verbose tutorial",
+            "--status",
+            "in-force",
             "--anchor",
             "CLAUDE.md#@iron-law",
             "--text",
             "body",
             "-",
         ],
-        Some("Fragment clashing on markdown @segment."),
+        Some("Law clashing with ADR on markdown @segment."),
     );
     if c4.status.code() == Some(2) && String::from_utf8_lossy(&c4.stdout).contains(&adr_seg_key) {
         kg_caught += 1;
@@ -720,12 +722,36 @@ fn run_eval_1_contradictions() -> Eval1Metrics {
         false_positives += 1;
     }
 
+    // Control 4: Descriptive whole-file `memories/core` summary on `src/db.rs` must NOT hard-block
+    // against `law_db` (`src/db.rs#open_pool`), preserving `project-overview` / `repo-architecture`
+    // ergonomics while still participating in `decisions --judged` and multi-hop `SUSPECT`.
+    let ctrl4 = env.run_box(
+        &env.main,
+        Some("sess-main-a"),
+        &[
+            "--json",
+            "memories/core",
+            "add",
+            "--title",
+            "Database module overview summary",
+            "--status",
+            "in-force",
+            "--anchor",
+            "src/db.rs",
+            r#"{"fields":{"revisit_by":"2099-01-01"},"body":"Descriptive overview of src/db.rs."}"#,
+        ],
+        None,
+    );
+    if ctrl4.status.code() != Some(0) {
+        false_positives += 1;
+    }
+
     Eval1Metrics {
         kg_caught,
         baseline_caught,
         total_contradictions: 6,
         false_positives,
-        total_controls: 3,
+        total_controls: 4,
     }
 }
 

@@ -130,8 +130,8 @@ Only declared relation labels (core ontology + `TypeDef` / collection `readme.md
 | Canonical `rel` | Accepted Inverse / Aliases (Normalized in `derived.db`) | Operational Semantics in Rust |
 |---|---|---|
 | `depends_on` | Inverse of `blocks`; aliases `blocked_by`, `waits_on` | **Work DAG blocker:** source is off `--ready` until target reaches a satisfying status (`done`/`fixed`/`accepted`/`adopted`); `dropped`/`wontfix` target flags `dependency_abandoned`. Acyclic (`check` flags cycles). |
-| `rests_on` | Inverse of `supports`; alias `assumes` | **Normative / evidential foundation:** transitive `SUSPECT` propagates from target to source if target drifts, ends, or enters conflict. Acyclic. |
-| `supersedes` | Inverse of `superseded_by`; alias `replaces` | **Temporal replacement:** managed atomically by `supersede`; backward provenance (exempt from `cited_target_closed`). |
+| `rests_on` | Inverse of `supports`; alias `assumes` | **Normative / evidential foundation:** transitive `SUSPECT` propagates from target to source if target drifts, ends in an invalidating status (`superseded`, `dropped`, `promoted`, or an unsatisfying/untyped closure), or enters conflict. Satisfying completion statuses (`adopted`, `done`, `fixed`, `accepted`, `shipped`, etc.) mean the foundation was built/fulfilled and do **not** end what rests on it. Acyclic. |
+| `supersedes` | Inverse of `superseded_by` | **Full temporal replacement:** managed atomically by `supersede`; backward provenance (exempt from `cited_target_closed`). `drift.stale_supersession_cite` fires only when the target itself has status `superseded` and a live in-force successor head exists. `Replaces` is intentionally **not** an alias (prose `**Replaces:** use 1 of [[x]]` stays an untyped `prose_cite`); partial replacements use prose + `relates_to` or a collection-declared `relations: amends` shape. |
 | `conflicts_with` | Symmetric; alias `contradicts`, `excludes` | **Incompatibility:** allowed cleanly when one side is `proposed` (pending ruling); flags an active conflict finding in `check` / `decisions` / `at` if both sides are `in_force`. |
 | `implements` | Inverse of `implemented_by` | **Spec/ADR -> Task/Code link:** propagates upstream ADR/spec `SUSPECT` drift to open implementation tasks and specs. |
 | `verified_by` | Inverse of `verifies`; alias `proved_by` | **Verification & proof link:** connects an ADR, law, or spec to `quality/probes` mutation probes and tests today, and to machine-checked formal proofs (Rattle `.antt`, Verus, Creusot, Kani) tomorrow. |
@@ -177,14 +177,15 @@ Only declared relation labels (core ontology + `TypeDef` / collection `readme.md
 
 ### 6.1 Normative Scope & `READ_SCHEMA_VERSION = 2`
 
-- **All `judged` entry types** (`decision`, `law`, `memory`, plus `CLAUDE.md` / constitution fragments) participate in cross-box conflict detection, anchor-clash gating, and transitive `SUSPECT` propagation.
+- **All `judged` entry types** (`decision`, `law`, `gotcha`, `memory`, `reference`, `surface`, `fragment`) participate in `decisions --judged`, soft `possible_conflicts`/`candidate_links` warnings, and transitive `SUSPECT` propagation.
+- **Normative hard-gate scope:** The Exit 2 anchor-clash hard gate (§ 6.2.1) applies strictly to mutually exclusive normative rule kinds (`decision`, `law`, `gotcha`), so descriptive whole-file summaries (`memories/core`, `knowledge/reference`, `context-map` surfaces, `composition` fragments) never falsely hard-block ADRs or `reaffirm` calls.
 - **`proposed` != `in_force`:** In [mod.rs](../../../src/librarian/lifecycle/timeline/mod.rs#L45-L53), `proposed` is separated from `in_force`. A `proposed` decision is a candidate awaiting operator/Opus resolution and does not govern code until `accept`ed.
 - **External Read Contract ([timeline.rs](../../../src/cli/boxes/timeline.rs#L42-L48)):** `box decisions` stays focused on `type = decision` by default (adding `--judged` to include `law` and `memory`), separates `proposed` entries from `in_force`, adds `conflicts` and `scope` (`ledger` vs. box-local `staging`), and bumps `READ_SCHEMA_VERSION` from `1` → `2` with coordinated contract tests for `consumer.db`.
 
 ### 6.2 Two-Tier Conflict Discovery & Resolution Workflow
 
 1. **Deterministic Hard Gate (Cross-Box & Cross-Worktree):**
-   - On `add` / `edit` / `reaffirm` of any `judged` entry: check anchor overlap (`path#symbol` / `path`) across **every** live judged entry in `derived.db` + `overlay.db` (not just the target collection). Refuse (`exit 2`) unless the caller passes:
+   - On `add` / `edit` / `reaffirm` of any normative rule entry (`decision`, `law`, `gotcha`): check anchor overlap (`path#symbol` / `path`) across **every** live in-force normative rule in `derived.db` + `overlay.db` (not just the target collection). Refuse (`exit 2`) unless the caller passes:
      - `supersede <old>` (replacing it),
      - `--status proposed --conflicts-with <old>` (filing an explicit conflict/Opus proposal without disturbing the in-force rule), or
      - `{"distinct_from": ["<old>"]}` (confirming orthogonal rules on the same file/symbol, recorded as `relates_to` / `distinct_from` metadata).

@@ -1618,10 +1618,16 @@ fn check_stale_supersession_cites(
     input: &KgInput,
     witnesses: &mut Vec<FailureWitness>,
 ) {
-    // `superseded_targets`: any node `y` for which some `w` has `supersedes(w, y)`.
+    // `superseded_nodes`: only targets `y` that are ACTUALLY closed as `superseded` AND cited by
+    // a `supersedes` edge. An open/in-force target (e.g., partial replacement or a `proposed`
+    // successor draft) is NOT superseded and must never trigger `drift.stale_supersession_cite`.
     let mut superseded_nodes: BTreeSet<&str> = BTreeSet::new();
     for (rel, _new_x, old_y) in norm_edges.iter() {
-        if rel == "supersedes" {
+        if rel == "supersedes"
+            && docs_by_key
+                .get(old_y.as_str())
+                .is_some_and(|d| d.status.eq_ignore_ascii_case("superseded"))
+        {
             superseded_nodes.insert(old_y.as_str());
         }
     }
@@ -1629,10 +1635,16 @@ fn check_stale_supersession_cites(
         return;
     }
 
-    // Map each superseded `y` to its current un-superseded successor head(s) `x`.
+    // Map each superseded `y` to its current live, in-force, un-superseded successor head(s) `x`.
     let mut heads_of: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (x, y) in trans_supersedes.iter() {
-        if !superseded_nodes.contains(x.as_str()) {
+        if !superseded_nodes.contains(y.as_str()) || superseded_nodes.contains(x.as_str()) {
+            continue;
+        }
+        let Some(x_doc) = docs_by_key.get(x.as_str()) else {
+            continue;
+        };
+        if x_doc.live && crate::librarian::lifecycle::timeline::is_in_force_status(&x_doc.status) {
             heads_of.entry(y.as_str()).or_default().push(x.as_str());
         }
     }
@@ -2398,6 +2410,79 @@ mod tests {
                 .contains("--unrel implements=adr-v1 --rel implements=adr-v3"),
             "{}",
             out.witnesses[0].remedy
+        );
+    }
+
+    #[test]
+    fn stale_supersession_cite_ignores_open_target_and_proposed_successor() {
+        // Case 1: `big-design` is still open (e.g., partial replacement) -> `reader` must NOT
+        // be told to drop `rests_on=big-design`.
+        // Case 2: `old-design` is superseded, but its only successor `draft-design` is still
+        // `proposed` -> must NOT redirect `reader2` onto an unaccepted draft.
+        let out = evaluate_kg(&KgInput {
+            docs: vec![
+                doc_fact("big-design", "k/d", "design", "open", StatusClass::Open),
+                doc_fact("new-design", "k/d", "design", "open", StatusClass::Open),
+                doc_fact("reader", "k/d", "decision", "accepted", StatusClass::Open),
+                doc_fact(
+                    "old-design",
+                    "k/d",
+                    "design",
+                    "superseded",
+                    StatusClass::Terminal,
+                ),
+                doc_fact(
+                    "draft-design",
+                    "k/d",
+                    "design",
+                    "proposed",
+                    StatusClass::Deferred,
+                ),
+                doc_fact("reader2", "k/d", "decision", "accepted", StatusClass::Open),
+            ],
+            edges: vec![
+                body_edge(
+                    "new-design",
+                    "supersedes",
+                    "supersedes",
+                    RelationDirection::Forward,
+                    Some("big-design"),
+                    "file",
+                ),
+                body_edge(
+                    "reader",
+                    "rests_on",
+                    "rests_on",
+                    RelationDirection::Forward,
+                    Some("big-design"),
+                    "file",
+                ),
+                body_edge(
+                    "draft-design",
+                    "supersedes",
+                    "supersedes",
+                    RelationDirection::Forward,
+                    Some("old-design"),
+                    "file",
+                ),
+                body_edge(
+                    "reader2",
+                    "rests_on",
+                    "rests_on",
+                    RelationDirection::Forward,
+                    Some("old-design"),
+                    "file",
+                ),
+            ],
+            anchors: Vec::new(),
+            shapes: Vec::new(),
+        });
+        assert!(
+            out.witnesses
+                .iter()
+                .all(|w| w.rule != "drift.stale_supersession_cite"),
+            "unexpected stale_supersession_cite witnesses: {:?}",
+            out.witnesses
         );
     }
 

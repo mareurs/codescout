@@ -1796,3 +1796,120 @@ fn load_for_box_propagates_three_hop_inverse_labels_identically_under_derived_db
         "derived.db and ReadDoor fallback must match identically"
     );
 }
+
+#[test]
+fn design_closed_as_adopted_or_done_does_not_end_what_rests_on_it_while_dropped_or_superseded_does()
+{
+    let design_adopted = "---\nkind: entry\nentry_kind: design\nstatus: adopted\ncreated: 2026-01-01\nstatus_since: 2026-01-20\nclosed: 2026-01-20\ntitle: Design A\n---\nBuilt.\n";
+    let design_done = "---\nkind: entry\nentry_kind: design\nstatus: done\ncreated: 2026-01-01\nstatus_since: 2026-01-20\nclosed: 2026-01-20\ntitle: Design B\n---\nDone.\n";
+    let design_dropped = "---\nkind: entry\nentry_kind: design\nstatus: dropped\ncreated: 2026-01-01\nstatus_since: 2026-01-20\nclosed: 2026-01-20\ntitle: Design Dropped\n---\nDropped.\n";
+    let design_wontfix = "---\nkind: entry\nentry_kind: design\nstatus: wontfix\ncreated: 2026-01-01\nstatus_since: 2026-01-20\nclosed: 2026-01-20\ntitle: Design Wontfix\n---\nRejected.\n";
+    let plan_adopted = "---\nkind: entry\nentry_kind: plan\nstatus: approved\ncreated: 2026-01-05\nstatus_since: 2026-01-05\ntitle: Plan A\n---\n**Rests on:** [[2026-01-01-design-a]]\n";
+    let plan_done = "---\nkind: entry\nentry_kind: plan\nstatus: approved\ncreated: 2026-01-05\nstatus_since: 2026-01-05\ntitle: Plan B\n---\n**Rests on:** [[2026-01-01-design-b]]\n";
+    let plan_dropped = "---\nkind: entry\nentry_kind: plan\nstatus: approved\ncreated: 2026-01-05\nstatus_since: 2026-01-05\ntitle: Plan Dropped\n---\n**Rests on:** [[2026-01-01-design-dropped]]\n";
+    let plan_wontfix = "---\nkind: entry\nentry_kind: plan\nstatus: approved\ncreated: 2026-01-05\nstatus_since: 2026-01-05\ntitle: Plan Wontfix\n---\n**Rests on:** [[2026-01-01-design-wontfix]]\n";
+
+    let docs = set(&[
+        (
+            "docs/boxes/design/design/2026-01-01-design-a.md",
+            design_adopted,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-01-design-b.md",
+            design_done,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-01-design-dropped.md",
+            design_dropped,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-01-design-wontfix.md",
+            design_wontfix,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-05-plan-a.md",
+            plan_adopted,
+        ),
+        ("docs/boxes/design/design/2026-01-05-plan-b.md", plan_done),
+        (
+            "docs/boxes/design/design/2026-01-05-plan-dropped.md",
+            plan_dropped,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-05-plan-wontfix.md",
+            plan_wontfix,
+        ),
+        (
+            &p("2026-01-25-decision-a"),
+            &dec(
+                "adopted",
+                "2026-01-25",
+                "",
+                "**Rests on:** [[2026-01-05-plan-a]]",
+            ),
+        ),
+        (
+            &p("2026-01-25-decision-b"),
+            &dec(
+                "adopted",
+                "2026-01-25",
+                "",
+                "**Rests on:** [[2026-01-05-plan-b]]",
+            ),
+        ),
+        (
+            &p("2026-01-25-decision-dropped"),
+            &dec(
+                "adopted",
+                "2026-01-25",
+                "",
+                "**Rests on:** [[2026-01-05-plan-dropped]]",
+            ),
+        ),
+        (
+            &p("2026-01-25-decision-wontfix"),
+            &dec(
+                "adopted",
+                "2026-01-25",
+                "",
+                "**Rests on:** [[2026-01-05-plan-wontfix]]",
+            ),
+        ),
+    ]);
+
+    // Designs closed because they were built (`adopted`, `done`) do NOT make downstream
+    // plans or decisions SUSPECT.
+    assert_eq!(
+        assess(&docs, doc_of(&docs, "2026-01-25-decision-a"), &tree(&[])),
+        State::Unanchored,
+        "design closed as adopted must not make downstream decisions suspect"
+    );
+    assert_eq!(
+        assess(&docs, doc_of(&docs, "2026-01-25-decision-b"), &tree(&[])),
+        State::Unanchored,
+        "design closed as done must not make downstream decisions suspect"
+    );
+    // Designs closed in invalidating statuses (`dropped`, `wontfix`) DO propagate SUSPECT.
+    assert!(
+        matches!(
+            assess(
+                &docs,
+                doc_of(&docs, "2026-01-25-decision-dropped"),
+                &tree(&[])
+            ),
+            State::Suspect(_)
+        ),
+        "design closed as dropped must propagate suspect"
+    );
+    assert!(
+        matches!(
+            assess(
+                &docs,
+                doc_of(&docs, "2026-01-25-decision-wontfix"),
+                &tree(&[])
+            ),
+            State::Suspect(_)
+        ),
+        "design closed as wontfix must propagate suspect"
+    );
+}
