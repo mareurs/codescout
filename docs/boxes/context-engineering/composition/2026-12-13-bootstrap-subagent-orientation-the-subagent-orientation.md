@@ -12,7 +12,7 @@ log:
 status_since: 2026-12-13
 ---
 
-**Holds:** The subagent title and orientation: the exploration protocol given at start, and codescout box for tracking work.
+**Holds:** The subagent title and orientation: the STEP 1–4 codescout guidance given at start, and codescout box for tracking work.
 
 **Part of:** [[2026-12-13-a-session-reads-the-text-of-its-opening-guide-whole-short-or]]
 

@@ -3278,16 +3278,20 @@ mod tests {
 
     #[test]
     fn subagent_opening_body_is_a_pointer_and_keeps_always_verify() {
-        // The `SubagentStart` hook hands every stamped subagent the Phase 0/1/2
-        // protocol. This body adds only the box pointer and the verification line
+        // The `SubagentStart` hook hands every stamped subagent the STEP 1–4
+        // codescout guidance. This body adds only the box pointer and the verification line
         // that the opener carries (`session_opens_with_bootstrap_from_a_non_workspace_tool`).
         let b = SUBAGENT_OPENING_BODY.as_str();
         assert!(b.len() <= 400, "pointer body is {} B", b.len());
         assert!(b.contains("ALWAYS VERIFY"));
         assert!(b.contains("codescout box"));
         assert!(
-            b.contains("EXPLORATION PROTOCOL"),
-            "the pointer names the hook's block by its title"
+            b.contains("STEP 1–4"),
+            "the pointer names the hook's current STEP 1–4 guidance"
+        );
+        assert!(
+            !b.contains("EXPLORATION PROTOCOL"),
+            "retired EXPLORATION PROTOCOL heading was removed from subagent-guidance.mjs"
         );
     }
 
