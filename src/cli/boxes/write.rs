@@ -7305,12 +7305,16 @@ mod tests {
             for var in crate::util::git_env::GIT_REDIRECTING_ENV {
                 cmd.env_remove(var);
             }
-            // A Codex session or an exported context file makes `session_context.py` answer
-            // "conflicting": both sessions then get the owner `-` and the guard exits 0 untested.
+            // A Codex/Antigravity session or an exported context file makes `session_context.py`
+            // answer "conflicting" or override `CLAUDE_CODE_SESSION_ID`: strip ambient session vars.
             for var in [
                 "CODEX_SESSION_ID",
+                "CODEX_THREAD_ID",
                 "CODESCOUT_CONTEXT_FILE",
                 "CODESCOUT_USAGE_DB",
+                "ANTIGRAVITY_AGENT",
+                "ANTIGRAVITY_CONVERSATION_ID",
+                "ANTIGRAVITY_SOURCE_METADATA",
             ] {
                 cmd.env_remove(var);
             }

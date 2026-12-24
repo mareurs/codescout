@@ -85,6 +85,11 @@ fn codescout(fx: &Fixture, args: &[&str]) -> Command {
         )
         .env("LIBRARIAN_DB", fx.state.path().join("catalog.db"))
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CODEX_SESSION_ID")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("ANTIGRAVITY_AGENT")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA")
         .stdin(Stdio::null());
     cmd
 }

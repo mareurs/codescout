@@ -62,6 +62,17 @@ fn run_cs(
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("LIBRARIAN_WORKSPACE", ws_tmp.path());
+    for var in [
+        "CLAUDE_CODE_SESSION_ID",
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "CODESCOUT_CONTEXT_FILE",
+        "ANTIGRAVITY_AGENT",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "ANTIGRAVITY_SOURCE_METADATA",
+    ] {
+        cmd.env_remove(var);
+    }
     for (k, v) in env_extra {
         cmd.env(k, v);
     }

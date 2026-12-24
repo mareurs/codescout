@@ -2436,8 +2436,12 @@ mod tests {
             }
             for var in [
                 "CODEX_SESSION_ID",
+                "CODEX_THREAD_ID",
                 "CODESCOUT_CONTEXT_FILE",
                 "CODESCOUT_USAGE_DB",
+                "ANTIGRAVITY_AGENT",
+                "ANTIGRAVITY_CONVERSATION_ID",
+                "ANTIGRAVITY_SOURCE_METADATA",
             ] {
                 cmd.env_remove(var);
             }
