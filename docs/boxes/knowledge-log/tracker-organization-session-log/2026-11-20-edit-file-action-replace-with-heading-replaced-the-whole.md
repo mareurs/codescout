@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: done
+status: dropped
 title: edit_file action=replace with heading replaced the whole section body, not the text I meant to change
 closed: 2026-12-24
 created: 2026-11-20
 entry_kind: friction
 log:
 - '2026-12-24 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-24 done -> dropped codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 status_since: 2026-12-24
 ---
 
@@ -32,4 +33,4 @@ status_since: 2026-12-24
 
 ## Closed
 
-Swept 2026-12-24: `src/tools/edit_file/mod.rs` explicitly states `'replace' OVERWRITES the body (heading kept); 'edit' = old_string/new_string inside it`, `2c72c6df0` refuses heading-only wipes without `force=true`, and CAP-18 (`changed_lines` in `src/tools/markdown/edit_markdown.rs`) reports added/removed line counts on every write.
+Dropped 2026-12-24 per operator disposition ("only to note it"; no bug requested): `src/tools/edit_file/mod.rs` explicitly documents `'replace' OVERWRITES the body (heading kept); 'edit' = old_string/new_string inside it`, and `2c72c6df0` refuses heading-only wipes with zero body lines unless `force=true`. Write responses report post-write changed line ranges (`changed_lines` in `src/tools/write_report.rs`), not removed-line counts.
