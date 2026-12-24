@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: 'box quality/frictions check takes 40 to 100 s: check.py starts one codescout process per entry, so a foreground call at the default timeout is cut'
+closed: 2026-12-24
 created: 2026-12-24
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-24 inbox created codescout:b892625b-8a92-4e23-915e-eaaea917e1f7'
+- '2026-12-24 inbox -> fixed-verified codescout:b892625b-8a92-4e23-915e-eaaea917e1f7'
 session: b892625b-8a92-4e23-915e-eaaea917e1f7
 severity: low
 status_since: 2026-12-24
@@ -22,3 +24,7 @@ tool: run_command
 ## Now
 
 Fixed in 1821cfefe on the branch `fix/frictions-check-one-read`, not merged into `experiments`. `check.py` and `admit.py` share one reader: one `box list --all --json`, and the file texts from disk. The same collection: 100 s and 54 s before, 1.6 s after, with the same findings. After the merge: sync the copies of the consumer repository with its `scripts/sync-frictions-box.sh`.
+
+## Closed
+
+Fixed in 6f0a41340 on `experiments`: `check.py` and `admit.py` read all entries with one `box list --all --json` and take the texts from disk. Replayed with the installed binary on the same collection: 100 s and 54 s before, 1.6 s and 3.7 s after, with the same findings; the consumer repository's 32 entries went from 19.5 s to 1.0 s. `admit` was changed the same way and is covered by its tests only.
