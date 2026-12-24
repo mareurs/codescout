@@ -79,7 +79,8 @@ use crate::librarian::lifecycle::collection::{load_collection, load_collection_l
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode, FieldType};
 use crate::librarian::lifecycle::timeline::load::superseded_by_line;
 use crate::memory::intent::boxes::{
-    file_entry_in, linked_worktree, AddContext, DocDoor, LiveDuplicate, NearDuplicate, NewBoxEntry,
+    file_entry_in, linked_worktree, AddContext, DocDoor, LiveDuplicate, NearDuplicate, NearVerb,
+    NewBoxEntry,
 };
 use crate::memory::intent::decisions::{
     box_reaffirm_tracked, box_supersede_tracked, file_decision, supersede_reach, Written,
@@ -211,6 +212,8 @@ struct AddArgs {
     fields: Map<String, Value>,
     /// Structural relations from `--rel` and ergonomic relation shorthands (`(raw_rel, raw_target)`).
     relations: Vec<(String, String)>,
+    /// Each `--distinct-from <key>` given on the command line.
+    distinct_from: Vec<String>,
 }
 impl AddArgs {
     /// The input `add` reads: JSON comes from stdin when a bare `-` was given, or when no JSON
@@ -771,6 +774,13 @@ fn add_args(
                         "`--field` requires a declared field as `--<field> <value>` (declared: {})",
                         names.join(", ")
                     ));
+                } else if let Some((bare_key, used)) =
+                    crate::librarian::kg::hydrate::parse_distinct_from_cli_arg(args, i)?
+                {
+                    if !a.distinct_from.contains(&bare_key) {
+                        a.distinct_from.push(bare_key);
+                    }
+                    i += used;
                 } else if let Some((_, raw_rel, raw_target, used)) =
                     crate::librarian::kg::hydrate::parse_rel_cli_arg(args, i, false)?
                 {
@@ -1107,6 +1117,11 @@ fn parse(
         }
     }
     entry.relations.extend(a.relations);
+    for df in a.distinct_from {
+        if !entry.distinct_from.contains(&df) {
+            entry.distinct_from.push(df);
+        }
+    }
     entry.anchors = a.anchors;
     if !a.attach.is_empty() {
         entry.attach = super::files::check_sources(root, &a.attach)?;
@@ -1169,6 +1184,33 @@ fn understood_lines(answer: &Value) -> String {
         .collect()
 }
 
+/// Optional write-time shortlist lines (`possible_conflicts: ...` and `candidate_links: ...`),
+/// emitted only when non-empty.
+fn shortlist_lines(answer: &Value) -> String {
+    let mut out = String::new();
+    for (field, label) in [
+        ("possible_conflicts", "possible_conflicts"),
+        ("candidate_links", "candidate_links"),
+    ] {
+        if let Some(items) = answer[field].as_array().filter(|a| !a.is_empty()) {
+            let formatted: Vec<String> = items
+                .iter()
+                .map(|c| {
+                    format!(
+                        "[[{}/{}]] ({:?}, {})",
+                        c["collection"].as_str().unwrap_or_default(),
+                        c["key"].as_str().unwrap_or_default(),
+                        c["title"].as_str().unwrap_or_default(),
+                        c["why"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect();
+            out.push_str(&format!("{label}: {}\n", formatted.join(", ")));
+        }
+    }
+    out
+}
+
 /// The JSON fields `bytes` and `entry_cap` of `answer`, or `Null` for a box without a cap: the `extra`
 /// of [`changed`] and [`pending_answer_with`].
 fn size_fields(answer: &Value) -> Value {
@@ -1197,9 +1239,10 @@ fn pending_answer_with(
         format!("{v}\n")
     } else {
         format!(
-            "{entry_key}\n{}{}{PENDING}\n",
+            "{entry_key}\n{}{}{}{PENDING}\n",
             size_line(extra),
-            understood_lines(extra)
+            understood_lines(extra),
+            shortlist_lines(extra)
         )
     };
     Outcome { code: 0, stdout }
@@ -1694,6 +1737,26 @@ async fn file(
             }
         }
     }
+    if let Some((_, schema, _)) = &plan {
+        if entry.status.as_deref() == Some("proposed")
+            && schema.statuses.get("proposed")
+                == Some(&crate::librarian::lifecycle::schema::StatusClass::Deferred)
+        {
+            let has_revisit = entry
+                .fields
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_some_and(|m| m.contains_key("revisit_by") || m.contains_key("revisit_when"));
+            if !has_revisit {
+                let mut fields = match entry.fields.take() {
+                    Some(Value::Object(m)) => m,
+                    _ => Map::new(),
+                };
+                fields.insert("revisit_when".to_string(), json!("ruling on proposal"));
+                entry.fields = Some(Value::Object(fields));
+            }
+        }
+    }
     let mut rel_understood: Vec<String> = Vec::new();
     if let (Some((_, schema, _)), Some(kind)) = (&plan, kind.as_deref()) {
         if !entry.relations.is_empty() || !schema.relations.is_empty() {
@@ -1987,6 +2050,12 @@ async fn file(
     if !created["understood"].is_null() {
         done["understood"] = created["understood"].clone();
     }
+    if !created["possible_conflicts"].is_null() {
+        done["possible_conflicts"] = created["possible_conflicts"].clone();
+    }
+    if !created["candidate_links"].is_null() {
+        done["candidate_links"] = created["candidate_links"].clone();
+    }
     let attach_lines = attach.as_ref().map(|a| {
         let (lines, fields) = a.answer(key, &entry_key, batched, &guard);
         if let Value::Object(done) = &mut done {
@@ -2066,6 +2135,7 @@ async fn file(
             ));
         }
         text.push_str(&understood_lines(&created));
+        text.push_str(&shortlist_lines(&created));
         if pending {
             text.push_str(&format!("{PENDING}\n"));
         }
@@ -2117,17 +2187,81 @@ pub(super) fn refusal_of(e: anyhow::Error) -> Refusal {
         ));
     }
     if let Some(near) = e.downcast_ref::<NearDuplicate>() {
+        let bk = near.box_key.as_str();
         let keys: Vec<String> = near
             .matches
             .iter()
             .map(|m| format!("\"{}\"", m.key))
             .collect();
+        let flags: Vec<String> = near
+            .matches
+            .iter()
+            .map(|m| format!("--distinct-from {}", m.key))
+            .collect();
+        let first_match = near.matches.first();
+        let first = first_match.map(|m| m.key.as_str()).unwrap_or("<old>");
+        let first_is_decision = first_match.and_then(|m| m.kind.as_deref()) == Some("decision");
+        let flag_str = flags.join(" ");
+        let json_str = keys.join(", ");
+        let hint = match near.verb {
+            NearVerb::Add => {
+                let mut options: Vec<String> = Vec::new();
+                if first_is_decision {
+                    if near.can_supersede_in_box {
+                        options.push(format!(
+                            "supersede it with `codescout box {bk} supersede {first} --title <title> --text body -`"
+                        ));
+                    } else if let Some(coll) = first_match.and_then(|m| m.collection.as_deref()) {
+                        options.push(format!(
+                            "supersede it in `{coll}` with `codescout box {coll} supersede {first} --title <title> --text body -`"
+                        ));
+                    }
+                }
+                if near.has_proposed {
+                    options.push(format!(
+                        "file as a proposal with `codescout box {bk} add --status proposed --conflicts-with {first} ...`"
+                    ));
+                }
+                options.push(format!(
+                    "declare it orthogonal with `{flag_str}` (or {{\"distinct_from\": [{json_str}]}} in its JSON)"
+                ));
+                options.join(", ")
+            }
+            NearVerb::Edit => {
+                let subj = near.subject.as_deref().unwrap_or("<entry>");
+                if near.has_proposed {
+                    format!(
+                        "declare it orthogonal with `codescout box {bk} edit {subj} {flag_str}` (or {{\"distinct_from\": [{json_str}]}} in JSON), or move to a proposal with `codescout box {bk} edit {subj} --status proposed --conflicts-with {first}`"
+                    )
+                } else {
+                    format!(
+                        "declare it orthogonal with `codescout box {bk} edit {subj} {flag_str}` (or {{\"distinct_from\": [{json_str}]}} in JSON)"
+                    )
+                }
+            }
+            NearVerb::Close => {
+                let subj = near.subject.as_deref().unwrap_or("<entry>");
+                let st = near.target_status.as_deref().unwrap_or("adopted");
+                format!(
+                    "declare it orthogonal first with `codescout box {bk} edit {subj} {flag_str}`, then close it with `codescout box {bk} close {subj} {st}`"
+                )
+            }
+            NearVerb::Reaffirm => {
+                let subj = near.subject.as_deref().unwrap_or("<entry>");
+                format!(
+                    "declare it orthogonal with `codescout box {bk} reaffirm {subj} {flag_str}`"
+                )
+            }
+            NearVerb::Supersede => {
+                let olds = near.subject.as_deref().unwrap_or("<old>");
+                format!(
+                    "declare it orthogonal with `codescout box {bk} supersede {olds} {flag_str} --title <title> --text body -` (or {{\"distinct_from\": [{json_str}]}} in JSON)"
+                )
+            }
+        };
         return Refusal {
             reason: near.to_string(),
-            hint: Some(format!(
-                "update that entry with `codescout box <key> edit`, or, if this one is different, send the add again with {{\"distinct_from\": [{}]}} in its JSON",
-                keys.join(", ")
-            )),
+            hint: Some(hint),
         };
     }
     if let Some(r) = e.downcast_ref::<RecoverableError>() {
@@ -2179,14 +2313,16 @@ fn changed(
             )
         ),
         (false, Ok(line)) => format!(
-            "{first}\n{}{}{line}\n",
+            "{first}\n{}{}{}{line}\n",
             size_line(&extra),
-            understood_lines(&extra)
+            understood_lines(&extra),
+            shortlist_lines(&extra)
         ),
         (false, Err(why)) => format!(
-            "{first}\n{}{}no commit line: {why}\n",
+            "{first}\n{}{}{}no commit line: {why}\n",
             size_line(&extra),
-            understood_lines(&extra)
+            understood_lines(&extra),
+            shortlist_lines(&extra)
         ),
     };
     Outcome { code: 0, stdout }
@@ -2199,6 +2335,7 @@ struct DecisionArgs {
     names: Vec<String>,
     title: Option<String>,
     anchors: Vec<String>,
+    distinct_from: Vec<String>,
     texts: Vec<TextArg>,
     encoded: bool,
     /// `supersede` only: the argument that starts with `{`.
@@ -2250,6 +2387,18 @@ fn decision_args(
                 i += 1;
             }
             "--project" => return Err(project_flag(name)),
+            flag if flag == "--distinct-from" || flag.starts_with("--distinct-from=") => {
+                if let Some((bare_key, used)) =
+                    crate::librarian::kg::hydrate::parse_distinct_from_cli_arg(args, i)?
+                {
+                    if !a.distinct_from.contains(&bare_key) {
+                        a.distinct_from.push(bare_key);
+                    }
+                    i += used;
+                } else {
+                    i += 1;
+                }
+            }
             flag if flag.starts_with("--") => {
                 return Err(format!(
                     "`{flag}` is not a flag of `{name}`; a flag that follows is not guessed at, because its value would be read as text"
@@ -2311,18 +2460,19 @@ struct Successor {
     title: String,
     body: String,
     fields: Option<Value>,
+    distinct_from: Vec<String>,
 }
 
 /// The successor of `obj`: a `title`, an optional `body` (the `**Supersedes:**` lines stand above
-/// it, so a supersession may have none) and optional `fields`.
+/// it, so a supersession may have none), optional `fields`, and optional `distinct_from`.
 fn successor_of(obj: &Map<String, Value>) -> Result<Successor, Refusal> {
     if let Some(other) = obj
         .keys()
-        .find(|k| !matches!(k.as_str(), "title" | "body" | "fields"))
+        .find(|k| !matches!(k.as_str(), "title" | "body" | "fields" | "distinct_from"))
     {
         return Err(Refusal::new(format!(
-            "`{other}` is not a key of a supersession; the keys are: title, body, fields (the kind \
-             is `decision`, and `--anchor` gives the anchors)"
+            "`{other}` is not a key of a supersession; the keys are: title, body, fields, distinct_from \
+             (the kind is `decision`, and `--anchor` gives the anchors)"
         )));
     }
     let title = match obj.get("title") {
@@ -2343,10 +2493,31 @@ fn successor_of(obj: &Map<String, Value>) -> Result<Successor, Refusal> {
         Some(v @ Value::Object(_)) => Some(v.clone()),
         Some(_) => return Err(Refusal::new("`fields` must be a JSON object")),
     };
+    let distinct_from = match obj.get("distinct_from") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| {
+                v.as_str().map(|s| {
+                    let t = s.trim();
+                    t.strip_prefix("[[")
+                        .and_then(|r| r.strip_suffix("]]"))
+                        .unwrap_or(t)
+                        .trim()
+                        .to_string()
+                })
+            })
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(|| Refusal::new("`distinct_from` must be an array of entry keys"))?,
+        Some(_) => return Err(Refusal::new(
+            "`distinct_from` must be an array of entry keys, such as [\"2026-11-01-the-other\"]",
+        )),
+    };
     Ok(Successor {
         title,
         body,
         fields,
+        distinct_from,
     })
 }
 
@@ -2405,7 +2576,12 @@ pub async fn supersede(
                     "no decision was given: pass --title T (with --text body -), or one JSON \
                          object as an argument or on stdin",
             };
-            let successor = successor_of(&input_of(&src, stdin)?)?;
+            let mut successor = successor_of(&input_of(&src, stdin)?)?;
+            for df in a.distinct_from {
+                if !successor.distinct_from.contains(&df) {
+                    successor.distinct_from.push(df);
+                }
+            }
             Ok((a.names, a.anchors, successor))
         });
     let (names, anchors, successor) = match parsed {
@@ -2723,7 +2899,16 @@ async fn supersede_through(
     let guard = BranchGuard::new(root);
     guard.before_write();
     let mut written = Written::default();
-    let result = box_supersede_tracked(door, key, &olds, &entry, anchors, &mut written).await;
+    let result = box_supersede_tracked(
+        door,
+        key,
+        &olds,
+        &entry,
+        anchors,
+        &successor.distinct_from,
+        &mut written,
+    )
+    .await;
     // What the call wrote lands whether it went through or failed: a failure after the first write
     // leaves files that the refusal alone does not cover.
     let new = written
@@ -2843,20 +3028,21 @@ pub async fn reaffirm(
         .map_err(Refusal::from)
         .and_then(|a| {
             let reason = reason_of_args(&a, stdin)?;
-            Ok((a.names[0].clone(), a.anchors, reason))
+            Ok((a.names[0].clone(), a.anchors, a.distinct_from, reason))
         });
-    let (entry, anchors, reason) = match parsed {
+    let (entry, anchors, distinct_from, reason) = match parsed {
         Ok(parsed) => parsed,
         Err(r) => return Ok(refused(json, &r)),
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} reaffirm")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    let out = reaffirm_through(
+    let out = reaffirm_through_with_distinct(
         &door,
         key,
         &entry,
         &anchors,
+        &distinct_from,
         reason.as_deref(),
         json,
         rec,
@@ -2957,12 +3143,28 @@ fn subject_rel(root: &Path, key: &str, subject: &str) -> Option<String> {
 /// committed: the answer is the key of the entry and the one `git add … && git commit …` line to
 /// run. A batched box records the file ([`land_decision`]) and the answer is the key and [`PENDING`].
 /// A call that fails after its anchor write lands that file in the same way ([`refused_after_writes`]).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn reaffirm_through(
     door: &dyn DocDoor,
     key: &str,
     entry: &str,
     anchors: &[String],
+    reason: Option<&str>,
+    json: bool,
+    rec: &Recorder,
+    notes: &mut dyn Write,
+) -> Outcome {
+    reaffirm_through_with_distinct(door, key, entry, anchors, &[], reason, json, rec, notes).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn reaffirm_through_with_distinct(
+    door: &dyn DocDoor,
+    key: &str,
+    entry: &str,
+    anchors: &[String],
+    distinct_from: &[String],
     reason: Option<&str>,
     json: bool,
     rec: &Recorder,
@@ -2984,8 +3186,16 @@ async fn reaffirm_through(
         guard.again(rel, rec.redo(key, "reaffirm", entry, &subject));
     }
     let mut written = Written::default();
-    let result =
-        box_reaffirm_tracked(door, key, &subject, Some(anchors), reason, &mut written).await;
+    let result = box_reaffirm_tracked(
+        door,
+        key,
+        &subject,
+        Some(anchors),
+        distinct_from,
+        reason,
+        &mut written,
+    )
+    .await;
     // The anchors may be written although the status was not: that file lands whether the call went
     // through or failed, with the pre-image read before the call, so the repeat chains onto it.
     let touched = match &result {
@@ -3028,7 +3238,12 @@ async fn reaffirm_through(
     };
     let entry_key = done["key"].as_str().unwrap_or_default();
     let rel = done["rel_path"].as_str().unwrap_or_default();
-    let extra = json!({"anchors": done["anchors"]});
+    let mut extra = json!({"anchors": done["anchors"]});
+    for key_name in ["possible_conflicts", "candidate_links"] {
+        if !done[key_name].is_null() {
+            extra[key_name] = done[key_name].clone();
+        }
+    }
     let out = match left.is_empty() {
         true => pending_answer_with(json, key, entry_key, rel, &extra),
         false => changed(json, key, "reaffirm", entry_key, &[rel], extra, &guard),
@@ -3899,7 +4114,7 @@ mod tests {
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(
             v,
-            json!({"schema_version": 1, "done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/boxes/k/k/2026-11-22-other.md"}),
+            json!({"schema_version": 2, "done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/boxes/k/k/2026-11-22-other.md"}),
             "{v}"
         );
     }
@@ -8231,6 +8446,7 @@ mod tests {
             title: "New choice".to_string(),
             body: "Because.\n".to_string(),
             fields: None,
+            distinct_from: Vec::new(),
         };
 
         let out = supersede_with(
@@ -8356,6 +8572,7 @@ mod tests {
             title: "Newer choice".to_string(),
             body: "Because again.\n".to_string(),
             fields: None,
+            distinct_from: Vec::new(),
         };
         let (out, notes) = supersede_as(
             &door,
@@ -8396,6 +8613,7 @@ mod tests {
             title: "New choice".to_string(),
             body: "Because.\n".to_string(),
             fields: None,
+            distinct_from: Vec::new(),
         };
 
         let out = supersede_through(
@@ -8438,6 +8656,7 @@ mod tests {
             title: "New".to_string(),
             body: String::new(),
             fields: None,
+            distinct_from: Vec::new(),
         };
 
         let out = supersede_with(
@@ -8527,6 +8746,7 @@ mod tests {
             title: "New choice".to_string(),
             body: "Because.\n".to_string(),
             fields: None,
+            distinct_from: Vec::new(),
         }
     }
 
@@ -8592,6 +8812,7 @@ mod tests {
             title: "Other choice".to_string(),
             body: String::new(),
             fields: None,
+            distinct_from: Vec::new(),
         };
         let (out, _) = supersede_as(
             &door,
@@ -10396,6 +10617,7 @@ mod tests {
                 title: "New choice".to_string(),
                 body: "Because.\n".to_string(),
                 fields: None,
+                distinct_from: Vec::new(),
             },
             false,
             &Recorder::none(),

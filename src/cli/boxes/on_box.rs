@@ -241,7 +241,7 @@ pub(super) fn route(
 /// `check`, and `decisions` and `timeline` when no word of `args` names an entry.
 pub(super) fn reads_over(verb: &str, args: &[String]) -> bool {
     match verb {
-        "list" | "find" | "check" => true,
+        "list" | "find" | "check" | "graph" => true,
         "decisions" => true,
         "timeline" => !args
             .iter()

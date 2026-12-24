@@ -5,4 +5,5 @@ pub mod datalog;
 pub mod hydrate;
 pub mod ontology;
 pub mod shapes;
+pub mod shortlist;
 pub mod witness;

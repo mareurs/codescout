@@ -571,6 +571,8 @@ mod tests {
                 &["2026-12-01", "--json"],
                 false,
             ),
+            make(Some("graph"), None, &["--json"], false),
+            make(Some("l"), Some("graph"), &["--json"], false),
             make(Some("l"), Some("check"), &["--json"], false),
             make(
                 Some("changes"),

@@ -303,17 +303,17 @@ enum Commands {
     /// `--help`) go before the verb.
     ///
     /// `codescout box <key> <verb> [args]`, where `<key>` is a collection's address
-    /// `<box>/<collection>` (`<collection>` may be `<group>/…/<name>`; a group is read as a box of its collections) or its bare name when one box holds it: the binary answers the fifteen core verbs itself, in
+    /// `<box>/<collection>` (`<collection>` may be `<group>/…/<name>`; a group is read as a box of its collections) or its bare name when one box holds it: the binary answers the sixteen core verbs itself, in
     /// every box, with no Python: `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`,
-    /// `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`, except that
+    /// `graph`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`, except that
     /// `check` then runs the `check.py` of the collection's `scripts/` folder (or the root's) when it has one. A script named after one of the
-    /// other fourteen
+    /// other fifteen
     /// (`add.py`, `close.py`, ...) never runs. `add` files one entry through the `doc` door and
     /// prints its key, and commits it when the readme says `commit: new-entries`; `now`, `edit`,
     /// `close`, `supersede` and `reaffirm` change entries, commit nothing and print the one
     /// `git commit` line to run. In a box whose readme says `commit: batched`, all of these
     /// record the write instead and print `pending: committed at the end of the turn`;
-    /// `codescout box flush` commits it. `decisions` and `timeline` also run with no key, over every box.
+    /// `codescout box flush` commits it. `decisions`, `timeline` and `graph` also run with no key, over every box.
     /// A box write in a linked git worktree writes the worktree's own files.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
     /// docstring line of `check.py`. A verb that is not a core verb runs the script

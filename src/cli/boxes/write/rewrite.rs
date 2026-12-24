@@ -33,8 +33,8 @@ use crate::librarian::lifecycle::collection::{
 };
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
-    box_close_with, box_edit_all, box_now, box_rewrite, box_set_with_tags_and_relations,
-    linked_worktree, DocDoor,
+    box_close_with, box_edit_all_with_distinct, box_now, box_rewrite_with_distinct,
+    box_set_with_tags_relations_and_distinct, linked_worktree, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -111,6 +111,8 @@ pub(super) enum Change {
         rel_add: Vec<(String, String)>,
         /// Structural relations to remove (`(raw_rel, raw_target)`).
         rel_remove: Vec<(String, String)>,
+        /// Live entries declared orthogonal (`--distinct-from` / JSON `"distinct_from"`).
+        distinct_from: Vec<String>,
     },
     /// Move the entry to the terminal status `status`, with the `reason` when one is given.
     Close {
@@ -162,6 +164,8 @@ struct RewriteArgs {
     /// Structural relations to add/remove (`edit`).
     rel_add: Vec<(String, String)>,
     rel_remove: Vec<(String, String)>,
+    /// Live entries declared orthogonal (`--distinct-from` on `edit`).
+    distinct_from: Vec<String>,
 }
 
 /// Read the arguments of `verb`: the entry, the status after it (`close`), `--old`, `--new` and
@@ -259,6 +263,15 @@ fn rewrite_flags(
             "--project" => return Err(project_flag(name)),
             flag if flag.starts_with("--") => {
                 if verb == RewriteVerb::Edit {
+                    if let Some((bare_key, used)) =
+                        crate::librarian::kg::hydrate::parse_distinct_from_cli_arg(args, i)?
+                    {
+                        if !a.distinct_from.contains(&bare_key) {
+                            a.distinct_from.push(bare_key);
+                        }
+                        i += used;
+                        continue;
+                    }
                     if let Some((is_remove, raw_rel, raw_target, used)) =
                         crate::librarian::kg::hydrate::parse_rel_cli_arg(args, i, true)?
                     {
@@ -328,6 +341,7 @@ fn rewrite_flags(
                     && a.untag.is_empty()
                     && a.rel_add.is_empty()
                     && a.rel_remove.is_empty()
+                    && a.distinct_from.is_empty()
                     && [&a.old, &a.new, &a.status, &a.title]
                         .iter()
                         .all(|v| v.is_none()) =>
@@ -383,7 +397,7 @@ fn not_for_verb(flag: &str, verb: &str) -> String {
 }
 
 /// The keys of an `edit` object.
-const EDIT_KEYS: [&str; 8] = [
+const EDIT_KEYS: [&str; 9] = [
     "old",
     "new",
     "body",
@@ -392,6 +406,7 @@ const EDIT_KEYS: [&str; 8] = [
     "status",
     "relations",
     "unrelations",
+    "distinct_from",
 ];
 
 /// The schema of the collection `key` names, read from its readme alone ([`readme_schema`]): no
@@ -528,6 +543,30 @@ fn change_of(
                 Some(v) => crate::librarian::kg::hydrate::parse_json_relation_map(v, "unrelations")
                     .map_err(Refusal::new)?,
             };
+            let distinct_from = match obj.get("distinct_from") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .map(|v| {
+                        v.as_str().map(|s| {
+                            let t = s.trim();
+                            t.strip_prefix("[[")
+                                .and_then(|r| r.strip_suffix("]]"))
+                                .unwrap_or(t)
+                                .trim()
+                                .to_string()
+                        })
+                    })
+                    .collect::<Option<Vec<String>>>()
+                    .ok_or_else(|| {
+                        Refusal::new("`distinct_from` must be an array of entry keys")
+                    })?,
+                Some(_) => {
+                    return Err(Refusal::new(
+                        "`distinct_from` must be an array of entry keys, such as [\"2026-11-01-the-other\"]",
+                    ))
+                }
+            };
             let sets = title.is_some()
                 || !fields.is_empty()
                 || status.is_some()
@@ -551,7 +590,7 @@ fn change_of(
                          the frontmatter; give one kind of change per call"
                 }));
             }
-            if sets {
+            if sets || (!distinct_from.is_empty() && !body) {
                 return Ok(Change::Set {
                     title,
                     fields,
@@ -560,6 +599,7 @@ fn change_of(
                     tag_remove: Vec::new(),
                     rel_add,
                     rel_remove,
+                    distinct_from,
                 });
             }
             if !body {
@@ -632,6 +672,8 @@ pub(super) struct Rewrite {
     pub(super) entry: String,
     /// The change to the entry; `None` for an `edit` that attaches files and changes nothing else.
     pub(super) change: Option<Change>,
+    /// Live entries declared orthogonal (`--distinct-from` / JSON `"distinct_from"`).
+    pub(super) distinct_from: Vec<String>,
     /// The files of `--attach`, checked ([`check_sources`]).
     pub(super) attach: Vec<PathBuf>,
     /// `--hidden`: they go to `.hidden/<entry-key>/`.
@@ -710,13 +752,33 @@ pub(super) fn rewrite_args(
     // stdin means the files alone.
     let tag_edit = !a.tag.is_empty() || !a.untag.is_empty();
     let rel_edit = !a.rel_add.is_empty() || !a.rel_remove.is_empty();
+    let distinct_edit = !a.distinct_from.is_empty();
     let extra_set = tag_edit || rel_edit;
-    let change = if extra_set && nothing_to_change {
-        // `--tag` / `--untag` / `--rel` / `--unrel` alone are the whole change: stdin is not read.
+    let mut all_distinct = a.distinct_from.clone();
+    let change = if (extra_set || distinct_edit) && nothing_to_change {
+        // `--tag` / `--untag` / `--rel` / `--unrel` / `--distinct-from` alone are the whole change: stdin is not read.
         None
     } else {
         match input_of(&src, stdin) {
             Ok(obj) => {
+                for df in obj
+                    .get("distinct_from")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    let clean = df
+                        .trim()
+                        .strip_prefix("[[")
+                        .and_then(|r| r.strip_suffix("]]"))
+                        .unwrap_or(df.trim())
+                        .trim()
+                        .to_string();
+                    if !clean.is_empty() && !all_distinct.contains(&clean) {
+                        all_distinct.push(clean);
+                    }
+                }
                 // The readme is read only for a key `edit` may have to move under `fields`.
                 let declared = match verb {
                     RewriteVerb::Edit if obj.keys().any(|k| !EDIT_KEYS.contains(&k.as_str())) => {
@@ -742,8 +804,8 @@ pub(super) fn rewrite_args(
         }
         change => change,
     };
-    let change = match (change, extra_set) {
-        (None, true) => Some(Change::Set {
+    let change = match (change, extra_set, !all_distinct.is_empty()) {
+        (None, true, _) | (None, false, true) => Some(Change::Set {
             title: None,
             fields: Map::new(),
             status: None,
@@ -751,6 +813,7 @@ pub(super) fn rewrite_args(
             tag_remove: a.untag.clone(),
             rel_add: a.rel_add.clone(),
             rel_remove: a.rel_remove.clone(),
+            distinct_from: all_distinct.clone(),
         }),
         (
             Some(Change::Set {
@@ -759,12 +822,19 @@ pub(super) fn rewrite_args(
                 status,
                 mut rel_add,
                 mut rel_remove,
+                mut distinct_from,
                 ..
             }),
-            true,
+            _,
+            _,
         ) => {
             rel_add.extend(a.rel_add.clone());
             rel_remove.extend(a.rel_remove.clone());
+            for df in &all_distinct {
+                if !distinct_from.contains(df) {
+                    distinct_from.push(df.clone());
+                }
+            }
             Some(Change::Set {
                 title,
                 fields,
@@ -773,9 +843,10 @@ pub(super) fn rewrite_args(
                 tag_remove: a.untag.clone(),
                 rel_add,
                 rel_remove,
+                distinct_from,
             })
         }
-        (Some(Change::Edit { .. }), true) => {
+        (Some(Change::Edit { .. }), true, _) => {
             return Err(Refusal::new(if tag_edit {
                 "`--old` and `--new` change the body, `--tag` and `--untag` change the frontmatter; \
                  give one kind of change per call"
@@ -784,7 +855,7 @@ pub(super) fn rewrite_args(
                  give one kind of change per call"
             }))
         }
-        (Some(Change::ReplaceBody { .. }), true) => {
+        (Some(Change::ReplaceBody { .. }), true, _) => {
             return Err(Refusal::new(if tag_edit {
                 "`body` changes the body, `--tag` and `--untag` change the frontmatter; \
                  give one kind of change per call"
@@ -793,7 +864,7 @@ pub(super) fn rewrite_args(
                  give one kind of change per call"
             }))
         }
-        (change, _) => change,
+        (change, _, _) => change,
     };
     // The one point where a status word reaches the core, whichever way it was given (after the
     // entry, `--status`, the `status` of a JSON object): an alias the readme declares is swapped
@@ -827,6 +898,7 @@ pub(super) fn rewrite_args(
     Ok(Rewrite {
         entry,
         change,
+        distinct_from: all_distinct,
         attach,
         hidden: a.hidden,
     })
@@ -982,10 +1054,19 @@ pub(super) async fn rewrite(
         Some(change) => {
             let done = match change {
                 Change::Now { text } => box_now(door, key, &subject, text).await,
-                Change::Edit { edits } => box_edit_all(door, key, &subject, edits).await,
+                Change::Edit { edits } => {
+                    box_edit_all_with_distinct(door, key, &subject, edits, &rw.distinct_from).await
+                }
                 Change::ReplaceBody { ref body } => {
                     let next = body.clone();
-                    box_rewrite(door, key, &subject, move |_| Ok(next)).await
+                    box_rewrite_with_distinct(
+                        door,
+                        key,
+                        &subject,
+                        &rw.distinct_from,
+                        move |_| Ok(next),
+                    )
+                    .await
                 }
                 Change::Set {
                     title,
@@ -995,6 +1076,7 @@ pub(super) async fn rewrite(
                     tag_remove,
                     rel_add,
                     rel_remove,
+                    distinct_from,
                 } => {
                     let mut prepared_rels = None;
                     if let (
@@ -1047,7 +1129,7 @@ pub(super) async fn rewrite(
                         }
                     }
                     let tags = tags_after(&current_tags, tag_add, tag_remove);
-                    box_set_with_tags_and_relations(
+                    box_set_with_tags_relations_and_distinct(
                         door,
                         key,
                         &subject,
@@ -1056,6 +1138,7 @@ pub(super) async fn rewrite(
                         status.as_deref(),
                         tags.as_deref(),
                         prepared_rels.as_ref(),
+                        distinct_from,
                         &planned,
                     )
                     .await
@@ -1115,6 +1198,23 @@ pub(super) async fn rewrite(
                 }
                 if !said.is_empty() {
                     size = Value::Object(said);
+                }
+            }
+            if matches!(
+                change,
+                Change::Edit { .. } | Change::ReplaceBody { .. } | Change::Set { .. }
+            ) {
+                for key_name in ["possible_conflicts", "candidate_links"] {
+                    if !answer[key_name].is_null() {
+                        match &mut size {
+                            Value::Object(map) => {
+                                map.insert(key_name.to_string(), answer[key_name].clone());
+                            }
+                            _ => {
+                                size = json!({ key_name: answer[key_name].clone() });
+                            }
+                        }
+                    }
                 }
             }
             // The key and the path are the resolved entry's. The box functions refuse a box that
@@ -1522,7 +1622,7 @@ mod tests {
         assert_eq!(
             v,
             json!({
-                "schema_version": 1, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
+                "schema_version": 2, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
                 "commit": null, "pending": true,
             })
         );
@@ -1884,7 +1984,7 @@ mod tests {
         assert_eq!(
             v,
             json!({
-                "schema_version": 1, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
+                "schema_version": 2, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
                 "commit": format!("git add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}"),
             })
         );
@@ -2295,6 +2395,7 @@ mod tests {
                 tag_remove: Vec::new(),
                 rel_add: Vec::new(),
                 rel_remove: Vec::new(),
+                distinct_from: Vec::new(),
             })
         );
         // The flag form `--status S` reads as the same change.
@@ -2322,6 +2423,7 @@ mod tests {
                 tag_remove: Vec::new(),
                 rel_add: Vec::new(),
                 rel_remove: Vec::new(),
+                distinct_from: Vec::new(),
             })
         );
     }
@@ -2497,7 +2599,7 @@ mod tests {
         assert_eq!(
             v,
             json!({
-                "schema_version": 1, "done": true, "box": "k", "key": "2026-11-06-retry-budget", "path": retry,
+                "schema_version": 2, "done": true, "box": "k", "key": "2026-11-06-retry-budget", "path": retry,
                 "commit": format!("git add -- {retry} && git commit -m 'docs(trackers): k: close 2026-11-06-retry-budget' -- {retry}"),
             })
         );

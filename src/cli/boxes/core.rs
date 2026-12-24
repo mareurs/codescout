@@ -1,10 +1,10 @@
 //! The core of every box: the verbs the binary answers itself, before it looks for a script.
 //!
-//! `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`,
+//! `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`, `graph`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`,
 //! `supersede` and `timeline` are reserved names in every box: a script
 //! `docs/boxes/<box>/<collection>/scripts/<name>.py` with one of them is never run as a verb. The one exception
 //! is `check.py`, which runs after the findings of the core `check`. This module holds the table
-//! of the fifteen, which of them write ([`WRITES`]), the card that teaches them and the text of
+//! of the sixteen, which of them write ([`WRITES`]), the card that teaches them and the text of
 //! `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
 
 use std::path::{Path, PathBuf};
@@ -30,8 +30,8 @@ pub struct CoreVerb {
 pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "add",
-        usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--tag T]... [--<field> V]... [--rel R=K]... [--text FIELD SOURCE] [--anchor TARGET]... [--attach F]... [--hidden] [--encoded] [JSON|-]",
-        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --<field> V sets a declared readme field (`--severity high`; repeat it for a list field); --rel R=K (repeatable; also `--rel R K`, shorthands `--depends-on`, `--blocks`, `--rests-on`, `--conflicts-with`, `--implements`, `--verified-by`, `--part-of`, `--relates-to`, `--duplicates`, or JSON `{\"relations\": {\"depends_on\": [\"<key>\"]}}`) splices typed `## Relations` edges and checks target existence and readme `relations:` shapes; --tag T (repeatable) sets tags alongside JSON {\"tags\": [\"system\"]} (a readme that lists `entry_tags` refuses any other tag and names the list); --encoded - (or a lone -) reads the JSON object from stdin even with --title; --text FIELD SOURCE sets a field from raw text (SOURCE is a file path or - for stdin); --anchor TARGET (path, path#symbol, doc.md#heading or doc.md#@segment, a committed file) hashes what a decision rests on, for a kind the box anchors only (`anchored_kinds` in its readme, else decision); a live entry that holds an overlapping anchor refuses the add, naming it, unless the readme lists the kind of the new entry in `shared_anchor_kinds` (the entry is then filed) or the JSON names that entry in {\"distinct_from\": [\"<key>\"]} because yours is a different entry; the add prints `related:` for the live entries that hold an anchor of this add (the new entry is filed beside them) and for live entries that share words with its title; --attach F (repeats) copies a file into files/<entry-key>/ of the box, committed with the entry, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); the answer names each file `committed` or `hidden`; a status the readme's `files:` contract covers refuses the add while a required file is missing (it names each; --hidden applies to every --attach of a call)",
+        usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--tag T]... [--<field> V]... [--rel R=K]... [--distinct-from K]... [--text FIELD SOURCE] [--anchor TARGET]... [--attach F]... [--hidden] [--encoded] [JSON|-]",
+        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --<field> V sets a declared readme field (`--severity high`; repeat it for a list field); --rel R=K (repeatable; also `--rel R K`, shorthands `--depends-on`, `--blocks`, `--rests-on`, `--conflicts-with`, `--implements`, `--verified-by`, `--part-of`, `--relates-to`, `--duplicates`, or JSON `{\"relations\": {\"depends_on\": [\"<key>\"]}}`) splices typed `## Relations` edges and checks target existence and readme `relations:` shapes; --tag T (repeatable) sets tags alongside JSON {\"tags\": [\"system\"]} (a readme that lists `entry_tags` refuses any other tag and names the list); --encoded - (or a lone -) reads the JSON object from stdin even with --title; --text FIELD SOURCE sets a field from raw text (SOURCE is a file path or - for stdin); --anchor TARGET (path, path#symbol, doc.md#heading or doc.md#@segment, a committed file) hashes what a decision rests on, for a kind the box anchors only (`anchored_kinds` in its readme, else decision); a live in-force entry that holds an overlapping anchor refuses the add, naming it, unless replaced via `supersede`, filed as `--status proposed --conflicts-with <key>`, listed in same-collection `shared_anchor_kinds`, or declared orthogonal via `--distinct-from <key>` (or {\"distinct_from\": [\"<key>\"]} in JSON); the add prints `related:` for the live entries that hold an anchor of this add (the new entry is filed beside them) and for live entries that share words with its title; --attach F (repeats) copies a file into files/<entry-key>/ of the box, committed with the entry, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); the answer names each file `committed` or `hidden`; a status the readme's `files:` contract covers refuses the add while a required file is missing (it names each; --hidden applies to every --attach of a call)",
     },
     CoreVerb {
         name: "check",
@@ -45,12 +45,12 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "decisions",
-        usage: "codescout box [<key>] decisions [--at YYYY-MM-DD] [--json]",
-        summary: "decisions in force, each fresh, suspect (with reasons) or unanchored; --at: in force on that date",
+        usage: "codescout box [<key>] decisions [--at YYYY-MM-DD] [--judged] [--json]",
+        summary: "decisions in force (separating proposed entries and surfacing active conflicts and multi-hop suspect reasons); --judged: include every collection's judged kinds at root; --at: in force on that date",
     },
     CoreVerb {
         name: "edit",
-        usage: "codescout box <key> edit <entry> [--old T --new T]... [--tag T] [--untag T] [--rel R=K]... [--unrel R=K]... [--status S] [--title T] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
+        usage: "codescout box <key> edit <entry> [--old T --new T]... [--tag T] [--untag T] [--rel R=K]... [--unrel R=K]... [--distinct-from K]... [--status S] [--title T] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
         summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); a repeated --old T --new T pair applies after the one before it, and all apply or none is written; `--text body SOURCE` (or JSON {\"body\": …}) replaces the whole body; or, with the JSON {\"title\": …, \"fields\": {…}, \"relations\": {…}, \"unrelations\": {…}}, set the title, the declared fields (a field set to null is deleted; a blocked status takes revisit_when, the event, or revisit_by, a date; an event given without a date replaces the stored date), structural `## Relations` edges (--rel R=K, --unrel R=K, or shorthands --depends-on/--blocks/--rests-on/--conflicts-with/--implements/--verified-by/--part-of/--relates-to/--duplicates), and a status that is not terminal ({\"status\": …} or --status S; a terminal one is `close`) in one atomic write; the readme decides what is accepted; a raw body change (--old/--new or body) and a frontmatter change are two calls; --title T sets the title, as the JSON title does; --tag T adds a tag and --untag T removes one (both repeat), alone or with the JSON, in one update, never with --old/--new or body; a tag outside the readme's `entry_tags` refuses; a refusal writes nothing; the entry keeps its file name; --text FIELD SOURCE reads raw text from a file path or - for stdin; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files; --status S into a status the readme's `files:` contract covers refuses while a required file is missing (it names each), so file the entry outside the contract, then `edit --status S --attach ...`",
     },
     CoreVerb {
@@ -62,6 +62,11 @@ pub const CORE: &[CoreVerb] = &[
         name: "find",
         usage: "codescout box <key> find [<text>] [--all] [--tag T] [--kind K] [--status S], or codescout box [<key>] find --meaning \"<query>\" [--limit N]",
         summary: "entries whose title or body holds the text (no text: every entry that matches the filters; several words that no entry holds as one text: the entries that hold every word, with a note); --tag T searches only the entries that carry the tag T; --kind K (a comma list or a repeated flag, case ignored) and --status S filter too, and with --kind each line names the kind; with no box key it searches every live box; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not), over one box or, with no key or the key of a box of several collections, over all of them with one global rank; when no index answers it searches the longest word as text and says so",
+    },
+    CoreVerb {
+        name: "graph",
+        usage: "codescout box [<key>] graph [<entry>] [--in|--out|--both] [--rel R]... [--depth N] [--to <dst>] [--json]",
+        summary: "traverse the Knowledge Graph: with no <entry>, summarize typed out-edges of live entries, top hubs and active conflicts; with <entry>, walk --both (default), --in or --out up to --depth 1..5 (default 1); with <entry> --to <dst>, find the shortest chain up to --depth 1..10 (default 6); --rel filters relations (any includes prose citations, anchors includes file/symbol anchors)",
     },
     CoreVerb {
         name: "help",
@@ -85,8 +90,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "reaffirm",
-        usage: "codescout box <key> reaffirm <entry> [--anchor TARGET]... [--text reason -]",
-        summary: "record that the entry still holds: re-confirm its status and re-hash its anchors (--anchor replaces them, and repairs a list that does not read); --text reason - adds a dated paragraph under Reaffirmed; takes an entry of a kind the box anchors (`anchored_kinds`, else `decision`); an entry that left force refuses; commits nothing and prints the git commit line to run",
+        usage: "codescout box <key> reaffirm <entry> [--anchor TARGET]... [--distinct-from K]... [--text reason -]",
+        summary: "record that the entry still holds: re-confirm its status and re-hash its anchors (--anchor replaces them, and repairs a list that does not read; --distinct-from K declares an overlapping anchor orthogonal); --text reason - adds a dated paragraph under Reaffirmed; takes an entry of a kind the box anchors (`anchored_kinds`, else `decision`); an entry that left force refuses; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "show",
@@ -95,8 +100,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "supersede",
-        usage: "codescout box <key> supersede <old>... [--title T] [--text body -] [--anchor TARGET]... [JSON]",
-        summary: "file a decision that replaces each <old> (a decision key in any box, an archived stream included) and close each as superseded, citing the new one; every check runs before the first write; the new decision meets the files: contract of its kind, but the close of each <old> does not (it moves no files, and `check` reports an <old> that breaks its contract); commits nothing and prints one git commit line that names every file written",
+        usage: "codescout box <key> supersede <old>... [--title T] [--text body -] [--anchor TARGET]... [--distinct-from K]... [JSON]",
+        summary: "file a decision that replaces each <old> (a decision key in any box, an archived stream included) and close each as superseded, citing the new one (--distinct-from K declares an overlapping cross-box anchor orthogonal); every check runs before the first write; the new decision meets the files: contract of its kind, but the close of each <old> does not (it moves no files, and `check` reports an <old> that breaks its contract); commits nothing and prints one git commit line that names every file written",
     },
     CoreVerb {
         name: "timeline",
@@ -146,12 +151,12 @@ pub const CARD: &str = concat!(
     "  add           file an entry [--title T] [--kind K]\n",
     "  now <entry>   replace its Now [--text body -]\n",
     "  edit <entry>  old->new, title, fields, status, tags\n",
-    "  close <entry> <status>  to a terminal status [--text reason -]\n",
+    "  close <entry> <status>  terminal status [--text reason -]\n",
     "  promote <entry>  to another collection [--to BOX/COLL|--to-file F]\n",
     "  end           end a finished stream\n",
     "  check         its findings\n",
     "  help [verb]   card or verb\n",
-    "  decisions timeline supersede reaffirm (codescout box help <verb>)\n",
+    "  decisions timeline graph supersede reaffirm (codescout box help <verb>)\n",
     "<entry>: key or fragment of key/title.\n",
     "Tags: --tag T --kind K on list/find (no key: all boxes); edit --tag/--untag T; promote keeps tags.\n",
     "Input: JSON (arg, @file, stdin); --text FIELD PATH (- for stdin); --encoded (program JSON).\n",
@@ -164,7 +169,7 @@ pub const ROOT_HELP: &str = concat!(
     "Without a key:\n",
     "  codescout box new    make a collection, and its box, from a template (codescout box help new)\n",
     "  making a box, adding a verb of your own (scripts/<verb>.py)  the rules: .codescout/harness.md\n",
-    "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
+    "  codescout box decisions | timeline | graph   the same views over every box (codescout box help <verb>)\n",
     "  codescout box changes  entries added, edited, moved or removed since this session last asked (codescout box help changes)\n",
     "  codescout box target  the branch finished work merges into (codescout box help target)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
@@ -521,26 +526,26 @@ mod tests {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names.len(),
-            15,
-            "harness.md says `fifteen`: update it with CORE"
+            16,
+            "harness.md says `sixteen`: update it with CORE"
         );
         let section = harness
             .split("## The core verbs")
             .nth(1)
             .and_then(|s| s.split("\n## ").next())
             .expect("harness.md has a section `The core verbs`");
-        assert!(section.contains("fifteen verbs"), "{section}");
+        assert!(section.contains("sixteen verbs"), "{section}");
         let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
         let (last, rest) = quoted.split_last().unwrap();
         let list = format!("{} and {last}", rest.join(", "));
         assert!(
             section.contains(&format!(
-                "fifteen verbs that the binary answers itself: {list}."
+                "sixteen verbs that the binary answers itself: {list}."
             )),
             "harness.md § The core verbs does not list the verbs of CORE as `{list}`"
         );
         assert!(
-            section.contains("The fifteen names are reserved"),
+            section.contains("The sixteen names are reserved"),
             "{section}"
         );
         for name in &names {
@@ -555,8 +560,8 @@ mod tests {
             .and_then(|s| s.split("\n## ").next())
             .expect("harness.md has a section `Add a verb`");
         assert!(
-            add_a_verb.contains("(the fifteen of the card)"),
-            "harness.md § Add a verb does not say `(the fifteen of the card)`"
+            add_a_verb.contains("(the sixteen of the card)"),
+            "harness.md § Add a verb does not say `(the sixteen of the card)`"
         );
     }
 
@@ -767,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn the_core_is_fifteen_verbs_sorted_and_eight_of_them_write() {
+    fn the_core_is_sixteen_verbs_sorted_and_eight_of_them_write() {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names,
@@ -779,6 +784,7 @@ mod tests {
                 "edit",
                 "end",
                 "find",
+                "graph",
                 "help",
                 "list",
                 "now",
@@ -819,6 +825,7 @@ mod tests {
                 && !is_write("list")
                 && !is_write("decisions")
                 && !is_write("timeline")
+                && !is_write("graph")
         );
     }
 
@@ -826,7 +833,7 @@ mod tests {
     fn the_one_line_core_is_built_from_the_table() {
         assert_eq!(
             core_line(),
-            "core: add check close decisions edit end find help list now promote reaffirm show supersede timeline (codescout box help)\n"
+            "core: add check close decisions edit end find graph help list now promote reaffirm show supersede timeline (codescout box help)\n"
         );
     }
 

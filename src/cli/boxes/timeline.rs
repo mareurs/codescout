@@ -25,9 +25,10 @@ use crate::cli::hot_view::{not_shown, Outcome};
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::CollectionPath;
 use crate::librarian::lifecycle::anchor::AnchorTarget;
-use crate::librarian::lifecycle::collection::load_collection_lenient;
+use crate::librarian::lifecycle::collection::{load_collection_lenient, readme_schema};
 use crate::librarian::lifecycle::entry::{parse_date, EntryMeta};
-use crate::librarian::lifecycle::layout::Role;
+use crate::librarian::lifecycle::layout::{place, Role};
+use crate::librarian::lifecycle::schema::Lifetime;
 use crate::librarian::lifecycle::timeline as judge;
 use crate::librarian::lifecycle::timeline::load::{self, AnchorState, Doc, DocSet};
 use crate::librarian::lifecycle::timeline::{Ended, Item, ItemKind, Reason, State};
@@ -80,10 +81,11 @@ impl Verb {
     }
 }
 
-/// What a call asked for. `at` belongs to `decisions`, `since` and `entry` to `timeline`.
+/// What a call asked for. `at` and `judged` belong to `decisions`, `since` and `entry` to `timeline`.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Opts {
     at: Option<NaiveDate>,
+    judged: bool,
     since: Option<NaiveDate>,
     entry: Option<String>,
 }
@@ -143,6 +145,14 @@ fn parse_args(verb: Verb, args: &[String]) -> Result<(Opts, Vec<String>), String
                 ),
                 None => notes.push(format!("`{flag}` had no value; ignored")),
             },
+            (Verb::Decisions, "--judged") => {
+                if let Some(v) = inline {
+                    notes.push(format!(
+                        "ignored value {v:?} on `--judged`: `--judged` takes no value"
+                    ));
+                }
+                out.judged = true;
+            }
             (Verb::Timeline, "--since") => match flag_value(inline, &mut rest) {
                 Some(text) => twice(
                     &mut out.since,
@@ -168,7 +178,7 @@ fn parse_args(verb: Verb, args: &[String]) -> Result<(Opts, Vec<String>), String
                 super::read::clipped(arg),
                 verb.name(),
                 match verb {
-                    Verb::Decisions => "--at YYYY-MM-DD",
+                    Verb::Decisions => "--at YYYY-MM-DD and --judged",
                     Verb::Timeline => "--since YYYY-MM-DD and --entry <decision>",
                 }
             )),
@@ -247,6 +257,64 @@ pub(super) fn box_views<'a>(
     out
 }
 
+/// Like [`box_views`] at root with `--judged`: consults each collection's declared `judged()`
+/// kinds (`decision`, `law`, `gotcha`, `memory`, `fragment`, etc.) so every normative collection
+/// participates.
+fn box_views_judged<'a>(root: &Path, set: &'a DocSet, only: Option<&Only>) -> Vec<BoxView<'a>> {
+    let mut judged_by_dir: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut views: BTreeMap<String, BoxView<'a>> = BTreeMap::new();
+    if let Some((key, dir)) = only {
+        views.insert(
+            dir.clone(),
+            BoxView {
+                key: key.clone(),
+                dir: dir.clone(),
+                held: Vec::new(),
+            },
+        );
+    }
+    for doc in set.docs.values() {
+        let (Some(meta), Some(place)) = (&doc.meta, &doc.placement) else {
+            continue;
+        };
+        if place.role != Role::Entry {
+            continue;
+        }
+        if only.is_some_and(|(_, dir)| *dir != place.collection_dir) {
+            continue;
+        }
+        let kinds = judged_by_dir
+            .entry(place.collection_dir.clone())
+            .or_insert_with(|| {
+                readme_schema(root, &place.address)
+                    .map(|s| s.judged().into_iter().map(str::to_owned).collect())
+                    .unwrap_or_else(|| vec![load::DECISION_KIND.to_owned()])
+            });
+        if !kinds.iter().any(|k| k == &meta.entry_kind) {
+            continue;
+        }
+        views
+            .entry(place.collection_dir.clone())
+            .or_insert_with(|| BoxView {
+                key: place.address.collection.clone(),
+                dir: place.collection_dir.clone(),
+                held: Vec::new(),
+            })
+            .held
+            .push(Held { doc, meta });
+    }
+    let mut out: Vec<BoxView<'a>> = views.into_values().collect();
+    for view in &mut out {
+        view.held.sort_by(|a, b| {
+            b.meta
+                .created
+                .cmp(&a.meta.created)
+                .then_with(|| a.doc.key.cmp(&b.doc.key))
+        });
+    }
+    out
+}
+
 /// Remember what each anchor target hashed to, so one call hashes a target once however many
 /// decisions cite it (`assess` judges a decision again for each decision that rests on it).
 pub(super) fn memoised<'a>(
@@ -264,10 +332,10 @@ pub(super) fn memoised<'a>(
     }
 }
 
-/// An entry in force, judged.
+/// A judged entry (`in_force` or `proposed`).
 struct Line {
     key: String,
-    /// The entry kind: `decision`, or another kind the box judges (a law).
+    /// The entry kind: `decision`, or another kind the box judges (`law`, `memory`, `fragment`).
     kind: String,
     status: String,
     title: String,
@@ -276,11 +344,16 @@ struct Line {
     created: NaiveDate,
     status_since: NaiveDate,
     path: String,
+    scope: &'static str,
     state: State,
-    /// Local keys cited on `**Rests on:**` lines (decisions only; empty for other kinds).
+    /// Local keys cited on `**Rests on:**` (or inverse `Supports`) lines.
     rests_on: Vec<String>,
     /// Local keys cited on `**Supersedes:**` lines (decisions only; empty for other kinds).
     supersedes: Vec<String>,
+    /// Symmetric `conflicts_with` targets across the KG.
+    conflicts: Vec<String>,
+    /// Subset of `conflicts` where both sides are currently `in_force`.
+    active_conflicts: Vec<String>,
     /// Facts that are not reasons: a supersession written whose target is still in force.
     notes: Vec<String>,
 }
@@ -289,7 +362,9 @@ struct Line {
 struct BoxReport {
     key: String,
     dir: String,
+    scope: &'static str,
     in_force: Vec<Line>,
+    proposed: Vec<Line>,
     hidden: usize,
 }
 
@@ -300,20 +375,23 @@ impl BoxReport {
             .filter(|l| matches!(l.state, State::Suspect(_)))
             .count()
     }
+
+    fn conflicts(&self) -> usize {
+        self.in_force
+            .iter()
+            .filter(|l| !l.active_conflicts.is_empty())
+            .count()
+    }
 }
 
-/// How `h` stands against the working tree. A decision is judged with its citations; any other kind
-/// is judged by its anchors alone.
+/// How `h` stands against the working tree: every judged kind (`decision`, `law`, `memory`,
+/// `fragment`, etc.) participates in anchor checks and multi-hop citation `SUSPECT` assessment.
 pub(super) fn judge_held(
     set: &DocSet,
     h: &Held<'_>,
     hash: &dyn Fn(&AnchorTarget) -> AnchorState,
 ) -> State {
-    if h.meta.entry_kind == load::DECISION_KIND {
-        judge::assess(set, h.doc, hash)
-    } else {
-        judge::assess_anchors(h.meta, hash)
-    }
+    judge::assess(set, h.doc, hash)
 }
 
 /// The decisions that `h` supersedes and that are still in force. Only a decision supersedes.
@@ -325,7 +403,21 @@ pub(super) fn live_supersessions(set: &DocSet, h: &Held<'_>) -> Vec<Key> {
     }
 }
 
-/// The entries in force of each box, judged against the working tree through `hash`.
+fn scope_of_dir(root: Option<&Path>, dir: &str) -> &'static str {
+    let Some(root) = root else {
+        return "ledger";
+    };
+    let readme_rel = format!("{dir}/readme.md");
+    let Some(Ok(placed)) = place(&readme_rel) else {
+        return "ledger";
+    };
+    match readme_schema(root, &placed.address).map(|s| s.lifetime) {
+        Some(Lifetime::Stream) => "staging",
+        _ => "ledger",
+    }
+}
+
+/// The entries in force and proposed of each box, judged against the working tree through `hash`.
 #[cfg(test)]
 fn reports(
     set: &DocSet,
@@ -335,7 +427,8 @@ fn reports(
     reports_in(None, set, views, hash)
 }
 
-/// Like [`reports`], also reading each entry's first-sentence `summary` from `root` when given.
+/// Like [`reports`], also reading each entry's first-sentence `summary` and collection `scope`
+/// from `root` when given.
 fn reports_in(
     root: Option<&Path>,
     set: &DocSet,
@@ -345,56 +438,87 @@ fn reports_in(
     views
         .iter()
         .map(|view| {
+            let scope = scope_of_dir(root, &view.dir);
+            let build_line = |h: &Held<'_>, assess_state: bool| -> Line {
+                let is_decision = h.meta.entry_kind == load::DECISION_KIND;
+                let summary = root.and_then(|r| {
+                    super::read::read_entry_body_and_bytes(r, &h.doc.rel_path)
+                        .1
+                        .as_deref()
+                        .and_then(super::read::first_sentence)
+                });
+                let conflicts: Vec<String> = judge::conflicts_with(set, h.doc)
+                    .into_iter()
+                    .map(|k| k.to_string())
+                    .collect();
+                let active_conflicts: Vec<String> = if assess_state {
+                    judge::active_conflicts(set, h.doc)
+                        .into_iter()
+                        .map(|k| k.to_string())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let state = if assess_state {
+                    judge_held(set, h, hash)
+                } else if h.meta.anchors.is_empty() {
+                    State::Unanchored
+                } else {
+                    judge::assess_anchors(h.meta, hash)
+                };
+                Line {
+                    key: h.doc.key.to_string(),
+                    kind: h.meta.entry_kind.clone(),
+                    status: h.meta.status.clone(),
+                    title: h.meta.title.clone(),
+                    summary,
+                    created: h.meta.created,
+                    status_since: h.meta.status_since,
+                    path: h.doc.rel_path.clone(),
+                    scope,
+                    state,
+                    rests_on: judge::rests_on_in(set, h.doc)
+                        .into_iter()
+                        .map(|k| k.to_string())
+                        .collect(),
+                    supersedes: if is_decision {
+                        judge::supersedes(h.doc)
+                            .into_iter()
+                            .map(|k| k.to_string())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    conflicts,
+                    active_conflicts,
+                    notes: live_supersessions(set, h)
+                        .iter()
+                        .map(|old| format!("supersedes [[{old}]], which is still in force"))
+                        .collect(),
+                }
+            };
             let in_force: Vec<Line> = view
                 .held
                 .iter()
                 .filter(|h| judge::in_force(h.meta))
-                .map(|h| {
-                    let is_decision = h.meta.entry_kind == load::DECISION_KIND;
-                    let summary = root.and_then(|r| {
-                        super::read::read_entry_body_and_bytes(r, &h.doc.rel_path)
-                            .1
-                            .as_deref()
-                            .and_then(super::read::first_sentence)
-                    });
-                    Line {
-                        key: h.doc.key.to_string(),
-                        kind: h.meta.entry_kind.clone(),
-                        status: h.meta.status.clone(),
-                        title: h.meta.title.clone(),
-                        summary,
-                        created: h.meta.created,
-                        status_since: h.meta.status_since,
-                        path: h.doc.rel_path.clone(),
-                        state: judge_held(set, h, hash),
-                        rests_on: if is_decision {
-                            judge::rests_on(h.doc)
-                                .into_iter()
-                                .map(|k| k.to_string())
-                                .collect()
-                        } else {
-                            Vec::new()
-                        },
-                        supersedes: if is_decision {
-                            judge::supersedes(h.doc)
-                                .into_iter()
-                                .map(|k| k.to_string())
-                                .collect()
-                        } else {
-                            Vec::new()
-                        },
-                        notes: live_supersessions(set, h)
-                            .iter()
-                            .map(|old| format!("supersedes [[{old}]], which is still in force"))
-                            .collect(),
-                    }
-                })
+                .map(|h| build_line(h, true))
+                .collect();
+            let proposed: Vec<Line> = view
+                .held
+                .iter()
+                .filter(|h| judge::is_proposed(h.meta))
+                .map(|h| build_line(h, false))
                 .collect();
             BoxReport {
                 key: view.key.to_string(),
                 dir: view.dir.clone(),
-                hidden: view.held.len() - in_force.len(),
+                scope,
+                hidden: view
+                    .held
+                    .len()
+                    .saturating_sub(in_force.len() + proposed.len()),
                 in_force,
+                proposed,
             }
         })
         .collect()
@@ -408,6 +532,16 @@ fn state_word(state: &State) -> &'static str {
     }
 }
 
+fn json_state_of(line: &Line, is_proposed: bool) -> &'static str {
+    if is_proposed {
+        "proposed"
+    } else if !line.active_conflicts.is_empty() {
+        "conflict"
+    } else {
+        state_word(&line.state)
+    }
+}
+
 /// What follows `[[key]] ` in a line of `decisions` for an entry of `kind`: nothing for a decision,
 /// `(<kind>) ` for any other kind a box judges.
 fn kind_marker(kind: &str) -> String {
@@ -418,8 +552,8 @@ fn kind_marker(kind: &str) -> String {
     }
 }
 
-/// The text of `decisions`: per box one header and one line per entry in force, the reasons
-/// and notes of an entry indented under it. No box holds a judged entry: one line says so.
+/// The text of `decisions`: per box one header and one line per entry in force (plus proposed
+/// entries when present), the conflicts, reasons and notes of an entry indented under it.
 fn decisions_text(boxes: &[BoxReport]) -> String {
     if boxes.is_empty() {
         return "decisions: no box holds a decision\n".to_string();
@@ -430,24 +564,37 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
         if i > 0 {
             out.push('\n');
         }
-        out.push_str(&format!(
-            "decisions: {} ({}): {} in force, {} suspect, {} hidden (superseded, dropped or promoted)\n",
-            b.key,
-            b.dir,
-            b.in_force.len(),
-            b.suspect(),
+        let mut counts = format!("{} in force", b.in_force.len());
+        if !b.proposed.is_empty() {
+            counts.push_str(&format!(", {} proposed", b.proposed.len()));
+        }
+        counts.push_str(&format!(", {} suspect", b.suspect()));
+        if b.conflicts() > 0 {
+            counts.push_str(&format!(", {}", plural(b.conflicts(), "conflict")));
+        }
+        counts.push_str(&format!(
+            ", {} hidden (superseded, dropped or promoted)",
             b.hidden
         ));
+        out.push_str(&format!("decisions: {} ({}): {counts}\n", b.key, b.dir));
         for line in &b.in_force {
+            let label = if !line.active_conflicts.is_empty() {
+                "CONFLICT"
+            } else {
+                state_word(&line.state)
+            };
             out.push_str(&format!(
                 "- [[{}]] {}{} since {}, {}: {}\n",
                 line.key,
                 kind_marker(&line.kind),
                 line.status,
                 line.status_since,
-                state_word(&line.state),
+                label,
                 clipped(&line.title)
             ));
+            for other in &line.active_conflicts {
+                out.push_str(&format!("    conflicts with [[{other}]] (both in force)\n"));
+            }
             if let State::Suspect(reasons) = &line.state {
                 for reason in reasons {
                     anchor_changed |= matches!(reason, Reason::AnchorChanged { .. });
@@ -456,6 +603,18 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
             }
             for note in &line.notes {
                 out.push_str(&format!("    {note}\n"));
+            }
+        }
+        for line in &b.proposed {
+            out.push_str(&format!(
+                "- [[{}]] {}proposed since {}: {}\n",
+                line.key,
+                kind_marker(&line.kind),
+                line.status_since,
+                clipped(&line.title)
+            ));
+            for other in &line.conflicts {
+                out.push_str(&format!("    conflicts with [[{other}]]\n"));
             }
         }
     }
@@ -508,50 +667,68 @@ fn reason_json(reason: &Reason) -> Value {
         Reason::RestsOnUnreadable { key, why } => {
             json!({"kind": "rests_on_unreadable", "key": key_json(key), "why": why, "text": text})
         }
-        Reason::RestsOnSuspect { key } => {
-            json!({"kind": "rests_on_suspect", "key": key_json(key), "text": text})
+        Reason::RestsOnSuspect {
+            rel,
+            key,
+            via,
+            cause,
+        } => {
+            let chain: Vec<Value> = std::iter::once(key)
+                .chain(via.iter())
+                .map(key_json)
+                .collect();
+            json!({
+                "kind": "rests_on_suspect",
+                "rel": rel.as_str(),
+                "key": key_json(key),
+                "chain": chain,
+                "cause": cause,
+                "text": text,
+            })
         }
     }
 }
 
-/// The JSON of `decisions` without `--at`: `{"schema_version", "shown", "verb", "at": null, "boxes": [{"key", "dir",
-/// "in_force", "suspect", "hidden", "decisions": [{"key", "kind", "status", "title", "created",
-/// "status_since", "path", "state", "reasons", "rests_on", "supersedes", "notes"}]}]}`. `state` is
-/// `fresh`, `unanchored` or `suspect`; `reasons` is empty unless it is `suspect`.
+fn line_json(l: &Line, is_proposed: bool) -> Value {
+    let reasons: Vec<Value> = match &l.state {
+        State::Suspect(rs) => rs.iter().map(reason_json).collect(),
+        _ => Vec::new(),
+    };
+    json!({
+        "key": l.key,
+        "kind": l.kind,
+        "status": l.status,
+        "title": l.title,
+        "summary": l.summary,
+        "created": day(l.created),
+        "status_since": day(l.status_since),
+        "path": l.path,
+        "scope": l.scope,
+        "state": json_state_of(l, is_proposed),
+        "reasons": reasons,
+        "rests_on": l.rests_on,
+        "supersedes": l.supersedes,
+        "conflicts": l.conflicts,
+        "notes": l.notes,
+    })
+}
+
+/// The JSON of `decisions` without `--at` (`READ_SCHEMA_VERSION = 2`): separates `proposed` from
+/// `in_force`, includes `scope` (`"ledger"` vs `"staging"`) and `conflicts`.
 fn decisions_json(boxes: &[BoxReport]) -> Value {
     let boxes: Vec<Value> = boxes
         .iter()
         .map(|b| {
-            let decisions: Vec<Value> = b
-                .in_force
-                .iter()
-                .map(|l| {
-                    let reasons: Vec<Value> = match &l.state {
-                        State::Suspect(rs) => rs.iter().map(reason_json).collect(),
-                        _ => Vec::new(),
-                    };
-                    json!({
-                        "key": l.key,
-                        "kind": l.kind,
-                        "status": l.status,
-                        "title": l.title,
-                        "summary": l.summary,
-                        "created": day(l.created),
-                        "status_since": day(l.status_since),
-                        "path": l.path,
-                        "state": state_word(&l.state),
-                        "reasons": reasons,
-                        "rests_on": l.rests_on,
-                        "supersedes": l.supersedes,
-                        "notes": l.notes,
-                    })
-                })
-                .collect();
+            let decisions: Vec<Value> = b.in_force.iter().map(|l| line_json(l, false)).collect();
+            let proposed: Vec<Value> = b.proposed.iter().map(|l| line_json(l, true)).collect();
             json!({
                 "key": b.key,
                 "dir": b.dir,
+                "scope": b.scope,
                 "in_force": b.in_force.len(),
+                "proposed": proposed,
                 "suspect": b.suspect(),
+                "conflicts": b.conflicts(),
                 "hidden": b.hidden,
                 "decisions": decisions,
             })
@@ -717,8 +894,12 @@ pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) ->
             let boxes = at_reports(&set, &views, only.as_ref(), date);
             return Ok(outcome(json, at_json(&boxes, date), at_text(&boxes, date)));
         }
-        let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
-        let views = box_views(&set, only.as_ref(), &kinds);
+        let views = if only.is_none() && opts.judged {
+            box_views_judged(root, &set, only.as_ref())
+        } else {
+            let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+            box_views(&set, only.as_ref(), &kinds)
+        };
         let hasher = load::WorktreeHasher::new(root);
         let hash = memoised(|target| hasher.hash(target));
         let boxes = reports_in(Some(root), &set, &views, &hash);
@@ -1765,7 +1946,12 @@ mod tests {
                 key: key("k"),
                 why: "w".into(),
             },
-            Reason::RestsOnSuspect { key: key("k") },
+            Reason::RestsOnSuspect {
+                rel: judge::SuspectEdge::RestsOn,
+                key: key("k"),
+                via: Vec::new(),
+                cause: String::new(),
+            },
         ];
         let kinds: Vec<String> = reasons
             .iter()
@@ -1917,7 +2103,7 @@ mod tests {
             &box_views(&docs, Some(&o), &DECISIONS),
             &tree,
         ));
-        assert_eq!(now["schema_version"], 1, "{now}");
+        assert_eq!(now["schema_version"], 2, "{now}");
         assert_eq!(
             keys_of(&now),
             ["at", "boxes", "schema_version", "shown", "verb"],
@@ -1926,7 +2112,17 @@ mod tests {
         let b = &now["boxes"][0];
         assert_eq!(
             keys_of(b),
-            ["decisions", "dir", "hidden", "in_force", "key", "suspect"],
+            [
+                "conflicts",
+                "decisions",
+                "dir",
+                "hidden",
+                "in_force",
+                "key",
+                "proposed",
+                "scope",
+                "suspect"
+            ],
             "{ON_CHANGE}"
         );
         let lines = b["decisions"].as_array().unwrap();
@@ -1935,6 +2131,7 @@ mod tests {
             assert_eq!(
                 keys_of(line),
                 [
+                    "conflicts",
                     "created",
                     "key",
                     "kind",
@@ -1942,6 +2139,7 @@ mod tests {
                     "path",
                     "reasons",
                     "rests_on",
+                    "scope",
                     "state",
                     "status",
                     "status_since",
@@ -1966,7 +2164,7 @@ mod tests {
             }],
             date("2026-11-02"),
         );
-        assert_eq!(at["schema_version"], 1, "{at}");
+        assert_eq!(at["schema_version"], 2, "{at}");
         assert_eq!(
             keys_of(&at),
             ["at", "boxes", "schema_version", "shown", "verb"],
@@ -2026,7 +2224,7 @@ mod tests {
         ];
         for (span, scope_keys) in &spans {
             let t = timeline_json(span, None, &rows);
-            assert_eq!(t["schema_version"], 1, "{t}");
+            assert_eq!(t["schema_version"], 2, "{t}");
             assert_eq!(
                 keys_of(&t),
                 ["items", "schema_version", "scope", "shown", "since", "verb"],
@@ -2054,7 +2252,7 @@ mod tests {
     }
 
     #[test]
-    fn decisions_json_carries_rests_on_and_supersedes_for_decisions_and_empty_for_laws() {
+    fn decisions_json_carries_rests_on_for_judged_entries_and_supersedes_for_decisions() {
         let docs = set(&[
             (
                 path("s", "2026-11-01-base"),
@@ -2116,8 +2314,73 @@ mod tests {
         );
         assert_eq!(by_key("2026-11-01-base")["rests_on"], json!([]));
         assert_eq!(by_key("2026-11-01-base")["supersedes"], json!([]));
-        assert_eq!(by_key("2026-11-06-law")["rests_on"], json!([]));
+        assert_eq!(
+            by_key("2026-11-06-law")["rests_on"],
+            json!(["2026-11-01-base"])
+        );
         assert_eq!(by_key("2026-11-06-law")["supersedes"], json!([]));
+    }
+
+    #[test]
+    fn proposed_decisions_separate_from_in_force_and_active_conflicts_mark_both_sides() {
+        let docs = set(&[
+            (
+                path("s", "2026-11-01-rule"),
+                decision("Rule A", "accepted", "2026-11-01", "", ""),
+            ),
+            (
+                path("s", "2026-11-02-prop"),
+                decision(
+                    "Proposal against Rule A",
+                    "proposed",
+                    "2026-11-02",
+                    "",
+                    "**Conflicts with:** [[2026-11-01-rule]]",
+                ),
+            ),
+            (
+                path("s", "2026-11-03-clash-1"),
+                decision("Active clash 1", "accepted", "2026-11-03", "", ""),
+            ),
+            (
+                path("s", "2026-11-04-clash-2"),
+                decision(
+                    "Active clash 2",
+                    "accepted",
+                    "2026-11-04",
+                    "",
+                    "**Conflicts with:** [[2026-11-03-clash-1]]",
+                ),
+            ),
+        ]);
+        let o = only("s");
+        let boxes = reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &|_| {
+            panic!("no anchor")
+        });
+        assert_eq!(boxes[0].in_force.len(), 3);
+        assert_eq!(boxes[0].proposed.len(), 1);
+        assert_eq!(boxes[0].conflicts(), 2);
+        let text = decisions_text(&boxes);
+        assert!(
+            text.contains("3 in force, 1 proposed, 0 suspect, 2 conflicts, 0 hidden"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- [[2026-11-03-clash-1]] accepted since 2026-11-03, CONFLICT: Active clash 1\n    conflicts with [[2026-11-04-clash-2]] (both in force)\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- [[2026-11-02-prop]] proposed since 2026-11-02: Proposal against Rule A\n    conflicts with [[2026-11-01-rule]]\n"),
+            "{text}"
+        );
+        let out = decisions_json(&boxes);
+        let b = &out["boxes"][0];
+        assert_eq!(b["in_force"], 3);
+        assert_eq!(b["conflicts"], 2);
+        assert_eq!(b["proposed"].as_array().unwrap().len(), 1);
+        assert_eq!(b["proposed"][0]["key"], "2026-11-02-prop");
+        assert_eq!(b["proposed"][0]["state"], "proposed");
+        assert_eq!(b["proposed"][0]["conflicts"], json!(["2026-11-01-rule"]));
     }
 
     // mutation: `Row::of` finds the successor with `doc_of`, which refuses a key that a plan shares.

@@ -3954,7 +3954,7 @@ mod tests {
         );
         let v: Value = serde_json::from_str(&card_of(&d, true)).unwrap();
         assert_eq!(v["entry_scripts"], json!({"count": 3, "entries": 2}));
-        assert_eq!(v["schema_version"], json!(1));
+        assert_eq!(v["schema_version"], json!(2));
     }
 
     // mutation: read the number of the entry noun from the scripts, or of the path from the entries.

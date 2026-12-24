@@ -15,10 +15,10 @@
 //! starts the interpreter when the environment is current. Every view starts with the one line of
 //! the core, and the first box call of a session with the core card in its place.
 //!
-//! The core is `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`,
-//! `reaffirm`, `show`, `supersede` and `timeline`: the binary answers them before it looks for a
-//! script, and the names are reserved in every box. `add`, `close`, `edit`, `now`, `reaffirm` and
-//! `supersede` write through the `doc` door,
+//! The core is `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`, `graph`, `help`,
+//! `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`: the binary answers
+//! them before it looks for a script, and the names are reserved in every box. `add`, `close`,
+//! `edit`, `end`, `now`, `promote`, `reaffirm` and `supersede` write through the `doc` door,
 //! which is async, so it runs in the async path of [`run`] (`write_run`, as a make runs in
 //! `make_run`), and the sync [`evaluate`] refuses it. So does `find --meaning`, which asks the
 //! semantic index through the same door (`meaning_run`); `find` without `--meaning` reads the
@@ -30,7 +30,7 @@
 //! tracker layout and is the one command besides `help` that runs on it), `scratch` (`codescout box
 //! scratch`, the notes of the session in a box outside git: `scratch.rs`), `at` (`codescout box at
 //! <path>`, what rests on a file, for a harness hook after a native call: `at.rs`),
-//! `decisions` and `timeline` (the same two verbs over every box, with no key) are reserved, and so
+//! `decisions`, `timeline` and `graph` (the same three verbs over every box, with no key) are reserved, and so
 //! is every core verb name ([`root::is_reserved_key`]): no box has them.
 //!
 //! Any other core verb in the place of the key acts on the root ledger `runtime`: `codescout box add
@@ -72,6 +72,7 @@ pub mod end;
 mod entry_facts;
 mod files;
 pub mod flush;
+pub mod graph;
 mod guard;
 pub mod judge;
 #[cfg(test)]
@@ -121,7 +122,7 @@ use crate::librarian::current_project::lookup_git_root;
 
 /// The `schema_version` emitted by versioned `codescout box ... --json` surfaces.
 /// Raised only on breaking key removals, renames, or type/meaning changes; additive keys keep it.
-pub(crate) const READ_SCHEMA_VERSION: u64 = 1;
+pub(crate) const READ_SCHEMA_VERSION: u64 = 2;
 use crate::util::self_exe::self_exe;
 
 pub use self::core::Session;
@@ -135,11 +136,12 @@ pub struct BoxArgs {
     /// The target: a box key such as `quality`, a collection's address `<box>/<collection>`, such as
     /// `quality/bugs`, or a collection's bare name, such as `bugs`, when one box holds it; a box key
     /// wins over a bare collection name. Without one, the root box opens. A core verb other than
-    /// `help`, `decisions` and `timeline` in its place acts on the root ledger `runtime/runtime`; a
+    /// `help`, `decisions`, `timeline` and `graph` in its place acts on the root ledger `runtime/runtime`; a
     /// root script `docs/boxes/scripts/<word>.py` runs as a root verb (no ledger needed).
     pub key: Option<String>,
     /// The verb to run in the box. The core verbs `add`, `check`, `close`, `decisions`, `edit`,
-    /// `find`, `help`, `list`, `now`, `reaffirm`, `show`, `supersede` and `timeline` are the box's
+    /// `end`, `find`, `graph`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede`
+    /// and `timeline` are the box's
     /// own commands, answered by the binary before any script is looked for. A hyphen value is
     /// taken so that the root views and `flush`, which have no box key (`codescout box decisions
     /// --at <date>`, `codescout box flush --session <id>`), find their flag among the arguments,
@@ -399,13 +401,14 @@ fn show(
                 "a merge-entry runs at the entry of the program: nothing is read or merged here",
             )
         }),
-        // `decisions` and `timeline` are reserved keys too: the same views over every box.
+        // `decisions`, `timeline` and `graph` are reserved keys too: the same views over every box.
         (Some("decisions"), verb) => {
             timeline::decisions(root, None, &root_view_args(args, verb), json)
         }
         (Some("timeline"), verb) => {
             timeline::timeline(root, None, &root_view_args(args, verb), json)
         }
+        (Some("graph"), verb) => graph::graph(root, None, &root_view_args(args, verb), json),
         // `changes` is a reserved key too: what changed in the boxes since this session last asked.
         (Some("changes"), verb) => changes::run(root, &root_view_args(args, verb), json, session),
         // `target` is a reserved key too: the branch finished work merges into; its help is
@@ -640,6 +643,7 @@ fn run_in_collection(
         "find" => return read::find(root, key, &args.args, json),
         "decisions" => return timeline::decisions(root, Some(key), &args.args, json),
         "timeline" => return timeline::timeline(root, Some(key), &args.args, json),
+        "graph" => return graph::graph(root, Some(key), &args.args, json),
         // A write is async and runs in `run` (`write_run`), never here: `evaluate` is not async.
         name if core::is_write(name) => {
             return Ok(not_done(
@@ -721,6 +725,10 @@ fn read_over(
 ) -> Outcome {
     if verb == "find" {
         return read::find_in_box(root, key, collections, &args.args, json)
+            .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+    }
+    if verb == "graph" {
+        return graph::graph_in_box(root, key, collections, &args.args, json)
             .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
     }
     on_box::over_each(key, collections, json, |address| {
@@ -850,6 +858,7 @@ impl Call {
             "merge-entry",
             "decisions",
             "timeline",
+            "graph",
             "changes",
             "target",
         ]
@@ -911,14 +920,30 @@ pub(super) fn is_read_only_json(args: &BoxArgs) -> bool {
         (None, None)
             | (
                 Some(
-                    "decisions" | "timeline" | "changes" | "target" | "check" | "help" | "umbrella"
+                    "decisions"
+                        | "timeline"
+                        | "graph"
+                        | "changes"
+                        | "target"
+                        | "check"
+                        | "help"
+                        | "umbrella"
                 ),
                 _
             )
             | (Some(_), None)
             | (
                 Some(_),
-                Some("list" | "show" | "find" | "decisions" | "timeline" | "check" | "help"),
+                Some(
+                    "list"
+                        | "show"
+                        | "find"
+                        | "decisions"
+                        | "timeline"
+                        | "graph"
+                        | "check"
+                        | "help"
+                ),
             )
     )
 }
@@ -964,6 +989,7 @@ fn is_root_command(args: &BoxArgs) -> bool {
                 | "new"
                 | "decisions"
                 | "timeline"
+                | "graph"
                 | "changes"
                 | "target"
                 | "umbrella"
@@ -3094,7 +3120,7 @@ mod tests {
         let root = parse(&r.run(None, true));
         assert_eq!(root["shown"], true, "{root}");
         assert_eq!(root["collections"][0]["key"], "l", "{root}");
-        assert_eq!(root["core"][12], "show", "{root}");
+        assert_eq!(root["core"][13], "show", "{root}");
         assert!(root["core_card"].is_null(), "{root}");
         let key = parse(&r.run(Some("l"), true));
         assert_eq!(key["shown"], true, "{key}");
@@ -3186,7 +3212,7 @@ mod tests {
     }
 
     const CORE_LINE: &str =
-        "core: add check close decisions edit end find help list now promote reaffirm show supersede timeline (codescout box help)\n";
+        "core: add check close decisions edit end find graph help list now promote reaffirm show supersede timeline (codescout box help)\n";
 
     fn card_first_line() -> &'static str {
         core::CARD.lines().next().unwrap()
@@ -3545,6 +3571,7 @@ mod tests {
                 "edit",
                 "end",
                 "find",
+                "graph",
                 "help",
                 "list",
                 "now",
@@ -3700,6 +3727,14 @@ mod tests {
                 assert!(
                     out.stdout
                         .starts_with(&format!("{verb}: k (docs/boxes/k/k)")),
+                    "{verb}: {out:?}"
+                );
+            } else if verb == "graph" {
+                // The core answered: the box has no edges, and the script did not run.
+                assert_eq!(out.code, 0, "{verb}: {out:?}");
+                assert!(
+                    out.stdout
+                        .starts_with("no edges among the live entries of k/k"),
                     "{verb}: {out:?}"
                 );
             } else if matches!(

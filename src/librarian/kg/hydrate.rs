@@ -63,6 +63,7 @@ struct CollectionMeta {
     types: Vec<String>,
     kind_types: BTreeMap<String, String>,
     statuses: BTreeMap<String, StatusClass>,
+    judged_kinds: BTreeSet<String>,
     custom_relations: BTreeSet<String>,
     ref_fields: BTreeMap<String, RefFieldMeta>,
 }
@@ -104,6 +105,7 @@ fn insert_loaded_collection(
             }
         }
     }
+    let judged_kinds = schema.judged().into_iter().map(str::to_owned).collect();
     let custom_relations = schema.relations.keys().cloned().collect();
     let ref_fields = schema
         .fields
@@ -129,6 +131,7 @@ fn insert_loaded_collection(
             types: schema.types.clone(),
             kind_types,
             statuses: schema.statuses.clone(),
+            judged_kinds,
             custom_relations,
             ref_fields,
         },
@@ -144,9 +147,11 @@ pub fn load_kg_input(root: &Path) -> KgInput {
     from_worktree(root, &collections, shapes)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_doc_fact(
     rel_path: String,
     unique_key: Option<String>,
+    title: String,
     doc_kind: String,
     status: String,
     entry_kind: Option<String>,
@@ -164,6 +169,7 @@ fn build_doc_fact(
     if let (Some(coll), Some(ek)) = (placed_entry, entry_kind.as_deref()) {
         let status_class = coll.statuses.get(&status).copied();
         let live = !coll.ended && !archived && status_class != Some(StatusClass::Terminal);
+        let is_judged = !coll.ended && coll.judged_kinds.contains(ek);
         let type_name = coll
             .kind_types
             .get(ek)
@@ -174,6 +180,7 @@ fn build_doc_fact(
             key,
             has_key,
             rel_path,
+            title,
             collection: Some(coll.address.clone()),
             collection_leaf: Some(coll.leaf.clone()),
             doc_kind: "entry".to_owned(),
@@ -183,6 +190,7 @@ fn build_doc_fact(
             status_class,
             archived,
             live,
+            is_judged,
         }
     } else {
         let live =
@@ -192,6 +200,7 @@ fn build_doc_fact(
             key,
             has_key,
             rel_path,
+            title,
             collection: None,
             collection_leaf: None,
             doc_kind,
@@ -201,6 +210,7 @@ fn build_doc_fact(
             status_class: None,
             archived,
             live,
+            is_judged: false,
         }
     }
 }
@@ -222,12 +232,13 @@ fn try_from_derived(
         String,
         String,
         Option<String>,
+        Option<String>,
         Option<i64>,
     );
     let raw_docs: Vec<RawDoc> = fresh
         .conn
         .prepare_cached(
-            "SELECT d.rel_path, d.\"key\", d.kind, d.status, ed.entry_kind, \
+            "SELECT d.rel_path, d.\"key\", d.kind, d.status, d.title, ed.entry_kind, \
              (SELECT json_extract(pc.facts_json, '$.entry_archived') \
               FROM parse_cache pc WHERE pc.rel_path = d.rel_path AND pc.sha256 = d.sha256 LIMIT 1) \
              FROM document d LEFT JOIN entry_doc ed ON ed.rel_path = d.rel_path \
@@ -242,6 +253,7 @@ fn try_from_derived(
                 r.get(3)?,
                 r.get(4)?,
                 r.get(5)?,
+                r.get(6)?,
             ))
         })
         .ok()?
@@ -250,12 +262,13 @@ fn try_from_derived(
 
     let mut docs = Vec::with_capacity(raw_docs.len());
     let mut key_by_rel_path: BTreeMap<String, String> = BTreeMap::new();
-    for (rel_path, key_opt, kind, status, entry_kind, archived_opt) in raw_docs {
+    for (rel_path, key_opt, kind, status, title_opt, entry_kind, archived_opt) in raw_docs {
         let unique_key = key_opt.filter(|k| !shared.contains(k));
         let archived = archived_opt.is_some_and(|n| n != 0);
         let fact = build_doc_fact(
             rel_path.clone(),
             unique_key,
+            title_opt.unwrap_or_default(),
             kind,
             status,
             entry_kind,
@@ -478,6 +491,7 @@ fn from_worktree(
         let doc_fact = build_doc_fact(
             rel_path.clone(),
             unique_key,
+            parsed.metadata.title.clone().unwrap_or_default(),
             doc_kind,
             parsed.metadata.status.clone(),
             entry_kind,
@@ -861,6 +875,56 @@ pub fn parse_rel_cli_arg(
     Ok(None)
 }
 
+/// Parse `--distinct-from <key>` or `--distinct-from=<key>` at `args[i]`.
+///
+/// Strips optional `[[...]]` brackets around `<key>`. Returns:
+/// - `Ok(None)` when `args[i]` is not `--distinct-from`,
+/// - `Ok(Some((bare_key, consumed_args)))` on match,
+/// - `Err(reason)` when `<key>` is missing or empty.
+pub fn parse_distinct_from_cli_arg(
+    args: &[String],
+    i: usize,
+) -> Result<Option<(String, usize)>, String> {
+    let arg = args[i].as_str();
+    let clean = |raw: &str| -> String {
+        let t = raw.trim();
+        t.strip_prefix("[[")
+            .and_then(|r| r.strip_suffix("]]"))
+            .unwrap_or(t)
+            .trim()
+            .to_owned()
+    };
+    if arg == "--distinct-from" {
+        let Some(target) = args.get(i + 1).map(String::as_str) else {
+            return Err(
+                "`--distinct-from` needs a target entry key: `--distinct-from <key>`".to_owned(),
+            );
+        };
+        if target.starts_with("--") {
+            return Err(
+                "`--distinct-from` needs a target entry key: `--distinct-from <key>`".to_owned(),
+            );
+        }
+        let bare = clean(target);
+        if bare.is_empty() {
+            return Err(
+                "`--distinct-from` needs a non-empty entry key: `--distinct-from <key>`".to_owned(),
+            );
+        }
+        return Ok(Some((bare, 2)));
+    }
+    if let Some(inline) = arg.strip_prefix("--distinct-from=") {
+        let bare = clean(inline);
+        if bare.is_empty() {
+            return Err(
+                "`--distinct-from` needs a non-empty entry key: `--distinct-from=<key>`".to_owned(),
+            );
+        }
+        return Ok(Some((bare, 1)));
+    }
+    Ok(None)
+}
+
 /// Parse JSON `"relations"` or `"unrelations"` into `(raw_rel, raw_target)` pairs.
 /// Accepts `{"depends_on": "k"}`, `{"depends_on": ["k1", "k2"]}`, or `["depends_on=k"]`.
 pub fn parse_json_relation_map(
@@ -1213,6 +1277,37 @@ pub fn validate_body_rewrite_on_edit(
     )
 }
 
+/// Validate closing a judged entry into a terminal-yet-in-force status (such as `adopted` on
+/// `type: decision`), ensuring `conflict.active_conflict`, closed-world `when_status` shapes, and
+/// DAG cycle rules run before any bytes are written.
+#[allow(clippy::too_many_arguments)]
+pub fn validate_close_into_in_force(
+    root: &Path,
+    box_address: &str,
+    schema: &CollectionSchema,
+    entry_key: &str,
+    kind: &str,
+    next_status: &str,
+    post_body: &str,
+) -> Result<(), Box<FailureWitness>> {
+    let mut kg = load_kg_input(root);
+    let baseline = evaluate_kg(&kg).witnesses;
+    check_simulated_kg(
+        root,
+        &mut kg,
+        entry_key,
+        entry_key,
+        box_address,
+        schema,
+        kind,
+        next_status,
+        post_body,
+        &[],
+        None,
+        Some(&baseline),
+    )
+}
+
 /// Validate and prepare structural relation mutations (plus status and field updates) on `box edit`
 /// before writing any bytes.
 #[allow(clippy::too_many_arguments)]
@@ -1433,6 +1528,7 @@ fn check_simulated_kg(
         key: sim_key.to_owned(),
         has_key: true,
         rel_path: sim_rel_path.clone(),
+        title: display_subject.to_owned(),
         collection: Some(box_address.to_owned()),
         collection_leaf: Some(leaf),
         doc_kind: "entry".to_owned(),
@@ -1442,6 +1538,7 @@ fn check_simulated_kg(
         status_class,
         archived: false,
         live,
+        is_judged: schema.judged().contains(&kind),
     });
 
     // Ensure `schema.relations` are present in `kg.shapes` for `box_address`.
@@ -1622,6 +1719,215 @@ fn check_simulated_kg(
     }
 
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Cross-Box Judged Anchor-Clash Hard Gate (§ 6.2.1)
+// ---------------------------------------------------------------------------
+
+/// One live `in_force` judged entry whose anchor overlaps the written/edited entry's anchors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JudgedAnchorClash {
+    pub key: String,
+    pub collection: String,
+    pub entry_kind: Option<String>,
+    pub title: String,
+    pub anchors: Vec<String>,
+}
+
+fn split_anchor_for_overlap(raw: &str) -> (String, Option<String>) {
+    let before_hash = raw.split(" sha256:").next().unwrap_or(raw).trim();
+    if let Ok(parsed) = crate::librarian::lifecycle::anchor::parse_target(before_hash) {
+        (parsed.path().to_owned(), parsed.fragment())
+    } else {
+        match before_hash.split_once('#') {
+            Some((p, f)) => (p.to_owned(), Some(f.to_owned())),
+            None => (before_hash.to_owned(), None),
+        }
+    }
+}
+
+/// Check cross-box (and same-box, respecting same-box `shared_anchor_kinds`) anchor overlap of a
+/// judged entry against all live `in_force` judged entries across every collection in `root`.
+///
+/// Escapes allowed without refusal:
+/// 1. `superseded_keys` (`supersede <old>...`),
+/// 2. `my_status == "proposed"` AND a `conflicts_with` edge links the entry and `<old>`,
+/// 3. `distinct_from` names `<old>` (or `<old>` is already linked via `relates_to`).
+#[allow(clippy::too_many_arguments)]
+pub fn check_judged_anchor_clashes(
+    root: &Path,
+    my_collection: &str,
+    my_schema: &CollectionSchema,
+    my_key: Option<&str>,
+    my_kind: &str,
+    my_status: &str,
+    my_anchors: &[String],
+    my_body: &str,
+    distinct_from: &[String],
+    superseded_keys: &[&str],
+) -> Vec<JudgedAnchorClash> {
+    if my_anchors.is_empty() || !my_schema.judged().contains(&my_kind) {
+        return Vec::new();
+    }
+    if matches!(my_status, "superseded" | "dropped" | "promoted") {
+        return Vec::new();
+    }
+    if my_schema.statuses.get(my_status) == Some(&StatusClass::Terminal) && my_kind != "decision" {
+        return Vec::new();
+    }
+
+    let kg = load_kg_input(root);
+
+    let mut exempt: BTreeSet<String> = distinct_from
+        .iter()
+        .map(|s| {
+            s.trim()
+                .strip_prefix("[[")
+                .and_then(|r| r.strip_suffix("]]"))
+                .unwrap_or(s.trim())
+                .to_owned()
+        })
+        .collect();
+    for &s in superseded_keys {
+        exempt.insert(s.to_owned());
+    }
+
+    let mut conflicts_declared: BTreeSet<String> = BTreeSet::new();
+    let custom_rels: BTreeSet<String> = my_schema.relations.keys().cloned().collect();
+    let full_doc = format!("---\ntitle: t\n---\n\n{my_body}");
+    for r in relations_outside_events(&full_doc) {
+        let Some(res) = classify_relation_label(&r.label, &custom_rels) else {
+            continue;
+        };
+        let target_opt = match &r.reference {
+            Reference::File { repo: None, key }
+            | Reference::Entry {
+                repo: None, key, ..
+            } => Some(key.as_str()),
+            _ => None,
+        };
+        if let Some(tk) = target_opt {
+            if res.canonical_rel == "relates_to" {
+                exempt.insert(tk.to_owned());
+            } else if res.canonical_rel == "conflicts_with" {
+                conflicts_declared.insert(tk.to_owned());
+            }
+        }
+    }
+    if let Some(mk) = my_key {
+        // `my_body` already reflects `mk`'s post-edit outgoing edges; include only incoming
+        // symmetric edges (`relates_to`, `conflicts_with`) declared on other documents.
+        for e in &kg.edges {
+            if e.src_key != mk && e.dst_key.as_deref() == Some(mk) {
+                if e.canonical_rel.as_deref() == Some("relates_to") {
+                    exempt.insert(e.src_key.clone());
+                } else if e.canonical_rel.as_deref() == Some("conflicts_with") {
+                    conflicts_declared.insert(e.src_key.clone());
+                }
+            }
+        }
+    }
+
+    let parsed_mine: Vec<(String, Option<String>, &str)> = my_anchors
+        .iter()
+        .map(|raw| {
+            let (p, f) = split_anchor_for_overlap(raw);
+            (p, f, raw.as_str())
+        })
+        .collect();
+
+    let mut anchors_by_key: BTreeMap<&str, Vec<&AnchorFact>> = BTreeMap::new();
+    for a in &kg.anchors {
+        anchors_by_key
+            .entry(a.src_key.as_str())
+            .or_default()
+            .push(a);
+    }
+
+    let shares_same_box = my_schema.shared_anchor_kinds.iter().any(|k| k == my_kind);
+    let mut clashes = Vec::new();
+    for doc in &kg.docs {
+        if !doc.has_key
+            || doc.archived
+            || !doc.is_judged
+            || !crate::librarian::lifecycle::timeline::is_in_force_status(&doc.status)
+        {
+            continue;
+        }
+        if my_key == Some(doc.key.as_str()) || exempt.contains(&doc.key) {
+            continue;
+        }
+        if my_status == "proposed" && conflicts_declared.contains(&doc.key) {
+            continue;
+        }
+        let doc_coll = doc.collection.as_deref().unwrap_or("");
+        if doc_coll == my_collection && shares_same_box {
+            continue;
+        }
+        let Some(held_list) = anchors_by_key.get(doc.key.as_str()) else {
+            continue;
+        };
+        let mut shared = Vec::new();
+        for held in held_list {
+            let held_display = match &held.target_fragment {
+                Some(frag) => format!("{}#{frag}", held.target_path),
+                None => held.target_path.clone(),
+            };
+            let overlaps = parsed_mine.iter().any(|(mp, mf, _)| {
+                *mp == held.target_path
+                    && (mf.is_none()
+                        || held.target_fragment.is_none()
+                        || *mf == held.target_fragment)
+            });
+            if overlaps && !shared.contains(&held_display) {
+                shared.push(held_display);
+            }
+        }
+        if !shared.is_empty() {
+            clashes.push(JudgedAnchorClash {
+                key: doc.key.clone(),
+                collection: doc_coll.to_owned(),
+                entry_kind: doc.entry_kind.clone(),
+                title: doc.title.clone(),
+                anchors: shared,
+            });
+        }
+    }
+    clashes
+}
+
+/// Splice `**Relates to:** [[<key>]]` into `body` for every key in `distinct_from` that resolves in
+/// the repository KG (preserving orthogonal-anchor provenance across later `reaffirm` and `edit`
+/// calls per § 6.2.1). Leaves `body` unchanged if `distinct_from` is empty or cannot splice.
+pub fn splice_distinct_from_relations(root: &Path, body: &str, distinct_from: &[String]) -> String {
+    if distinct_from.is_empty() {
+        return body.to_owned();
+    }
+    let kg = load_kg_input(root);
+    let valid_keys: BTreeSet<&str> = kg
+        .docs
+        .iter()
+        .filter(|d| d.has_key)
+        .map(|d| d.key.as_str())
+        .collect();
+    let mut edits = PreparedRelationEdits::default();
+    for raw in distinct_from {
+        let bare = raw
+            .trim()
+            .strip_prefix("[[")
+            .and_then(|r| r.strip_suffix("]]"))
+            .unwrap_or(raw.trim());
+        if valid_keys.contains(bare) {
+            edits
+                .adds
+                .push(("Relates to".to_owned(), format!("[[{bare}]]")));
+        }
+    }
+    if edits.adds.is_empty() {
+        return body.to_owned();
+    }
+    apply_relation_edits_to_body(body, &edits).unwrap_or_else(|_| body.to_owned())
 }
 
 #[cfg(test)]

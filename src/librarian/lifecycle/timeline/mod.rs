@@ -9,21 +9,23 @@
 
 pub mod load;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use chrono::NaiveDate;
 
 use crate::librarian::identity::key::Key;
+use crate::librarian::kg::ontology::{classify_relation_label, RelationDirection};
 use crate::librarian::lifecycle::address::CollectionPath;
 use crate::librarian::lifecycle::anchor::{Anchor, AnchorTarget};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::EntryMeta;
 use crate::librarian::lifecycle::layout::{Placement, Role};
 use crate::librarian::lifecycle::log::LogEvent;
-use crate::librarian::lifecycle::relations::is_backward;
 use load::{AnchorState, Doc, DocSet, Resolution, SUPERSEDED_BY};
 
+/// The status of a proposed decision awaiting ruling (not yet in force).
+pub const PROPOSED: &str = "proposed";
 /// The status of a decision a successor replaced.
 const SUPERSEDED: &str = "superseded";
 /// The status of a decision withdrawn without a successor.
@@ -33,8 +35,6 @@ const DROPPED: &str = "dropped";
 const PROMOTED: &str = "promoted";
 /// The label of the line that names where a promoted entry went.
 const PROMOTED_TO: &str = "Promoted to";
-/// The label of the line that names what this decision rests on.
-const RESTS_ON: &str = "Rests on";
 /// The label of the line that names what this decision replaces (a backward label).
 const SUPERSEDES: &str = "Supersedes";
 /// The `entry_kind` of a decision.
@@ -42,10 +42,26 @@ const DECISION: &str = load::DECISION_KIND;
 /// Why a cited file reads as unreadable when the loader never tried it.
 const NOT_LOADED: &str = "not loaded";
 
-/// Whether the decision is in force: any status except `superseded`, `dropped` and `promoted`. A
-/// `done` or `adopted` decision is in force, and so is an archived one.
+/// Whether `meta` is in `"proposed"` status (pending ruling, not yet in force).
+pub fn is_proposed(meta: &EntryMeta) -> bool {
+    meta.status == PROPOSED
+}
+
+/// Whether `meta` has left force (`superseded`, `dropped`, or `promoted`).
+pub fn has_left_force(meta: &EntryMeta) -> bool {
+    is_ending(&meta.status)
+}
+
+/// Whether `status` is a status in force: neither terminal-ending (`superseded`, `dropped`,
+/// `promoted`) nor `proposed`.
+pub fn is_in_force_status(status: &str) -> bool {
+    !is_ending(status) && status != PROPOSED
+}
+
+/// Whether the entry is in force: any status except `proposed`, `superseded`, `dropped` and
+/// `promoted`. A `done` or `adopted` decision is in force, and so is an archived one.
 pub fn in_force(meta: &EntryMeta) -> bool {
-    !is_ending(&meta.status)
+    is_in_force_status(&meta.status)
 }
 
 fn is_ending(status: &str) -> bool {
@@ -70,11 +86,37 @@ pub fn left_force_on(meta: &EntryMeta) -> Option<NaiveDate> {
     }
 }
 
-/// The date a decision that is not in force left force. A decision with no dated ending (no log
-/// item and no `closed`, which `validate_entry` reports for a terminal status) left force when its
-/// status was set, so `status_since` stands in. `None` for a decision in force.
+/// The date a decision that left force (`superseded`, `dropped` or `promoted`) ended. A `proposed`
+/// decision has not ended (it never entered force), so it returns `None`.
 fn ended_on(meta: &EntryMeta) -> Option<NaiveDate> {
-    (!in_force(meta)).then(|| left_force_on(meta).unwrap_or(meta.status_since))
+    is_ending(&meta.status).then(|| left_force_on(meta).unwrap_or(meta.status_since))
+}
+
+/// The date a decision first entered force. An entry created in `proposed` status enters force on
+/// the first log event that moves it into an in-force status (or `None` if still `proposed` or
+/// dropped without ever entering force).
+pub fn entered_force_on(meta: &EntryMeta) -> Option<NaiveDate> {
+    let initial = meta
+        .log
+        .iter()
+        .find_map(|l| match &l.event {
+            LogEvent::Created { status } | LogEvent::Confirmed { status } => Some(status.as_str()),
+            LogEvent::Changed { from, .. } => Some(from.as_str()),
+            LogEvent::Edited { .. } => None,
+        })
+        .unwrap_or(meta.status.as_str());
+    if initial != PROPOSED {
+        return Some(meta.created);
+    }
+    let accepted = meta.log.iter().find_map(|l| match &l.event {
+        LogEvent::Changed { to, .. } | LogEvent::Created { status: to }
+            if is_in_force_status(to) =>
+        {
+            Some(l.date)
+        }
+        _ => None,
+    });
+    accepted.or_else(|| in_force(meta).then_some(meta.status_since))
 }
 
 /// How a document a decision rests on ended.
@@ -91,7 +133,30 @@ pub enum Ended {
     Closed(NaiveDate),
 }
 
-/// One reason a decision is suspect.
+/// Which canonical relation propagates transitive `SUSPECT` from upstream target to downstream doc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuspectEdge {
+    RestsOn,
+    Implements,
+}
+
+impl SuspectEdge {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SuspectEdge::RestsOn => "rests_on",
+            SuspectEdge::Implements => "implements",
+        }
+    }
+
+    pub fn verb(self) -> &'static str {
+        match self {
+            SuspectEdge::RestsOn => "rests on",
+            SuspectEdge::Implements => "implements",
+        }
+    }
+}
+
+/// One reason a document or judged entry is suspect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
     /// The anchor's target text hashes to another value. `uncommitted`: the file also differs
@@ -107,8 +172,15 @@ pub enum Reason {
     RestsOnMissing { key: Key },
     /// A citation's key names one document that the reader could not read.
     RestsOnUnreadable { key: Key, why: String },
-    /// A decision this one rests on is suspect for any other reason. One level only.
-    RestsOnSuspect { key: Key },
+    /// An upstream document along `rests_on` or `implements` is suspect (1 or more hops).
+    RestsOnSuspect {
+        rel: SuspectEdge,
+        key: Key,
+        /// Additional intermediate/terminal hops after `key` along the shortest provenance chain.
+        via: Vec<Key>,
+        /// Root-cause direct reason on the terminal upstream document.
+        cause: String,
+    },
 }
 
 impl fmt::Display for Reason {
@@ -146,8 +218,30 @@ impl fmt::Display for Reason {
             Reason::RestsOnUnreadable { key, why } => {
                 write!(f, "rests on [[{key}]], which cannot be read: {why}")
             }
-            Reason::RestsOnSuspect { key } => {
-                write!(f, "rests on [[{key}]], which is suspect")
+            Reason::RestsOnSuspect {
+                rel,
+                key,
+                via,
+                cause,
+            } => {
+                let verb = rel.verb();
+                if via.is_empty() {
+                    if cause.is_empty() {
+                        write!(f, "{verb} [[{key}]], which is suspect")
+                    } else {
+                        write!(f, "{verb} [[{key}]], which is suspect ({cause})")
+                    }
+                } else {
+                    write!(f, "{verb} [[{key}]]")?;
+                    for hop in via {
+                        write!(f, " -> [[{hop}]]")?;
+                    }
+                    if cause.is_empty() {
+                        write!(f, ": suspect")
+                    } else {
+                        write!(f, ": {cause}")
+                    }
+                }
             }
         }
     }
@@ -164,17 +258,64 @@ pub enum State {
     Suspect(Vec<Reason>),
 }
 
-/// The keys a document cites on forward labels, naming this repository, each once and in the
-/// order written. A citation of the document itself is left out: a decision cannot rest on itself.
-fn forward_citations(doc: &Doc) -> Vec<&Key> {
+/// Outgoing foundation edges (`rests_on` and `implements`, including normalized aliases `assumes`
+/// and inverse `Supports` / `Implemented by` written on other documents in `set`) from `doc`, each
+/// `(SuspectEdge, Key)` once in deterministic order, excluding self-citations.
+fn foundation_edges(set: &DocSet, doc: &Doc) -> Vec<(SuspectEdge, Key)> {
+    let empty = BTreeSet::new();
     let mut seen = BTreeSet::new();
-    doc.relations
-        .iter()
-        .filter(|r| !is_backward(&r.label))
-        .filter_map(local_target)
-        .filter(|key| **key != doc.key)
-        .filter(|key| seen.insert(*key))
-        .collect()
+    let mut out = Vec::new();
+    for r in &doc.relations {
+        let Some(target) = local_target(r).filter(|k| **k != doc.key) else {
+            continue;
+        };
+        let Some(resolved) = classify_relation_label(&r.label, &empty) else {
+            continue;
+        };
+        if resolved.direction != RelationDirection::Forward {
+            continue;
+        }
+        let edge = match resolved.canonical_rel.as_str() {
+            "rests_on" => SuspectEdge::RestsOn,
+            "implements" => SuspectEdge::Implements,
+            _ => continue,
+        };
+        if seen.insert((edge.as_str(), target.clone())) {
+            out.push((edge, target.clone()));
+        }
+    }
+    // Inverse edges written on other documents (`other` wrote `**Supports:** [[doc.key]]` ->
+    // `doc --rests_on--> other`, or `**Implemented by:** [[doc.key]]` -> `doc --implements--> other`).
+    let mut inverse_hits: Vec<(Key, SuspectEdge)> = Vec::new();
+    for other in set.docs.values() {
+        if other.key == doc.key {
+            continue;
+        }
+        for r in &other.relations {
+            if local_target(r) != Some(&doc.key) {
+                continue;
+            }
+            let Some(resolved) = classify_relation_label(&r.label, &empty) else {
+                continue;
+            };
+            if resolved.direction != RelationDirection::Inverse {
+                continue;
+            }
+            let edge = match resolved.canonical_rel.as_str() {
+                "rests_on" => SuspectEdge::RestsOn,
+                "implements" => SuspectEdge::Implements,
+                _ => continue,
+            };
+            inverse_hits.push((other.key.clone(), edge));
+        }
+    }
+    inverse_hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.as_str().cmp(b.1.as_str())));
+    for (target, edge) in inverse_hits {
+        if seen.insert((edge.as_str(), target.clone())) {
+            out.push((edge, target));
+        }
+    }
+    out
 }
 
 /// The keys the lines labelled `label` (ignoring ASCII case) cite, naming this repository, in the
@@ -186,24 +327,36 @@ fn labelled_targets<'d>(doc: &'d Doc, label: &'d str) -> impl Iterator<Item = &'
         .filter_map(local_target)
 }
 
-/// How `cited` ended after `since`, when it did. A decision counts by the date it left force, any
-/// other document by its `closed` date; both must be strictly later than `since`.
-fn ended_after(cited: &Doc, since: NaiveDate) -> Option<Ended> {
-    if DocSet::is_decision(cited) {
-        let meta = cited.meta.as_ref()?;
-        if ended_on(meta)? <= since {
+/// How `cited` ended after `since` (or ended at all when `since` is `None`), when it did.
+fn ended_after(cited: &Doc, since: Option<NaiveDate>) -> Option<Ended> {
+    let after_since = |end_date: NaiveDate| since.is_none_or(|s| end_date > s);
+    if let Some(meta) = cited.meta.as_ref() {
+        if is_ending(&meta.status) {
+            let end_date = ended_on(meta)?;
+            if !after_since(end_date) {
+                return None;
+            }
+            return Some(match meta.status.as_str() {
+                DROPPED => Ended::Dropped,
+                PROMOTED => Ended::PromotedTo(labelled_targets(cited, PROMOTED_TO).next().cloned()),
+                _ => Ended::SupersededBy(successor(cited)),
+            });
+        }
+        if DocSet::is_decision(cited) {
             return None;
         }
-        Some(match meta.status.as_str() {
-            DROPPED => Ended::Dropped,
-            PROMOTED => Ended::PromotedTo(labelled_targets(cited, PROMOTED_TO).next().cloned()),
-            _ => Ended::SupersededBy(successor(cited)),
-        })
-    } else {
-        cited
-            .closed
-            .filter(|closed| *closed > since)
-            .map(Ended::Closed)
+    }
+    cited
+        .closed
+        .filter(|closed| after_since(*closed))
+        .map(Ended::Closed)
+}
+
+/// Whether `doc` is live enough to transmit transitive `SUSPECT` along `rests_on` / `implements`.
+fn doc_transmits_drift(doc: &Doc) -> bool {
+    match &doc.meta {
+        Some(meta) => !is_ending(&meta.status),
+        None => doc.doc_live && doc.closed.is_none(),
     }
 }
 
@@ -244,34 +397,33 @@ pub fn anchor_list_reasons(
     reasons
 }
 
-/// The reasons 1 and 2 of a decision, with the citations that name no single loaded document:
-/// anchors first, then the citations in the order written. Reason 3 is not among them.
-fn own_reasons(
+/// Direct (non-transitive) reasons of `doc`: drifted/gone anchors first, then direct `rests_on` /
+/// `implements` citations that ended after `status_since`, are ambiguous, missing, or unreadable.
+fn own_reasons_of_doc(
     set: &DocSet,
     doc: &Doc,
-    meta: &EntryMeta,
     hash: &dyn Fn(&AnchorTarget) -> AnchorState,
 ) -> Vec<Reason> {
-    let mut reasons = anchor_reasons(meta, hash);
-    for key in forward_citations(doc) {
-        match set.doc_of(key) {
+    let anchors = match &doc.meta {
+        Some(meta) => meta.anchors.as_slice(),
+        None => doc.doc_anchors.as_slice(),
+    };
+    let since = doc.meta.as_ref().map(|m| m.status_since);
+    let mut reasons = anchor_list_reasons(anchors, hash);
+    for (_edge, key) in foundation_edges(set, doc) {
+        match set.doc_of(&key) {
             Ok(cited) => {
-                if let Some(how) = ended_after(cited, meta.status_since) {
-                    reasons.push(Reason::RestsOnEnded {
-                        key: key.clone(),
-                        how,
-                    });
+                if let Some(how) = ended_after(cited, since) {
+                    reasons.push(Reason::RestsOnEnded { key, how });
                 }
             }
             Err(Resolution::Many(paths)) => reasons.push(Reason::RestsOnAmbiguous {
-                key: key.clone(),
+                key,
                 count: paths.len(),
             }),
-            Err(Resolution::None) => reasons.push(Reason::RestsOnMissing { key: key.clone() }),
-            // The key is unique but its file is not in the set: either the loader tried and
-            // failed, or the file lies beyond the load depth.
+            Err(Resolution::None) => reasons.push(Reason::RestsOnMissing { key }),
             Err(Resolution::One(path)) => reasons.push(Reason::RestsOnUnreadable {
-                key: key.clone(),
+                key,
                 why: set.unreadable(path).unwrap_or(NOT_LOADED).to_string(),
             }),
         }
@@ -279,38 +431,96 @@ fn own_reasons(
     reasons
 }
 
-/// Judge the decision `doc`, which must be a decision of `set` (any other document gives
-/// [`State::Unanchored`], with no reason: the caller has no decision to judge). The caller hands over
-/// the document it holds, so a key that another file shares (a decision and a plan with one stem)
-/// does not stop the judgement.
-///
-/// The reasons come in this order: anchors that changed or are gone, then each forward citation
-/// that ended after the decision's `status_since`, names two or more documents, names none or
-/// cannot be read, then each cited decision in force that is suspect for one of those (reason 3).
-/// Reason 3 judges the cited decision without its own reason 3, so it goes one level and a cycle
-/// of citations cannot loop. `hash` gives the state of each anchor target in the working tree; it
-/// is the only thing that makes this function learn about files.
-pub fn assess(set: &DocSet, doc: &Doc, hash: &dyn Fn(&AnchorTarget) -> AnchorState) -> State {
-    let Some(meta) = doc.meta.as_ref().filter(|_| DocSet::is_decision(doc)) else {
-        return State::Unanchored;
+/// Shortest cycle-safe provenance chain from `first_doc` (`first_key`) to an active upstream
+/// document (including `first_doc` itself at distance 0) that has a direct root-cause `Reason`.
+fn shortest_upstream_suspect(
+    set: &DocSet,
+    start_key: &Key,
+    first_key: &Key,
+    first_doc: &Doc,
+    own_cache: &mut BTreeMap<Key, Vec<Reason>>,
+    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
+) -> Option<(Vec<Key>, String)> {
+    if !doc_transmits_drift(first_doc) {
+        return None;
+    }
+    let direct_of = |doc: &Doc, cache: &mut BTreeMap<Key, Vec<Reason>>| -> Option<String> {
+        let entry = cache
+            .entry(doc.key.clone())
+            .or_insert_with(|| own_reasons_of_doc(set, doc, hash));
+        entry.first().map(ToString::to_string)
     };
-    let mut reasons = own_reasons(set, doc, meta, hash);
-    for cited_key in forward_citations(doc) {
-        let Ok(cited) = set.doc_of(cited_key) else {
+    if let Some(cause) = direct_of(first_doc, own_cache) {
+        return Some((Vec::new(), cause));
+    }
+    let mut visited: BTreeSet<Key> = BTreeSet::from([start_key.clone(), first_key.clone()]);
+    let mut queue: VecDeque<(Key, Vec<Key>)> = VecDeque::from([(first_key.clone(), Vec::new())]);
+    while let Some((curr_key, via_so_far)) = queue.pop_front() {
+        let Ok(curr_doc) = set.doc_of(&curr_key) else {
             continue;
         };
-        let Some(cited_meta) = cited.meta.as_ref().filter(|_| DocSet::is_decision(cited)) else {
+        if !doc_transmits_drift(curr_doc) {
+            continue;
+        }
+        for (_edge, next_key) in foundation_edges(set, curr_doc) {
+            if !visited.insert(next_key.clone()) {
+                continue;
+            }
+            let Ok(next_doc) = set.doc_of(&next_key) else {
+                continue;
+            };
+            if !doc_transmits_drift(next_doc) {
+                continue;
+            }
+            let mut next_via = via_so_far.clone();
+            next_via.push(next_key.clone());
+            if let Some(cause) = direct_of(next_doc, own_cache) {
+                return Some((next_via, cause));
+            }
+            queue.push_back((next_key, next_via));
+        }
+    }
+    None
+}
+
+/// Judge any document or entry `doc` of `set` (decisions, laws, memories, fragments, specs, and
+/// open tasks) with cycle-safe multi-hop `SUSPECT` propagation along `rests_on` and `implements`.
+///
+/// Direct reasons come first (changed/gone anchors, then direct citations that ended after
+/// `status_since`, are ambiguous, missing, or unreadable), followed by multi-hop transitive
+/// upstream `SUSPECT` reasons reporting the shortest provenance chain to the root cause.
+/// Cycles terminate cleanly without false `SUSPECT` findings. Never mutates files on disk.
+pub fn assess(set: &DocSet, doc: &Doc, hash: &dyn Fn(&AnchorTarget) -> AnchorState) -> State {
+    let anchors = match &doc.meta {
+        Some(meta) => meta.anchors.as_slice(),
+        None => doc.doc_anchors.as_slice(),
+    };
+    let since = doc.meta.as_ref().map(|m| m.status_since);
+    let mut own_cache: BTreeMap<Key, Vec<Reason>> = BTreeMap::new();
+    let mut reasons = own_reasons_of_doc(set, doc, hash);
+    own_cache.insert(doc.key.clone(), reasons.clone());
+
+    for (rel, cited_key) in foundation_edges(set, doc) {
+        let Ok(cited) = set.doc_of(&cited_key) else {
             continue;
         };
-        if in_force(cited_meta) && !own_reasons(set, cited, cited_meta, hash).is_empty() {
+        if ended_after(cited, since).is_some() {
+            continue;
+        }
+        if let Some((via, cause)) =
+            shortest_upstream_suspect(set, &doc.key, &cited_key, cited, &mut own_cache, hash)
+        {
             reasons.push(Reason::RestsOnSuspect {
-                key: cited_key.clone(),
+                rel,
+                key: cited_key,
+                via,
+                cause,
             });
         }
     }
     if !reasons.is_empty() {
         State::Suspect(reasons)
-    } else if meta.anchors.is_empty() {
+    } else if anchors.is_empty() {
         State::Unanchored
     } else {
         State::Fresh
@@ -508,27 +718,159 @@ pub fn items(set: &DocSet, boxes: Option<&[String]>, since: Option<NaiveDate>) -
     out
 }
 
+/// Whether `meta` was in force on `date`, replaying status transitions across `meta.log` so
+/// demotions (`accepted -> proposed`) take the decision out of force until a subsequent move back
+/// into an in-force status on or before `date`.
+fn was_in_force_on(meta: &EntryMeta, date: NaiveDate) -> bool {
+    if date < meta.created {
+        return false;
+    }
+    let initial = meta.log.iter().find_map(|l| match &l.event {
+        LogEvent::Created { status } | LogEvent::Confirmed { status } => Some(status.as_str()),
+        LogEvent::Changed { from, .. } => Some(from.as_str()),
+        LogEvent::Edited { .. } => None,
+    });
+    let Some(initial_status) = initial else {
+        if meta.status == PROPOSED {
+            return false;
+        }
+        if is_ending(&meta.status) {
+            let ended_date = meta.closed.unwrap_or(meta.status_since);
+            return date < ended_date;
+        }
+        return is_in_force_status(&meta.status);
+    };
+
+    let mut status_on_date = initial_status;
+    let mut last_logged_status = initial_status;
+    for item in &meta.log {
+        let next = match &item.event {
+            LogEvent::Created { status } | LogEvent::Confirmed { status } => Some(status.as_str()),
+            LogEvent::Changed { to, .. } => Some(to.as_str()),
+            LogEvent::Edited { .. } => None,
+        };
+        if let Some(st) = next {
+            last_logged_status = st;
+            if item.date <= date {
+                status_on_date = st;
+            }
+        }
+    }
+    // Reconcile unlogged hand-edits where frontmatter `status` differs from the last logged status.
+    if last_logged_status != meta.status.as_str() {
+        let unlogged_date = if is_ending(&meta.status) {
+            meta.closed.unwrap_or(meta.status_since)
+        } else {
+            meta.status_since
+        };
+        if date >= unlogged_date {
+            status_on_date = meta.status.as_str();
+        }
+    }
+    is_in_force_status(status_on_date)
+}
+
 /// The decisions of the collection folders `boxes` (every box when `None`) that were in force on
-/// `date`: created on or before it, and not left force on or before it. A decision archived in
-/// force counts. Ordered by key.
+/// `date`: in an in-force status on `date` (`proposed` decisions enter force when accepted and
+/// leave force while demoted back to `proposed` or after `superseded`/`dropped`/`promoted`).
+/// A decision archived in force counts. Ordered by key.
 pub fn in_force_at(set: &DocSet, boxes: Option<&[String]>, date: NaiveDate) -> Vec<Key> {
     let mut keys: Vec<Key> = decisions(set, boxes)
-        .filter(|(_, meta, _)| meta.created <= date)
-        .filter(|(_, meta, _)| ended_on(meta).is_none_or(|ended| ended > date))
+        .filter(|(_, meta, _)| was_in_force_on(meta, date))
         .map(|(doc, _, _)| doc.key.clone())
         .collect();
     keys.sort();
     keys
 }
 
-/// The local keys this document cites on `**Rests on:**` lines, each once and in the order
-/// written. A citation of the document itself is left out.
+/// The local keys this document rests on (via `**Rests on:**`, alias `**Assumes:**`, or inverse
+/// `**Supports:**` written on another document in `set`), each once in deterministic order.
+pub fn rests_on_in(set: &DocSet, doc: &Doc) -> Vec<Key> {
+    foundation_edges(set, doc)
+        .into_iter()
+        .filter_map(|(edge, key)| (edge == SuspectEdge::RestsOn).then_some(key))
+        .collect()
+}
+
+/// The local keys this document cites directly on `**Rests on:**` (or `**Assumes:**`) lines, each
+/// once and in the order written. A citation of the document itself is left out.
 pub fn rests_on(doc: &Doc) -> Vec<Key> {
+    let empty = BTreeSet::new();
     let mut seen = BTreeSet::new();
-    labelled_targets(doc, RESTS_ON)
+    doc.relations
+        .iter()
+        .filter(|r| {
+            classify_relation_label(&r.label, &empty).is_some_and(|res| {
+                res.canonical_rel == "rests_on" && res.direction == RelationDirection::Forward
+            })
+        })
+        .filter_map(local_target)
         .filter(|key| **key != doc.key)
         .filter(|key| seen.insert(*key))
         .cloned()
+        .collect()
+}
+
+/// Symmetric `conflicts_with` targets (including aliases `contradicts` and `excludes`) for `doc`
+/// across `set` where BOTH `doc` and the counterpart are still live/pending (not `dropped`,
+/// `superseded`, `promoted`, or closed). Sorted and unique.
+pub fn conflicts_with(set: &DocSet, doc: &Doc) -> Vec<Key> {
+    if !doc_transmits_drift(doc) {
+        return Vec::new();
+    }
+    let counterpart_alive = |other_key: &Key| -> bool {
+        let target_doc = set
+            .doc_of(other_key)
+            .ok()
+            .or_else(|| set.decision_of(other_key));
+        target_doc.is_some_and(doc_transmits_drift)
+    };
+    let empty = BTreeSet::new();
+    let is_conflict_label = |label: &str| {
+        classify_relation_label(label, &empty)
+            .is_some_and(|res| res.canonical_rel == "conflicts_with")
+    };
+    let mut out = BTreeSet::new();
+    for r in &doc.relations {
+        if is_conflict_label(&r.label) {
+            if let Some(target) = local_target(r).filter(|k| **k != doc.key) {
+                if counterpart_alive(target) {
+                    out.insert(target.clone());
+                }
+            }
+        }
+    }
+    for other in set.docs.values() {
+        if other.key == doc.key || !doc_transmits_drift(other) {
+            continue;
+        }
+        for r in &other.relations {
+            if is_conflict_label(&r.label) && local_target(r) == Some(&doc.key) {
+                out.insert(other.key.clone());
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Subset of [`conflicts_with`] where BOTH `doc` and the conflicting target entry are currently
+/// `in_force`.
+pub fn active_conflicts(set: &DocSet, doc: &Doc) -> Vec<Key> {
+    let self_in_force = doc.meta.as_ref().is_some_and(in_force);
+    if !self_in_force {
+        return Vec::new();
+    }
+    conflicts_with(set, doc)
+        .into_iter()
+        .filter(|other_key| {
+            let target_doc = set
+                .doc_of(other_key)
+                .ok()
+                .or_else(|| set.decision_of(other_key));
+            target_doc
+                .and_then(|d| d.meta.as_ref())
+                .is_some_and(in_force)
+        })
         .collect()
 }
 

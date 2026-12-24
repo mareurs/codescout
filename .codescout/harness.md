@@ -23,7 +23,7 @@ Regenerable, and not committed: the databases (`*.db`), the logs and the locks, 
 
 ## The core verbs
 
-Every box has fifteen verbs that the binary answers itself: `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`. `codescout box help` prints the core card, `codescout box help <verb>` gives the flags of each, and `codescout box <box>/<collection>` prints a collection: its declarations, its own verbs, its hot view and its rules. The fifteen names are reserved verb names in every box, and no box is named so: they are reserved keys, as `help`, `new` and `scratch` are.
+Every box has sixteen verbs that the binary answers itself: `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`, `graph`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`. `codescout box help` prints the core card, `codescout box help <verb>` gives the flags of each, and `codescout box <box>/<collection>` prints a collection: its declarations, its own verbs, its hot view and its rules. The sixteen names are reserved verb names in every box, and no box is named so: they are reserved keys, as `help`, `new` and `scratch` are.
 
 Without a key, the root commands of `codescout box help` act on the root ledger `runtime/runtime`, and `codescout box runtime/runtime <verb>` is the same ledger as a normal collection view. The commands that name no box are `new`, `mv`, `migrate`, `flush`, `scratch` (this session's notes, outside git), `changes` (the entries that changed since this session last asked) and `at <path>` (what rests on a file, for harness hooks); `codescout box help <command>` gives the flags of each.
 
@@ -43,7 +43,7 @@ A box lives in `docs/boxes/<box>/`, and each of its collections in `docs/boxes/<
 
 ## Add a verb
 
-Write the verb as `<verb>.py` in a `scripts/` folder: `docs/boxes/<box>/<collection>/scripts/` (a collection verb), `docs/boxes/<box>/scripts/` (a box verb) or `docs/boxes/scripts/` (a root verb). It reads through `codescout.doc.*`, writes only through the door, takes its address from `codescout.box.key()`, has its test in `scripts/tests/test_<verb>.py`, and does not take a core name (the fifteen of the card). Run it as `codescout box <box>/<collection> <verb>`. The scripts index, the helper module and maintenance: [`docs/conventions/box-harness-reference.md`](../docs/conventions/box-harness-reference.md), § Add a verb.
+Write the verb as `<verb>.py` in a `scripts/` folder: `docs/boxes/<box>/<collection>/scripts/` (a collection verb), `docs/boxes/<box>/scripts/` (a box verb) or `docs/boxes/scripts/` (a root verb). It reads through `codescout.doc.*`, writes only through the door, takes its address from `codescout.box.key()`, has its test in `scripts/tests/test_<verb>.py`, and does not take a core name (the sixteen of the card). Run it as `codescout box <box>/<collection> <verb>`. The scripts index, the helper module and maintenance: [`docs/conventions/box-harness-reference.md`](../docs/conventions/box-harness-reference.md), § Add a verb.
 
 ## Commit, check
 

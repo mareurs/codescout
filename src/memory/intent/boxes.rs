@@ -167,6 +167,8 @@ pub(crate) async fn box_add(
         "split",
         "related",
         "understood",
+        "possible_conflicts",
+        "candidate_links",
     ] {
         if !created[field].is_null() {
             answer[field] = created[field].clone();
@@ -272,10 +274,6 @@ pub(crate) async fn file_entry_in(
         }
         .into());
     }
-    let (clashes, related) = near_entries(&bx, &kind, entry, ctx);
-    if !clashes.is_empty() {
-        return Err(NearDuplicate { matches: clashes }.into());
-    }
     let effective_status = entry
         .status
         .map(|raw| {
@@ -284,6 +282,48 @@ pub(crate) async fn file_entry_in(
                 .map_or(raw, |(target, _)| target)
         })
         .unwrap_or_else(|| bx.schema.initial_for(&kind));
+    let box_addr = bx
+        .collection_dir
+        .strip_prefix("docs/boxes/")
+        .unwrap_or(&bx.key);
+    let (mut clashes, related) = near_entries(&bx, &kind, effective_status, entry, ctx);
+    for c in crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+        door.root(),
+        box_addr,
+        &bx.schema,
+        None,
+        &kind,
+        effective_status,
+        ctx.anchors,
+        entry.body,
+        ctx.distinct_from,
+        &[],
+    ) {
+        if !clashes.iter().any(|m| m.key == c.key) {
+            clashes.push(NearMatch {
+                key: c.key,
+                collection: (c.collection != box_addr).then_some(c.collection),
+                kind: c.entry_kind,
+                title: c.title,
+                anchors: c.anchors,
+            });
+        }
+    }
+    if !clashes.is_empty() {
+        let can_supersede_in_box = bx.entry_kinds.iter().any(|k| k == "decision")
+            && bx.statuses.get("superseded").map(String::as_str) == Some("terminal");
+        let has_proposed = bx.statuses.contains_key("proposed");
+        return Err(NearDuplicate {
+            box_key: box_key.to_owned(),
+            verb: NearVerb::Add,
+            subject: None,
+            target_status: None,
+            can_supersede_in_box,
+            has_proposed,
+            matches: clashes,
+        }
+        .into());
+    }
     let title = format!("{:?}", entry.title);
     let write = StatusWrite {
         box_key: &bx.key,
@@ -297,10 +337,6 @@ pub(crate) async fn file_entry_in(
     };
     gate_status(door.root(), &bx.schema, &write, ctx.planned)
         .map_err(|r| refuse(r.reason, r.hint.unwrap_or_default()))?;
-    let box_addr = bx
-        .collection_dir
-        .strip_prefix("docs/boxes/")
-        .unwrap_or(&bx.key);
     if let Err(witness) = crate::librarian::kg::hydrate::validate_entry_body_on_add(
         door.root(),
         box_addr,
@@ -314,22 +350,55 @@ pub(crate) async fn file_entry_in(
         let (reason, hint) = witness.to_reason_and_hint();
         return Err(refuse(reason, hint));
     }
+    let spliced_distinct = if !ctx.distinct_from.is_empty() {
+        let s = crate::librarian::kg::hydrate::splice_distinct_from_relations(
+            door.root(),
+            entry.body,
+            ctx.distinct_from,
+        );
+        if bx.entry_cap.is_none_or(|cap| {
+            s.trim().len() <= cap as usize || entry.body.trim().len() > cap as usize
+        }) {
+            Some(s)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let effective_entry = NewBoxEntry {
+        kind: entry.kind,
+        title: entry.title,
+        body: spliced_distinct.as_deref().unwrap_or(entry.body),
+        status: entry.status,
+        fields: entry.fields,
+        tags: entry.tags,
+    };
     let mut created = match bx.entry_cap {
-        Some(cap) if entry.body.trim().len() > cap as usize => {
-            file_split(door, &bx, &kind, entry, cap, &live, ctx.fixed_stem).await?
+        Some(cap) if effective_entry.body.trim().len() > cap as usize => {
+            file_split(
+                door,
+                &bx,
+                &kind,
+                &effective_entry,
+                cap,
+                &live,
+                ctx.fixed_stem,
+            )
+            .await?
         }
         _ => {
             let mut created = create_entry(
                 door,
                 &bx,
                 &kind,
-                entry.title,
-                entry.body,
-                entry,
+                effective_entry.title,
+                effective_entry.body,
+                &effective_entry,
                 ctx.fixed_stem,
             )
             .await?;
-            created["bytes"] = json!(entry.body.trim().len());
+            created["bytes"] = json!(effective_entry.body.trim().len());
             if let Some(cap) = bx.entry_cap {
                 created["entry_cap"] = json!(cap);
             }
@@ -339,6 +408,52 @@ pub(crate) async fn file_entry_in(
     if !related.is_empty() {
         created["related"] = json!(related);
     }
+    let abs = created_path(door.root(), &created);
+    let created_rel = Path::new(&abs)
+        .strip_prefix(door.root())
+        .ok()
+        .map(crate::util::fs::to_forward_slash);
+    let self_key = created["key"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| entry_key_of(&abs));
+    let mut exclude_keys: std::collections::BTreeSet<String> = ctx
+        .distinct_from
+        .iter()
+        .map(|s| {
+            s.trim()
+                .strip_prefix("[[")
+                .and_then(|r| r.strip_suffix("]]"))
+                .unwrap_or(s.trim())
+                .to_owned()
+        })
+        .collect();
+    for r in &related {
+        if let Some(k) = r["key"].as_str() {
+            exclude_keys.insert(k.to_owned());
+        }
+    }
+    if let Some(children) = created["children"].as_array() {
+        for c in children {
+            if let Some(k) = c["key"].as_str() {
+                exclude_keys.insert(k.to_owned());
+            }
+        }
+    }
+    let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist(
+        door.root(),
+        &crate::librarian::kg::shortlist::ShortlistQuery {
+            self_collection: box_addr,
+            self_key: &self_key,
+            self_rel_path: created_rel.as_deref(),
+            self_is_judged: bx.schema.judged().contains(&kind.as_str()),
+            title: effective_entry.title,
+            body: effective_entry.body,
+            anchors: ctx.anchors,
+            exclude_keys: &exclude_keys,
+        },
+    );
+    shortlist.attach_json(&mut created);
     Ok(created)
 }
 
@@ -360,19 +475,37 @@ pub(crate) struct AddContext<'a> {
     pub(crate) fixed_stem: Option<&'a str>,
 }
 
-/// A live entry that holds an anchor of the new entry: its key, its title and the anchors it holds
-/// that overlap the new ones.
+/// Which box write verb hit an overlapping judged anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NearVerb {
+    Add,
+    Edit,
+    Close,
+    Reaffirm,
+    Supersede,
+}
+
+/// A live entry that holds an anchor of the new entry: its key, its collection (when cross-box),
+/// its kind, its title and the anchors it holds that overlap the new ones.
 #[derive(Debug)]
 pub(crate) struct NearMatch {
     pub(crate) key: String,
+    pub(crate) collection: Option<String>,
+    pub(crate) kind: Option<String>,
     pub(crate) title: String,
     pub(crate) anchors: Vec<String>,
 }
 
-/// The refusal of [`file_entry_in`] for a new entry whose anchors a live entry already holds. Each
-/// route words it with its own remedy, as it words [`LiveDuplicate`].
+/// The refusal of a box write whose anchors a live in-force entry already holds. Carries the
+/// concrete `box_key`, verb, and subject so each route formats an executable remedy.
 #[derive(Debug)]
 pub(crate) struct NearDuplicate {
+    pub(crate) box_key: String,
+    pub(crate) verb: NearVerb,
+    pub(crate) subject: Option<String>,
+    pub(crate) target_status: Option<String>,
+    pub(crate) can_supersede_in_box: bool,
+    pub(crate) has_proposed: bool,
     pub(crate) matches: Vec<NearMatch>,
 }
 
@@ -381,13 +514,19 @@ impl std::fmt::Display for NearDuplicate {
         let parts: Vec<String> = self
             .matches
             .iter()
-            .map(|m| {
-                format!(
+            .map(|m| match &m.collection {
+                Some(coll) => format!(
+                    "`{}` (`{}`, in `{coll}`) already anchors {}",
+                    m.key,
+                    m.title,
+                    m.anchors.join(", ")
+                ),
+                None => format!(
                     "`{}` (`{}`) already anchors {}",
                     m.key,
                     m.title,
                     m.anchors.join(", ")
-                )
+                ),
             })
             .collect();
         write!(
@@ -441,10 +580,43 @@ fn entry_key_of(path: &str) -> String {
 fn near_entries(
     bx: &BoxInfo,
     kind: &str,
+    effective_status: &str,
     entry: &NewBoxEntry<'_>,
     ctx: &AddContext<'_>,
 ) -> (Vec<NearMatch>, Vec<Value>) {
     let shares_anchors = bx.shared_anchor_kinds.iter().any(|k| k == kind);
+    let distinct_set: std::collections::BTreeSet<&str> = ctx
+        .distinct_from
+        .iter()
+        .map(|s| {
+            let t = s.trim();
+            t.strip_prefix("[[")
+                .and_then(|r| r.strip_suffix("]]"))
+                .unwrap_or(t)
+        })
+        .collect();
+    let custom_rels: std::collections::BTreeSet<String> =
+        bx.schema.relations.keys().cloned().collect();
+    let mut body_relates = std::collections::BTreeSet::new();
+    let mut body_conflicts = std::collections::BTreeSet::new();
+    let full_doc = format!("---\ntitle: t\n---\n\n{}", entry.body);
+    for r in crate::librarian::lifecycle::relations::relations_outside_events(&full_doc) {
+        if let Some(res) =
+            crate::librarian::kg::ontology::classify_relation_label(&r.label, &custom_rels)
+        {
+            if let crate::librarian::identity::grammar::Reference::File { repo: None, key }
+            | crate::librarian::identity::grammar::Reference::Entry {
+                repo: None, key, ..
+            } = r.reference
+            {
+                if res.canonical_rel == "relates_to" {
+                    body_relates.insert(key.as_str().to_owned());
+                } else if res.canonical_rel == "conflicts_with" {
+                    body_conflicts.insert(key.as_str().to_owned());
+                }
+            }
+        }
+    }
     let mut clashes = Vec::new();
     let mut declared: Vec<(usize, Value)> = Vec::new();
     let mut by_words: Vec<(usize, Value)> = Vec::new();
@@ -458,7 +630,12 @@ fn near_entries(
             .collect();
         shared.dedup();
         if !shared.is_empty() {
-            if shares_anchors || ctx.distinct_from.contains(&key) {
+            let exempt = shares_anchors
+                || e.status == "proposed"
+                || distinct_set.contains(key.as_str())
+                || body_relates.contains(&key)
+                || (effective_status == "proposed" && body_conflicts.contains(&key));
+            if exempt {
                 let words = related_by_words(entry.title, &e.title).unwrap_or(0);
                 declared.push((
                     words,
@@ -467,6 +644,8 @@ fn near_entries(
             } else {
                 clashes.push(NearMatch {
                     key,
+                    collection: None,
+                    kind: Some(e.kind.clone()),
                     title: e.title.clone(),
                     anchors: shared,
                 });
@@ -1416,7 +1595,17 @@ pub(crate) async fn box_edit_all(
     subject: &str,
     edits: &[(String, String)],
 ) -> Result<Value> {
-    box_rewrite(door, box_key, subject, |body| {
+    box_edit_all_with_distinct(door, box_key, subject, edits, &[]).await
+}
+
+pub(crate) async fn box_edit_all_with_distinct(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    edits: &[(String, String)],
+    distinct_from: &[String],
+) -> Result<Value> {
+    box_rewrite_with_distinct(door, box_key, subject, distinct_from, |body| {
         let mut text = body.to_string();
         for (at, (old, new)) in edits.iter().enumerate() {
             text = edit_in_entry(&text, old, new).map_err(|e| {
@@ -1443,6 +1632,16 @@ pub(crate) async fn box_rewrite(
     subject: &str,
     change: impl FnOnce(&str) -> Result<String>,
 ) -> Result<Value> {
+    box_rewrite_with_distinct(door, box_key, subject, &[], change).await
+}
+
+pub(crate) async fn box_rewrite_with_distinct(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    distinct_from: &[String],
+    change: impl FnOnce(&str) -> Result<String>,
+) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Write).await?;
     let entry = find_entry(&bx, subject)?;
     let root = door.root().to_path_buf();
@@ -1455,16 +1654,76 @@ pub(crate) async fn box_rewrite(
     let entry_key = entry_key_of(&entry.path);
     let entry_kind = entry.kind.clone();
     let entry_status = entry.status.clone();
+    let entry_anchors = entry.anchor_targets.clone();
+    let distinct_owned: Vec<String> = distinct_from.to_vec();
     let is_live = entry.live;
-    let bytes = rewrite(door, &bx, &entry, None, move |body| {
-        let next = change(body)?;
+    let can_supersede_in_box = bx.entry_kinds.iter().any(|k| k == "decision")
+        && bx.statuses.get("superseded").map(String::as_str) == Some("terminal");
+    let has_proposed = bx.statuses.contains_key("proposed");
+    let box_key_owned = box_key.to_owned();
+    let box_addr_for_closure = box_addr.clone();
+    let schema_for_closure = schema.clone();
+    let entry_key_for_closure = entry_key.clone();
+    let entry_kind_for_closure = entry_kind.clone();
+    let entry_anchors_for_closure = entry_anchors.clone();
+    let distinct_for_closure = distinct_owned.clone();
+    let mut final_body = String::new();
+    let bytes = rewrite(door, &bx, &entry, None, |body| {
+        let mut next = change(body)?;
+        if !distinct_for_closure.is_empty() {
+            let spliced = crate::librarian::kg::hydrate::splice_distinct_from_relations(
+                &root,
+                &next,
+                &distinct_for_closure,
+            );
+            if bx
+                .entry_cap
+                .is_none_or(|cap| spliced.trim().len() <= cap as usize)
+            {
+                next = spliced;
+            }
+        }
         if is_live {
+            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+                &root,
+                &box_addr_for_closure,
+                &schema_for_closure,
+                Some(&entry_key_for_closure),
+                &entry_kind_for_closure,
+                &entry_status,
+                &entry_anchors_for_closure,
+                &next,
+                &distinct_for_closure,
+                &[],
+            );
+            if !clashes.is_empty() {
+                let matches = clashes
+                    .into_iter()
+                    .map(|c| NearMatch {
+                        key: c.key,
+                        collection: (c.collection != box_addr_for_closure).then_some(c.collection),
+                        kind: c.entry_kind,
+                        title: c.title,
+                        anchors: c.anchors,
+                    })
+                    .collect();
+                return Err(NearDuplicate {
+                    box_key: box_key_owned.clone(),
+                    verb: NearVerb::Edit,
+                    subject: Some(entry_key_for_closure.clone()),
+                    target_status: None,
+                    can_supersede_in_box,
+                    has_proposed,
+                    matches,
+                }
+                .into());
+            }
             if let Err(witness) = crate::librarian::kg::hydrate::validate_body_rewrite_on_edit(
                 &root,
-                &box_addr,
-                &schema,
-                &entry_key,
-                &entry_kind,
+                &box_addr_for_closure,
+                &schema_for_closure,
+                &entry_key_for_closure,
+                &entry_kind_for_closure,
                 &entry_status,
                 body,
                 &next,
@@ -1473,10 +1732,33 @@ pub(crate) async fn box_rewrite(
                 return Err(refuse(reason, hint));
             }
         }
+        final_body = next.clone();
         Ok(next)
     })
     .await?;
-    Ok(written(&bx, &entry, Some(bytes)))
+    let mut out = written(&bx, &entry, Some(bytes));
+    if is_live {
+        let entry_rel = Path::new(&entry.path)
+            .strip_prefix(door.root())
+            .ok()
+            .map(crate::util::fs::to_forward_slash);
+        let exclude: std::collections::BTreeSet<String> = distinct_owned.into_iter().collect();
+        let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist(
+            door.root(),
+            &crate::librarian::kg::shortlist::ShortlistQuery {
+                self_collection: &box_addr,
+                self_key: &entry_key,
+                self_rel_path: entry_rel.as_deref(),
+                self_is_judged: schema.judged().contains(&entry_kind.as_str()),
+                title: &entry.title,
+                body: &final_body,
+                anchors: &entry_anchors,
+                exclude_keys: &exclude,
+            },
+        );
+        shortlist.attach_json(&mut out);
+    }
+    Ok(out)
 }
 /// Sets the `title`, the declared `fields` and the `status` of the live entry titled `subject`, without
 /// touching its body. A declared field set to `null` is deleted. The box's own rules decide what is
@@ -1535,7 +1817,36 @@ pub(crate) async fn box_set_with_tags_and_relations(
     relations: Option<&crate::librarian::kg::hydrate::PreparedRelationEdits>,
     planned: &[PlannedFile],
 ) -> Result<Value> {
-    let has_relations = relations.is_some_and(|r| !r.adds.is_empty() || !r.removes.is_empty());
+    box_set_with_tags_relations_and_distinct(
+        door,
+        box_key,
+        subject,
+        title,
+        fields,
+        status,
+        tags,
+        relations,
+        &[],
+        planned,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn box_set_with_tags_relations_and_distinct(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    title: Option<&str>,
+    fields: &serde_json::Map<String, Value>,
+    status: Option<&str>,
+    tags: Option<&[String]>,
+    relations: Option<&crate::librarian::kg::hydrate::PreparedRelationEdits>,
+    distinct_from: &[String],
+    planned: &[PlannedFile],
+) -> Result<Value> {
+    let has_relations = relations.is_some_and(|r| !r.adds.is_empty() || !r.removes.is_empty())
+        || !distinct_from.is_empty();
     if title.is_none() && fields.is_empty() && status.is_none() && tags.is_none() && !has_relations
     {
         return Err(refuse(
@@ -1612,7 +1923,9 @@ pub(crate) async fn box_set_with_tags_and_relations(
 
     let mut new_body_opt: Option<String> = None;
     let mut new_bytes: Option<usize> = None;
-    if let Some(rel_edits) = relations.filter(|r| !r.adds.is_empty() || !r.removes.is_empty()) {
+    let wants_rel_edit = relations.is_some_and(|r| !r.adds.is_empty() || !r.removes.is_empty())
+        || !distinct_from.is_empty();
+    if wants_rel_edit {
         let old_body = match door
             .call(json!({ "action": "get", "id": entry.id, "full": true }))
             .await
@@ -1645,8 +1958,19 @@ pub(crate) async fn box_set_with_tags_and_relations(
             }
             Err(err) => return Err(err),
         };
-        let spliced =
-            crate::librarian::kg::hydrate::apply_relation_edits_to_body(&old_body, rel_edits)?;
+        let mut spliced = match relations.filter(|r| !r.adds.is_empty() || !r.removes.is_empty()) {
+            Some(rel_edits) => {
+                crate::librarian::kg::hydrate::apply_relation_edits_to_body(&old_body, rel_edits)?
+            }
+            None => old_body.clone(),
+        };
+        if !distinct_from.is_empty() {
+            spliced = crate::librarian::kg::hydrate::splice_distinct_from_relations(
+                door.root(),
+                &spliced,
+                distinct_from,
+            );
+        }
         let len = spliced.trim().len();
         if let Some(cap) = bx.entry_cap {
             if len > cap as usize && len > old_body.trim().len() {
@@ -1662,6 +1986,64 @@ pub(crate) async fn box_set_with_tags_and_relations(
         new_bytes = Some(len);
         if spliced != old_body {
             new_body_opt = Some(spliced);
+        }
+    }
+
+    let box_addr = bx
+        .collection_dir
+        .strip_prefix("docs/boxes/")
+        .unwrap_or(&bx.key);
+    let entry_key = entry_key_of(&entry.path);
+    let next_status = status.unwrap_or(entry.status.as_str());
+    let next_is_live = bx.statuses.get(next_status).map(String::as_str) != Some("terminal");
+    let disk_body = || -> String {
+        crate::librarian::read_door::for_project(door.root())
+            .text(Path::new(&entry.path))
+            .ok()
+            .and_then(|raw| {
+                crate::markdown::frontmatter::parse(&raw)
+                    .ok()
+                    .map(|(_, b)| b.to_owned())
+            })
+            .unwrap_or_default()
+    };
+    let effective_body_for_checks = new_body_opt.clone().unwrap_or_else(disk_body);
+    if next_is_live && !entry.anchor_targets.is_empty() {
+        let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+            door.root(),
+            box_addr,
+            &bx.schema,
+            Some(&entry_key),
+            &entry.kind,
+            next_status,
+            &entry.anchor_targets,
+            &effective_body_for_checks,
+            distinct_from,
+            &[],
+        );
+        if !clashes.is_empty() {
+            let matches = clashes
+                .into_iter()
+                .map(|c| NearMatch {
+                    key: c.key,
+                    collection: (c.collection != box_addr).then_some(c.collection),
+                    kind: c.entry_kind,
+                    title: c.title,
+                    anchors: c.anchors,
+                })
+                .collect();
+            let can_supersede_in_box = bx.entry_kinds.iter().any(|k| k == "decision")
+                && bx.statuses.get("superseded").map(String::as_str) == Some("terminal");
+            return Err(NearDuplicate {
+                box_key: box_key.to_owned(),
+                verb: NearVerb::Edit,
+                subject: Some(entry_key),
+                target_status: None,
+                can_supersede_in_box,
+                has_proposed: bx.statuses.contains_key("proposed"),
+                matches,
+            }
+            .into());
         }
     }
 
@@ -1732,6 +2114,27 @@ pub(crate) async fn box_set_with_tags_and_relations(
     }
     if !all_understood.is_empty() {
         answer["understood"] = json!(all_understood);
+    }
+    if next_is_live {
+        let entry_rel = Path::new(&entry.path)
+            .strip_prefix(door.root())
+            .ok()
+            .map(crate::util::fs::to_forward_slash);
+        let exclude: std::collections::BTreeSet<String> = distinct_from.iter().cloned().collect();
+        let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist(
+            door.root(),
+            &crate::librarian::kg::shortlist::ShortlistQuery {
+                self_collection: box_addr,
+                self_key: &entry_key,
+                self_rel_path: entry_rel.as_deref(),
+                self_is_judged: bx.schema.judged().contains(&entry.kind.as_str()),
+                title: title.unwrap_or(&entry.title),
+                body: &effective_body_for_checks,
+                anchors: &entry.anchor_targets,
+                exclude_keys: &exclude,
+            },
+        );
+        shortlist.attach_json(&mut answer);
     }
     Ok(answer)
 }
@@ -1912,11 +2315,74 @@ pub(crate) async fn box_close_with(
     if status != entry.status {
         gate_move(door, &bx, &entry, "close", status, planned)?;
     }
-    let bytes = rewrite(door, &bx, &entry, Some(status), |body| match content {
-        Some(content) => {
-            Ok(replace_section(body, &entry_section(body, "Closed"), content)?.content)
+    let closes_into_in_force = bx.schema.judged().contains(&entry.kind.as_str())
+        && crate::librarian::lifecycle::timeline::is_in_force_status(status);
+    let root = door.root().to_path_buf();
+    let box_addr = bx
+        .collection_dir
+        .strip_prefix("docs/boxes/")
+        .unwrap_or(&bx.key)
+        .to_owned();
+    let entry_key = entry_key_of(&entry.path);
+    let can_supersede_in_box = bx.entry_kinds.iter().any(|k| k == "decision")
+        && bx.statuses.get("superseded").map(String::as_str) == Some("terminal");
+    let has_proposed = bx.statuses.contains_key("proposed");
+    let bytes = rewrite(door, &bx, &entry, Some(status), |body| {
+        let post_body = match content {
+            Some(content) => {
+                replace_section(body, &entry_section(body, "Closed"), content)?.content
+            }
+            None => body.to_string(),
+        };
+        if closes_into_in_force {
+            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+                &root,
+                &box_addr,
+                &bx.schema,
+                Some(&entry_key),
+                &entry.kind,
+                status,
+                &entry.anchor_targets,
+                &post_body,
+                &[],
+                &[],
+            );
+            if !clashes.is_empty() {
+                let matches = clashes
+                    .into_iter()
+                    .map(|c| NearMatch {
+                        key: c.key,
+                        collection: (c.collection != box_addr).then_some(c.collection),
+                        kind: c.entry_kind,
+                        title: c.title,
+                        anchors: c.anchors,
+                    })
+                    .collect();
+                return Err(NearDuplicate {
+                    box_key: box_key.to_owned(),
+                    verb: NearVerb::Close,
+                    subject: Some(entry_key.clone()),
+                    target_status: Some(status.to_owned()),
+                    can_supersede_in_box,
+                    has_proposed,
+                    matches,
+                }
+                .into());
+            }
+            if let Err(witness) = crate::librarian::kg::hydrate::validate_close_into_in_force(
+                &root,
+                &box_addr,
+                &bx.schema,
+                &entry_key,
+                &entry.kind,
+                status,
+                &post_body,
+            ) {
+                let (reason, hint) = witness.to_reason_and_hint();
+                return Err(refuse(reason, hint));
+            }
         }
-        None => Ok(body.to_string()),
+        Ok(post_body)
     })
     .await?;
     let mut answer = written(&bx, &entry, Some(bytes));

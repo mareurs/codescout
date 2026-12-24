@@ -296,6 +296,7 @@ pub struct DocFact {
     pub key: String,
     pub has_key: bool,
     pub rel_path: String,
+    pub title: String,
     /// Full collection address `<box>/<collection>` when placed in a box collection.
     pub collection: Option<String>,
     /// Collection leaf key (e.g. `composition` for `context-engineering/composition`).
@@ -311,6 +312,8 @@ pub struct DocFact {
     pub archived: bool,
     /// Live (`!archived`, non-terminal for box entries; non-ended for standalone documents).
     pub live: bool,
+    /// True when this entry's kind is in its collection's `schema.judged()` set.
+    pub is_judged: bool,
 }
 
 impl DocFact {
@@ -885,8 +888,15 @@ fn check_shape_violations(
             .push((sf.rel.as_str(), &sf.shape));
     }
 
+    let is_active_doc = |d: &DocFact| {
+        d.live
+            || (d.is_judged
+                && !d.archived
+                && crate::librarian::lifecycle::timeline::is_in_force_status(&d.status))
+    };
+
     for doc in &input.docs {
-        if !doc.live || doc.entry_kind.is_none() {
+        if !is_active_doc(doc) || doc.entry_kind.is_none() {
             continue;
         }
         let Some(coll) = doc.collection.as_deref() else {
@@ -910,7 +920,7 @@ fn check_shape_violations(
                     .iter()
                     .find(|(&k, cand)| {
                         k != doc.key
-                            && cand.live
+                            && is_active_doc(cand)
                             && (shape.to_types.is_empty() || cand.matches_type(&shape.to_types))
                             && (shape.to_collections.is_empty()
                                 || cand.matches_collection(&shape.to_collections))
@@ -1312,8 +1322,15 @@ fn check_active_conflicts(
         ) else {
             continue;
         };
-        // Allowed cleanly when either side is ended/not live or still `proposed`/`draft`.
-        if !a.live || !b.live {
+        let a_active = a.live
+            || (a.is_judged
+                && !a.archived
+                && crate::librarian::lifecycle::timeline::is_in_force_status(&a.status));
+        let b_active = b.live
+            || (b.is_judged
+                && !b.archived
+                && crate::librarian::lifecycle::timeline::is_in_force_status(&b.status));
+        if !a_active || !b_active {
             continue;
         }
         if matches!(a.status.as_str(), "proposed" | "draft")
@@ -1442,6 +1459,7 @@ mod tests {
             key: key.to_owned(),
             has_key: true,
             rel_path: format!("docs/boxes/{coll}/{key}.md"),
+            title: key.to_owned(),
             collection: Some(coll.to_owned()),
             collection_leaf: Some(leaf),
             doc_kind: "entry".to_owned(),
@@ -1451,6 +1469,10 @@ mod tests {
             status_class: Some(class),
             archived: false,
             live: class != StatusClass::Terminal,
+            is_judged: matches!(
+                entry_kind,
+                "decision" | "law" | "gotcha" | "memory" | "fragment"
+            ),
         }
     }
 

@@ -20,8 +20,8 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::boxes::{
-    box_declarations, entry_section, file_entry, locate_entry, refuse, rewrite_entry, Declared,
-    DocDoor, LiveDuplicate, NewBoxEntry,
+    box_declarations, entry_section, file_entry_in, locate_entry, refuse, rewrite_entry,
+    AddContext, Declared, DocDoor, LiveDuplicate, NearVerb, NewBoxEntry,
 };
 use super::text::append_to_section;
 use crate::error::RecoverableError;
@@ -32,10 +32,10 @@ use crate::librarian::lifecycle::collection::{load_collection_dir, resolve};
 use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::file_contract::PlannedFile;
 use crate::librarian::lifecycle::layout::{place, Role};
-use crate::librarian::lifecycle::timeline::in_force;
 use crate::librarian::lifecycle::timeline::load::{
     load_for_box_in, repo_markdown, superseded_by_line, DocSet, KeyIndex, Resolution,
 };
+use crate::librarian::lifecycle::timeline::{has_left_force, in_force, is_proposed};
 use crate::librarian::lifecycle::write::read_entry_ignoring_anchors;
 use crate::librarian::read_door;
 use crate::markdown::frontmatter;
@@ -191,6 +191,15 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 "name a decision, an entry of kind `decision`",
             ));
         }
+        if is_proposed(meta) {
+            return Err(refuse(
+                format!(
+                    "`{key}` is not in force yet: its status is `{}`",
+                    meta.status
+                ),
+                "a proposed decision has not entered force; `accept` or `drop` it instead of superseding it",
+            ));
+        }
         if !in_force(meta) {
             return Err(refuse(
                 format!(
@@ -321,12 +330,14 @@ pub(crate) struct Written {
 /// error names the new key, what was closed and the command that closes the rest. `written` lists
 /// each file the call wrote, whether it succeeds or fails. Answers
 /// `{"key", "rel_path", "anchors": <count>, "closed": [{"key", "rel_path", "collection"}]}`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn box_supersede_tracked(
     door: &dyn DocDoor,
     box_key: &str,
     olds: &[&str],
     entry: &NewBoxEntry<'_>,
     anchors: &[String],
+    distinct_from: &[String],
     written: &mut Written,
 ) -> Result<Value> {
     let root = door.root();
@@ -366,6 +377,57 @@ pub(crate) async fn box_supersede_tracked(
         body.push('\n');
         body.push_str(entry.body.trim_start_matches('\n'));
     }
+    if !distinct_from.is_empty() {
+        body = crate::librarian::kg::hydrate::splice_distinct_from_relations(
+            root,
+            &body,
+            distinct_from,
+        );
+    }
+    if !anchors.is_empty() {
+        if let Ok(coll) = load_collection_dir(root, &declared.dir) {
+            let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
+            let schema = coll.schema();
+            let eff_status = entry
+                .status
+                .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target))
+                .unwrap_or_else(|| schema.initial_for(DECISION));
+            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+                root,
+                box_addr,
+                schema,
+                None,
+                DECISION,
+                eff_status,
+                anchors,
+                &body,
+                distinct_from,
+                &distinct,
+            );
+            if !clashes.is_empty() {
+                let matches = clashes
+                    .into_iter()
+                    .map(|c| super::boxes::NearMatch {
+                        key: c.key,
+                        collection: (c.collection != box_addr).then_some(c.collection),
+                        kind: c.entry_kind,
+                        title: c.title,
+                        anchors: c.anchors,
+                    })
+                    .collect();
+                return Err(super::boxes::NearDuplicate {
+                    box_key: box_key.to_owned(),
+                    verb: NearVerb::Supersede,
+                    subject: Some(distinct.join(" ")),
+                    target_status: None,
+                    can_supersede_in_box: true,
+                    has_proposed: declared.statuses.contains_key("proposed"),
+                    matches,
+                }
+                .into());
+            }
+        }
+    }
     let new = NewBoxEntry {
         kind: Some(DECISION),
         title: entry.title,
@@ -374,20 +436,23 @@ pub(crate) async fn box_supersede_tracked(
         fields: entry.fields,
         tags: entry.tags,
     };
-    let created =
-        file_entry(door, box_key, &new)
-            .await
-            .map_err(|e| match e.downcast::<LiveDuplicate>() {
-                Ok(dup) => refuse(
-                    format!(
-                        "box `{box_key}` already has a live entry with the title `{}`: {}",
-                        dup.title,
-                        rel_of(root, &dup.path)
-                    ),
-                    "a superseding decision needs a title of its own: give one with --title",
+    let sup_ctx = AddContext {
+        distinct_from,
+        ..AddContext::default()
+    };
+    let created = file_entry_in(door, box_key, &new, &sup_ctx)
+        .await
+        .map_err(|e| match e.downcast::<LiveDuplicate>() {
+            Ok(dup) => refuse(
+                format!(
+                    "box `{box_key}` already has a live entry with the title `{}`: {}",
+                    dup.title,
+                    rel_of(root, &dup.path)
                 ),
-                Err(e) => e,
-            })?;
+                "a superseding decision needs a title of its own: give one with --title",
+            ),
+            Err(e) => e,
+        })?;
     // From here on a write was made.
     // The derived path of an opted-in checkout names the file by `rel_path` and leaves out `id`
     // and `abs_path` where the key addresses it (E4c-2); the anchors are written by the key, or by
@@ -482,7 +547,16 @@ pub(crate) async fn box_supersede(
     entry: &NewBoxEntry<'_>,
     anchors: &[String],
 ) -> Result<Value> {
-    box_supersede_tracked(door, box_key, olds, entry, anchors, &mut Written::default()).await
+    box_supersede_tracked(
+        door,
+        box_key,
+        olds,
+        entry,
+        anchors,
+        &[],
+        &mut Written::default(),
+    )
+    .await
 }
 
 /// The refusal for a decision whose stored `anchors` list does not read.
@@ -531,11 +605,13 @@ fn status_unconfirmed(box_key: &str, key: &str, rehashed: bool, why: &str) -> an
 /// the anchors re-hashed; the same call again finishes the job. `written` lists the file once the
 /// anchors are written, so a caller that records it on a failure keeps the pre-image it read before
 /// this call. Answers `{"key", "rel_path", "status", "anchors": <count>}`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn box_reaffirm_tracked(
     door: &dyn DocDoor,
     box_key: &str,
     subject: &str,
     anchors: Option<&[String]>,
+    distinct_from: &[String],
     reason: Option<&str>,
     written: &mut Written,
 ) -> Result<Value> {
@@ -575,7 +651,7 @@ pub(crate) async fn box_reaffirm_tracked(
             "name an entry of one of those kinds",
         ));
     }
-    if !in_force(&meta) {
+    if has_left_force(&meta) {
         return Err(refuse(
             format!(
                 "`{}` has left force: its status is `{}`, and only an entry in force is \
@@ -643,6 +719,49 @@ pub(crate) async fn box_reaffirm_tracked(
     };
     let hashed = prepared(root, &targets, hint)?;
 
+    if !targets.is_empty() {
+        if let Ok(coll) = load_collection_dir(root, &declared.dir) {
+            let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
+            let current_body = frontmatter::parse(&text).map(|(_, b)| b).unwrap_or("");
+            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+                root,
+                box_addr,
+                coll.schema(),
+                Some(&at.key),
+                &meta.entry_kind,
+                &meta.status,
+                &targets,
+                current_body,
+                distinct_from,
+                &[],
+            );
+            if !clashes.is_empty() {
+                let matches = clashes
+                    .into_iter()
+                    .map(|c| super::boxes::NearMatch {
+                        key: c.key,
+                        collection: (c.collection != box_addr).then_some(c.collection),
+                        kind: c.entry_kind,
+                        title: c.title,
+                        anchors: c.anchors,
+                    })
+                    .collect();
+                let can_supersede_in_box = declared.entry_kinds.iter().any(|k| k == DECISION)
+                    && declared.statuses.get(SUPERSEDED).map(String::as_str) == Some("terminal");
+                return Err(super::boxes::NearDuplicate {
+                    box_key: box_key.to_owned(),
+                    verb: NearVerb::Reaffirm,
+                    subject: Some(at.key),
+                    target_status: None,
+                    can_supersede_in_box,
+                    has_proposed: declared.statuses.contains_key("proposed"),
+                    matches,
+                }
+                .into());
+            }
+        }
+    }
+
     if !hashed.is_empty() {
         door.set_anchors(&at.id, &hashed).await?;
         written
@@ -650,6 +769,7 @@ pub(crate) async fn box_reaffirm_tracked(
             .push((box_key.to_string(), at.rel_path.clone()));
     }
     let paragraph = reason.map(|r| format!("{}: {}", chrono::Utc::now().date_naive(), r.trim()));
+    let mut final_body = String::new();
     rewrite_entry(
         door,
         box_key,
@@ -657,9 +777,22 @@ pub(crate) async fn box_reaffirm_tracked(
         &at.rel_path,
         Some(&meta.status),
         None,
-        |body| match &paragraph {
-            Some(p) => Ok(append_to_section(body, &entry_section(body, "Reaffirmed"), p)?.content),
-            None => Ok(body.to_string()),
+        |body| {
+            let after_reaffirm = match &paragraph {
+                Some(p) => append_to_section(body, &entry_section(body, "Reaffirmed"), p)?.content,
+                None => body.to_string(),
+            };
+            let next = if distinct_from.is_empty() {
+                after_reaffirm
+            } else {
+                crate::librarian::kg::hydrate::splice_distinct_from_relations(
+                    root,
+                    &after_reaffirm,
+                    distinct_from,
+                )
+            };
+            final_body = next.clone();
+            Ok(next)
         },
     )
     .await
@@ -669,12 +802,41 @@ pub(crate) async fn box_reaffirm_tracked(
             .changed
             .push((box_key.to_string(), at.rel_path.clone()));
     }
-    Ok(json!({
+    let mut ans = json!({
         "key": at.key,
         "rel_path": at.rel_path,
         "status": meta.status,
         "anchors": hashed.len(),
-    }))
+    });
+    if let Ok(coll) = load_collection_dir(root, &declared.dir) {
+        let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
+        let mut exclude_keys: BTreeSet<String> = distinct_from
+            .iter()
+            .map(|s| {
+                s.trim()
+                    .strip_prefix("[[")
+                    .and_then(|r| r.strip_suffix("]]"))
+                    .unwrap_or(s.trim())
+                    .to_owned()
+            })
+            .collect();
+        exclude_keys.insert(at.key.clone());
+        let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist(
+            root,
+            &crate::librarian::kg::shortlist::ShortlistQuery {
+                self_collection: box_addr,
+                self_key: &at.key,
+                self_rel_path: Some(&at.rel_path),
+                self_is_judged: coll.schema().judged().contains(&meta.entry_kind.as_str()),
+                title: &meta.title,
+                body: &final_body,
+                anchors: &targets,
+                exclude_keys: &exclude_keys,
+            },
+        );
+        shortlist.attach_json(&mut ans);
+    }
+    Ok(ans)
 }
 
 /// [`box_reaffirm_tracked`] for a caller that does not need to know what a failed call wrote. The
@@ -692,6 +854,7 @@ pub(crate) async fn box_reaffirm(
         box_key,
         subject,
         anchors,
+        &[],
         reason,
         &mut Written::default(),
     )

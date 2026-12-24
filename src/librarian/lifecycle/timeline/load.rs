@@ -25,7 +25,8 @@ use anyhow::{anyhow, bail};
 use chrono::NaiveDate;
 
 use crate::librarian::identity::key::{key_of, Key};
-use crate::librarian::lifecycle::anchor::{hash_text, AnchorTarget, Source};
+use crate::librarian::lifecycle::anchor::document::read_doc_anchors;
+use crate::librarian::lifecycle::anchor::{hash_text, Anchor, AnchorTarget, Source};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::{parse_entry, EntryMeta};
 use crate::librarian::lifecycle::layout::{place, Placement, BOXES_DIR};
@@ -160,6 +161,10 @@ pub struct Doc {
     /// `Some` only when the frontmatter parses as an entry. A document whose frontmatter is
     /// broken therefore reads as a non-decision; box `check` is what reports it.
     pub meta: Option<EntryMeta>,
+    /// Standalone frontmatter anchors for non-entry documents (such as specs and plans).
+    pub doc_anchors: Vec<Anchor>,
+    /// Whether a standalone non-entry document is live (`status` not in `ENDED_STATUSES`).
+    pub doc_live: bool,
     /// Every `File` or `Entry` citation on a label line.
     pub relations: Vec<Relation>,
     /// The frontmatter `closed` date of any document.
@@ -254,10 +259,17 @@ fn parse_doc(rel_path: &str, text: &str) -> Option<Doc> {
         Ok((Some(fm), _)) => (parse_entry(&fm).ok(), closed_of(&fm)),
         _ => (None, None),
     };
+    let standalone = if meta.is_none() {
+        read_doc_anchors(text)
+    } else {
+        Default::default()
+    };
     Some(Doc {
         key,
         rel_path: rel_path.to_string(),
         placement: place(rel_path).and_then(Result::ok),
+        doc_live: meta.is_some() || standalone.live,
+        doc_anchors: standalone.anchors,
         meta,
         relations: relations_outside_events(text),
         closed,
@@ -391,6 +403,76 @@ pub fn load_for_box(root: &Path, box_dirs: &[String]) -> anyhow::Result<DocSet> 
     load_for_box_in(root, repo_markdown(root)?, box_dirs)
 }
 
+/// Find paths outside `seen` that hold an incoming inverse (`Supports`, `Implemented by`) or
+/// symmetric (`Conflicts with`, `Contradicts`, `Excludes`) typed relation targeting any key in
+/// `loaded_keys`. Uses `derived.db` in O(1) when fresh, and otherwise scans `listed` leniently
+/// through `door` so cross-box conflicts and inverse foundations resolve even without `derived.db`.
+fn incoming_typed_edge_paths(
+    root: &Path,
+    door: &ReadDoor,
+    listed: &[String],
+    seen: &BTreeSet<String>,
+    loaded_keys: &BTreeSet<String>,
+) -> Vec<String> {
+    if loaded_keys.is_empty() {
+        return Vec::new();
+    }
+    if crate::librarian::derived::guard::opted_in(root).unwrap_or(false) {
+        if let Ok(fresh) = crate::librarian::derived::reader::open_fresh(root) {
+            if let Ok(mut stmt) = fresh.conn.prepare_cached(
+                "SELECT DISTINCT src_rel_path, dst_key FROM edge \
+                 WHERE origin IN ('body_rel', 'frontmatter_ref') AND dst_key IS NOT NULL \
+                 AND (direction IN ('inverse', 'symmetric') OR canonical_rel = 'conflicts_with')",
+            ) {
+                if let Ok(rows) =
+                    stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                {
+                    let mut out = BTreeSet::new();
+                    for (src_path, dst_key) in rows.flatten() {
+                        if loaded_keys.contains(&dst_key) && !seen.contains(&src_path) {
+                            out.insert(src_path);
+                        }
+                    }
+                    return out.into_iter().collect();
+                }
+            }
+        }
+    }
+    let empty_custom = BTreeSet::new();
+    let mut out = Vec::new();
+    for rel_path in listed {
+        if seen.contains(rel_path) {
+            continue;
+        }
+        let Ok(text) = door.text(&root.join(rel_path)) else {
+            continue;
+        };
+        let hits = relations_outside_events(&text).into_iter().any(|r| {
+            let Some(target) = local_target(&r) else {
+                return false;
+            };
+            if !loaded_keys.contains(target.as_str()) {
+                return false;
+            }
+            crate::librarian::kg::ontology::classify_relation_label(&r.label, &empty_custom)
+                .is_some_and(|res| {
+                    matches!(
+                        res.direction,
+                        crate::librarian::kg::ontology::RelationDirection::Inverse
+                            | crate::librarian::kg::ontology::RelationDirection::Symmetric
+                    ) && matches!(
+                        res.canonical_rel.as_str(),
+                        "rests_on" | "implements" | "conflicts_with" | "supersedes"
+                    )
+                })
+        });
+        if hits {
+            out.push(rel_path.clone());
+        }
+    }
+    out
+}
+
 /// [`load_for_box`] over a list of the repository's markdown (see [`repo_markdown`]) that the
 /// caller already holds, so a caller that needs the list for more than the load lists it once.
 pub fn load_for_box_in(
@@ -403,6 +485,7 @@ pub fn load_for_box_in(
         .map(String::as_str)
         .filter(|p| box_dirs.iter().any(|d| is_under(p, d)))
         .collect();
+    let listed_set: BTreeSet<&str> = listed.iter().map(String::as_str).collect();
     let index_of = |missing: &BTreeSet<String>| {
         KeyIndex::from_paths(listed.iter().filter(|p| !missing.contains(*p)).cloned())
     };
@@ -411,40 +494,39 @@ pub fn load_for_box_in(
     // The box itself.
     loader.load(box_paths.iter().copied())?;
     // A file of the box gone from the disk names nothing, so a key it shared with one file
-    // elsewhere names that file alone. (A citation is followed only when its key names one path,
-    // and only the box is read whole, so only the box can show such a file gone before the
-    // citations are followed.)
+    // elsewhere names that file alone.
     let index = index_of(&loader.missing);
 
-    // What the box's documents cite.
-    let cited: BTreeSet<&str> = box_paths
-        .iter()
-        .filter_map(|p| loader.docs.get(*p))
-        .flat_map(|d| cited_paths(d, &index))
-        .collect();
-    loader.load(cited.iter().copied())?;
-
-    // What the cited decisions cite: one level further, and no more.
-    let second: BTreeSet<&str> = cited
-        .iter()
-        .filter_map(|p| loader.docs.get(*p))
-        .filter(|d| DocSet::is_decision(d))
-        .flat_map(|d| cited_paths(d, &index))
-        .collect();
-    loader.load(second.iter().copied())?;
-
-    // The successors of everything loaded, following a chain of supersessions to its end.
+    // Transitive closure over cited documents, incoming inverse/symmetric KG edges, and
+    // `**Superseded by:**` chains across any number of hops.
     loop {
-        let successors: BTreeSet<&str> = loader
+        let loaded_keys: BTreeSet<String> = loader
             .docs
             .values()
-            .flat_map(|d| successor_paths(d, &index))
-            .filter(|p| !loader.seen.contains(*p))
+            .map(|d| d.key.as_str().to_owned())
             .collect();
-        if successors.is_empty() {
+        let incoming =
+            incoming_typed_edge_paths(root, &loader.door, &listed, &loader.seen, &loaded_keys);
+        let next: BTreeSet<String> = loader
+            .docs
+            .values()
+            .flat_map(|d| {
+                cited_paths(d, &index)
+                    .into_iter()
+                    .chain(successor_paths(d, &index))
+                    .map(str::to_owned)
+            })
+            .chain(
+                incoming
+                    .into_iter()
+                    .filter(|p| listed_set.contains(p.as_str())),
+            )
+            .filter(|p| !loader.seen.contains(p.as_str()))
+            .collect();
+        if next.is_empty() {
             break;
         }
-        loader.load(successors)?;
+        loader.load(next.iter().map(String::as_str))?;
     }
 
     // A listed file that was gone from the disk names nothing: a key that only it spelled
@@ -696,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn load_for_box_follows_a_citation_into_another_box_and_one_level_further() {
+    fn load_for_box_follows_citations_transitively_across_any_number_of_hops() {
         let r = Repo::new();
         r.track("docs/boxes/l/l/readme.md", README);
         r.track(
@@ -714,6 +796,7 @@ mod tests {
             &decision("", "**Rests on:** [[d]]\n"),
         );
         r.track("docs/boxes/m/m/d.md", &decision("", "end\n"));
+        r.track("docs/boxes/m/m/unrelated.md", &decision("", "not cited\n"));
         let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
@@ -721,26 +804,29 @@ mod tests {
                 "docs/boxes/l/l/a.md",
                 "docs/boxes/l/l/readme.md",
                 "docs/boxes/m/m/c.md",
+                "docs/boxes/m/m/d.md",
                 "docs/boxes/s/s/b.md",
             ]
         );
-        // The index still covers every tracked file, so a reader can name a cited key that was
-        // not parsed.
         assert!(matches!(
-            set.index.resolve(&k("d")),
-            Resolution::One("docs/boxes/m/m/d.md")
+            set.index.resolve(&k("unrelated")),
+            Resolution::One("docs/boxes/m/m/unrelated.md")
         ));
         let a = set.doc_of(&k("a")).unwrap();
         assert!(DocSet::is_decision(a));
         assert_eq!(a.relations.len(), 1);
         assert!(set.doc_of(&k("b")).is_ok());
-        // `d` is unique but was not loaded: the error carries what the index says.
-        assert!(matches!(set.doc_of(&k("d")), Err(Resolution::One(_))));
+        assert!(set.doc_of(&k("d")).is_ok());
+        // `unrelated` is unique in the index and was never loaded.
+        assert!(matches!(
+            set.doc_of(&k("unrelated")),
+            Err(Resolution::One(_))
+        ));
         assert!(matches!(set.doc_of(&k("zz")), Err(Resolution::None)));
     }
 
     #[test]
-    fn an_archived_entry_is_loaded_and_a_cited_non_decision_is_not_followed() {
+    fn an_archived_entry_and_transitive_non_decision_citations_are_loaded() {
         let r = Repo::new();
         r.track("docs/boxes/l/l/readme.md", README);
         r.track(
@@ -750,15 +836,16 @@ mod tests {
                 "**Rests on:** [[note]]\n",
             ),
         );
-        // A plain document cited by a decision is loaded; what it cites is a level too far.
         r.track("docs/research/note.md", "**Rests on:** [[far]]\n");
         r.track("docs/research/far.md", "x\n");
+        r.track("docs/research/untouched.md", "y\n");
         let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
             [
                 "docs/boxes/l/l/2026-10-01-old.md",
                 "docs/boxes/l/l/readme.md",
+                "docs/research/far.md",
                 "docs/research/note.md",
             ]
         );
