@@ -8,8 +8,8 @@ anchors:
 - src/librarian/tools/mod.rs sha256:cd53094e4a3a94181991c70bb5c9e835896db87ada51d560de712ecc0e997a6e
 - src/tools/guide.rs sha256:350a23d99c9d3b9a8a17915d52b17b51710b14bbd8053e6b845653ffa2e0c2aa
 - src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
-- src/main.rs sha256:5254c2f7691390163a4e86cff5ae33bcf3c1c966abaeecaffdc3f2ac4dd89143
-- src/cli/call.rs sha256:a11d0f8ce03e9fc2cf76912b4974146926f28a1de4c1c3cf62a491c64b9987eb
+- src/main.rs sha256:8dd2624777298cca28d432b990fd93822a6627d34368d6f18f501ca80a3db777
+- src/cli/call.rs sha256:310f5f302dfbbdf9fc2992c36046ad69cee9bb83a77e21cc85076058a1ce47d9
 created: 2026-12-21
 entry_kind: memory
 log:
@@ -62,4 +62,4 @@ The user plans to decrease codescout's MCP tool surface and make the harness lig
 
 2026-12-23: Audited `Cargo.toml` (`0.15.0`), `src/server.rs` (`8249fff13`, `de6f615ee`, `ec3fc013c`), `src/librarian/tools/mod.rs` (`1f18709ee` `.gitignore` exact-line remedy wording), `src/main.rs` (`e8299856c` `operator-rules compile --force`, `c9f6f6b16`/`4ce530caa` box `target`/`relayout`/`merge-entry`), and `src/cli/call.rs` (`de6f615ee`, `CALLABLE_TOOLS`/`SERVER_CALLABLE` unchanged): all claims hold.
 
-2026-12-24: Audited `6d6b06ddd` (`src/main.rs` global `--client` door label option and `src/cli/call.rs` `CallRecord` `client_name` forwarding): `CALLABLE_TOOLS`, `SERVER_CALLABLE`, and all CLI/server overview claims hold.
+2026-12-24: Audited `6d6b06ddd` and review follow-up (`src/main.rs` scoped `--client` door label option via `lift_door_client` and `src/cli/call.rs` `CallRecord` `client_name` / Codex `usage_session_id` forwarding): `CALLABLE_TOOLS`, `SERVER_CALLABLE`, and all CLI/server overview claims hold.
