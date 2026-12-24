@@ -460,6 +460,235 @@ pub fn edges_to(conn: &Connection, dst_key: &str) -> anyhow::Result<Vec<EdgeReco
     Ok(edges)
 }
 
+/// One normalized Knowledge Graph edge (materializing inverse `blocks` -> `depends_on`,
+/// symmetric `conflicts_with` / `duplicates` / `relates_to`, and frontmatter `type: ref` edges).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KgEdgeRecord {
+    pub src_rel_path: String,
+    pub src_key: Option<String>,
+    pub dst_rel_path: String,
+    pub dst_key: String,
+    pub canonical_rel: String,
+    pub written_rel: String,
+    pub origin: String,
+    pub direction: String,
+    pub line: u32,
+}
+
+/// Normalized outgoing Knowledge Graph edges from `src_key` (`(src_key --canonical_rel--> dst_key)`),
+/// including inverse edges written on `dst_key` (for example `dst_key` wrote `**Blocks:** [[src_key]]`,
+/// which normalizes to `src_key --depends_on--> dst_key`) and symmetric edges on either side.
+/// Optional `canonical_rel` filters to one canonical relation.
+pub fn kg_edges_from(
+    conn: &Connection,
+    src_key: &str,
+    canonical_rel: Option<&str>,
+) -> rusqlite::Result<Vec<KgEdgeRecord>> {
+    let forward = conn
+        .prepare_cached(
+            "SELECT s.rel_path, s.\"key\", d.rel_path, e.dst_key, e.canonical_rel, \
+             COALESCE(e.rel, e.canonical_rel), e.origin, COALESCE(e.direction, 'forward'), e.line \
+             FROM edge e \
+             JOIN document s ON s.rel_path = e.src_rel_path \
+             JOIN document d ON d.\"key\" = e.dst_key \
+             WHERE s.\"key\" = ?1 AND e.canonical_rel IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM document s2 WHERE s2.\"key\" = s.\"key\" AND s2.rel_path != s.rel_path) \
+             AND e.kind IN ('file', 'entry') \
+             AND COALESCE(e.direction, 'forward') IN ('forward', 'symmetric') \
+             AND (?2 IS NULL OR e.canonical_rel = ?2) \
+             ORDER BY e.src_rel_path, e.ord",
+        )?
+        .query_map(params![src_key, canonical_rel], kg_edge_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let inverse = conn
+        .prepare_cached(
+            "SELECT d.rel_path, d.\"key\", s.rel_path, s.\"key\", e.canonical_rel, \
+             COALESCE(e.rel, e.canonical_rel), e.origin, e.direction, e.line \
+             FROM edge e \
+             JOIN document s ON s.rel_path = e.src_rel_path \
+             JOIN document d ON d.\"key\" = e.dst_key \
+             WHERE e.dst_key = ?1 AND e.canonical_rel IS NOT NULL \
+             AND e.kind IN ('file', 'entry') AND s.\"key\" IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM document s2 WHERE s2.\"key\" = s.\"key\" AND s2.rel_path != s.rel_path) \
+             AND e.direction IN ('inverse', 'symmetric') \
+             AND (?2 IS NULL OR e.canonical_rel = ?2) \
+             ORDER BY e.src_rel_path, e.ord",
+        )?
+        .query_map(params![src_key, canonical_rel], kg_edge_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut all = forward;
+    for rec in inverse {
+        if !all.iter().any(|x| {
+            x.src_key == rec.src_key
+                && x.dst_key == rec.dst_key
+                && x.canonical_rel == rec.canonical_rel
+                && x.origin == rec.origin
+        }) {
+            all.push(rec);
+        }
+    }
+    Ok(all)
+}
+
+/// Normalized incoming Knowledge Graph edges into `dst_key` (`(src_key --canonical_rel--> dst_key)`),
+/// using `edge_dst_canonical` for forward/symmetric edges and `s."key" = dst_key` for inverse edges.
+pub fn kg_edges_to(
+    conn: &Connection,
+    dst_key: &str,
+    canonical_rel: Option<&str>,
+) -> rusqlite::Result<Vec<KgEdgeRecord>> {
+    let forward = conn
+        .prepare_cached(
+            "SELECT s.rel_path, s.\"key\", d.rel_path, e.dst_key, e.canonical_rel, \
+             COALESCE(e.rel, e.canonical_rel), e.origin, COALESCE(e.direction, 'forward'), e.line \
+             FROM edge e \
+             JOIN document s ON s.rel_path = e.src_rel_path \
+             JOIN document d ON d.\"key\" = e.dst_key \
+             WHERE e.dst_key = ?1 AND e.canonical_rel IS NOT NULL \
+             AND e.kind IN ('file', 'entry') AND s.\"key\" IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM document s2 WHERE s2.\"key\" = s.\"key\" AND s2.rel_path != s.rel_path) \
+             AND COALESCE(e.direction, 'forward') IN ('forward', 'symmetric') \
+             AND (?2 IS NULL OR e.canonical_rel = ?2) \
+             ORDER BY e.src_rel_path, e.ord",
+        )?
+        .query_map(params![dst_key, canonical_rel], kg_edge_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let inverse = conn
+        .prepare_cached(
+            "SELECT d.rel_path, d.\"key\", s.rel_path, s.\"key\", e.canonical_rel, \
+             COALESCE(e.rel, e.canonical_rel), e.origin, e.direction, e.line \
+             FROM edge e \
+             JOIN document s ON s.rel_path = e.src_rel_path \
+             JOIN document d ON d.\"key\" = e.dst_key \
+             WHERE s.\"key\" = ?1 AND e.canonical_rel IS NOT NULL \
+             AND e.kind IN ('file', 'entry') AND s.\"key\" IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM document s2 WHERE s2.\"key\" = s.\"key\" AND s2.rel_path != s.rel_path) \
+             AND e.direction IN ('inverse', 'symmetric') \
+             AND (?2 IS NULL OR e.canonical_rel = ?2) \
+             ORDER BY e.src_rel_path, e.ord",
+        )?
+        .query_map(params![dst_key, canonical_rel], kg_edge_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut all = forward;
+    for rec in inverse {
+        if !all.iter().any(|x| {
+            x.src_key == rec.src_key
+                && x.dst_key == rec.dst_key
+                && x.canonical_rel == rec.canonical_rel
+                && x.origin == rec.origin
+        }) {
+            all.push(rec);
+        }
+    }
+    Ok(all)
+}
+
+fn kg_edge_row(r: &Row) -> rusqlite::Result<KgEdgeRecord> {
+    Ok(KgEdgeRecord {
+        src_rel_path: r.get(0)?,
+        src_key: r.get(1)?,
+        dst_rel_path: r.get(2)?,
+        dst_key: r.get(3)?,
+        canonical_rel: r.get(4)?,
+        written_rel: r.get(5)?,
+        origin: r.get(6)?,
+        direction: r.get(7)?,
+        line: r.get(8)?,
+    })
+}
+
+/// One row of the `anchor` table joined with its owning document's key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnchorRecord {
+    pub src_rel_path: String,
+    pub src_key: Option<String>,
+    pub ord: u32,
+    pub target_path: String,
+    pub target_fragment: Option<String>,
+    pub kind: String,
+    pub anchor_scope: String,
+    pub recorded_sha256: Option<String>,
+}
+
+const ANCHOR_SELECT: &str = "SELECT a.src_rel_path, d.\"key\", a.ord, a.target_path, \
+     a.target_fragment, a.kind, a.anchor_scope, a.recorded_sha256 \
+     FROM anchor a JOIN document d ON d.rel_path = a.src_rel_path";
+
+fn anchor_row(r: &Row) -> rusqlite::Result<AnchorRecord> {
+    Ok(AnchorRecord {
+        src_rel_path: r.get(0)?,
+        src_key: r.get(1)?,
+        ord: r.get(2)?,
+        target_path: r.get(3)?,
+        target_fragment: r.get(4)?,
+        kind: r.get(5)?,
+        anchor_scope: r.get(6)?,
+        recorded_sha256: r.get(7)?,
+    })
+}
+
+/// All anchors declared on the document at `src_rel_path`, in declaration order.
+pub fn anchors_of_doc(
+    conn: &Connection,
+    src_rel_path: &str,
+) -> rusqlite::Result<Vec<AnchorRecord>> {
+    conn.prepare_cached(&format!(
+        "{ANCHOR_SELECT} WHERE a.src_rel_path = ?1 ORDER BY a.ord"
+    ))?
+    .query_map(params![src_rel_path], anchor_row)?
+    .collect()
+}
+
+/// Anchors at `target_path`: when `target_fragment` is `None`, returns all anchors on `target_path`
+/// (whole-file and fragment rollup via `anchor_target_path`); when `Some(frag)`, returns only
+/// exact `(target_path, frag)` matches via `anchor_target_fragment`.
+pub fn anchors_at_path(
+    conn: &Connection,
+    target_path: &str,
+    target_fragment: Option<&str>,
+) -> rusqlite::Result<Vec<AnchorRecord>> {
+    match target_fragment {
+        None => conn
+            .prepare_cached(&format!(
+                "{ANCHOR_SELECT} WHERE a.target_path = ?1 ORDER BY a.src_rel_path, a.ord"
+            ))?
+            .query_map(params![target_path], anchor_row)?
+            .collect(),
+        Some(frag) => conn
+            .prepare_cached(&format!(
+                "{ANCHOR_SELECT} WHERE a.target_path = ?1 AND a.target_fragment = ?2 \
+                 ORDER BY a.src_rel_path, a.ord"
+            ))?
+            .query_map(params![target_path, frag], anchor_row)?
+            .collect(),
+    }
+}
+
+/// Anchors that overlap `(target_path, target_fragment)`: when `target_fragment` is `None`, every
+/// anchor on `target_path` overlaps; when `Some(frag)`, whole-file anchors (`target_fragment IS NULL`)
+/// and exact fragment matches (`target_fragment = frag`) overlap, while sibling symbols/headings do not.
+pub fn anchors_overlapping(
+    conn: &Connection,
+    target_path: &str,
+    target_fragment: Option<&str>,
+) -> rusqlite::Result<Vec<AnchorRecord>> {
+    match target_fragment {
+        None => anchors_at_path(conn, target_path, None),
+        Some(frag) => conn
+            .prepare_cached(&format!(
+                "{ANCHOR_SELECT} WHERE a.target_path = ?1 \
+                 AND (a.target_fragment IS NULL OR a.target_fragment = ?2) \
+                 ORDER BY a.src_rel_path, a.ord"
+            ))?
+            .query_map(params![target_path, frag], anchor_row)?
+            .collect(),
+    }
+}
+
 /// One citation of the index as written, whatever it resolved to: the citing document, the line,
 /// the `edge.kind`, the parts the citation names (`target_repo`, `target_key`, `target_token`) and
 /// its relation (`cites` outside a relation paragraph).
@@ -1696,5 +1925,108 @@ mod tests {
         let origin = origin_with_two_commits(&origin_path);
         assert!(!history_is_bounded(&built_over(&origin)).unwrap());
         assert!(history_is_bounded(&shallow_build_of(parent.path(), &origin_path)).unwrap());
+    }
+
+    #[test]
+    fn kg_edges_and_anchor_queries_materialize_inverses_symmetrics_and_overlaps() {
+        let conn = open_in_memory().unwrap();
+        doc(&conn, "docs/a.md", Some("task-a"), Some("A"));
+        doc(&conn, "docs/b.md", Some("task-b"), Some("B"));
+        doc(&conn, "docs/c.md", Some("adr-c"), Some("C"));
+        // `task-a` wrote `**Blocks:** [[task-b]]` -> inverse of `depends_on`, meaning `task-b depends_on task-a`
+        conn.execute(
+            "INSERT INTO edge (src_rel_path, ord, line, kind, target_key, dst_key, rel, origin, canonical_rel, direction) \
+             VALUES ('docs/a.md', 0, 5, 'file', 'task-b', 'task-b', 'blocks', 'body_rel', 'depends_on', 'inverse')",
+            [],
+        )
+        .unwrap();
+        // `task-b` wrote `**Conflicts with:** [[adr-c]]` -> symmetric
+        conn.execute(
+            "INSERT INTO edge (src_rel_path, ord, line, kind, target_key, dst_key, rel, origin, canonical_rel, direction) \
+             VALUES ('docs/b.md', 0, 8, 'file', 'adr-c', 'adr-c', 'conflicts_with', 'body_rel', 'conflicts_with', 'symmetric')",
+            [],
+        )
+        .unwrap();
+
+        let from_b = kg_edges_from(&conn, "task-b", Some("depends_on")).unwrap();
+        assert_eq!(from_b.len(), 1);
+        assert_eq!(from_b[0].src_key.as_deref(), Some("task-b"));
+        assert_eq!(from_b[0].dst_key, "task-a");
+
+        let to_a = kg_edges_to(&conn, "task-a", Some("depends_on")).unwrap();
+        assert_eq!(to_a.len(), 1);
+        assert_eq!(to_a[0].src_key.as_deref(), Some("task-b"));
+
+        // Symmetric `conflicts_with` is visible outgoing from `adr-c` too.
+        let from_c = kg_edges_from(&conn, "adr-c", Some("conflicts_with")).unwrap();
+        assert_eq!(from_c.len(), 1);
+        assert_eq!(from_c[0].dst_key, "task-b");
+
+        // Anchors: whole-file on `docs/a.md`, `#alpha` on `docs/b.md`, `#beta` on `docs/c.md`.
+        for (src, ord, frag, kind, scope) in [
+            ("docs/a.md", 0_i64, None, "file", "full"),
+            ("docs/b.md", 0, Some("alpha"), "symbol", "signature"),
+            ("docs/c.md", 0, Some("beta"), "symbol", "full"),
+        ] {
+            conn.execute(
+                "INSERT INTO anchor (src_rel_path, ord, target_path, target_fragment, kind, anchor_scope, recorded_sha256) \
+                 VALUES (?1, ?2, 'src/x.rs', ?3, ?4, ?5, 'aa')",
+                params![src, ord, frag, kind, scope],
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            anchors_of_doc(&conn, "docs/b.md").unwrap()[0].anchor_scope,
+            "signature"
+        );
+        assert_eq!(anchors_at_path(&conn, "src/x.rs", None).unwrap().len(), 3);
+        assert_eq!(
+            anchors_at_path(&conn, "src/x.rs", Some("alpha"))
+                .unwrap()
+                .len(),
+            1
+        );
+        // Overlapping `src/x.rs#alpha` includes whole-file (`task-a`) + `#alpha` (`task-b`), NOT `#beta` (`adr-c`).
+        let overlap: Vec<Option<String>> = anchors_overlapping(&conn, "src/x.rs", Some("alpha"))
+            .unwrap()
+            .into_iter()
+            .map(|a| a.src_key)
+            .collect();
+        assert_eq!(overlap, [Some("task-a".into()), Some("task-b".into())]);
+
+        // Colliding `shared_keys` on `s."key"` (`dup-k` shared by `docs/d1/dup-k.md` and
+        // `docs/d2/dup-k.md`) must be excluded from both `kg_edges_from` and `kg_edges_to`.
+        doc(&conn, "docs/d1/dup-k.md", Some("dup-k"), Some("Dup 1"));
+        doc(&conn, "docs/d2/dup-k.md", Some("dup-k"), Some("Dup 2"));
+        conn.execute(
+            "INSERT INTO edge (src_rel_path, ord, line, kind, target_key, dst_key, rel, origin, canonical_rel, direction) \
+             VALUES ('docs/d1/dup-k.md', 0, 3, 'file', 'task-a', 'task-a', 'depends_on', 'body_rel', 'depends_on', 'forward')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO edge (src_rel_path, ord, line, kind, target_key, dst_key, rel, origin, canonical_rel, direction) \
+             VALUES ('docs/d2/dup-k.md', 0, 3, 'file', 'task-a', 'task-a', 'blocks', 'body_rel', 'depends_on', 'inverse')",
+            [],
+        )
+        .unwrap();
+        assert!(
+            kg_edges_from(&conn, "dup-k", None).unwrap().is_empty(),
+            "colliding source key must not answer kg_edges_from"
+        );
+        assert!(
+            kg_edges_to(&conn, "dup-k", None).unwrap().is_empty(),
+            "colliding source key must not answer kg_edges_to"
+        );
+        // `task-a` must not receive a duplicate-key source edge either.
+        assert_eq!(
+            kg_edges_to(&conn, "task-a", Some("depends_on"))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(kg_edges_from(&conn, "task-a", Some("depends_on"))
+            .unwrap()
+            .is_empty());
     }
 }

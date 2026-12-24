@@ -37,6 +37,8 @@ use rusqlite::{Connection, OptionalExtension};
 use super::build::{BuildInput, FullReason, Parser};
 use super::history::{is_absent_object, present};
 use super::worktree::Layer;
+use crate::librarian::identity::key::is_folder_index;
+use crate::librarian::lifecycle::layout::{place, Role};
 
 /// What the plan read of the stored index, for the write to check again under its lock (E4b1-R8):
 /// the stored commit, the stored inputs digest, and the stored `worktree_layer` rows as
@@ -155,6 +157,27 @@ pub(super) fn plan(
         }
         paths.insert(document.clone());
     }
+    // When a collection readme changes (added, modified, or deleted), every stored document in
+    // that collection folder must be re-projected so its body `relations:` classification and
+    // frontmatter `type: ref` edges stay equivalent to `build_full`.
+    let affected_collections: BTreeSet<String> = paths
+        .iter()
+        .filter(|p| is_folder_index(p))
+        .filter_map(|p| match place(p) {
+            Some(Ok(pl)) if pl.role == Role::CollectionReadme => Some(pl.collection_dir),
+            _ => None,
+        })
+        .collect();
+    for dir in affected_collections {
+        if let Some(members) = stored.collection_docs.get(&dir) {
+            for doc in members {
+                if spelled(doc.as_bytes()).is_none() {
+                    return Ok(RefreshPlan::Full(FullReason::UnspellablePath));
+                }
+                paths.insert(doc.clone());
+            }
+        }
+    }
     Ok(RefreshPlan::Incremental {
         base: Base {
             commit_sha: stored.commit_sha,
@@ -174,6 +197,8 @@ struct Stored {
     /// `(document, sidecar path)`: each document whose stored rows depend on a sidecar path, by its
     /// `augmentation` row or its `sidecar_missing` or `sidecar_invalid` problem row.
     sidecars: Vec<(String, String)>,
+    /// `collection_dir -> stored document rel_paths` for collections under `docs/boxes/`.
+    collection_docs: BTreeMap<String, Vec<String>>,
 }
 
 /// The stored rows [`plan`] reads, as one snapshot: `None` when there is no `checkout` row.
@@ -233,11 +258,40 @@ fn read_stored(conn: &Connection) -> anyhow::Result<Option<Stored>> {
             sidecars.push((origin.clone(), sidecar));
         }
     }
+    let mut collection_docs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let box_docs: Vec<String> = tx
+        .prepare("SELECT rel_path FROM document WHERE rel_path LIKE 'docs/boxes/%'")?
+        .query_map([], |r| {
+            let bytes = match r.get_ref(0)? {
+                ValueRef::Text(b) | ValueRef::Blob(b) => b,
+                other => {
+                    return Err(rusqlite::Error::InvalidColumnType(
+                        0,
+                        "rel_path".to_owned(),
+                        other.data_type(),
+                    ))
+                }
+            };
+            Ok(String::from_utf8_lossy(bytes).into_owned())
+        })?
+        .collect::<rusqlite::Result<_>>()
+        .context("reading the stored box document paths")?;
+    for doc_path in box_docs {
+        if let Some(Ok(pl)) = place(&doc_path) {
+            if matches!(pl.role, Role::Entry | Role::CollectionReadme) {
+                collection_docs
+                    .entry(pl.collection_dir)
+                    .or_default()
+                    .push(doc_path);
+            }
+        }
+    }
     Ok(Some(Stored {
         commit_sha,
         inputs_digest,
         layer,
         sidecars,
+        collection_docs,
     }))
 }
 

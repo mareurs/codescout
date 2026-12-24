@@ -89,11 +89,11 @@ const VERBS: &str = "add, list, show, edit, close, promote, handoff, end";
 
 const USAGE: &str = concat!(
     "codescout box scratch <verb>: this session's notes, outside git; nothing is committed\n",
-    "  add --title T [--kind note|todo|question|ruling|plan|friction|residual] [--text body -]\n",
-    "                  an open plan is not shown to later sessions: the root view does not count or list it\n",
+    "  add --title T [--kind note|todo|question|ruling|plan|friction|residual] [--anchor TARGET]... [--rel R=K]... [--text body -]\n",
+    "                  an open plan is not shown to later sessions in the root view, and publishes live anchors/relations to overlay.db\n",
     "  list            the open entries (--all: every entry); also with no verb\n",
     "  show <entry> [--full]\n",
-    "  edit <entry> [--old T --new T]... [--title T] [--text body|old|new -]  update a live entry\n",
+    "  edit <entry> [--old T --new T]... [--title T] [--anchor TARGET]... [--unanchor TARGET]... [--rel R=K]... [--unrel R=K]... [--text body|old|new -]  update a live entry\n",
     "  close <entry> done|dropped [--text reason -]\n",
     "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual and question have a default target; --<field> V goes to the destination\n",
     "  handoff --to <session> [--to-project <dir>] [--label <text>]  move the open entries, plans excepted, to that session's box\n",
@@ -285,11 +285,11 @@ async fn run_in(
         "add" => scratch.add(rest, stdin, Some(place.root)),
         "list" => read::list_in(&dir, SCRATCH, rest, json, false),
         "show" => read::show_named(&dir, SCRATCH, &scratch.named(), rest, json),
-        "edit" => scratch.edit(rest, stdin),
-        "close" => scratch.close(rest, stdin),
+        "edit" => scratch.edit(rest, stdin, Some(place.root)),
+        "close" => scratch.close(rest, stdin, Some(place.root)),
         "promote" => scratch.promote(rest, place).await,
         "handoff" => scratch.handoff(rest, place),
-        _ => scratch.end(),
+        _ => scratch.end(Some(place.root)),
     };
     done.unwrap_or_else(|e| not_done(json, &one_line(&e)))
 }
@@ -359,6 +359,200 @@ fn problems_text(problems: &[crate::librarian::lifecycle::write::WriteProblem]) 
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(" | ")
+}
+
+fn validate_scratch_anchor_target(raw: &str) -> Result<String, String> {
+    let before_hash = raw.split(" sha256:").next().unwrap_or(raw).trim();
+    crate::librarian::lifecycle::anchor::parse_target(before_hash)
+        .map(|t| t.to_string())
+        .map_err(|e| e.to_string())
+}
+
+fn normalize_scratch_rel_target(
+    raw: &str,
+    rel_name: &str,
+    notes: &mut Vec<String>,
+) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let inner = trimmed
+        .strip_prefix("[[")
+        .and_then(|s| s.strip_suffix("]]"))
+        .unwrap_or(trimmed);
+    let without_label = inner.split('|').next().unwrap_or(inner).trim();
+    if without_label.is_empty() || without_label.chars().any(char::is_whitespace) {
+        return Err(format!(
+            "relation `{rel_name}` target {raw:?} is not a valid entry key"
+        ));
+    }
+    let bare = match without_label.rsplit_once('/') {
+        Some((_, tail)) if !tail.is_empty() => {
+            notes.push(format!(
+                "understood `{without_label}` as `{tail}` for `{rel_name}`"
+            ));
+            tail
+        }
+        _ => without_label,
+    };
+    Ok(bare.to_owned())
+}
+
+fn prepare_scratch_relations(
+    adds: &[(String, String)],
+    removes: &[(String, String)],
+    notes: &mut Vec<String>,
+) -> Result<crate::librarian::kg::hydrate::PreparedRelationEdits, String> {
+    let empty_custom = std::collections::BTreeSet::new();
+    let mut prep = crate::librarian::kg::hydrate::PreparedRelationEdits::default();
+    for (raw_rel, raw_target) in adds {
+        let resolved = crate::librarian::kg::ontology::resolve_cli_relation(raw_rel, &empty_custom)
+            .map_err(|valid| {
+                format!(
+                    "unknown relation `{raw_rel}`; valid relations: {}",
+                    valid.join(", ")
+                )
+            })?;
+        if resolved.was_alias {
+            notes.push(format!(
+                "understood `{}` as `{}` (**{}:**)",
+                resolved.written_rel, resolved.target_rel, resolved.target_label
+            ));
+        }
+        let bare = normalize_scratch_rel_target(raw_target, &resolved.target_rel, notes)?;
+        prep.adds
+            .push((resolved.target_label, format!("[[{bare}]]")));
+    }
+    for (raw_rel, raw_target) in removes {
+        let resolved = crate::librarian::kg::ontology::resolve_cli_relation(raw_rel, &empty_custom)
+            .map_err(|valid| {
+                format!(
+                    "unknown relation `{raw_rel}`; valid relations: {}",
+                    valid.join(", ")
+                )
+            })?;
+        if resolved.was_alias {
+            notes.push(format!(
+                "understood `{}` as `{}`",
+                resolved.written_rel, resolved.target_rel
+            ));
+        }
+        let bare = normalize_scratch_rel_target(raw_target, &resolved.target_rel, notes)?;
+        let labels = crate::librarian::kg::hydrate::candidate_removal_labels(
+            &resolved.target_rel,
+            &resolved.target_label,
+        );
+        prep.removes.push((labels, format!("[[{bare}]]")));
+    }
+    Ok(prep)
+}
+
+fn apply_scratch_anchors_and_relations(
+    body: &str,
+    add_anchors: &[String],
+    remove_anchors: &[String],
+    rel_edits: &crate::librarian::kg::hydrate::PreparedRelationEdits,
+) -> Result<String, String> {
+    let mut current = if !rel_edits.adds.is_empty() || !rel_edits.removes.is_empty() {
+        crate::librarian::kg::hydrate::apply_relation_edits_to_body(body, rel_edits)
+            .map_err(|e| e.to_string())?
+    } else {
+        body.to_owned()
+    };
+
+    if !remove_anchors.is_empty() {
+        let norm_removes: Vec<String> = remove_anchors
+            .iter()
+            .map(|rem| {
+                validate_scratch_anchor_target(rem).unwrap_or_else(|_| rem.trim().to_owned())
+            })
+            .collect();
+        let kept: Vec<&str> = current
+            .lines()
+            .filter(|line| {
+                let Some(rest) = line.trim().strip_prefix("**Anchor:**") else {
+                    return true;
+                };
+                let rest = rest.trim();
+                let raw = rest
+                    .strip_prefix('`')
+                    .and_then(|s| s.strip_suffix('`'))
+                    .unwrap_or(rest)
+                    .trim();
+                let target = validate_scratch_anchor_target(raw).unwrap_or_else(|_| raw.to_owned());
+                !norm_removes.iter().any(|rem| rem == &target)
+            })
+            .collect();
+        current = if kept.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", kept.join("\n"))
+        };
+    }
+
+    if !add_anchors.is_empty() {
+        let (existing_anchors, _) = extract_scratch_anchors_and_rels(&current);
+        let mut new_lines = Vec::new();
+        for anc in add_anchors {
+            if !existing_anchors.contains(anc) && !new_lines.contains(anc) {
+                new_lines.push(anc.clone());
+            }
+        }
+        if !new_lines.is_empty() {
+            let trimmed = current.trim_end();
+            let mut out = if trimmed.is_empty() {
+                String::new()
+            } else {
+                format!("{trimmed}\n\n")
+            };
+            for anc in new_lines {
+                let _ = writeln!(out, "**Anchor:** `{anc}`");
+            }
+            current = out;
+        }
+    }
+    Ok(current)
+}
+
+/// Extract normalized `**Anchor:** \`<target>\`` items and `(canonical_rel, target_key)` relation
+/// pairs from a scratch entry's Markdown body.
+pub(super) fn extract_scratch_anchors_and_rels(body: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let mut anchors = Vec::new();
+    for line in body.lines() {
+        if let Some(rest) = line.trim().strip_prefix("**Anchor:**") {
+            let rest = rest.trim();
+            let raw = rest
+                .strip_prefix('`')
+                .and_then(|s| s.strip_suffix('`'))
+                .unwrap_or(rest)
+                .trim();
+            if !raw.is_empty() {
+                let norm = validate_scratch_anchor_target(raw).unwrap_or_else(|_| raw.to_owned());
+                if !anchors.contains(&norm) {
+                    anchors.push(norm);
+                }
+            }
+        }
+    }
+    let empty_custom = std::collections::BTreeSet::new();
+    let full_doc = format!("---\ntitle: t\n---\n\n{body}");
+    let mut rels = Vec::new();
+    for r in crate::librarian::lifecycle::relations::relations_outside_events(&full_doc) {
+        let Some(res) =
+            crate::librarian::kg::ontology::classify_relation_label(&r.label, &empty_custom)
+        else {
+            continue;
+        };
+        if let crate::librarian::identity::grammar::Reference::File { repo: None, key }
+        | crate::librarian::identity::grammar::Reference::Entry {
+            repo: None, key, ..
+        } = r.reference
+        {
+            let pair = (res.canonical_rel, key.as_str().to_owned());
+            if !rels.contains(&pair) {
+                rels.push(pair);
+            }
+        }
+    }
+    (anchors, rels)
 }
 
 /// The box and collection `promote` files an entry of `kind` in. With `to`, a name with no `/` that a
@@ -447,6 +641,24 @@ fn text_of(
 }
 
 impl Scratch<'_> {
+    fn overlay_ctx(&self) -> crate::librarian::kg::overlay::OverlayContext {
+        let derived_resident = self
+            .dir
+            .parent()
+            .filter(|p| p.file_name() == Some(std::ffi::OsStr::new("boxes")))
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        let mut ctx = crate::librarian::kg::overlay::OverlayContext::from_session_and_home(
+            Some(self.id.to_owned()),
+            crate::platform::home_dir(),
+        );
+        if derived_resident.is_some() {
+            ctx.resident_root = derived_resident;
+        }
+        ctx
+    }
+
     /// The box as a command names it after `codescout box `: `scratch`, and `--session <id>` when it is
     /// another session's, so every next step a verb prints acts on the box the call ran on.
     fn named(&self) -> String {
@@ -576,10 +788,19 @@ impl Scratch<'_> {
         root: Option<&Path>,
     ) -> Result<Outcome, anyhow::Error> {
         let (mut title, mut kind, mut body) = (None, None, None);
+        let mut anchors: Vec<String> = Vec::new();
+        let mut rel_adds: Vec<(String, String)> = Vec::new();
         let mut notes = Vec::new();
         let mut i = 0;
         let parsed: Result<(), String> = (|| {
             while i < args.len() {
+                if let Some((_is_remove, raw_rel, raw_target, used)) =
+                    crate::librarian::kg::hydrate::parse_rel_cli_arg(args, i, false)?
+                {
+                    rel_adds.push((raw_rel, raw_target));
+                    i += used;
+                    continue;
+                }
                 match args[i].as_str() {
                     "--title" => {
                         title = Some(value_of(args, i)?);
@@ -588,6 +809,25 @@ impl Scratch<'_> {
                     "--kind" => {
                         kind = Some(value_of(args, i)?);
                         i += 2;
+                    }
+                    "--anchor" => {
+                        let raw = value_of(args, i)?;
+                        let norm = validate_scratch_anchor_target(&raw)?;
+                        if !anchors.contains(&norm) {
+                            anchors.push(norm);
+                        }
+                        i += 2;
+                    }
+                    arg if arg.starts_with("--anchor=") => {
+                        let raw = arg.strip_prefix("--anchor=").unwrap_or_default();
+                        if raw.trim().is_empty() {
+                            return Err("`--anchor` needs a value".to_owned());
+                        }
+                        let norm = validate_scratch_anchor_target(raw)?;
+                        if !anchors.contains(&norm) {
+                            anchors.push(norm);
+                        }
+                        i += 1;
                     }
                     "--text" => {
                         let (text, used) = text_of(args, i, "body", &mut notes, stdin)?;
@@ -629,7 +869,7 @@ impl Scratch<'_> {
                     }
                     word => {
                         notes.push(format!(
-                            "ignored {word:?}: add takes --title, --kind and --text body"
+                            "ignored {word:?}: add takes --title, --kind, --anchor, --rel and --text body"
                         ));
                         i += 1;
                     }
@@ -646,6 +886,17 @@ impl Scratch<'_> {
                 "add needs a title; codescout box scratch add --title <t>",
             ));
         };
+        let rel_edits = match prepare_scratch_relations(&rel_adds, &[], &mut notes) {
+            Ok(prep) => prep,
+            Err(why) => return Ok(not_done(self.json, &why)),
+        };
+        if !anchors.is_empty() || !rel_edits.adds.is_empty() {
+            let base = body.as_deref().unwrap_or("");
+            match apply_scratch_anchors_and_relations(base, &anchors, &[], &rel_edits) {
+                Ok(spliced) => body = Some(spliced),
+                Err(why) => return Ok(not_done(self.json, &why)),
+            }
+        }
         let made = match self.ensure(root) {
             Ok(made) => made,
             Err(why) => return Ok(not_done(self.json, &why)),
@@ -688,6 +939,23 @@ impl Scratch<'_> {
             Ok(written) => written,
             Err(why) => return Ok(not_done(self.json, &why)),
         };
+        if kind == PLAN_KIND {
+            if let Some(checkout) = root {
+                let written_body = frontmatter::parse(&entry.text)
+                    .map(|(_, b)| b)
+                    .unwrap_or("");
+                let (plan_anchors, plan_rels) = extract_scratch_anchors_and_rels(written_body);
+                let _ = crate::librarian::kg::overlay::upsert_plan(
+                    checkout,
+                    self.id,
+                    key.as_str(),
+                    &title,
+                    &plan_anchors,
+                    &plan_rels,
+                    &self.overlay_ctx(),
+                );
+            }
+        }
         if made {
             notes.push(format!(
                 "made the scratch box of session {} in {}",
@@ -788,22 +1056,70 @@ impl Scratch<'_> {
         })
     }
 
-    /// `edit <entry> [--old T --new T]... [--title T] [--text body|old|new SOURCE]`.
-    fn edit(&self, args: &[String], stdin: &mut dyn Read) -> Result<Outcome, anyhow::Error> {
+    /// `edit <entry> [--old T --new T]... [--title T] [--anchor TARGET]... [--unanchor TARGET]... [--rel R=K]... [--unrel R=K]... [--text body|old|new SOURCE]`.
+    fn edit(
+        &self,
+        args: &[String],
+        stdin: &mut dyn Read,
+        root: Option<&Path>,
+    ) -> Result<Outcome, anyhow::Error> {
         let mut wanted: Option<String> = None;
         let mut title: Option<String> = None;
         let mut body: Option<String> = None;
         let mut olds: Vec<String> = Vec::new();
         let mut news: Vec<String> = Vec::new();
+        let mut anchor_adds: Vec<String> = Vec::new();
+        let mut anchor_removes: Vec<String> = Vec::new();
+        let mut rel_adds: Vec<(String, String)> = Vec::new();
+        let mut rel_removes: Vec<(String, String)> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
         let mut i = 0;
         while i < args.len() {
+            match crate::librarian::kg::hydrate::parse_rel_cli_arg(args, i, true) {
+                Ok(Some((is_remove, raw_rel, raw_target, used))) => {
+                    if is_remove {
+                        rel_removes.push((raw_rel, raw_target));
+                    } else {
+                        rel_adds.push((raw_rel, raw_target));
+                    }
+                    i += used;
+                    continue;
+                }
+                Ok(None) => {}
+                Err(why) => return Ok(not_done(self.json, &why)),
+            }
             let arg = args[i].as_str();
             let (name, inline) = match arg.split_once('=') {
                 Some((name, value)) if name.starts_with("--") => (name, Some(value)),
                 _ => (arg, None),
             };
             match name {
+                "--anchor" | "--unanchor" => {
+                    let value = match inline {
+                        Some(v) if !v.trim().is_empty() => v.to_string(),
+                        Some(_) => {
+                            return Ok(not_done(self.json, &format!("`{name}` needs a value")))
+                        }
+                        None => match args.get(i + 1) {
+                            Some(v) if !v.starts_with("--") && !v.trim().is_empty() => v.clone(),
+                            _ => {
+                                return Ok(not_done(self.json, &format!("`{name}` needs a value")))
+                            }
+                        },
+                    };
+                    let norm = match validate_scratch_anchor_target(&value) {
+                        Ok(t) => t,
+                        Err(why) => return Ok(not_done(self.json, &why)),
+                    };
+                    i += if inline.is_some() { 1 } else { 2 };
+                    if name == "--anchor" {
+                        if !anchor_adds.contains(&norm) {
+                            anchor_adds.push(norm);
+                        }
+                    } else if !anchor_removes.contains(&norm) {
+                        anchor_removes.push(norm);
+                    }
+                }
                 "--old" | "--new" | "--title" => {
                     let value = match inline {
                         Some(v) => v.to_string(),
@@ -850,7 +1166,7 @@ impl Scratch<'_> {
                     return Ok(not_done(
                         self.json,
                         &format!(
-                            "`{flag}` is not a flag of `scratch edit`; edit takes --old, --new, --title, and --text body|old|new"
+                            "`{flag}` is not a flag of `scratch edit`; edit takes --old, --new, --title, --anchor, --unanchor, --rel, --unrel, and --text body|old|new"
                         ),
                     ));
                 }
@@ -893,18 +1209,36 @@ impl Scratch<'_> {
             ));
         }
         let has_body_change = body.is_some() || has_pairs;
+        let has_graph_change = !anchor_adds.is_empty()
+            || !anchor_removes.is_empty()
+            || !rel_adds.is_empty()
+            || !rel_removes.is_empty();
         if has_body_change && title.is_some() {
             return Ok(not_done(
                 self.json,
                 "`--title` changes the frontmatter and `--old`/`--new`/`--text body` change the body; give one kind of change per call",
             ));
         }
-        if !has_body_change && title.is_none() {
+        if has_body_change && has_graph_change {
             return Ok(not_done(
                 self.json,
-                "no change was given; pass --old T --new T, --text body -, or --title T",
+                "`--old`/`--new`/`--text body` change raw body text and `--anchor`/`--rel` change structured links; give one kind of change per call",
             ));
         }
+        if !has_body_change && title.is_none() && !has_graph_change {
+            return Ok(not_done(
+                self.json,
+                "no change was given; pass --old T --new T, --text body -, --title T, --anchor TARGET, or --rel R=K",
+            ));
+        }
+        let rel_edits = if has_graph_change {
+            match prepare_scratch_relations(&rel_adds, &rel_removes, &mut notes) {
+                Ok(prep) => Some(prep),
+                Err(why) => return Ok(not_done(self.json, &why)),
+            }
+        } else {
+            None
+        };
         if let Some(t) = &title {
             if t.trim().is_empty() {
                 return Ok(not_done(
@@ -935,7 +1269,7 @@ impl Scratch<'_> {
                 ),
             ));
         }
-        let updated = if let Some(new_title) = title.as_deref() {
+        let base_after_title = if let Some(new_title) = title.as_deref() {
             let spec = UpdateSpec {
                 title: Some(new_title.trim()),
                 ..Default::default()
@@ -950,6 +1284,27 @@ impl Scratch<'_> {
                 Ok(text) => text,
                 Err(problems) => return Ok(not_done(self.json, &problems_text(&problems))),
             }
+        } else {
+            found.text.clone()
+        };
+        let updated = if let Some(ref rel_prep) = rel_edits {
+            let (_, old_body) = match frontmatter::parse(&base_after_title) {
+                Ok(parsed) => parsed,
+                Err(e) => return Ok(not_done(self.json, &one_line(&e))),
+            };
+            let prefix = &base_after_title[..base_after_title.len() - old_body.len()];
+            let new_body = match apply_scratch_anchors_and_relations(
+                old_body,
+                &anchor_adds,
+                &anchor_removes,
+                rel_prep,
+            ) {
+                Ok(b) => b,
+                Err(why) => return Ok(not_done(self.json, &why)),
+            };
+            format!("{prefix}{new_body}")
+        } else if title.is_some() {
+            base_after_title
         } else {
             let (_, old_body) = match frontmatter::parse(&found.text) {
                 Ok(parsed) => parsed,
@@ -1003,6 +1358,25 @@ impl Scratch<'_> {
             format!("{prefix}{new_body}")
         };
         atomic_write(&found.path, &updated)?;
+        if found.kind == PLAN_KIND {
+            if let Some(checkout) = root {
+                let effective_title = title
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or(found.title.as_str());
+                let post_body = frontmatter::parse(&updated).map(|(_, b)| b).unwrap_or("");
+                let (plan_anchors, plan_rels) = extract_scratch_anchors_and_rels(post_body);
+                let _ = crate::librarian::kg::overlay::upsert_plan(
+                    checkout,
+                    self.id,
+                    &found.key,
+                    effective_title,
+                    &plan_anchors,
+                    &plan_rels,
+                    &self.overlay_ctx(),
+                );
+            }
+        }
         let stdout = if self.json {
             format!(
                 "{}\n",
@@ -1019,7 +1393,12 @@ impl Scratch<'_> {
     }
 
     /// `close <entry> done|dropped [--text reason SOURCE]`.
-    fn close(&self, args: &[String], stdin: &mut dyn Read) -> Result<Outcome, anyhow::Error> {
+    fn close(
+        &self,
+        args: &[String],
+        stdin: &mut dyn Read,
+        root: Option<&Path>,
+    ) -> Result<Outcome, anyhow::Error> {
         let mut words = Vec::new();
         let mut reason = None;
         let mut notes = Vec::new();
@@ -1083,6 +1462,16 @@ impl Scratch<'_> {
             Err(why) => return Ok(not_done(self.json, &why)),
         };
         atomic_write(&found.path, &text)?;
+        if found.kind == PLAN_KIND {
+            if let Some(checkout) = root {
+                let _ = crate::librarian::kg::overlay::remove_plan(
+                    checkout,
+                    self.id,
+                    &found.key,
+                    &self.overlay_ctx(),
+                );
+            }
+        }
         let stdout = if self.json {
             format!(
                 "{}\n",
@@ -1344,6 +1733,14 @@ impl Scratch<'_> {
         let not_committed =
             (filed.code != 0).then(|| not_committed_line(&target_key, to, &flat(&reason)));
         let marked = self.mark_promoted(&loaded, found, to, &target_key);
+        if marked.is_ok() && found.kind == PLAN_KIND {
+            let _ = crate::librarian::kg::overlay::remove_plan(
+                place.root,
+                self.id,
+                &found.key,
+                &self.overlay_ctx(),
+            );
+        }
         let mut out = filed;
         match marked {
             Ok(()) => {
@@ -1698,7 +2095,7 @@ impl Scratch<'_> {
     }
 
     /// `end`: remove the box when no entry is open, else refuse and name the open ones.
-    fn end(&self) -> Result<Outcome, anyhow::Error> {
+    fn end(&self, root: Option<&Path>) -> Result<Outcome, anyhow::Error> {
         let loaded = self.load()?;
         let open: Vec<String> = rows(&loaded)
             .iter()
@@ -1724,6 +2121,13 @@ impl Scratch<'_> {
             ));
         }
         std::fs::remove_dir_all(self.dir)?;
+        if let Some(checkout) = root {
+            let _ = crate::librarian::kg::overlay::remove_session_plans(
+                checkout,
+                self.id,
+                &self.overlay_ctx(),
+            );
+        }
         let stdout = if self.json {
             format!(
                 "{}\n",
@@ -5285,6 +5689,165 @@ mod tests {
             scratch_left_alone(&t, &s, "s-k", words).await;
         }
     }
+
+    #[tokio::test]
+    async fn scratch_plan_anchors_and_relations_persist_sync_overlay_and_clear_on_close() {
+        use crate::librarian::kg::overlay::{
+            query_peer_activity_readonly, OverlayContext, OverlayLiveness, PeerActivityQuery,
+        };
+        use std::collections::BTreeSet;
+        use std::sync::Arc;
+
+        let t = T::new();
+        let author = session("s-plan-author");
+        let added = t
+            .call(
+                &author,
+                &[
+                    "add",
+                    "--kind",
+                    "plan",
+                    "--title",
+                    "Implement auth overlay",
+                    "--anchor",
+                    "src/uncommitted_future.rs#verify",
+                    "--anchor",
+                    "src/db.rs",
+                    "--rel",
+                    "waits_on=2026-12-01-adr-auth",
+                    "--implements",
+                    "2026-12-02-spec-kg",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Goal: wire overlay\nDone when: tests green",
+            )
+            .await;
+        assert_eq!(added.code, 0, "{added:?}");
+        assert!(
+            added
+                .stdout
+                .contains("note: understood `waits_on` as `depends_on`"),
+            "{added:?}"
+        );
+        let plan_key = added.stdout.lines().next().unwrap().to_owned();
+
+        // `show --json` and `list --full --json` expose `anchors` and relation lines in `body`.
+        let shown: Value =
+            serde_json::from_str(&t.call_json(&author, &["show", &plan_key]).await.stdout).unwrap();
+        assert_eq!(
+            shown["anchors"],
+            json!(["src/uncommitted_future.rs#verify", "src/db.rs"]),
+            "{shown}"
+        );
+        let shown_body = shown["body"].as_str().unwrap();
+        assert!(shown_body.contains("**Depends on:** [[2026-12-01-adr-auth]]"));
+        assert!(shown_body.contains("**Implements:** [[2026-12-02-spec-kg]]"));
+
+        let listed: Value =
+            serde_json::from_str(&t.call_json(&author, &["list", "--full"]).await.stdout).unwrap();
+        assert_eq!(
+            listed["entries"][0]["anchors"],
+            json!(["src/uncommitted_future.rs#verify", "src/db.rs"]),
+            "{listed}"
+        );
+
+        // Peer session sees the open plan in `overlay.db` immediately!
+        let peer_ctx = OverlayContext::new(
+            Some(t.resident.path().to_path_buf()),
+            Some("s-peer-observer".to_owned()),
+            Arc::new(|_| OverlayLiveness::Live),
+            Utc::now().timestamp(),
+        );
+        let hits = query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "2026-12-02-spec-kg",
+                anchors: &["src/uncommitted_future.rs#verify".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].kind, "plan");
+        assert_eq!(hits[0].key.as_deref(), Some(plan_key.as_str()));
+
+        // `scratch edit` updates `--unanchor`, `--anchor`, `--unrel`, and `--rel`, syncing `overlay_plan`.
+        let edited = t
+            .call(
+                &author,
+                &[
+                    "edit",
+                    &plan_key,
+                    "--unanchor",
+                    "src/db.rs",
+                    "--anchor",
+                    "src/new_target.rs#run",
+                    "--unrel",
+                    "depends_on=2026-12-01-adr-auth",
+                    "--rel",
+                    "blocks=2026-12-03-follow-up",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(edited.code, 0, "{edited:?}");
+
+        let hits_after_edit = query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "other",
+                anchors: &["src/new_target.rs#run".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert_eq!(hits_after_edit.len(), 1, "{hits_after_edit:?}");
+        let old_anchor_hits = query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "other",
+                anchors: &["src/db.rs".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert!(old_anchor_hits.is_empty(), "{old_anchor_hits:?}");
+
+        // `handoff` leaves open `plan` entries in `author`'s box and keeps `overlay_plan` intact!
+        let handed = t
+            .call(&author, &["handoff", "--to", "s-handoff-dest"], "")
+            .await;
+        assert_eq!(handed.code, 0, "{handed:?}");
+        assert_eq!(
+            query_peer_activity_readonly(
+                t.checkout.path(),
+                &PeerActivityQuery {
+                    self_key: "other",
+                    anchors: &["src/new_target.rs#run".to_owned()],
+                    rel_targets: &BTreeSet::new(),
+                },
+                &peer_ctx,
+            )
+            .len(),
+            1
+        );
+
+        // `scratch close` deletes the plan from `overlay_plan` immediately!
+        let closed = t.call(&author, &["close", &plan_key, "done"], "").await;
+        assert_eq!(closed.code, 0, "{closed:?}");
+        assert!(query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "other",
+                anchors: &["src/new_target.rs#run".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        )
+        .is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -6867,6 +7430,20 @@ mod promote_dead_tests {
         let later = report_and_expire(&p.boxes(), None, &dead, p.now);
         assert!(later.is_empty(), "{later:?}");
         assert!(p.boxes().join("gone-1").is_dir());
+    }
+
+    #[test]
+    fn unanchor_matches_hand_edited_non_normalized_anchor_targets() {
+        let body = "Plan body.\n\n**Anchor:** `./src/db.rs`\n**Anchor:** `src/auth.rs#verify`\n";
+        let empty_rels = crate::librarian::kg::hydrate::PreparedRelationEdits::default();
+        let updated =
+            apply_scratch_anchors_and_relations(body, &[], &["src/db.rs".to_owned()], &empty_rels)
+                .unwrap();
+        assert!(!updated.contains("src/db.rs"), "{updated}");
+        assert!(
+            updated.contains("**Anchor:** `src/auth.rs#verify`"),
+            "{updated}"
+        );
     }
 
     // mutation: count a box with no friction or residual open as a line.

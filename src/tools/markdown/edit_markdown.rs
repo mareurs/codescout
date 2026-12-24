@@ -167,6 +167,14 @@ pub(crate) async fn edit(input: Value, ctx: &ToolContext) -> Result<Value> {
     }
 
     crate::util::fs::atomic_write(&resolved, &new_content)?;
+    let sid = ctx.caller_session_for_overlay();
+    let heading_sym = input["heading"].as_str().unwrap_or("");
+    crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
+        &resolved,
+        heading_sym,
+        "edit_file",
+        sid.as_deref(),
+    );
 
     if let Ok(mut cov) = ctx.section_coverage.lock() {
         cov.update_mtime(&resolved);

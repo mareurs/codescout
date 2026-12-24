@@ -33,7 +33,8 @@ use crate::librarian::lifecycle::collection::{
 };
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
-    box_close_with, box_edit_all, box_now, box_rewrite, box_set_with_tags, linked_worktree, DocDoor,
+    box_close_with, box_edit_all_with_distinct, box_now, box_rewrite_with_distinct,
+    box_set_with_tags_relations_distinct_and_force, linked_worktree, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -96,8 +97,9 @@ pub(super) enum Change {
     ReplaceBody {
         body: String,
     },
-    /// Set the `title`, the declared `fields` and the `status` (a status that is not terminal) of the
-    /// entry, by `edit`; a `null` field is deleted. It leaves the body as it is.
+    /// Set the `title`, the declared `fields`, the `status` (a status that is not terminal),
+    /// tags (`--tag` / `--untag`), and structural `## Relations` edges (`--rel` / `--unrel`) of
+    /// the entry in one atomic update; a `null` field is deleted.
     Set {
         title: Option<String>,
         fields: Map<String, Value>,
@@ -105,6 +107,12 @@ pub(super) enum Change {
         /// Tags to add (`--tag`) and to remove (`--untag`); the entry keeps its other tags.
         tag_add: Vec<String>,
         tag_remove: Vec<String>,
+        /// Structural relations to add (`(raw_rel, raw_target)`).
+        rel_add: Vec<(String, String)>,
+        /// Structural relations to remove (`(raw_rel, raw_target)`).
+        rel_remove: Vec<(String, String)>,
+        /// Live entries declared orthogonal (`--distinct-from` / JSON `"distinct_from"`).
+        distinct_from: Vec<String>,
     },
     /// Move the entry to the terminal status `status`, with the `reason` when one is given.
     Close {
@@ -153,6 +161,13 @@ struct RewriteArgs {
     /// Each `--tag <T>` and `--untag <T>` (`edit`), in the order given.
     tag: Vec<String>,
     untag: Vec<String>,
+    /// Structural relations to add/remove (`edit`).
+    rel_add: Vec<(String, String)>,
+    rel_remove: Vec<(String, String)>,
+    /// Live entries declared orthogonal (`--distinct-from` on `edit`).
+    distinct_from: Vec<String>,
+    /// `--force` (`edit` / `take`): reclaim an active peer `taken` claim.
+    force: bool,
 }
 
 /// Read the arguments of `verb`: the entry, the status after it (`close`), `--old`, `--new` and
@@ -243,12 +258,42 @@ fn rewrite_flags(
                 }
                 i += 1;
             }
+            "--force" => {
+                if verb == RewriteVerb::Edit {
+                    a.force = true;
+                } else {
+                    notes.push(not_for_verb(arg, name));
+                }
+                i += 1;
+            }
             "--encoded" => {
                 a.encoded = true;
                 i += 1;
             }
             "--project" => return Err(project_flag(name)),
             flag if flag.starts_with("--") => {
+                if verb == RewriteVerb::Edit {
+                    if let Some((bare_key, used)) =
+                        crate::librarian::kg::hydrate::parse_distinct_from_cli_arg(args, i)?
+                    {
+                        if !a.distinct_from.contains(&bare_key) {
+                            a.distinct_from.push(bare_key);
+                        }
+                        i += used;
+                        continue;
+                    }
+                    if let Some((is_remove, raw_rel, raw_target, used)) =
+                        crate::librarian::kg::hydrate::parse_rel_cli_arg(args, i, true)?
+                    {
+                        if is_remove {
+                            a.rel_remove.push((raw_rel, raw_target));
+                        } else {
+                            a.rel_add.push((raw_rel, raw_target));
+                        }
+                        i += used;
+                        continue;
+                    }
+                }
                 return Err(format!(
                     "`{flag}` is not a flag of `{name}`; a flag that follows is not guessed at, because its value would be read as text"
                 ));
@@ -304,6 +349,9 @@ fn rewrite_flags(
                     && a.texts.is_empty()
                     && a.tag.is_empty()
                     && a.untag.is_empty()
+                    && a.rel_add.is_empty()
+                    && a.rel_remove.is_empty()
+                    && a.distinct_from.is_empty()
                     && [&a.old, &a.new, &a.status, &a.title]
                         .iter()
                         .all(|v| v.is_none()) =>
@@ -359,7 +407,18 @@ fn not_for_verb(flag: &str, verb: &str) -> String {
 }
 
 /// The keys of an `edit` object.
-const EDIT_KEYS: [&str; 6] = ["old", "new", "body", "title", "fields", "status"];
+const EDIT_KEYS: [&str; 10] = [
+    "old",
+    "new",
+    "body",
+    "title",
+    "fields",
+    "status",
+    "relations",
+    "unrelations",
+    "distinct_from",
+    "force",
+];
 
 /// The schema of the collection `key` names, read from its readme alone ([`readme_schema`]): no
 /// entry file is opened, so each call reads one file where the core then loads the collection.
@@ -485,7 +544,45 @@ fn change_of(
                     )),
                     s => s.map(|s| s.trim().to_string()),
                 };
-            let sets = title.is_some() || !fields.is_empty() || status.is_some();
+            let rel_add = match obj.get("relations") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => crate::librarian::kg::hydrate::parse_json_relation_map(v, "relations")
+                    .map_err(Refusal::new)?,
+            };
+            let rel_remove = match obj.get("unrelations") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => crate::librarian::kg::hydrate::parse_json_relation_map(v, "unrelations")
+                    .map_err(Refusal::new)?,
+            };
+            let distinct_from = match obj.get("distinct_from") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .map(|v| {
+                        v.as_str().map(|s| {
+                            let t = s.trim();
+                            t.strip_prefix("[[")
+                                .and_then(|r| r.strip_suffix("]]"))
+                                .unwrap_or(t)
+                                .trim()
+                                .to_string()
+                        })
+                    })
+                    .collect::<Option<Vec<String>>>()
+                    .ok_or_else(|| {
+                        Refusal::new("`distinct_from` must be an array of entry keys")
+                    })?,
+                Some(_) => {
+                    return Err(Refusal::new(
+                        "`distinct_from` must be an array of entry keys, such as [\"2026-11-01-the-other\"]",
+                    ))
+                }
+            };
+            let sets = title.is_some()
+                || !fields.is_empty()
+                || status.is_some()
+                || !rel_add.is_empty()
+                || !rel_remove.is_empty();
             let has_old_new = obj.contains_key("old") || obj.contains_key("new");
             let has_body = obj.contains_key("body");
             if has_body && has_old_new {
@@ -504,13 +601,16 @@ fn change_of(
                          the frontmatter; give one kind of change per call"
                 }));
             }
-            if sets {
+            if sets || (!distinct_from.is_empty() && !body) {
                 return Ok(Change::Set {
                     title,
                     fields,
                     status,
                     tag_add: Vec::new(),
                     tag_remove: Vec::new(),
+                    rel_add,
+                    rel_remove,
+                    distinct_from,
                 });
             }
             if !body {
@@ -583,10 +683,14 @@ pub(super) struct Rewrite {
     pub(super) entry: String,
     /// The change to the entry; `None` for an `edit` that attaches files and changes nothing else.
     pub(super) change: Option<Change>,
+    /// Live entries declared orthogonal (`--distinct-from` / JSON `"distinct_from"`).
+    pub(super) distinct_from: Vec<String>,
     /// The files of `--attach`, checked ([`check_sources`]).
     pub(super) attach: Vec<PathBuf>,
     /// `--hidden`: they go to `.hidden/<entry-key>/`.
     pub(super) hidden: bool,
+    /// `--force` / `{"force": true}` (`edit` / `take`): reclaim an active peer `taken` claim.
+    pub(super) force: bool,
 }
 
 /// The entry argument, the change of `verb` and the files of `--attach` that `args` and `stdin` give,
@@ -660,12 +764,40 @@ pub(super) fn rewrite_args(
     // Nothing else is given: stdin is read as a plain `edit` reads it, and with `--attach` an empty
     // stdin means the files alone.
     let tag_edit = !a.tag.is_empty() || !a.untag.is_empty();
-    let change = if tag_edit && nothing_to_change {
-        // `--tag` and `--untag` alone are the whole change: stdin is not read.
+    let rel_edit = !a.rel_add.is_empty() || !a.rel_remove.is_empty();
+    let distinct_edit = !a.distinct_from.is_empty();
+    let extra_set = tag_edit || rel_edit;
+    let mut all_distinct = a.distinct_from.clone();
+    let mut force = a.force;
+    let change = if (extra_set || distinct_edit) && nothing_to_change {
+        // `--tag` / `--untag` / `--rel` / `--unrel` / `--distinct-from` alone are the whole change: stdin is not read.
         None
     } else {
         match input_of(&src, stdin) {
             Ok(obj) => {
+                match obj.get("force") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Bool(b)) => force |= *b,
+                    Some(_) => return Err(Refusal::new("`force` must be a boolean")),
+                }
+                for df in obj
+                    .get("distinct_from")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    let clean = df
+                        .trim()
+                        .strip_prefix("[[")
+                        .and_then(|r| r.strip_suffix("]]"))
+                        .unwrap_or(df.trim())
+                        .trim()
+                        .to_string();
+                    if !clean.is_empty() && !all_distinct.contains(&clean) {
+                        all_distinct.push(clean);
+                    }
+                }
                 // The readme is read only for a key `edit` may have to move under `fields`.
                 let declared = match verb {
                     RewriteVerb::Edit if obj.keys().any(|k| !EDIT_KEYS.contains(&k.as_str())) => {
@@ -691,40 +823,67 @@ pub(super) fn rewrite_args(
         }
         change => change,
     };
-    let change = match (change, tag_edit) {
-        (None, true) => Some(Change::Set {
+    let change = match (change, extra_set, !all_distinct.is_empty()) {
+        (None, true, _) | (None, false, true) => Some(Change::Set {
             title: None,
             fields: Map::new(),
             status: None,
             tag_add: a.tag.clone(),
             tag_remove: a.untag.clone(),
+            rel_add: a.rel_add.clone(),
+            rel_remove: a.rel_remove.clone(),
+            distinct_from: all_distinct.clone(),
         }),
         (
             Some(Change::Set {
                 title,
                 fields,
                 status,
+                mut rel_add,
+                mut rel_remove,
+                mut distinct_from,
                 ..
             }),
-            true,
-        ) => Some(Change::Set {
-            title,
-            fields,
-            status,
-            tag_add: a.tag.clone(),
-            tag_remove: a.untag.clone(),
-        }),
-        (Some(Change::Edit { .. }), true) => return Err(Refusal::new(
-            "`--old` and `--new` change the body, `--tag` and `--untag` change the frontmatter; \
-                 give one kind of change per call",
-        )),
-        (Some(Change::ReplaceBody { .. }), true) => {
-            return Err(Refusal::new(
-                "`body` changes the body, `--tag` and `--untag` change the frontmatter; \
-                 give one kind of change per call",
-            ))
+            _,
+            _,
+        ) => {
+            rel_add.extend(a.rel_add.clone());
+            rel_remove.extend(a.rel_remove.clone());
+            for df in &all_distinct {
+                if !distinct_from.contains(df) {
+                    distinct_from.push(df.clone());
+                }
+            }
+            Some(Change::Set {
+                title,
+                fields,
+                status,
+                tag_add: a.tag.clone(),
+                tag_remove: a.untag.clone(),
+                rel_add,
+                rel_remove,
+                distinct_from,
+            })
         }
-        (change, _) => change,
+        (Some(Change::Edit { .. }), true, _) => {
+            return Err(Refusal::new(if tag_edit {
+                "`--old` and `--new` change the body, `--tag` and `--untag` change the frontmatter; \
+                 give one kind of change per call"
+            } else {
+                "`--old` and `--new` change raw body text, `--rel` and `--unrel` change `## Relations`; \
+                 give one kind of change per call"
+            }))
+        }
+        (Some(Change::ReplaceBody { .. }), true, _) => {
+            return Err(Refusal::new(if tag_edit {
+                "`body` changes the body, `--tag` and `--untag` change the frontmatter; \
+                 give one kind of change per call"
+            } else {
+                "`body` replaces the whole body, `--rel` and `--unrel` change `## Relations`; \
+                 give one kind of change per call"
+            }))
+        }
+        (change, _, _) => change,
     };
     // The one point where a status word reaches the core, whichever way it was given (after the
     // entry, `--status`, the `status` of a JSON object): an alias the readme declares is swapped
@@ -758,8 +917,10 @@ pub(super) fn rewrite_args(
     Ok(Rewrite {
         entry,
         change,
+        distinct_from: all_distinct,
         attach,
         hidden: a.hidden,
+        force,
     })
 }
 
@@ -913,10 +1074,19 @@ pub(super) async fn rewrite(
         Some(change) => {
             let done = match change {
                 Change::Now { text } => box_now(door, key, &subject, text).await,
-                Change::Edit { edits } => box_edit_all(door, key, &subject, edits).await,
+                Change::Edit { edits } => {
+                    box_edit_all_with_distinct(door, key, &subject, edits, &rw.distinct_from).await
+                }
                 Change::ReplaceBody { ref body } => {
                     let next = body.clone();
-                    box_rewrite(door, key, &subject, move |_| Ok(next)).await
+                    box_rewrite_with_distinct(
+                        door,
+                        key,
+                        &subject,
+                        &rw.distinct_from,
+                        move |_| Ok(next),
+                    )
+                    .await
                 }
                 Change::Set {
                     title,
@@ -924,9 +1094,64 @@ pub(super) async fn rewrite(
                     status,
                     tag_add,
                     tag_remove,
+                    rel_add,
+                    rel_remove,
+                    distinct_from,
                 } => {
+                    let mut prepared_rels = None;
+                    if let (
+                        Some((_, schema, _)),
+                        Some((entry_key, entry_rel)),
+                        Some((kind, cur_status)),
+                    ) = (&plan, &located, &held)
+                    {
+                        if !rel_add.is_empty()
+                            || !rel_remove.is_empty()
+                            || status.is_some()
+                            || !fields.is_empty()
+                            || !schema.relations.is_empty()
+                        {
+                            let box_addr = address_of(root, key)
+                                .map(|a| a.to_string())
+                                .unwrap_or_else(|_| key.to_owned());
+                            let next_status = status.as_deref().unwrap_or(cur_status.as_str());
+                            let overlay_ctx_opt = door.overlay_context();
+                            match crate::librarian::kg::hydrate::validate_and_prepare_relations_on_edit(
+                                root,
+                                &box_addr,
+                                schema,
+                                entry_key,
+                                entry_rel,
+                                kind,
+                                cur_status,
+                                next_status,
+                                Some(fields),
+                                rel_add,
+                                rel_remove,
+                                overlay_ctx_opt.as_ref(),
+                            ) {
+                                Ok(prep) => prepared_rels = Some(prep),
+                                Err(witness) => {
+                                    let (w_reason, w_hint) = witness.to_reason_and_hint();
+                                    return refused(
+                                        json,
+                                        &with_gitignore_note(
+                                            Refusal {
+                                                reason: w_reason,
+                                                hint: Some(w_hint),
+                                            },
+                                            key,
+                                            gitignore_added,
+                                            gitignore_dirty(root, gitignore_added),
+                                            &guard,
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
                     let tags = tags_after(&current_tags, tag_add, tag_remove);
-                    box_set_with_tags(
+                    box_set_with_tags_relations_distinct_and_force(
                         door,
                         key,
                         &subject,
@@ -934,7 +1159,10 @@ pub(super) async fn rewrite(
                         fields,
                         status.as_deref(),
                         tags.as_deref(),
+                        prepared_rels.as_ref(),
+                        distinct_from,
                         &planned,
+                        rw.force,
                     )
                     .await
                 }
@@ -993,6 +1221,23 @@ pub(super) async fn rewrite(
                 }
                 if !said.is_empty() {
                     size = Value::Object(said);
+                }
+            }
+            if matches!(
+                change,
+                Change::Edit { .. } | Change::ReplaceBody { .. } | Change::Set { .. }
+            ) {
+                for key_name in ["possible_conflicts", "peer_activity", "candidate_links"] {
+                    if !answer[key_name].is_null() {
+                        match &mut size {
+                            Value::Object(map) => {
+                                map.insert(key_name.to_string(), answer[key_name].clone());
+                            }
+                            _ => {
+                                size = json!({ key_name: answer[key_name].clone() });
+                            }
+                        }
+                    }
                 }
             }
             // The key and the path are the resolved entry's. The box functions refuse a box that
@@ -1274,7 +1519,7 @@ pub(super) async fn rewrite_run(
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} {name}")).await?;
-    let door = LibrarianDoor::new(&ctx)?;
+    let door = LibrarianDoor::new(&ctx)?.with_recorder(rec);
     let out = rewrite(&door, key, &rw, json, rec, &mut std::io::stderr()).await;
     Ok(super::super::read::with_notes(out, &parse_notes, json))
 }
@@ -1400,7 +1645,7 @@ mod tests {
         assert_eq!(
             v,
             json!({
-                "schema_version": 1, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
+                "schema_version": 2, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
                 "commit": null, "pending": true,
             })
         );
@@ -1762,7 +2007,7 @@ mod tests {
         assert_eq!(
             v,
             json!({
-                "schema_version": 1, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
+                "schema_version": 2, "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
                 "commit": format!("git add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}"),
             })
         );
@@ -2171,6 +2416,9 @@ mod tests {
                 status: Some("zombie".to_string()),
                 tag_add: Vec::new(),
                 tag_remove: Vec::new(),
+                rel_add: Vec::new(),
+                rel_remove: Vec::new(),
+                distinct_from: Vec::new(),
             })
         );
         // The flag form `--status S` reads as the same change.
@@ -2196,6 +2444,9 @@ mod tests {
                 status: Some("zombie".to_string()),
                 tag_add: Vec::new(),
                 tag_remove: Vec::new(),
+                rel_add: Vec::new(),
+                rel_remove: Vec::new(),
+                distinct_from: Vec::new(),
             })
         );
     }
@@ -2371,7 +2622,7 @@ mod tests {
         assert_eq!(
             v,
             json!({
-                "schema_version": 1, "done": true, "box": "k", "key": "2026-11-06-retry-budget", "path": retry,
+                "schema_version": 2, "done": true, "box": "k", "key": "2026-11-06-retry-budget", "path": retry,
                 "commit": format!("git add -- {retry} && git commit -m 'docs(trackers): k: close 2026-11-06-retry-budget' -- {retry}"),
             })
         );
@@ -5153,5 +5404,172 @@ mod tests {
         let mut all = vec![(LOCK_WAIT, LOCK_WAIT_TEXT)];
         all.extend_from_slice(files);
         session_with_readme(ALIAS_README, &all)
+    }
+
+    #[tokio::test]
+    async fn edit_combines_status_and_structural_relations_in_one_atomic_write_and_refuses_cycles()
+    {
+        let s = session_with(&[("docs/boxes/k/k/2026-11-01-other.md", LOCK_WAIT_SIBLING)]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+
+        // 1. One atomic write through `LibrarianDoor`: `--status working --blocked-by 2026-11-01-other`
+        //    updates frontmatter status AND splices `**Depends on:** [[2026-11-01-other]]`!
+        let out = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &[
+                "lock-wait",
+                "--status",
+                "working",
+                "--blocked-by",
+                "2026-11-01-other",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("understood: blocked_by: read as depends_on (**Depends on:**)"),
+            "{}",
+            out.stdout
+        );
+
+        let on_disk =
+            std::fs::read_to_string(door.root().join("docs/boxes/k/k/2026-11-01-lock-wait.md"))
+                .unwrap();
+        assert!(on_disk.contains("status: working\n"), "{on_disk}");
+        assert!(
+            on_disk.contains("## Relations\n\n**Depends on:** [[2026-11-01-other]]\n"),
+            "{on_disk}"
+        );
+
+        // Also confirm via `FakeDoor` that frontmatter + relation edits issue exactly ONE `update` call.
+        let r_fake = box_with_cache(GOAL_AND_NOW);
+        std::fs::write(
+            r_fake.path().join("docs/boxes/k/k/2026-11-01-other.md"),
+            LOCK_WAIT_SIBLING,
+        )
+        .unwrap();
+        let fake_door = FakeDoor::new(&r_fake);
+        let fake_out = noted_through(
+            &fake_door,
+            RewriteVerb::Edit,
+            &["cache", "--tag", "kg", "--depends-on", "2026-11-01-other"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(fake_out.code, 0, "{fake_out:?}");
+        let updates: Vec<_> = fake_door
+            .calls()
+            .into_iter()
+            .filter(|c| c["action"] == "update")
+            .collect();
+        assert_eq!(
+            updates.len(),
+            1,
+            "must perform a single atomic update: {updates:?}"
+        );
+
+        // 2. Guard: adding the reverse `depends_on` on `other` -> `lock-wait` creates a cycle and is
+        //    refused (`exit 2`) with `[dag.relation_cycle]` without writing!
+        let cycle = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &["2026-11-01-other", "--depends-on", "2026-11-01-lock-wait"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(cycle.code, 2, "{cycle:?}");
+        assert!(
+            cycle.stdout.contains("[dag.relation_cycle]")
+                && cycle.stdout.contains("remedy: codescout box"),
+            "{}",
+            cycle.stdout
+        );
+        let other_disk =
+            std::fs::read_to_string(door.root().join("docs/boxes/k/k/2026-11-01-other.md"))
+                .unwrap();
+        assert!(!other_disk.contains("Depends on"), "{other_disk}");
+
+        // 3. `--unrel depends_on=2026-11-01-other` removes the relation and cleans up the emptied
+        //    `## Relations` heading; a second `--unrel` is an idempotent no-op!
+        let unlinked = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &["lock-wait", "--unrel", "depends_on=2026-11-01-other"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(unlinked.code, 0, "{unlinked:?}");
+        let cleaned =
+            std::fs::read_to_string(door.root().join("docs/boxes/k/k/2026-11-01-lock-wait.md"))
+                .unwrap();
+        assert!(!cleaned.contains("## Relations"), "{cleaned}");
+        assert!(!cleaned.contains("Depends on"), "{cleaned}");
+
+        // 4. Guard: raw `--old`/`--new` mixed with `--depends-on` is still refused (`exit 2`).
+        let mixed = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &[
+                "lock-wait",
+                "--old",
+                "body",
+                "--new",
+                "changed",
+                "--depends-on",
+                "2026-11-01-other",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(mixed.code, 2, "{mixed:?}");
+
+        // 5. Raw `--old`/`--new` and `--text body -` run closed-world KG validation too!
+        let raw_bad_target = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &[
+                "lock-wait",
+                "--old",
+                "main body",
+                "--new",
+                "main body\n\n## Relations\n\n**Depends on:** [[ghost-nonexistent]]",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(raw_bad_target.code, 2, "{raw_bad_target:?}");
+        assert!(
+            raw_bad_target
+                .stdout
+                .contains("[graph.broken_relation_target]"),
+            "{}",
+            raw_bad_target.stdout
+        );
+
+        let body_bad_conflict = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &["lock-wait", "--text", "body", "-"],
+            "replaced\n\n**Conflicts with:** [[2026-11-01-other]]\n",
+            false,
+        )
+        .await;
+        assert_eq!(body_bad_conflict.code, 2, "{body_bad_conflict:?}");
+        assert!(
+            body_bad_conflict
+                .stdout
+                .contains("[conflict.active_conflict]"),
+            "{}",
+            body_bad_conflict.stdout
+        );
     }
 }

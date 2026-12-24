@@ -1187,7 +1187,7 @@ fn a_citation_in_entry_form_fires_once_and_a_cross_repo_or_closed_source_one_doe
             &entry(
                 "open",
                 "",
-                "**Rests on:** [[2026-10-05-the-bug:F-1]]\n**Promote when:** [[2026-10-05-the-bug]]\n",
+                "**Rests on:** [[2026-10-05-the-bug:F-1]]\n**Depends on:** [[2026-10-05-the-bug]]\n",
             ),
         ),
         doc(
@@ -1749,5 +1749,51 @@ fn a_box_or_collection_folder_that_is_no_plain_name_is_a_bad_name_finding() {
             "docs/boxes/q/Bad_Name/readme.md",
         ],
         "{f:?}"
+    );
+}
+
+#[test]
+fn unrecognized_bold_prose_headers_do_not_fire_cited_target_closed_while_declared_relations_do() {
+    for prose_header in [
+        "Root cause",
+        "Fix wanted",
+        "Evidence",
+        "Note",
+        "Promote when",
+    ] {
+        let found = cited_findings(
+            "2026-10-01",
+            &format!("**{prose_header}:** see [[2026-10-05-the-bug]]\n"),
+        );
+        assert!(
+            found.is_empty(),
+            "prose header `{prose_header}` must not trigger CitedTargetClosed: {found:?}"
+        );
+    }
+
+    // Declaring a custom relation (`requires`) in the collection's `relations:` opts it in.
+    let ledger_with_custom = LEDGER.replace(
+        "review_every: 30d\n",
+        "review_every: 30d\nrelations:\n  requires:\n    min: 0\n",
+    );
+    let f = run(vec![
+        doc("docs/boxes/l/l/readme.md", &ledger_with_custom),
+        doc(
+            "docs/boxes/l/l/2026-10-01-e.md",
+            &entry("open", "", "**Requires:** [[2026-10-05-the-bug]]\n"),
+        ),
+        doc("docs/issues/2026-10-05-the-bug.md", BUG),
+    ]);
+    let cited: Vec<_> = f
+        .into_iter()
+        .filter(|x| matches!(x, Finding::CitedTargetClosed { .. }))
+        .collect();
+    assert_eq!(
+        cited,
+        [Finding::CitedTargetClosed {
+            entry: k("2026-10-01-e"),
+            target: k("2026-10-05-the-bug"),
+            closed: d("2026-10-06"),
+        }]
     );
 }

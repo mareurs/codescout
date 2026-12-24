@@ -79,7 +79,8 @@ use crate::librarian::lifecycle::collection::{load_collection, load_collection_l
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode, FieldType};
 use crate::librarian::lifecycle::timeline::load::superseded_by_line;
 use crate::memory::intent::boxes::{
-    file_entry_in, linked_worktree, AddContext, DocDoor, LiveDuplicate, NearDuplicate, NewBoxEntry,
+    file_entry_in, linked_worktree, AddContext, DocDoor, LiveDuplicate, NearDuplicate, NearVerb,
+    NewBoxEntry,
 };
 use crate::memory::intent::decisions::{
     box_reaffirm_tracked, box_supersede_tracked, file_decision, supersede_reach, Written,
@@ -209,6 +210,10 @@ struct AddArgs {
     json: Option<String>,
     /// Each `--<field> V` of a declared field, as the value the entry gets.
     fields: Map<String, Value>,
+    /// Structural relations from `--rel` and ergonomic relation shorthands (`(raw_rel, raw_target)`).
+    relations: Vec<(String, String)>,
+    /// Each `--distinct-from <key>` given on the command line.
+    distinct_from: Vec<String>,
 }
 impl AddArgs {
     /// The input `add` reads: JSON comes from stdin when a bare `-` was given, or when no JSON
@@ -769,6 +774,18 @@ fn add_args(
                         "`--field` requires a declared field as `--<field> <value>` (declared: {})",
                         names.join(", ")
                     ));
+                } else if let Some((bare_key, used)) =
+                    crate::librarian::kg::hydrate::parse_distinct_from_cli_arg(args, i)?
+                {
+                    if !a.distinct_from.contains(&bare_key) {
+                        a.distinct_from.push(bare_key);
+                    }
+                    i += used;
+                } else if let Some((_, raw_rel, raw_target, used)) =
+                    crate::librarian::kg::hydrate::parse_rel_cli_arg(args, i, false)?
+                {
+                    a.relations.push((raw_rel, raw_target));
+                    i += used;
                 } else {
                     rest.push(arg);
                     i += 1;
@@ -909,7 +926,8 @@ fn inline_hint(src: &Source<'_>, field: &str, source: &str) -> Option<String> {
 }
 
 /// The keys an entry object of `add` may hold.
-const ENTRY_KEYS: &str = "entry_kind (or kind), title, body, status, fields, tags, distinct_from";
+const ENTRY_KEYS: &str =
+    "entry_kind (or kind), title, body, status, fields, tags, distinct_from, relations";
 
 /// The entry `add` files, as its input gave it.
 #[derive(Debug, Clone, PartialEq)]
@@ -920,6 +938,8 @@ struct AddEntry {
     status: Option<String>,
     fields: Option<Value>,
     tags: Vec<String>,
+    /// Structural relations `(raw_rel, raw_target)` from JSON `relations` and `--rel` / shorthands.
+    relations: Vec<(String, String)>,
     /// The `--anchor` targets; only an entry of a kind the box anchors takes them.
     anchors: Vec<String>,
     /// The keys of live entries this one is declared different from (`distinct_from` of the JSON).
@@ -931,7 +951,7 @@ struct AddEntry {
 }
 
 /// The keys an entry object of `add` may hold, as [`ENTRY_KEYS`] lists them.
-const ENTRY_KEY_NAMES: [&str; 8] = [
+const ENTRY_KEY_NAMES: [&str; 9] = [
     "entry_kind",
     "kind",
     "title",
@@ -940,6 +960,7 @@ const ENTRY_KEY_NAMES: [&str; 8] = [
     "fields",
     "tags",
     "distinct_from",
+    "relations",
 ];
 
 /// A declared field, or `revisit_by` or `revisit_when`, given at the top level of the object of
@@ -1056,6 +1077,11 @@ fn entry_of(
             "`distinct_from` must be an array of entry keys, such as [\"2026-11-01-the-other\"]",
         )),
     };
+    let relations = match obj.get("relations") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => crate::librarian::kg::hydrate::parse_json_relation_map(v, "relations")
+            .map_err(Refusal::new)?,
+    };
     Ok(AddEntry {
         kind,
         title: title.trim().to_string(),
@@ -1063,6 +1089,7 @@ fn entry_of(
         status,
         fields,
         tags,
+        relations,
         anchors: Vec::new(),
         distinct_from,
         attach: Vec::new(),
@@ -1087,6 +1114,12 @@ fn parse(
     for tag in a.tags {
         if !entry.tags.contains(&tag) {
             entry.tags.push(tag);
+        }
+    }
+    entry.relations.extend(a.relations);
+    for df in a.distinct_from {
+        if !entry.distinct_from.contains(&df) {
+            entry.distinct_from.push(df);
         }
     }
     entry.anchors = a.anchors;
@@ -1151,6 +1184,46 @@ fn understood_lines(answer: &Value) -> String {
         .collect()
 }
 
+/// Optional write-time shortlist lines (`possible_conflicts: ...`, `peer_activity: ...`, and
+/// `candidate_links: ...`), emitted only when non-empty.
+fn shortlist_lines(answer: &Value) -> String {
+    let mut out = String::new();
+    for (field, label) in [
+        ("possible_conflicts", "possible_conflicts"),
+        ("candidate_links", "candidate_links"),
+    ] {
+        if let Some(items) = answer[field].as_array().filter(|a| !a.is_empty()) {
+            let formatted: Vec<String> = items
+                .iter()
+                .map(|c| {
+                    format!(
+                        "[[{}/{}]] ({:?}, {})",
+                        c["collection"].as_str().unwrap_or_default(),
+                        c["key"].as_str().unwrap_or_default(),
+                        c["title"].as_str().unwrap_or_default(),
+                        c["why"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect();
+            out.push_str(&format!("{label}: {}\n", formatted.join(", ")));
+        }
+    }
+    if let Some(items) = answer["peer_activity"].as_array().filter(|a| !a.is_empty()) {
+        let formatted: Vec<String> = items
+            .iter()
+            .filter_map(|v| {
+                serde_json::from_value::<crate::librarian::kg::overlay::PeerActivityItem>(v.clone())
+                    .ok()
+                    .map(|p| p.render_compact())
+            })
+            .collect();
+        if !formatted.is_empty() {
+            out.push_str(&format!("peer_activity: {}\n", formatted.join(", ")));
+        }
+    }
+    out
+}
+
 /// The JSON fields `bytes` and `entry_cap` of `answer`, or `Null` for a box without a cap: the `extra`
 /// of [`changed`] and [`pending_answer_with`].
 fn size_fields(answer: &Value) -> Value {
@@ -1179,9 +1252,10 @@ fn pending_answer_with(
         format!("{v}\n")
     } else {
         format!(
-            "{entry_key}\n{}{}{PENDING}\n",
+            "{entry_key}\n{}{}{}{PENDING}\n",
             size_line(extra),
-            understood_lines(extra)
+            understood_lines(extra),
+            shortlist_lines(extra)
         )
     };
     Outcome { code: 0, stdout }
@@ -1248,7 +1322,7 @@ pub async fn add(
     }
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} add")).await?;
-    let door = LibrarianDoor::new(&ctx)?;
+    let door = LibrarianDoor::new(&ctx)?.with_recorder(rec);
     let out = file(
         &door,
         key,
@@ -1556,6 +1630,8 @@ async fn file(
     // Read before the entry is filed, as a script verb's run does: the files of the box folder
     // before (a created file must be new) and its commit rule. A box that cannot be loaded is
     // `file_entry`'s refusal to word.
+    let mut entry_template: Option<String> = None;
+    let mut resolved_address: Option<String> = None;
     let plan = match load_collection(root, key) {
         Ok(loaded) => {
             // No body asks for the readme's entry template; a box without one has nothing to give.
@@ -1567,6 +1643,8 @@ async fn file(
                     )),
                 );
             }
+            entry_template = loaded.template.clone();
+            resolved_address = Some(loaded.address.to_string());
             let schema = loaded
                 .tree
                 .collections
@@ -1672,6 +1750,92 @@ async fn file(
             }
         }
     }
+    if let Some((_, schema, _)) = &plan {
+        if entry.status.as_deref() == Some("proposed")
+            && schema.statuses.get("proposed")
+                == Some(&crate::librarian::lifecycle::schema::StatusClass::Deferred)
+        {
+            let has_revisit = entry
+                .fields
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_some_and(|m| m.contains_key("revisit_by") || m.contains_key("revisit_when"));
+            if !has_revisit {
+                let mut fields = match entry.fields.take() {
+                    Some(Value::Object(m)) => m,
+                    _ => Map::new(),
+                };
+                fields.insert("revisit_when".to_string(), json!("ruling on proposal"));
+                entry.fields = Some(Value::Object(fields));
+            }
+        }
+    }
+    let mut rel_understood: Vec<String> = Vec::new();
+    if let (Some((_, schema, _)), Some(kind)) = (&plan, kind.as_deref()) {
+        if !entry.relations.is_empty() || !schema.relations.is_empty() {
+            if !entry.relations.is_empty() && entry.body.trim().is_empty() {
+                entry.body = entry_template.unwrap_or_default();
+            }
+            let effective_status = entry
+                .status
+                .as_deref()
+                .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target))
+                .unwrap_or_else(|| schema.initial_for(kind));
+            let box_addr = resolved_address.as_deref().unwrap_or(key);
+            let overlay_ctx_opt = door.overlay_context();
+            match crate::librarian::kg::hydrate::validate_and_apply_relations_on_add(
+                root,
+                box_addr,
+                schema,
+                &entry.title,
+                kind,
+                effective_status,
+                &entry.body,
+                &entry.relations,
+                overlay_ctx_opt.as_ref(),
+            ) {
+                Ok((spliced_body, notes)) => {
+                    entry.body = spliced_body;
+                    rel_understood = notes;
+                }
+                Err(witness) => {
+                    let (w_reason, w_hint) = witness.to_reason_and_hint();
+                    let refusal = super::files::with_gitignore_note(
+                        Refusal {
+                            reason: w_reason,
+                            hint: Some(w_hint),
+                        },
+                        key,
+                        gitignore_added,
+                        super::files::gitignore_dirty(root, gitignore_added),
+                        &guard,
+                    );
+                    if let Some(setup) = &readme_setup {
+                        let dir = setup.rel.strip_suffix("/readme.md").unwrap_or(&setup.rel);
+                        if let Err(why) = update_readme(door, dir, &setup.undo).await {
+                            rec.note_written(&setup.rel);
+                            let mut out = refused(
+                                json,
+                                &Refusal {
+                                    reason: format!(
+                                        "{}; the readme {} keeps its changes ({}) because putting it back failed: {}",
+                                        refusal.reason,
+                                        setup.rel,
+                                        setup.changes.join("; "),
+                                        one_line(&why)
+                                    ),
+                                    hint: refusal.hint,
+                                },
+                            );
+                            out.code = 1;
+                            return out;
+                        }
+                    }
+                    return refused(json, &refusal);
+                }
+            }
+        }
+    }
     let entry = &entry;
     let new = NewBoxEntry {
         kind: entry.kind.as_deref(),
@@ -1700,7 +1864,7 @@ async fn file(
         )
         .await
     };
-    let created = match filed {
+    let mut created = match filed {
         Ok(created) => created,
         Err(e) => {
             let mut refusal = refusal_of(e);
@@ -1754,6 +1918,21 @@ async fn file(
             return refused(json, &refusal);
         }
     };
+    if !rel_understood.is_empty() {
+        let mut combined: Vec<String> = created["understood"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        for note in rel_understood {
+            if !combined.contains(&note) {
+                combined.push(note);
+            }
+        }
+        created["understood"] = json!(combined);
+    }
     // A `doc(create)` answer may name the file by `abs_path`; the derived path of an opted-in
     // checkout names it by its git-root-relative `rel_path` only (E4c-2): `created_path` reads
     // either.
@@ -1886,6 +2065,15 @@ async fn file(
     if !created["understood"].is_null() {
         done["understood"] = created["understood"].clone();
     }
+    if !created["possible_conflicts"].is_null() {
+        done["possible_conflicts"] = created["possible_conflicts"].clone();
+    }
+    if !created["peer_activity"].is_null() {
+        done["peer_activity"] = created["peer_activity"].clone();
+    }
+    if !created["candidate_links"].is_null() {
+        done["candidate_links"] = created["candidate_links"].clone();
+    }
     let attach_lines = attach.as_ref().map(|a| {
         let (lines, fields) = a.answer(key, &entry_key, batched, &guard);
         if let Value::Object(done) = &mut done {
@@ -1965,6 +2153,7 @@ async fn file(
             ));
         }
         text.push_str(&understood_lines(&created));
+        text.push_str(&shortlist_lines(&created));
         if pending {
             text.push_str(&format!("{PENDING}\n"));
         }
@@ -2016,17 +2205,81 @@ pub(super) fn refusal_of(e: anyhow::Error) -> Refusal {
         ));
     }
     if let Some(near) = e.downcast_ref::<NearDuplicate>() {
+        let bk = near.box_key.as_str();
         let keys: Vec<String> = near
             .matches
             .iter()
             .map(|m| format!("\"{}\"", m.key))
             .collect();
+        let flags: Vec<String> = near
+            .matches
+            .iter()
+            .map(|m| format!("--distinct-from {}", m.key))
+            .collect();
+        let first_match = near.matches.first();
+        let first = first_match.map(|m| m.key.as_str()).unwrap_or("<old>");
+        let first_is_decision = first_match.and_then(|m| m.kind.as_deref()) == Some("decision");
+        let flag_str = flags.join(" ");
+        let json_str = keys.join(", ");
+        let hint = match near.verb {
+            NearVerb::Add => {
+                let mut options: Vec<String> = Vec::new();
+                if first_is_decision {
+                    if near.can_supersede_in_box {
+                        options.push(format!(
+                            "supersede it with `codescout box {bk} supersede {first} --title <title> --text body -`"
+                        ));
+                    } else if let Some(coll) = first_match.and_then(|m| m.collection.as_deref()) {
+                        options.push(format!(
+                            "supersede it in `{coll}` with `codescout box {coll} supersede {first} --title <title> --text body -`"
+                        ));
+                    }
+                }
+                if near.has_proposed {
+                    options.push(format!(
+                        "file as a proposal with `codescout box {bk} add --status proposed --conflicts-with {first} ...`"
+                    ));
+                }
+                options.push(format!(
+                    "declare it orthogonal with `{flag_str}` (or {{\"distinct_from\": [{json_str}]}} in its JSON)"
+                ));
+                options.join(", ")
+            }
+            NearVerb::Edit => {
+                let subj = near.subject.as_deref().unwrap_or("<entry>");
+                if near.has_proposed {
+                    format!(
+                        "declare it orthogonal with `codescout box {bk} edit {subj} {flag_str}` (or {{\"distinct_from\": [{json_str}]}} in JSON), or move to a proposal with `codescout box {bk} edit {subj} --status proposed --conflicts-with {first}`"
+                    )
+                } else {
+                    format!(
+                        "declare it orthogonal with `codescout box {bk} edit {subj} {flag_str}` (or {{\"distinct_from\": [{json_str}]}} in JSON)"
+                    )
+                }
+            }
+            NearVerb::Close => {
+                let subj = near.subject.as_deref().unwrap_or("<entry>");
+                let st = near.target_status.as_deref().unwrap_or("adopted");
+                format!(
+                    "declare it orthogonal first with `codescout box {bk} edit {subj} {flag_str}`, then close it with `codescout box {bk} close {subj} {st}`"
+                )
+            }
+            NearVerb::Reaffirm => {
+                let subj = near.subject.as_deref().unwrap_or("<entry>");
+                format!(
+                    "declare it orthogonal with `codescout box {bk} reaffirm {subj} {flag_str}`"
+                )
+            }
+            NearVerb::Supersede => {
+                let olds = near.subject.as_deref().unwrap_or("<old>");
+                format!(
+                    "declare it orthogonal with `codescout box {bk} supersede {olds} {flag_str} --title <title> --text body -` (or {{\"distinct_from\": [{json_str}]}} in JSON)"
+                )
+            }
+        };
         return Refusal {
             reason: near.to_string(),
-            hint: Some(format!(
-                "update that entry with `codescout box <key> edit`, or, if this one is different, send the add again with {{\"distinct_from\": [{}]}} in its JSON",
-                keys.join(", ")
-            )),
+            hint: Some(hint),
         };
     }
     if let Some(r) = e.downcast_ref::<RecoverableError>() {
@@ -2078,14 +2331,16 @@ fn changed(
             )
         ),
         (false, Ok(line)) => format!(
-            "{first}\n{}{}{line}\n",
+            "{first}\n{}{}{}{line}\n",
             size_line(&extra),
-            understood_lines(&extra)
+            understood_lines(&extra),
+            shortlist_lines(&extra)
         ),
         (false, Err(why)) => format!(
-            "{first}\n{}{}no commit line: {why}\n",
+            "{first}\n{}{}{}no commit line: {why}\n",
             size_line(&extra),
-            understood_lines(&extra)
+            understood_lines(&extra),
+            shortlist_lines(&extra)
         ),
     };
     Outcome { code: 0, stdout }
@@ -2098,6 +2353,7 @@ struct DecisionArgs {
     names: Vec<String>,
     title: Option<String>,
     anchors: Vec<String>,
+    distinct_from: Vec<String>,
     texts: Vec<TextArg>,
     encoded: bool,
     /// `supersede` only: the argument that starts with `{`.
@@ -2149,6 +2405,18 @@ fn decision_args(
                 i += 1;
             }
             "--project" => return Err(project_flag(name)),
+            flag if flag == "--distinct-from" || flag.starts_with("--distinct-from=") => {
+                if let Some((bare_key, used)) =
+                    crate::librarian::kg::hydrate::parse_distinct_from_cli_arg(args, i)?
+                {
+                    if !a.distinct_from.contains(&bare_key) {
+                        a.distinct_from.push(bare_key);
+                    }
+                    i += used;
+                } else {
+                    i += 1;
+                }
+            }
             flag if flag.starts_with("--") => {
                 return Err(format!(
                     "`{flag}` is not a flag of `{name}`; a flag that follows is not guessed at, because its value would be read as text"
@@ -2210,18 +2478,19 @@ struct Successor {
     title: String,
     body: String,
     fields: Option<Value>,
+    distinct_from: Vec<String>,
 }
 
 /// The successor of `obj`: a `title`, an optional `body` (the `**Supersedes:**` lines stand above
-/// it, so a supersession may have none) and optional `fields`.
+/// it, so a supersession may have none), optional `fields`, and optional `distinct_from`.
 fn successor_of(obj: &Map<String, Value>) -> Result<Successor, Refusal> {
     if let Some(other) = obj
         .keys()
-        .find(|k| !matches!(k.as_str(), "title" | "body" | "fields"))
+        .find(|k| !matches!(k.as_str(), "title" | "body" | "fields" | "distinct_from"))
     {
         return Err(Refusal::new(format!(
-            "`{other}` is not a key of a supersession; the keys are: title, body, fields (the kind \
-             is `decision`, and `--anchor` gives the anchors)"
+            "`{other}` is not a key of a supersession; the keys are: title, body, fields, distinct_from \
+             (the kind is `decision`, and `--anchor` gives the anchors)"
         )));
     }
     let title = match obj.get("title") {
@@ -2242,10 +2511,31 @@ fn successor_of(obj: &Map<String, Value>) -> Result<Successor, Refusal> {
         Some(v @ Value::Object(_)) => Some(v.clone()),
         Some(_) => return Err(Refusal::new("`fields` must be a JSON object")),
     };
+    let distinct_from = match obj.get("distinct_from") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| {
+                v.as_str().map(|s| {
+                    let t = s.trim();
+                    t.strip_prefix("[[")
+                        .and_then(|r| r.strip_suffix("]]"))
+                        .unwrap_or(t)
+                        .trim()
+                        .to_string()
+                })
+            })
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(|| Refusal::new("`distinct_from` must be an array of entry keys"))?,
+        Some(_) => return Err(Refusal::new(
+            "`distinct_from` must be an array of entry keys, such as [\"2026-11-01-the-other\"]",
+        )),
+    };
     Ok(Successor {
         title,
         body,
         fields,
+        distinct_from,
     })
 }
 
@@ -2304,7 +2594,12 @@ pub async fn supersede(
                     "no decision was given: pass --title T (with --text body -), or one JSON \
                          object as an argument or on stdin",
             };
-            let successor = successor_of(&input_of(&src, stdin)?)?;
+            let mut successor = successor_of(&input_of(&src, stdin)?)?;
+            for df in a.distinct_from {
+                if !successor.distinct_from.contains(&df) {
+                    successor.distinct_from.push(df);
+                }
+            }
             Ok((a.names, a.anchors, successor))
         });
     let (names, anchors, successor) = match parsed {
@@ -2313,7 +2608,7 @@ pub async fn supersede(
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} supersede")).await?;
-    let door = LibrarianDoor::new(&ctx)?;
+    let door = LibrarianDoor::new(&ctx)?.with_recorder(rec);
     let out = supersede_through(
         &door,
         key,
@@ -2622,7 +2917,16 @@ async fn supersede_through(
     let guard = BranchGuard::new(root);
     guard.before_write();
     let mut written = Written::default();
-    let result = box_supersede_tracked(door, key, &olds, &entry, anchors, &mut written).await;
+    let result = box_supersede_tracked(
+        door,
+        key,
+        &olds,
+        &entry,
+        anchors,
+        &successor.distinct_from,
+        &mut written,
+    )
+    .await;
     // What the call wrote lands whether it went through or failed: a failure after the first write
     // leaves files that the refusal alone does not cover.
     let new = written
@@ -2742,20 +3046,21 @@ pub async fn reaffirm(
         .map_err(Refusal::from)
         .and_then(|a| {
             let reason = reason_of_args(&a, stdin)?;
-            Ok((a.names[0].clone(), a.anchors, reason))
+            Ok((a.names[0].clone(), a.anchors, a.distinct_from, reason))
         });
-    let (entry, anchors, reason) = match parsed {
+    let (entry, anchors, distinct_from, reason) = match parsed {
         Ok(parsed) => parsed,
         Err(r) => return Ok(refused(json, &r)),
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} reaffirm")).await?;
-    let door = LibrarianDoor::new(&ctx)?;
-    let out = reaffirm_through(
+    let door = LibrarianDoor::new(&ctx)?.with_recorder(rec);
+    let out = reaffirm_through_with_distinct(
         &door,
         key,
         &entry,
         &anchors,
+        &distinct_from,
         reason.as_deref(),
         json,
         rec,
@@ -2856,12 +3161,28 @@ fn subject_rel(root: &Path, key: &str, subject: &str) -> Option<String> {
 /// committed: the answer is the key of the entry and the one `git add … && git commit …` line to
 /// run. A batched box records the file ([`land_decision`]) and the answer is the key and [`PENDING`].
 /// A call that fails after its anchor write lands that file in the same way ([`refused_after_writes`]).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn reaffirm_through(
     door: &dyn DocDoor,
     key: &str,
     entry: &str,
     anchors: &[String],
+    reason: Option<&str>,
+    json: bool,
+    rec: &Recorder,
+    notes: &mut dyn Write,
+) -> Outcome {
+    reaffirm_through_with_distinct(door, key, entry, anchors, &[], reason, json, rec, notes).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn reaffirm_through_with_distinct(
+    door: &dyn DocDoor,
+    key: &str,
+    entry: &str,
+    anchors: &[String],
+    distinct_from: &[String],
     reason: Option<&str>,
     json: bool,
     rec: &Recorder,
@@ -2883,8 +3204,16 @@ async fn reaffirm_through(
         guard.again(rel, rec.redo(key, "reaffirm", entry, &subject));
     }
     let mut written = Written::default();
-    let result =
-        box_reaffirm_tracked(door, key, &subject, Some(anchors), reason, &mut written).await;
+    let result = box_reaffirm_tracked(
+        door,
+        key,
+        &subject,
+        Some(anchors),
+        distinct_from,
+        reason,
+        &mut written,
+    )
+    .await;
     // The anchors may be written although the status was not: that file lands whether the call went
     // through or failed, with the pre-image read before the call, so the repeat chains onto it.
     let touched = match &result {
@@ -2927,7 +3256,12 @@ async fn reaffirm_through(
     };
     let entry_key = done["key"].as_str().unwrap_or_default();
     let rel = done["rel_path"].as_str().unwrap_or_default();
-    let extra = json!({"anchors": done["anchors"]});
+    let mut extra = json!({"anchors": done["anchors"]});
+    for key_name in ["possible_conflicts", "peer_activity", "candidate_links"] {
+        if !done[key_name].is_null() {
+            extra[key_name] = done[key_name].clone();
+        }
+    }
     let out = match left.is_empty() {
         true => pending_answer_with(json, key, entry_key, rel, &extra),
         false => changed(json, key, "reaffirm", entry_key, &[rel], extra, &guard),
@@ -3798,7 +4132,7 @@ mod tests {
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(
             v,
-            json!({"schema_version": 1, "done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/boxes/k/k/2026-11-22-other.md"}),
+            json!({"schema_version": 2, "done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/boxes/k/k/2026-11-22-other.md"}),
             "{v}"
         );
     }
@@ -4522,7 +4856,7 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(
             out.stdout,
-            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, tags, distinct_from\n"
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, tags, distinct_from, relations\n"
         );
         assert!(door.calls().is_empty(), "nothing is filed");
     }
@@ -8130,6 +8464,7 @@ mod tests {
             title: "New choice".to_string(),
             body: "Because.\n".to_string(),
             fields: None,
+            distinct_from: Vec::new(),
         };
 
         let out = supersede_with(
@@ -8255,6 +8590,7 @@ mod tests {
             title: "Newer choice".to_string(),
             body: "Because again.\n".to_string(),
             fields: None,
+            distinct_from: Vec::new(),
         };
         let (out, notes) = supersede_as(
             &door,
@@ -8295,6 +8631,7 @@ mod tests {
             title: "New choice".to_string(),
             body: "Because.\n".to_string(),
             fields: None,
+            distinct_from: Vec::new(),
         };
 
         let out = supersede_through(
@@ -8337,6 +8674,7 @@ mod tests {
             title: "New".to_string(),
             body: String::new(),
             fields: None,
+            distinct_from: Vec::new(),
         };
 
         let out = supersede_with(
@@ -8426,6 +8764,7 @@ mod tests {
             title: "New choice".to_string(),
             body: "Because.\n".to_string(),
             fields: None,
+            distinct_from: Vec::new(),
         }
     }
 
@@ -8491,6 +8830,7 @@ mod tests {
             title: "Other choice".to_string(),
             body: String::new(),
             fields: None,
+            distinct_from: Vec::new(),
         };
         let (out, _) = supersede_as(
             &door,
@@ -10295,6 +10635,7 @@ mod tests {
                 title: "New choice".to_string(),
                 body: "Because.\n".to_string(),
                 fields: None,
+                distinct_from: Vec::new(),
             },
             false,
             &Recorder::none(),
@@ -10330,5 +10671,254 @@ mod tests {
             main_before,
             "the main checkout is as it was"
         );
+    }
+
+    #[tokio::test]
+    async fn add_splices_relations_normalizes_aliases_and_enforces_closed_world_shapes() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [fragment, feature]\n\
+             statuses: {draft: open, current: open, done: terminal}\ninitial_status: draft\n\
+             relations:\n  provides:\n    to_types: [feature]\n    to_status: [current]\n    min: 1\n    max: 1\n    when_status: [current]\n---\n\
+             ## Entry template\n\n**Holds:** piece summary\n",
+        );
+        r.write(
+            "docs/boxes/k/k/feat-live.md",
+            "---\nentry_kind: feature\ntitle: Live feat\nstatus: current\nstatus_since: 2026-11-20\ncreated: 2026-11-20\n---\nLive.\n",
+        );
+        r.write(
+            "docs/boxes/k/k/feat-two.md",
+            "---\nentry_kind: feature\ntitle: Second feat\nstatus: current\nstatus_since: 2026-11-20\ncreated: 2026-11-20\n---\nSecond.\n",
+        );
+        r.write(
+            "docs/boxes/k/k/feat-draft.md",
+            "---\nentry_kind: feature\ntitle: Draft feat\nstatus: draft\nstatus_since: 2026-11-20\ncreated: 2026-11-20\n---\nDraft.\n",
+        );
+        let door = FakeDoor::new(&r);
+
+        // 1. Guard: unknown relation refused with FailureWitness and 0 writes.
+        let (bad_rel, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Bad rel",
+                "--kind",
+                "fragment",
+                "--rel",
+                "made_up=feat-live",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(bad_rel.code, 2, "{bad_rel:?}");
+        assert!(
+            bad_rel.stdout.contains("[ontology.unknown_relation]")
+                && bad_rel.stdout.contains("remedy: codescout box"),
+            "{}",
+            bad_rel.stdout
+        );
+        assert!(door.calls().is_empty());
+
+        // 2. Guard: missing target key refused with FailureWitness and 0 writes.
+        let (missing_target, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Missing target",
+                "--kind",
+                "fragment",
+                "--depends-on",
+                "no-such-key",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(missing_target.code, 2, "{missing_target:?}");
+        assert!(
+            missing_target
+                .stdout
+                .contains("[graph.broken_relation_target]")
+                && missing_target.stdout.contains("remedy: codescout box"),
+            "{}",
+            missing_target.stdout
+        );
+        assert!(door.calls().is_empty());
+
+        // 3. Guard: `when_status: [current]` requires `min: 1` `provides` -> refused without it,
+        //    while `status: draft` is exempt from `when_status: [current]`.
+        let (min_breach, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Needs provides",
+                "--kind",
+                "fragment",
+                "--status",
+                "current",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(min_breach.code, 2, "{min_breach:?}");
+        assert!(
+            min_breach.stdout.contains("[shape.min_count]"),
+            "{}",
+            min_breach.stdout
+        );
+        assert!(door.calls().is_empty());
+
+        // 4. Guard: `to_status: [current]` refuses `feat-draft`, and `max: 1` refuses 2 targets.
+        let (status_breach, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Wrong target status",
+                "--kind",
+                "fragment",
+                "--status",
+                "current",
+                "--rel",
+                "provides=feat-draft",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(status_breach.code, 2, "{status_breach:?}");
+        assert!(
+            status_breach.stdout.contains("[shape.target_status]"),
+            "{}",
+            status_breach.stdout
+        );
+
+        let (max_breach, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Too many provides",
+                "--kind",
+                "fragment",
+                "--status",
+                "current",
+                "--rel",
+                "provides=feat-live",
+                "--rel",
+                "provides",
+                "feat-two",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(max_breach.code, 2, "{max_breach:?}");
+        assert!(
+            max_breach.stdout.contains("[shape.max_count]"),
+            "{}",
+            max_breach.stdout
+        );
+        assert!(door.calls().is_empty());
+
+        // 5. Positive: valid `--rel provides=feat-live` + alias `--waits-on feat-two` succeeds in 1
+        //    create call, expands `## Entry template`, splices canonical `## Relations`, and prints
+        //    one `understood:` line for the `waits_on` alias!
+        let (ok, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Good fragment",
+                "--kind",
+                "fragment",
+                "--status",
+                "current",
+                "--rel",
+                "provides=feat-live",
+                "--waits-on",
+                "feat-two",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(ok.code, 0, "{ok:?}");
+        assert_eq!(door.calls().len(), 1, "one atomic create call");
+        assert!(
+            ok.stdout
+                .contains("understood: waits_on: read as depends_on (**Depends on:**)"),
+            "{}",
+            ok.stdout
+        );
+        let key = ok.stdout.lines().next().unwrap();
+        let written =
+            std::fs::read_to_string(r.path().join(format!("docs/boxes/k/k/{key}.md"))).unwrap();
+        assert!(written.contains("**Holds:** piece summary"), "{written}");
+        assert!(
+            written.contains(
+                "## Relations\n\n**Depends on:** [[feat-two]]\n\n**Provides:** [[feat-live]]\n"
+            ),
+            "{written}"
+        );
+
+        // 6. `status_aliases` on `add --status <alias>` resolves before checking `when_status`,
+        //    AND inverse `--blocks <target>` catches a shape breach on `<target>` at write time!
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\nkind: collection\ntitle: K\nlifetime: ledger\nentry_kinds: [fragment, feature]\n\
+             statuses: {draft: open, current: open, done: terminal}\n\
+             status_aliases: {live_alias: current}\n\
+             initial_status: draft\n\
+             relations:\n  provides:\n    to_types: [feature]\n    min: 1\n    when_status: [current]\n  depends_on:\n    to_types: [feature]\n---\n\
+             ## Entry template\n\n**Holds:** piece summary\n",
+        );
+        let door_alias = FakeDoor::new(&r);
+        let (alias_min, _) = add_through(
+            &door_alias,
+            &[
+                "--title",
+                "Alias triggers when_status",
+                "--kind",
+                "fragment",
+                "--status",
+                "live_alias",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(alias_min.code, 2, "{alias_min:?}");
+        assert!(
+            alias_min.stdout.contains("[shape.min_count]"),
+            "{}",
+            alias_min.stdout
+        );
+
+        // Adding a `fragment` with `--blocks feat-live` materializes `feat-live --depends_on--> new_fragment`,
+        // breaching `depends_on: {to_types: [feature]}` on `feat-live`!
+        let (inv_breach, _) = add_through(
+            &door_alias,
+            &[
+                "--title",
+                "Inverse shape breach",
+                "--kind",
+                "fragment",
+                "--status",
+                "draft",
+                "--blocks",
+                "feat-live",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(inv_breach.code, 2, "{inv_breach:?}");
+        assert!(
+            inv_breach.stdout.contains("[shape.target_type]"),
+            "{}",
+            inv_breach.stdout
+        );
+        assert!(door_alias.calls().is_empty());
     }
 }

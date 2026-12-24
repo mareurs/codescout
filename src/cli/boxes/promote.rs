@@ -236,7 +236,7 @@ pub async fn promote(
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} promote")).await?;
-    let door = LibrarianDoor::new(&ctx)?;
+    let door = LibrarianDoor::new(&ctx)?.with_recorder(rec);
     let out = promote_in(&door, key, &parsed, json, &mut std::io::stderr(), rec).await;
     Ok(super::read::with_notes(out, &parse_notes, json))
 }

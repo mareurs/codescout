@@ -19,6 +19,17 @@ statuses:
   current: open
   superseded: terminal
   dropped: terminal
+relations:
+  provides:
+    to_types:
+    - feature
+    to_status:
+    - current
+  requires:
+    to_types:
+    - fragment
+    to_status:
+    - current
 template: context-composition
 template_version: 1
 ---

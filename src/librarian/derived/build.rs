@@ -57,7 +57,7 @@
 //! segment) is stored in its `sidecar_invalid` problem row as the declaration spelled it, so that
 //! row can hold an absolute path written in the committed text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use anyhow::Context;
@@ -76,11 +76,18 @@ use crate::librarian::classify::{
 use crate::librarian::derived::chunk::{build_chunks, ChunkRow};
 use crate::librarian::identity::grammar::{extract, Citation, Reference};
 use crate::librarian::identity::index::{DocInput, IndexProblem, KeyIndex, Resolution};
-use crate::librarian::identity::key::{key_of, Key, KeyError};
+use crate::librarian::identity::key::{is_folder_index, key_of, Key, KeyError};
 use crate::librarian::identity::key_space::{KeySpace, KEY_SPACE_FILE_REL};
 use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
+use crate::librarian::kg::ontology::{classify_relation_label, EdgeOrigin};
+use crate::librarian::lifecycle::anchor::document::{
+    in_scope as doc_anchor_in_scope, read_doc_anchors,
+};
+use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::entry::parse_entry;
+use crate::librarian::lifecycle::layout::{place, Role};
 use crate::librarian::lifecycle::relations::{rel_of_label, relation_labels};
+use crate::librarian::lifecycle::schema::{parse_schema, FieldType};
 use crate::librarian::statements::Validity;
 use crate::librarian::text::event_text::{
     content_digest, parse_event_sections_spanned, EventSpan, EventText,
@@ -114,7 +121,9 @@ use crate::markdown::frontmatter::{self, Frontmatter};
 /// next full build.
 ///
 /// Reserving a frontmatter key (`log`, 2026-11-17) changes what an entry stores, so it needed a bump.
-pub const PARSER_VERSION: &str = "3";
+/// Knowledge Graph substrate (`anchor`, `edge.origin`/`canonical_rel`/`direction`, `frontmatter_ref`,
+/// prose de-contamination, 2026-12-24) changes stored `edge` and `anchor` rows, so bumped to `"4"`.
+pub const PARSER_VERSION: &str = "4";
 
 /// The chunk grain, fixed: 2048 characters (512 tokens). It is
 /// not read from `.codescout/project.toml`, which is not committed.
@@ -135,7 +144,8 @@ const PARSE_NOTE_FRONTMATTER_ERROR: &str = "frontmatter_error";
 /// The tables a build rewrites. `parse_cache` is not here: it caches parse products and is no
 /// part of the answer. The history tables (`history_meta`, `doc_history`) are not here either:
 /// the history walk owns them.
-pub(super) const DERIVED_TABLES: [&str; 11] = [
+pub(super) const DERIVED_TABLES: [&str; 12] = [
+    "anchor",
     "checkout",
     "document",
     "entry",
@@ -486,7 +496,15 @@ pub(super) fn rebuild_from(
         work: RefreshWork::Full(FullReason::Build),
         ..BuildReport::default()
     };
-    store_prepared(&tx, &prepared, &index, true, &mut report)?;
+    let collection_schemas = collection_schemas_from_prepared(&prepared);
+    store_prepared(
+        &tx,
+        &prepared,
+        &index,
+        &collection_schemas,
+        true,
+        &mut report,
+    )?;
     incremental::sync_cache(&tx, &prepared.parsed).context("writing the parse cache")?;
     // Under the write lock the reuse is checked again: another writer may have stored another
     // commit's history since the check above.
@@ -584,6 +602,33 @@ pub(super) fn prepare(
     })
 }
 
+/// Extract `collection_dir -> Option<CollectionKgFacts>` from `prepared`, picking the first
+/// folder-index readme in path order for each collection directory (matching `LifecycleTree::build`
+/// regardless of scan order).
+pub(super) fn collection_schemas_from_prepared(
+    prepared: &Prepared,
+) -> BTreeMap<String, Option<CollectionKgFacts>> {
+    let mut readmes: Vec<(&str, &CollectionReadmeFacts)> = prepared
+        .documents
+        .iter()
+        .zip(&prepared.parsed)
+        .filter_map(|(doc, parsed)| {
+            parsed
+                .products
+                .collection_readme
+                .as_ref()
+                .map(|r| (doc.rel_path.as_str(), r))
+        })
+        .collect();
+    readmes.sort_by(|a, b| a.0.cmp(b.0));
+    let mut out = BTreeMap::new();
+    for (_, facts) in readmes {
+        out.entry(facts.collection_dir.clone())
+            .or_insert_with(|| facts.kg.clone());
+    }
+    out
+}
+
 /// Store the rows of `prepared` and count them: each document's rows ([`store_document`], its
 /// citations resolved against `index`) and its augmentation row, the key index's own problems
 /// when `index_problems`, the problems one document alone decides, and the skips. A refresh that
@@ -592,6 +637,7 @@ pub(super) fn store_prepared(
     tx: &Connection,
     prepared: &Prepared,
     index: &KeyIndex,
+    collection_schemas: &BTreeMap<String, Option<CollectionKgFacts>>,
     index_problems: bool,
     report: &mut BuildReport,
 ) -> anyhow::Result<()> {
@@ -602,7 +648,13 @@ pub(super) fn store_prepared(
         .zip(&prepared.parsed)
         .zip(&prepared.augmentations)
     {
-        store_document(tx, doc, &parsed.products, index, report)
+        let collection_kg = match place(&doc.rel_path) {
+            Some(Ok(p)) if p.role == Role::Entry => collection_schemas
+                .get(&p.collection_dir)
+                .and_then(Option::as_ref),
+            _ => None,
+        };
+        store_document(tx, doc, &parsed.products, index, collection_kg, report)
             .with_context(|| format!("storing {}", doc.rel_path))?;
         if let Some(row) = augmentation {
             store_augmentation(tx, row)
@@ -741,6 +793,32 @@ pub struct DerivedEventRow {
     pub payload_json: String,
 }
 
+/// One parsed frontmatter `anchors:` item stored in the `anchor` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DerivedAnchorRow {
+    pub target_path: String,
+    pub target_fragment: Option<String>,
+    pub kind: String,
+    pub anchor_scope: String,
+    pub recorded_sha256: Option<String>,
+}
+
+/// KG schema extensions declared by a valid collection readme: custom `relations:` names and
+/// `FieldType::Ref` frontmatter fields (`field_name -> many`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionKgFacts {
+    pub custom_relations: BTreeSet<String>,
+    pub ref_fields: BTreeMap<String, bool>,
+}
+
+/// Readme-level KG parse product for a folder-index file placed at `Role::CollectionReadme`.
+/// `kg` is `None` when the readme's frontmatter or schema fails to parse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionReadmeFacts {
+    pub collection_dir: String,
+    pub kg: Option<CollectionKgFacts>,
+}
+
 /// Everything one document's text and path give, whatever else is in the tree. Resolution is not
 /// here: an edge's resolution depends on every other document, so it is computed over the whole
 /// tree after all documents are parsed. This is what the parse cache holds.
@@ -759,6 +837,12 @@ pub struct ParsedDocument {
     pub relation_rels: BTreeMap<u32, String>,
     /// Whether the document is an entry document, and the fields its `entry_doc` row holds.
     pub entry_doc: EntryDoc,
+    /// True when the document is a parsed entry carrying an `archived:` date.
+    pub entry_archived: bool,
+    /// Parsed `anchors:` rows (from parsed box entries and in-scope specs/plans).
+    pub anchors: Vec<DerivedAnchorRow>,
+    /// Collection-readme KG declarations when `rel_path` is a `Role::CollectionReadme` folder index.
+    pub collection_readme: Option<CollectionReadmeFacts>,
     /// What the frontmatter's `expects_augmentation:` declares (E2-R9). The sidecar a declaration
     /// names is not part of the parse: it is another blob, read from the commit by the build.
     pub augmentation: AugmentationDecl,
@@ -829,20 +913,44 @@ pub(super) fn is_entry_frontmatter(fm: &Frontmatter) -> bool {
     )
 }
 
-/// The [`EntryDoc`] of a document's frontmatter (`None`: no frontmatter, or one that did not
-/// parse). A ledger has no `entry_kind`, so it is no entry document whatever its `status`.
-fn entry_doc_of(fm: Option<&Frontmatter>) -> EntryDoc {
+/// The [`EntryDoc`], `entry_archived`, and parsed `anchors` of a document's frontmatter.
+fn entry_facts_of(
+    rel_path: &str,
+    text: &str,
+    fm: Option<&Frontmatter>,
+) -> (EntryDoc, bool, Vec<DerivedAnchorRow>) {
+    let map_anchors = |anchors: Vec<Anchor>| -> Vec<DerivedAnchorRow> {
+        anchors
+            .into_iter()
+            .map(|a| DerivedAnchorRow {
+                target_path: a.target.path().to_owned(),
+                target_fragment: a.target.fragment(),
+                kind: a.target.kind().to_owned(),
+                anchor_scope: a.target.scope().as_str().to_owned(),
+                recorded_sha256: Some(a.hash),
+            })
+            .collect()
+    };
     let Some(fm) = fm else {
-        return EntryDoc::NotAnEntry;
+        return (EntryDoc::NotAnEntry, false, Vec::new());
     };
     if !is_entry_frontmatter(fm) {
-        return EntryDoc::NotAnEntry;
+        let anchors = if doc_anchor_in_scope(rel_path) {
+            map_anchors(read_doc_anchors(text).anchors)
+        } else {
+            Vec::new()
+        };
+        return (EntryDoc::NotAnEntry, false, anchors);
     }
     let Ok(meta) = parse_entry(fm) else {
-        return EntryDoc::Unparsed;
+        return (EntryDoc::Unparsed, false, Vec::new());
     };
+    let archived = fm
+        .extra
+        .contains_key(crate::librarian::lifecycle::entry::KEY_ARCHIVED);
+    let anchors = map_anchors(meta.anchors);
     let date = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
-    EntryDoc::Parsed(EntryDocRow {
+    let doc = EntryDoc::Parsed(EntryDocRow {
         entry_kind: meta.entry_kind,
         status_since: date(meta.status_since),
         created: date(meta.created),
@@ -852,6 +960,40 @@ fn entry_doc_of(fm: Option<&Frontmatter>) -> EntryDoc {
         // `Value::Object` of the sorted fields: the JSON `serde_json::to_string(&meta.fields)`
         // writes, without a `Result` that cannot be an `Err` for string keys.
         fields_json: serde_json::Value::Object(meta.fields.into_iter().collect()).to_string(),
+    });
+    (doc, archived, anchors)
+}
+
+/// Extract [`CollectionReadmeFacts`] for `rel_path` when it is a folder-index collection readme.
+pub(super) fn collection_readme_of(
+    rel_path: &str,
+    fm: Option<&Frontmatter>,
+) -> Option<CollectionReadmeFacts> {
+    if !is_folder_index(rel_path) {
+        return None;
+    }
+    let Some(Ok(p)) = place(rel_path) else {
+        return None;
+    };
+    if p.role != Role::CollectionReadme {
+        return None;
+    }
+    let kg = fm
+        .and_then(|f| parse_schema(f).ok())
+        .map(|schema| CollectionKgFacts {
+            custom_relations: schema.relations.keys().cloned().collect(),
+            ref_fields: schema
+                .fields
+                .into_iter()
+                .filter_map(|(k, ty)| match ty {
+                    FieldType::Ref { many, .. } => Some((k, many)),
+                    _ => None,
+                })
+                .collect(),
+        });
+    Some(CollectionReadmeFacts {
+        collection_dir: p.collection_dir,
+        kg,
     })
 }
 
@@ -904,7 +1046,8 @@ pub fn parse_document(rel_path: &str, text: &str, rules: &[CompiledRule]) -> Par
         .into_iter()
         .map(|(event, span)| event_row(event, span))
         .collect();
-    let entry_doc = entry_doc_of(fm.as_ref());
+    let (entry_doc, entry_archived, anchors) = entry_facts_of(rel_path, text, fm.as_ref());
+    let collection_readme = collection_readme_of(rel_path, fm.as_ref());
     let augmentation = augmentation_decl_of(fm.as_ref());
     let content_digest = content_digest(text);
     ParsedDocument {
@@ -916,6 +1059,9 @@ pub fn parse_document(rel_path: &str, text: &str, rules: &[CompiledRule]) -> Par
         events,
         relation_rels,
         entry_doc,
+        entry_archived,
+        anchors,
+        collection_readme,
         augmentation,
         content_digest,
     }
@@ -1047,13 +1193,14 @@ pub(crate) fn derive_metadata(
     }
 }
 
-/// Write one document's rows (document, entries, events, edges, chunks) and count them; the
-/// report has no count for events.
+/// Write one document's rows (document, entries, events, entry_doc, edges, anchors, chunks) and
+/// count them; the report has no count for events or anchors.
 fn store_document(
     conn: &Connection,
     doc: &Document,
     parsed: &ParsedDocument,
     index: &KeyIndex,
+    collection_kg: Option<&CollectionKgFacts>,
     report: &mut BuildReport,
 ) -> rusqlite::Result<()> {
     let key = key_of(&doc.rel_path);
@@ -1146,23 +1293,41 @@ fn store_document(
         ])?;
     }
 
+    let empty_custom = BTreeSet::new();
+    let custom_relations = collection_kg
+        .map(|kg| &kg.custom_relations)
+        .unwrap_or(&empty_custom);
+
     for (ord, citation) in parsed.citations.iter().enumerate() {
         let resolution = index.resolve(&doc.rel_path, &citation.reference);
         let Some(kind) = edge_kind(&resolution) else {
             continue;
         };
         let (target_repo, target_key, target_token) = edge_target(&citation.reference);
-        // Only a `File` or `Entry` citation is a relation; a bare or malformed token on a
-        // labelled line is not (the reader `lifecycle::relations` makes the same cut).
-        let rel = match citation.reference {
+        // Only a `File` or `Entry` citation on a recognized ontology / collection-declared relation
+        // paragraph classifies as `body_rel`; unrecognized bold prose headers (`**Root cause:**`,
+        // `**Fix wanted:**`, `**Cites:**`, `**Mutates:**`) de-contaminate to `prose_cite`.
+        let raw_rel = match citation.reference {
             Reference::File { .. } | Reference::Entry { .. } => {
                 parsed.relation_rels.get(&citation.line)
             }
             Reference::Bare { .. } | Reference::Malformed { .. } => None,
         };
+        let (origin, rel, canonical_rel, direction) = match raw_rel
+            .and_then(|r| classify_relation_label(r, custom_relations).map(|res| (r, res)))
+        {
+            Some((raw, resolved)) => (
+                EdgeOrigin::BodyRel.as_str(),
+                Some(raw.as_str()),
+                Some(resolved.canonical_rel),
+                Some(resolved.direction.as_str()),
+            ),
+            None => (EdgeOrigin::ProseCite.as_str(), None, None, None),
+        };
         conn.prepare_cached(
             "INSERT INTO edge (src_rel_path, ord, line, kind, target_repo, target_key, \
-             target_token, dst_key, rel) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             target_token, dst_key, rel, origin, canonical_rel, direction) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         )?
         .execute(params![
             doc.rel_path,
@@ -1173,9 +1338,99 @@ fn store_document(
             target_key,
             target_token,
             edge_dst_key(&resolution),
-            rel
+            rel,
+            origin,
+            canonical_rel,
+            direction,
         ])?;
         report.edges += 1;
+    }
+
+    // Project frontmatter `type: ref` fields of box entries into `edge` with `origin = 'frontmatter_ref'`.
+    if let (EntryDoc::Parsed(row), Some(kg)) = (&parsed.entry_doc, collection_kg) {
+        if !kg.ref_fields.is_empty() {
+            if let Ok(serde_json::Value::Object(fields_map)) =
+                serde_json::from_str::<serde_json::Value>(&row.fields_json)
+            {
+                let mut next_ord = parsed.citations.len();
+                for (field_name, &many) in &kg.ref_fields {
+                    let Some(val) = fields_map.get(field_name) else {
+                        continue;
+                    };
+                    let raw_targets: Vec<&str> = if many {
+                        match val.as_array() {
+                            Some(arr) => match arr
+                                .iter()
+                                .map(serde_json::Value::as_str)
+                                .collect::<Option<Vec<_>>>()
+                            {
+                                Some(list) => list,
+                                None => continue,
+                            },
+                            None => continue,
+                        }
+                    } else {
+                        match val.as_str() {
+                            Some(s) => vec![s],
+                            None => continue,
+                        }
+                    };
+                    for raw_target in raw_targets {
+                        let bare = raw_target
+                            .strip_prefix("[[")
+                            .and_then(|rest| rest.strip_suffix("]]"))
+                            .unwrap_or(raw_target);
+                        let (kind, dst_key) = match Key::parse(bare) {
+                            Ok(target_key) => {
+                                let reference = Reference::File {
+                                    repo: None,
+                                    key: target_key,
+                                };
+                                let resolution = index.resolve(&doc.rel_path, &reference);
+                                let Some(k) = edge_kind(&resolution) else {
+                                    continue;
+                                };
+                                (k, edge_dst_key(&resolution).map(str::to_owned))
+                            }
+                            Err(_) => ("malformed", None),
+                        };
+                        conn.prepare_cached(
+                            "INSERT INTO edge (src_rel_path, ord, line, kind, target_repo, target_key, \
+                             target_token, dst_key, rel, origin, canonical_rel, direction) \
+                             VALUES (?1, ?2, 0, ?3, NULL, ?4, NULL, ?5, ?6, ?7, ?8, 'forward')",
+                        )?
+                        .execute(params![
+                            doc.rel_path,
+                            next_ord as i64,
+                            kind,
+                            bare,
+                            dst_key,
+                            field_name.as_str(),
+                            EdgeOrigin::FrontmatterRef.as_str(),
+                            field_name.as_str(),
+                        ])?;
+                        next_ord += 1;
+                        report.edges += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    for (ord, anchor) in parsed.anchors.iter().enumerate() {
+        conn.prepare_cached(
+            "INSERT INTO anchor (src_rel_path, ord, target_path, target_fragment, kind, \
+             anchor_scope, recorded_sha256) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?
+        .execute(params![
+            doc.rel_path,
+            ord as i64,
+            anchor.target_path,
+            anchor.target_fragment,
+            anchor.kind,
+            anchor.anchor_scope,
+            anchor.recorded_sha256,
+        ])?;
     }
 
     for chunk in &parsed.chunks {
@@ -2609,8 +2864,8 @@ mod tests {
         );
     }
 
-    // A `**Cites:**` line written as the last line of an entry is a `cites` edge whose line lies
-    // inside that entry's section (E7a R4).
+    // A `**Cites:**` line written as the last line of an entry is a `prose_cite` (`cites`) edge whose
+    // line lies inside that entry's section (E7a R4 + KG prose de-contamination).
     #[test]
     fn a_cites_line_at_the_end_of_an_entry_is_a_cites_edge_inside_its_span() {
         let a = "# A\n\n## R-1 \u{2014} one\n\nbody\n\n**Cites:** [[b]]\n\n## R-2 \u{2014} two\n\nbody\n";
@@ -2620,15 +2875,17 @@ mod tests {
 
         assert_eq!(
             rel_rows(&conn, "docs/a.md"),
-            [rel_row("file", Some("b"), Some("cites"))]
+            [rel_row("file", Some("b"), None)]
         );
-        let edge_line: u32 = conn
+        let (edge_line, origin, coalesced): (u32, String, String) = conn
             .query_row(
-                "SELECT line FROM edge WHERE src_rel_path = 'docs/a.md' AND rel = 'cites'",
+                "SELECT line, origin, COALESCE(rel, 'cites') FROM edge WHERE src_rel_path = 'docs/a.md'",
                 [],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .unwrap();
+        assert_eq!(origin, "prose_cite");
+        assert_eq!(coalesced, "cites");
         let sections = crate::librarian::tools::link_scan::extract::entry_sections(a);
         let owner =
             crate::librarian::tools::link_scan::extract::entry_section_at(&sections, edge_line)
@@ -2636,12 +2893,13 @@ mod tests {
         assert_eq!(owner.id, "R-1");
     }
 
-    // mutation: skip the span filter (keep every line `relation_labels` names).
+    // mutation: skip the span filter (keep every line `relation_labels` names), or let unrecognized
+    // prose labels (`**Mutates:**`) pollute KG `body_rel` edges.
     #[test]
     fn an_events_mutates_line_has_no_rel_and_a_relations_mutates_line_does() {
         let event = event_text("n-1", "note", &["[[b]]"], serde_json::json!({"text": "x"}));
         let doc = format!(
-            "# A\n\n## Relations\n\n**Mutates:** [[b]]\n\n## Events\n\n{}",
+            "# A\n\n## Relations\n\n**Depends on:** [[b]]\n\n**Mutates:** [[b]]\n\n## Events\n\n{}\n**Depends on:** [[b]]\n",
             section(&event)
         );
         let (_dir, repo) = fixture(&[("docs/a.md", &doc), ("docs/b.md", "# B\n")]);
@@ -2651,7 +2909,9 @@ mod tests {
         assert_eq!(
             rel_rows(&conn, "docs/a.md"),
             [
-                rel_row("file", Some("b"), Some("mutates")),
+                rel_row("file", Some("b"), Some("depends_on")),
+                rel_row("file", Some("b"), None),
+                rel_row("file", Some("b"), None),
                 rel_row("file", Some("b"), None),
             ]
         );
@@ -3952,6 +4212,13 @@ mod tests {
                 ),
             ),
             text("docs/Bad_Name.md", "# Bad\n\n## F-9 — still indexed\n"),
+            text(
+                "docs/superpowers/specs/corpus-spec.md",
+                &format!(
+                    "---\nstatus: draft\ntitle: Corpus spec\nanchors:\n- src/lib.rs#init@signature sha256:{}\n---\n# Corpus spec\n",
+                    "a".repeat(64)
+                ),
+            ),
             text("docs/0123456789abcdef.md", "# Hex\n"),
             text("docs/broken.md", "---\nkind: [unterminated\n---\n# Broken\n"),
             text("contrib/c.md", "# C\n"),
@@ -3982,6 +4249,7 @@ mod tests {
     /// rows, the edges cover several kinds, and a document has more than one chunk.
     fn assert_corpus_is_not_vacuous(dump: &std::collections::BTreeMap<String, Vec<Vec<String>>>) {
         for table in [
+            "anchor",
             "checkout",
             "document",
             "entry",
@@ -4553,5 +4821,175 @@ mod tests {
         );
         assert!(!walked.rows.is_empty(), "no history row for any document");
         assert_eq!(walked.shallow, repo.is_shallow());
+    }
+
+    #[test]
+    fn kg_prose_decontamination_frontmatter_refs_and_anchors_project_into_derived_db() {
+        let hash = "c".repeat(64);
+        let readme = "---\ntitle: Cases\nlifetime: ledger\nentry_kinds: [fragment, feature]\n\
+            statuses: {current: open, dropped: terminal}\ninitial_status: current\n\
+            fields:\n  case_ref: {type: ref, to: cases}\n  many_refs: {type: ref, to: cases, many: true}\n\
+            relations:\n  provides: {to_types: [feature]}\n---\n";
+        let frag = format!(
+            "---\nentry_kind: fragment\ntitle: Frag\nstatus: current\nstatus_since: 2026-12-01\n\
+             created: 2026-12-01\ncase_ref: feat-1\nmany_refs: [feat-1, missing-feat]\n\
+             anchors:\n- src/foo.rs#bar@signature sha256:{hash}\n- docs/g.md#@seg-one sha256:{hash}\n---\n\
+             **Root cause:** explained in [[feat-1]]\n\n\
+             **Fix wanted:** see [[feat-1]]\n\n\
+             **Blocks:** [[feat-1]]\n\n\
+             **Waits on:** [[feat-1]]\n\n\
+             **Provides:** [[feat-1]]\n"
+        );
+        let feat =
+            "---\nentry_kind: feature\ntitle: Feat\nstatus: current\nstatus_since: 2026-12-01\n\
+            created: 2026-12-01\n---\nFeature.\n";
+        let spec = format!(
+            "---\nstatus: draft\ntitle: Spec\nanchors:\n- src/foo.rs sha256:{hash}\n---\n# Spec\n"
+        );
+        let (_dir, repo) = fixture(&[
+            ("docs/boxes/ce/cases/readme.md", readme),
+            ("docs/boxes/ce/cases/frag-1.md", &frag),
+            ("docs/boxes/ce/cases/feat-1.md", feat),
+            ("docs/superpowers/specs/s1.md", &spec),
+        ]);
+        let (conn, _) = built(&repo);
+
+        type KgRow = (
+            i64,
+            String,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<String>,
+        );
+        let rows: Vec<KgRow> = conn
+            .prepare(
+                "SELECT line, kind, rel, origin, canonical_rel, direction \
+                 FROM edge WHERE src_rel_path = 'docs/boxes/ce/cases/frag-1.md' ORDER BY ord",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+
+        assert_eq!(
+            rows,
+            [
+                // `**Root cause:**` and `**Fix wanted:**` de-contaminate to `prose_cite`
+                (13, "file".into(), None, "prose_cite".into(), None, None),
+                (15, "file".into(), None, "prose_cite".into(), None, None),
+                // `**Blocks:**` normalizes to `depends_on` (`inverse`)
+                (
+                    17,
+                    "file".into(),
+                    Some("blocks".into()),
+                    "body_rel".into(),
+                    Some("depends_on".into()),
+                    Some("inverse".into()),
+                ),
+                // `**Waits on:**` normalizes to `depends_on` (`forward`)
+                (
+                    19,
+                    "file".into(),
+                    Some("waits_on".into()),
+                    "body_rel".into(),
+                    Some("depends_on".into()),
+                    Some("forward".into()),
+                ),
+                // `**Provides:**` is declared in `relations:` of the collection
+                (
+                    21,
+                    "file".into(),
+                    Some("provides".into()),
+                    "body_rel".into(),
+                    Some("provides".into()),
+                    Some("forward".into()),
+                ),
+                // Frontmatter `type: ref` fields (`line = 0`, `origin = 'frontmatter_ref'`)
+                (
+                    0,
+                    "file".into(),
+                    Some("case_ref".into()),
+                    "frontmatter_ref".into(),
+                    Some("case_ref".into()),
+                    Some("forward".into()),
+                ),
+                (
+                    0,
+                    "file".into(),
+                    Some("many_refs".into()),
+                    "frontmatter_ref".into(),
+                    Some("many_refs".into()),
+                    Some("forward".into()),
+                ),
+                (
+                    0,
+                    "unknown_key".into(),
+                    Some("many_refs".into()),
+                    "frontmatter_ref".into(),
+                    Some("many_refs".into()),
+                    Some("forward".into()),
+                ),
+            ]
+        );
+
+        let anchors: Vec<(String, i64, String, Option<String>, String, String)> = conn
+            .prepare(
+                "SELECT src_rel_path, ord, target_path, target_fragment, kind, anchor_scope \
+                 FROM anchor ORDER BY src_rel_path, ord",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            anchors,
+            [
+                (
+                    "docs/boxes/ce/cases/frag-1.md".into(),
+                    0,
+                    "src/foo.rs".into(),
+                    Some("bar".into()),
+                    "symbol".into(),
+                    "signature".into(),
+                ),
+                (
+                    "docs/boxes/ce/cases/frag-1.md".into(),
+                    1,
+                    "docs/g.md".into(),
+                    Some("@seg-one".into()),
+                    "segment".into(),
+                    "full".into(),
+                ),
+                (
+                    "docs/superpowers/specs/s1.md".into(),
+                    0,
+                    "src/foo.rs".into(),
+                    None,
+                    "file".into(),
+                    "full".into(),
+                ),
+            ]
+        );
     }
 }

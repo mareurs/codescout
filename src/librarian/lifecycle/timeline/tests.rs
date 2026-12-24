@@ -422,8 +422,13 @@ fn an_anchor_change_and_a_gone_anchor_are_reasons_and_a_match_is_fresh() {
 }
 
 #[test]
-fn suspicion_goes_one_level() {
-    // C rests on A, A rests on B, B's anchor changed.
+fn suspicion_propagates_multi_hop_across_rests_on_and_implements_into_all_downstream_kinds() {
+    // D (task) implements C (spec), C rests on L (law), L rests on A, A rests on B, B's anchor changed.
+    let law_doc =
+        "---\nentry_kind: law\ntitle: law l\nstatus: in-force\nstatus_since: 2026-11-10\ncreated: 2026-11-01\n---\n**Rests on:** [[2026-11-02-a]]\n";
+    let spec_doc =
+        "---\nkind: spec\nstatus: active\ntitle: spec c\n---\n**Rests on:** [[2026-11-03-l]]\n";
+    let task_doc = "---\nentry_kind: task\ntitle: task d\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-01\n---\n**Implements:** [[2026-11-04-spec]]\n";
     let docs = set(&[
         (
             &p("2026-11-01-b"),
@@ -433,10 +438,9 @@ fn suspicion_goes_one_level() {
             &p("2026-11-02-a"),
             &dec("open", "2026-11-10", "", "**Rests on:** [[2026-11-01-b]]"),
         ),
-        (
-            &p("2026-11-03-c"),
-            &dec("open", "2026-11-10", "", "**Rests on:** [[2026-11-02-a]]"),
-        ),
+        ("docs/boxes/laws/laws/2026-11-03-l.md", law_doc),
+        ("docs/superpowers/specs/2026-11-04-spec.md", spec_doc),
+        ("docs/boxes/work/tasks/2026-11-05-task.md", task_doc),
     ]);
     let t = tree(&[("src/b.rs#g", hash_of('x'))]);
     assert_eq!(
@@ -446,22 +450,157 @@ fn suspicion_goes_one_level() {
             uncommitted: false,
         }])
     );
-    let State::Suspect(reasons) = assess(&docs, doc_of(&docs, "2026-11-02-a"), &t) else {
+    let State::Suspect(reasons_a) = assess(&docs, doc_of(&docs, "2026-11-02-a"), &t) else {
         panic!("A rests on a suspect decision")
     };
     assert_eq!(
-        reasons,
+        reasons_a,
         vec![Reason::RestsOnSuspect {
-            key: k("2026-11-01-b")
+            rel: SuspectEdge::RestsOn,
+            key: k("2026-11-01-b"),
+            via: Vec::new(),
+            cause: "anchor src/b.rs#g changed".into(),
         }]
     );
     assert_eq!(
-        reasons[0].to_string(),
-        "rests on [[2026-11-01-b]], which is suspect"
+        reasons_a[0].to_string(),
+        "rests on [[2026-11-01-b]], which is suspect (anchor src/b.rs#g changed)"
     );
+
+    let State::Suspect(reasons_l) = assess(&docs, doc_of(&docs, "2026-11-03-l"), &t) else {
+        panic!("2-hop law L must become suspect")
+    };
     assert_eq!(
-        assess(&docs, doc_of(&docs, "2026-11-03-c"), &t),
+        reasons_l[0].to_string(),
+        "rests on [[2026-11-02-a]] -> [[2026-11-01-b]]: anchor src/b.rs#g changed"
+    );
+
+    let State::Suspect(reasons_spec) = assess(&docs, doc_of(&docs, "2026-11-04-spec"), &t) else {
+        panic!("3-hop spec C must become suspect")
+    };
+    assert_eq!(
+        reasons_spec[0].to_string(),
+        "rests on [[2026-11-03-l]] -> [[2026-11-02-a]] -> [[2026-11-01-b]]: anchor src/b.rs#g changed"
+    );
+
+    let State::Suspect(reasons_task) = assess(&docs, doc_of(&docs, "2026-11-05-task"), &t) else {
+        panic!("4-hop open task D implementing spec C must become suspect")
+    };
+    assert_eq!(
+        reasons_task[0].to_string(),
+        "implements [[2026-11-04-spec]] -> [[2026-11-03-l]] -> [[2026-11-02-a]] -> [[2026-11-01-b]]: anchor src/b.rs#g changed"
+    );
+}
+
+#[test]
+fn proposed_is_not_in_force_and_enters_force_only_when_accepted() {
+    let still_proposed = dec_on(
+        "2026-11-01",
+        "proposed",
+        "2026-11-01",
+        &log(&["2026-11-01 proposed created me"]),
+        "",
+    );
+    let accepted_later = dec_on(
+        "2026-11-01",
+        "accepted",
+        "2026-11-10",
+        &log(&[
+            "2026-11-01 proposed created me",
+            "2026-11-10 proposed -> accepted me",
+        ]),
+        "",
+    );
+    let dropped_proposal = dec_on(
+        "2026-11-01",
+        "dropped",
+        "2026-11-08",
+        &format!(
+            "closed: 2026-11-08\n{}",
+            log(&[
+                "2026-11-01 proposed created me",
+                "2026-11-08 proposed -> dropped me"
+            ])
+        ),
+        "",
+    );
+    let docs = set(&[
+        (&p("2026-11-01-prop"), &still_proposed),
+        (&p("2026-11-01-acc"), &accepted_later),
+        (&p("2026-11-01-drop"), &dropped_proposal),
+    ]);
+    assert!(is_proposed(meta_of(&docs, "2026-11-01-prop")));
+    assert!(!in_force(meta_of(&docs, "2026-11-01-prop")));
+    assert!(!has_left_force(meta_of(&docs, "2026-11-01-prop")));
+    assert!(in_force(meta_of(&docs, "2026-11-01-acc")));
+    assert!(!in_force(meta_of(&docs, "2026-11-01-drop")));
+    assert!(has_left_force(meta_of(&docs, "2026-11-01-drop")));
+
+    // On 2026-11-05 none of the three was in force yet.
+    assert!(in_force_at(&docs, None, d("2026-11-05")).is_empty());
+    // On 2026-11-10 only `acc` entered force.
+    assert_eq!(
+        in_force_at(&docs, None, d("2026-11-10")),
+        vec![k("2026-11-01-acc")]
+    );
+}
+
+#[test]
+fn three_node_cycle_with_no_root_cause_is_not_suspect_and_shortest_path_wins_in_diamond() {
+    // 3-node cycle p -> q -> r -> p with no anchors/ended targets: terminates cleanly, not suspect.
+    let cycle_docs = set(&[
+        (
+            &p("p"),
+            &dec("open", "2026-11-10", "", "**Rests on:** [[q]]"),
+        ),
+        (
+            &p("q"),
+            &dec("open", "2026-11-10", "", "**Rests on:** [[r]]"),
+        ),
+        (
+            &p("r"),
+            &dec("open", "2026-11-10", "", "**Rests on:** [[p]]"),
+        ),
+    ]);
+    assert_eq!(
+        assess(&cycle_docs, doc_of(&cycle_docs, "p"), &tree(&[])),
         State::Unanchored
+    );
+
+    // Diamond: top -> mid -> root (1 intermediate) and top -> mid -> detour -> root (2 intermediates).
+    let diamond = set(&[
+        (
+            &p("root"),
+            &dec("open", "2026-11-10", &anchors(&[("src/r.rs", '1')]), ""),
+        ),
+        (
+            &p("detour"),
+            &dec("open", "2026-11-10", "", "**Rests on:** [[root]]"),
+        ),
+        (
+            &p("mid"),
+            &dec(
+                "open",
+                "2026-11-10",
+                "",
+                "**Rests on:** [[detour]]\n\n**Rests on:** [[root]]",
+            ),
+        ),
+        (
+            &p("top"),
+            &dec("open", "2026-11-10", "", "**Rests on:** [[mid]]"),
+        ),
+    ]);
+    let State::Suspect(rs) = assess(
+        &diamond,
+        doc_of(&diamond, "top"),
+        &tree(&[("src/r.rs", hash_of('9'))]),
+    ) else {
+        panic!("expected suspect");
+    };
+    assert_eq!(
+        rs[0].to_string(),
+        "rests on [[mid]] -> [[root]]: anchor src/r.rs changed"
     );
 }
 
@@ -622,7 +761,10 @@ fn a_supersession_cycle_and_a_self_citation_terminate() {
     assert_eq!(
         assess(&docs, doc_of(&docs, "2026-11-04-x"), &t),
         State::Suspect(vec![Reason::RestsOnSuspect {
-            key: k("2026-11-05-y")
+            rel: SuspectEdge::RestsOn,
+            key: k("2026-11-05-y"),
+            via: Vec::new(),
+            cause: "anchor src/y.rs#f changed".into(),
         }])
     );
     assert_eq!(
@@ -1432,5 +1574,342 @@ and continuation [[2026-11-01-second]] [[2026-11-10-cur]] [[other:2026-11-01-ext
     assert_eq!(
         supersedes(doc),
         vec![k("2026-11-01-old-b"), k("2026-11-01-old-a")]
+    );
+}
+
+#[test]
+fn in_force_at_tracks_demotion_to_proposed_and_subsequent_reacceptance() {
+    let demoted_then_reaccepted = dec_on(
+        "2026-11-01",
+        "accepted",
+        "2026-11-10",
+        &log(&[
+            "2026-11-01 accepted created me",
+            "2026-11-05 accepted -> proposed me",
+            "2026-11-10 proposed -> accepted me",
+        ]),
+        "",
+    );
+    let currently_demoted = dec_on(
+        "2026-11-01",
+        "proposed",
+        "2026-11-06",
+        &log(&[
+            "2026-11-01 accepted created me",
+            "2026-11-06 accepted -> proposed me",
+        ]),
+        "",
+    );
+    let docs = set(&[
+        (&p("2026-11-01-flip"), &demoted_then_reaccepted),
+        (&p("2026-11-01-now-prop"), &currently_demoted),
+    ]);
+    assert!(!in_force(meta_of(&docs, "2026-11-01-now-prop")));
+
+    // Before demotions: both in force on 2026-11-03.
+    assert_eq!(
+        in_force_at(&docs, None, d("2026-11-03")),
+        vec![k("2026-11-01-flip"), k("2026-11-01-now-prop")]
+    );
+    // On 2026-11-05 `flip` demoted to `proposed`, `now-prop` still `accepted`.
+    assert_eq!(
+        in_force_at(&docs, None, d("2026-11-05")),
+        vec![k("2026-11-01-now-prop")]
+    );
+    // During window 2026-11-08: both are `proposed`, neither is in force!
+    assert!(in_force_at(&docs, None, d("2026-11-08")).is_empty());
+    // On and after 2026-11-10: `flip` re-entered `accepted`, `now-prop` remains `proposed` (out of force).
+    assert_eq!(
+        in_force_at(&docs, None, d("2026-11-10")),
+        vec![k("2026-11-01-flip")]
+    );
+    assert_eq!(
+        in_force_at(&docs, None, d("2026-11-15")),
+        vec![k("2026-11-01-flip")]
+    );
+}
+
+#[test]
+fn conflicts_with_excludes_dropped_superseded_and_promoted_counterparts() {
+    let live_a = dec(
+        "accepted",
+        "2026-11-01",
+        "",
+        "**Conflicts with:** [[2026-11-02-dropped]]\n\n**Conflicts with:** [[2026-11-04-prop]]\n",
+    );
+    let dropped_b = dec("dropped", "2026-11-05", "closed: 2026-11-05\n", "");
+    let superseded_c = dec(
+        "superseded",
+        "2026-11-06",
+        "closed: 2026-11-06\n",
+        "**Conflicts with:** [[2026-11-01-live]]\n",
+    );
+    let live_prop = dec("proposed", "2026-11-04", "", "");
+
+    let docs = set(&[
+        (&p("2026-11-01-live"), &live_a),
+        (&p("2026-11-02-dropped"), &dropped_b),
+        (&p("2026-11-03-superseded"), &superseded_c),
+        (&p("2026-11-04-prop"), &live_prop),
+    ]);
+    // Only the live/pending `2026-11-04-prop` remains; ended counterparts are filtered out.
+    assert_eq!(
+        conflicts_with(&docs, doc_of(&docs, "2026-11-01-live")),
+        vec![k("2026-11-04-prop")]
+    );
+    assert_eq!(
+        conflicts_with(&docs, doc_of(&docs, "2026-11-04-prop")),
+        vec![k("2026-11-01-live")]
+    );
+    assert!(conflicts_with(&docs, doc_of(&docs, "2026-11-02-dropped")).is_empty());
+    assert!(conflicts_with(&docs, doc_of(&docs, "2026-11-03-superseded")).is_empty());
+}
+
+#[test]
+fn three_node_cycle_with_direct_anchor_drift_on_one_node_propagates_without_self_loop() {
+    // p -> q -> r -> p, where `r` has a direct `AnchorChanged` root cause on `src/r.rs#f`.
+    let docs = set(&[
+        (
+            &p("p"),
+            &dec("open", "2026-11-10", "", "**Rests on:** [[q]]"),
+        ),
+        (
+            &p("q"),
+            &dec("open", "2026-11-10", "", "**Rests on:** [[r]]"),
+        ),
+        (
+            &p("r"),
+            &dec(
+                "open",
+                "2026-11-10",
+                &anchors(&[("src/r.rs#f", '1')]),
+                "**Rests on:** [[p]]",
+            ),
+        ),
+    ]);
+    let t = tree(&[("src/r.rs#f", hash_of('9'))]);
+
+    // `r` reports ONLY its direct `AnchorChanged` (no 3-hop `r -> p -> q -> r` self-loop!).
+    assert_eq!(
+        assess(&docs, doc_of(&docs, "r"), &t),
+        State::Suspect(vec![Reason::AnchorChanged {
+            target: "src/r.rs#f".into(),
+            uncommitted: false,
+        }])
+    );
+
+    // `q` reports 1-hop `rests on [[r]], which is suspect (...)`.
+    let State::Suspect(q_reasons) = assess(&docs, doc_of(&docs, "q"), &t) else {
+        panic!("q must be suspect")
+    };
+    assert_eq!(q_reasons.len(), 1);
+    assert_eq!(
+        q_reasons[0].to_string(),
+        "rests on [[r]], which is suspect (anchor src/r.rs#f changed)"
+    );
+
+    // `p` reports 2-hop `rests on [[q]] -> [[r]]: anchor src/r.rs#f changed`.
+    let State::Suspect(p_reasons) = assess(&docs, doc_of(&docs, "p"), &t) else {
+        panic!("p must be suspect")
+    };
+    assert_eq!(p_reasons.len(), 1);
+    assert_eq!(
+        p_reasons[0].to_string(),
+        "rests on [[q]] -> [[r]]: anchor src/r.rs#f changed"
+    );
+}
+
+#[test]
+fn load_for_box_propagates_three_hop_inverse_labels_identically_under_derived_db_and_read_door_fallback(
+) {
+    use crate::librarian::derived::reader::open_fresh;
+    use crate::librarian::derived::testkit::{committed_checkout, opted_in};
+    use crate::librarian::lifecycle::anchor::hash_text;
+    use crate::librarian::lifecycle::timeline::load::load_for_box;
+
+    let h1 = hash_text("pub fn core_fn() -> u32 { 1 }\n");
+    // 3 boxes:
+    // - `b1` holds `root-adr` (anchored on `src/core.rs#core_fn`) which writes `**Supports:** [[mid-spec]]`
+    //   -> canonical `mid-spec --rests_on--> root-adr`
+    // - `b2` holds `mid-spec` which writes `**Implemented by:** [[top-law]]`
+    //   -> canonical `top-law --implements--> mid-spec`
+    // - `b3` holds `top-law` (writes NO outgoing citations itself!).
+    let readme = "---\nkind: collection\ntitle: C\nlifetime: ledger\nentry_kinds: [decision, law]\n\
+        anchored_kinds: [decision, law]\njudged_kinds: [decision, law]\n\
+        statuses: {accepted: open, superseded: terminal, dropped: terminal}\ninitial_status: accepted\n---\nC.\n";
+    let root_adr = format!(
+        "---\nentry_kind: decision\ntitle: Root ADR\nstatus: accepted\nstatus_since: 2026-12-01\n\
+         created: 2026-12-01\nanchors:\n- src/core.rs#core_fn sha256:{h1}\n---\n\
+         ## Relations\n\n**Supports:** [[mid-spec]]\n"
+    );
+    let mid_spec =
+        "---\nentry_kind: decision\ntitle: Mid Spec\nstatus: accepted\nstatus_since: 2026-12-01\n\
+        created: 2026-12-01\n---\n## Relations\n\n**Implemented by:** [[top-law]]\n";
+    let top_law =
+        "---\nentry_kind: law\ntitle: Top Law\nstatus: accepted\nstatus_since: 2026-12-01\n\
+        created: 2026-12-01\n---\nTop law with zero outgoing links of its own.\n";
+
+    let files = [
+        ("src/core.rs", "pub fn core_fn() -> u32 { 1 }\n"),
+        ("docs/boxes/b1/b1/readme.md", readme),
+        ("docs/boxes/b1/b1/root-adr.md", root_adr.as_str()),
+        ("docs/boxes/b2/b2/readme.md", readme),
+        ("docs/boxes/b2/b2/mid-spec.md", mid_spec),
+        ("docs/boxes/b3/b3/readme.md", readme),
+        ("docs/boxes/b3/b3/top-law.md", top_law),
+    ];
+
+    // 1. `derived.db` fast path (`opted_in`).
+    let (_tmp_opt, opt_root) = opted_in(&files);
+    let _ = open_fresh(&opt_root).unwrap();
+    // 2. `ReadDoor` fallback (`!opted_in`).
+    let tmp_fb = tempfile::tempdir().unwrap();
+    committed_checkout(tmp_fb.path(), &files);
+
+    let drifted_tree = tree(&[("src/core.rs#core_fn", hash_of('z'))]);
+    let mut rendered = Vec::new();
+    for root in [&opt_root, tmp_fb.path()] {
+        let loaded = load_for_box(root, &[String::from("docs/boxes/b3/b3")]).unwrap();
+        let top_doc = loaded.doc_of(&k("top-law")).expect("top-law loaded");
+        assert!(
+            loaded.doc_of(&k("mid-spec")).is_ok(),
+            "mid-spec loaded via inverse Implemented by"
+        );
+        assert!(
+            loaded.doc_of(&k("root-adr")).is_ok(),
+            "root-adr loaded via 2nd-hop inverse Supports"
+        );
+        let State::Suspect(reasons) = assess(&loaded, top_doc, &drifted_tree) else {
+            panic!(
+                "top-law must be suspect via 2-hop inverse edges in {:?}",
+                root
+            );
+        };
+        assert_eq!(
+            reasons[0].to_string(),
+            "implements [[mid-spec]] -> [[root-adr]]: anchor src/core.rs#core_fn changed"
+        );
+        rendered.push(reasons);
+    }
+    assert_eq!(
+        rendered[0], rendered[1],
+        "derived.db and ReadDoor fallback must match identically"
+    );
+}
+
+#[test]
+fn design_closed_as_adopted_or_done_does_not_end_what_rests_on_it_while_dropped_or_superseded_does()
+{
+    let design_adopted = "---\nkind: entry\nentry_kind: design\nstatus: adopted\ncreated: 2026-01-01\nstatus_since: 2026-01-20\nclosed: 2026-01-20\ntitle: Design A\n---\nBuilt.\n";
+    let design_done = "---\nkind: entry\nentry_kind: design\nstatus: done\ncreated: 2026-01-01\nstatus_since: 2026-01-20\nclosed: 2026-01-20\ntitle: Design B\n---\nDone.\n";
+    let design_dropped = "---\nkind: entry\nentry_kind: design\nstatus: dropped\ncreated: 2026-01-01\nstatus_since: 2026-01-20\nclosed: 2026-01-20\ntitle: Design Dropped\n---\nDropped.\n";
+    let design_wontfix = "---\nkind: entry\nentry_kind: design\nstatus: wontfix\ncreated: 2026-01-01\nstatus_since: 2026-01-20\nclosed: 2026-01-20\ntitle: Design Wontfix\n---\nRejected.\n";
+    let plan_adopted = "---\nkind: entry\nentry_kind: plan\nstatus: approved\ncreated: 2026-01-05\nstatus_since: 2026-01-05\ntitle: Plan A\n---\n**Rests on:** [[2026-01-01-design-a]]\n";
+    let plan_done = "---\nkind: entry\nentry_kind: plan\nstatus: approved\ncreated: 2026-01-05\nstatus_since: 2026-01-05\ntitle: Plan B\n---\n**Rests on:** [[2026-01-01-design-b]]\n";
+    let plan_dropped = "---\nkind: entry\nentry_kind: plan\nstatus: approved\ncreated: 2026-01-05\nstatus_since: 2026-01-05\ntitle: Plan Dropped\n---\n**Rests on:** [[2026-01-01-design-dropped]]\n";
+    let plan_wontfix = "---\nkind: entry\nentry_kind: plan\nstatus: approved\ncreated: 2026-01-05\nstatus_since: 2026-01-05\ntitle: Plan Wontfix\n---\n**Rests on:** [[2026-01-01-design-wontfix]]\n";
+
+    let docs = set(&[
+        (
+            "docs/boxes/design/design/2026-01-01-design-a.md",
+            design_adopted,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-01-design-b.md",
+            design_done,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-01-design-dropped.md",
+            design_dropped,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-01-design-wontfix.md",
+            design_wontfix,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-05-plan-a.md",
+            plan_adopted,
+        ),
+        ("docs/boxes/design/design/2026-01-05-plan-b.md", plan_done),
+        (
+            "docs/boxes/design/design/2026-01-05-plan-dropped.md",
+            plan_dropped,
+        ),
+        (
+            "docs/boxes/design/design/2026-01-05-plan-wontfix.md",
+            plan_wontfix,
+        ),
+        (
+            &p("2026-01-25-decision-a"),
+            &dec(
+                "adopted",
+                "2026-01-25",
+                "",
+                "**Rests on:** [[2026-01-05-plan-a]]",
+            ),
+        ),
+        (
+            &p("2026-01-25-decision-b"),
+            &dec(
+                "adopted",
+                "2026-01-25",
+                "",
+                "**Rests on:** [[2026-01-05-plan-b]]",
+            ),
+        ),
+        (
+            &p("2026-01-25-decision-dropped"),
+            &dec(
+                "adopted",
+                "2026-01-25",
+                "",
+                "**Rests on:** [[2026-01-05-plan-dropped]]",
+            ),
+        ),
+        (
+            &p("2026-01-25-decision-wontfix"),
+            &dec(
+                "adopted",
+                "2026-01-25",
+                "",
+                "**Rests on:** [[2026-01-05-plan-wontfix]]",
+            ),
+        ),
+    ]);
+
+    // Designs closed because they were built (`adopted`, `done`) do NOT make downstream
+    // plans or decisions SUSPECT.
+    assert_eq!(
+        assess(&docs, doc_of(&docs, "2026-01-25-decision-a"), &tree(&[])),
+        State::Unanchored,
+        "design closed as adopted must not make downstream decisions suspect"
+    );
+    assert_eq!(
+        assess(&docs, doc_of(&docs, "2026-01-25-decision-b"), &tree(&[])),
+        State::Unanchored,
+        "design closed as done must not make downstream decisions suspect"
+    );
+    // Designs closed in invalidating statuses (`dropped`, `wontfix`) DO propagate SUSPECT.
+    assert!(
+        matches!(
+            assess(
+                &docs,
+                doc_of(&docs, "2026-01-25-decision-dropped"),
+                &tree(&[])
+            ),
+            State::Suspect(_)
+        ),
+        "design closed as dropped must propagate suspect"
+    );
+    assert!(
+        matches!(
+            assess(
+                &docs,
+                doc_of(&docs, "2026-01-25-decision-wontfix"),
+                &tree(&[])
+            ),
+            State::Suspect(_)
+        ),
+        "design closed as wontfix must propagate suspect"
     );
 }

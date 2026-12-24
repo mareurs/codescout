@@ -26,6 +26,7 @@ pub(crate) mod entry_alloc;
 pub mod entry_token;
 pub mod freshness;
 pub mod identity;
+pub mod kg;
 pub mod lifecycle;
 pub mod preview;
 pub(crate) mod read_door;

@@ -6,7 +6,7 @@ use chrono::{Datelike, NaiveDate};
 use serde_json::Value;
 
 use super::entry::{parse_date, revisit_date, EntryMeta};
-use super::schema::{FieldType, RankTerm, Ranking, RANK_TIME_FIELDS};
+use super::schema::{FieldType, RankTerm, Ranking, RANK_TIME_FIELDS, VIRTUAL_RANK_UNBLOCKS};
 use super::table::EntryRow;
 
 /// The four time fields of one entry, the values a `rank` term may name besides a declared field.
@@ -98,16 +98,19 @@ fn date_order(d: NaiveDate) -> i64 {
     i64::from(d.num_days_from_ce())
 }
 
-/// The part of one term for one entry.
-fn rank_part(
+/// The part of one term for one entry, given its transitive downstream `unblocks` count.
+fn rank_part_with_unblocks(
     term: &RankTerm,
     fields: &BTreeMap<String, FieldType>,
     times: &EntryTimes,
     values: &BTreeMap<String, Value>,
+    unblocks: usize,
 ) -> RankPart {
     let name = term.name.as_str();
     let value = if RANK_TIME_FIELDS.contains(&name) {
         times.get(name).map(date_order)
+    } else if !fields.contains_key(name) && name == VIRTUAL_RANK_UNBLOCKS {
+        Some(i64::try_from(unblocks).unwrap_or(i64::MAX))
     } else {
         match (fields.get(name), values.get(name)) {
             (Some(FieldType::Enum(declared)), Some(v)) => v
@@ -122,6 +125,26 @@ fn rank_part(
     value.map_or(RankPart::MISSING, |v| RankPart::present(v, term.descending))
 }
 
+/// The key of one entry: `status` decides the sink, `times`, `values` and virtual `unblocks` the
+/// rank terms.
+pub fn rank_key_with_unblocks(
+    ranking: &Ranking,
+    fields: &BTreeMap<String, FieldType>,
+    status: &str,
+    times: &EntryTimes,
+    values: &BTreeMap<String, Value>,
+    unblocks: usize,
+) -> RankKey {
+    RankKey {
+        sink: ranking.sink.iter().any(|s| s == status),
+        ranks: ranking
+            .rank
+            .iter()
+            .map(|term| rank_part_with_unblocks(term, fields, times, values, unblocks))
+            .collect(),
+    }
+}
+
 /// The key of one entry: `status` decides the sink, `times` and `values` the rank terms.
 pub fn rank_key(
     ranking: &Ranking,
@@ -130,23 +153,18 @@ pub fn rank_key(
     times: &EntryTimes,
     values: &BTreeMap<String, Value>,
 ) -> RankKey {
-    RankKey {
-        sink: ranking.sink.iter().any(|s| s == status),
-        ranks: ranking
-            .rank
-            .iter()
-            .map(|term| rank_part(term, fields, times, values))
-            .collect(),
-    }
+    rank_key_with_unblocks(ranking, fields, status, times, values, 0)
 }
 
-/// The value of each term, in `rank` order (for display): an enum's declared value, a number or
-/// date as written, a time field's date; a missing, undeclared or wrong-shaped value is left out.
-pub fn rank_values(
+/// The value of each term, in `rank` order (for display), including virtual `unblocks` when
+/// declared in `ranking.rank`: an enum's declared value, a number or date as written, a time
+/// field's date; a missing, undeclared or wrong-shaped value is left out.
+pub fn rank_values_with_unblocks(
     ranking: &Ranking,
     fields: &BTreeMap<String, FieldType>,
     times: &EntryTimes,
     values: &BTreeMap<String, Value>,
+    unblocks: usize,
 ) -> Vec<String> {
     ranking
         .rank
@@ -155,6 +173,9 @@ pub fn rank_values(
             let name = &term.name;
             if RANK_TIME_FIELDS.contains(&name.as_str()) {
                 return times.get(name).map(|d| d.to_string());
+            }
+            if !fields.contains_key(name) && name == VIRTUAL_RANK_UNBLOCKS {
+                return Some(format!("unblocks:{unblocks}"));
             }
             let v = values.get(name)?;
             match fields.get(name)? {
@@ -171,6 +192,17 @@ pub fn rank_values(
             }
         })
         .collect()
+}
+
+/// The value of each term, in `rank` order (for display): an enum's declared value, a number or
+/// date as written, a time field's date; a missing, undeclared or wrong-shaped value is left out.
+pub fn rank_values(
+    ranking: &Ranking,
+    fields: &BTreeMap<String, FieldType>,
+    times: &EntryTimes,
+    values: &BTreeMap<String, Value>,
+) -> Vec<String> {
+    rank_values_with_unblocks(ranking, fields, times, values, 0)
 }
 
 /// The one-phrase hint the readme gives a status.
@@ -543,5 +575,29 @@ mod tests {
         );
         assert_eq!(hint(&r, "landed"), Some("verify"));
         assert_eq!(hint(&r, "open"), None);
+    }
+
+    #[test]
+    fn virtual_unblocks_term_ranks_descending_and_breaks_ties_after_severity() {
+        let f = fields();
+        let r = terms(&["severity", "-unblocks"]);
+        let items = [
+            (vals(&[("severity", "high")]), 1usize),
+            (vals(&[("severity", "high")]), 4usize),
+            (vals(&[("severity", "low")]), 10usize),
+        ];
+        let mut idx: Vec<usize> = (0..items.len()).collect();
+        idx.sort_by_key(|&i| rank_key_with_unblocks(&r, &f, "open", &t(), &items[i].0, items[i].1));
+        assert_eq!(idx, vec![1, 0, 2]);
+        assert_eq!(
+            rank_values_with_unblocks(&r, &f, &t(), &items[1].0, items[1].1),
+            vec!["high", "unblocks:4"]
+        );
+
+        // Ascending `unblocks` reverses the virtual term cleanly.
+        let asc = terms(&["unblocks"]);
+        let k0 = rank_key_with_unblocks(&asc, &f, "open", &t(), &BTreeMap::new(), 0);
+        let k3 = rank_key_with_unblocks(&asc, &f, "open", &t(), &BTreeMap::new(), 3);
+        assert!(k0 < k3);
     }
 }

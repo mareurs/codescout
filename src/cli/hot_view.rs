@@ -30,8 +30,11 @@ use crate::cli::boxes::judge::{judge_box, reasons_of};
 use crate::cli::boxes::read::{clipped, clipped_to, UNREAD_PATH_CLIP};
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::identity::key::Key;
-use crate::librarian::lifecycle::collection::load_collection_lenient;
-use crate::librarian::lifecycle::hot_view::{hot_view, render_markdown, SCOPE};
+use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection};
+use crate::librarian::lifecycle::hot_view::{
+    hot_view, hot_view_with_unblocks, render_markdown, schema_ranks_by_unblocks, EndedCollection,
+    HotView, SCOPE,
+};
 
 #[derive(Debug, Args)]
 pub struct HotViewArgs {
@@ -95,6 +98,35 @@ pub(crate) fn evaluate_without_unread_note(
         .unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
 }
 
+/// Build `HotView` for `loaded`, evaluating the repository `WorkDag` read-only only when
+/// `loaded.schema()` declares the virtual `unblocks` rank term in `ranking.rank`.
+pub(crate) fn build_collection_hot_view(
+    root: &Path,
+    loaded: &LoadedCollection,
+    today: NaiveDate,
+    suspects: &BTreeMap<Key, String>,
+) -> std::result::Result<HotView, EndedCollection> {
+    if schema_ranks_by_unblocks(loaded.schema()) {
+        let kg = crate::librarian::kg::hydrate::load_kg_input_readonly(root);
+        let derived = crate::librarian::kg::datalog::evaluate_kg(&kg);
+        let dag = crate::librarian::kg::datalog::evaluate_work_dag(&kg, &derived);
+        let unblocks: BTreeMap<Key, usize> = loaded
+            .node()
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.key.clone(),
+                    dag.unblocks_for_path_or_key(&e.rel_path, e.key.as_str()),
+                )
+            })
+            .collect();
+        hot_view_with_unblocks(loaded, today, suspects, &unblocks)
+    } else {
+        hot_view(loaded, today, suspects)
+    }
+}
+
 /// `suspects`: the flags the caller judged, or why it could not; `None` judges the box here.
 fn show(
     args: &HotViewArgs,
@@ -121,7 +153,7 @@ fn show(
         Ok(flags) => (flags, None),
         Err(why) => (BTreeMap::new(), Some(why)),
     };
-    let view = hot_view(&loaded, today, &suspects)?;
+    let view = build_collection_hot_view(&root, &loaded, today, &suspects)?;
     let problems = loaded.tree.problems.len();
 
     let stdout = if args.json {

@@ -902,7 +902,7 @@ mod tests {
             reason,
             "box bugs/bugs has no verb \"lessons\"; its verbs: none; verbs of its type: fix, \
              mitigate, take, wontfix; core verbs: add, check, close, decisions, edit, end, find, \
-             help, list, now, promote, reaffirm, show, supersede, timeline"
+             graph, help, list, now, promote, reaffirm, show, supersede, timeline"
         );
     }
 

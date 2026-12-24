@@ -127,18 +127,83 @@ pub(crate) fn is_built(git_root: &Path) -> bool {
     if !super::guard::opted_in(git_root).unwrap_or(false) {
         return true;
     }
-    Connection::open_with_flags(
-        derived_catalog_in(git_root),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .and_then(|conn| {
-        conn.query_row(
-            "SELECT count(*) FROM history_meta WHERE parser_version = ?1",
-            [PARSER_VERSION],
-            |row| row.get::<_, i64>(0),
+    open_sqlite_readonly_no_sidefiles(&derived_catalog_in(git_root))
+        .and_then(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM history_meta WHERE parser_version = ?1",
+                [PARSER_VERSION],
+                |row| row.get::<_, i64>(0),
+            )
+            .ok()
+        })
+        .is_some_and(|rows| rows > 0)
+}
+
+/// Open a SQLite file strictly read-only without creating `-shm` or `-wal` side files when no
+/// active non-empty `<path>-wal` exists on disk.
+pub(crate) fn open_sqlite_readonly_no_sidefiles(path: &Path) -> Option<Connection> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let open_immutable = |p: &Path| -> Option<Connection> {
+        let abs = std::path::absolute(p).ok()?;
+        let mut url = url::Url::from_file_path(&abs).ok()?;
+        url.set_query(Some("immutable=1"));
+        Connection::open_with_flags(
+            url.as_str(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                | rusqlite::OpenFlags::SQLITE_OPEN_URI
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
-    })
-    .is_ok_and(|rows| rows > 0)
+        .ok()
+    };
+    let mut wal_os = path.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    let wal_path = PathBuf::from(wal_os);
+    let has_active_wal =
+        std::fs::symlink_metadata(&wal_path).is_ok_and(|m| m.is_file() && m.len() > 0);
+    if has_active_wal {
+        match Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) {
+            Ok(conn) => {
+                let _ = conn.busy_timeout(std::time::Duration::from_millis(250));
+                Some(conn)
+            }
+            Err(_) => open_immutable(path),
+        }
+    } else {
+        open_immutable(path)
+    }
+}
+
+/// Open `.codescout/derived.db` strictly read-only ONLY when it already exists on disk at the
+/// current [`schema::SCHEMA_VERSION`] and matches `HEAD` + working tree (`is_current`). Never
+/// creates `.codescout/`, never acquires `.build-lock`, never seeds, and never writes `-shm` when
+/// `-wal` is absent.
+pub(crate) fn open_if_current_readonly(git_root: &Path) -> Option<Connection> {
+    if !super::guard::opted_in(git_root).unwrap_or(false) {
+        return None;
+    }
+    let root = std::fs::canonicalize(git_root).ok()?;
+    let db_path = derived_catalog_in(&root);
+    if !std::fs::symlink_metadata(&db_path).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let repo = open_checkout(&root).ok()?;
+    let head = head_commit(&repo).ok()?;
+    let conn = open_sqlite_readonly_no_sidefiles(&db_path)?;
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .ok()?;
+    if version != schema::SCHEMA_VERSION {
+        return None;
+    }
+    if !is_current(&conn, &repo, &head, &root).unwrap_or(false) {
+        return None;
+    }
+    Some(conn)
 }
 
 /// [`open_fresh`] with the seeding of a new linked worktree's index switched on or off: a test
