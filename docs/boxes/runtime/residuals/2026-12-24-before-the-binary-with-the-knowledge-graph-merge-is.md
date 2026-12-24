@@ -14,3 +14,9 @@ status_since: 2026-12-24
 **Not proof of a regression:** the one branch build I timed myself was a 488 MB debug build. `box decisions` took 55 s on it (second run) and 1.3 s on the installed release binary, in the same worktree. The profile of the build behind the usage.db rows is not known.
 
 **Do:** build release, run each verb twice in the main checkout with both binaries, compare the second runs. Replay then too the bug 2026-12-24-mcp-tool-call-content-fails-to-match-anchored-box-entries, whose fix 3661a76ef is also not in the installed binary.
+
+## Now
+
+Timed 2026-12-24 on release builds: slower, do not install yet. Numbers and cause: [[2026-12-24-knowledge-graph-merge-box-reads-are-2-to-60-times-slower]].
+
+**A second point for the install:** the merge moves the derived index from schema 4 to 5. Tested on a clone: once the new binary has rebuilt the index, `codescout call doc` of the old one is refused ("was made by a newer codescout than this one"); `box list` and `box decisions` of the old one still answer. So a server that started before the install will probably be refused too, until its session reconnects (`/mcp`). Going back to the old binary needs the index deleted and rebuilt (10 to 140 s per repository here). The replay of the worktree delivery fix 3661a76ef on the installed binary still waits for the install.
