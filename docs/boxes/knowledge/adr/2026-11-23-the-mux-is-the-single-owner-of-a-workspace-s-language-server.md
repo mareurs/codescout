@@ -6,7 +6,7 @@ anchors:
 - src/lsp/manager.rs#reap_orphan_index_holder sha256:d2f0f62a336851f43b00c3dfa93e70244878e0ea78c2d862670c804136176a0c
 - src/lsp/mux/process.rs#run sha256:cd555ad9d24649ef36784b6cebcf9db697f40c514f1c7daa3f0657e701bd62d7
 - src/lsp/mux/process.rs#kill_process_group sha256:0cf660f7a3faa4468e7bb32c0bde19b7e2e7c830259934c47e647f8d748ebdb9
-- src/lsp/manager.rs#LspManager/get_or_start sha256:317b6f4bacca0e28c0a26b3ef0583615b3ecbb2b7713c20e4e00697f572bffcd
+- src/lsp/manager.rs#LspManager/get_or_start sha256:f793cb5117e1af5500c3b92ad9c17caeb0f8584ff8f94f2e5a49b74e8c789f49
 confidence: high
 created: 2026-11-23
 entry_kind: decision
@@ -15,8 +15,9 @@ log:
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-25 accepted confirmed codescout:e92f6828-30de-424b-8042-683a37e13e68'
 - '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
+- '2026-12-24 accepted confirmed codescout:aec19e33-e2e1-4e25-8ae3-886f5f6c76cb'
 source: migrated from docs/adrs/2026-06-11-mux-single-owner-invariant.md on 2026-11-23
-status_since: 2026-12-20
+status_since: 2026-12-24
 ---
 
 **Decision:** For a multiplexed language server, the per-workspace mux stays the one boundary that owns the server, and the invariant "at most one process holds a workspace's kotlin-lsp RocksDB index, and that process is the live mux" is enforced by three mechanisms, one per failure seam: the mux runs the server in its own process group and kills that group on every exit it can catch; before a new mux is spawned, an orphaned holder of the index lock is reaped; and a failed mux start does not fall back to a direct server, except in a test runner.
@@ -52,3 +53,5 @@ status_since: 2026-12-20
 2026-11-25: The anchored code changed only in a comment or message that cites this decision: the citation was repointed to docs/boxes/knowledge/adr/ in the box migration (a15dcd567). The decision holds.
 
 2026-12-20: Checked at the bytes. The decision holds. `get_or_start` changed outside the three mechanisms: a language with no server config returns the typed `NoServerConfigured`, a mux language first refuses a remembered expired build of its server (`refusal_of_a_remembered_expired_build`), and `RecoverableError` is named by its new module path. `reap_orphan_index_holder`, `run` and `kill_process_group` are unchanged.
+
+2026-12-24: Checked at the bytes. The decision holds: `get_or_start` still refuses the direct fallback outside a test runner. The refusal text moved to `direct_fallback_refusal`. For Kotlin it still names the recovery (`fuser … LOCK`, retry). For another multiplexed language it names no lock, because the exclusive resource of this decision is the kotlin-lsp RocksDB index; it sends the caller to the cause, which now prints with its whole chain.
