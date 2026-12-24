@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'repo-memories-p2: the stays group is not a move that the map code must follow'
+closed: 2026-12-24
 created: 2026-12-14
 entry_kind: friction
 log:
 - '2026-12-14 open created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-status_since: 2026-12-14
+- '2026-12-24 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-24
 ---
 
 **What happened:** The plan (Task 4, last row; Review Focus) says the 6 `MEMORY_ROWS` topics and `onboarding` stay until `src/map/mod.rs`, `src/map/gather.rs` and the prompts change in the same commit. The scout found five facts that change that.
@@ -19,3 +21,9 @@ status_since: 2026-12-14
 **What I did:** Nothing in code or in the topics. I asked the operator to choose between trimming the three topics under 8 KB (no code), the full move of the plan (code in `src/map/`, `src/tools/onboarding.rs`, prompts), or leaving them, since `topic_cap_bytes = 8192` already stops growth.
 
 **Worth keeping:** Before a plan moves a store that product code names, list which of those names are product behaviour for other projects and which are only this repository's use of it.
+
+## Closed
+
+Its rule is now this lesson, which every scout reads.
+
+Evidence: [[2026-12-24-product-code-a-rule-of-this-repository-is-not-a-rule-of]]

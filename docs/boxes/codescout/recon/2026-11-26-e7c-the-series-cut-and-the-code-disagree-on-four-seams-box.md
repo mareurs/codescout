@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'e7c: the series cut and the code disagree on four seams (box worktree refusal, old-row upkeep, rekey_prefix, the opt-in line)'
+closed: 2026-12-24
 created: 2026-11-26
 entry_kind: friction
 log:
 - '2026-11-26 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-26
+- '2026-12-24 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-24
 ---
 
 **What happened:** The STATE line of memory `artifact-identity-state` cuts E7c as "gate, switch and old write arms go; `move`/`rekey_prefix` as file ops" and E7d as "overlay and box worktree refusals go". The code at `d32df15c4` differs on four seams:
@@ -18,3 +20,7 @@ status_since: 2026-11-26
 **What I did:** Scoped E7c-1 as: the gate becomes a refusal with a remedy (no old arm to fall back to), the switch and `WriteResolution::OldArm` go, the old arm bodies and their tests go, the box worktree refusals go, the `Access` collapse goes. Old-row upkeep in the derived arms and the overlay stay for E7d. `rekey_prefix`, `move`, `gather`, `graft` are E7c-2.
 
 **Worth keeping:** A series cut written from a decision list (D8, D11) misses what the code makes dead as a side effect. Grep the callers of a gate before assigning the checks that hang on it to a later slice.
+
+## Closed
+
+The work it describes has ended. E7c series cut; landed. (src/librarian/catalog/ no longer exists (e6b8d3df1))

@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'bug-archived-chunks: the proposed status filter goes stale on unchanged chunks and misses box entries'
+closed: 2026-12-24
 created: 2026-11-26
 entry_kind: friction
 log:
 - '2026-11-26 open created codescout:4d587796-97c7-4017-a03b-fa6004d082db'
-status_since: 2026-11-26
+- '2026-12-24 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-24
 ---
 
 **What happened:** the bug `2026-11-26-semantic-search-returns-chunks-of-archived-documents-files` proposes "archived = status archived OR path segment archive/". The code disagrees in two places.
@@ -18,3 +20,9 @@ status_since: 2026-11-26
 **What I did:** read the code only; no source change. The finding goes to the user before any fix.
 
 **Worth keeping:** a payload field must derive from what the chunk id encodes (path, content), or the chunk id must encode it too.
+
+## Closed
+
+Learned: the rule or the fact is written where the evidence points. ADR records that a status payload goes stale on unchanged chunks; bug fixed.
+
+Evidence: docs/boxes/knowledge/adr/2026-11-26-semantic-search-hides-archived-chunks-at-query-time-by-a.md:24
