@@ -2,6 +2,7 @@ pub mod file_address;
 pub mod fs;
 pub mod git_env;
 pub mod gitignore;
+pub(crate) mod half_made_worktree;
 pub mod librarian_guard;
 pub mod librarian_response;
 #[cfg(test)]

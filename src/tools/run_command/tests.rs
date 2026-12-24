@@ -750,6 +750,100 @@ async fn a_command_gets_its_grace_to_finish_cleaning_up_after_sigterm() {
     );
 }
 
+/// A cut `git worktree add` deletes the thousands of files it wrote, which on a loaded machine takes
+/// longer than the two seconds other commands get. The handler stands in for that deletion; the
+/// no-op `:` carries the words the grace is chosen by.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cut_worktree_add_gets_longer_than_the_common_grace_to_delete_its_folder() {
+    let (dir, ctx) = project_ctx().await;
+    let marker = dir.path().join("deleted");
+    let command = format!(
+        "trap 'sleep 4; touch {}; exit 143' TERM; : git -C . worktree add .worktrees/x; sleep 60 & wait",
+        marker.display()
+    );
+    let result = RunCommand
+        .call(json!({ "command": command, "timeout_secs": 3 }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["timed_out"], true, "{result}");
+    let hint = result["hint"].as_str().unwrap();
+    assert!(hint.contains("git worktree list"), "{hint}");
+    let finished = becomes_true(std::time::Duration::from_secs(10), || marker.exists()).await;
+    assert!(finished, "the 4 s of cleanup were cut by SIGKILL");
+}
+
+#[tokio::test]
+async fn a_timeout_of_another_command_says_nothing_of_a_worktree() {
+    let (_dir, ctx) = project_ctx().await;
+    let result = RunCommand
+        .call(
+            json!({ "command": "echo git; echo worktree add; sleep 30", "timeout_secs": 1 }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["timed_out"], true, "{result}");
+    assert!(
+        !result["hint"].as_str().unwrap().contains("worktree"),
+        "{result}"
+    );
+}
+
+/// A half-made worktree below a checkout: files, and no `.git` of its own.
+fn half_made_worktree_in(root: &std::path::Path) {
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join(".worktrees/half/src")).unwrap();
+}
+
+#[tokio::test]
+async fn a_command_in_a_half_made_worktree_is_refused_before_it_acts_on_the_main_checkout() {
+    let (dir, ctx) = project_ctx().await;
+    half_made_worktree_in(dir.path());
+    let ran = dir.path().join("ran");
+    let touch = format!("touch '{}'", ran.display());
+    let named = format!(
+        "{} is",
+        std::path::Path::new(".worktrees").join("half").display()
+    );
+    for input in [
+        json!({ "command": touch, "cwd": ".worktrees/half" }),
+        json!({ "command": touch, "cwd": ".worktrees/half/src" }),
+        json!({ "command": touch, "cwd": ".worktrees/half", "run_in_background": true }),
+        json!({ "command": format!("cd .worktrees/half && {touch}") }),
+        json!({ "command": format!("export A=1; cd .worktrees/half/src; {touch}") }),
+        // A dangerous command gets this refusal, never an `@ack_*` handle that hides it.
+        json!({ "command": "git reset --hard", "cwd": ".worktrees/half" }),
+    ] {
+        let error = RunCommand.call(input.clone(), &ctx).await.unwrap_err();
+        let error = error
+            .downcast_ref::<crate::error::RecoverableError>()
+            .expect("recoverable");
+        assert!(
+            error.message.contains("no working git worktree"),
+            "{input}: {error:?}"
+        );
+        assert!(error.message.contains(&named), "{input}: {error:?}");
+        assert!(!ran.exists(), "{input} ran");
+    }
+}
+
+#[tokio::test]
+async fn a_half_made_worktree_can_be_looked_at_and_removed_from_the_main_checkout() {
+    let (dir, ctx) = project_ctx().await;
+    half_made_worktree_in(dir.path());
+    for input in [
+        json!({ "command": "ls -A .worktrees/half" }),
+        json!({ "command": "ls", "cwd": ".worktrees/half", "acknowledge_risk": true }),
+        json!({ "command": "rm -r .worktrees/half && mkdir -p .worktrees/half && cd .worktrees/half && ls", "acknowledge_risk": true }),
+        json!({ "command": "true; cd .worktrees/half && ls" }),
+        json!({ "command": "cd ../.. && ls", "cwd": ".worktrees/half" }),
+    ] {
+        let result = RunCommand.call(input.clone(), &ctx).await.unwrap();
+        assert_eq!(result["exit_code"], 0, "{input}: {result}");
+    }
+}
+
 // --- run_command progress test (T11) ---
 
 #[cfg(unix)]

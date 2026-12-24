@@ -3570,6 +3570,46 @@ fn cd_effect(seg: &str, cwd: &Cwd) -> Option<Cwd> {
     })
 }
 
+/// The folder a command works in once its leading `cd`s ran: `start` when it opens with none, `None`
+/// when one goes where this parser cannot follow ([`cd_effect`]).
+///
+/// Only the opening counts. A `cd` further on may enter a folder that an earlier clause makes
+/// (`git worktree add X && cd X`), so what is on disk now says nothing about it. An assignment, an
+/// `export` or a `set` before the `cd` moves nothing and is passed over.
+pub(crate) fn opening_dir(command: &str, start: &Path) -> Option<PathBuf> {
+    let stripped = strip_heredoc_bodies(command);
+    let mut cwd = Cwd::At(start.to_path_buf());
+    for run in split_outside_quotes(&stripped, &["&&", "||", ";", "\n"]) {
+        // A `cd` in a pipeline or in the background runs in a subshell and moves nothing.
+        if split_outside_quotes(&run, SOURCE_GATE_STAGE_SEPARATORS).len() != 1 {
+            break;
+        }
+        if let Some(next) = cd_effect(&run, &cwd) {
+            cwd = next;
+            continue;
+        }
+        let tokens = shell_tokens(&run);
+        let setup = matches!(tokens.first().map(String::as_str), Some("export" | "set"))
+            || (!tokens.is_empty() && tokens.iter().all(|t| is_assignment(t)));
+        if !setup {
+            break;
+        }
+    }
+    match cwd {
+        Cwd::At(dir) => Some(dir),
+        Cwd::Unknown => None,
+    }
+}
+
+/// `NAME=value`, a shell assignment word.
+fn is_assignment(token: &str) -> bool {
+    token.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty()
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
 /// True if `seg` names a source file that lives inside `project_root`, given the
 /// shell's effective `cwd` for this segment.
 ///
@@ -6565,6 +6605,38 @@ mod tests {
         assert!(!is_source_path("README.md"));
         assert!(!is_source_path("Cargo.toml"));
         assert!(!is_source_path("config.json"));
+    }
+
+    #[test]
+    fn opening_dir_follows_the_leading_moves_and_nothing_after_them() {
+        let at = |command: &str| opening_dir(command, Path::new("/p"));
+        for (command, dir) in [
+            ("cd .worktrees/x && cargo test", "/p/.worktrees/x"),
+            ("cd .worktrees/x || exit 1; ls", "/p/.worktrees/x"),
+            ("cd .worktrees/x; cd src\nls", "/p/.worktrees/x/src"),
+            ("cd /q/.worktrees/x && ls", "/q/.worktrees/x"),
+            ("cd '.worktrees/a b' && ls", "/p/.worktrees/a b"),
+            (
+                "export A=1; B=2; set -e\ncd .worktrees/x && ls",
+                "/p/.worktrees/x",
+            ),
+            // The `cd` is not the opening, or moves only a subshell.
+            ("ls", "/p"),
+            (
+                "git worktree add .worktrees/x && cd .worktrees/x && ls",
+                "/p",
+            ),
+            ("rm -rf .worktrees/x; cd .worktrees/x", "/p"),
+            ("A=1 cargo test; cd .worktrees/x", "/p"),
+            ("cd .worktrees/x | cat", "/p"),
+            ("cd .worktrees/x & ls", "/p"),
+            ("cat <<'EOF'\ncd .worktrees/x\nEOF", "/p"),
+        ] {
+            assert_eq!(at(command).as_deref(), Some(Path::new(dir)), "{command}");
+        }
+        for command in ["cd \"$D\" && ls", "cd - && ls", "cd ../.. && ls"] {
+            assert_eq!(at(command), None, "{command}");
+        }
     }
 
     #[test]

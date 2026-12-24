@@ -39,9 +39,34 @@ impl Drop for AbortOnDrop {
 /// `SIGTERM` does not outlive its call by much. The escalation runs on a thread of this process:
 /// if the server exits inside the grace, a group that ignores `SIGTERM` is not killed.
 #[cfg(unix)]
-const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+pub(super) const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Stop a whole process group: `SIGTERM` now, `SIGKILL` after [`KILL_GRACE`] to whatever is still
+/// The grace of a `git worktree add`: on `SIGTERM` git deletes the folder it was filling, thousands
+/// of files, and on a loaded machine that takes longer than [`KILL_GRACE`]. A `SIGKILL` in the middle
+/// leaves files with no working link to the repository, and a build started there takes the main
+/// checkout above it. Git ends when it is done, so only a git that hangs waits this long.
+#[cfg(unix)]
+const WORKTREE_ADD_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// True for a command that names `git worktree add`, wherever it stands in it.
+fn adds_a_worktree(command: &str) -> bool {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"\bgit\b[^\n;|&]*\bworktree\s+add\b").ok())
+        .as_ref()
+        .is_some_and(|re| re.is_match(command))
+}
+
+/// The time the processes of `command` get between `SIGTERM` and `SIGKILL`.
+#[cfg(unix)]
+fn kill_grace(command: &str) -> std::time::Duration {
+    if adds_a_worktree(command) {
+        WORKTREE_ADD_GRACE
+    } else {
+        KILL_GRACE
+    }
+}
+
+/// Stop a whole process group: `SIGTERM` now, `SIGKILL` after `grace` to whatever is still
 /// there. Returns at once; the escalation runs on its own thread, because the caller is a `Drop`
 /// that must not block an executor thread for the grace.
 ///
@@ -49,7 +74,7 @@ const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 /// only while a member is alive. A process group id is not reused while a member exists, so that
 /// `SIGKILL` cannot reach another group.
 #[cfg(unix)]
-pub(super) fn terminate_group(pgid: i32) {
+pub(super) fn terminate_group(pgid: i32, grace: std::time::Duration) {
     // SAFETY: pgid was created with process_group(0), so it names a group this server started;
     // signalling it is safe, and a group that is already gone makes killpg return ESRCH.
     unsafe { libc::killpg(pgid, libc::SIGTERM) };
@@ -57,7 +82,7 @@ pub(super) fn terminate_group(pgid: i32) {
     // on panic: a `Drop` must not use it. Built with `Builder`, a refusal falls back to the old
     // behaviour, `SIGKILL` now, which gives up the grace but never takes the server down.
     let escalate = move || {
-        let deadline = std::time::Instant::now() + KILL_GRACE;
+        let deadline = std::time::Instant::now() + grace;
         while std::time::Instant::now() < deadline {
             // SAFETY: signal 0 only tests that the group exists.
             if unsafe { libc::killpg(pgid, 0) } != 0 {
@@ -84,13 +109,13 @@ pub(super) fn terminate_group(pgid: i32) {
 /// foreground child is spawned without `kill_on_drop`, which would SIGKILL the leader ahead of the
 /// group's SIGTERM, and it reaps the pipeline as well as the shell.
 #[cfg(unix)]
-pub(super) struct PgidKillGuard(pub(super) Option<i32>);
+pub(super) struct PgidKillGuard(pub(super) Option<i32>, pub(super) std::time::Duration);
 
 #[cfg(unix)]
 impl Drop for PgidKillGuard {
     fn drop(&mut self) {
         if let Some(pgid) = self.0 {
-            terminate_group(pgid);
+            terminate_group(pgid, self.1);
         }
     }
 }
@@ -121,6 +146,32 @@ fn resolve_work_dir(root: &Path, cwd_param: Option<&str>) -> anyhow::Result<std:
     } else {
         Ok(root.to_path_buf())
     }
+}
+
+/// Refuse a command that would work in a half-made worktree ([`half_made_worktree`]): in `work_dir`,
+/// or in the folder its leading `cd`s enter. A folder that cannot be told refuses nothing.
+///
+/// [`half_made_worktree`]: crate::util::half_made_worktree::half_made_worktree
+fn refuse_half_made_worktree(command: &str, work_dir: &Path) -> anyhow::Result<()> {
+    let Some(half) = crate::util::path_security::opening_dir(command, work_dir)
+        .and_then(|dir| dir.canonicalize().ok())
+        .and_then(|dir| crate::util::half_made_worktree::half_made_worktree(&dir))
+    else {
+        return Ok(());
+    };
+    let half = half.display();
+    Err(RecoverableError::with_hint(
+        format!(
+            "{half} is no working git worktree (a `git worktree add` cut short leaves such a \
+             folder): a command there can act on the main checkout above it"
+        ),
+        format!(
+            "From the main checkout, look at what the folder holds (`ls -A {half}`). Only if none of \
+             it is somebody's work, delete it and make the worktree again with timeout_secs=240. \
+             acknowledge_risk=true runs the command there as it is."
+        ),
+    )
+    .into())
 }
 
 /// Spawn a detached background command and return immediately.
@@ -653,7 +704,7 @@ pub(super) async fn run_filter_on_capture(
     // `process_group(0)` in the platform builder: the group id is the shell's pid. Armed until the
     // wait completes, so a drop of this future at any await below kills the group.
     #[cfg(unix)]
-    let mut guard = PgidKillGuard(child.id().map(|id| id as i32));
+    let mut guard = PgidKillGuard(child.id().map(|id| id as i32), KILL_GRACE);
     // Dropped with this future, which closes the job and ends the filter's tree.
     #[cfg(windows)]
     let _job_guard = crate::platform::kill_on_close_job(&child);
@@ -771,6 +822,16 @@ pub(crate) async fn run_command_inner(
     notes: &CallNotes,
 ) -> anyhow::Result<Value> {
     use crate::util::path_security::{is_dangerous_command, GuardMode};
+
+    // --- Step 1.5: Half-made worktree gate ---
+    // Before the dangerous-command gate: its `@ack_*` handle replays with `acknowledge_risk`, so a
+    // `git reset --hard` there would reach the main checkout with this reason never shown. A `cwd`
+    // that does not resolve gets its own refusal at step 4.
+    if !buffer_only && !acknowledge_risk {
+        if let Ok(work_dir) = resolve_work_dir(root, cwd_param) {
+            refuse_half_made_worktree(resolved_command, &work_dir)?;
+        }
+    }
 
     // --- Step 2: Dangerous command gate ---
     // Order: (a) acknowledge_risk bypass → (b) pending_ack two-round-trip fallback.
@@ -994,7 +1055,7 @@ pub(crate) async fn run_command_inner(
     // The `PgidKillGuard` is the cancellation lifeline: when the rmcp request is cancelled (user
     // pressed Escape), call_tool_inner drops the tool future, which drops `child_output_fut`
     // and the guard with it, and the guard stops the whole group: `SIGTERM`, then `SIGKILL` after
-    // `KILL_GRACE`. The timeout arm below sends nothing of its own. The foreground child is NOT spawned
+    // `kill_grace`. The timeout arm below sends nothing of its own. The foreground child is NOT spawned
     // with `kill_on_drop(true)`: tokio would SIGKILL the leader first, and an immediate SIGKILL
     // leaves a killed git's lock files (`.git/index.lock`) behind.
     //
@@ -1026,7 +1087,7 @@ pub(crate) async fn run_command_inner(
         // Drop guard: if the future is cancelled, we want the *entire pipeline* stopped — leader
         // and all — not just the shell. Armed here, at spawn, not on the future's first poll, so a
         // future dropped before it ever ran still stops the group it started.
-        let guard = PgidKillGuard(pgid);
+        let guard = PgidKillGuard(pgid, kill_grace(resolved_command));
         let fut: std::pin::Pin<
             Box<dyn std::future::Future<Output = std::io::Result<std::process::Output>> + Send>,
         > = Box::pin(async move {
@@ -1184,7 +1245,7 @@ pub(crate) async fn run_command_inner(
             // The group is already being stopped. `.await` consumed the `Timeout`, so the future
             // that held the child, and the `PgidKillGuard` inside it, was dropped when the await
             // completed, before this arm runs; the guard sent `SIGTERM` (then `SIGKILL` after
-            // `KILL_GRACE`) to the whole group. On Windows the job object ends the tree. Nothing
+            // `kill_grace`) to the whole group. On Windows the job object ends the tree. Nothing
             // is sent from here.
             let next_timeout = timeout_secs.saturating_mul(3).max(300);
             let hint = match classify_slow_command(original_command) {
@@ -1205,6 +1266,15 @@ pub(crate) async fn run_command_inner(
                      instead and returns immediately. For genuinely slow commands, \
                      pass a higher timeout_secs (try {next_timeout}s)."
                 ),
+            };
+            let hint = if adds_a_worktree(original_command) {
+                format!(
+                    "{hint} A `git worktree add` that was cut can leave a half-made folder, and the \
+                     branch of its `-b`. Before you repeat it, run `git worktree list`: delete the \
+                     folder only if it is not listed, and name a branch that exists without `-b`."
+                )
+            } else {
+                hint
             };
             let mut response = json!({
                 "timed_out": true,

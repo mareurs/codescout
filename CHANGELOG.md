@@ -4,6 +4,12 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Fixed — `run_command` no longer acts on the main checkout from a half-made worktree
+
+- **The refusal.** A command whose `cwd`, or whose opening `cd`, is a folder below `.worktrees/` or `.claude/worktrees/` with no working `.git` link is refused. Before, `cargo test` there built the main checkout with no sign of it. `acknowledge_risk: true` runs the command as it is.
+- **The cause.** A `git worktree add` cut by its timeout deletes the folder it was filling. It gets up to 60 s for that instead of 2 s before `SIGKILL`, and its timeout hint says what can be left.
+- **Known limits.** Only an opening `cd` to a literal path is followed. Interactive mode and the file tools do not check the folder.
+
 ### Added — box entries follow their branch across layout moves: `box target`, `box relayout`, `box merge-entry` and a drift guard
 
 - **`codescout box target [--json]`** names the branch finished work merges into: the `target` of table `[branch]` in `.codescout/box/roles.toml`, else the branch `refs/remotes/origin/HEAD` names (the local branch of that name when it exists, else `origin/<name>`), else none. `--json` answers `{"target", "source"}`, the source being `override`, `origin/HEAD` or null. With no target branch, the `box mv` limit, the guard and its notes are off.

@@ -22,7 +22,7 @@ async fn stop_child(child: &mut tokio::process::Child, guard: &mut Guard) {
     #[cfg(unix)]
     {
         if let Some(pgid) = guard.0.take() {
-            super::inner::terminate_group(pgid);
+            super::inner::terminate_group(pgid, guard.1);
             return;
         }
     }
@@ -111,7 +111,8 @@ pub(crate) async fn run_command_interactive(
     // Stops the whole group (not just the shell) when this future ends any way but a natural exit:
     // cancelled at an await, an elicitation error, or a kill site below. Armed at spawn.
     #[cfg(unix)]
-    let mut guard: Guard = super::inner::PgidKillGuard(child.id().map(|id| id as i32));
+    let mut guard: Guard =
+        super::inner::PgidKillGuard(child.id().map(|id| id as i32), super::inner::KILL_GRACE);
     #[cfg(not(unix))]
     let mut guard: Guard = ();
 
