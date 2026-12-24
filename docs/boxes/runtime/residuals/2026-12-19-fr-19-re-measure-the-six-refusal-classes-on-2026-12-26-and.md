@@ -24,3 +24,7 @@ Expected to fall: text form, status word (26 of 39 came from one collection that
 Known gap that will show in the numbers: the MCP route `memory(box=...)` does not read aliases (M-8), so status-word refusals through that route will not fall.
 
 Decision rule for the MCP route (2026-12-20 reading: 15 `memory(box=...)` rows against 140,025 `call:box` rows in one root, none refused for a status word; the refusal lists the statuses `edit` can set, so it costs one turn): on 2026-12-26 count `tool_name=memory` rows with a `box` argument and an `is not a status that box` refusal over the same roots. If they appear in several roots, read `status_aliases` in the core (`box_set` and `box_close_with`, with `promote` and the tests that call them re-checked); otherwise close the point as accepted, and add no line to the tool description (every agent would pay for it).
+
+## Now
+
+Prepared on 2026-12-24 (`6d6b06ddd98735c7c5f485cc70f1ad7e8eb6ceb6`, patch-id `28e2b41beefff82d9cb9f67de70aace3f02725e4`): run `python3 scripts/measure_box_refusals.py --mode fr19 --since '2026-12-19 00:00:00' --redact-private` on or after 2026-12-26. By default the script filters interactive agent sessions (`cc_session_id` non-empty, excluding companion hook `caller`/`door:hook*`, live-probe rows, and external consumer `client_name` labels) and reports the isolated non-agent row totals alongside the six grammar classes, `output_json.notes` repairs, and MCP `memory(box=...)` status-word refusals (`--all-callers` reproduces the unfiltered denominator for baseline comparison).
