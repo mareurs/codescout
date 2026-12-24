@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: doc and librarian are door-only in every project; the staged removal of Project 2 ends
+anchors:
+- src/cli/call.rs#CALLABLE_TOOLS sha256:6db9d6680b0d2e758efd5e3789932b1dfe023a8192b0a0bb0c0d4405f7468340
+closed: 2026-12-24
 created: 2026-12-20
 entry_kind: decision
 log:
 - '2026-12-20 open created codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
+- '2026-12-24 open -> adopted codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 source: 'operator, 2026-12-08: D4 of docs/superpowers/plans/2026-12-08-four-mcp-tools-leave-the-surface.md, built in 83e5e114a. Filed as a box entry on 2026-12-20 from that text.'
-status_since: 2026-12-20
+status_since: 2026-12-24
 when: now
-anchors:
-- src/cli/call.rs#CALLABLE_TOOLS sha256:6db9d6680b0d2e758efd5e3789932b1dfe023a8192b0a0bb0c0d4405f7468340
 ---
 
 **Supersedes:** [[2026-11-18-project-2-goes-in-steps-and-the-door-records-usage-first]]
@@ -29,3 +31,7 @@ anchors:
 **Not carried over:** step 4 (a short form for `get`, `find`, `update` and `create`) and step 5 (the measurement without the builder sessions) of the staged removal. This entry does not say whether either is still wanted.
 
 **Reversible:** neither the plan nor the commit says how it would be undone.
+
+## Closed
+
+Decision in force (`83e5e114a`, plan `docs/superpowers/plans/2026-12-08-four-mcp-tools-leave-the-surface.md` D4): `doc` and `librarian` are door-only in every project. Of the two staged-removal items noted as not carried over, Stage 4's short CLI verbs (`codescout doc find|get|create|update|move|link|graph|state-at`) already shipped in `src/cli/doc.rs` (`docs/superpowers/specs/2026-11-21-door-verbs-short-form-design.md`), and Stage 5's pre-removal MCP baseline measurement is moot now that MCP registration is gone.

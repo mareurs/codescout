@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: exploring
+status: dropped
 title: What each doc action costs in the MCP tool surface, per action and for sets of actions
+closed: 2026-12-24
 created: 2026-11-18
 entry_kind: experiment
 log:
 - '2026-11-18 exploring created codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
+- '2026-12-24 exploring -> dropped codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 source: docs/superpowers/specs/2026-11-17-python-script-runner-design.md
-status_since: 2026-11-18
+status_since: 2026-12-24
 when: now
 ---
 
@@ -145,3 +147,7 @@ for name, S in [('rare-A: calls<=3 in 14d', [a for a in acts if calls.get(a,0)<=
 ```
 
 Run: `codescout call doc --schema > /tmp/doc-schema.json`, then `python3 -I savings.py /tmp/doc-schema.json '{"update":2514,"get":1626,"create":722,"find":584,"delete":258,"append_entry":219,"move":143,"event_create":39,"update_entry":8,"augment":3,"event_list":3,"graph":1,"link":1,"list_stale":1}'`.
+
+## Closed
+
+Obsolete: per-action MCP schema subtraction for partial `doc` hiding is moot after `83e5e114a` removed the entire `doc` tool from MCP and deleted `src/librarian/advertised.rs` (`DOC_HIDDEN`; [[2026-12-20-doc-and-librarian-are-door-only-in-every-project-the-staged]]).

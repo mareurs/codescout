@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: exploring
+status: dropped
 title: Where the advertised-versus-callable split of doc goes, and what else reads the tool name doc
+closed: 2026-12-24
 created: 2026-11-18
 entry_kind: experiment
 log:
 - '2026-11-18 exploring created codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
+- '2026-12-24 exploring -> dropped codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 source: docs/superpowers/specs/2026-11-17-python-script-runner-design.md
-status_since: 2026-11-18
+status_since: 2026-12-24
 when: now
 ---
 
@@ -45,3 +47,7 @@ when: now
 - The 34 matches in `src/prompts/mod.rs`, the 10 in `src/usage/db.rs` and the 12 in `src/librarian/tools/link_scan/resolve.rs` were counted and not read. `src/librarian/classify.rs` has `kind = "doc"` in its default rules; it looks like a file kind and not the tool name, and was not read further.
 - The grep covers `src/`, `scripts/` and the companion plugin on this machine. Another harness, a user's own hook or a script outside these paths is not counted.
 - Nothing was built or run to subtract the actions. The size of the change in `advertised_mcp_tools` is a reading, not a measure.
+
+## Closed
+
+Obsolete: the `advertised_mcp_tools` / `src/librarian/advertised.rs` partial-hiding split scouted here shipped for Step 2 (`1ac4fdc95`) and was deleted in `83e5e114a` when `doc` and `librarian` became door-only in every project ([[2026-12-20-doc-and-librarian-are-door-only-in-every-project-the-staged]]); door write attribution shipped in `0a9becf4a`.

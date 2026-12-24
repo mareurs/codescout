@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: Measure the project 2 baseline without the builder sessions
+closed: 2026-12-24
 created: 2026-11-18
 entry_kind: experiment
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-12-24 open -> dropped codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 source: conversation with the operator, 2026-11-18, session 65d9443f
-status_since: 2026-11-18
+status_since: 2026-12-24
 when: now
 ---
 
@@ -29,3 +31,7 @@ when: now
 4. Run it again after the script path has been available for the window that the decision rule names.
 
 **Not run.** Steps 1 to 3 need options that the verb `measure-usage` does not have today.
+
+## Closed
+
+Obsolete: this unrun experiment gated the start of Project 2's staged `doc`-over-MCP removal, and `83e5e114a` removed `doc` and `librarian` from the MCP surface unconditionally ([[2026-12-20-doc-and-librarian-are-door-only-in-every-project-the-staged]]).
