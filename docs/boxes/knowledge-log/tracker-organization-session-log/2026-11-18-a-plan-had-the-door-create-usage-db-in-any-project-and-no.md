@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: A plan had the door create usage.db in any project, and no test looked at what the door leaves behind
+closed: 2026-12-24
 created: 2026-11-18
 entry_kind: friction
-status_since: 2026-11-18
+log:
+- '2026-12-24 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 ## F-11 — A plan had the door create usage.db in any project, and no test looked at what the door leaves behind
@@ -26,3 +29,7 @@ status_since: 2026-11-18
 **Counterfactual:** without the scout, Task 2 would have passed its own tests and landed.
 
 **Index row:** | F-11 | 2026-11-18 | med | process-gap | mitigated | **A plan had the door create `usage.db` in any project** — the file is ignored here but not in a project where the server never ran, and no test of the plan looked at what the door leaves behind |
+
+## Closed
+
+Swept 2026-12-24: R9 shipped in `src/usage/door.rs` (`record_call` checks `db_root.join(".codescout").join("usage.db").is_file()` and never creates `usage.db` in a project where the server never ran).

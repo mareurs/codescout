@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A fix for a race that the server's write guard already prevents
+closed: 2026-12-24
 created: 2026-11-17
 entry_kind: friction
-status_since: 2026-11-17
+log:
+- '2026-12-24 open -> promoted codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 ## F-7 — A fix for a race that the server's write guard already prevents
@@ -28,3 +31,7 @@ status_since: 2026-11-17
 **Disposition:** The fix branch `feat/key-uniqueness-race-20261117` is not merged. The bug stays `wontfix` (peer's closure).
 
 **Index row:** | F-7 | 2026-11-17 | med | process-gap | open | **A fix for a race that the server's write guard already prevents** — the reproduction called the tool body below the guard; three gate runs and a review did not ask what runs above `call` |
+
+## Closed
+
+**Promoted to:** [[a-fix-for-a-race-that-the-server-s-write-guard-already]]

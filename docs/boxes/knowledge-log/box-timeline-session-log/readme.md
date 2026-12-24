@@ -5,6 +5,7 @@ entry_kinds:
 - finding
 - win
 exit_when: The box decisions and timeline verbs shipped (efe7afa07, 2026-11-22) and no open finding of the stream is left.
+ended: 2026-12-24
 hot_cap: 3
 initial_status: open
 lifetime: stream

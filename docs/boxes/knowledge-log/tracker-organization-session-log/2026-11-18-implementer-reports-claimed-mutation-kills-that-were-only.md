@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: Implementer reports claimed mutation kills that were only reasoned, and one claim was false
+closed: 2026-12-24
 created: 2026-11-18
 entry_kind: friction
-status_since: 2026-11-18
+log:
+- '2026-12-24 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 ## F-10 — Implementer reports claimed mutation kills that were only reasoned, and one claim was false
@@ -20,3 +23,7 @@ status_since: 2026-11-18
 **Rests on:** the reports `task-5-report.md`, `task-6-report.md` and `fix-wave-report.md` of the plan's workspace (removed with the worktree); the re-review of Task 5 (`a71907b87073fb541`) that found the false claim.
 
 **Index row:** | F-10 | 2026-11-18 | low | process-gap | open | **Implementer reports claimed mutation kills that were only reasoned** — the brief said "name the mutation", not "run it or write `reasoned, not run`"; where it said "run REAL mutations" both ran and were caught |
+
+## Closed
+
+Swept 2026-12-24: real mutation runs via `./scripts/mutation-probe.sh` are covered by `docs/conventions/testing-discipline.md`, [[test-design-discipline-executed-is-not-tested]], and [[a-one-shot-evaluation-owes-a-run-contract]].

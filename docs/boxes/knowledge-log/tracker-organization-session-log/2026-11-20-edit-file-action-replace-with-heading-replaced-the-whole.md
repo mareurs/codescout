@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: edit_file action=replace with heading replaced the whole section body, not the text I meant to change
+closed: 2026-12-24
 created: 2026-11-20
 entry_kind: friction
-status_since: 2026-11-20
+log:
+- '2026-12-24 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 ## F-12 — edit_file action=replace with heading replaced the whole section body, not the text I meant to change
@@ -26,3 +29,7 @@ status_since: 2026-11-20
 **Resume:** Open a bug if the result of a section `replace` should report the removed line count. Not filed: the operator asked only to note it.
 
 **Index row:** | F-12 | 2026-11-20 | med | tool-surface | open | **edit_file `replace` with a heading replaced the whole section body (9 bullets for 2)** — result said ok with no removed-line count; seen only in `git diff --stat`; restored from git |
+
+## Closed
+
+Swept 2026-12-24: `src/tools/edit_file/mod.rs` explicitly states `'replace' OVERWRITES the body (heading kept); 'edit' = old_string/new_string inside it`, `2c72c6df0` refuses heading-only wipes without `force=true`, and CAP-18 (`changed_lines` in `src/tools/markdown/edit_markdown.rs`) reports added/removed line counts on every write.

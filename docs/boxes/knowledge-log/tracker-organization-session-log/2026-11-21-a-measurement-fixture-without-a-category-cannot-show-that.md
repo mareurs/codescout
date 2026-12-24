@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'A measurement fixture without a category cannot show that category''s effect: GIT_COMMON_DIR measured as no change on committed files only'
+closed: 2026-12-24
 created: 2026-11-21
 entry_kind: friction
-status_since: 2026-11-21
+log:
+- '2026-12-24 open -> promoted codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 ## F-13 — A measurement fixture without a category cannot show that category's effect: GIT_COMMON_DIR measured as no change on committed files only
@@ -24,3 +27,7 @@ status_since: 2026-11-21
 **Related:** the git spawn audit of the same day found two more production calls with the same exposure; the second measurement used the fuller fixture and found real effects (`docs/issues/archive/2026-11-21-two-production-git-calls-answer-wrongly-and-silently-when-a-git-variable-is-exported.md`).
 
 **Index row:** | F-13 | 2026-11-21 | med | process-gap | open | **A measurement fixture without a category cannot show that category's effect** — `GIT_COMMON_DIR` read as "no change" on a fixture of committed files only; its effect is on untracked files; the brief turned the result into a prohibition and the review found it |
+
+## Closed
+
+**Promoted to:** [[a-measurement-fixture-without-a-category-cannot-show-that]]

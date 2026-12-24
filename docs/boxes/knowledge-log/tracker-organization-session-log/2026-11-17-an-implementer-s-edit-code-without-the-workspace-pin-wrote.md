@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: An implementer's edit_code without the workspace pin wrote into the shared main checkout
+closed: 2026-12-24
 created: 2026-11-17
 entry_kind: friction
-status_since: 2026-11-17
+log:
+- '2026-12-24 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 ## F-8 — An implementer's edit_code without the workspace pin wrote into the shared main checkout
@@ -20,3 +23,7 @@ status_since: 2026-11-17
 **Rests on:** the SDD ledger of the plan (git-ignored, removed with the worktree).
 
 **Index row:** | F-8 | 2026-11-17 | med | process-gap | mitigated | **An implementer's `edit_code` without the workspace pin wrote into the shared main checkout** — the briefs named `activate` and pinning but not that pinning covers the write tools; a `git checkout --` in a shared checkout is the unsafe repair |
+
+## Closed
+
+Swept 2026-12-24: mitigated in dispatch briefs and mechanically enforced by `codescout-companion`'s subagent workspace-pin guard (`claude-plugins:afd8c653`, `claude-plugins:3c423aee`).

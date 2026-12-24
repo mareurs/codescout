@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: mitigated
 title: 'The timeline spec stated two evidence claims that no read supported: cross-box checks already work, and all 7 decisions are open'
+closed: 2026-12-24
 created: 2026-11-22
 entry_kind: finding
-status_since: 2026-11-22
+log:
+- '2026-12-24 open -> mitigated codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 ## F-1 — The timeline spec stated two evidence claims that no read supported: cross-box checks already work, and all 7 decisions are open
@@ -26,3 +29,7 @@ status_since: 2026-11-22
 **Valid:** dated 2026-11-22
 
 **Index row:** | F-1 | 2026-11-22 | med | plan-prose | open | **The timeline spec stated two evidence claims that no read supported** — caught by the Opus builder check |
+
+## Closed
+
+Caught before any plan or code was written: `docs/superpowers/specs/2026-11-22-box-timeline-design.md` D1, D4 and D5 were revised accordingly, and the box `decisions` and `timeline` verbs shipped in `efe7afa07` (2026-11-22).

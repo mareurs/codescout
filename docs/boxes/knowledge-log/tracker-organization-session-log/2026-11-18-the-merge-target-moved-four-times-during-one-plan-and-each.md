@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: The merge target moved four times during one plan, and each move cost a merge and a gate
+closed: 2026-12-24
 created: 2026-11-18
 entry_kind: friction
-status_since: 2026-11-18
+log:
+- '2026-12-24 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-24
 ---
 
 ## F-9 — The merge target moved four times during one plan, and each move cost a merge and a gate
@@ -20,3 +23,7 @@ status_since: 2026-11-18
 **Rests on:** the ledger of the plan (removed with the worktree); `git rev-list --left-right --count experiments...<branch>` at each check; memory `box-pattern-state`.
 
 **Index row:** | F-9 | 2026-11-18 | low | process-gap | open | **The merge target moved four times during one plan, and each move cost a merge and a 10-minute gate** — a green gate covers only the tree it ran on; no rule says when to stop merging the target in |
+
+## Closed
+
+Swept 2026-12-24: resolved by `docs/RELEASE.md` § *The gate runs once per release* and § *Integrating a Branch into a Moving `experiments`* ([[2026-12-20-the-full-gate-runs-once-per-release-on-experiments-a-branch]]).
