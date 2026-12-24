@@ -8,16 +8,17 @@ anchors:
 - src/librarian/tools/mod.rs sha256:cd53094e4a3a94181991c70bb5c9e835896db87ada51d560de712ecc0e997a6e
 - src/tools/guide.rs sha256:350a23d99c9d3b9a8a17915d52b17b51710b14bbd8053e6b845653ffa2e0c2aa
 - src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
-- src/main.rs sha256:3dca179b052eff2f7cf3d9ea16e7fa93ce7b127346af4d03a614d5cd4dcde8ab
-- src/cli/call.rs sha256:adcee295b7ef6f0e436adeeee16a772d142b1a5f90648ba30c88c08767fcc4e9
+- src/main.rs sha256:5254c2f7691390163a4e86cff5ae33bcf3c1c966abaeecaffdc3f2ac4dd89143
+- src/cli/call.rs sha256:a11d0f8ce03e9fc2cf76912b4974146926f28a1de4c1c3cf62a491c64b9987eb
 created: 2026-12-21
 entry_kind: memory
 log:
 - '2026-12-21 in-force created codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-24 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 revisit_by: 2027-03-21
-status_since: 2026-12-23
+status_since: 2026-12-24
 ---
 
 ## Purpose
@@ -60,3 +61,5 @@ The user plans to decrease codescout's MCP tool surface and make the harness lig
 2026-12-21: Checked src/main.rs diff (ea381c757, SIGPIPE default for print-and-exit subcommands); no claim in project-overview changed. Updated architecture topic pointer to [[repo-architecture]].
 
 2026-12-23: Audited `Cargo.toml` (`0.15.0`), `src/server.rs` (`8249fff13`, `de6f615ee`, `ec3fc013c`), `src/librarian/tools/mod.rs` (`1f18709ee` `.gitignore` exact-line remedy wording), `src/main.rs` (`e8299856c` `operator-rules compile --force`, `c9f6f6b16`/`4ce530caa` box `target`/`relayout`/`merge-entry`), and `src/cli/call.rs` (`de6f615ee`, `CALLABLE_TOOLS`/`SERVER_CALLABLE` unchanged): all claims hold.
+
+2026-12-24: Audited `6d6b06ddd` (`src/main.rs` global `--client` door label option and `src/cli/call.rs` `CallRecord` `client_name` forwarding): `CALLABLE_TOOLS`, `SERVER_CALLABLE`, and all CLI/server overview claims hold.
