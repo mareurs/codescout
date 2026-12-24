@@ -78,7 +78,7 @@ pub mod judge;
 #[cfg(test)]
 mod judge_fixtures;
 pub mod layout;
-mod liveness;
+pub(crate) mod liveness;
 mod merge_entry;
 pub mod migrate;
 mod moves;

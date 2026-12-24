@@ -1085,7 +1085,7 @@ fn unwrap_target_token(
     }
 }
 
-fn candidate_removal_labels(target_rel: &str, target_label: &str) -> Vec<String> {
+pub fn candidate_removal_labels(target_rel: &str, target_label: &str) -> Vec<String> {
     let mut labels = vec![target_label.to_owned()];
     for spec in &CORE_RELATIONS {
         if spec.canonical == target_rel {
@@ -1150,6 +1150,7 @@ pub fn validate_and_apply_relations_on_add(
     status: &str,
     body: &str,
     rel_adds: &[(String, String)],
+    overlay_ctx: Option<&super::overlay::OverlayContext>,
 ) -> Result<(String, Vec<String>), Box<FailureWitness>> {
     let custom_relations: BTreeSet<String> = schema.relations.keys().cloned().collect();
     if rel_adds.is_empty() && schema.relations.is_empty() {
@@ -1227,6 +1228,7 @@ pub fn validate_and_apply_relations_on_add(
         &added_pairs,
         None,
         None,
+        overlay_ctx,
     )?;
 
     Ok((new_body, prepared.understood))
@@ -1245,6 +1247,7 @@ pub fn validate_entry_body_on_add(
     status: &str,
     body: &str,
     fields: Option<&serde_json::Value>,
+    overlay_ctx: Option<&super::overlay::OverlayContext>,
 ) -> Result<(), Box<FailureWitness>> {
     let custom_relations: BTreeSet<String> = schema.relations.keys().cloned().collect();
     let full_sim_doc = format!("---\ntitle: t\n---\n\n{body}");
@@ -1275,6 +1278,7 @@ pub fn validate_entry_body_on_add(
         &[],
         fields_obj,
         None,
+        overlay_ctx,
     )
 }
 
@@ -1290,6 +1294,7 @@ pub fn validate_body_rewrite_on_edit(
     status: &str,
     old_body: &str,
     new_body: &str,
+    overlay_ctx: Option<&super::overlay::OverlayContext>,
 ) -> Result<(), Box<FailureWitness>> {
     let custom_relations: BTreeSet<String> = schema.relations.keys().cloned().collect();
     let typed_rels_of = |b: &str| -> Vec<(String, String)> {
@@ -1323,6 +1328,7 @@ pub fn validate_body_rewrite_on_edit(
         &[],
         None,
         Some(&baseline),
+        overlay_ctx,
     )
 }
 
@@ -1338,6 +1344,7 @@ pub fn validate_close_into_in_force(
     kind: &str,
     next_status: &str,
     post_body: &str,
+    overlay_ctx: Option<&super::overlay::OverlayContext>,
 ) -> Result<(), Box<FailureWitness>> {
     let mut kg = load_kg_input(root);
     let baseline = evaluate_kg(&kg).witnesses;
@@ -1354,6 +1361,7 @@ pub fn validate_close_into_in_force(
         &[],
         None,
         Some(&baseline),
+        overlay_ctx,
     )
 }
 
@@ -1372,6 +1380,7 @@ pub fn validate_and_prepare_relations_on_edit(
     updated_fields: Option<&serde_json::Map<String, serde_json::Value>>,
     rel_adds: &[(String, String)],
     rel_removes: &[(String, String)],
+    overlay_ctx: Option<&super::overlay::OverlayContext>,
 ) -> Result<PreparedRelationEdits, Box<FailureWitness>> {
     let custom_relations: BTreeSet<String> = schema.relations.keys().cloned().collect();
     let has_field_updates = updated_fields.is_some_and(|m| !m.is_empty());
@@ -1506,6 +1515,7 @@ pub fn validate_and_prepare_relations_on_edit(
         &added_pairs,
         updated_fields,
         Some(&baseline),
+        overlay_ctx,
     )?;
 
     Ok(prepared)
@@ -1525,11 +1535,51 @@ fn check_simulated_kg(
     added_pairs: &[(String, String, String)],
     updated_fields: Option<&serde_json::Map<String, serde_json::Value>>,
     baseline: Option<&[FailureWitness]>,
+    overlay_ctx: Option<&super::overlay::OverlayContext>,
 ) -> Result<(), Box<FailureWitness>> {
     let own_repo = read_door::for_project(root)
         .text(&root.join(REPO_FILE_REL))
         .ok()
         .and_then(|t| repo_name::parse_text(&t).ok());
+
+    // Seed active sibling-worktree `overlay_decision` keys so write-time `--status proposed
+    // --conflicts-with <sibling_key>` and `--distinct-from <sibling_key>` remedies resolve
+    // cleanly before the sibling worktree merges.
+    let default_overlay;
+    let eff_overlay = match overlay_ctx {
+        Some(ctx) => ctx,
+        None => {
+            default_overlay = super::overlay::OverlayContext::from_env();
+            &default_overlay
+        }
+    };
+    for sib in super::overlay::active_sibling_decisions_readonly(root, eff_overlay) {
+        if !kg.docs.iter().any(|d| d.key == sib.entry_key) {
+            let leaf = sib
+                .box_key
+                .rsplit('/')
+                .next()
+                .unwrap_or(&sib.box_key)
+                .to_owned();
+            kg.docs.push(DocFact {
+                key: sib.entry_key.clone(),
+                has_key: true,
+                rel_path: format!("docs/boxes/{}/{}.md", sib.box_key, sib.entry_key),
+                title: sib.title,
+                collection: Some(sib.box_key),
+                collection_leaf: Some(leaf),
+                doc_kind: "entry".to_owned(),
+                entry_kind: Some(sib.entry_kind.clone()),
+                type_name: core_type_of_kind(&sib.entry_kind),
+                status: sib.status,
+                status_class: Some(StatusClass::Open),
+                archived: false,
+                live: true,
+                is_judged: true,
+            });
+        }
+    }
+
     let valid_keys: BTreeSet<String> = kg
         .docs
         .iter()
@@ -1816,6 +1866,37 @@ pub fn check_judged_anchor_clashes(
     distinct_from: &[String],
     superseded_keys: &[&str],
 ) -> Vec<JudgedAnchorClash> {
+    check_judged_anchor_clashes_with_overlay(
+        root,
+        my_collection,
+        my_schema,
+        my_key,
+        my_kind,
+        my_status,
+        my_anchors,
+        my_body,
+        distinct_from,
+        superseded_keys,
+        None,
+    )
+}
+
+/// [`check_judged_anchor_clashes`] with an optional explicit [`super::overlay::OverlayContext`]
+/// for inspecting unmerged sibling-worktree `overlay_decision` rows.
+#[allow(clippy::too_many_arguments)]
+pub fn check_judged_anchor_clashes_with_overlay(
+    root: &Path,
+    my_collection: &str,
+    my_schema: &CollectionSchema,
+    my_key: Option<&str>,
+    my_kind: &str,
+    my_status: &str,
+    my_anchors: &[String],
+    my_body: &str,
+    distinct_from: &[String],
+    superseded_keys: &[&str],
+    overlay_ctx: Option<&super::overlay::OverlayContext>,
+) -> Vec<JudgedAnchorClash> {
     if my_anchors.is_empty() || !my_schema.judged().contains(&my_kind) {
         return Vec::new();
     }
@@ -1943,23 +2024,114 @@ pub fn check_judged_anchor_clashes(
             });
         }
     }
+
+    // Also inspect active `in_force` `overlay_decision` rows from OTHER live worktrees of the same
+    // repository (`row.worktree_root != current_worktree_root`, where `row.worktree_root` still
+    // exists on disk and `entry_key` is not already superseded/ended locally).
+    let default_overlay;
+    let eff_overlay = match overlay_ctx {
+        Some(ctx) => ctx,
+        None => {
+            default_overlay = super::overlay::OverlayContext::from_env();
+            &default_overlay
+        }
+    };
+    let local_docs_by_key: BTreeMap<&str, &DocFact> = kg
+        .docs
+        .iter()
+        .filter(|d| d.has_key)
+        .map(|d| (d.key.as_str(), d))
+        .collect();
+    for sib in super::overlay::active_sibling_decisions_readonly(root, eff_overlay) {
+        if !crate::librarian::lifecycle::timeline::is_in_force_status(&sib.status) {
+            continue;
+        }
+        if my_key == Some(sib.entry_key.as_str()) || exempt.contains(&sib.entry_key) {
+            continue;
+        }
+        if my_key.is_some_and(|mk| sib.distinct_from.iter().any(|d| d == mk)) {
+            continue;
+        }
+        if my_status == "proposed"
+            && (conflicts_declared.contains(&sib.entry_key)
+                || my_key.is_some_and(|mk| sib.conflicts_with.iter().any(|c| c == mk)))
+        {
+            continue;
+        }
+        if sib.box_key == my_collection && shares_same_box {
+            continue;
+        }
+        if let Some(local_doc) = local_docs_by_key.get(sib.entry_key.as_str()) {
+            // Skip if already ended/superseded locally or already checked as in-force locally.
+            if (!local_doc.live
+                && !crate::librarian::lifecycle::timeline::is_in_force_status(&local_doc.status))
+                || crate::librarian::lifecycle::timeline::is_in_force_status(&local_doc.status)
+            {
+                continue;
+            }
+        }
+        if clashes.iter().any(|c| c.key == sib.entry_key) {
+            continue;
+        }
+        let mut shared = Vec::new();
+        for held_raw in &sib.anchors {
+            let (hp, hf) = split_anchor_for_overlap(held_raw);
+            let held_display = match &hf {
+                Some(frag) => format!("{hp}#{frag}"),
+                None => hp.clone(),
+            };
+            let overlaps = parsed_mine
+                .iter()
+                .any(|(mp, mf, _)| *mp == hp && (mf.is_none() || hf.is_none() || *mf == hf));
+            if overlaps && !shared.contains(&held_display) {
+                shared.push(held_display);
+            }
+        }
+        if !shared.is_empty() {
+            clashes.push(JudgedAnchorClash {
+                key: sib.entry_key,
+                collection: sib.box_key,
+                entry_kind: Some(sib.entry_kind),
+                title: sib.title,
+                anchors: shared,
+            });
+        }
+    }
+
     clashes
 }
 
 /// Splice `**Relates to:** [[<key>]]` into `body` for every key in `distinct_from` that resolves in
-/// the repository KG (preserving orthogonal-anchor provenance across later `reaffirm` and `edit`
-/// calls per § 6.2.1). Leaves `body` unchanged if `distinct_from` is empty or cannot splice.
-pub fn splice_distinct_from_relations(root: &Path, body: &str, distinct_from: &[String]) -> String {
+/// the repository KG or active sibling-worktree `overlay_decision` rows (preserving
+/// orthogonal-anchor provenance across later `reaffirm` and `edit` calls per § 6.2.1). Leaves
+/// `body` unchanged if `distinct_from` is empty or cannot splice.
+pub fn splice_distinct_from_relations(
+    root: &Path,
+    body: &str,
+    distinct_from: &[String],
+    overlay_ctx: Option<&super::overlay::OverlayContext>,
+) -> String {
     if distinct_from.is_empty() {
         return body.to_owned();
     }
     let kg = load_kg_input(root);
-    let valid_keys: BTreeSet<&str> = kg
+    let mut valid_keys: BTreeSet<String> = kg
         .docs
         .iter()
         .filter(|d| d.has_key)
-        .map(|d| d.key.as_str())
+        .map(|d| d.key.clone())
         .collect();
+    let default_overlay;
+    let eff_overlay = match overlay_ctx {
+        Some(ctx) => ctx,
+        None => {
+            default_overlay = super::overlay::OverlayContext::from_env();
+            &default_overlay
+        }
+    };
+    for sib in super::overlay::active_sibling_decisions_readonly(root, eff_overlay) {
+        valid_keys.insert(sib.entry_key);
+    }
     let mut edits = PreparedRelationEdits::default();
     for raw in distinct_from {
         let bare = raw

@@ -77,6 +77,212 @@ pub trait DocDoor: Send + Sync {
         )
         .into())
     }
+
+    /// Optional explicit `overlay.db` runtime context (session ID, resident root, liveness probe,
+    /// timestamp). When `None`, callers resolve from the CLI/MCP edge (`OverlayContext::from_env`).
+    fn overlay_context(&self) -> Option<crate::librarian::kg::overlay::OverlayContext> {
+        None
+    }
+}
+
+pub(super) fn door_overlay_ctx(
+    door: &dyn DocDoor,
+) -> crate::librarian::kg::overlay::OverlayContext {
+    door.overlay_context()
+        .unwrap_or_else(crate::librarian::kg::overlay::OverlayContext::from_env)
+}
+
+fn extract_canonical_relation_keys(
+    body: &str,
+    custom_relations: &std::collections::BTreeSet<String>,
+    canonical: &str,
+) -> Vec<String> {
+    let full_doc = format!("---\ntitle: t\n---\n\n{body}");
+    let mut out = Vec::new();
+    for r in crate::librarian::lifecycle::relations::relations_outside_events(&full_doc) {
+        let Some(res) =
+            crate::librarian::kg::ontology::classify_relation_label(&r.label, custom_relations)
+        else {
+            continue;
+        };
+        if res.canonical_rel != canonical {
+            continue;
+        }
+        if let crate::librarian::identity::grammar::Reference::File { repo: None, key }
+        | crate::librarian::identity::grammar::Reference::Entry {
+            repo: None, key, ..
+        } = r.reference
+        {
+            let k = key.as_str().to_owned();
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn extract_conflicts_with_keys(
+    body: &str,
+    custom_relations: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    extract_canonical_relation_keys(body, custom_relations, "conflicts_with")
+}
+
+pub(super) fn extract_relates_to_keys(
+    body: &str,
+    custom_relations: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    extract_canonical_relation_keys(body, custom_relations, "relates_to")
+}
+
+pub(super) fn merge_distinct_keys(
+    body: &str,
+    custom_relations: &std::collections::BTreeSet<String>,
+    explicit_distinct: &[String],
+) -> Vec<String> {
+    let mut out = extract_relates_to_keys(body, custom_relations);
+    for raw in explicit_distinct {
+        let bare = raw
+            .trim()
+            .strip_prefix("[[")
+            .and_then(|r| r.strip_suffix("]]"))
+            .unwrap_or(raw.trim());
+        if !bare.is_empty() && !out.iter().any(|k| k == bare) {
+            out.push(bare.to_owned());
+        }
+    }
+    out
+}
+
+fn local_taken_holder_session(root: &Path, entry_path: &Path) -> Option<String> {
+    let raw = crate::librarian::read_door::for_project(root)
+        .text(entry_path)
+        .ok()?;
+    let (fm_opt, _) = crate::markdown::frontmatter::parse(&raw).ok()?;
+    let fm = fm_opt?;
+    let meta = crate::librarian::lifecycle::entry::parse_entry(&fm).ok()?;
+    for item in meta.log.iter().rev() {
+        let moved_to_taken = match &item.event {
+            crate::librarian::lifecycle::log::LogEvent::Changed { to, .. }
+            | crate::librarian::lifecycle::log::LogEvent::Confirmed { status: to } => to == "taken",
+            _ => false,
+        };
+        if moved_to_taken {
+            if let Some(id) = item.actor.strip_prefix("codescout:") {
+                if !id.is_empty() && id != "anonymous" {
+                    return Some(id.to_owned());
+                }
+            }
+        }
+    }
+    if let Some(s) = meta.fields.get("session").and_then(Value::as_str) {
+        let t = s.trim();
+        if !t.is_empty() && t != "anonymous" {
+            return Some(t.to_owned());
+        }
+    }
+    if let Some(arr) = meta.fields.get("sessions").and_then(Value::as_array) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                let t = s.trim();
+                if !t.is_empty() && t != "anonymous" {
+                    return Some(t.to_owned());
+                }
+            }
+        }
+    }
+    for item in &meta.log {
+        if matches!(
+            item.event,
+            crate::librarian::lifecycle::log::LogEvent::Created { .. }
+        ) {
+            if let Some(id) = item.actor.strip_prefix("codescout:") {
+                if !id.is_empty() && id != "anonymous" {
+                    return Some(id.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn check_double_take_gate(
+    door: &dyn DocDoor,
+    bx: &BoxInfo,
+    box_addr: &str,
+    entry: &Entry,
+    entry_key: &str,
+    overlay_ctx: &crate::librarian::kg::overlay::OverlayContext,
+    force: bool,
+) -> Result<()> {
+    if force {
+        return Ok(());
+    }
+    let caller_sid = overlay_ctx.caller_session().trim();
+    let caller_wt = crate::librarian::kg::overlay::resolve_location(
+        door.root(),
+        overlay_ctx.resident_root.as_deref(),
+    )
+    .map(|l| l.worktree_root)
+    .unwrap_or_else(|| door.root().display().to_string());
+
+    let mut conflict_holder: Option<(String, String)> = None;
+    if let Some(claim) = crate::librarian::kg::overlay::find_active_claim_readonly(
+        door.root(),
+        entry_key,
+        overlay_ctx,
+    ) {
+        let claim_sid = claim.session_id.trim();
+        let is_other = if !claim_sid.is_empty() && !caller_sid.is_empty() {
+            claim_sid != caller_sid
+        } else {
+            claim_sid != caller_sid || (!caller_wt.is_empty() && claim.worktree_root != caller_wt)
+        };
+        if is_other {
+            conflict_holder = Some((claim.session_id, claim.worktree_root));
+        }
+    }
+    if conflict_holder.is_none() && entry.status == "taken" {
+        if let Some(local_sid) = local_taken_holder_session(door.root(), Path::new(&entry.path)) {
+            if local_sid != caller_sid
+                && matches!(
+                    (overlay_ctx.liveness)(&local_sid),
+                    crate::librarian::kg::overlay::OverlayLiveness::Live
+                )
+            {
+                conflict_holder = Some((local_sid, caller_wt));
+            }
+        }
+    }
+
+    let Some((holder_session, holder_worktree)) = conflict_holder else {
+        return Ok(());
+    };
+    let holder_short = if holder_session.trim().is_empty() {
+        "anonymous".to_owned()
+    } else {
+        crate::librarian::lifecycle::resident::short_session_label(holder_session.trim())
+    };
+    let core_defs = crate::librarian::lifecycle::types::core_types();
+    let has_natural_take = bx.schema.types.iter().any(|t_name| {
+        core_defs.iter().any(|def| {
+            &def.name == t_name && def.verbs.get("take").map(String::as_str) == Some("taken")
+        })
+    });
+    let reclaim_cmd = if has_natural_take {
+        format!("codescout box {box_addr} take {entry_key} --force")
+    } else {
+        format!("codescout box {box_addr} edit {entry_key} --status taken --force")
+    };
+    Err(refuse(
+        format!(
+            "`{entry_key}` is already taken by live session `{holder_short}` in worktree `{holder_worktree}`"
+        ),
+        format!(
+            "pick another ready item (`codescout box {box_addr} list --ready`), or reclaim this claim with `{reclaim_cmd}`"
+        ),
+    ))
 }
 
 /// A linked git worktree and the main checkout it belongs to, as [`linked_worktree`] finds them.
@@ -286,8 +492,9 @@ pub(crate) async fn file_entry_in(
         .collection_dir
         .strip_prefix("docs/boxes/")
         .unwrap_or(&bx.key);
+    let overlay_ctx = door_overlay_ctx(door);
     let (mut clashes, related) = near_entries(&bx, &kind, effective_status, entry, ctx);
-    for c in crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+    for c in crate::librarian::kg::hydrate::check_judged_anchor_clashes_with_overlay(
         door.root(),
         box_addr,
         &bx.schema,
@@ -298,6 +505,7 @@ pub(crate) async fn file_entry_in(
         entry.body,
         ctx.distinct_from,
         &[],
+        Some(&overlay_ctx),
     ) {
         if !clashes.iter().any(|m| m.key == c.key) {
             clashes.push(NearMatch {
@@ -346,6 +554,7 @@ pub(crate) async fn file_entry_in(
         effective_status,
         entry.body,
         entry.fields,
+        Some(&overlay_ctx),
     ) {
         let (reason, hint) = witness.to_reason_and_hint();
         return Err(refuse(reason, hint));
@@ -355,6 +564,7 @@ pub(crate) async fn file_entry_in(
             door.root(),
             entry.body,
             ctx.distinct_from,
+            Some(&overlay_ctx),
         );
         if bx.entry_cap.is_none_or(|cap| {
             s.trim().len() <= cap as usize || entry.body.trim().len() > cap as usize
@@ -440,7 +650,7 @@ pub(crate) async fn file_entry_in(
             }
         }
     }
-    let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist(
+    let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist_with_overlay(
         door.root(),
         &crate::librarian::kg::shortlist::ShortlistQuery {
             self_collection: box_addr,
@@ -452,8 +662,45 @@ pub(crate) async fn file_entry_in(
             anchors: ctx.anchors,
             exclude_keys: &exclude_keys,
         },
+        Some(&overlay_ctx),
     );
     shortlist.attach_json(&mut created);
+
+    if effective_status == "taken" {
+        let _ = crate::librarian::kg::overlay::upsert_claim(
+            door.root(),
+            &self_key,
+            box_addr,
+            effective_entry.title,
+            &overlay_ctx,
+        );
+    }
+    let is_judged_kind = bx.schema.judged().contains(&kind.as_str());
+    let status_is_live_judged = !matches!(effective_status, "dropped" | "superseded" | "promoted")
+        && (bx.statuses.get(effective_status).map(String::as_str) != Some("terminal")
+            || crate::librarian::lifecycle::timeline::is_in_force_status(effective_status));
+    if is_judged_kind && status_is_live_judged {
+        let custom_rels: std::collections::BTreeSet<String> =
+            bx.schema.relations.keys().cloned().collect();
+        let conflicts = extract_conflicts_with_keys(effective_entry.body, &custom_rels);
+        let merged_distinct =
+            merge_distinct_keys(effective_entry.body, &custom_rels, ctx.distinct_from);
+        let _ = crate::librarian::kg::overlay::upsert_decision(
+            door.root(),
+            &crate::librarian::kg::overlay::UpsertDecision {
+                entry_key: &self_key,
+                box_key: box_addr,
+                entry_kind: &kind,
+                status: effective_status,
+                title: effective_entry.title,
+                anchors: ctx.anchors,
+                conflicts_with: &conflicts,
+                distinct_from: &merged_distinct,
+            },
+            &overlay_ctx,
+        );
+    }
+
     Ok(created)
 }
 
@@ -1667,6 +1914,7 @@ pub(crate) async fn box_rewrite_with_distinct(
     let entry_kind_for_closure = entry_kind.clone();
     let entry_anchors_for_closure = entry_anchors.clone();
     let distinct_for_closure = distinct_owned.clone();
+    let overlay_for_closure = door_overlay_ctx(door);
     let mut final_body = String::new();
     let bytes = rewrite(door, &bx, &entry, None, |body| {
         let mut next = change(body)?;
@@ -1675,6 +1923,7 @@ pub(crate) async fn box_rewrite_with_distinct(
                 &root,
                 &next,
                 &distinct_for_closure,
+                Some(&overlay_for_closure),
             );
             if bx
                 .entry_cap
@@ -1684,7 +1933,7 @@ pub(crate) async fn box_rewrite_with_distinct(
             }
         }
         if is_live {
-            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes_with_overlay(
                 &root,
                 &box_addr_for_closure,
                 &schema_for_closure,
@@ -1695,6 +1944,7 @@ pub(crate) async fn box_rewrite_with_distinct(
                 &next,
                 &distinct_for_closure,
                 &[],
+                Some(&overlay_for_closure),
             );
             if !clashes.is_empty() {
                 let matches = clashes
@@ -1727,6 +1977,7 @@ pub(crate) async fn box_rewrite_with_distinct(
                 &entry_status,
                 body,
                 &next,
+                Some(&overlay_for_closure),
             ) {
                 let (reason, hint) = witness.to_reason_and_hint();
                 return Err(refuse(reason, hint));
@@ -1737,26 +1988,50 @@ pub(crate) async fn box_rewrite_with_distinct(
     })
     .await?;
     let mut out = written(&bx, &entry, Some(bytes));
+    let overlay_ctx = door_overlay_ctx(door);
     if is_live {
         let entry_rel = Path::new(&entry.path)
             .strip_prefix(door.root())
             .ok()
             .map(crate::util::fs::to_forward_slash);
-        let exclude: std::collections::BTreeSet<String> = distinct_owned.into_iter().collect();
-        let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist(
+        let exclude: std::collections::BTreeSet<String> = distinct_owned.iter().cloned().collect();
+        let is_judged_kind = schema.judged().contains(&entry_kind.as_str());
+        let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist_with_overlay(
             door.root(),
             &crate::librarian::kg::shortlist::ShortlistQuery {
                 self_collection: &box_addr,
                 self_key: &entry_key,
                 self_rel_path: entry_rel.as_deref(),
-                self_is_judged: schema.judged().contains(&entry_kind.as_str()),
+                self_is_judged: is_judged_kind,
                 title: &entry.title,
                 body: &final_body,
                 anchors: &entry_anchors,
                 exclude_keys: &exclude,
             },
+            Some(&overlay_ctx),
         );
         shortlist.attach_json(&mut out);
+        if is_judged_kind && !matches!(entry.status.as_str(), "dropped" | "superseded" | "promoted")
+        {
+            let custom_rels: std::collections::BTreeSet<String> =
+                schema.relations.keys().cloned().collect();
+            let conflicts = extract_conflicts_with_keys(&final_body, &custom_rels);
+            let merged_distinct = merge_distinct_keys(&final_body, &custom_rels, &distinct_owned);
+            let _ = crate::librarian::kg::overlay::upsert_decision(
+                door.root(),
+                &crate::librarian::kg::overlay::UpsertDecision {
+                    entry_key: &entry_key,
+                    box_key: &box_addr,
+                    entry_kind: &entry_kind,
+                    status: &entry.status,
+                    title: &entry.title,
+                    anchors: &entry_anchors,
+                    conflicts_with: &conflicts,
+                    distinct_from: &merged_distinct,
+                },
+                &overlay_ctx,
+            );
+        }
     }
     Ok(out)
 }
@@ -1772,6 +2047,7 @@ pub(crate) async fn box_rewrite_with_distinct(
 /// a terminal one), for an entry that is not closed; `doc(update)` logs the move, or `<status>
 /// confirmed` when the entry has that status already, and a blocked status also needs its
 /// `revisit_by`. The set is one write: a refusal of any part writes nothing.
+#[cfg(test)]
 pub(crate) async fn box_set(
     door: &dyn DocDoor,
     box_key: &str,
@@ -1781,59 +2057,41 @@ pub(crate) async fn box_set(
     status: Option<&str>,
     planned: &[PlannedFile],
 ) -> Result<Value> {
-    box_set_with_tags(door, box_key, subject, title, fields, status, None, planned).await
-}
-
-/// [`box_set`] that also replaces the entry's `tags` with `tags` when it is `Some`: the caller has
-/// the entry's current tags and gives the whole list that results, so the write is still one update.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn box_set_with_tags(
-    door: &dyn DocDoor,
-    box_key: &str,
-    subject: &str,
-    title: Option<&str>,
-    fields: &serde_json::Map<String, Value>,
-    status: Option<&str>,
-    tags: Option<&[String]>,
-    planned: &[PlannedFile],
-) -> Result<Value> {
-    box_set_with_tags_and_relations(
-        door, box_key, subject, title, fields, status, tags, None, planned,
+    box_set_with_force(
+        door, box_key, subject, title, fields, status, planned, false,
     )
     .await
 }
 
-/// [`box_set_with_tags`] that also applies structural `## Relations` edits (`--rel` / `--unrel`)
-/// in the same single atomic `doc(update)` call.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn box_set_with_tags_and_relations(
+pub(crate) async fn box_set_with_force(
     door: &dyn DocDoor,
     box_key: &str,
     subject: &str,
     title: Option<&str>,
     fields: &serde_json::Map<String, Value>,
     status: Option<&str>,
-    tags: Option<&[String]>,
-    relations: Option<&crate::librarian::kg::hydrate::PreparedRelationEdits>,
     planned: &[PlannedFile],
+    force: bool,
 ) -> Result<Value> {
-    box_set_with_tags_relations_and_distinct(
+    box_set_with_tags_relations_distinct_and_force(
         door,
         box_key,
         subject,
         title,
         fields,
         status,
-        tags,
-        relations,
+        None,
+        None,
         &[],
         planned,
+        force,
     )
     .await
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn box_set_with_tags_relations_and_distinct(
+pub(crate) async fn box_set_with_tags_relations_distinct_and_force(
     door: &dyn DocDoor,
     box_key: &str,
     subject: &str,
@@ -1844,6 +2102,7 @@ pub(crate) async fn box_set_with_tags_relations_and_distinct(
     relations: Option<&crate::librarian::kg::hydrate::PreparedRelationEdits>,
     distinct_from: &[String],
     planned: &[PlannedFile],
+    force: bool,
 ) -> Result<Value> {
     let has_relations = relations.is_some_and(|r| !r.adds.is_empty() || !r.removes.is_empty())
         || !distinct_from.is_empty();
@@ -1921,6 +2180,7 @@ pub(crate) async fn box_set_with_tags_relations_and_distinct(
         }
     }
 
+    let overlay_ctx = door_overlay_ctx(door);
     let mut new_body_opt: Option<String> = None;
     let mut new_bytes: Option<usize> = None;
     let wants_rel_edit = relations.is_some_and(|r| !r.adds.is_empty() || !r.removes.is_empty())
@@ -1969,6 +2229,7 @@ pub(crate) async fn box_set_with_tags_relations_and_distinct(
                 door.root(),
                 &spliced,
                 distinct_from,
+                Some(&overlay_ctx),
             );
         }
         let len = spliced.trim().len();
@@ -1994,6 +2255,9 @@ pub(crate) async fn box_set_with_tags_relations_and_distinct(
         .strip_prefix("docs/boxes/")
         .unwrap_or(&bx.key);
     let entry_key = entry_key_of(&entry.path);
+    if status == Some("taken") {
+        check_double_take_gate(door, &bx, box_addr, &entry, &entry_key, &overlay_ctx, force)?;
+    }
     let next_status = status.unwrap_or(entry.status.as_str());
     let next_is_live = bx.statuses.get(next_status).map(String::as_str) != Some("terminal");
     let disk_body = || -> String {
@@ -2009,7 +2273,7 @@ pub(crate) async fn box_set_with_tags_relations_and_distinct(
     };
     let effective_body_for_checks = new_body_opt.clone().unwrap_or_else(disk_body);
     if next_is_live && !entry.anchor_targets.is_empty() {
-        let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+        let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes_with_overlay(
             door.root(),
             box_addr,
             &bx.schema,
@@ -2020,6 +2284,7 @@ pub(crate) async fn box_set_with_tags_relations_and_distinct(
             &effective_body_for_checks,
             distinct_from,
             &[],
+            Some(&overlay_ctx),
         );
         if !clashes.is_empty() {
             let matches = clashes
@@ -2115,24 +2380,97 @@ pub(crate) async fn box_set_with_tags_relations_and_distinct(
     if !all_understood.is_empty() {
         answer["understood"] = json!(all_understood);
     }
+    let effective_title = title.unwrap_or(&entry.title);
+    let should_upsert_claim = if status == Some("taken") {
+        true
+    } else if next_status == "taken" {
+        let caller_sid = overlay_ctx.caller_session().trim();
+        let caller_wt = crate::librarian::kg::overlay::resolve_location(
+            door.root(),
+            overlay_ctx.resident_root.as_deref(),
+        )
+        .map(|l| l.worktree_root)
+        .unwrap_or_else(|| door.root().display().to_string());
+        crate::librarian::kg::overlay::find_active_claim_readonly(
+            door.root(),
+            &entry_key,
+            &overlay_ctx,
+        )
+        .is_some_and(|claim| {
+            let claim_sid = claim.session_id.trim();
+            let is_other = if !claim_sid.is_empty() && !caller_sid.is_empty() {
+                claim_sid != caller_sid
+            } else {
+                claim_sid != caller_sid
+                    || (!caller_wt.is_empty() && claim.worktree_root != caller_wt)
+            };
+            !is_other
+        })
+    } else {
+        false
+    };
+    if should_upsert_claim {
+        let _ = crate::librarian::kg::overlay::upsert_claim(
+            door.root(),
+            &entry_key,
+            box_addr,
+            effective_title,
+            &overlay_ctx,
+        );
+    } else if entry.status == "taken" && next_status != "taken" {
+        let _ = crate::librarian::kg::overlay::remove_claim(door.root(), &entry_key, &overlay_ctx);
+    }
+
+    let is_judged_kind = bx.schema.judged().contains(&entry.kind.as_str());
+    if is_judged_kind {
+        if next_is_live && !matches!(next_status, "dropped" | "superseded" | "promoted") {
+            let custom_rels: std::collections::BTreeSet<String> =
+                bx.schema.relations.keys().cloned().collect();
+            let conflicts = extract_conflicts_with_keys(&effective_body_for_checks, &custom_rels);
+            let merged_distinct =
+                merge_distinct_keys(&effective_body_for_checks, &custom_rels, distinct_from);
+            let _ = crate::librarian::kg::overlay::upsert_decision(
+                door.root(),
+                &crate::librarian::kg::overlay::UpsertDecision {
+                    entry_key: &entry_key,
+                    box_key: box_addr,
+                    entry_kind: &entry.kind,
+                    status: next_status,
+                    title: effective_title,
+                    anchors: &entry.anchor_targets,
+                    conflicts_with: &conflicts,
+                    distinct_from: &merged_distinct,
+                },
+                &overlay_ctx,
+            );
+        } else {
+            let _ = crate::librarian::kg::overlay::remove_decision(
+                door.root(),
+                &entry_key,
+                &overlay_ctx,
+            );
+        }
+    }
+
     if next_is_live {
         let entry_rel = Path::new(&entry.path)
             .strip_prefix(door.root())
             .ok()
             .map(crate::util::fs::to_forward_slash);
         let exclude: std::collections::BTreeSet<String> = distinct_from.iter().cloned().collect();
-        let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist(
+        let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist_with_overlay(
             door.root(),
             &crate::librarian::kg::shortlist::ShortlistQuery {
                 self_collection: box_addr,
                 self_key: &entry_key,
                 self_rel_path: entry_rel.as_deref(),
-                self_is_judged: bx.schema.judged().contains(&entry.kind.as_str()),
-                title: title.unwrap_or(&entry.title),
+                self_is_judged: is_judged_kind,
+                title: effective_title,
                 body: &effective_body_for_checks,
                 anchors: &entry.anchor_targets,
                 exclude_keys: &exclude,
             },
+            Some(&overlay_ctx),
         );
         shortlist.attach_json(&mut answer);
     }
@@ -2327,6 +2665,9 @@ pub(crate) async fn box_close_with(
     let can_supersede_in_box = bx.entry_kinds.iter().any(|k| k == "decision")
         && bx.statuses.get("superseded").map(String::as_str) == Some("terminal");
     let has_proposed = bx.statuses.contains_key("proposed");
+    let overlay_ctx = door_overlay_ctx(door);
+    let overlay_for_closure = overlay_ctx.clone();
+    let mut closed_body = String::new();
     let bytes = rewrite(door, &bx, &entry, Some(status), |body| {
         let post_body = match content {
             Some(content) => {
@@ -2335,7 +2676,7 @@ pub(crate) async fn box_close_with(
             None => body.to_string(),
         };
         if closes_into_in_force {
-            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes_with_overlay(
                 &root,
                 &box_addr,
                 &bx.schema,
@@ -2346,6 +2687,7 @@ pub(crate) async fn box_close_with(
                 &post_body,
                 &[],
                 &[],
+                Some(&overlay_for_closure),
             );
             if !clashes.is_empty() {
                 let matches = clashes
@@ -2377,14 +2719,45 @@ pub(crate) async fn box_close_with(
                 &entry.kind,
                 status,
                 &post_body,
+                Some(&overlay_for_closure),
             ) {
                 let (reason, hint) = witness.to_reason_and_hint();
                 return Err(refuse(reason, hint));
             }
         }
+        closed_body = post_body.clone();
         Ok(post_body)
     })
     .await?;
+    let _ = crate::librarian::kg::overlay::remove_claim(door.root(), &entry_key, &overlay_ctx);
+    if bx.schema.judged().contains(&entry.kind.as_str()) {
+        if closes_into_in_force {
+            let custom_rels: std::collections::BTreeSet<String> =
+                bx.schema.relations.keys().cloned().collect();
+            let conflicts = extract_conflicts_with_keys(&closed_body, &custom_rels);
+            let merged_distinct = merge_distinct_keys(&closed_body, &custom_rels, &[]);
+            let _ = crate::librarian::kg::overlay::upsert_decision(
+                door.root(),
+                &crate::librarian::kg::overlay::UpsertDecision {
+                    entry_key: &entry_key,
+                    box_key: &box_addr,
+                    entry_kind: &entry.kind,
+                    status,
+                    title: &entry.title,
+                    anchors: &entry.anchor_targets,
+                    conflicts_with: &conflicts,
+                    distinct_from: &merged_distinct,
+                },
+                &overlay_ctx,
+            );
+        } else {
+            let _ = crate::librarian::kg::overlay::remove_decision(
+                door.root(),
+                &entry_key,
+                &overlay_ctx,
+            );
+        }
+    }
     let mut answer = written(&bx, &entry, Some(bytes));
     answer["status"] = json!(status);
     Ok(answer)

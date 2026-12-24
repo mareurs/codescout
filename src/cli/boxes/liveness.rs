@@ -38,17 +38,17 @@ pub fn liveness_of(claim: &ClaimLiveness) -> Liveness {
 /// Antigravity CLI process holds its presence lock open ([`agy_live_sessions_in`]). The registry
 /// is read on the first question, and the processes on the first question it cannot answer, so a
 /// caller that never asks reads neither.
-pub(super) fn liveness_from(home: Option<PathBuf>) -> Box<dyn Fn(&str) -> Liveness> {
+pub(crate) fn liveness_from(home: Option<PathBuf>) -> Box<dyn Fn(&str) -> Liveness + Send + Sync> {
     liveness_with(home, agy_live_sessions)
 }
 
 /// [`liveness_from`] with the read of the live Antigravity CLI sessions given.
-pub(super) fn liveness_with(
+pub(crate) fn liveness_with(
     home: Option<PathBuf>,
-    agy_scan: impl Fn() -> HashMap<String, i64> + 'static,
-) -> Box<dyn Fn(&str) -> Liveness> {
-    let registry: std::cell::OnceCell<Option<SessionRegistry>> = std::cell::OnceCell::new();
-    let agy: std::cell::OnceCell<HashMap<String, i64>> = std::cell::OnceCell::new();
+    agy_scan: impl Fn() -> HashMap<String, i64> + Send + Sync + 'static,
+) -> Box<dyn Fn(&str) -> Liveness + Send + Sync> {
+    let registry: std::sync::OnceLock<Option<SessionRegistry>> = std::sync::OnceLock::new();
+    let agy: std::sync::OnceLock<HashMap<String, i64>> = std::sync::OnceLock::new();
     Box::new(move |sid: &str| {
         if Session::codex_root(sid).is_some() {
             return Liveness::Unknown;
@@ -176,7 +176,7 @@ mod tests {
 
     /// The liveness answers of a machine whose `/proc` is `proc` and that has no Claude registry.
     #[cfg(unix)]
-    fn agy_only(proc: &Path) -> Box<dyn Fn(&str) -> Liveness> {
+    fn agy_only(proc: &Path) -> Box<dyn Fn(&str) -> Liveness + Send + Sync> {
         let proc = proc.to_path_buf();
         liveness_with(None, move || agy_live_sessions_in(&proc))
     }
@@ -312,17 +312,17 @@ mod tests {
             r#"{"pid": 999999999, "sessionId": "known"}"#,
         )
         .unwrap();
-        let scans = std::rc::Rc::new(std::cell::Cell::new(0));
+        let scans = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = scans.clone();
         let live = liveness_with(Some(home.path().to_path_buf()), move || {
-            counted.set(counted.get() + 1);
+            counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             HashMap::from([(SID.to_string(), 41)])
         });
         assert_eq!(live("known"), Liveness::Dead);
-        assert_eq!(scans.get(), 0);
+        assert_eq!(scans.load(std::sync::atomic::Ordering::Relaxed), 0);
         assert_eq!(live(SID), Liveness::Live { pid: 41 });
         assert_eq!(live("nobody"), Liveness::Unknown);
-        assert_eq!(scans.get(), 1);
+        assert_eq!(scans.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     // mutation: map `UnresolvableHere` to `Live` or `Dead`.

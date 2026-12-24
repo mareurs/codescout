@@ -1184,8 +1184,8 @@ fn understood_lines(answer: &Value) -> String {
         .collect()
 }
 
-/// Optional write-time shortlist lines (`possible_conflicts: ...` and `candidate_links: ...`),
-/// emitted only when non-empty.
+/// Optional write-time shortlist lines (`possible_conflicts: ...`, `peer_activity: ...`, and
+/// `candidate_links: ...`), emitted only when non-empty.
 fn shortlist_lines(answer: &Value) -> String {
     let mut out = String::new();
     for (field, label) in [
@@ -1206,6 +1206,19 @@ fn shortlist_lines(answer: &Value) -> String {
                 })
                 .collect();
             out.push_str(&format!("{label}: {}\n", formatted.join(", ")));
+        }
+    }
+    if let Some(items) = answer["peer_activity"].as_array().filter(|a| !a.is_empty()) {
+        let formatted: Vec<String> = items
+            .iter()
+            .filter_map(|v| {
+                serde_json::from_value::<crate::librarian::kg::overlay::PeerActivityItem>(v.clone())
+                    .ok()
+                    .map(|p| p.render_compact())
+            })
+            .collect();
+        if !formatted.is_empty() {
+            out.push_str(&format!("peer_activity: {}\n", formatted.join(", ")));
         }
     }
     out
@@ -1309,7 +1322,7 @@ pub async fn add(
     }
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} add")).await?;
-    let door = LibrarianDoor::new(&ctx)?;
+    let door = LibrarianDoor::new(&ctx)?.with_recorder(rec);
     let out = file(
         &door,
         key,
@@ -1769,6 +1782,7 @@ async fn file(
                 .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target))
                 .unwrap_or_else(|| schema.initial_for(kind));
             let box_addr = resolved_address.as_deref().unwrap_or(key);
+            let overlay_ctx_opt = door.overlay_context();
             match crate::librarian::kg::hydrate::validate_and_apply_relations_on_add(
                 root,
                 box_addr,
@@ -1778,6 +1792,7 @@ async fn file(
                 effective_status,
                 &entry.body,
                 &entry.relations,
+                overlay_ctx_opt.as_ref(),
             ) {
                 Ok((spliced_body, notes)) => {
                     entry.body = spliced_body;
@@ -2052,6 +2067,9 @@ async fn file(
     }
     if !created["possible_conflicts"].is_null() {
         done["possible_conflicts"] = created["possible_conflicts"].clone();
+    }
+    if !created["peer_activity"].is_null() {
+        done["peer_activity"] = created["peer_activity"].clone();
     }
     if !created["candidate_links"].is_null() {
         done["candidate_links"] = created["candidate_links"].clone();
@@ -2590,7 +2608,7 @@ pub async fn supersede(
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} supersede")).await?;
-    let door = LibrarianDoor::new(&ctx)?;
+    let door = LibrarianDoor::new(&ctx)?.with_recorder(rec);
     let out = supersede_through(
         &door,
         key,
@@ -3036,7 +3054,7 @@ pub async fn reaffirm(
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} reaffirm")).await?;
-    let door = LibrarianDoor::new(&ctx)?;
+    let door = LibrarianDoor::new(&ctx)?.with_recorder(rec);
     let out = reaffirm_through_with_distinct(
         &door,
         key,
@@ -3239,7 +3257,7 @@ async fn reaffirm_through_with_distinct(
     let entry_key = done["key"].as_str().unwrap_or_default();
     let rel = done["rel_path"].as_str().unwrap_or_default();
     let mut extra = json!({"anchors": done["anchors"]});
-    for key_name in ["possible_conflicts", "candidate_links"] {
+    for key_name in ["possible_conflicts", "peer_activity", "candidate_links"] {
         if !done[key_name].is_null() {
             extra[key_name] = done[key_name].clone();
         }

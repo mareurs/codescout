@@ -16,6 +16,9 @@ use serde_json::{json, Value};
 
 use super::datalog::{evaluate_kg, DocFact, KgDerived, KgInput};
 use super::hydrate::load_kg_input;
+use super::overlay::{
+    query_peer_activity_readonly, OverlayContext, PeerActivityItem, PeerActivityQuery,
+};
 use crate::librarian::derived::guard::opted_in;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::vectors::vectors_in;
@@ -121,18 +124,24 @@ pub struct ShortlistCandidate {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WriteShortlist {
     pub possible_conflicts: Vec<ShortlistCandidate>,
+    pub peer_activity: Vec<PeerActivityItem>,
     pub candidate_links: Vec<ShortlistCandidate>,
 }
 
 impl WriteShortlist {
     pub fn is_empty(&self) -> bool {
-        self.possible_conflicts.is_empty() && self.candidate_links.is_empty()
+        self.possible_conflicts.is_empty()
+            && self.peer_activity.is_empty()
+            && self.candidate_links.is_empty()
     }
 
-    /// Attach non-empty `"possible_conflicts"` and/or `"candidate_links"` keys onto `target`.
+    /// Attach non-empty `"possible_conflicts"`, `"peer_activity"`, and/or `"candidate_links"` keys onto `target`.
     pub fn attach_json(&self, target: &mut Value) {
         if !self.possible_conflicts.is_empty() {
             target["possible_conflicts"] = json!(self.possible_conflicts);
+        }
+        if !self.peer_activity.is_empty() {
+            target["peer_activity"] = json!(self.peer_activity);
         }
         if !self.candidate_links.is_empty() {
             target["candidate_links"] = json!(self.candidate_links);
@@ -149,6 +158,14 @@ impl WriteShortlist {
                 .map(|c| format!("[[{}/{}]] ({:?}, {})", c.collection, c.key, c.title, c.why))
                 .collect();
             out.push_str(&format!("possible_conflicts: {}\n", items.join(", ")));
+        }
+        if !self.peer_activity.is_empty() {
+            let items: Vec<String> = self
+                .peer_activity
+                .iter()
+                .map(PeerActivityItem::render_compact)
+                .collect();
+            out.push_str(&format!("peer_activity: {}\n", items.join(", ")));
         }
         if !self.candidate_links.is_empty() {
             let items: Vec<String> = self
@@ -177,9 +194,19 @@ pub struct ShortlistQuery<'a> {
 
 /// Compute the zero-API-cost write-time shortlist across all boxes in `root`.
 pub fn compute_write_shortlist(root: &Path, query: &ShortlistQuery<'_>) -> WriteShortlist {
+    compute_write_shortlist_with_overlay(root, query, None)
+}
+
+/// [`compute_write_shortlist`] with an optional explicit [`OverlayContext`] for `overlay.db`
+/// peer-activity matching.
+pub fn compute_write_shortlist_with_overlay(
+    root: &Path,
+    query: &ShortlistQuery<'_>,
+    overlay_ctx: Option<&OverlayContext>,
+) -> WriteShortlist {
     let kg = load_kg_input(root);
     let derived = evaluate_kg(&kg);
-    compute_with_kg(root, &kg, &derived, query)
+    compute_with_kg(root, &kg, &derived, query, overlay_ctx)
 }
 
 fn tokenize(text: &str) -> Vec<String> {
@@ -363,6 +390,7 @@ fn compute_with_kg(
     kg: &KgInput,
     derived: &KgDerived,
     query: &ShortlistQuery<'_>,
+    overlay_ctx: Option<&OverlayContext>,
 ) -> WriteShortlist {
     // Collect direct graph neighbors of `self_key` (both already-linked exclusions and 1-hop sets).
     let mut linked_to_self: BTreeSet<String> = query.exclude_keys.clone();
@@ -409,6 +437,54 @@ fn compute_with_kg(
         }
     }
 
+    // Compute live `overlay.db` peer activity BEFORE filtering cross-collection BM25 candidates,
+    // so peer plans, claims, sibling-worktree decisions, and observed edits surface even in a
+    // single-collection repository!
+    let mut self_rel_targets: BTreeSet<String> = BTreeSet::new();
+    for (_rel, src, dst) in derived.norm_edges.iter() {
+        if src == query.self_key {
+            self_rel_targets.insert(dst.clone());
+        } else if dst == query.self_key {
+            self_rel_targets.insert(src.clone());
+        }
+    }
+    for r in crate::librarian::lifecycle::relations::relations_outside_events(&full_self_doc) {
+        if let crate::librarian::identity::grammar::Reference::File { repo: None, key }
+        | crate::librarian::identity::grammar::Reference::Entry {
+            repo: None, key, ..
+        } = r.reference
+        {
+            self_rel_targets.insert(key.as_str().to_owned());
+        }
+    }
+    let mut effective_anchors: Vec<String> = query.anchors.to_vec();
+    for a in kg.anchors.iter().filter(|a| a.src_key == query.self_key) {
+        let rendered = match &a.target_fragment {
+            Some(frag) => format!("{}#{frag}", a.target_path),
+            None => a.target_path.clone(),
+        };
+        if !effective_anchors.contains(&rendered) {
+            effective_anchors.push(rendered);
+        }
+    }
+    let default_overlay;
+    let eff_overlay = match overlay_ctx {
+        Some(ctx) => ctx,
+        None => {
+            default_overlay = OverlayContext::from_env();
+            &default_overlay
+        }
+    };
+    let peer_activity = query_peer_activity_readonly(
+        root,
+        &PeerActivityQuery {
+            self_key: query.self_key,
+            anchors: &effective_anchors,
+            rel_targets: &self_rel_targets,
+        },
+        eff_overlay,
+    );
+
     // Focus shortlist across other collections (same-box `related:` already covers the target box).
     let candidates: Vec<&DocFact> = kg
         .docs
@@ -420,7 +496,10 @@ fn compute_with_kg(
         })
         .collect();
     if candidates.is_empty() {
-        return WriteShortlist::default();
+        return WriteShortlist {
+            peer_activity,
+            ..WriteShortlist::default()
+        };
     }
 
     let self_files: BTreeSet<String> = query
@@ -593,7 +672,10 @@ fn compute_with_kg(
             .then_with(|| a.doc.key.cmp(&b.doc.key))
     });
 
-    let mut out = WriteShortlist::default();
+    let mut out = WriteShortlist {
+        peer_activity,
+        ..WriteShortlist::default()
+    };
     for hit in scored.into_iter().take(MAX_SHORTLIST) {
         let cand_in_force_judged = hit.doc.is_judged && is_in_force_status(&hit.doc.status);
         let item = ShortlistCandidate {

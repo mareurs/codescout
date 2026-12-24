@@ -263,26 +263,58 @@ where
 ///   `tc(x, y) :- edge(x, y).`
 ///   `tc(x, z) :- tc(x, y), edge(y, z).`
 pub fn transitive_closure(edges: &[(String, String)]) -> Relation<(String, String)> {
-    // Key `edge` on its source `(y, z)` and join against `tc_by_dst` keyed on `(y, x)`.
-    let edge_by_src: Relation<(String, String)> = Relation::from_vec(edges.to_vec());
-    let seed_by_dst: Relation<(String, String)> = edges
-        .iter()
-        .map(|(src, dst)| (dst.clone(), src.clone()))
-        .collect();
+    if edges.is_empty() {
+        return Relation::default();
+    }
+    // Intern unique node keys in sorted order (`id_a < id_b <=> str_a < str_b`) so the semi-naive
+    // Datalog fixpoint loop runs over compact `Copy` `(u32, u32)` tuples with zero heap clones per
+    // join iteration, materializing the exact sorted `(String, String)` relation once at fixpoint.
+    let mut dict: Vec<&str> = Vec::with_capacity(edges.len() * 2);
+    for (s, d) in edges {
+        dict.push(s.as_str());
+        dict.push(d.as_str());
+    }
+    dict.sort_unstable();
+    dict.dedup();
+
+    let id_of = |s: &str| -> u32 {
+        dict.binary_search(&s)
+            .expect("all edge endpoints interned in dict") as u32
+    };
+
+    let mut raw_by_src: Vec<(u32, u32)> = Vec::with_capacity(edges.len());
+    let mut raw_by_dst: Vec<(u32, u32)> = Vec::with_capacity(edges.len());
+    for (src, dst) in edges {
+        let s = id_of(src);
+        let d = id_of(dst);
+        raw_by_src.push((s, d));
+        raw_by_dst.push((d, s));
+    }
+
+    let edge_by_src: Relation<(u32, u32)> = Relation::from_vec(raw_by_src);
+    let seed_by_dst: Relation<(u32, u32)> = Relation::from_vec(raw_by_dst);
 
     let mut tc_by_dst = Variable::from_relation(seed_by_dst);
     while tc_by_dst.step() {
         // Join `tc_by_dst(y, x)` with `edge_by_src(y, z)` -> new `tc_by_dst(z, x)`.
-        let next = join_with_relation(&tc_by_dst, &edge_by_src, |_y, x, z| (z.clone(), x.clone()));
+        let next = join_with_relation(&tc_by_dst, &edge_by_src, |_y, x, z| (*z, *x));
         tc_by_dst.insert(next);
     }
 
-    tc_by_dst
+    let mut id_pairs: Vec<(u32, u32)> = tc_by_dst
         .complete()
         .elements
         .into_iter()
         .map(|(dst, src)| (src, dst))
-        .collect()
+        .collect();
+    id_pairs.sort_unstable();
+    id_pairs.dedup();
+
+    let elements: Vec<(String, String)> = id_pairs
+        .into_iter()
+        .map(|(s, d)| (dict[s as usize].to_owned(), dict[d as usize].to_owned()))
+        .collect();
+    Relation { elements }
 }
 
 // ---------------------------------------------------------------------------

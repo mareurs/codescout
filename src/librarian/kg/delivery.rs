@@ -19,6 +19,7 @@ use std::path::Path;
 
 use super::datalog::{evaluate_kg, DocFact, KgDerived, KgInput};
 use super::hydrate::load_kg_input_readonly;
+use super::overlay::{query_peer_path_collisions_readonly, OverlayContext, PeerPathCollision};
 use crate::librarian::lifecycle::anchor::document::in_scope as is_spec_or_plan_doc;
 use crate::librarian::lifecycle::anchor::parse_target;
 use crate::librarian::lifecycle::timeline::load::WorktreeHasher;
@@ -188,6 +189,20 @@ pub fn plan_path_delivery(
     symbols: &[&str],
     already_delivered: impl Fn(&str) -> bool,
 ) -> PathDeliveryResult {
+    let overlay_ctx = OverlayContext::from_env();
+    plan_kg_path_delivery(root, rel_path, symbols, &overlay_ctx, already_delivered)
+}
+
+/// Post-S2 priority-budgeted KG path-delivery planner inspecting both the deterministic repository
+/// Knowledge Graph and active peer `overlay.db` collisions (`overlay_plan` anchors, sibling-worktree
+/// `overlay_decision` anchors, and observed `overlay_edit` rows) in Tier 1 (§ 8.1).
+pub fn plan_kg_path_delivery(
+    root: &Path,
+    rel_path: &str,
+    symbols: &[&str],
+    overlay_ctx: &OverlayContext,
+    already_delivered: impl Fn(&str) -> bool,
+) -> PathDeliveryResult {
     let kg = load_kg_input_readonly(root);
     let derived = evaluate_kg(&kg);
     let norm_path = normalize_rel_path(rel_path);
@@ -232,12 +247,16 @@ pub fn plan_path_delivery(
         }
     }
 
-    plan_with_kg(
+    let peer_collisions =
+        query_peer_path_collisions_readonly(root, &norm_path, symbols, overlay_ctx);
+
+    plan_with_kg_and_overlay(
         &kg,
         &derived,
         &norm_path,
         symbols,
         &suspect_by_key,
+        &peer_collisions,
         POST_S2_PATH_DELIVERY_CAP,
         already_delivered,
     )
@@ -251,6 +270,32 @@ pub fn plan_with_kg(
     rel_path: &str,
     symbols: &[&str],
     suspect_by_key: &BTreeMap<String, String>,
+    byte_cap: usize,
+    already_delivered: impl Fn(&str) -> bool,
+) -> PathDeliveryResult {
+    plan_with_kg_and_overlay(
+        kg,
+        derived,
+        rel_path,
+        symbols,
+        suspect_by_key,
+        &[],
+        byte_cap,
+        already_delivered,
+    )
+}
+
+/// Pure, deterministic priority planner & byte-budget packer over [`KgInput`], [`KgDerived`], and
+/// Tier 1 live peer `overlay.db` collisions (`active conflicts & live peer overlay.db collisions >
+/// symbol-matched laws/ADRs > 1-hop rests_on ADRs > file-level specs/plans`).
+#[allow(clippy::too_many_arguments)]
+pub fn plan_with_kg_and_overlay(
+    kg: &KgInput,
+    derived: &KgDerived,
+    rel_path: &str,
+    symbols: &[&str],
+    suspect_by_key: &BTreeMap<String, String>,
+    peer_collisions: &[PeerPathCollision],
     byte_cap: usize,
     already_delivered: impl Fn(&str) -> bool,
 ) -> PathDeliveryResult {
@@ -374,6 +419,21 @@ pub fn plan_with_kg(
             best_by_ledger.insert(cand.ledger_key.clone(), cand);
         }
     };
+
+    // Tier 1 (alongside active normative CONFLICTs): live peer `overlay.db` collisions on `rel_path`
+    // (`sub_rank = 2` for symbol-matched peer collision, `sub_rank = 3` for file-matched peer
+    // collision — immediately after `0`/`1` active CONFLICTs and strictly ahead of Tier 2..4!).
+    for peer in peer_collisions {
+        upsert(Candidate {
+            tier: DeliveryTier::ActiveConflict,
+            sub_rank: if peer.symbol_match { 2 } else { 3 },
+            sort_addr: String::from("overlay"),
+            sort_key: peer.sort_key.clone(),
+            ledger_key: peer.ledger_key.clone(),
+            line: peer.line.clone(),
+            min_identity_bytes: peer.min_identity_bytes,
+        });
+    }
 
     // Track anchored box entries `(doc, symbol_match)` so we can walk 1-hop `rests_on` for Tier 3.
     let mut anchored_entries: Vec<(&DocFact, bool)> = Vec::new();
@@ -1207,6 +1267,59 @@ mod tests {
                 && block.contains("2026-12-02-adr-mid")
                 && block.contains("2026-12-01-adr-root"),
             "2-hop upstream anchor drift must mark downstream Tier 2 law SUSPECT:\n{block}"
+        );
+    }
+
+    #[test]
+    fn tier1_includes_live_peer_overlay_collisions_ahead_of_symbol_judged_and_specs() {
+        let sym_law = mk_entry(
+            "law-sym",
+            "knowledge/laws",
+            "law",
+            "in-force",
+            "Symbol law on verify",
+            true,
+        );
+        let spec_doc = mk_spec(
+            "docs/superpowers/specs/2026-12-24-auth-spec.md",
+            "Auth Spec",
+        );
+        let kg = KgInput {
+            docs: vec![sym_law.clone(), spec_doc.clone()],
+            edges: Vec::new(),
+            anchors: vec![
+                mk_anchor("law-sym", &sym_law.rel_path, "src/auth.rs", Some("verify")),
+                mk_anchor(&spec_doc.key, &spec_doc.rel_path, "src/auth.rs", None),
+            ],
+            shapes: Vec::new(),
+        };
+        let derived = evaluate_kg(&kg);
+        let peer_plan = PeerPathCollision {
+            ledger_key: "overlay:plan:peer1234:2026-12-24-auth-plan".to_owned(),
+            symbol_match: true,
+            sort_key: "1:peer1234:2026-12-24-auth-plan".to_owned(),
+            line: "- [PEER PLAN session peer1234] 2026-12-24-auth-plan (#verify): Refactor auth"
+                .to_owned(),
+            min_identity_bytes: 54,
+        };
+        let res = plan_with_kg_and_overlay(
+            &kg,
+            &derived,
+            "src/auth.rs",
+            &["verify"],
+            &BTreeMap::new(),
+            &[peer_plan],
+            POST_S2_PATH_DELIVERY_CAP,
+            |_| false,
+        );
+        assert_eq!(
+            res.stamped_keys,
+            vec![
+                "overlay:plan:peer1234:2026-12-24-auth-plan",
+                "anchored:knowledge/laws/law-sym",
+                "anchored:docs/superpowers/specs/2026-12-24-auth-spec.md",
+            ],
+            "Tier 1 live peer overlay collision must rank ahead of Tier 2 symbol law and Tier 4 spec: {res:?}"
         );
     }
 }

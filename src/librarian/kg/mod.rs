@@ -7,6 +7,7 @@ pub mod find_rank;
 pub mod garden;
 pub mod hydrate;
 pub mod ontology;
+pub mod overlay;
 pub mod shapes;
 pub mod shortlist;
 pub mod witness;

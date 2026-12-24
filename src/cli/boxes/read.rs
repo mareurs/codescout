@@ -6,7 +6,7 @@
 //! `find --meaning` is the one read that asks the semantic index: it goes through the `doc` door,
 //! which is async ([`find_through`]), and takes no write lock.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};
@@ -738,6 +738,7 @@ fn classify_row_readiness(
     schema: &crate::librarian::lifecycle::schema::CollectionSchema,
     row: &Row<'_>,
     dag: Option<&WorkDag>,
+    overlay_claimed: Option<&BTreeSet<String>>,
     breakdown: &mut NonReadyBreakdown,
 ) -> bool {
     if row.node.archived || !row.live {
@@ -748,7 +749,9 @@ fn classify_row_readiness(
     }
     let class = class_of(schema, &row.node.meta);
     let status = row.node.meta.status.as_str();
-    if status == "taken" {
+    if status == "taken"
+        || overlay_claimed.is_some_and(|claimed| claimed.contains(row.node.key.as_str()))
+    {
         breakdown.taken += 1;
         return false;
     }
@@ -898,6 +901,10 @@ fn list_in_with_dag(
         None
     };
     let dag = shared_dag.or(owned_dag.as_ref());
+    let overlay_claimed = (has_check && opts.ready).then(|| {
+        let overlay_ctx = crate::librarian::kg::overlay::OverlayContext::from_env();
+        crate::librarian::kg::overlay::active_claimed_keys_readonly(root, &overlay_ctx)
+    });
 
     // What the box shows unless asked for more: live entries; by status, every entry not archived.
     // Under `--ready`, only live non-archived entries can ever be ready.
@@ -932,7 +939,15 @@ fn list_in_with_dag(
         if !searched(row) || !asked_for(row) {
             continue;
         }
-        if opts.ready && !classify_row_readiness(&node.schema, row, dag, &mut breakdown) {
+        if opts.ready
+            && !classify_row_readiness(
+                &node.schema,
+                row,
+                dag,
+                overlay_claimed.as_ref(),
+                &mut breakdown,
+            )
+        {
             continue;
         }
         shown.push(row);
@@ -1002,8 +1017,13 @@ fn list_in_with_dag(
                 let now = body.as_deref().and_then(now_section);
                 let summary = body.as_deref().and_then(first_sentence);
                 let sessions = entry_sessions(&row.node.meta);
-                let anchors: Vec<String> =
+                let mut anchors: Vec<String> =
                     row.node.meta.anchors.iter().map(Anchor::render).collect();
+                if !has_check && anchors.is_empty() {
+                    if let Some(ref b) = body {
+                        anchors = super::scratch::extract_scratch_anchors_and_rels(b).0;
+                    }
+                }
                 let unb = unblocks_of(row);
                 let mut entry = json!({
                     "key": row.node.key.as_str(),
@@ -1258,6 +1278,9 @@ pub fn list_ready_all(root: &Path, args: &[String], json: bool) -> Result<Outcom
     }
 
     let dag = load_repo_work_dag(root);
+    let overlay_ctx = crate::librarian::kg::overlay::OverlayContext::from_env();
+    let overlay_claimed =
+        crate::librarian::kg::overlay::active_claimed_keys_readonly(root, &overlay_ctx);
     let mut boxes_searched = 0usize;
     let mut total_entries = 0usize;
     let mut live_searched = 0usize;
@@ -1331,7 +1354,13 @@ pub fn list_ready_all(root: &Path, args: &[String], json: bool) -> Result<Outcom
                 continue;
             }
             live_searched += 1;
-            if classify_row_readiness(&node.schema, row, Some(&dag), &mut breakdown) {
+            if classify_row_readiness(
+                &node.schema,
+                row,
+                Some(&dag),
+                Some(&overlay_claimed),
+                &mut breakdown,
+            ) {
                 coll_shown.push(row);
             }
         }
@@ -1767,7 +1796,10 @@ fn show_in(
         let now = now_section(body);
         let summary = first_sentence(body);
         let sessions = entry_sessions(&node.meta);
-        let anchors: Vec<String> = node.meta.anchors.iter().map(Anchor::render).collect();
+        let mut anchors: Vec<String> = node.meta.anchors.iter().map(Anchor::render).collect();
+        if path_base.is_some() && anchors.is_empty() {
+            anchors = super::scratch::extract_scratch_anchors_and_rels(body).0;
+        }
         let bytes = std::fs::metadata(root.join(&node.rel_path))
             .map(|m| m.len() as usize)
             .unwrap_or(body.len());
@@ -1871,6 +1903,7 @@ struct ShowEdges {
     dependency_abandoned: Vec<(String, String)>,
     conflicts: Vec<(String, String)>,
     suspect: Vec<String>,
+    peer_activity: Vec<crate::librarian::kg::overlay::PeerActivityItem>,
 }
 
 impl ShowEdges {
@@ -1897,6 +1930,7 @@ impl ShowEdges {
             "dependency_abandoned": self.dependency_abandoned.iter().map(|(k, s)| json!({"key": k, "status": s})).collect::<Vec<_>>(),
             "conflicts": self.conflicts.iter().map(|(k, s)| json!({"key": k, "status": s})).collect::<Vec<_>>(),
             "suspect": self.suspect,
+            "peer_activity": self.peer_activity,
         })
     }
 
@@ -1908,6 +1942,7 @@ impl ShowEdges {
             || !self.dependency_abandoned.is_empty()
             || !self.conflicts.is_empty()
             || !self.suspect.is_empty()
+            || !self.peer_activity.is_empty()
     }
 
     fn render_text(&self) -> Option<String> {
@@ -1962,6 +1997,9 @@ impl ShowEdges {
         for reason in &self.suspect {
             out.push_str(&format!("  SUSPECT: {reason}\n"));
         }
+        for peer in &self.peer_activity {
+            out.push_str(&format!("  peer_activity: {}\n", peer.render_compact()));
+        }
         Some(out)
     }
 }
@@ -1976,10 +2014,14 @@ fn inspect_show_edges(
     let mut dummy_breakdown = NonReadyBreakdown::default();
     if path_base.is_some() {
         return ShowEdges {
-            ready: classify_row_readiness(schema, row, None, &mut dummy_breakdown),
+            ready: classify_row_readiness(schema, row, None, None, &mut dummy_breakdown),
             ..ShowEdges::default()
         };
     }
+
+    let overlay_ctx = crate::librarian::kg::overlay::OverlayContext::from_env();
+    let overlay_claimed =
+        crate::librarian::kg::overlay::active_claimed_keys_readonly(root, &overlay_ctx);
 
     let kg = load_kg_input_readonly(root);
     let derived = evaluate_kg(&kg);
@@ -2098,7 +2140,13 @@ fn inspect_show_edges(
     incoming.sort_by(|a, b| a.rel.cmp(&b.rel).then_with(|| a.peer.cmp(&b.peer)));
 
     let dag_state = dag.get_for_path_or_key(&row.node.rel_path, row.node.key.as_str());
-    let ready = classify_row_readiness(schema, row, Some(&dag), &mut dummy_breakdown);
+    let ready = classify_row_readiness(
+        schema,
+        row,
+        Some(&dag),
+        Some(&overlay_claimed),
+        &mut dummy_breakdown,
+    );
     let has_dependencies = dag_state.is_some_and(|s| s.has_dependencies);
     let in_cycle = dag_state.is_some_and(|s| s.in_cycle);
     let unblocks = dag_state.map_or(0, |s| s.unblocks);
@@ -2167,6 +2215,24 @@ fn inspect_show_edges(
         }
     }
 
+    let my_anchors: Vec<String> = row
+        .node
+        .meta
+        .anchors
+        .iter()
+        .map(|a| a.target.to_string())
+        .collect();
+    let empty_rel_targets = BTreeSet::new();
+    let peer_activity = crate::librarian::kg::overlay::query_peer_activity_readonly(
+        root,
+        &crate::librarian::kg::overlay::PeerActivityQuery {
+            self_key: row.node.key.as_str(),
+            anchors: &my_anchors,
+            rel_targets: &empty_rel_targets,
+        },
+        &overlay_ctx,
+    );
+
     ShowEdges {
         outgoing,
         incoming,
@@ -2178,6 +2244,7 @@ fn inspect_show_edges(
         dependency_abandoned,
         conflicts,
         suspect,
+        peer_activity,
     }
 }
 
@@ -5286,6 +5353,7 @@ mod tests {
                     "dependency_abandoned": [],
                     "conflicts": [],
                     "suspect": [],
+                    "peer_activity": [],
                 },
             })
         );

@@ -1523,6 +1523,7 @@ fn schema_field_values_anchors_and_list_full_json_contract() {
             "in_cycle",
             "incoming",
             "outgoing",
+            "peer_activity",
             "ready",
             "suspect",
             "waiting_on",

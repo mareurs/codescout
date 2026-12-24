@@ -50,8 +50,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "edit",
-        usage: "codescout box <key> edit <entry> [--old T --new T]... [--tag T] [--untag T] [--rel R=K]... [--unrel R=K]... [--distinct-from K]... [--status S] [--title T] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
-        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); a repeated --old T --new T pair applies after the one before it, and all apply or none is written; `--text body SOURCE` (or JSON {\"body\": …}) replaces the whole body; or, with the JSON {\"title\": …, \"fields\": {…}, \"relations\": {…}, \"unrelations\": {…}}, set the title, the declared fields (a field set to null is deleted; a blocked status takes revisit_when, the event, or revisit_by, a date; an event given without a date replaces the stored date), structural `## Relations` edges (--rel R=K, --unrel R=K, or shorthands --depends-on/--blocks/--rests-on/--conflicts-with/--implements/--verified-by/--part-of/--relates-to/--duplicates), and a status that is not terminal ({\"status\": …} or --status S; a terminal one is `close`) in one atomic write; the readme decides what is accepted; a raw body change (--old/--new or body) and a frontmatter change are two calls; --title T sets the title, as the JSON title does; --tag T adds a tag and --untag T removes one (both repeat), alone or with the JSON, in one update, never with --old/--new or body; a tag outside the readme's `entry_tags` refuses; a refusal writes nothing; the entry keeps its file name; --text FIELD SOURCE reads raw text from a file path or - for stdin; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files; --status S into a status the readme's `files:` contract covers refuses while a required file is missing (it names each), so file the entry outside the contract, then `edit --status S --attach ...`",
+        usage: "codescout box <key> edit <entry> [--old T --new T]... [--tag T] [--untag T] [--rel R=K]... [--unrel R=K]... [--distinct-from K]... [--status S] [--force] [--title T] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
+        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); a repeated --old T --new T pair applies after the one before it, and all apply or none is written; `--text body SOURCE` (or JSON {\"body\": …}) replaces the whole body; or, with the JSON {\"title\": …, \"fields\": {…}, \"relations\": {…}, \"unrelations\": {…}}, set the title, the declared fields (a field set to null is deleted; a blocked status takes revisit_when, the event, or revisit_by, a date; an event given without a date replaces the stored date), structural `## Relations` edges (--rel R=K, --unrel R=K, or shorthands --depends-on/--blocks/--rests-on/--conflicts-with/--implements/--verified-by/--part-of/--relates-to/--duplicates), and a status that is not terminal ({\"status\": …} or --status S; a terminal one is `close`) in one atomic write (moving to `taken` refuses when another live session claims the entry unless `--force` or `{\"force\": true}` reclaims it); the readme decides what is accepted; a raw body change (--old/--new or body) and a frontmatter change are two calls; --title T sets the title, as the JSON title does; --tag T adds a tag and --untag T removes one (both repeat), alone or with the JSON, in one update, never with --old/--new or body; a tag outside the readme's `entry_tags` refuses; a refusal writes nothing; the entry keeps its file name; --text FIELD SOURCE reads raw text from a file path or - for stdin; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files; --status S into a status the readme's `files:` contract covers refuses while a required file is missing (it names each), so file the entry outside the contract, then `edit --status S --attach ...`",
     },
     CoreVerb {
         name: "end",
@@ -345,10 +345,10 @@ impl Session {
     }
 
     // The prefix is outside the legacy owner grammar and safe as a filename on Windows.
-    const CODEX_BATCH_PREFIX: &str = "_codex-";
+    const CODEX_BATCH_PREFIX: &str = crate::librarian::lifecycle::resident::CODEX_BATCH_PREFIX;
 
     pub(super) fn codex_root(owner: &str) -> Option<&str> {
-        owner.strip_prefix(Self::CODEX_BATCH_PREFIX)
+        crate::librarian::lifecycle::resident::codex_session_root(owner)
     }
 
     pub(crate) fn valid_owner_id(id: &str) -> bool {
@@ -366,11 +366,7 @@ impl Session {
 
     /// A short owner label for CLI views.
     pub(super) fn short_label(owner: &str) -> String {
-        if let Some(root) = Self::codex_root(owner) {
-            format!("codex:{}", root.chars().take(8).collect::<String>())
-        } else {
-            owner.chars().take(8).collect()
-        }
+        crate::librarian::lifecycle::resident::short_session_label(owner)
     }
 }
 

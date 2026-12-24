@@ -346,6 +346,15 @@ impl boxes::DocDoor for AdapterDoor<'_> {
     fn root(&self) -> &Path {
         &self.root
     }
+
+    fn overlay_context(&self) -> Option<crate::librarian::kg::overlay::OverlayContext> {
+        Some(
+            crate::librarian::kg::overlay::OverlayContext::from_session_and_home(
+                self.ctx.caller_session_for_overlay(),
+                crate::platform::home_dir(),
+            ),
+        )
+    }
 }
 
 /// The checkout whose box folders the memory route reads and writes: the root the nested `doc` call
@@ -435,7 +444,8 @@ async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Res
                     "pass a status of the box that is not terminal (`close` takes a terminal one)",
                 )),
             };
-            boxes::box_set(door, key, subject, title, &fields, status, &[]).await
+            let force = parse_bool_param(&input["force"]);
+            boxes::box_set_with_force(door, key, subject, title, &fields, status, &[], force).await
         }
         "now" => boxes::box_now(door, key, subject, require_str_param(input, "content")?).await,
         "close" => {

@@ -33,6 +33,7 @@ pub struct LibrarianDoor<'a> {
     doc: Arc<dyn Tool>,
     ctx: &'a ToolContext,
     root: PathBuf,
+    overlay: Option<crate::librarian::kg::overlay::OverlayContext>,
 }
 
 impl<'a> LibrarianDoor<'a> {
@@ -53,7 +54,23 @@ impl<'a> LibrarianDoor<'a> {
             .into_iter()
             .find(|t| t.name() == "doc")
             .ok_or_else(|| anyhow!("the librarian `doc` tool is not registered"))?;
-        Ok(Self { doc, ctx, root })
+        Ok(Self {
+            doc,
+            ctx,
+            root,
+            overlay: None,
+        })
+    }
+
+    /// Attach session & home liveness context from `rec` for `overlay.db` reads and writes.
+    pub(super) fn with_recorder(mut self, rec: &super::record::Recorder) -> Self {
+        self.overlay = Some(
+            crate::librarian::kg::overlay::OverlayContext::from_session_and_home(
+                rec.session_id().map(str::to_owned),
+                rec.home().map(Path::to_path_buf),
+            ),
+        );
+        self
     }
 }
 
@@ -70,6 +87,10 @@ impl DocDoor for LibrarianDoor<'_> {
 
     fn root(&self) -> &Path {
         &self.root
+    }
+
+    fn overlay_context(&self) -> Option<crate::librarian::kg::overlay::OverlayContext> {
+        self.overlay.clone()
     }
     /// The in-crate writer of the anchors ([`write_anchors`]) on this door's context. Its refusal
     /// is bridged to the host `RecoverableError` with its kind, as [`DocDoor::call`] bridges

@@ -377,22 +377,28 @@ pub(crate) async fn box_supersede_tracked(
         body.push('\n');
         body.push_str(entry.body.trim_start_matches('\n'));
     }
+    let overlay_ctx = super::boxes::door_overlay_ctx(door);
     if !distinct_from.is_empty() {
         body = crate::librarian::kg::hydrate::splice_distinct_from_relations(
             root,
             &body,
             distinct_from,
+            Some(&overlay_ctx),
         );
     }
-    if !anchors.is_empty() {
-        if let Ok(coll) = load_collection_dir(root, &declared.dir) {
-            let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
-            let schema = coll.schema();
-            let eff_status = entry
-                .status
-                .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target))
-                .unwrap_or_else(|| schema.initial_for(DECISION));
-            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+    let mut eff_status_for_overlay = entry.status.unwrap_or("accepted").to_owned();
+    let mut custom_rels_for_overlay = std::collections::BTreeSet::new();
+    if let Ok(coll) = load_collection_dir(root, &declared.dir) {
+        let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
+        let schema = coll.schema();
+        custom_rels_for_overlay = schema.relations.keys().cloned().collect();
+        let eff_status = entry
+            .status
+            .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target))
+            .unwrap_or_else(|| schema.initial_for(DECISION));
+        eff_status_for_overlay = eff_status.to_owned();
+        if !anchors.is_empty() {
+            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes_with_overlay(
                 root,
                 box_addr,
                 schema,
@@ -403,6 +409,7 @@ pub(crate) async fn box_supersede_tracked(
                 &body,
                 distinct_from,
                 &distinct,
+                Some(&overlay_ctx),
             );
             if !clashes.is_empty() {
                 let matches = clashes
@@ -528,6 +535,30 @@ pub(crate) async fn box_supersede_tracked(
             "rel_path": old.rel_path,
             "collection": old.box_key,
         }));
+        let _ = crate::librarian::kg::overlay::remove_decision(root, &old.key, &overlay_ctx);
+    }
+    let box_addr_overlay = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
+    if !matches!(
+        eff_status_for_overlay.as_str(),
+        "dropped" | "superseded" | "promoted"
+    ) {
+        let conflicts = super::boxes::extract_conflicts_with_keys(&body, &custom_rels_for_overlay);
+        let merged_distinct =
+            super::boxes::merge_distinct_keys(&body, &custom_rels_for_overlay, distinct_from);
+        let _ = crate::librarian::kg::overlay::upsert_decision(
+            root,
+            &crate::librarian::kg::overlay::UpsertDecision {
+                entry_key: &new_key,
+                box_key: box_addr_overlay,
+                entry_kind: DECISION,
+                status: &eff_status_for_overlay,
+                title: entry.title,
+                anchors,
+                conflicts_with: &conflicts,
+                distinct_from: &merged_distinct,
+            },
+            &overlay_ctx,
+        );
     }
     Ok(json!({
         "key": new_key,
@@ -719,11 +750,12 @@ pub(crate) async fn box_reaffirm_tracked(
     };
     let hashed = prepared(root, &targets, hint)?;
 
+    let overlay_ctx_pre = super::boxes::door_overlay_ctx(door);
     if !targets.is_empty() {
         if let Ok(coll) = load_collection_dir(root, &declared.dir) {
             let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
             let current_body = frontmatter::parse(&text).map(|(_, b)| b).unwrap_or("");
-            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes(
+            let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes_with_overlay(
                 root,
                 box_addr,
                 coll.schema(),
@@ -734,6 +766,7 @@ pub(crate) async fn box_reaffirm_tracked(
                 current_body,
                 distinct_from,
                 &[],
+                Some(&overlay_ctx_pre),
             );
             if !clashes.is_empty() {
                 let matches = clashes
@@ -789,6 +822,7 @@ pub(crate) async fn box_reaffirm_tracked(
                     root,
                     &after_reaffirm,
                     distinct_from,
+                    Some(&overlay_ctx_pre),
                 )
             };
             final_body = next.clone();
@@ -808,8 +842,31 @@ pub(crate) async fn box_reaffirm_tracked(
         "status": meta.status,
         "anchors": hashed.len(),
     });
+    let overlay_ctx = overlay_ctx_pre;
     if let Ok(coll) = load_collection_dir(root, &declared.dir) {
         let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
+        let is_judged_kind = coll.schema().judged().contains(&meta.entry_kind.as_str());
+        if is_judged_kind && !matches!(meta.status.as_str(), "dropped" | "superseded" | "promoted")
+        {
+            let custom_rels: BTreeSet<String> = coll.schema().relations.keys().cloned().collect();
+            let conflicts = super::boxes::extract_conflicts_with_keys(&final_body, &custom_rels);
+            let merged_distinct =
+                super::boxes::merge_distinct_keys(&final_body, &custom_rels, distinct_from);
+            let _ = crate::librarian::kg::overlay::upsert_decision(
+                root,
+                &crate::librarian::kg::overlay::UpsertDecision {
+                    entry_key: &at.key,
+                    box_key: box_addr,
+                    entry_kind: &meta.entry_kind,
+                    status: &meta.status,
+                    title: &meta.title,
+                    anchors: &targets,
+                    conflicts_with: &conflicts,
+                    distinct_from: &merged_distinct,
+                },
+                &overlay_ctx,
+            );
+        }
         let mut exclude_keys: BTreeSet<String> = distinct_from
             .iter()
             .map(|s| {
@@ -821,18 +878,19 @@ pub(crate) async fn box_reaffirm_tracked(
             })
             .collect();
         exclude_keys.insert(at.key.clone());
-        let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist(
+        let shortlist = crate::librarian::kg::shortlist::compute_write_shortlist_with_overlay(
             root,
             &crate::librarian::kg::shortlist::ShortlistQuery {
                 self_collection: box_addr,
                 self_key: &at.key,
                 self_rel_path: Some(&at.rel_path),
-                self_is_judged: coll.schema().judged().contains(&meta.entry_kind.as_str()),
+                self_is_judged: is_judged_kind,
                 title: &meta.title,
                 body: &final_body,
                 anchors: &targets,
                 exclude_keys: &exclude_keys,
             },
+            Some(&overlay_ctx),
         );
         shortlist.attach_json(&mut ans);
     }
@@ -936,6 +994,40 @@ pub(crate) async fn file_decision(
         })?;
     }
     created["anchors"] = json!(hashed.len());
+    if let Ok(coll) = load_collection_dir(door.root(), &declared.dir) {
+        let schema = coll.schema();
+        if schema.judged().contains(&kind) {
+            let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
+            let eff_status = entry
+                .status
+                .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target))
+                .unwrap_or_else(|| schema.initial_for(kind));
+            if !matches!(eff_status, "dropped" | "superseded" | "promoted") {
+                let overlay_ctx = super::boxes::door_overlay_ctx(door);
+                let custom_rels: BTreeSet<String> = schema.relations.keys().cloned().collect();
+                let conflicts = super::boxes::extract_conflicts_with_keys(entry.body, &custom_rels);
+                let merged_distinct =
+                    super::boxes::merge_distinct_keys(entry.body, &custom_rels, distinct_from);
+                let key = created["key"].as_str().unwrap_or_default();
+                if !key.is_empty() {
+                    let _ = crate::librarian::kg::overlay::upsert_decision(
+                        door.root(),
+                        &crate::librarian::kg::overlay::UpsertDecision {
+                            entry_key: key,
+                            box_key: box_addr,
+                            entry_kind: kind,
+                            status: eff_status,
+                            title: entry.title,
+                            anchors,
+                            conflicts_with: &conflicts,
+                            distinct_from: &merged_distinct,
+                        },
+                        &overlay_ctx,
+                    );
+                }
+            }
+        }
+    }
     Ok(created)
 }
 

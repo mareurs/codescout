@@ -64,7 +64,7 @@ pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>
 /// when it is no flag and no JSON object. `None` when no entry is there.
 pub(super) fn entry_at(args: &[String]) -> Option<usize> {
     args.iter()
-        .position(|a| a != "--json")
+        .position(|a| a != "--json" && a != "--force")
         .filter(|&at| !args[at].starts_with('-') && !is_json_arg(&args[at]))
 }
 
@@ -347,5 +347,38 @@ mod tests {
         );
         let (out, _) = apply(call("bugs/bugs", "fix", &["x"]), r.path());
         assert_eq!(out.verb.as_deref(), Some("close"));
+    }
+
+    #[test]
+    fn take_preserves_force_both_before_and_after_the_entry() {
+        let r = repo_with("bugs/bugs", BUGS);
+        let (after, reading_after) = apply(
+            call("bugs/bugs", "take", &["2026-12-08-x", "--force"]),
+            r.path(),
+        );
+        assert_eq!(after.verb.as_deref(), Some("edit"));
+        assert_eq!(after.args, ["2026-12-08-x", "--status", "taken", "--force"]);
+        assert_eq!(
+            reading_after.map(|r| r.note).as_deref(),
+            Some("read `take` as `edit 2026-12-08-x --status taken`")
+        );
+
+        let (before, reading_before) = apply(
+            call("bugs/bugs", "take", &["--force", "2026-12-08-x"]),
+            r.path(),
+        );
+        assert_eq!(before.verb.as_deref(), Some("edit"));
+        assert_eq!(
+            before.args,
+            ["--force", "2026-12-08-x", "--status", "taken"]
+        );
+        assert_eq!(
+            reading_before.map(|r| r.note).as_deref(),
+            Some("read `take` as `edit 2026-12-08-x --status taken`")
+        );
+
+        // `--force` alone with no entry is not rewritten.
+        let lone = call("bugs/bugs", "take", &["--force"]);
+        assert_eq!(apply(lone.clone(), r.path()), (lone, None));
     }
 }

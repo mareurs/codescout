@@ -34,7 +34,7 @@ use crate::librarian::lifecycle::collection::{
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
     box_close_with, box_edit_all_with_distinct, box_now, box_rewrite_with_distinct,
-    box_set_with_tags_relations_and_distinct, linked_worktree, DocDoor,
+    box_set_with_tags_relations_distinct_and_force, linked_worktree, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -166,6 +166,8 @@ struct RewriteArgs {
     rel_remove: Vec<(String, String)>,
     /// Live entries declared orthogonal (`--distinct-from` on `edit`).
     distinct_from: Vec<String>,
+    /// `--force` (`edit` / `take`): reclaim an active peer `taken` claim.
+    force: bool,
 }
 
 /// Read the arguments of `verb`: the entry, the status after it (`close`), `--old`, `--new` and
@@ -251,6 +253,14 @@ fn rewrite_flags(
             "--hidden" => {
                 if verb.takes_attach() {
                     a.hidden = true;
+                } else {
+                    notes.push(not_for_verb(arg, name));
+                }
+                i += 1;
+            }
+            "--force" => {
+                if verb == RewriteVerb::Edit {
+                    a.force = true;
                 } else {
                     notes.push(not_for_verb(arg, name));
                 }
@@ -397,7 +407,7 @@ fn not_for_verb(flag: &str, verb: &str) -> String {
 }
 
 /// The keys of an `edit` object.
-const EDIT_KEYS: [&str; 9] = [
+const EDIT_KEYS: [&str; 10] = [
     "old",
     "new",
     "body",
@@ -407,6 +417,7 @@ const EDIT_KEYS: [&str; 9] = [
     "relations",
     "unrelations",
     "distinct_from",
+    "force",
 ];
 
 /// The schema of the collection `key` names, read from its readme alone ([`readme_schema`]): no
@@ -678,6 +689,8 @@ pub(super) struct Rewrite {
     pub(super) attach: Vec<PathBuf>,
     /// `--hidden`: they go to `.hidden/<entry-key>/`.
     pub(super) hidden: bool,
+    /// `--force` / `{"force": true}` (`edit` / `take`): reclaim an active peer `taken` claim.
+    pub(super) force: bool,
 }
 
 /// The entry argument, the change of `verb` and the files of `--attach` that `args` and `stdin` give,
@@ -755,12 +768,18 @@ pub(super) fn rewrite_args(
     let distinct_edit = !a.distinct_from.is_empty();
     let extra_set = tag_edit || rel_edit;
     let mut all_distinct = a.distinct_from.clone();
+    let mut force = a.force;
     let change = if (extra_set || distinct_edit) && nothing_to_change {
         // `--tag` / `--untag` / `--rel` / `--unrel` / `--distinct-from` alone are the whole change: stdin is not read.
         None
     } else {
         match input_of(&src, stdin) {
             Ok(obj) => {
+                match obj.get("force") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Bool(b)) => force |= *b,
+                    Some(_) => return Err(Refusal::new("`force` must be a boolean")),
+                }
                 for df in obj
                     .get("distinct_from")
                     .and_then(Value::as_array)
@@ -901,6 +920,7 @@ pub(super) fn rewrite_args(
         distinct_from: all_distinct,
         attach,
         hidden: a.hidden,
+        force,
     })
 }
 
@@ -1095,6 +1115,7 @@ pub(super) async fn rewrite(
                                 .map(|a| a.to_string())
                                 .unwrap_or_else(|_| key.to_owned());
                             let next_status = status.as_deref().unwrap_or(cur_status.as_str());
+                            let overlay_ctx_opt = door.overlay_context();
                             match crate::librarian::kg::hydrate::validate_and_prepare_relations_on_edit(
                                 root,
                                 &box_addr,
@@ -1107,6 +1128,7 @@ pub(super) async fn rewrite(
                                 Some(fields),
                                 rel_add,
                                 rel_remove,
+                                overlay_ctx_opt.as_ref(),
                             ) {
                                 Ok(prep) => prepared_rels = Some(prep),
                                 Err(witness) => {
@@ -1129,7 +1151,7 @@ pub(super) async fn rewrite(
                         }
                     }
                     let tags = tags_after(&current_tags, tag_add, tag_remove);
-                    box_set_with_tags_relations_and_distinct(
+                    box_set_with_tags_relations_distinct_and_force(
                         door,
                         key,
                         &subject,
@@ -1140,6 +1162,7 @@ pub(super) async fn rewrite(
                         prepared_rels.as_ref(),
                         distinct_from,
                         &planned,
+                        rw.force,
                     )
                     .await
                 }
@@ -1204,7 +1227,7 @@ pub(super) async fn rewrite(
                 change,
                 Change::Edit { .. } | Change::ReplaceBody { .. } | Change::Set { .. }
             ) {
-                for key_name in ["possible_conflicts", "candidate_links"] {
+                for key_name in ["possible_conflicts", "peer_activity", "candidate_links"] {
                     if !answer[key_name].is_null() {
                         match &mut size {
                             Value::Object(map) => {
@@ -1496,7 +1519,7 @@ pub(super) async fn rewrite_run(
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} {name}")).await?;
-    let door = LibrarianDoor::new(&ctx)?;
+    let door = LibrarianDoor::new(&ctx)?.with_recorder(rec);
     let out = rewrite(&door, key, &rw, json, rec, &mut std::io::stderr()).await;
     Ok(super::super::read::with_notes(out, &parse_notes, json))
 }
