@@ -6,7 +6,7 @@ anchors:
 - src/tools/mod.rs sha256:7f6adf0140aeb3cf7e9298d661b190c545eba961be19b28c38500ba592fb7313
 - src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
 - src/server.rs sha256:0f9156cc33f8d6d73bf42afdbf6ed6331688110bf41a9c3127181aae3c461a1a
-- src/prompts/mod.rs sha256:db918199ec1dfafc5ab861ddfb76c46d346a9aeb48387b870ff82286131e96d6
+- src/prompts/mod.rs sha256:a25ad64ffbc64d3ac9b3a042d0653a30042992727602837d1652d14ff8600bde
 - src/tools/core/path_strip.rs sha256:ad4f20f617a046afb998298ac8948d7c796a4a4d5e187776397e438d5dba9a5d
 - src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
 - '.codescout/system-prompt.md sha256:a92da99702f248dd76e62f4390e44958d6c39f7159487f19aeb9788081dfea9b'
@@ -140,3 +140,5 @@ A reader of the raw prompt files sees only markers for a moved segment: read the
 2026-12-23: Audited `src/server.rs` (`from_parts_with_env` 14 core tools + `PeerTool`/`ProbeTool`, `8249fff13`, `de6f615ee`, `ec3fc013c`), `src/prompts/mod.rs` (`2b196ea73`, `24c33dd32`), `src/tools/core/types.rs` (`1f18709ee`), `CLAUDE.md` and `.codescout/system-prompt.md` (`24c33dd32`): tool registry, dispatch flow, and prompt surfaces hold.
 
 2026-12-24: Audited `b37058167` (`src/lsp/manager.rs`: direct fallback refusal prints full cause and scopes Kotlin lock advice to Kotlin only): `LspManager` abstraction and data flow in `repo-architecture` hold.
+
+2026-12-24: Re-read after strengthening `the_openers_prefer_the_memories_box_and_keep_the_box_line_under_withholding` in `src/prompts/mod.rs` (93195b018); architecture invariants hold.

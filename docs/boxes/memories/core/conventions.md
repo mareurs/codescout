@@ -7,7 +7,7 @@ anchors:
 - docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md sha256:234c1376920b22f86d1846c4782daf4bd666c79b76e51e6b3086ab9699a0eef3
 - src/tools/core/types.rs sha256:d1c1dc1c6e60747c66db1b80071d23d7fce2ba734e1e28b27f88f9512ea92f76
 - docs/PROGRESSIVE_DISCOVERABILITY.md sha256:3bb2521e9e18f622d510b0f98cccaca536326332041c9912837922f044b830e3
-- src/prompts/mod.rs sha256:db918199ec1dfafc5ab861ddfb76c46d346a9aeb48387b870ff82286131e96d6
+- src/prompts/mod.rs sha256:a25ad64ffbc64d3ac9b3a042d0653a30042992727602837d1652d14ff8600bde
 - src/prompts/README.md sha256:9693ec72acb349e320606d04484882f09e6df68bf38a82d02c3871d6c3ca15e1
 - src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
 - src/prompts/builders.rs sha256:490049a96ed9dde7ccec824ff31d80152c25df568456c47b8e02a5a77f381efe
@@ -23,8 +23,9 @@ log:
 - '2026-12-21 in-force created codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-24 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 revisit_by: 2027-03-21
-status_since: 2026-12-23
+status_since: 2026-12-24
 ---
 
 ## Pre-Commit Requirements
@@ -99,3 +100,5 @@ Full release + ship procedures: `docs/RELEASE.md`. SHA-citation and cross-repo-p
 2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.
 
 2026-12-23: Audited all changed anchors (`2b196ea73` single default-features gate test lane in `CLAUDE.md`/`gate-ordering.md`/`src/prompts/mod.rs`, `1f18709ee` `annotate_write_path` before `annotate_write_root` in `src/tools/core/types.rs`, `d3d878939` harness TOC in `src/prompts/README.md`, and `24c33dd32` F-5 Option A scratch friction rule in `CLAUDE.md`/`.codescout/system-prompt.md`): every rule and invariant in this entry still holds.
+
+2026-12-24: Re-read after strengthening `the_openers_prefer_the_memories_box_and_keep_the_box_line_under_withholding` in `src/prompts/mod.rs` (93195b018); all conventions hold.
