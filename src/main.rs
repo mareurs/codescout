@@ -12,6 +12,16 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
     about = "High-performance coding agent MCP server"
 )]
 struct Cli {
+    /// Client label recorded in `tool_calls.client_name` for CLI door calls
+    /// (overrides `CODESCOUT_CLIENT`).
+    #[arg(
+        long,
+        global = true,
+        value_name = "NAME",
+        value_parser = codescout::cli::parse_door_client
+    )]
+    client: Option<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -491,9 +501,10 @@ enum Commands {
 /// Parse the command line after the one help grammar is applied: a final `help` on a leaf command
 /// asks for that command's help (see `codescout::cli::help_grammar`).
 fn cli_from(args: Vec<std::ffi::OsString>) -> Result<Cli, clap::Error> {
+    let mut cmd = Cli::command();
+    cmd.build();
     Cli::try_parse_from(codescout::cli::help_grammar::rewrite_trailing_help(
-        &Cli::command(),
-        args,
+        &cmd, args,
     ))
 }
 
@@ -580,6 +591,7 @@ async fn run_main() -> Result<()> {
     codescout::config::load_startup_env();
 
     let cli = cli_from(std::env::args_os().collect()).unwrap_or_else(|e| e.exit());
+    codescout::cli::set_process_client_override(cli.client.clone());
 
     #[cfg(unix)]
     default_sigpipe_for_filters(&cli.command);
@@ -1101,5 +1113,76 @@ mod tests {
                 assert!(!text.contains(word), "{what} names `{word}`:\n{text}");
             }
         }
+    }
+
+    #[test]
+    fn client_flag_parses_across_cli_doors_and_validates_names() {
+        let parse =
+            |args: &[&str]| cli_from(args.iter().map(std::ffi::OsString::from).collect()).unwrap();
+
+        let parsed = parse(&["codescout", "--client", "poller", "box", "list"]);
+        assert_eq!(parsed.client.as_deref(), Some("poller"));
+
+        let parsed_sub = parse(&["codescout", "box", "--client", "poller-2", "list"]);
+        assert_eq!(parsed_sub.client.as_deref(), Some("poller-2"));
+
+        let parsed_call = parse(&[
+            "codescout",
+            "call",
+            "--client",
+            "ci:nightly",
+            "doc",
+            r#"{"action":"find"}"#,
+        ]);
+        assert_eq!(parsed_call.client.as_deref(), Some("ci:nightly"));
+
+        let parsed_doc = parse(&["codescout", "doc", "find", "--client", "doc-bot"]);
+        assert_eq!(parsed_doc.client.as_deref(), Some("doc-bot"));
+
+        let parsed_py = parse(&[
+            "codescout",
+            "py",
+            "--client",
+            "py-bot",
+            "script.py",
+            "--arg",
+        ]);
+        assert_eq!(parsed_py.client.as_deref(), Some("py-bot"));
+        match parsed_py.command {
+            super::Commands::Py(py) => assert_eq!(py.rest, vec!["script.py", "--arg"]),
+            _ => panic!("expected Py"),
+        }
+
+        // A `--client` flag AFTER the script path belongs to the script's own arguments, not clap.
+        let script_own_flag =
+            parse(&["codescout", "py", "tool-cost.py", "--client", "claude-code"]);
+        assert_eq!(script_own_flag.client, None);
+        match script_own_flag.command {
+            super::Commands::Py(py) => {
+                assert_eq!(py.rest, vec!["tool-cost.py", "--client", "claude-code"])
+            }
+            _ => panic!("expected Py"),
+        }
+
+        // Invalid `--client` values are rejected by clap's value_parser.
+        assert_eq!(
+            kind(&["codescout", "--client", "bad value", "box"]),
+            Some(ErrorKind::ValueValidation)
+        );
+        assert_eq!(
+            kind(&["codescout", "--client", "", "box"]),
+            Some(ErrorKind::ValueValidation)
+        );
+
+        // Help grammar respects `--client` values before and after subcommands.
+        assert_eq!(
+            kind(&["codescout", "--client", "box", "index", "help"]),
+            Some(ErrorKind::DisplayHelp)
+        );
+        assert_eq!(
+            kind(&["codescout", "index", "--client", "ci", "help"]),
+            Some(ErrorKind::DisplayHelp)
+        );
+        assert_eq!(kind(&["codescout", "index", "--client", "help"]), None);
     }
 }

@@ -741,6 +741,115 @@ class ExitColumnTests(unittest.TestCase):
         self.assertEqual(sections(True), sections(False))
 
 
+class DoorClientAndSessionKeyTests(unittest.TestCase):
+    """Client-label filtering, door client breakdown, and MCP parent session-key verification."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = load_probe()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = DoorDb(self.tmp.name)
+
+    def run_probe(self, *args):
+        return subprocess.run(
+            [sys.executable, "-I", str(PROBE), "--db", str(self.db.path), *args],
+            capture_output=True, text=True, timeout=30)
+
+    def test_client_filter_flags_require_rows_door(self):
+        for flags in (
+            ["--client", "door:claude-code"],
+            ["--exclude-client", "ext-poller"],
+            ["--agents-only"],
+        ):
+            result = self.run_probe(*flags)
+            self.assertNotEqual(result.returncode, 0, flags)
+            self.assertIn("--rows door", result.stderr)
+
+    def test_agents_only_and_exclude_client_isolate_external_poller_and_hook_rows(self):
+        # 1 real agent call, 1 legacy agent call, 1 hook call (with session), 1 external poller call (with session), 1 null-session poller call.
+        self.db.add("call:box", "success", input_json=box_input("bugs", "list"),
+                    cc="sess-a", client="door:claude-code", called="2026-12-24 10:00:01.000")
+        self.db.add("call:box", "success", input_json=box_input("bugs", "show"),
+                    cc="sess-b", client="door", called="2026-12-24 10:00:02.000")
+        self.db.add("call:box", "success",
+                    input_json=json.dumps({"key": None, "verb": "open", "args": [], "caller": "hook"}),
+                    cc="sess-a", client="door:hook", called="2026-12-24 10:00:03.000")
+        self.db.add("call:box", "success", input_json=box_input("runtime/work-streams", "list"),
+                    cc="sess-c", client="ext-poller", called="2026-12-24 10:00:04.000")
+        self.db.add("call:box", "success", input_json=box_input("runtime/work-streams", "list"),
+                    cc=None, client="ext-poller", called="2026-12-24 10:00:05.000")
+
+        all_report = json.loads(self.run_probe("--rows", "door", "--json").stdout)
+        self.assertEqual(all_report["calls"], 5)
+        clients_map = {c["client"]: c for c in all_report["door_clients"]}
+        self.assertEqual(clients_map["ext-poller"],
+                         {"client": "ext-poller", "calls": 2, "sessions": 1, "no_conversation": 1})
+        self.assertEqual(clients_map["door:claude-code"],
+                         {"client": "door:claude-code", "calls": 1, "sessions": 1, "no_conversation": 0})
+
+        agents_report = json.loads(
+            self.run_probe("--rows", "door", "--agents-only", "--json").stdout
+        )
+        self.assertEqual(agents_report["calls"], 2)
+        self.assertEqual(
+            {r["unit"] for r in agents_report["class_table"]},
+            {"call:box/bugs/list", "call:box/bugs/show"},
+        )
+
+        excluded_report = json.loads(
+            self.run_probe("--rows", "door", "--exclude-client", "ext-poller", "--json").stdout
+        )
+        self.assertEqual(excluded_report["calls"], 3)
+
+        only_poller = json.loads(
+            self.run_probe("--rows", "door", "--client", "ext-poller", "--json").stdout
+        )
+        self.assertEqual(only_poller["calls"], 2)
+
+    def test_verify_door_session_key_checks_mcp_parent_agreement_and_excludes_env_overrides(self):
+        # Parent 1: subagent `root-1/agent-a` runs `codescout box bugs list`; child has `root-1`.
+        self.db.add("run_command", "success",
+                    input_json=json.dumps({"command": "codescout box bugs list"}),
+                    cc="root-1/agent-a", session="mcp-1", client="claude-code",
+                    started="2026-12-24 10:00:00.000", called="2026-12-24 10:00:05.000")
+        self.db.add("call:box", "success", input_json=box_input("bugs", "list"),
+                    cc="root-1", client="door:claude-code",
+                    started="2026-12-24 10:00:01.000", called="2026-12-24 10:00:02.000")
+
+        # Parent 2: exact match (`root-2` == `root-2`).
+        self.db.add("run_command", "success",
+                    input_json=json.dumps({"command": "codescout call doc '{}'"}),
+                    cc="root-2", session="mcp-2", client="claude-code",
+                    started="2026-12-24 10:01:00.000", called="2026-12-24 10:01:04.000")
+        self.db.add("call:doc", "success", input_json=json.dumps({"action": "find"}),
+                    cc="root-2", client="door:claude-code",
+                    started="2026-12-24 10:01:01.000", called="2026-12-24 10:01:02.000")
+
+        # Parent 3: explicit shell override `CLAUDE_CODE_SESSION_ID=probe-id` -> excluded.
+        self.db.add("run_command", "success",
+                    input_json=json.dumps({"command": "CLAUDE_CODE_SESSION_ID=probe-id codescout box list"}),
+                    cc="root-2", session="mcp-2", client="claude-code",
+                    started="2026-12-24 10:02:00.000", called="2026-12-24 10:02:04.000")
+        self.db.add("call:box", "success", input_json=box_input(None, "list"),
+                    cc="probe-id", client="door:claude-code",
+                    started="2026-12-24 10:02:01.000", called="2026-12-24 10:02:02.000")
+
+        # Door child with no enclosing MCP `run_command` (e.g. native Bash).
+        self.db.add("call:box", "success", input_json=box_input("bugs", "open"),
+                    cc="root-3", client="door:claude-code",
+                    started="2026-12-24 10:03:01.000", called="2026-12-24 10:03:02.000")
+
+        sk = self.probe.verify_door_session_key(self.db.path)
+        self.assertTrue(sk["available"])
+        self.assertEqual(sk["sole_mcp_parent"], 2)
+        self.assertEqual(sk["agree_root_session"], 2)
+        self.assertEqual(sk["agree_exact"], 1)
+        self.assertEqual(sk["agree_root_pct"], 100.0)
+        self.assertEqual(sk["env_override_excluded"], 1)
+        self.assertEqual(sk["no_mcp_parent"], 1)
 
 
 if __name__ == "__main__":

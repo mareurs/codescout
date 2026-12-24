@@ -29,17 +29,27 @@ pub fn rewrite_trailing_help(root: &Command, mut args: Vec<OsString>) -> Vec<OsS
     }
     let mut cmd = root;
     let mut leaf_at = 0;
-    for (i, a) in args.iter().enumerate().skip(1) {
-        let Some(word) = a.to_str() else {
+    let mut i = 1;
+    while i < n {
+        let Some(word) = args[i].to_str() else {
             return args;
         };
+        if word == "--" {
+            break;
+        }
         if word.starts_with('-') {
+            if takes_a_value_next(cmd, word) {
+                i += 2;
+            } else {
+                i += 1;
+            }
             continue;
         }
         match cmd.find_subcommand(word) {
             Some(sub) => {
                 cmd = sub;
                 leaf_at = i;
+                i += 1;
             }
             None => break,
         }
@@ -91,7 +101,8 @@ mod tests {
     /// Root `t` with a leaf (`leaf`), a group (`group`) and a command that owns its `help` word
     /// (`own`, which switched clap's help flag off, as `box` does).
     fn cmd() -> Command {
-        Command::new("t")
+        let mut c = Command::new("t")
+            .arg(Arg::new("client").long("client").num_args(1).global(true))
             .subcommand(
                 Command::new("leaf")
                     .arg(Arg::new("key"))
@@ -103,7 +114,9 @@ mod tests {
                 Command::new("own")
                     .disable_help_flag(true)
                     .arg(Arg::new("key")),
-            )
+            );
+        c.build();
+        c
     }
 
     fn run(args: &[&str]) -> Vec<String> {
@@ -176,5 +189,19 @@ mod tests {
     fn root_alone_is_unchanged() {
         same(&["t", "help"]);
         same(&["t"]);
+    }
+
+    #[test]
+    fn global_value_flag_before_or_after_subcommand_is_respected() {
+        assert_eq!(
+            run(&["t", "--client", "own", "leaf", "help"]),
+            ["t", "--client", "own", "leaf", "--help"]
+        );
+        assert_eq!(
+            run(&["t", "leaf", "--client", "ci", "help"]),
+            ["t", "leaf", "--client", "ci", "--help"]
+        );
+        same(&["t", "--client", "help"]);
+        same(&["t", "leaf", "--client", "help"]);
     }
 }

@@ -346,7 +346,8 @@ pub(crate) fn open_db_waiting(
     //   `claude-code` or `codex`), from the `initialize` handshake. It names the HARNESS, which no
     //   other column does: a row cannot otherwise be split by client, and whether a server ran
     //   with `--debug` depends on how its client launched it. A door row (`call:<tool>`) stores
-    //   the label `door`: it is not an MCP call, and no handshake names a client for it. NULL on a row written before this
+    //   its resolved door client (`--client` or `CODESCOUT_CLIENT`, else `door:<caller>` or
+    //   `door:<harness>`, else `door`): it is not an MCP call, and no handshake names a client for it. NULL on a row written before this
     //   migration, by an older build, or by an exit that never reached the recorder (a refused
     //   `workspace=` pin).
     // - `completeness_cause` is the cause a tool gave for the `completeness_warning` on its answer,

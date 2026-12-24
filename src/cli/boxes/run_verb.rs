@@ -401,6 +401,9 @@ fn launch(
     for (name, value) in env {
         command.env(name, value);
     }
+    if let Some(client) = crate::usage::door::process_client_override() {
+        command.env(crate::usage::door::CLIENT_ENV, client);
+    }
     // The verb's stdout is a pipe (the tee needs it), and Python block-buffers a pipe: a line
     // printed without a flush would reach the caller only when the verb ends.
     command.env("PYTHONUNBUFFERED", "1");

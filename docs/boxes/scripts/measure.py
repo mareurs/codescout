@@ -308,10 +308,18 @@ def emergence(root, entries, since, today):
 
 def navigation(conn, since):
     """The root-first share, the `no collection` refusals and the memory writes into `runtime`."""
+    have = {r[1] for r in conn.execute("pragma table_info(tool_calls)")}
+    agent_client = (
+        " and (client_name is null or client_name = 'door' or "
+        "(client_name like 'door:%' and client_name not like 'door:hook%'))"
+        if "client_name" in have
+        else ""
+    )
+    not_hook_caller = " and not (json_valid(input_json) and json_extract(input_json, '$.caller') is not null)"
     first = {}
     rows = conn.execute(
         "select cc_session_id, input_json from tool_calls where tool_name = 'call:box' and called_at >= ? "
-        "and cc_session_id is not null order by called_at, id",
+        f"and cc_session_id is not null{agent_client} order by called_at, id",
         (since,),
     ).fetchall()
     for session, input_json in rows:
@@ -327,6 +335,7 @@ def navigation(conn, since):
         first[session] = isinstance(data, dict) and data.get("key") is None and data.get("verb") == "open"
     refused = conn.execute(
         "select count(*) from tool_calls where tool_name = 'call:box' and called_at >= ? "
+        f"and cc_session_id is not null{not_hook_caller}{agent_client} "
         "and coalesce(error_msg, '') like '%no collection%'",
         (since,),
     ).fetchone()[0]

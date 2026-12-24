@@ -51,12 +51,14 @@ Usage:
     python3 scripts/friction-probe.py [--db PATH] [--days N] [--session-key sid|cc]
                                       [--calibrate] [--null-detail] [--json]
                                       [--rows mcp|door] [--unit PREFIX] [--include-nested]
+                                      [--client NAME] [--exclude-client NAME] [--agents-only]
                                       [--split-at TS] [--adoption [--exclude-session ID] [--since TS]]
 """
 
 from __future__ import annotations
 
 import argparse
+import heapq
 import itertools
 import json
 import re
@@ -192,18 +194,37 @@ def mark_nested(rows: list[dict]) -> int:
 
 
 
+def is_agent_door_row(row: dict) -> bool:
+    """Whether a door row belongs to an interactive agent session rather than a hook, a terminal
+    user without a harness session, or an external consumer / polling loop."""
+    if row.get("no_conv") or not str(row.get("skey") or "").strip():
+        return False
+    if row.get("caller"):
+        return False
+    client = row.get("client")
+    if client is None or client == "door":
+        return True
+    if client.startswith("door:") and not client.startswith("door:hook"):
+        return True
+    return False
+
+
 def load_rows(db: Path, days: int | None, session_key: str, rows: str = "mcp",
-              include_nested: bool = False, unit: str | None = None):
+              include_nested: bool = False, unit: str | None = None,
+              clients: set[str] | None = None, exclude_clients: set[str] | None = None,
+              agents_only: bool = False):
     """The rows the analyses take: `id, tool_name, called_at, outcome, err_family, error_msg, skey`.
 
     `rows="door"` reads the `call:<tool>` rows instead and normalises them: `tool_name` becomes the
     unit (`door_unit`), the key is the conversation (`cc_session_id`, else `session_id`; the
     `session_key` argument does not apply), `error_msg` loses its exit prefix and the project path,
-    and each row gets `unit`, `cls` (`door_class`), `started_at` and `nested`. Nested rows are left
-    out unless `include_nested`; `unit` keeps the units that start with it.
+    and each row gets `unit`, `cls` (`door_class`), `started_at`, `client`, `caller` and `nested`.
+    Nested rows are left out unless `include_nested`; `unit`, `clients`, `exclude_clients` and
+    `agents_only` filter the door rows after nesting is decided.
     """
     if rows == "door":
-        return _load_door_rows(db, days, include_nested, unit)
+        return _load_door_rows(db, days, include_nested, unit, clients, exclude_clients,
+                               agents_only)
     key_col = "session_id" if session_key == "sid" else "cc_session_id"
     where = f"WHERE {MCP_ROWS}"
     params: list = []
@@ -222,14 +243,16 @@ def load_rows(db: Path, days: int | None, session_key: str, rows: str = "mcp",
         conn.close()
 
 
-def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str | None):
+def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str | None,
+                    clients: set[str] | None = None, exclude_clients: set[str] | None = None,
+                    agents_only: bool = False):
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
         have = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)")}
         optional = [c if c in have else f"NULL AS {c}"
                     for c in ("started_at", "input_json", "cc_session_id", "codescout_sha", "codescout_dirty",
-                              "command_exit")]
+                              "command_exit", "client_name")]
         where = f"WHERE {DOOR_ROWS}"
         params: list = []
         if days is not None:
@@ -245,17 +268,33 @@ def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str 
     out = []
     for r in raw:
         name = door_unit(r["tool_name"], r["input_json"])
+        caller = None
+        if r["input_json"]:
+            try:
+                parsed_input = json.loads(r["input_json"])
+                if isinstance(parsed_input, dict) and isinstance(parsed_input.get("caller"), str):
+                    caller = parsed_input["caller"]
+            except ValueError:
+                pass
+        cc = r["cc_session_id"] if r["cc_session_id"] else None
         out.append({
             "id": r["id"], "tool_name": name, "unit": name, "called_at": r["called_at"],
             "started_at": r["started_at"], "outcome": r["outcome"], "err_family": r["err_family"],
             "cls": door_class(r["outcome"], r["error_msg"], r["command_exit"]),
             "error_msg": door_message(r["error_msg"], root),
-            "skey": r["cc_session_id"] or r["session_id"], "no_conv": r["cc_session_id"] is None,
+            "skey": cc or r["session_id"], "no_conv": cc is None,
             "sha": r["codescout_sha"], "dirty": bool(r["codescout_dirty"]), "process": r["session_id"],
+            "client": r["client_name"], "caller": caller,
         })
     mark_nested(out)
-    return [r for r in out
-            if (include_nested or not r["nested"]) and (unit is None or r["unit"].startswith(unit))]
+    return [
+        r for r in out
+        if (include_nested or not r["nested"])
+        and (unit is None or r["unit"].startswith(unit))
+        and (not clients or (r["client"] or "<null>") in clients or r["client"] in clients)
+        and (not exclude_clients or (r["client"] not in exclude_clients and (r["client"] or "<null>") not in exclude_clients))
+        and (not agents_only or is_agent_door_row(r))
+    ]
 
 
 def signature(row) -> tuple[str, bool]:
@@ -622,7 +661,9 @@ def calibrate(repeat_rows):
 
 
 def compare_split(db: Path, cut: str, clean_only: bool, rows: str = "mcp",
-                  unit: str | None = None, include_nested: bool = False):
+                  unit: str | None = None, include_nested: bool = False,
+                  clients: set[str] | None = None, exclude_clients: set[str] | None = None,
+                  agents_only: bool = False):
     """Before/after comparison across a cutoff, with the three confounds handled explicitly.
 
     A raw before/after error rate over this corpus is NOT interpretable, for three reasons
@@ -654,7 +695,8 @@ def compare_split(db: Path, cut: str, clean_only: bool, rows: str = "mcp",
     per arm, and a 24h window held 1,740 clean ones.
     """
     if rows == "door":
-        return _door_split(db, cut, clean_only, unit, include_nested)
+        return _door_split(db, cut, clean_only, unit, include_nested, clients, exclude_clients,
+                           agents_only)
     key = f"{MCP_ROWS} AND (codescout_dirty IS NULL OR codescout_dirty=0)" if clean_only else MCP_ROWS
 
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -761,11 +803,14 @@ def split_stats(b, a, blend_b, blend_a, cut: str, clean_only: bool) -> dict:
 
 
 
-def _door_split(db: Path, cut: str, clean_only: bool, unit: str | None, include_nested: bool) -> dict:
+def _door_split(db: Path, cut: str, clean_only: bool, unit: str | None, include_nested: bool,
+                clients: set[str] | None = None, exclude_clients: set[str] | None = None,
+                agents_only: bool = False) -> dict:
     """`compare_split` over the door rows: the unit is the tool, the arms are `called_at` against
     the cutoff, and a nested row is in neither arm unless `include_nested`.
     """
-    rows = load_rows(db, None, "sid", rows="door", include_nested=include_nested, unit=unit)
+    rows = load_rows(db, None, "sid", rows="door", include_nested=include_nested, unit=unit,
+                     clients=clients, exclude_clients=exclude_clients, agents_only=agents_only)
     arms = {"before": [], "after": []}
     for r in rows:
         arms["before" if r["called_at"] < cut else "after"].append(r)
@@ -803,6 +848,139 @@ def _door_split(db: Path, cut: str, clean_only: bool, unit: str | None, include_
     return result
 
 
+def door_clients(rows) -> list[dict]:
+    """Door rows grouped by `client_name`: calls, distinct conversations and no-conversation rows."""
+    agg: dict = {}
+    for r in rows:
+        label = r.get("client") or "<null>"
+        a = agg.setdefault(label, {"client": label, "calls": 0, "no_conversation": 0, "_seen": set()})
+        a["calls"] += 1
+        if r["no_conv"]:
+            a["no_conversation"] += 1
+        else:
+            a["_seen"].add(r["skey"])
+    out = []
+    for a in sorted(agg.values(), key=lambda x: (-x["calls"], x["client"])):
+        seen = a.pop("_seen")
+        out.append({"client": a["client"], "calls": a["calls"], "sessions": len(seen),
+                    "no_conversation": a["no_conversation"]})
+    return out
+
+
+_SESSION_ENV_OVERRIDE = re.compile(
+    r"\b(?:CLAUDE_CODE_SESSION_ID|CODEX_SESSION_ID|ANTIGRAVITY_CONVERSATION_ID)\s*="
+)
+
+
+def verify_door_session_key(db: Path, days: int | None = None) -> dict:
+    """Compare `cc_session_id` on door rows against enclosing MCP `run_command` parent intervals.
+
+    A door process (`codescout box`, `codescout call`, `codescout doc`, `codescout py`) started from
+    an MCP `run_command` call has `[started_at, called_at]` inside the parent `run_command`'s
+    interval. Commands that explicitly override a session variable in the shell (for example a test
+    invocation setting `CLAUDE_CODE_SESSION_ID=...`) are excluded and counted apart.
+    """
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        have = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)")}
+        needed = {"started_at", "cc_session_id", "input_json"}
+        if not needed <= have:
+            return {"available": False, "reason": "tool_calls lacks started_at/cc_session_id/input_json"}
+        where = (
+            "started_at IS NOT NULL AND cc_session_id IS NOT NULL AND cc_session_id <> '' "
+            "AND (tool_name LIKE 'call:%' OR (tool_name = 'run_command' AND input_json LIKE '%codescout%'))"
+        )
+        params: list = []
+        if days is not None:
+            where += " AND called_at >= datetime('now', ?)"
+            params.append(f"-{days} days")
+        raw = [dict(r) for r in conn.execute(
+            f"SELECT id, tool_name, started_at, called_at, cc_session_id, input_json "
+            f"FROM tool_calls WHERE {where} ORDER BY started_at, id",
+            params,
+        )]
+    finally:
+        conn.close()
+
+    def root_sid(sid: str) -> str:
+        return sid.split("/", 1)[0]
+
+    parents = []
+    override_parents = []
+    doors = []
+    for r in raw:
+        if r["tool_name"] == "run_command":
+            cmd_text = ""
+            if r["input_json"]:
+                try:
+                    parsed = json.loads(r["input_json"])
+                    if isinstance(parsed, dict) and isinstance(parsed.get("command"), str):
+                        cmd_text = parsed["command"]
+                except ValueError:
+                    pass
+            if _SESSION_ENV_OVERRIDE.search(cmd_text):
+                override_parents.append(r)
+            else:
+                parents.append(r)
+        else:
+            if r["input_json"]:
+                try:
+                    parsed = json.loads(r["input_json"])
+                    if isinstance(parsed, dict) and parsed.get("caller"):
+                        continue
+                except ValueError:
+                    pass
+            doors.append(r)
+
+    active: list[tuple[str, int, str, bool]] = []
+    all_parents = [(p, False) for p in parents] + [(p, True) for p in override_parents]
+    all_parents.sort(key=lambda item: (item[0]["started_at"], item[0]["id"]))
+    p_idx = 0
+    sole_parent = exact_agree = root_agree = multi_parent = multi_root_agree = 0
+    no_mcp_parent = env_override_excluded = 0
+
+    for d in doors:
+        d_start = d["started_at"]
+        d_end = d["called_at"]
+        while p_idx < len(all_parents) and all_parents[p_idx][0]["started_at"] <= d_start:
+            p, is_override = all_parents[p_idx]
+            heapq.heappush(active, (p["called_at"], p["id"], p["cc_session_id"], is_override))
+            p_idx += 1
+        while active and active[0][0] < d_start:
+            heapq.heappop(active)
+        containing = [item for item in active if item[0] >= d_end]
+        if any(item[3] for item in containing):
+            env_override_excluded += 1
+            continue
+        if not containing:
+            no_mcp_parent += 1
+        elif len(containing) == 1:
+            sole_parent += 1
+            p_cc = containing[0][2]
+            if d["cc_session_id"] == p_cc:
+                exact_agree += 1
+            if root_sid(d["cc_session_id"]) == root_sid(p_cc):
+                root_agree += 1
+        else:
+            multi_parent += 1
+            if any(root_sid(d["cc_session_id"]) == root_sid(item[2]) for item in containing):
+                multi_root_agree += 1
+
+    return {
+        "available": True,
+        "door_rows_with_session": len(doors),
+        "sole_mcp_parent": sole_parent,
+        "agree_root_session": root_agree,
+        "agree_exact": exact_agree,
+        "agree_root_pct": round(100.0 * root_agree / sole_parent, 1) if sole_parent else None,
+        "multi_mcp_parent": multi_parent,
+        "multi_parent_any_root_agree": multi_root_agree,
+        "no_mcp_parent": no_mcp_parent,
+        "env_override_excluded": env_override_excluded,
+    }
+
+
 def class_table(rows) -> list[dict]:
     """Per unit: its calls and the ok / refusal / failure / other counts, most calls first.
 
@@ -829,6 +1007,19 @@ def print_door_header(r) -> None:
           "(a verb's helper call inside its own run; --include-nested keeps them)")
     print(f"  {r['no_conversation_calls']} of {r['calls']} calls have no cc_session_id (a hook or "
           "a test run): each one is a conversation of its own in the repeat and recovery tables.")
+    if r.get("door_clients"):
+        summary = ", ".join(
+            f"{c['client']} {c['calls']} ({c['sessions']} conv)" for c in r["door_clients"]
+        )
+        print(f"  by client_name: {summary}")
+    sk = r.get("session_key_verification")
+    if sk and sk.get("available") and sk.get("sole_mcp_parent"):
+        print(
+            f"  cc_session_id vs enclosing MCP run_command: "
+            f"{sk['agree_root_session']}/{sk['sole_mcp_parent']} ({sk['agree_root_pct']}%) root-session match "
+            f"({sk['no_mcp_parent']} without MCP parent, {sk['multi_mcp_parent']} multi-parent, "
+            f"{sk['env_override_excluded']} env-override excluded)"
+        )
     print(f"  NOTE: {r['session_key_note']}\n")
 
 
@@ -941,6 +1132,13 @@ def main() -> int:
                          "e.g. call:box/bugs/")
     ap.add_argument("--include-nested", action="store_true",
                     help="with --rows door: keep the rows a verb's helper wrote inside its own run")
+    ap.add_argument("--client", action="append", default=[], metavar="NAME",
+                    help="with --rows door: keep only door rows with this client_name; repeatable")
+    ap.add_argument("--exclude-client", action="append", default=[], metavar="NAME",
+                    help="with --rows door: drop door rows with this client_name; repeatable")
+    ap.add_argument("--agents-only", action="store_true",
+                    help="with --rows door: keep only interactive agent door rows "
+                         "(cc_session_id set, no hook caller, no external non-door client_name)")
     ap.add_argument("--adoption", action="store_true",
                     help="with --rows door: per unit, calls, distinct conversations and classes "
                          "instead of the full report")
@@ -955,12 +1153,16 @@ def main() -> int:
         ap.error("--adoption needs --rows door")
     if not args.adoption and (args.since or args.exclude_session):
         ap.error("--since and --exclude-session need --adoption")
-    if not door and (args.unit or args.include_nested):
-        ap.error("--unit and --include-nested need --rows door")
+    if not door and (args.unit or args.include_nested or args.client or args.exclude_client or args.agents_only):
+        ap.error("--unit, --include-nested, --client, --exclude-client and --agents-only need --rows door")
+
+    clients = set(args.client) if args.client else None
+    exclude_clients = set(args.exclude_client) if args.exclude_client else None
 
     if args.split_at:
         cmp = compare_split(args.db, args.split_at, args.clean_only, args.rows, args.unit,
-                            args.include_nested)
+                            args.include_nested, clients=clients,
+                            exclude_clients=exclude_clients, agents_only=args.agents_only)
         if args.json:
             print(json.dumps(cmp, indent=2))
             return 0
@@ -1013,7 +1215,8 @@ def main() -> int:
     nested_excluded = 0
     if door:
         every = load_rows(args.db, args.days, args.session_key, rows="door",
-                          include_nested=True, unit=args.unit)
+                          include_nested=True, unit=args.unit, clients=clients,
+                          exclude_clients=exclude_clients, agents_only=args.agents_only)
         rows = every if args.include_nested else [r for r in every if not r["nested"]]
         nested_excluded = 0 if args.include_nested else len(every) - len(rows)
     else:
@@ -1027,6 +1230,7 @@ def main() -> int:
         table = adoption(rows, set(args.exclude_session), args.since)
         if args.json:
             print(json.dumps({"rows": "door", "adoption": table,
+                              "door_clients": door_clients(rows),
                               "excluded_sessions": args.exclude_session, "since": args.since,
                               "nested_excluded": nested_excluded,
                               "session_key_note": DOOR_SESSION_NOTE}, indent=2))
@@ -1054,6 +1258,8 @@ def main() -> int:
         report["rows"] = "door"
         report["nested_excluded"] = nested_excluded
         report["class_table"] = class_table(rows)
+        report["door_clients"] = door_clients(rows)
+        report["session_key_verification"] = verify_door_session_key(args.db, args.days)
         report["no_conversation_calls"] = sum(1 for r in rows if r["no_conv"])
         report["session_key_note"] = DOOR_SESSION_NOTE
     else:

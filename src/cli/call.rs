@@ -191,6 +191,7 @@ struct CallRecord<'a> {
     /// Where the door's guide ledger lives. The process's own ([`guide_hints_dir`]) unless a test
     /// names another.
     hints_dir: Option<PathBuf>,
+    client_name: String,
 }
 
 impl<'a> CallRecord<'a> {
@@ -209,18 +210,8 @@ impl<'a> CallRecord<'a> {
             tool,
             crate::session_key::harness_session_id(),
             guide_hints_dir(),
+            crate::usage::door::door_client_from_env(),
         )
-    }
-
-    /// [`CallRecord::start`] with the session id and the ledger directory given, not read from the
-    /// process's environment.
-    fn start_with(
-        ctx: &'a ToolContext,
-        tool: &'a str,
-        cc_session_id: Option<String>,
-        hints_dir: Option<PathBuf>,
-    ) -> Self {
-        Self::build(ctx.current_project.clone(), tool, cc_session_id, hints_dir)
     }
 
     fn build(
@@ -228,6 +219,7 @@ impl<'a> CallRecord<'a> {
         tool: &'a str,
         cc_session_id: Option<String>,
         hints_dir: Option<PathBuf>,
+        client_name: String,
     ) -> Self {
         Self {
             project,
@@ -236,6 +228,7 @@ impl<'a> CallRecord<'a> {
             timer: std::time::Instant::now(),
             cc_session_id,
             hints_dir,
+            client_name,
         }
     }
 
@@ -261,7 +254,7 @@ impl<'a> CallRecord<'a> {
             .as_ref()
             .ok()
             .and_then(|answer| i64::try_from(answer.to_string().len()).ok());
-        if let Err(e) = crate::usage::door::record_call(
+        if let Err(e) = crate::usage::door::record_call_with_client(
             project,
             self.tool,
             input,
@@ -270,6 +263,7 @@ impl<'a> CallRecord<'a> {
             self.cc_session_id.as_deref(),
             result,
             output_bytes,
+            Some(&self.client_name),
         ) {
             tracing::warn!("the usage record of this call was not written: {e:#}");
         }
@@ -669,11 +663,13 @@ pub(crate) async fn run_recorded(
     via: &'static str,
 ) -> anyhow::Result<Value> {
     let session = crate::session_key::harness_session_id();
-    run_recorded_in(ctx, tool, input, via, session, guide_hints_dir()).await
+    let client = crate::usage::door::door_client_from_env();
+    run_recorded_with_client(ctx, tool, input, via, session, guide_hints_dir(), client).await
 }
 
 /// [`run_recorded`] with the session id and the guide ledger directory given, so a test neither
 /// reads the live session from the environment nor writes the real ledger.
+#[cfg(test)]
 pub(crate) async fn run_recorded_in(
     ctx: &ToolContext,
     tool: &str,
@@ -681,6 +677,27 @@ pub(crate) async fn run_recorded_in(
     via: &'static str,
     session: Option<String>,
     hints_dir: Option<PathBuf>,
+) -> anyhow::Result<Value> {
+    run_recorded_with_client(
+        ctx,
+        tool,
+        input,
+        via,
+        session,
+        hints_dir,
+        crate::usage::door::DEFAULT_DOOR_CLIENT.to_string(),
+    )
+    .await
+}
+
+async fn run_recorded_with_client(
+    ctx: &ToolContext,
+    tool: &str,
+    input: Value,
+    via: &'static str,
+    session: Option<String>,
+    hints_dir: Option<PathBuf>,
+    client_name: String,
 ) -> anyhow::Result<Value> {
     if !CALLABLE_TOOLS.contains(&tool) {
         anyhow::bail!(
@@ -691,7 +708,13 @@ pub(crate) async fn run_recorded_in(
     let Some(inner) = registered_tool(tool) else {
         anyhow::bail!("`{tool}` is not a registered tool");
     };
-    let record = CallRecord::start_with(ctx, tool, session, hints_dir);
+    let record = CallRecord::build(
+        ctx.current_project.clone(),
+        tool,
+        session,
+        hints_dir,
+        client_name,
+    );
     run_recorded_tail(ctx, &record, tool, &*inner, input, &[], false, Some(via)).await
 }
 

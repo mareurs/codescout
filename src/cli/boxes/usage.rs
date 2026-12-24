@@ -313,7 +313,8 @@ pub(super) fn record_box_run(
         box_result(verb, done.outcome.code, &done.reason),
         &done.outcome.stdout,
     );
-    if let Err(e) = crate::usage::door::record_run(
+    let client = crate::usage::door::door_client_from_env();
+    if let Err(e) = crate::usage::door::record_run_with_client(
         root,
         "box",
         &input,
@@ -321,6 +322,7 @@ pub(super) fn record_box_run(
         latency_ms,
         cc_session_id,
         &result,
+        Some(&client),
     ) {
         tracing::warn!("the usage record of this run was not written: {e:#}");
     }

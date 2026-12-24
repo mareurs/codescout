@@ -35,6 +35,8 @@ pub mod transcripts;
 pub mod doctor;
 pub mod write_lock;
 
+pub use crate::usage::door::{parse_door_client, set_process_client_override};
+
 use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use std::io::Read;

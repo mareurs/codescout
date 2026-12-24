@@ -621,3 +621,32 @@ def test_a_collection_named_runtime_in_another_box_is_not_the_root_ledger(world,
     assert code == 2
     assert out.startswith(REFUSAL + "not run as a verb of the root ledger"), out
     assert world.creates == []
+
+
+def test_navigation_excludes_external_client_and_null_session_rows(world):
+    db = world.root / "usage_clients.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "create table tool_calls (id integer primary key autoincrement, tool_name text not null, "
+        "called_at text not null, input_json text, cc_session_id text, error_msg text, client_name text)"
+    )
+    conn.executemany(
+        "insert into tool_calls (tool_name, called_at, input_json, cc_session_id, error_msg, client_name) "
+        "values (?, ?, ?, ?, ?, ?)",
+        [
+            # Real agent session: root-first + 1 no-collection refusal.
+            ("call:box", stamp(2), json.dumps({"key": None, "verb": "open", "args": []}), "s-agent", None, "door:claude-code"),
+            ("call:box", stamp(1), json.dumps({"key": "bad", "verb": "open", "args": []}), "s-agent", 'exit code 2: no collection "bad"', "door:claude-code"),
+            # External poller (even if it carried a session id) and null-session poller refusals must be excluded.
+            ("call:box", stamp(2), json.dumps({"key": "other", "verb": "list", "args": []}), "s-poller", None, "ext-poller"),
+            ("call:box", stamp(1), json.dumps({"key": "gone", "verb": "open", "args": []}), "s-poller", 'exit code 2: no collection "gone"', "ext-poller"),
+            ("call:box", stamp(1), json.dumps({"key": "gone2", "verb": "open", "args": []}), None, 'exit code 2: no collection "gone2"', "door"),
+            # Companion hook refusal must be excluded.
+            ("call:box", stamp(1), json.dumps({"key": "gone3", "verb": "open", "args": [], "caller": "hook"}), "s-agent", 'exit code 2: no collection "gone3"', "door:hook"),
+        ],
+    )
+    conn.commit()
+    conn.close()
+    body = file_it(world, db=db)
+    assert "root-first sessions: 1 of 1" in body
+    assert "box calls that named no collection: 1" in body

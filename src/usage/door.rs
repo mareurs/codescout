@@ -25,6 +25,140 @@ use crate::librarian::current_project::{
 /// The prefix of a door row's `tool_name`. No MCP tool carries it.
 const DOOR_PREFIX: &str = "call:";
 
+/// Environment variable naming the external client or automation driving a CLI door call
+/// (`codescout box`, `codescout call`, `codescout doc`, `codescout py`).
+pub const CLIENT_ENV: &str = "CODESCOUT_CLIENT";
+
+/// Environment variable naming an internal helper (such as a companion hook) calling a CLI door
+/// on behalf of a harness rather than as an agent's own call.
+pub const CALLER_ENV: &str = "CODESCOUT_CALLER";
+
+/// Default `tool_calls.client_name` of an unlabelled door call outside any agent harness.
+pub const DEFAULT_DOOR_CLIENT: &str = "door";
+
+/// Maximum length in characters of a door client label.
+// cap-class: NOT_A_CAP — bounds the length of a client label stored in a usage row; a longer or malformed env value falls back instead of failing the CLI call, and no result is shortened
+const CLIENT_MAX: usize = 64;
+
+static PROCESS_CLIENT_OVERRIDE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Record the process-wide `--client <name>` CLI override parsed at startup.
+pub fn set_process_client_override(client: Option<String>) {
+    if let Some(clean) = clean_door_client(client.as_deref()) {
+        let _ = PROCESS_CLIENT_OVERRIDE.set(clean);
+    }
+}
+
+/// The `--client <name>` CLI override set at process startup, if any.
+pub fn process_client_override() -> Option<&'static str> {
+    PROCESS_CLIENT_OVERRIDE.get().map(String::as_str)
+}
+
+/// Validate a `--client <name>` flag value: trimmed, 1..=[`CLIENT_MAX`] ASCII letters, digits,
+/// or `: _ . - /`.
+pub fn parse_door_client(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("--client cannot be empty".to_string());
+    }
+    if name.chars().count() > CLIENT_MAX {
+        return Err(format!("--client exceeds {CLIENT_MAX} characters"));
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '-' | '/'))
+    {
+        return Err(
+            "--client must contain only ASCII letters, digits, or `:`, `_`, `.`, `-`, `/`"
+                .to_string(),
+        );
+    }
+    Ok(name.to_string())
+}
+
+fn clean_door_client(raw: Option<&str>) -> Option<String> {
+    raw.and_then(|s| parse_door_client(s).ok())
+}
+
+/// Resolve the `tool_calls.client_name` of a CLI door call without touching `std::env`.
+///
+/// Precedence:
+/// 1. Explicit `--client <name>` CLI flag (`cli_client`)
+/// 2. Explicit `CODESCOUT_CLIENT` environment variable (`env_client`)
+/// 3. `CODESCOUT_CALLER` helper tag (`caller`), stored as `door:<caller>` (e.g. `door:hook`)
+/// 4. Unambiguous native agent harness (`door:agy`, `door:claude-code`, `door:codex`)
+/// 5. [`DEFAULT_DOOR_CLIENT`] (`"door"`) for a person at a terminal or an unlabelled script.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_door_client(
+    cli_client: Option<&str>,
+    env_client: Option<&str>,
+    caller: Option<&str>,
+    agy_agent: Option<&str>,
+    agy_conv: Option<&str>,
+    agy_meta: Option<&str>,
+    claude_sid: Option<&str>,
+    codex_sid: Option<&str>,
+) -> String {
+    if let Some(explicit) = clean_door_client(cli_client) {
+        return explicit;
+    }
+    if let Some(explicit) = clean_door_client(env_client) {
+        return explicit;
+    }
+    if let Some(helper) = clean_door_client(caller) {
+        if helper.starts_with("door:") {
+            return helper;
+        }
+        let prefixed = format!("door:{helper}");
+        return if prefixed.chars().count() <= CLIENT_MAX {
+            prefixed
+        } else {
+            helper
+        };
+    }
+    use crate::cli::boxes::core::{Agy, Session};
+    match Agy::from_vars(
+        agy_agent.map(str::to_string),
+        agy_conv.map(str::to_string),
+        agy_meta.map(str::to_string),
+    ) {
+        Agy::Root(id) if Session::valid_owner_id(&id) => "door:agy".to_string(),
+        Agy::Root(_) | Agy::Unreadable => DEFAULT_DOOR_CLIENT.to_string(),
+        Agy::Absent => {
+            let claude = claude_sid.map(str::trim).filter(|s| !s.is_empty());
+            let codex = codex_sid.map(str::trim).filter(|s| !s.is_empty());
+            match (claude, codex) {
+                (Some(id), None) if !id.starts_with("_codex-") => "door:claude-code".to_string(),
+                (None, Some(id)) if Session::valid_owner_id(id) => "door:codex".to_string(),
+                _ => DEFAULT_DOOR_CLIENT.to_string(),
+            }
+        }
+    }
+}
+
+/// Resolve the `tool_calls.client_name` of a live CLI door process from [`process_client_override`]
+/// and the process environment.
+pub fn door_client_from_env() -> String {
+    let var = |name: &str| std::env::var(name).ok();
+    let env_client = var(CLIENT_ENV);
+    let caller = var(CALLER_ENV);
+    let agy_agent = var("ANTIGRAVITY_AGENT");
+    let agy_conv = var("ANTIGRAVITY_CONVERSATION_ID");
+    let agy_meta = var("ANTIGRAVITY_SOURCE_METADATA");
+    let claude_sid = var("CLAUDE_CODE_SESSION_ID");
+    let codex_sid = var("CODEX_SESSION_ID");
+    resolve_door_client(
+        process_client_override(),
+        env_client.as_deref(),
+        caller.as_deref(),
+        agy_agent.as_deref(),
+        agy_conv.as_deref(),
+        agy_meta.as_deref(),
+        claude_sid.as_deref(),
+        codex_sid.as_deref(),
+    )
+}
+
 /// The `tool_calls.tool_name` of a call made through the door: `call:<tool>`.
 pub fn door_tool_name(tool: &str) -> String {
     format!("{DOOR_PREFIX}{tool}")
@@ -122,6 +256,7 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
 ///
 /// A database still in rollback-journal mode (an old file no server has opened since) does not
 /// follow the settings above as described; every server open of `open_db` sets WAL again.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn record_call(
     project: &CurrentProject,
@@ -133,6 +268,35 @@ pub fn record_call(
     result: &anyhow::Result<Value>,
     output_bytes: Option<i64>,
 ) -> anyhow::Result<bool> {
+    record_call_with_client(
+        project,
+        tool,
+        input,
+        started_at,
+        latency_ms,
+        cc_session_id,
+        result,
+        output_bytes,
+        None,
+    )
+}
+
+/// [`record_call`] with an explicit `client_name` label (falling back to [`DEFAULT_DOOR_CLIENT`]
+/// when `None` or blank).
+#[allow(clippy::too_many_arguments)]
+pub fn record_call_with_client(
+    project: &CurrentProject,
+    tool: &str,
+    input: &Value,
+    started_at: &str,
+    latency_ms: i64,
+    cc_session_id: Option<&str>,
+    result: &anyhow::Result<Value>,
+    output_bytes: Option<i64>,
+    client_name: Option<&str>,
+) -> anyhow::Result<bool> {
+    let client_label =
+        clean_door_client(client_name).unwrap_or_else(|| DEFAULT_DOOR_CLIENT.to_string());
     let (root, db_root) = roots_of(project);
     let db_root = db_root.as_path();
     if !db_root.join(".codescout").join("usage.db").is_file() {
@@ -207,7 +371,7 @@ pub fn record_call(
             None,
             db::MeasurementLinkage {
                 command_exit: exit,
-                client_name: Some("door"),
+                client_name: Some(client_label.as_str()),
                 output_bytes,
                 ..db::MeasurementLinkage::default()
             },
@@ -312,6 +476,7 @@ fn note_dropped_door_row(
 /// ancestor with a `.git`, else `root`; a linked worktree names its main checkout. So the row goes
 /// where a door row of the same project goes, and `Ok(false)` means there is no `usage.db`, with
 /// nothing written and nothing created.
+#[cfg(test)]
 pub fn record_run(
     root: &Path,
     tool: &str,
@@ -321,6 +486,31 @@ pub fn record_run(
     cc_session_id: Option<&str>,
     result: &anyhow::Result<Value>,
 ) -> anyhow::Result<bool> {
+    record_run_with_client(
+        root,
+        tool,
+        input,
+        started_at,
+        latency_ms,
+        cc_session_id,
+        result,
+        None,
+    )
+}
+
+/// [`record_run`] with an explicit `client_name` label (falling back to [`DEFAULT_DOOR_CLIENT`]
+/// when `None` or blank).
+#[allow(clippy::too_many_arguments)]
+pub fn record_run_with_client(
+    root: &Path,
+    tool: &str,
+    input: &Value,
+    started_at: &str,
+    latency_ms: i64,
+    cc_session_id: Option<&str>,
+    result: &anyhow::Result<Value>,
+    client_name: Option<&str>,
+) -> anyhow::Result<bool> {
     // The bytes a run printed, when it names them in its result (a box run does: `output_bytes`
     // is the length of its stdout). A result without the key records none.
     let output_bytes = result
@@ -328,7 +518,7 @@ pub fn record_run(
         .ok()
         .and_then(|v| v.get("output_bytes"))
         .and_then(Value::as_i64);
-    record_call(
+    record_call_with_client(
         &project_of(root),
         tool,
         input,
@@ -337,6 +527,7 @@ pub fn record_run(
         cc_session_id,
         result,
         output_bytes,
+        client_name,
     )
 }
 
@@ -1903,5 +2094,218 @@ mod tests {
             mcp,
             "one (cc_session_id, agent_id) pair"
         );
+    }
+
+    #[test]
+    fn resolve_door_client_follows_the_five_tier_precedence_and_conflict_rules() {
+        // Tier 1: CLI `--client` beats everything, including env client, caller, and harness vars.
+        assert_eq!(
+            resolve_door_client(
+                Some(" cli-poller "),
+                Some("env-poller"),
+                Some("hook"),
+                Some("1"),
+                Some("agy-1"),
+                None,
+                Some("claude-1"),
+                None,
+            ),
+            "cli-poller"
+        );
+
+        // Tier 2: `CODESCOUT_CLIENT` beats `CODESCOUT_CALLER` and harness vars.
+        assert_eq!(
+            resolve_door_client(
+                None,
+                Some("ext-consumer"),
+                Some("hook"),
+                None,
+                None,
+                None,
+                Some("claude-1"),
+                None,
+            ),
+            "ext-consumer"
+        );
+
+        // Malformed or empty `CODESCOUT_CLIENT` falls through without failing.
+        for bad in ["", "   ", "two words", "bad\nline", &"x".repeat(65)] {
+            assert_eq!(
+                resolve_door_client(
+                    None,
+                    Some(bad),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some("claude-1"),
+                    None,
+                ),
+                "door:claude-code",
+                "{bad:?}"
+            );
+        }
+
+        // Tier 3: `CODESCOUT_CALLER` labels helper/hook runs even inside an agent harness shell.
+        assert_eq!(
+            resolve_door_client(
+                None,
+                None,
+                Some("hook"),
+                None,
+                None,
+                None,
+                Some("claude-1"),
+                None,
+            ),
+            "door:hook"
+        );
+        assert_eq!(
+            resolve_door_client(
+                None,
+                None,
+                Some("hook:hot-view"),
+                None,
+                None,
+                None,
+                Some("claude-1"),
+                None,
+            ),
+            "door:hook:hot-view"
+        );
+        assert_eq!(
+            resolve_door_client(
+                None,
+                None,
+                Some("door:custom"),
+                None,
+                None,
+                None,
+                None,
+                None
+            ),
+            "door:custom"
+        );
+
+        // Tier 4: Native agent harnesses (Agy outranks leftover Claude/Codex; unreadable Agy does
+        // not fall back to leftover Claude; simultaneous Claude + Codex conflicts to "door").
+        assert_eq!(
+            resolve_door_client(
+                None,
+                None,
+                None,
+                Some("1"),
+                Some("agy-root-1"),
+                None,
+                Some("leftover-claude"),
+                None,
+            ),
+            "door:agy"
+        );
+        assert_eq!(
+            resolve_door_client(
+                None,
+                None,
+                None,
+                Some("1"),
+                Some("agy-child-1"),
+                Some(r#"{"rootConversationId":"agy-root-2"}"#),
+                Some("leftover-claude"),
+                None,
+            ),
+            "door:agy"
+        );
+        assert_eq!(
+            resolve_door_client(
+                None,
+                None,
+                None,
+                Some("1"),
+                Some("agy-child-1"),
+                Some("{}"),
+                Some("leftover-claude"),
+                None,
+            ),
+            "door"
+        );
+        assert_eq!(
+            resolve_door_client(None, None, None, None, None, None, Some("claude-1"), None),
+            "door:claude-code"
+        );
+        assert_eq!(
+            resolve_door_client(None, None, None, None, None, None, None, Some("codex-1")),
+            "door:codex"
+        );
+        assert_eq!(
+            resolve_door_client(
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some("claude-1"),
+                Some("codex-1"),
+            ),
+            "door"
+        );
+
+        // Tier 5: Terminal user or unlabelled script outside any harness.
+        assert_eq!(
+            resolve_door_client(None, None, None, None, None, None, None, None),
+            "door"
+        );
+    }
+
+    #[test]
+    fn parse_door_client_accepts_plain_identifiers_and_rejects_invalid_ones() {
+        for good in [
+            "poller",
+            "ci:nightly",
+            "script_1.py",
+            "team/bot-2",
+            &"a".repeat(64),
+        ] {
+            assert_eq!(parse_door_client(good).as_deref(), Ok(good), "{good}");
+        }
+        assert_eq!(
+            parse_door_client("  trimmed-name \n").as_deref(),
+            Ok("trimmed-name")
+        );
+        for bad in ["", "   ", "has space", "bad$char", &"a".repeat(65)] {
+            assert!(parse_door_client(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn record_call_and_run_with_client_store_the_explicit_client_label() {
+        let dir = fixture();
+        assert!(record_call_with_client(
+            &project_at(dir.path()),
+            "doc",
+            &json!({"action": "find"}),
+            "2026-12-24 10:00:00.000",
+            4,
+            None,
+            &Ok(json!({"items": []})),
+            Some(12),
+            Some("ext-poller"),
+        )
+        .unwrap());
+        assert!(record_run_with_client(
+            dir.path(),
+            "box",
+            &json!({"key": null, "verb": "open", "args": []}),
+            "2026-12-24 10:00:01.000",
+            9,
+            Some("sess-1"),
+            &Ok(json!({"code": 0, "output_bytes": 42})),
+            Some("door:claude-code"),
+        )
+        .unwrap());
+        let recorded = rows(dir.path());
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0].client_name.as_deref(), Some("ext-poller"));
+        assert_eq!(recorded[1].client_name.as_deref(), Some("door:claude-code"));
     }
 }
