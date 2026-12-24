@@ -17,17 +17,26 @@ use super::door::LibrarianDoor;
 use super::names::collection_targets;
 use super::not_done;
 use super::topics::{declares_topics, topic_counts};
-use crate::cli::hot_view::{one_line, Outcome};
+use crate::cli::hot_view::{not_shown, one_line, Outcome};
 use crate::error::RecoverableError;
+use crate::librarian::kg::datalog::{evaluate_kg, evaluate_work_dag, WorkDag};
+use crate::librarian::kg::find_rank::{
+    contains_phrase_or_compound, phrase_variants, rank_lexical_hits, rerank_meaning_hits,
+    FindAuthorityIndex, LexicalHitInput,
+};
+use crate::librarian::kg::hydrate::load_kg_input_readonly;
+use crate::librarian::kg::ontology::{EdgeOrigin, RelationDirection};
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
 use crate::librarian::lifecycle::entry::{class_of, revisit_date, revisit_due};
 pub(crate) use crate::librarian::lifecycle::listing::{rows, unparsed_only, unread_json, Row};
 use crate::librarian::lifecycle::log::LogEvent;
-use crate::librarian::lifecycle::ranking::{hint, rank_key, rank_values, EntryTimes};
-use crate::librarian::lifecycle::schema::FieldType;
-use crate::librarian::lifecycle::timeline::{anchor_reasons, load::hash_in_worktree};
+use crate::librarian::lifecycle::ranking::{
+    hint, rank_key_with_unblocks, rank_values_with_unblocks, EntryTimes,
+};
+use crate::librarian::lifecycle::schema::{FieldType, StatusClass, VIRTUAL_RANK_UNBLOCKS};
+use crate::librarian::lifecycle::timeline::{self, anchor_reasons, load::hash_in_worktree};
 use crate::markdown::frontmatter;
 use crate::markdown::headings::{extract_markdown_section, parse_all_headings, HeadingQuery};
 use crate::memory::intent::boxes::{
@@ -290,6 +299,9 @@ fn tie(wanted: &str, many: &[&Row<'_>]) -> String {
 struct ListArgs {
     status: Option<String>,
     all: bool,
+    /// Keep only actionable open work items whose `depends_on` / incoming `blocks` edges are all
+    /// satisfied, breaking ties by descending transitive downstream `unblocks` count (§ 7).
+    ready: bool,
     /// Include full markdown `body` on each entry object in `--json` output.
     full: bool,
     /// Keep the entries whose `tags` hold this word.
@@ -301,6 +313,11 @@ struct ListArgs {
     fields: Vec<(String, String)>,
 }
 
+/// Whether `args` contain `--ready`.
+pub(super) fn asks_ready(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--ready")
+}
+
 /// The arguments after `list`, and the notes for what was read differently from how it was written:
 /// a word that is none of the flags is ignored, a flag without its word is ignored, a flag given
 /// twice keeps its last word. `list` is never refused for its arguments.
@@ -308,6 +325,7 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
     let mut out = ListArgs {
         status: None,
         all: false,
+        ready: false,
         full: false,
         tag: None,
         kind: Vec::new(),
@@ -318,6 +336,7 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--all" => out.all = true,
+            "--ready" => out.ready = true,
             "--full" => out.full = true,
             "--status" => set_status(&mut out.status, rest.next().map(String::as_str), &mut notes),
             "--tag" => set_tag(&mut out.tag, rest.next().map(String::as_str), &mut notes),
@@ -333,7 +352,7 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
                 (None, None, None) => {
                     let ignored = || {
                         format!(
-                            "ignored {}: `list` takes --all, --full, --status S, --tag T, --kind K and \
+                            "ignored {}: `list` takes --all, --ready, --full, --status S, --tag T, --kind K and \
                              --<field> V; `find <text>` looks for a text",
                             clipped(other)
                         )
@@ -651,7 +670,18 @@ pub(super) fn read_entry_body_and_bytes(root: &Path, rel_path: &str) -> (usize, 
 /// `topics:` line after the footer that sums the topics of its live entries ([`topics_line`]), and
 /// `topics: [{topic, count}]` in `--json`.
 pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    list_in(root, key, args, json, true)
+    list_in_with_dag(root, key, args, json, true, None)
+}
+
+/// [`list`] sharing a precomputed repository [`WorkDag`] across collections of a multi-collection box.
+pub(super) fn list_with_dag(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    shared_dag: Option<&WorkDag>,
+) -> Result<Outcome> {
+    list_in_with_dag(root, key, args, json, true, shared_dag)
 }
 
 /// [`list`]; `has_check` says whether the box has `codescout box <key> check` to name for the files
@@ -663,6 +693,147 @@ pub(super) fn list_in(
     json: bool,
     has_check: bool,
 ) -> Result<Outcome> {
+    list_in_with_dag(root, key, args, json, has_check, None)
+}
+
+#[derive(Default, Clone, Copy)]
+struct NonReadyBreakdown {
+    waiting_on_deps: usize,
+    dependency_abandoned: usize,
+    taken: usize,
+    blocked: usize,
+}
+
+impl NonReadyBreakdown {
+    fn summary_clauses(self) -> Vec<String> {
+        let mut clauses = Vec::new();
+        if self.waiting_on_deps > 0 {
+            clauses.push(format!("{} waiting on dependencies", self.waiting_on_deps));
+        }
+        if self.dependency_abandoned > 0 {
+            clauses.push(format!(
+                "{} blocked by abandoned dependencies",
+                self.dependency_abandoned
+            ));
+        }
+        if self.taken > 0 {
+            clauses.push(format!("{} taken", self.taken));
+        }
+        if self.blocked > 0 {
+            clauses.push(format!("{} blocked", self.blocked));
+        }
+        clauses
+    }
+}
+
+fn row_is_settled_normative(
+    schema: &crate::librarian::lifecycle::schema::CollectionSchema,
+    row: &Row<'_>,
+) -> bool {
+    schema.judged().contains(&row.node.meta.entry_kind.as_str())
+        && timeline::is_in_force_status(&row.node.meta.status)
+}
+
+fn classify_row_readiness(
+    schema: &crate::librarian::lifecycle::schema::CollectionSchema,
+    row: &Row<'_>,
+    dag: Option<&WorkDag>,
+    breakdown: &mut NonReadyBreakdown,
+) -> bool {
+    if row.node.archived || !row.live {
+        return false;
+    }
+    if row_is_settled_normative(schema, row) {
+        return false;
+    }
+    let class = class_of(schema, &row.node.meta);
+    let status = row.node.meta.status.as_str();
+    if status == "taken" {
+        breakdown.taken += 1;
+        return false;
+    }
+    if status == "blocked" || class == Some(StatusClass::Blocked) {
+        breakdown.blocked += 1;
+        return false;
+    }
+    if class != Some(StatusClass::Open) {
+        return false;
+    }
+    if let Some(state) =
+        dag.and_then(|d| d.get_for_path_or_key(&row.node.rel_path, row.node.key.as_str()))
+    {
+        if !state.dependency_abandoned.is_empty() {
+            breakdown.dependency_abandoned += 1;
+            return false;
+        }
+        if !state.dependencies_satisfied() {
+            breakdown.waiting_on_deps += 1;
+            return false;
+        }
+    }
+    true
+}
+
+fn status_can_be_ready_in_schema(
+    schema: &crate::librarian::lifecycle::schema::CollectionSchema,
+    declared: &str,
+) -> std::result::Result<(), String> {
+    if declared == "taken" {
+        return Err(
+            "`taken` entries are already claimed (`--ready` lists unclaimed open items only)"
+                .to_string(),
+        );
+    }
+    if declared == "blocked" {
+        return Err(
+            "`blocked` entries are waiting on an external event or date (`--ready` lists unblocked open items only)"
+                .to_string(),
+        );
+    }
+    match schema.statuses.get(declared) {
+        Some(StatusClass::Open) => {}
+        Some(cls) => {
+            let cls_name = match cls {
+                StatusClass::Open => "open",
+                StatusClass::Blocked => "blocked",
+                StatusClass::Deferred => "deferred",
+                StatusClass::Terminal => "terminal",
+            };
+            return Err(format!(
+                "status `{declared}` has class `{cls_name}`, whereas `--ready` lists live `open` unblocked items only"
+            ));
+        }
+        None => {
+            return Err(format!("status `{declared}` is not declared"));
+        }
+    }
+    let all_kinds_judged = !schema.entry_kinds.is_empty()
+        && schema
+            .entry_kinds
+            .iter()
+            .all(|k| schema.judged().contains(&k.as_str()));
+    if all_kinds_judged && timeline::is_in_force_status(declared) {
+        return Err(format!(
+            "status `{declared}` is an already-settled in-force normative status, whereas `--ready` lists unstarted open work items only"
+        ));
+    }
+    Ok(())
+}
+
+fn load_repo_work_dag(root: &Path) -> WorkDag {
+    let kg = load_kg_input_readonly(root);
+    let derived = evaluate_kg(&kg);
+    evaluate_work_dag(&kg, &derived)
+}
+
+fn list_in_with_dag(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    has_check: bool,
+    shared_dag: Option<&WorkDag>,
+) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let (mut opts, mut notes) = list_args(&args);
     if !json && opts.full {
@@ -671,6 +842,9 @@ pub(super) fn list_in(
                 .to_string(),
         );
     }
+    if opts.ready && opts.all {
+        notes.push("ignored --all: --ready lists live open unblocked items only".to_string());
+    }
     let loaded = load_collection_lenient(root, key)?;
     let node = loaded.node();
     if let Some(word) = opts.status.clone() {
@@ -678,6 +852,16 @@ pub(super) fn list_in(
             Some(declared) => {
                 if declared != word {
                     notes.push(format!("read the status {} as {declared}", clipped(&word)));
+                }
+                if opts.ready {
+                    if let Err(why) = status_can_be_ready_in_schema(&node.schema, declared) {
+                        return Ok(not_done(
+                            json,
+                            &format!(
+                                "`--status {declared}` cannot be combined with `--ready` in `{key}`: {why}"
+                            ),
+                        ));
+                    }
                 }
                 opts.status = Some(declared.to_string());
             }
@@ -699,8 +883,28 @@ pub(super) fn list_in(
         &node.schema.fields,
         &mut notes,
     );
+
+    // Load the repository KG WorkDag when `--ready` is requested or when the box's schema declares
+    // virtual `unblocks` in `ranking.rank` (on repository boxes where `has_check` is true).
+    let schema_uses_unblocks = node
+        .schema
+        .ranking
+        .rank
+        .iter()
+        .any(|t| !node.schema.fields.contains_key(&t.name) && t.name == VIRTUAL_RANK_UNBLOCKS);
+    let owned_dag = if shared_dag.is_none() && has_check && (opts.ready || schema_uses_unblocks) {
+        Some(load_repo_work_dag(root))
+    } else {
+        None
+    };
+    let dag = shared_dag.or(owned_dag.as_ref());
+
     // What the box shows unless asked for more: live entries; by status, every entry not archived.
+    // Under `--ready`, only live non-archived entries can ever be ready.
     let searched = |row: &Row<'_>| {
+        if opts.ready {
+            return row.live && !row.node.archived;
+        }
         opts.all
             || if opts.status.is_some() {
                 !row.node.archived
@@ -721,25 +925,57 @@ pub(super) fn list_in(
                 .iter()
                 .all(|(name, value)| holds_field(row, name, value))
     };
-    let mut shown: Vec<&Row<'_>> = all
-        .iter()
-        .filter(|row| searched(row))
-        .filter(|row| asked_for(row))
-        .collect();
-    // The readme's `rank` and `sink`: live entries first, then by rank key; the stable sort keeps
-    // the newest-first order of `rows` inside equal keys.
+
+    let mut breakdown = NonReadyBreakdown::default();
+    let mut shown: Vec<&Row<'_>> = Vec::new();
+    for row in &all {
+        if !searched(row) || !asked_for(row) {
+            continue;
+        }
+        if opts.ready && !classify_row_readiness(&node.schema, row, dag, &mut breakdown) {
+            continue;
+        }
+        shown.push(row);
+    }
+
     let ranking = &node.schema.ranking;
     let fields = &node.schema.fields;
-    if !ranking.is_empty() {
+    let unblocks_of = |row: &Row<'_>| -> usize {
+        dag.map_or(0, |d| {
+            d.unblocks_for_path_or_key(&row.node.rel_path, row.node.key.as_str())
+        })
+    };
+    if opts.ready {
+        // In `--ready`: declared `sink` & `rank` first (using virtual `unblocks` if declared),
+        // then highest transitive downstream `unblocks` count, preserving newest-first `rows` order
+        // on ties. Boxes with no `ranking` still break ties by `Reverse(unblocks)`.
         shown.sort_by_cached_key(|row| {
+            let unb = unblocks_of(row);
             (
                 !row.live,
-                rank_key(
+                rank_key_with_unblocks(
                     ranking,
                     fields,
                     &row.node.meta.status,
                     &EntryTimes::of_meta(&row.node.meta, node.schema.stale_after_days),
                     &row.node.meta.fields,
+                    unb,
+                ),
+                std::cmp::Reverse(unb),
+            )
+        });
+    } else if !ranking.is_empty() {
+        shown.sort_by_cached_key(|row| {
+            let unb = unblocks_of(row);
+            (
+                !row.live,
+                rank_key_with_unblocks(
+                    ranking,
+                    fields,
+                    &row.node.meta.status,
+                    &EntryTimes::of_meta(&row.node.meta, node.schema.stale_after_days),
+                    &row.node.meta.fields,
+                    unb,
                 ),
             )
         });
@@ -768,6 +1004,7 @@ pub(super) fn list_in(
                 let sessions = entry_sessions(&row.node.meta);
                 let anchors: Vec<String> =
                     row.node.meta.anchors.iter().map(Anchor::render).collect();
+                let unb = unblocks_of(row);
                 let mut entry = json!({
                     "key": row.node.key.as_str(),
                     "status": row.node.meta.status,
@@ -789,11 +1026,15 @@ pub(super) fn list_in(
                 if opts.full {
                     entry["body"] = json!(body);
                 }
-                let values = rank_values(
+                if opts.ready || unb > 0 {
+                    entry["unblocks"] = json!(unb);
+                }
+                let values = rank_values_with_unblocks(
                     ranking,
                     fields,
                     &EntryTimes::of_meta(&row.node.meta, node.schema.stale_after_days),
                     &row.node.meta.fields,
+                    unb,
                 );
                 if !values.is_empty() {
                     entry["rank"] = json!(values);
@@ -814,6 +1055,9 @@ pub(super) fn list_in(
             "unparsed": unparsed_only(&loaded),
             "unread": unread_json(&loaded.unread),
         });
+        if opts.ready {
+            value["ready"] = json!(true);
+        }
         if let Some(topics) = &topics {
             value["topics"] = topics
                 .iter()
@@ -824,22 +1068,29 @@ pub(super) fn list_in(
     } else {
         let mut text = String::new();
         for row in &shown {
-            let values = rank_values(
+            let unb = unblocks_of(row);
+            let values = rank_values_with_unblocks(
                 ranking,
                 fields,
                 &EntryTimes::of_meta(&row.node.meta, node.schema.stale_after_days),
                 &row.node.meta.fields,
+                unb,
             );
             let values = if values.is_empty() {
                 String::new()
             } else {
                 format!("{}  ", values.join(" "))
             };
+            let unblocks_note = if opts.ready && unb > 0 && !schema_uses_unblocks {
+                format!(" (unblocks {unb})")
+            } else {
+                String::new()
+            };
             let hint = hint(ranking, &row.node.meta.status)
                 .map(|h| format!(" — {h}"))
                 .unwrap_or_default();
             text.push_str(&format!(
-                "{}  {}  {values}{}{hint}\n",
+                "{}  {}  {values}{}{unblocks_note}{hint}\n",
                 row.node.key,
                 row.node.meta.status,
                 clipped(&row.node.meta.title)
@@ -860,49 +1111,92 @@ pub(super) fn list_in(
             parts.push(format!("{name} {value}"));
         }
         let asked = parts.join(" and ");
-        if shown.is_empty() && !asked.is_empty() {
+        if opts.ready {
             let searched_count = all.iter().filter(|row| searched(row)).count();
-            text.push_str(&format!(
-                "no entry has {asked} among the {searched_count} entries searched"
-            ));
-            if opts.tag.is_some() {
-                text.push_str(&format!("; {}", tags_in_use(&all)));
+            let clauses = breakdown.summary_clauses();
+            if shown.is_empty() {
+                let why = if clauses.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", clauses.join(", "))
+                };
+                if asked.is_empty() {
+                    text.push_str(&format!(
+                        "no entry is ready among the {searched_count} live entries searched{why}\n"
+                    ));
+                } else {
+                    text.push_str(&format!(
+                        "no entry is ready with {asked} among the {searched_count} live entries searched{why}"
+                    ));
+                    if opts.tag.is_some() {
+                        text.push_str(&format!("; {}", tags_in_use(&all)));
+                    }
+                    text.push('\n');
+                }
             }
-            if hidden_archived > 0 {
-                text.push_str(&format!(
-                    "; --all searches the {hidden_archived} archived ones too"
-                ));
-            }
-            text.push('\n');
-        }
-        if asked.is_empty() {
-            let tail = if opts.all {
-                "all shown".to_string()
-            } else {
-                format!(
-                    "{hidden_terminal} terminal and {hidden_archived} archived are not shown (--all)"
-                )
-            };
-            text.push_str(&format!("{live} live of {} entries; {tail}\n", all.len()));
-        } else {
-            // A filtered list counts its matches, shown or not, and names only a class that
-            // hides one: `0 terminal` under `--status open` reads as a box with none.
-            let matched = all.iter().filter(|row| asked_for(row)).count();
-            let hidden: Vec<String> =
-                [(hidden_terminal, "terminal"), (hidden_archived, "archived")]
-                    .iter()
-                    .filter(|(count, _)| *count > 0)
-                    .map(|(count, class)| format!("{count} {class}"))
-                    .collect();
-            let tail = if hidden.is_empty() {
+            let detail = if clauses.is_empty() {
                 String::new()
             } else {
-                format!("; {} of them not shown (--all)", hidden.join(" and "))
+                format!("; {}", clauses.join(", "))
             };
-            text.push_str(&format!(
-                "{matched} of {} entries have {asked}{tail}\n",
-                all.len()
-            ));
+            if asked.is_empty() {
+                text.push_str(&format!(
+                    "{} of {} entries are ready{detail}\n",
+                    shown.len(),
+                    all.len()
+                ));
+            } else {
+                text.push_str(&format!(
+                    "{} of {} entries are ready and have {asked}{detail}\n",
+                    shown.len(),
+                    all.len()
+                ));
+            }
+        } else {
+            if shown.is_empty() && !asked.is_empty() {
+                let searched_count = all.iter().filter(|row| searched(row)).count();
+                text.push_str(&format!(
+                    "no entry has {asked} among the {searched_count} entries searched"
+                ));
+                if opts.tag.is_some() {
+                    text.push_str(&format!("; {}", tags_in_use(&all)));
+                }
+                if hidden_archived > 0 {
+                    text.push_str(&format!(
+                        "; --all searches the {hidden_archived} archived ones too"
+                    ));
+                }
+                text.push('\n');
+            }
+            if asked.is_empty() {
+                let tail = if opts.all {
+                    "all shown".to_string()
+                } else {
+                    format!(
+                        "{hidden_terminal} terminal and {hidden_archived} archived are not shown (--all)"
+                    )
+                };
+                text.push_str(&format!("{live} live of {} entries; {tail}\n", all.len()));
+            } else {
+                // A filtered list counts its matches, shown or not, and names only a class that
+                // hides one: `0 terminal` under `--status open` reads as a box with none.
+                let matched = all.iter().filter(|row| asked_for(row)).count();
+                let hidden: Vec<String> =
+                    [(hidden_terminal, "terminal"), (hidden_archived, "archived")]
+                        .iter()
+                        .filter(|(count, _)| *count > 0)
+                        .map(|(count, class)| format!("{count} {class}"))
+                        .collect();
+                let tail = if hidden.is_empty() {
+                    String::new()
+                } else {
+                    format!("; {} of them not shown (--all)", hidden.join(" and "))
+                };
+                text.push_str(&format!(
+                    "{matched} of {} entries have {asked}{tail}\n",
+                    all.len()
+                ));
+            }
         }
         if let Some(topics) = &topics {
             text.push_str(&topics_line(topics));
@@ -930,6 +1224,307 @@ pub(super) fn list_in(
             for file in &loaded.unread {
                 text.push_str(&format!("  {}\n", unread_line(file)));
             }
+        }
+        text
+    };
+    Ok(with_notes(Outcome { code: 0, stdout }, &notes, json))
+}
+
+/// Keyless `codescout box list --ready`: sweep ready work items across every live collection of
+/// `root` without requiring `runtime/runtime` (§ 7). Returns exit 2 `not_shown` writing 0 files on
+/// an uninitialized repository with zero collections.
+pub fn list_ready_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
+    let (args, json) = without_json(args, json);
+    let targets = collection_targets(root);
+    if targets.is_empty() {
+        return Ok(not_shown(json, "no boxes in this repository"));
+    }
+    let (opts, mut notes) = list_args(&args);
+    if !json && opts.full {
+        notes.push(
+            "`--full` adds entry bodies to `--json` output only; pass `--json` or use `show <entry> --full`"
+                .to_string(),
+        );
+    }
+    if opts.all {
+        notes.push("ignored --all: --ready lists live open unblocked items only".to_string());
+    }
+    if !opts.fields.is_empty() {
+        let names: Vec<String> = opts.fields.iter().map(|(k, _)| format!("--{k}")).collect();
+        notes.push(format!(
+            "ignored {}: box-specific field filters apply when naming a box (`codescout box <key> list --ready`)",
+            names.join(", ")
+        ));
+    }
+
+    let dag = load_repo_work_dag(root);
+    let mut boxes_searched = 0usize;
+    let mut total_entries = 0usize;
+    let mut live_searched = 0usize;
+    let mut status_matched_any_box = false;
+    let mut status_ready_capable_in_any_box = false;
+    let mut last_status_contradiction = String::new();
+    let mut breakdown = NonReadyBreakdown::default();
+    let mut unparsed_all: Vec<String> = Vec::new();
+    let mut unread_all: Vec<Value> = Vec::new();
+    let mut unread_lines: Vec<(String, String)> = Vec::new();
+
+    struct ReadyItem {
+        sunk: bool,
+        unblocks: usize,
+        text_line: String,
+        json_entry: Value,
+    }
+    let mut ready_items: Vec<ReadyItem> = Vec::new();
+
+    for (box_target, address) in &targets {
+        let addr_str = address.to_string();
+        let Ok(loaded) = load_collection_lenient(root, &addr_str) else {
+            continue;
+        };
+        boxes_searched += 1;
+        let node = loaded.node();
+        let all = rows(&loaded);
+        total_entries += all.len();
+        unparsed_all.extend(unparsed_only(&loaded).into_iter().cloned());
+        for u in &loaded.unread {
+            unread_lines.push((box_target.clone(), unread_line(u)));
+        }
+        unread_all.extend(unread_json(&loaded.unread).into_iter().map(|mut u| {
+            u["box"] = json!(box_target);
+            u
+        }));
+
+        let status_filter = match opts.status.as_deref() {
+            None => None,
+            Some(word) => match resolve_status(node.schema.statuses.keys(), word) {
+                Some(declared) => {
+                    status_matched_any_box = true;
+                    match status_can_be_ready_in_schema(&node.schema, declared) {
+                        Ok(()) => {
+                            status_ready_capable_in_any_box = true;
+                            Some(declared.to_string())
+                        }
+                        Err(why) => {
+                            if last_status_contradiction.is_empty() {
+                                last_status_contradiction = why;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                None => continue,
+            },
+        };
+
+        let mut coll_shown: Vec<&Row<'_>> = Vec::new();
+        for row in &all {
+            if !row.live || row.node.archived {
+                continue;
+            }
+            if status_filter
+                .as_deref()
+                .is_some_and(|w| row.node.meta.status != w)
+                || !has_tag(row, opts.tag.as_deref())
+                || !has_kind(row, &opts.kind)
+            {
+                continue;
+            }
+            live_searched += 1;
+            if classify_row_readiness(&node.schema, row, Some(&dag), &mut breakdown) {
+                coll_shown.push(row);
+            }
+        }
+
+        let ranking = &node.schema.ranking;
+        let fields = &node.schema.fields;
+        let schema_uses_unblocks = ranking
+            .rank
+            .iter()
+            .any(|t| !fields.contains_key(&t.name) && t.name == VIRTUAL_RANK_UNBLOCKS);
+        coll_shown.sort_by_cached_key(|row| {
+            let unb = dag.unblocks_for_path_or_key(&row.node.rel_path, row.node.key.as_str());
+            (
+                rank_key_with_unblocks(
+                    ranking,
+                    fields,
+                    &row.node.meta.status,
+                    &EntryTimes::of_meta(&row.node.meta, node.schema.stale_after_days),
+                    &row.node.meta.fields,
+                    unb,
+                ),
+                std::cmp::Reverse(unb),
+            )
+        });
+
+        for row in coll_shown {
+            let unb = dag.unblocks_for_path_or_key(&row.node.rel_path, row.node.key.as_str());
+            let sunk = ranking.sink.iter().any(|s| s == &row.node.meta.status);
+            let values = rank_values_with_unblocks(
+                ranking,
+                fields,
+                &EntryTimes::of_meta(&row.node.meta, node.schema.stale_after_days),
+                &row.node.meta.fields,
+                unb,
+            );
+            let values_prefix = if values.is_empty() {
+                String::new()
+            } else {
+                format!("{}  ", values.join(" "))
+            };
+            let unblocks_note = if unb > 0 && !schema_uses_unblocks {
+                format!(" (unblocks {unb})")
+            } else {
+                String::new()
+            };
+            let hint_suffix = hint(ranking, &row.node.meta.status)
+                .map(|h| format!(" — {h}"))
+                .unwrap_or_default();
+            let text_line = format!(
+                "{box_target}  {}  {}  {values_prefix}{}{unblocks_note}{hint_suffix}\n",
+                row.node.key,
+                row.node.meta.status,
+                clipped(&row.node.meta.title)
+            );
+            let json_entry = if json {
+                let (bytes, body) = read_entry_body_and_bytes(root, &row.node.rel_path);
+                let now = body.as_deref().and_then(now_section);
+                let summary = body.as_deref().and_then(first_sentence);
+                let sessions = entry_sessions(&row.node.meta);
+                let anchors: Vec<String> =
+                    row.node.meta.anchors.iter().map(Anchor::render).collect();
+                let mut entry = json!({
+                    "box": box_target,
+                    "key": row.node.key.as_str(),
+                    "status": row.node.meta.status,
+                    "title": row.node.meta.title,
+                    "kind": row.node.meta.entry_kind,
+                    "created": row.node.meta.created.to_string(),
+                    "status_since": row.node.meta.status_since.to_string(),
+                    "path": row.node.rel_path,
+                    "archived": row.node.archived,
+                    "tags": row.node.meta.tags,
+                    "anchors": anchors,
+                    "fields": row.node.meta.fields,
+                    "bytes": bytes,
+                    "now": now,
+                    "sessions": sessions,
+                    "created_by": entry_created_by(&row.node.meta),
+                    "summary": summary,
+                    "unblocks": unb,
+                });
+                if opts.full {
+                    entry["body"] = json!(body);
+                }
+                if !values.is_empty() {
+                    entry["rank"] = json!(values);
+                }
+                if let Some(h) = hint(ranking, &row.node.meta.status) {
+                    entry["hint"] = json!(h);
+                }
+                entry
+            } else {
+                Value::Null
+            };
+            ready_items.push(ReadyItem {
+                sunk,
+                unblocks: unb,
+                text_line,
+                json_entry,
+            });
+        }
+    }
+
+    if let Some(word) = opts.status.as_deref() {
+        if !status_matched_any_box {
+            return Ok(not_done(
+                json,
+                &format!("{word:?} is not a declared status of any box in this repository"),
+            ));
+        }
+        if !status_ready_capable_in_any_box {
+            return Ok(not_done(
+                json,
+                &format!("`--status {word}` cannot be combined with `--ready`: {last_status_contradiction}"),
+            ));
+        }
+    }
+
+    // Order across all boxes by non-sunk first, then highest downstream `unblocks` fanout, keeping
+    // each collection's internal severity/rank order on ties.
+    ready_items.sort_by_key(|item| (item.sunk, std::cmp::Reverse(item.unblocks)));
+
+    let stdout = if json {
+        let entries: Vec<Value> = ready_items.into_iter().map(|i| i.json_entry).collect();
+        let value = json!({
+            "schema_version": super::READ_SCHEMA_VERSION,
+            "shown": true,
+            "ready": true,
+            "tag": opts.tag,
+            "boxes_searched": boxes_searched,
+            "entries": entries,
+            "non_ready": {
+                "waiting_on_dependencies": breakdown.waiting_on_deps,
+                "dependency_abandoned": breakdown.dependency_abandoned,
+                "taken": breakdown.taken,
+                "blocked": breakdown.blocked,
+            },
+            "unparsed": unparsed_all,
+            "unread": unread_all,
+        });
+        format!("{value}\n")
+    } else {
+        let mut text = String::new();
+        for item in &ready_items {
+            text.push_str(&item.text_line);
+        }
+        let mut filter_parts: Vec<String> = Vec::new();
+        if let Some(word) = &opts.status {
+            filter_parts.push(format!("the status {word}"));
+        }
+        if let Some(tag) = &opts.tag {
+            filter_parts.push(format!("the tag {tag}"));
+        }
+        if !opts.kind.is_empty() {
+            filter_parts.push(format!("the kind {}", opts.kind.join(" or ")));
+        }
+        let asked = filter_parts.join(" and ");
+        let boxes_word = if boxes_searched == 1 { "box" } else { "boxes" };
+        let clauses = breakdown.summary_clauses();
+        if ready_items.is_empty() {
+            let why = if clauses.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", clauses.join(", "))
+            };
+            if asked.is_empty() {
+                text.push_str(&format!(
+                    "no entry is ready among the {live_searched} live entries searched across {boxes_searched} {boxes_word}{why}\n"
+                ));
+            } else {
+                text.push_str(&format!(
+                    "no entry is ready with {asked} among the {live_searched} live entries searched across {boxes_searched} {boxes_word}{why}\n"
+                ));
+            }
+        }
+        let detail = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("; {}", clauses.join(", "))
+        };
+        if asked.is_empty() {
+            text.push_str(&format!(
+                "{} of {total_entries} entries across {boxes_searched} {boxes_word} are ready{detail}\n",
+                ready_items.len()
+            ));
+        } else {
+            text.push_str(&format!(
+                "{} of {total_entries} entries across {boxes_searched} {boxes_word} are ready and have {asked}{detail}\n",
+                ready_items.len()
+            ));
+        }
+        for (box_name, line) in &unread_lines {
+            text.push_str(&format!("not read: {box_name}: {line}\n"));
         }
         text
     };
@@ -1199,6 +1794,7 @@ fn show_in(
             "section": section,
             "text": text,
             "sections": headings,
+            "edges": inspect_show_edges(root, &loaded, row, path_base).to_json(),
         });
         // A section was asked for: the count says there are files, the list stays out.
         if !entry_files.is_empty() {
@@ -1210,6 +1806,11 @@ fn show_in(
         }
         format!("{value}\n")
     } else {
+        let show_edges = if opts.section.is_none() && path_base.is_none() {
+            Some(inspect_show_edges(root, &loaded, row, path_base))
+        } else {
+            None
+        };
         let archived = if node.archived { "  archived" } else { "" };
         let mut out = format!(
             "{}  [{status} since {since}]  {kind}{archived}\n{}\npath: {}\n",
@@ -1241,9 +1842,343 @@ fn show_in(
         } else {
             out.push_str(&super::files::file_lines(collection_dir, &entry_files));
         }
+        if let Some(block) = show_edges.as_ref().and_then(ShowEdges::render_text) {
+            out.push_str(&block);
+        }
         out
     };
     Ok(with_notes(Outcome { code: 0, stdout }, &notes, json))
+}
+
+#[derive(Default)]
+struct ShowEdgeLink {
+    rel: String,
+    peer: String,
+    status: String,
+    collection: Option<String>,
+    symmetric: bool,
+}
+
+#[derive(Default)]
+struct ShowEdges {
+    outgoing: Vec<ShowEdgeLink>,
+    incoming: Vec<ShowEdgeLink>,
+    has_dependencies: bool,
+    ready: bool,
+    in_cycle: bool,
+    unblocks: usize,
+    waiting_on: Vec<(String, String)>,
+    dependency_abandoned: Vec<(String, String)>,
+    conflicts: Vec<(String, String)>,
+    suspect: Vec<String>,
+}
+
+impl ShowEdges {
+    fn to_json(&self) -> Value {
+        let link_json = |e: &ShowEdgeLink, key_field: &str| -> Value {
+            let mut obj = serde_json::Map::new();
+            obj.insert("rel".into(), json!(e.rel));
+            obj.insert(key_field.into(), json!(e.peer));
+            obj.insert("status".into(), json!(e.status));
+            if let Some(coll) = &e.collection {
+                obj.insert("collection".into(), json!(coll));
+            }
+            if e.symmetric {
+                obj.insert("symmetric".into(), json!(true));
+            }
+            Value::Object(obj)
+        };
+        json!({
+            "outgoing": self.outgoing.iter().map(|e| link_json(e, "target")).collect::<Vec<_>>(),
+            "incoming": self.incoming.iter().map(|e| link_json(e, "source")).collect::<Vec<_>>(),
+            "ready": self.ready,
+            "in_cycle": self.in_cycle,
+            "waiting_on": self.waiting_on.iter().map(|(k, s)| json!({"key": k, "status": s})).collect::<Vec<_>>(),
+            "dependency_abandoned": self.dependency_abandoned.iter().map(|(k, s)| json!({"key": k, "status": s})).collect::<Vec<_>>(),
+            "conflicts": self.conflicts.iter().map(|(k, s)| json!({"key": k, "status": s})).collect::<Vec<_>>(),
+            "suspect": self.suspect,
+        })
+    }
+
+    fn has_text_block(&self) -> bool {
+        !self.outgoing.is_empty()
+            || !self.incoming.is_empty()
+            || self.in_cycle
+            || !self.waiting_on.is_empty()
+            || !self.dependency_abandoned.is_empty()
+            || !self.conflicts.is_empty()
+            || !self.suspect.is_empty()
+    }
+
+    fn render_text(&self) -> Option<String> {
+        if !self.has_text_block() {
+            return None;
+        }
+        let mut out = String::from("\nEdges:\n");
+        for e in &self.outgoing {
+            let arrow = if e.symmetric { "<->" } else { "->" };
+            out.push_str(&format!(
+                "  {} {arrow} [[{}]] ({})\n",
+                e.rel, e.peer, e.status
+            ));
+        }
+        for e in &self.incoming {
+            out.push_str(&format!("  <- {} [[{}]] ({})\n", e.rel, e.peer, e.status));
+        }
+        if self.in_cycle {
+            out.push_str("  dag: cycle\n");
+        }
+        if self.has_dependencies {
+            if !self.dependency_abandoned.is_empty() {
+                let list: Vec<String> = self
+                    .dependency_abandoned
+                    .iter()
+                    .map(|(k, s)| format!("[[{k}]] ({s})"))
+                    .collect();
+                out.push_str(&format!(
+                    "  dag: dependency_abandoned {}\n",
+                    list.join(", ")
+                ));
+            } else if !self.waiting_on.is_empty() {
+                let list: Vec<String> = self
+                    .waiting_on
+                    .iter()
+                    .map(|(k, s)| format!("[[{k}]] ({s})"))
+                    .collect();
+                out.push_str(&format!("  dag: waiting_on {}\n", list.join(", ")));
+            } else if self.ready {
+                if self.unblocks > 0 {
+                    out.push_str(&format!("  dag: ready (unblocks {})\n", self.unblocks));
+                } else {
+                    out.push_str("  dag: ready\n");
+                }
+            }
+        } else if self.ready && self.unblocks > 0 {
+            out.push_str(&format!("  dag: ready (unblocks {})\n", self.unblocks));
+        }
+        for (peer, status) in &self.conflicts {
+            out.push_str(&format!("  CONFLICT: [[{peer}]] ({status})\n"));
+        }
+        for reason in &self.suspect {
+            out.push_str(&format!("  SUSPECT: {reason}\n"));
+        }
+        Some(out)
+    }
+}
+
+fn inspect_show_edges(
+    root: &Path,
+    loaded: &LoadedCollection,
+    row: &Row<'_>,
+    path_base: Option<&Path>,
+) -> ShowEdges {
+    let schema = &loaded.node().schema;
+    let mut dummy_breakdown = NonReadyBreakdown::default();
+    if path_base.is_some() {
+        return ShowEdges {
+            ready: classify_row_readiness(schema, row, None, &mut dummy_breakdown),
+            ..ShowEdges::default()
+        };
+    }
+
+    let kg = load_kg_input_readonly(root);
+    let derived = evaluate_kg(&kg);
+    let dag = evaluate_work_dag(&kg, &derived);
+    let docs_by_key: BTreeMap<&str, &crate::librarian::kg::datalog::DocFact> =
+        kg.docs.iter().map(|d| (d.key.as_str(), d)).collect();
+    let entry_kg_key = kg
+        .docs
+        .iter()
+        .find(|d| d.rel_path == row.node.rel_path)
+        .map_or(row.node.key.as_str(), |d| d.key.as_str());
+    let display_peer_key = |kg_key: &str| -> String {
+        match docs_by_key.get(kg_key).copied() {
+            Some(d) if !d.has_key && d.collection.is_some() => d
+                .rel_path
+                .rsplit('/')
+                .next()
+                .and_then(|f| f.strip_suffix(".md"))
+                .unwrap_or(d.key.as_str())
+                .to_owned(),
+            Some(d) => d.key.clone(),
+            None => kg_key.to_owned(),
+        }
+    };
+
+    let is_symmetric_rel =
+        |rel: &str| matches!(rel, "conflicts_with" | "duplicates" | "relates_to");
+
+    let mut outgoing = Vec::new();
+    let mut incoming = Vec::new();
+    let mut has_foundation_edge = false;
+
+    for (rel, src, dst) in derived.norm_edges.iter() {
+        if rel == "cites" || src == dst {
+            continue;
+        }
+        let sym = is_symmetric_rel(rel);
+        if src == entry_kg_key {
+            if matches!(rel.as_str(), "rests_on" | "implements") {
+                has_foundation_edge = true;
+            }
+            let dst_doc = docs_by_key.get(dst.as_str()).copied();
+            outgoing.push(ShowEdgeLink {
+                rel: rel.clone(),
+                peer: display_peer_key(dst),
+                status: dst_doc.map_or_else(|| "missing".to_owned(), |d| d.status.clone()),
+                collection: dst_doc.and_then(|d| d.collection.clone()),
+                symmetric: sym,
+            });
+        } else if dst == entry_kg_key && !sym {
+            let src_doc = docs_by_key.get(src.as_str()).copied();
+            incoming.push(ShowEdgeLink {
+                rel: rel.clone(),
+                peer: display_peer_key(src),
+                status: src_doc.map_or_else(|| "missing".to_owned(), |d| d.status.clone()),
+                collection: src_doc.and_then(|d| d.collection.clone()),
+                symmetric: false,
+            });
+        }
+    }
+
+    // Also include unresolved/missing or cross-repo typed relations written on this entry,
+    // routing `RelationDirection::Inverse` (e.g. `**Blocks:** [[missing-task]]` -> `depends_on`
+    // inverse) into `incoming` rather than `outgoing`.
+    for e in &kg.edges {
+        if e.src_key != entry_kg_key
+            || !matches!(e.origin, EdgeOrigin::BodyRel | EdgeOrigin::FrontmatterRef)
+        {
+            continue;
+        }
+        if e.dst_key
+            .as_deref()
+            .is_some_and(|dst| docs_by_key.contains_key(dst))
+        {
+            continue;
+        }
+        let rel = e
+            .canonical_rel
+            .as_deref()
+            .or(e.written_rel.as_deref())
+            .unwrap_or("relation");
+        if rel == "cites" {
+            continue;
+        }
+        let Some(cited) = e.cited_target() else {
+            continue;
+        };
+        let status = if e.target_repo.is_some() || e.resolution_kind == "cross_repo" {
+            "cross-repo"
+        } else {
+            "missing"
+        };
+        let sym = is_symmetric_rel(rel);
+        let is_inverse = !sym && e.direction == Some(RelationDirection::Inverse);
+        if is_inverse {
+            if !incoming.iter().any(|i| i.rel == rel && i.peer == cited) {
+                incoming.push(ShowEdgeLink {
+                    rel: rel.to_owned(),
+                    peer: cited,
+                    status: status.to_owned(),
+                    collection: None,
+                    symmetric: false,
+                });
+            }
+        } else if !outgoing.iter().any(|o| o.rel == rel && o.peer == cited) {
+            outgoing.push(ShowEdgeLink {
+                rel: rel.to_owned(),
+                peer: cited,
+                status: status.to_owned(),
+                collection: None,
+                symmetric: sym,
+            });
+        }
+    }
+    outgoing.sort_by(|a, b| a.rel.cmp(&b.rel).then_with(|| a.peer.cmp(&b.peer)));
+    incoming.sort_by(|a, b| a.rel.cmp(&b.rel).then_with(|| a.peer.cmp(&b.peer)));
+
+    let dag_state = dag.get_for_path_or_key(&row.node.rel_path, row.node.key.as_str());
+    let ready = classify_row_readiness(schema, row, Some(&dag), &mut dummy_breakdown);
+    let has_dependencies = dag_state.is_some_and(|s| s.has_dependencies);
+    let in_cycle = dag_state.is_some_and(|s| s.in_cycle);
+    let unblocks = dag_state.map_or(0, |s| s.unblocks);
+    let status_of = |k: &str| -> String {
+        docs_by_key
+            .get(k)
+            .map_or_else(|| "missing".to_owned(), |d| d.status.clone())
+    };
+    let mut waiting_on: Vec<(String, String)> = dag_state
+        .map(|s| {
+            s.waiting_on
+                .iter()
+                .map(|k| (display_peer_key(k), status_of(k)))
+                .chain(
+                    s.broken_dependencies
+                        .iter()
+                        .map(|k| (display_peer_key(k), "missing".to_owned())),
+                )
+                .collect()
+        })
+        .unwrap_or_default();
+    waiting_on.sort();
+    waiting_on.dedup();
+
+    let dependency_abandoned: Vec<(String, String)> = dag_state
+        .map(|s| {
+            s.dependency_abandoned
+                .iter()
+                .map(|k| (display_peer_key(k), status_of(k)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut conflicts: Vec<(String, String)> = Vec::new();
+    for w in &derived.witnesses {
+        if w.rule == "conflict.active_conflict" && w.participants.iter().any(|p| p == entry_kg_key)
+        {
+            for p in &w.participants {
+                if p != entry_kg_key {
+                    let disp = display_peer_key(p);
+                    if !conflicts.iter().any(|(k, _)| k == &disp) {
+                        conflicts.push((disp, status_of(p)));
+                    }
+                }
+            }
+        }
+    }
+    conflicts.sort();
+
+    // Direct or multi-hop `SUSPECT` reasons from `timeline::assess` when the entry is an in-force
+    // judged entry or a live anchored / foundation-citing entry.
+    let should_assess_suspect = !row.node.archived
+        && (row_is_settled_normative(schema, row)
+            || (row.live && (!row.node.meta.anchors.is_empty() || has_foundation_edge)));
+    let mut suspect: Vec<String> = Vec::new();
+    if should_assess_suspect {
+        if let Ok(set) = timeline::load::load_for_box(root, std::slice::from_ref(&loaded.dir)) {
+            if let Some(doc) = set.docs.get(&row.node.rel_path) {
+                let hasher = timeline::load::WorktreeHasher::new(root);
+                if let timeline::State::Suspect(reasons) =
+                    timeline::assess(&set, doc, &|target| hasher.hash(target))
+                {
+                    suspect = reasons.into_iter().map(|r| r.to_string()).collect();
+                }
+            }
+        }
+    }
+
+    ShowEdges {
+        outgoing,
+        incoming,
+        has_dependencies,
+        ready,
+        in_cycle,
+        unblocks,
+        waiting_on,
+        dependency_abandoned,
+        conflicts,
+        suspect,
+    }
 }
 
 /// What `show` was asked for.
@@ -1446,17 +2381,17 @@ fn held(opts: &FindArgs) -> String {
     }
 }
 
-/// The first line of `body` that holds `needle` (already lowercase, compared with the line in
+/// The first line of `body` that holds one of `variants` (already lowercase, compared with the line in
 /// lowercase), with its 1-based number in `file`, of which `body` is the end: the lines of the
-/// frontmatter count. The line is trimmed. An empty `needle` is a search by tag alone: no line.
-fn first_matching_line(file: &str, body: &str, needle: &str) -> Option<(usize, String)> {
-    if needle.is_empty() {
+/// frontmatter count. The line is trimmed. An empty `variants` slice is a search by tag alone: no line.
+fn first_matching_line(file: &str, body: &str, variants: &[String]) -> Option<(usize, String)> {
+    if variants.is_empty() {
         return None;
     }
     let before = file[..file.len() - body.len()].matches('\n').count();
     body.lines()
         .enumerate()
-        .find(|(_, line)| line.to_lowercase().contains(needle))
+        .find(|(_, line)| contains_phrase_or_compound(&line.to_lowercase(), variants))
         .map(|(i, line)| (before + i + 1, line.trim().to_string()))
 }
 
@@ -1476,8 +2411,9 @@ fn line_with_most_words(file: &str, body: &str, words: &[&str]) -> Option<(usize
     best.map(|(_, i, line)| (before + i + 1, line.trim().to_string()))
 }
 
-/// `find` over the loaded box `key`: the entries searched, as [`find`] says, in the order of
-/// [`rows`]. An entry file that cannot be read, is not UTF-8 or has no frontmatter that parses has
+/// `find` over the loaded box `key`: the entries searched, as [`find`] says, ranked by relevance,
+/// normative standing, and 1-hop KG citation authority (falling back to [`rows`] order on ties). An
+/// entry file that cannot be read, is not UTF-8 or has no frontmatter that parses has
 /// no body hit, and is counted in the scope line: so is an entry file that the load could not read
 /// (`loaded.unread`), which is also named, with its reason, on a line of its own. An unread file
 /// is counted as not read whatever its liveness: an archived or terminal one is counted without
@@ -1491,9 +2427,22 @@ fn find_in(
     opts: &FindArgs,
     json: bool,
 ) -> (Outcome, usize) {
+    find_in_ranked(root, key, loaded, opts, json, true)
+}
+
+fn find_in_ranked(
+    root: &Path,
+    key: &str,
+    loaded: &LoadedCollection,
+    opts: &FindArgs,
+    json: bool,
+    rank_hits: bool,
+) -> (Outcome, usize) {
     let all = rows(loaded);
-    // A literal, case-insensitive substring: both sides in lowercase, no pattern built.
+    // A literal, case-insensitive substring (plus contiguous `-`/`_` compound join for purely
+    // alphanumeric multi-word queries such as `"sqlite vec"` <-> `"sqlite-vec"`).
     let needle = opts.text.to_lowercase();
+    let variants = phrase_variants(&needle);
     // Read by word, each word is such a substring, and an entry holds them all in any place.
     let words: Vec<&str> = if opts.every_word {
         let mut words: Vec<&str> = needle.split_whitespace().collect();
@@ -1535,8 +2484,12 @@ fn find_in(
     // The files that the lenient load did not read are not searched; they count as not read with
     // the files that cannot be read now.
     let mut not_read = loaded.unread.len();
-    // The row, and the line of the body that holds the text (`None`: the title does).
-    let mut hits: Vec<(&Row<'_>, Option<(usize, String)>)> = Vec::new();
+    struct RawFindHit<'a> {
+        row: &'a Row<'a>,
+        line: Option<(usize, String)>,
+        body: String,
+    }
+    let mut raw_hits: Vec<RawFindHit<'_>> = Vec::new();
     for row in &searched {
         let file = std::fs::read_to_string(root.join(&row.node.rel_path)).ok();
         let read = file
@@ -1547,8 +2500,15 @@ fn find_in(
         }
         let title = row.node.meta.title.to_lowercase();
         let (found, line) = if words.is_empty() {
-            let line = read.and_then(|(file, body)| first_matching_line(file, body, &needle));
-            (line.is_some() || title.contains(&needle), line)
+            if variants.is_empty() {
+                (true, None)
+            } else {
+                let line = read.and_then(|(file, body)| first_matching_line(file, body, &variants));
+                (
+                    line.is_some() || contains_phrase_or_compound(&title, &variants),
+                    line,
+                )
+            }
         } else {
             let body = read
                 .map(|(_, body)| body.to_lowercase())
@@ -1562,9 +2522,38 @@ fn find_in(
             (found, line)
         };
         if found {
-            hits.push((row, line));
+            let body = read.map_or_else(String::new, |(_, b)| b.to_owned());
+            raw_hits.push(RawFindHit { row, line, body });
         }
     }
+
+    let hits: Vec<(&Row<'_>, Option<(usize, String)>)> =
+        if rank_hits && raw_hits.len() > 1 && !opts.text.trim().is_empty() {
+            let authority = FindAuthorityIndex::load(root);
+            let inputs: Vec<LexicalHitInput<'_>> = raw_hits
+                .iter()
+                .map(|h| LexicalHitInput {
+                    key: h.row.node.key.as_str(),
+                    rel_path: &h.row.node.rel_path,
+                    title: &h.row.node.meta.title,
+                    body: &h.body,
+                    matched_line: h.line.as_ref().map(|(_, t)| t.as_str()),
+                    kind: &h.row.node.meta.entry_kind,
+                    status: &h.row.node.meta.status,
+                    is_live: Some(h.row.live),
+                })
+                .collect();
+            let order = rank_lexical_hits(root, &authority, &opts.text, &inputs);
+            order
+                .into_iter()
+                .map(|i| {
+                    let h = &raw_hits[i];
+                    (h.row, h.line.clone())
+                })
+                .collect()
+        } else {
+            raw_hits.into_iter().map(|h| (h.row, h.line)).collect()
+        };
     let found = hits.len();
 
     let stdout = if json {
@@ -1753,8 +2742,11 @@ fn sweep(root: &Path, targets: &[(String, Address)], opts: &FindArgs) -> Result<
                 continue;
             }
         };
-        let one: serde_json::Value =
-            serde_json::from_str(&find_in(root, key, &loaded, opts, true).0.stdout)?;
+        let one: serde_json::Value = serde_json::from_str(
+            &find_in_ranked(root, key, &loaded, opts, true, false)
+                .0
+                .stdout,
+        )?;
         swept.boxes += 1;
         swept.searched += count(&one, "/searched");
         swept.terminal += count(&one, "/not_searched/terminal");
@@ -1785,6 +2777,44 @@ fn sweep(root: &Path, targets: &[(String, Address)], opts: &FindArgs) -> Result<
                 u
             }));
     }
+
+    // Rerank hits globally across all searched collections by lexical relevance, optional local
+    // `sqlite-vec` coherence, normative standing (`in_force` ADRs/laws > noisy telemetry logs),
+    // and 1-hop KG citation authority (§ 8.1.2, § 10 Slice 3).
+    if swept.hits.len() > 1 && !opts.text.trim().is_empty() {
+        let authority = FindAuthorityIndex::load(root);
+        let bodies: Vec<String> = swept
+            .hits
+            .iter()
+            .map(|hit| {
+                let rel = hit["path"].as_str().unwrap_or_default();
+                std::fs::read_to_string(root.join(rel))
+                    .ok()
+                    .and_then(|raw| frontmatter::parse(&raw).ok().map(|(_, b)| b.to_owned()))
+                    .unwrap_or_default()
+            })
+            .collect();
+        let inputs: Vec<LexicalHitInput<'_>> = swept
+            .hits
+            .iter()
+            .zip(bodies.iter())
+            .map(|(hit, body)| LexicalHitInput {
+                key: hit["key"].as_str().unwrap_or_default(),
+                rel_path: hit["path"].as_str().unwrap_or_default(),
+                title: hit["title"].as_str().unwrap_or_default(),
+                body,
+                matched_line: hit["line"].as_u64().and_then(|_| hit["match"].as_str()),
+                kind: hit["kind"].as_str().unwrap_or_default(),
+                status: hit["status"].as_str().unwrap_or_default(),
+                is_live: None,
+            })
+            .collect();
+        let order = rank_lexical_hits(root, &authority, &opts.text, &inputs);
+        let old = std::mem::take(&mut swept.hits);
+        let mut by_idx: Vec<Option<serde_json::Value>> = old.into_iter().map(Some).collect();
+        swept.hits = order.into_iter().filter_map(|i| by_idx[i].take()).collect();
+    }
+
     Ok(swept)
 }
 
@@ -2268,7 +3298,8 @@ pub async fn find_many_through(
         return find_many_text(door.root(), targets, in_box, &opts, notes, note, json);
     }
     let keys: Vec<String> = targets.iter().map(|(_, a)| a.to_string()).collect();
-    let answer = match boxes_query(door, &keys, &opts.query, opts.limit).await {
+    let pool_limit = opts.limit.saturating_mul(3).max(15);
+    let answer = match boxes_query(door, &keys, &opts.query, pool_limit).await {
         Ok(answer) => answer,
         Err(e) => {
             let why = match e.downcast_ref::<RecoverableError>() {
@@ -2334,7 +3365,7 @@ fn many_meaning_outcome(
             .find(|(_, address)| address.to_string() == key)
             .map_or_else(|| key.to_string(), |(name, _)| name.clone())
     };
-    let hits: Vec<Value> = answer["entries"]
+    let mut hits: Vec<Value> = answer["entries"]
         .as_array()
         .map_or(&[][..], Vec::as_slice)
         .iter()
@@ -2353,8 +3384,10 @@ fn many_meaning_outcome(
             })
         })
         .collect();
+    rerank_meaning_hits(root, &mut hits);
     let searched = answer["boxes"].as_u64().unwrap_or(0);
-    let has_more = answer["has_more"].as_bool().unwrap_or(false);
+    let has_more = hits.len() > opts.limit || answer["has_more"].as_bool().unwrap_or(false);
+    hits.truncate(opts.limit);
     let not_searched: Vec<(String, String)> = answer["not_searched"]
         .as_array()
         .map_or(&[][..], Vec::as_slice)
@@ -2490,7 +3523,8 @@ async fn find_meaning(
     notes: Vec<String>,
     json: bool,
 ) -> Result<Outcome> {
-    let answer = match box_query(door, key, &opts.query, opts.limit).await {
+    let pool_limit = opts.limit.saturating_mul(3).max(15);
+    let answer = match box_query(door, key, &opts.query, pool_limit).await {
         Ok(answer) => answer,
         Err(e) => {
             // The box itself may be what cannot be opened: that is the refusal of the folder path.
@@ -2547,7 +3581,7 @@ fn meaning_outcome(
     unranked: usize,
     json: bool,
 ) -> Outcome {
-    let hits: Vec<serde_json::Value> = answer["entries"]
+    let mut hits: Vec<serde_json::Value> = answer["entries"]
         .as_array()
         .map_or(&[][..], Vec::as_slice)
         .iter()
@@ -2565,7 +3599,9 @@ fn meaning_outcome(
             })
         })
         .collect();
-    let has_more = answer["has_more"].as_bool().unwrap_or(false);
+    rerank_meaning_hits(root, &mut hits);
+    let has_more = hits.len() > opts.limit || answer["has_more"].as_bool().unwrap_or(false);
+    hits.truncate(opts.limit);
     let unparsed = answer["unparsed"].as_array().map_or(0, Vec::len);
     let unread: &[serde_json::Value] = answer["unread"].as_array().map_or(&[][..], Vec::as_slice);
     let dir = relative_to(root, answer["dir"].as_str().unwrap_or_default());
@@ -4241,6 +5277,16 @@ mod tests {
                 "section": "Now",
                 "text": "now text",
                 "sections": headings,
+                "edges": {
+                    "outgoing": [],
+                    "incoming": [],
+                    "ready": true,
+                    "in_cycle": false,
+                    "waiting_on": [],
+                    "dependency_abandoned": [],
+                    "conflicts": [],
+                    "suspect": [],
+                },
             })
         );
         let full = json_of(&["new", "--full"]);
@@ -6858,5 +7904,722 @@ mod tests {
         let both = with_notes(first, &["two".to_string()], true);
         let value: serde_json::Value = serde_json::from_str(&both.stdout).unwrap();
         assert_eq!(value["notes"], json!(["one", "two"]), "{value}");
+    }
+
+    #[test]
+    fn list_ready_evaluates_cross_box_dag_fanout_and_routes_without_root_ledger() {
+        // An uninitialized repository with zero collections returns exit 2 `not_shown` writing 0 files.
+        let empty = Repo::new();
+        let out_empty = call(&empty, Some("list"), Some("--ready"), &[], false, true);
+        assert_eq!(out_empty.code, 2, "{out_empty:?}");
+        let v_empty = parse(&out_empty);
+        assert_eq!(v_empty["shown"], false, "{v_empty}");
+        assert!(
+            v_empty["not_shown"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no boxes"),
+            "{v_empty}"
+        );
+        assert!(!empty.path().join(".codescout").exists());
+        assert!(!empty.path().join("docs/boxes").exists());
+
+        // Multi-collection repo WITHOUT `runtime/runtime`: `knowledge/adr` (settled ADRs),
+        // `quality/bugs` (ranked by `severity`), and `work/tasks` + `work/backlog` (two collections in box `work`).
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/knowledge/adr/readme.md",
+            "---\ntitle: ADR\nlifetime: ledger\ntype: decision\n---\nADR.\n",
+        );
+        r.write(
+            "docs/boxes/quality/bugs/readme.md",
+            "---\ntitle: Bugs\nlifetime: ledger\ntype: bug\nrank: [severity]\n---\nBugs.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/readme.md",
+            "---\ntitle: Tasks\nlifetime: ledger\ntype: task\n---\nTasks.\n",
+        );
+        r.write(
+            "docs/boxes/work/backlog/readme.md",
+            "---\ntitle: Backlog\nlifetime: ledger\ntype: task\n---\nBacklog.\n",
+        );
+
+        // In-force ADR: satisfies dependents, NOT itself an unstarted work item in `list --ready`.
+        r.write(
+            "docs/boxes/knowledge/adr/2026-12-01-adr-schema.md",
+            "---\nentry_kind: decision\ntitle: Schema ADR\nstatus: accepted\nstatus_since: 2026-12-01\ncreated: 2026-12-01\n---\nAccepted.\n",
+        );
+        // Proposed ADR: not yet settled, open & ready!
+        r.write(
+            "docs/boxes/knowledge/adr/2026-12-02-adr-proposal.md",
+            "---\nentry_kind: decision\ntitle: Proposed ADR\nstatus: proposed\nstatus_since: 2026-12-02\ncreated: 2026-12-02\nrevisit_when: review\n---\nProposed.\n",
+        );
+
+        // Bugs:
+        // - `bug-high`: severity high, unblocks 0 -> still beats `bug-low-fanout` inside `quality/bugs` because severity comes before `unblocks` tie-breaker!
+        // - `bug-low-fanout`: severity low, blocks `task-mid` which blocks `backlog-leaf` -> transitive `unblocks == 2`!
+        // - `bug-low-solo`: severity low, newer than `bug-low-fanout`, unblocks 0 -> sorts AFTER `bug-low-fanout`!
+        // - `bug-dropped`: closed wontfix (`abandoned`).
+        r.write(
+            "docs/boxes/quality/bugs/2026-12-01-bug-high.md",
+            "---\nentry_kind: bug\ntitle: High solo bug\nstatus: open\nstatus_since: 2026-12-01\ncreated: 2026-12-01\nseverity: high\n---\nUrgent.\n",
+        );
+        r.write(
+            "docs/boxes/quality/bugs/2026-12-01-bug-low-fanout.md",
+            "---\nentry_kind: bug\ntitle: Low fanout bug\nstatus: open\nstatus_since: 2026-12-01\ncreated: 2026-12-01\nseverity: low\n---\n**Blocks:** [[2026-12-03-task-mid]]\n",
+        );
+        r.write(
+            "docs/boxes/quality/bugs/2026-12-05-bug-low-solo.md",
+            "---\nentry_kind: bug\ntitle: Low solo bug\nstatus: open\nstatus_since: 2026-12-05\ncreated: 2026-12-05\nseverity: low\n---\nSolo.\n",
+        );
+        r.write(
+            "docs/boxes/quality/bugs/2026-12-01-bug-wontfix.md",
+            "---\nentry_kind: bug\ntitle: Wontfix bug\nstatus: wontfix\nstatus_since: 2026-12-02\ncreated: 2026-12-01\nclosed: 2026-12-02\n---\nClosed.\n",
+        );
+
+        // Tasks:
+        // - `task-done-archived`: archived `done` -> still satisfies `task-after-done`!
+        // - `task-after-done`: depends on `adr-schema` (accepted) and `task-done-archived` (archived done) -> READY!
+        // - `task-mid`: blocked by `bug-low-fanout` -> waiting on dependencies.
+        // - `task-abandoned-dep`: depends on `bug-wontfix` -> blocked by abandoned dependency.
+        // - `task-taken`: status `taken` -> NOT ready.
+        // - `task-blocked`: status `blocked` -> NOT ready.
+        r.write(
+            "docs/boxes/work/tasks/2026-12-01-task-done-archived.md",
+            "---\nentry_kind: task\ntitle: Done archived\nstatus: done\nstatus_since: 2026-12-01\ncreated: 2026-12-01\nclosed: 2026-12-01\narchived: 2026-12-02\n---\nDone.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-04-task-after-done.md",
+            "---\nentry_kind: task\ntitle: Ready after done and ADR\nstatus: open\nstatus_since: 2026-12-04\ncreated: 2026-12-04\n---\n**Depends on:** [[2026-12-01-adr-schema]], [[2026-12-01-task-done-archived]]\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-03-task-mid.md",
+            "---\nentry_kind: task\ntitle: Mid task\nstatus: open\nstatus_since: 2026-12-03\ncreated: 2026-12-03\n---\nWaiting.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-03-task-abandoned-dep.md",
+            "---\nentry_kind: task\ntitle: Abandoned waiter\nstatus: open\nstatus_since: 2026-12-03\ncreated: 2026-12-03\n---\n**Depends on:** [[2026-12-01-bug-wontfix]]\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-03-task-taken.md",
+            "---\nentry_kind: task\ntitle: Claimed task\nstatus: taken\nstatus_since: 2026-12-03\ncreated: 2026-12-03\n---\nTaken.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-03-task-blocked.md",
+            "---\nentry_kind: task\ntitle: External wait\nstatus: blocked\nstatus_since: 2026-12-03\ncreated: 2026-12-03\nrevisit_when: upstream release\n---\nBlocked.\n",
+        );
+        // Backlog:
+        // - `backlog-leaf`: depends on `task-mid` (transitive chain `backlog-leaf -> task-mid -> bug-low-fanout`).
+        r.write(
+            "docs/boxes/work/backlog/2026-12-05-backlog-leaf.md",
+            "---\nentry_kind: task\ntitle: Backlog leaf\nstatus: open\nstatus_since: 2026-12-05\ncreated: 2026-12-05\n---\n**Depends on:** [[2026-12-03-task-mid]]\n",
+        );
+
+        // 1. Single ranked collection `quality/bugs list --ready`: severity `high` stays ahead of `low`,
+        //    and within `low`, `bug-low-fanout` (`unblocks 2`) ranks ahead of newer `bug-low-solo` (`unblocks 0`).
+        let bugs_txt = call(
+            &r,
+            Some("quality/bugs"),
+            Some("list"),
+            &["--ready"],
+            false,
+            false,
+        );
+        assert_eq!(bugs_txt.code, 0, "{bugs_txt:?}");
+        assert!(
+            bugs_txt.stdout.contains("(unblocks 2)"),
+            "{}",
+            bugs_txt.stdout
+        );
+        assert!(
+            bugs_txt.stdout.contains("3 of 4 entries are ready"),
+            "{}",
+            bugs_txt.stdout
+        );
+        let bugs_json = parse(&call(
+            &r,
+            Some("quality/bugs"),
+            Some("list"),
+            &["--ready"],
+            false,
+            true,
+        ));
+        assert_eq!(bugs_json["ready"], true, "{bugs_json}");
+        let bug_keys: Vec<&str> = bugs_json["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            bug_keys,
+            [
+                "2026-12-01-bug-high",
+                "2026-12-01-bug-low-fanout",
+                "2026-12-05-bug-low-solo"
+            ]
+        );
+        assert_eq!(bugs_json["entries"][1]["unblocks"], 2);
+
+        // 2. Negative result on `work/backlog list --ready`: 0 ready, names `1 waiting on dependencies`.
+        let backlog_txt = call(
+            &r,
+            Some("work/backlog"),
+            Some("list"),
+            &["--ready"],
+            false,
+            false,
+        );
+        assert_eq!(backlog_txt.code, 0, "{backlog_txt:?}");
+        assert!(
+            backlog_txt.stdout.contains(
+                "no entry is ready among the 1 live entries searched (1 waiting on dependencies)"
+            ),
+            "{}",
+            backlog_txt.stdout
+        );
+
+        // 3. Multi-collection box `work list --ready` runs across both `work/backlog` and `work/tasks`.
+        let work_json = parse(&call(
+            &r,
+            Some("work"),
+            Some("list"),
+            &["--ready"],
+            false,
+            true,
+        ));
+        assert_eq!(work_json["shown"], true, "{work_json}");
+        let colls = work_json["collections"].as_array().unwrap();
+        assert_eq!(colls.len(), 2, "{work_json}");
+
+        // 4. Keyless `codescout box list --ready` sweeps every collection without `runtime/runtime`,
+        //    excludes in-force `adr-schema`, includes `proposed` `adr-proposal`, and ranks `bug-low-fanout`
+        //    (`unblocks: 2`) first globally!
+        let root_ready_json = parse(&call(&r, Some("list"), Some("--ready"), &[], false, true));
+        assert_eq!(root_ready_json["ready"], true, "{root_ready_json}");
+        assert_eq!(root_ready_json["boxes_searched"], 4, "{root_ready_json}");
+        let root_keys: Vec<&str> = root_ready_json["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            root_keys[0], "2026-12-01-bug-low-fanout",
+            "{root_ready_json}"
+        );
+        assert!(root_keys.contains(&"2026-12-04-task-after-done"));
+        assert!(
+            !root_keys.contains(&"2026-12-02-adr-proposal"),
+            "deferred `proposed` ADR awaiting ruling must not appear in ready work queue: {root_keys:?}"
+        );
+        assert!(
+            !root_keys.contains(&"2026-12-01-adr-schema"),
+            "in-force settled ADR must not appear as unstarted work: {root_keys:?}"
+        );
+        assert_eq!(
+            root_ready_json["non_ready"],
+            json!({
+                "waiting_on_dependencies": 2,
+                "dependency_abandoned": 1,
+                "taken": 1,
+                "blocked": 1,
+            })
+        );
+    }
+
+    #[test]
+    fn show_enriches_1_hop_edges_dag_conflicts_and_suspect_while_omitting_when_empty_or_section() {
+        let r = Repo::new();
+        r.write("src/engine.rs", "pub fn run() -> u32 {\n    1\n}\n");
+        let target =
+            crate::librarian::lifecycle::anchor::parse_target("src/engine.rs#run").unwrap();
+        let src =
+            crate::librarian::lifecycle::anchor::Source::new("pub fn run() -> u32 {\n    1\n}\n");
+        let hash = crate::librarian::lifecycle::anchor::hash_text(&src.cut(&target).unwrap());
+
+        let anchor_line = crate::librarian::lifecycle::anchor::Anchor { target, hash }.render();
+
+        r.write(
+            "docs/boxes/knowledge/adr/readme.md",
+            "---\ntitle: ADR\nlifetime: ledger\ntype: decision\n---\nADR.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/readme.md",
+            "---\ntitle: Tasks\nlifetime: ledger\ntype: task\n---\nTasks.\n",
+        );
+        // Root ADR anchored on `src/engine.rs#run`, plus an active conflicting ADR.
+        r.write(
+            "docs/boxes/knowledge/adr/2026-12-01-adr-root.md",
+            &format!(
+                "---\nentry_kind: decision\ntitle: Root ADR\nstatus: accepted\nstatus_since: 2026-12-01\n\
+                 created: 2026-12-01\nanchors:\n  - {anchor_line}\n---\n## Decision\n\nUse run.\n"
+            ),
+        );
+        r.write(
+            "docs/boxes/knowledge/adr/2026-12-02-adr-rival.md",
+            "---\nentry_kind: decision\ntitle: Rival ADR\nstatus: accepted\nstatus_since: 2026-12-02\ncreated: 2026-12-02\n---\n**Conflicts with:** [[2026-12-01-adr-root]]\n",
+        );
+        // Task implementing `adr-root` and waiting on `task-prereq`, plus a plain isolated task.
+        r.write(
+            "docs/boxes/work/tasks/2026-12-03-task-prereq.md",
+            "---\nentry_kind: task\ntitle: Prereq\nstatus: open\nstatus_since: 2026-12-03\ncreated: 2026-12-03\n---\n## Now\n\nFirst.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-04-task-child.md",
+            "---\nentry_kind: task\ntitle: Child\nstatus: open\nstatus_since: 2026-12-04\ncreated: 2026-12-04\n---\n## Now\n\nWorking.\n\n## Details\n\n**Implements:** [[2026-12-01-adr-root]]\n**Depends on:** [[2026-12-03-task-prereq]]\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-05-task-isolated.md",
+            "---\nentry_kind: task\ntitle: Isolated\nstatus: open\nstatus_since: 2026-12-05\ncreated: 2026-12-05\n---\n## Now\n\nNo edges at all.\n",
+        );
+
+        // Mutate `src/engine.rs#run` so `adr-root` becomes directly SUSPECT and `task-child` becomes transitively SUSPECT!
+        r.write("src/engine.rs", "pub fn run() -> u32 {\n    99\n}\n");
+
+        // 1. Plain isolated entry omits `Edges:` completely in text mode (Iron Law D).
+        let iso_txt = call(
+            &r,
+            Some("work/tasks"),
+            Some("show"),
+            &["2026-12-05-task-isolated"],
+            false,
+            false,
+        );
+        assert_eq!(iso_txt.code, 0);
+        assert!(!iso_txt.stdout.contains("Edges:"), "{}", iso_txt.stdout);
+
+        // 2. `show adr-root`: shows symmetric `conflicts_with <->`, incoming `<- implements`, `CONFLICT:`, and direct `SUSPECT:`.
+        let adr_txt = call(
+            &r,
+            Some("knowledge/adr"),
+            Some("show"),
+            &["2026-12-01-adr-root"],
+            false,
+            false,
+        );
+        assert_eq!(adr_txt.code, 0);
+        assert!(adr_txt.stdout.contains("\nEdges:\n"), "{}", adr_txt.stdout);
+        assert!(
+            adr_txt
+                .stdout
+                .contains("conflicts_with <-> [[2026-12-02-adr-rival]] (accepted)"),
+            "{}",
+            adr_txt.stdout
+        );
+        assert!(
+            adr_txt
+                .stdout
+                .contains("<- implements [[2026-12-04-task-child]] (open)"),
+            "{}",
+            adr_txt.stdout
+        );
+        assert!(
+            adr_txt
+                .stdout
+                .contains("CONFLICT: [[2026-12-02-adr-rival]] (accepted)"),
+            "{}",
+            adr_txt.stdout
+        );
+        assert!(
+            adr_txt
+                .stdout
+                .contains("SUSPECT: anchor src/engine.rs#run changed"),
+            "{}",
+            adr_txt.stdout
+        );
+
+        // 3. `show task-child`: shows outgoing `depends_on ->`, `implements ->`, `dag: waiting_on`, and transitive `SUSPECT:`.
+        let child_txt = call(
+            &r,
+            Some("work/tasks"),
+            Some("show"),
+            &["2026-12-04-task-child"],
+            false,
+            false,
+        );
+        assert_eq!(child_txt.code, 0);
+        assert!(
+            child_txt
+                .stdout
+                .contains("dag: waiting_on [[2026-12-03-task-prereq]] (open)"),
+            "{}",
+            child_txt.stdout
+        );
+        assert!(
+            child_txt
+                .stdout
+                .contains("SUSPECT: implements [[2026-12-01-adr-root]], which is suspect"),
+            "{}",
+            child_txt.stdout
+        );
+
+        // 4. `--section Now` omits `Edges:` in text mode even when edges exist.
+        let child_sec = call(
+            &r,
+            Some("work/tasks"),
+            Some("show"),
+            &["2026-12-04-task-child", "--section", "Now"],
+            false,
+            false,
+        );
+        assert_eq!(child_sec.code, 0);
+        assert!(!child_sec.stdout.contains("Edges:"), "{}", child_sec.stdout);
+
+        // 5. `show --json` populates deterministic `edges` object.
+        let child_json = parse(&call(
+            &r,
+            Some("work/tasks"),
+            Some("show"),
+            &["2026-12-04-task-child"],
+            false,
+            true,
+        ));
+        assert_eq!(child_json["edges"]["ready"], false, "{child_json}");
+        assert_eq!(
+            child_json["edges"]["waiting_on"],
+            json!([{"key": "2026-12-03-task-prereq", "status": "open"}])
+        );
+        assert_eq!(child_json["edges"]["outgoing"].as_array().unwrap().len(), 2);
+        assert_eq!(child_json["edges"]["suspect"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn find_matches_hyphenated_compounds_and_ranks_adrs_above_alphabetical_log_boxes() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/codescout/recon/readme.md",
+            "---\ntitle: Recon\nlifetime: ledger\nentry_kinds: [recon]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nRecon.\n",
+        );
+        r.write(
+            "docs/boxes/knowledge/adr/readme.md",
+            "---\ntitle: ADR\nlifetime: ledger\ntype: decision\n---\nADR.\n",
+        );
+        r.write(
+            "docs/boxes/codescout/recon/2026-12-10-log.md",
+            "---\nentry_kind: recon\ntitle: Session sweep\nstatus: open\nstatus_since: 2026-12-10\ncreated: 2026-12-10\n---\nChecked sqlite-vec latency during sweep.\n",
+        );
+        r.write(
+            "docs/boxes/knowledge/adr/2026-12-01-adr-sqlite-vec.md",
+            "---\nentry_kind: decision\ntitle: Keep sqlite-vec for local search\nstatus: accepted\nstatus_since: 2026-12-01\ncreated: 2026-12-01\n---\nWe keep sqlite-vec.\n",
+        );
+
+        // Multi-word query `"sqlite vec"` matches `"sqlite-vec"` as a contiguous compound without
+        // needing `read_by_word` note, and ranks `knowledge/adr` #1 ahead of `codescout/recon`!
+        let v = parse(&find_all_of(&r, &["sqlite", "vec"], true));
+        let hits = v["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 2, "{v}");
+        assert_eq!(hits[0]["key"], "2026-12-01-adr-sqlite-vec", "{v}");
+        assert!(
+            v.get("notes").is_none(),
+            "compound match should not need fallback note: {v}"
+        );
+    }
+
+    #[test]
+    fn list_ready_and_show_handle_in_force_open_laws_shared_stems_cycles_inverse_missing_and_flags()
+    {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/knowledge/laws/readme.md",
+            "---\ntitle: Laws\nlifetime: ledger\nentry_kinds: [law]\nanchored_kinds: [law]\njudged_kinds: [law]\n\
+             statuses: {new: open, proposed: deferred, retired: terminal}\ninitial_status: new\n---\nLaws.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/readme.md",
+            "---\ntitle: Tasks\nlifetime: ledger\ntype: task\n---\nTasks.\n",
+        );
+        // 1. Live in-force `new` (`StatusClass::Open`) judged law satisfies `depends_on`!
+        r.write(
+            "docs/boxes/knowledge/laws/2026-12-01-law-read-door.md",
+            "---\nentry_kind: law\ntitle: Read door law\nstatus: new\nstatus_since: 2026-12-01\ncreated: 2026-12-01\n---\nRead through ReadDoor.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-02-task-on-law.md",
+            "---\nentry_kind: task\ntitle: Task resting on new law\nstatus: open\nstatus_since: 2026-12-02\ncreated: 2026-12-02\ntags: [core]\n---\n**Depends on:** [[2026-12-01-law-read-door]]\n",
+        );
+        // 2. Shared filename stem (`has_key == false`) with `docs/superpowers/plans/<stem>.md`:
+        //    the blocked task MUST remain excluded from `list --ready` and render its `Edges:` in `show`!
+        r.write(
+            "docs/superpowers/plans/2026-12-03-shared-stem.md",
+            "# Plan sharing stem\n\nPlan text.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-03-prereq-open.md",
+            "---\nentry_kind: task\ntitle: Open prerequisite\nstatus: open\nstatus_since: 2026-12-03\ncreated: 2026-12-03\ntags: [core]\n---\n**Blocks:** [[missing-downstream-task]]\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-03-shared-stem.md",
+            "---\nentry_kind: task\ntitle: Shared stem blocked task\nstatus: open\nstatus_since: 2026-12-03\ncreated: 2026-12-03\ntags: [core]\n---\n**Depends on:** [[2026-12-03-prereq-open]]\n",
+        );
+        // 3. Cyclic pair (`cyc-1` <-> `cyc-2`) renders `dag: cycle` and `"in_cycle": true`.
+        r.write(
+            "docs/boxes/work/tasks/2026-12-04-cyc-1.md",
+            "---\nentry_kind: task\ntitle: Cyclic 1\nstatus: open\nstatus_since: 2026-12-04\ncreated: 2026-12-04\n---\n**Depends on:** [[2026-12-04-cyc-2]]\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/2026-12-04-cyc-2.md",
+            "---\nentry_kind: task\ntitle: Cyclic 2\nstatus: done\nstatus_since: 2026-12-04\ncreated: 2026-12-04\nclosed: 2026-12-04\n---\n**Depends on:** [[2026-12-04-cyc-1]]\n",
+        );
+
+        // Check `list --ready --all` emits note, includes `task-on-law` & `prereq-open` (`unblocks == 1`),
+        // and excludes `2026-12-03-shared-stem`, `2026-12-04-cyc-1`, and `2026-12-01-law-read-door`!
+        let root_ready = call(
+            &r,
+            Some("list"),
+            Some("--ready"),
+            &["--all", "--tag", "core"],
+            false,
+            false,
+        );
+        assert_eq!(root_ready.code, 0, "{}", root_ready.stdout);
+        assert!(
+            root_ready
+                .stdout
+                .contains("note: ignored --all: --ready lists live open unblocked items only"),
+            "{}",
+            root_ready.stdout
+        );
+        assert!(
+            root_ready.stdout.contains("2026-12-02-task-on-law"),
+            "task depending on `new` in-force law must be ready:\n{}",
+            root_ready.stdout
+        );
+        assert!(
+            root_ready.stdout.contains("2026-12-03-prereq-open")
+                && root_ready.stdout.contains("(unblocks 1)"),
+            "prereq unblocking shared-stem task must report `(unblocks 1)`:\n{}",
+            root_ready.stdout
+        );
+        assert!(
+            !root_ready.stdout.contains("2026-12-03-shared-stem"),
+            "blocked shared-stem task must NOT enter `list --ready`:\n{}",
+            root_ready.stdout
+        );
+        assert!(
+            root_ready
+                .stdout
+                .contains("are ready and have the tag core"),
+            "{}",
+            root_ready.stdout
+        );
+
+        // Contradictory `--ready --status` combinations refuse with exit 2 (`not_done`).
+        for bad_args in [
+            (
+                Some("work/tasks"),
+                Some("list"),
+                &["--ready", "--status", "taken"][..],
+            ),
+            (
+                Some("work/tasks"),
+                Some("list"),
+                &["--ready", "--status", "blocked"][..],
+            ),
+            (
+                Some("work/tasks"),
+                Some("list"),
+                &["--ready", "--status", "done"][..],
+            ),
+            (
+                Some("knowledge/laws"),
+                Some("list"),
+                &["--ready", "--status", "new"][..],
+            ),
+            (Some("list"), Some("--ready"), &["--status", "taken"][..]),
+        ] {
+            let out = call(&r, bad_args.0, bad_args.1, bad_args.2, false, false);
+            assert_eq!(out.code, 2, "{bad_args:?}: {}", out.stdout);
+            assert!(
+                out.stdout.starts_with("NOT DONE — "),
+                "{bad_args:?}: {}",
+                out.stdout
+            );
+        }
+
+        // `show 2026-12-03-shared-stem` renders its `Edges:` despite sharing stem with `docs/superpowers/plans/...`!
+        let show_shared = call(
+            &r,
+            Some("work/tasks"),
+            Some("show"),
+            &["2026-12-03-shared-stem"],
+            false,
+            false,
+        );
+        assert_eq!(show_shared.code, 0, "{}", show_shared.stdout);
+        assert!(
+            show_shared
+                .stdout
+                .contains("depends_on -> [[2026-12-03-prereq-open]] (open)")
+                && show_shared
+                    .stdout
+                    .contains("dag: waiting_on [[2026-12-03-prereq-open]] (open)"),
+            "{}",
+            show_shared.stdout
+        );
+
+        // `show 2026-12-03-prereq-open`: `**Blocks:** [[missing-downstream-task]]` is inverse `depends_on`,
+        // so it routes to `incoming` (`<- depends_on [[missing-downstream-task]] (missing)`), NOT `outgoing`!
+        let show_prereq_txt = call(
+            &r,
+            Some("work/tasks"),
+            Some("show"),
+            &["2026-12-03-prereq-open"],
+            false,
+            false,
+        );
+        assert_eq!(show_prereq_txt.code, 0);
+        assert!(
+            show_prereq_txt
+                .stdout
+                .contains("<- depends_on [[missing-downstream-task]] (missing)"),
+            "{}",
+            show_prereq_txt.stdout
+        );
+        assert!(
+            !show_prereq_txt
+                .stdout
+                .contains("depends_on -> [[missing-downstream-task]]"),
+            "{}",
+            show_prereq_txt.stdout
+        );
+
+        // `show 2026-12-04-cyc-1`: even though `cyc-2` is `done` (`waiting_on` is empty),
+        // `in_cycle` is `true`, `"ready"` is `false`, and `Edges:` renders `dag: cycle`!
+        let cyc_txt = call(
+            &r,
+            Some("work/tasks"),
+            Some("show"),
+            &["2026-12-04-cyc-1"],
+            false,
+            false,
+        );
+        assert_eq!(cyc_txt.code, 0);
+        assert!(
+            cyc_txt.stdout.contains("  dag: cycle\n"),
+            "{}",
+            cyc_txt.stdout
+        );
+        let cyc_json = parse(&call(
+            &r,
+            Some("work/tasks"),
+            Some("show"),
+            &["2026-12-04-cyc-1"],
+            false,
+            true,
+        ));
+        assert_eq!(cyc_json["edges"]["ready"], false, "{cyc_json}");
+        assert_eq!(cyc_json["edges"]["in_cycle"], true, "{cyc_json}");
+    }
+
+    #[tokio::test]
+    async fn find_meaning_expands_candidate_pool_so_in_force_adr_beyond_limit_promotes_into_top_results(
+    ) {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/codescout/recon/readme.md",
+            "---\ntitle: Recon\nlifetime: ledger\nentry_kinds: [recon]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nRecon.\n",
+        );
+        r.write(
+            "docs/boxes/knowledge/adr/readme.md",
+            "---\ntitle: ADR\nlifetime: ledger\ntype: decision\n---\nADR.\n",
+        );
+        for (i, stem) in ["2026-12-05-log-1", "2026-12-05-log-2", "2026-12-05-log-3"]
+            .into_iter()
+            .enumerate()
+        {
+            r.write(
+                &format!("docs/boxes/codescout/recon/{stem}.md"),
+                &format!(
+                    "---\nentry_kind: recon\ntitle: Recon note {i}\nstatus: open\nstatus_since: 2026-12-05\ncreated: 2026-12-05\n---\nCites [[2026-12-01-adr-core]].\n"
+                ),
+            );
+        }
+        r.write(
+            "docs/boxes/knowledge/adr/2026-12-01-adr-core.md",
+            "---\nentry_kind: decision\ntitle: Core decision\nstatus: accepted\nstatus_since: 2026-12-01\ncreated: 2026-12-01\n---\nAuthoritative decision.\n",
+        );
+
+        // The semantic index returns 3 derivative recon logs at ranks 0..2 and the authoritative
+        // cited ADR at rank 3 (outside `--limit 2`, inside `pool_limit = 15`).
+        let ranked = [
+            (
+                "codescout/recon",
+                "2026-12-05-log-1",
+                "open",
+                "Recon note 0",
+            ),
+            (
+                "codescout/recon",
+                "2026-12-05-log-2",
+                "open",
+                "Recon note 1",
+            ),
+            (
+                "codescout/recon",
+                "2026-12-05-log-3",
+                "open",
+                "Recon note 2",
+            ),
+            (
+                "knowledge/adr",
+                "2026-12-01-adr-core",
+                "accepted",
+                "Core decision",
+            ),
+        ];
+        // Build `ManyDoor` rows matching `docs/boxes/<box>/<coll>/<stem>.md`.
+        struct MultiCollDoor {
+            root: PathBuf,
+            items: Vec<Value>,
+            calls: Mutex<Vec<Value>>,
+        }
+        #[async_trait::async_trait]
+        impl DocDoor for MultiCollDoor {
+            async fn call(&self, input: Value) -> Result<Value> {
+                self.calls.lock().unwrap().push(input);
+                Ok(json!({ "items": self.items }))
+            }
+            fn root(&self) -> &Path {
+                &self.root
+            }
+        }
+        let root_canon = std::fs::canonicalize(r.path()).unwrap();
+        let items: Vec<Value> = ranked
+            .iter()
+            .map(|(coll, stem, status, title)| {
+                let abs = root_canon.join(format!("docs/boxes/{coll}/{stem}.md"));
+                json!({
+                    "key": stem,
+                    "abs_path": crate::util::fs::to_forward_slash(&abs),
+                    "title": title,
+                    "status": status,
+                })
+            })
+            .collect();
+        let door = MultiCollDoor {
+            root: root_canon,
+            items,
+            calls: Mutex::new(Vec::new()),
+        };
+        let targets = collection_targets(r.path());
+        let out = find_many_through(
+            &door,
+            targets,
+            None,
+            &strings(&["--meaning", "core decision", "--limit", "2"]),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        let v = parse(&out);
+        let hits = v["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 2, "{v}");
+        assert_eq!(
+            hits[0]["key"], "2026-12-01-adr-core",
+            "ADR from semantic rank 3 must promote to #1 inside `--limit 2`: {v}"
+        );
+        assert_eq!(v["has_more"], true, "{v}");
     }
 }

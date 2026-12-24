@@ -555,6 +555,8 @@ mod tests {
             make(Some("l"), None, &[], true),
             make(Some("l"), Some("--full"), &[], true),
             make(Some("l"), Some("list"), &["--json"], false),
+            make(Some("l"), Some("list"), &["--ready", "--json"], false),
+            super::super::root::root_form(make(Some("list"), Some("--ready"), &[], true)),
             make(Some("l"), Some("show"), &["a", "--json"], false),
             make(Some("l"), Some("find"), &["a", "--json"], false),
             make(Some("decisions"), None, &["--json"], false),
@@ -574,6 +576,8 @@ mod tests {
             make(Some("graph"), None, &["--json"], false),
             make(Some("l"), Some("graph"), &["--json"], false),
             make(Some("l"), Some("check"), &["--json"], false),
+            make(Some("l"), Some("check"), &["--garden", "--json"], false),
+            super::super::root::root_form(make(Some("check"), Some("--garden"), &[], true)),
             make(
                 Some("changes"),
                 Some("--since"),

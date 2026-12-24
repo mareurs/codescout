@@ -626,6 +626,11 @@ fn run_in_collection(
             let (rest, _) = read::without_json(&args.args, json);
             return help(json, root, Some(key), rest.first().map(String::as_str));
         }
+        // `list --ready` without a box key sweeps ready work items across every live box without
+        // requiring `runtime/runtime`.
+        "list" if args.root_form && read::asks_ready(&args.args) => {
+            return read::list_ready_all(root, &args.args, json);
+        }
         // `list` without a box key reads the root ledger; a filter asks for entries by what they are,
         // so it is a `find` over every box.
         "list" if args.root_form && read::asks_a_filter(&args.args) => {
@@ -731,10 +736,23 @@ fn read_over(
         return graph::graph_in_box(root, key, collections, &args.args, json)
             .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
     }
+    if verb == "check" && check::asks_garden(&args.args) {
+        return check::garden_in_box(root, key, collections, &args.args, json)
+            .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+    }
+    let shared_dag = if verb == "list" && read::asks_ready(&args.args) {
+        let kg = crate::librarian::kg::hydrate::load_kg_input_readonly(root);
+        let derived = crate::librarian::kg::datalog::evaluate_kg(&kg);
+        Some(crate::librarian::kg::datalog::evaluate_work_dag(
+            &kg, &derived,
+        ))
+    } else {
+        None
+    };
     on_box::over_each(key, collections, json, |address| {
         let target = address.to_string();
         match verb {
-            "list" => read::list(root, &target, &args.args, json),
+            "list" => read::list_with_dag(root, &target, &args.args, json, shared_dag.as_ref()),
             "check" => {
                 check::check_box(exe, root, &target, json, &args.args, &mut std::io::stdout())
             }

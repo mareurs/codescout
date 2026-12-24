@@ -18,10 +18,22 @@ use serde::Serialize;
 use super::address::CollectionPath;
 use super::collection::LoadedCollection;
 use super::entry::revisit_due;
-use super::ranking::{hint, rank_key, rank_values, EntryTimes, RankKey};
-use super::schema::{FieldType, Ranking, StatusClass};
+use super::ranking::{
+    hint, rank_key_with_unblocks, rank_values_with_unblocks, EntryTimes, RankKey,
+};
+use super::schema::{CollectionSchema, FieldType, Ranking, StatusClass, VIRTUAL_RANK_UNBLOCKS};
 use super::table::{self, cell, EntryRow};
 use crate::librarian::identity::key::Key;
+
+/// True when `schema.ranking.rank` references the virtual [`VIRTUAL_RANK_UNBLOCKS`] term (and does
+/// not shadow it with a declared frontmatter field of the same name).
+pub fn schema_ranks_by_unblocks(schema: &CollectionSchema) -> bool {
+    schema
+        .ranking
+        .rank
+        .iter()
+        .any(|t| !schema.fields.contains_key(&t.name) && t.name == VIRTUAL_RANK_UNBLOCKS)
+}
 
 /// The scope of the view, in the header line of [`render_markdown`] and as the `scope` of the JSON
 /// the `hot-view` command prints: what the view covers and what it did not check.
@@ -131,6 +143,17 @@ pub fn hot_view(
     today: NaiveDate,
     suspect: &BTreeMap<Key, String>,
 ) -> Result<HotView, EndedCollection> {
+    hot_view_with_unblocks(loaded, today, suspect, &BTreeMap::new())
+}
+
+/// [`hot_view`] supplying precomputed transitive downstream `unblocks` counts per entry key when
+/// `loaded`'s schema ranks by virtual `unblocks` / `-unblocks`.
+pub fn hot_view_with_unblocks(
+    loaded: &LoadedCollection,
+    today: NaiveDate,
+    suspect: &BTreeMap<Key, String>,
+    unblocks: &BTreeMap<Key, usize>,
+) -> Result<HotView, EndedCollection> {
     let node = loaded.node();
     if node.ended {
         return Err(EndedCollection {
@@ -144,6 +167,7 @@ pub fn hot_view(
     let live = rows.len();
     let ranking = &node.schema.ranking;
     let fields = &node.schema.fields;
+    let unblocks_of = |key: &Key| -> usize { unblocks.get(key).copied().unwrap_or(0) };
 
     let mut unclassified = 0;
     // (rank group, entry): group 0 revisit due, 1 stale or suspect, 2 other open.
@@ -155,6 +179,7 @@ pub fn hot_view(
         };
         let idle_days = (today - row.status_since).num_days();
         let flag = suspect.get(&row.key).cloned();
+        let unb = unblocks_of(&row.key);
         match class {
             StatusClass::Open => {
                 let stale = stale_after_days.is_some_and(|n| idle_days > i64::from(n));
@@ -162,7 +187,13 @@ pub fn hot_view(
                 hot.push((
                     group,
                     HotEntry {
-                        rank: rank_values(ranking, fields, &EntryTimes::of_row(&row), &row.fields),
+                        rank: rank_values_with_unblocks(
+                            ranking,
+                            fields,
+                            &EntryTimes::of_row(&row),
+                            &row.fields,
+                            unb,
+                        ),
                         hint: hint(ranking, &row.status).map(str::to_string),
                         row,
                         reason: HotReason::Open,
@@ -177,11 +208,12 @@ pub fn hot_view(
                     hot.push((
                         0,
                         HotEntry {
-                            rank: rank_values(
+                            rank: rank_values_with_unblocks(
                                 ranking,
                                 fields,
                                 &EntryTimes::of_row(&row),
                                 &row.fields,
+                                unb,
                             ),
                             hint: hint(ranking, &row.status).map(str::to_string),
                             row,
@@ -198,13 +230,13 @@ pub fn hot_view(
                         unclassified += 1;
                     }
                     if let Some(why) = flag {
-                        hot.push((1, suspect_entry(ranking, fields, row, why, idle_days)));
+                        hot.push((1, suspect_entry(ranking, fields, row, why, idle_days, unb)));
                     }
                 }
             }
             StatusClass::Terminal => {
                 if let Some(why) = flag {
-                    hot.push((1, suspect_entry(ranking, fields, row, why, idle_days)));
+                    hot.push((1, suspect_entry(ranking, fields, row, why, idle_days, unb)));
                 }
             }
         }
@@ -214,12 +246,14 @@ pub fn hot_view(
     let mut keyed: Vec<(u8, RankKey, HotEntry)> = hot
         .into_iter()
         .map(|(g, e)| {
-            let k = rank_key(
+            let unb = unblocks_of(&e.row.key);
+            let k = rank_key_with_unblocks(
                 ranking,
                 fields,
                 &e.row.status,
                 &EntryTimes::of_row(&e.row),
                 &e.row.fields,
+                unb,
             );
             (g, k, e)
         })
@@ -261,9 +295,16 @@ fn suspect_entry(
     row: EntryRow,
     why: String,
     idle_days: i64,
+    unblocks: usize,
 ) -> HotEntry {
     HotEntry {
-        rank: rank_values(ranking, fields, &EntryTimes::of_row(&row), &row.fields),
+        rank: rank_values_with_unblocks(
+            ranking,
+            fields,
+            &EntryTimes::of_row(&row),
+            &row.fields,
+            unblocks,
+        ),
         hint: hint(ranking, &row.status).map(str::to_string),
         row,
         reason: HotReason::Suspect,
@@ -1191,5 +1232,36 @@ hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection, and th
             "{json}"
         );
         assert!(!render_markdown(&v).contains('·'));
+    }
+
+    #[test]
+    fn hot_view_with_unblocks_orders_and_displays_virtual_unblocks_rank_term() {
+        let rm = "---\ntitle: T\nlifetime: ledger\nentry_kinds: [task]\n\
+                  statuses: {open: open, done: terminal}\ninitial_status: open\n\
+                  rank: [-unblocks]\n---\nBody.\n";
+        let entries = [
+            ("low-fanout", entry("open", "2026-11-25", "2026-11-25", "")),
+            ("high-fanout", entry("open", "2026-11-20", "2026-11-20", "")),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("docs/boxes/b/c")).unwrap();
+        std::fs::write(root.join("docs/boxes/b/c/readme.md"), rm).unwrap();
+        for (name, text) in &entries {
+            std::fs::write(root.join(format!("docs/boxes/b/c/{name}.md")), text).unwrap();
+        }
+        let loaded = crate::librarian::lifecycle::collection::load_collection(root, "b/c").unwrap();
+        assert!(schema_ranks_by_unblocks(loaded.schema()));
+        let unblocks = BTreeMap::from([(Key::parse("high-fanout").unwrap(), 4usize)]);
+        let v = hot_view_with_unblocks(
+            &loaded,
+            NaiveDate::from_ymd_opt(2026, 11, 26).unwrap(),
+            &BTreeMap::new(),
+            &unblocks,
+        )
+        .unwrap();
+        assert_eq!(keys(&v), ["high-fanout", "low-fanout"]);
+        assert_eq!(v.entries[0].rank, ["unblocks:4"]);
+        assert_eq!(v.entries[1].rank, ["unblocks:0"]);
     }
 }

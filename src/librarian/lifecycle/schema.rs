@@ -164,6 +164,9 @@ impl std::fmt::Display for FieldType {
 /// The time fields every entry carries, which `rank` may name beside declared fields.
 pub const RANK_TIME_FIELDS: [&str; 4] = ["created", "status_since", "revisit_by", "closed"];
 
+/// Virtual KG rank term counting transitive downstream live work items unblocked by an entry.
+pub const VIRTUAL_RANK_UNBLOCKS: &str = "unblocks";
+
 /// One `rank` term: a field name, reversed when `descending` (written `-name`): newest, largest, or
 /// an enum's declared order backwards.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1125,7 +1128,7 @@ fn parse_ranking(
                         KEY_RANK,
                         format!("{name} is not an enum, number or date field"),
                     )),
-                    None if RANK_TIME_FIELDS.contains(&name) => {}
+                    None if RANK_TIME_FIELDS.contains(&name) || name == VIRTUAL_RANK_UNBLOCKS => {}
                     None => errs.push(malformed(
                         KEY_RANK,
                         format!("{written} is not a declared field or a time field"),

@@ -1496,6 +1496,7 @@ fn schema_field_values_anchors_and_list_full_json_contract() {
             "bytes",
             "created",
             "created_by",
+            "edges",
             "fields",
             "key",
             "kind",
@@ -1512,6 +1513,19 @@ fn schema_field_values_anchors_and_list_full_json_contract() {
             "summary",
             "text",
             "title",
+        ]
+    );
+    assert_eq!(
+        keys_of(&sv["edges"]),
+        [
+            "conflicts",
+            "dependency_abandoned",
+            "in_cycle",
+            "incoming",
+            "outgoing",
+            "ready",
+            "suspect",
+            "waiting_on",
         ]
     );
     assert_eq!(sv["anchors"], row["anchors"]);

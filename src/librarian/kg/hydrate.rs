@@ -16,7 +16,7 @@ use super::witness::FailureWitness;
 use crate::librarian::classify::{classify, default_rules, CompiledRule};
 use crate::librarian::derived::build::parse_document;
 use crate::librarian::derived::guard::opted_in;
-use crate::librarian::derived::reader::open_fresh;
+use crate::librarian::derived::reader::{open_fresh, open_if_current_readonly};
 use crate::librarian::identity::grammar::{parse_target as parse_cite_target, Reference};
 use crate::librarian::identity::index::{DocInput, KeyIndex, Resolution};
 use crate::librarian::identity::key::{key_of, Key};
@@ -138,13 +138,57 @@ fn insert_loaded_collection(
     );
 }
 
-/// Hydrate the full repository [`KgInput`] under `root`.
+/// Hydrate the full repository [`KgInput`] under `root` (for write-time validation paths that may
+/// refresh/seed `derived.db` on opted-in checkouts).
 pub fn load_kg_input(root: &Path) -> KgInput {
     let (collections, shapes) = load_collections(root);
     if let Some(input) = try_from_derived(root, &collections, &shapes) {
         return input;
     }
     from_worktree(root, &collections, shapes)
+}
+
+/// Strictly zero-write read-only [`KgInput`] hydration for read verbs (`list --ready`, `show`,
+/// `find`, `graph`, `check`, `check --garden`, `path_delivery`). Uses `.codescout/derived.db` only
+/// when it already exists on disk and is fresh against `HEAD` + working tree (creating zero
+/// `.codescout/`, `.build-lock`, or `-shm` files); otherwise hydrates directly from the working
+/// tree via `ReadDoor`.
+pub fn load_kg_input_readonly(root: &Path) -> KgInput {
+    let (collections, shapes) = load_collections(root);
+    if let Some(conn) = open_if_current_readonly(root) {
+        if let Some(input) = hydrate_from_conn(&conn, &collections, &shapes) {
+            return input;
+        }
+    }
+    from_worktree(root, &collections, shapes)
+}
+
+/// Deterministically compute the `chunk_id` of chunk 0 (`chunk_ix == 0`) for `rel_path` and an
+/// already-parsed Markdown `body`, matching `derived::build::parse_document` without scanning
+/// `derived.db`'s `chunk` table.
+pub fn first_chunk_id_of_body(rel_path: &str, body: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let first = codescout_embed::chunker::split_markdown_with_depth(body, 2048, 0, 6)
+        .into_iter()
+        .next()?;
+    let mut c_hasher = Sha256::new();
+    c_hasher.update(first.content.as_bytes());
+    let content_hash = format!("{:x}", c_hasher.finalize());
+
+    let mut id_hasher = Sha256::new();
+    id_hasher.update(rel_path.as_bytes());
+    id_hasher.update(b"\n0\n");
+    id_hasher.update(content_hash.as_bytes());
+    Some(format!("{:x}", id_hasher.finalize()))
+}
+
+/// Compute [`first_chunk_id_of_body`] from raw Markdown text (frontmatter + body).
+pub fn first_chunk_id_of_markdown(rel_path: &str, raw_text: &str) -> Option<String> {
+    let body = match frontmatter::parse(raw_text) {
+        Ok((_, b)) => b,
+        Err(_) => raw_text,
+    };
+    first_chunk_id_of_body(rel_path, body)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -224,7 +268,15 @@ fn try_from_derived(
         return None;
     }
     let fresh = open_fresh(root).ok()?;
-    let shared = crate::librarian::derived::query::shared_keys(&fresh.conn).ok()?;
+    hydrate_from_conn(&fresh.conn, collections, shapes)
+}
+
+fn hydrate_from_conn(
+    conn: &rusqlite::Connection,
+    collections: &BTreeMap<String, CollectionMeta>,
+    shapes: &[ShapeFact],
+) -> Option<KgInput> {
+    let shared = crate::librarian::derived::query::shared_keys(conn).ok()?;
 
     type RawDoc = (
         String,
@@ -235,8 +287,7 @@ fn try_from_derived(
         Option<String>,
         Option<i64>,
     );
-    let raw_docs: Vec<RawDoc> = fresh
-        .conn
+    let raw_docs: Vec<RawDoc> = conn
         .prepare_cached(
             "SELECT d.rel_path, d.\"key\", d.kind, d.status, d.title, ed.entry_kind, \
              (SELECT json_extract(pc.facts_json, '$.entry_archived') \
@@ -292,8 +343,7 @@ fn try_from_derived(
         Option<String>,
         Option<String>,
     );
-    let raw_edges: Vec<RawEdge> = fresh
-        .conn
+    let raw_edges: Vec<RawEdge> = conn
         .prepare_cached(
             "SELECT src_rel_path, line, kind, target_repo, target_key, target_token, dst_key, \
              rel, origin, canonical_rel, direction FROM edge ORDER BY src_rel_path, ord",
@@ -376,8 +426,7 @@ fn try_from_derived(
         .collect();
 
     type RawAnchor = (String, u32, String, Option<String>, String, String);
-    let raw_anchors: Vec<RawAnchor> = fresh
-        .conn
+    let raw_anchors: Vec<RawAnchor> = conn
         .prepare_cached(
             "SELECT src_rel_path, ord, target_path, target_fragment, kind, anchor_scope \
              FROM anchor ORDER BY src_rel_path, ord",
@@ -2004,5 +2053,28 @@ mod tests {
         assert_eq!(from_db.edges, from_wt.edges, "EdgeFact parity");
         assert_eq!(from_db.anchors, from_wt.anchors, "AnchorFact parity");
         assert_eq!(from_db.shapes, from_wt.shapes, "ShapeFact parity");
+
+        // Verify `first_chunk_id_of_markdown` matches `parse_document`'s chunk 0 id exactly.
+        let rules = default_rules().unwrap();
+        let parsed = parse_document("docs/boxes/w/tasks/entry-a.md", &entry_a, &rules);
+        assert_eq!(
+            first_chunk_id_of_markdown("docs/boxes/w/tasks/entry-a.md", &entry_a).as_deref(),
+            Some(parsed.chunks[0].chunk_id.as_str())
+        );
+
+        // Verify `load_kg_input_readonly` writes ZERO files under `.codescout/` when `derived.db*`
+        // is absent on an opted-in repository!
+        for suffix in ["", "-wal", "-shm"] {
+            let p = wt_root.join(format!(".codescout/derived.db{suffix}"));
+            let _ = std::fs::remove_file(p);
+        }
+        let _ = std::fs::remove_file(wt_root.join(".codescout/.build-lock"));
+        let ro_kg = load_kg_input_readonly(&wt_root);
+        assert_eq!(ro_kg.docs, from_wt.docs);
+        assert!(
+            !derived_catalog_in(&wt_root).exists()
+                && !wt_root.join(".codescout/.build-lock").exists(),
+            "load_kg_input_readonly must never create derived.db or .build-lock"
+        );
     }
 }

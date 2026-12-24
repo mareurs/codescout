@@ -18760,3 +18760,710 @@ fn slice2_decisions_judged_proposed_separation_active_conflicts_and_multihop_sus
     );
     assert_eq!(root_after["state"], "suspect", "{root_after}");
 }
+
+#[test]
+fn slice_3_ready_dag_and_garden_cli_contracts_respect_zero_write_and_read_only_rules() {
+    // 1. Uninitialized git repo: `codescout box --json list --ready` and `codescout box --json check --garden`
+    //    return exit 2 `not_shown` writing ZERO files on disk.
+    let uninit = bare_repo_fixture();
+    std::fs::remove_dir_all(uninit.root.join(".codescout")).unwrap();
+    for args in [
+        &["--json", "list", "--ready"][..],
+        &["--json", "check", "--garden"][..],
+    ] {
+        let out = boxed(&uninit, args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["shown"], false, "{args:?}: {v}");
+        assert!(!uninit.root.join(".codescout").exists(), "{args:?}");
+        assert!(!uninit.root.join("docs/boxes").exists(), "{args:?}");
+    }
+
+    // 2. Populated repo (without `runtime/runtime`): verify `list --ready`, `show` `Edges:`, and `check --garden`.
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    std::fs::create_dir_all(fx.root.join("src")).unwrap();
+    std::fs::write(fx.root.join("src/worker.rs"), "pub fn tick() {}\n").unwrap();
+    commit_all(&fx);
+
+    assert_eq!(
+        boxed(&fx, &["new", "adr", "--title", "ADR"]).status.code(),
+        Some(0)
+    );
+    std::fs::create_dir_all(fx.root.join("docs/boxes/work/tasks")).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/work/tasks/readme.md"),
+        "---\ntitle: Tasks\nlifetime: ledger\ntype: task\n---\nTasks.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    let add_adr = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Tick scheduling contract",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Governed by `src/worker.rs` and `tick`.\n",
+    );
+    assert_eq!(add_adr.status.code(), Some(0), "{}", text(&add_adr.stdout));
+    let adr_key = serde_json::from_slice::<serde_json::Value>(&add_adr.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let add_prereq = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Prerequisite worker hook",
+            "--text",
+            "body",
+            "-",
+        ],
+        &format!("Follows [[{adr_key}]] for tick scheduling.\n"),
+    );
+    assert_eq!(
+        add_prereq.status.code(),
+        Some(0),
+        "{}",
+        text(&add_prereq.stdout)
+    );
+    let prereq_key = serde_json::from_slice::<serde_json::Value>(&add_prereq.stdout).unwrap()
+        ["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let add_child = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Downstream consumer",
+            "--rel",
+            &format!("depends_on={prereq_key}"),
+            "--text",
+            "body",
+            "-",
+        ],
+        "Downstream task.\n",
+    );
+    assert_eq!(
+        add_child.status.code(),
+        Some(0),
+        "{}",
+        text(&add_child.stdout)
+    );
+    let child_key = serde_json::from_slice::<serde_json::Value>(&add_child.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    commit_all(&fx);
+
+    // Keyless `codescout box list --ready --json` surfaces `prereq_key` with `unblocks == 1` and excludes `child_key` + in-force `adr_key`.
+    let ready_out = boxed(&fx, &["list", "--ready", "--json"]);
+    assert_eq!(
+        ready_out.status.code(),
+        Some(0),
+        "{}",
+        text(&ready_out.stdout)
+    );
+    let ready_json: serde_json::Value = serde_json::from_slice(&ready_out.stdout).unwrap();
+    assert_eq!(ready_json["ready"], true, "{ready_json}");
+    let entries = ready_json["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{ready_json}");
+    assert_eq!(entries[0]["key"], prereq_key);
+    assert_eq!(entries[0]["unblocks"], 1);
+
+    // `show <child_key>` prints `Edges:` with `depends_on ->` and `dag: waiting_on`.
+    let show_child = boxed(&fx, &["work/tasks", "show", &child_key]);
+    assert_eq!(show_child.status.code(), Some(0));
+    let show_txt = text(&show_child.stdout);
+    assert!(show_txt.contains("Edges:"), "{show_txt}");
+    assert!(
+        show_txt.contains(&format!("depends_on -> [[{prereq_key}]] (open)")),
+        "{show_txt}"
+    );
+    assert!(
+        show_txt.contains(&format!("dag: waiting_on [[{prereq_key}]] (open)")),
+        "{show_txt}"
+    );
+
+    // `codescout box check --garden --json` proposes upgrading `prereq_key -> adr_key` to `implements`
+    // and anchoring `adr_key` to `src/worker.rs#tick`, exiting 0 without mutating any entry file.
+    let garden_out = boxed(&fx, &["check", "--garden", "--json"]);
+    assert_eq!(
+        garden_out.status.code(),
+        Some(0),
+        "{}",
+        text(&garden_out.stdout)
+    );
+    let gv: serde_json::Value = serde_json::from_slice(&garden_out.stdout).unwrap();
+    assert_eq!(gv["shown"], true, "{gv}");
+    assert_eq!(gv["propose_only"], true, "{gv}");
+    assert!(
+        gv["typed_edge_upgrades"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["src_key"] == prereq_key && p["dst_key"] == adr_key),
+        "{gv}"
+    );
+    assert!(
+        gv["missing_anchors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["key"] == adr_key
+                && p["proposed_anchors"] == serde_json::json!(["src/worker.rs#tick"])),
+        "{gv}"
+    );
+}
+
+#[test]
+fn slice3_readonly_kg_verbs_create_zero_files_under_codescout_and_garden_emits_executable_commands()
+{
+    fn snapshot_tree(dir: &std::path::Path) -> Vec<(String, u64)> {
+        fn walk(base: &std::path::Path, cur: &std::path::Path, out: &mut Vec<(String, u64)>) {
+            let Ok(rd) = std::fs::read_dir(cur) else {
+                return;
+            };
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if p.is_dir() {
+                    out.push((format!("{rel}/"), 0));
+                    walk(base, &p, out);
+                } else {
+                    let len = entry.metadata().map_or(0, |m| m.len());
+                    out.push((rel, len));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    fn split_cli_words(cmd: &str) -> Vec<String> {
+        let mut words = Vec::new();
+        let mut cur = String::new();
+        let mut in_single = false;
+        let mut in_double = false;
+        for ch in cmd.chars() {
+            match ch {
+                '\'' if !in_double => in_single = !in_single,
+                '"' if !in_single => in_double = !in_double,
+                c if c.is_whitespace() && !in_single && !in_double => {
+                    if !cur.is_empty() {
+                        words.push(std::mem::take(&mut cur));
+                    }
+                }
+                c => cur.push(c),
+            }
+        }
+        if !cur.is_empty() {
+            words.push(cur);
+        }
+        words
+    }
+
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    std::fs::create_dir_all(fx.root.join("src")).unwrap();
+    std::fs::write(
+        fx.root.join("src/worker.rs"),
+        "pub fn tick() -> u32 {\n    1\n}\n\npub fn schedule() -> u32 {\n    2\n}\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // Collections:
+    // 1. `knowledge/adr` (`type: decision`, `proposed: deferred` -> needs `revisit_when`!)
+    // 2. `knowledge/laws` (`entry_kinds: [law]`, `judged_kinds: [law]`, `anchored_kinds: [law]`, NO `proposed` status!)
+    // 3. `work/tasks` (`type: task`, `rank: [-unblocks]`)
+    assert_eq!(
+        boxed(&fx, &["new", "adr", "--title", "ADR"]).status.code(),
+        Some(0)
+    );
+    std::fs::create_dir_all(fx.root.join("docs/boxes/knowledge/laws")).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/knowledge/laws/readme.md"),
+        "---\ntitle: Laws\nlifetime: ledger\nentry_kinds: [law]\njudged_kinds: [law]\nanchored_kinds: [law]\n\
+         statuses: {in-force: open, dropped: terminal}\ninitial_status: in-force\n---\nLaws.\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(fx.root.join("docs/boxes/work/tasks")).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/work/tasks/readme.md"),
+        "---\ntitle: Tasks\nlifetime: ledger\ntype: task\nrank: [-unblocks]\n---\nTasks.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // Add 4 anchored `law` entries on `src/worker.rs#tick` (`>3` overlapping peers!) via `--distinct-from`.
+    let mut law_keys: Vec<String> = Vec::new();
+    for i in 1..=4 {
+        let mut args: Vec<String> = vec![
+            "--json".into(),
+            "knowledge/laws".into(),
+            "add".into(),
+            "--kind".into(),
+            "law".into(),
+            "--title".into(),
+            format!("Worker tick invariant {i}"),
+            "--anchor".into(),
+            "src/worker.rs#tick".into(),
+        ];
+        for prev in &law_keys {
+            args.push("--distinct-from".into());
+            args.push(prev.clone());
+        }
+        args.extend(["--text".into(), "body".into(), "-".into()]);
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = boxed_stdin_slice2(
+            &fx,
+            &arg_refs,
+            &format!("Tick scheduling worker invariant {i} for router contract.\n"),
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+        let k = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        law_keys.push(k);
+    }
+
+    // Add two overlapping unanchored ADRs (`adr_a` and `adr_b`):
+    // `adr_a` mentions committed `src/worker.rs#tick` AND an untracked `src/untracked.rs#draft`!
+    std::fs::write(
+        fx.root.join("src/untracked.rs"),
+        "pub fn draft() -> bool {\n    false\n}\n",
+    )
+    .unwrap();
+
+    let add_adr_a = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Tick scheduling worker dispatch contract",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Tick scheduling worker dispatch contract in `src/worker.rs#tick` (and draft `src/untracked.rs#draft`).\n",
+    );
+    assert_eq!(
+        add_adr_a.status.code(),
+        Some(0),
+        "{}",
+        text(&add_adr_a.stdout)
+    );
+    let adr_a = serde_json::from_slice::<serde_json::Value>(&add_adr_a.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let add_adr_b = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Tick scheduling worker dispatch rules",
+            "--anchor",
+            "src/worker.rs#schedule",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Tick scheduling worker dispatch contract rules for tick scheduling.\n",
+    );
+    assert_eq!(
+        add_adr_b.status.code(),
+        Some(0),
+        "{}",
+        text(&add_adr_b.stdout)
+    );
+    let adr_b = serde_json::from_slice::<serde_json::Value>(&add_adr_b.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Add task prose-citing `adr_a` + downstream dependent task.
+    let add_task1 = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Implement tick worker",
+            "--text",
+            "body",
+            "-",
+        ],
+        &format!("Implements [[{adr_a}]] in worker.\n"),
+    );
+    assert_eq!(
+        add_task1.status.code(),
+        Some(0),
+        "{}",
+        text(&add_task1.stdout)
+    );
+    let task1 = serde_json::from_slice::<serde_json::Value>(&add_task1.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let add_task2 = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "work/tasks",
+            "add",
+            "--kind",
+            "task",
+            "--title",
+            "Verify tick worker",
+            "--rel",
+            &format!("depends_on={task1}"),
+            "--text",
+            "body",
+            "-",
+        ],
+        "Downstream verification.\n",
+    );
+    assert_eq!(
+        add_task2.status.code(),
+        Some(0),
+        "{}",
+        text(&add_task2.stdout)
+    );
+    let task2 = serde_json::from_slice::<serde_json::Value>(&add_task2.stdout).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Commit tracked docs/boxes (keeping `src/untracked.rs` untracked!).
+    git(&fx.root, &["add", "docs"]);
+    git(&fx.root, &["commit", "-q", "-m", "boxes"]);
+
+    // PART A (Finding 2.3): Remove any `derived.db*` / `.build-lock` under `.codescout/`, snapshot
+    // `.codescout/`, run all read-only KG verbs (`check --garden`, `list --ready`, `find`, `show`,
+    // `graph`, and `hot-view`), and assert ZERO files were created or modified under `.codescout/`!
+    for name in [
+        "derived.db",
+        "derived.db-wal",
+        "derived.db-shm",
+        "derived.db.vectors",
+        "derived.db.vectors-wal",
+        "derived.db.vectors-shm",
+        ".build-lock",
+    ] {
+        let _ = std::fs::remove_file(fx.root.join(".codescout").join(name));
+    }
+    let cs_dir = fx.root.join(".codescout");
+    assert!(cs_dir.is_dir(), "repo is opted-in with .codescout/");
+    let before_cs = snapshot_tree(&cs_dir);
+
+    let garden_out = boxed(&fx, &["check", "--garden", "--all", "--json"]);
+    assert_eq!(
+        garden_out.status.code(),
+        Some(0),
+        "{}",
+        text(&garden_out.stdout)
+    );
+    assert_eq!(
+        boxed(&fx, &["list", "--ready", "--json"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["find", "Tick scheduling", "--json"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["work/tasks", "show", &task2, "--json"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["knowledge/adr", "show", &adr_b, "--json"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(boxed(&fx, &["decisions", "--json"]).status.code(), Some(0));
+    assert_eq!(boxed(&fx, &["graph", "--json"]).status.code(), Some(0));
+    let hv_out = std::process::Command::new(env!("CARGO_BIN_EXE_codescout"))
+        .current_dir(&fx.root)
+        .args(["hot-view", "work/tasks", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(hv_out.status.code(), Some(0), "{}", text(&hv_out.stdout));
+    let hv_json: serde_json::Value = serde_json::from_slice(&hv_out.stdout).unwrap();
+    assert_eq!(hv_json["entries"][0]["row"]["key"], task1, "{hv_json}");
+    assert_eq!(
+        hv_json["entries"][0]["rank"],
+        serde_json::json!(["unblocks:1"]),
+        "{hv_json}"
+    );
+
+    let after_cs = snapshot_tree(&cs_dir);
+    assert_eq!(
+        before_cs, after_cs,
+        "read-only KG verbs must create or modify ZERO files under .codescout/"
+    );
+
+    // PART B (Finding 1.5): Parse and EXECUTE the verbatim CLI commands emitted by `check --garden`
+    // across `typed_edge_upgrades`, `missing_anchors` (with 4 > 3 overlapping peers and skipping
+    // untracked `src/untracked.rs`), and `latent_conflicts` (both `proposed: deferred` ADR and
+    // non-`proposed` `knowledge/laws`), asserting exit code 0 on every command!
+    let gv: serde_json::Value = serde_json::from_slice(&garden_out.stdout).unwrap();
+
+    // 1. Execute `typed_edge_upgrades` command (`task1 -> adr_a`).
+    let upgrade_cmd = gv["typed_edge_upgrades"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["src_key"] == task1 && p["dst_key"] == adr_a)
+        .expect("upgrade proposal")["command"]
+        .as_str()
+        .unwrap();
+    let up_words = split_cli_words(upgrade_cmd);
+    assert_eq!(&up_words[..2], ["codescout", "box"]);
+    let up_args: Vec<&str> = up_words[2..].iter().map(String::as_str).collect();
+    let up_exec = boxed(&fx, &up_args);
+    assert_eq!(
+        up_exec.status.code(),
+        Some(0),
+        "executing `{upgrade_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&up_exec.stdout),
+        text(&up_exec.stderr)
+    );
+
+    // 2. Execute `missing_anchors` command on `adr_a` (must include all 4 `--distinct-from` law peers
+    //    and omit untracked `src/untracked.rs`!).
+    let anchor_prop = gv["missing_anchors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["key"] == adr_a)
+        .expect("missing_anchors proposal for adr_a");
+    let anchor_cmd = anchor_prop["command"].as_str().unwrap();
+    assert!(
+        !anchor_cmd.contains("untracked.rs"),
+        "untracked file must never be proposed: {anchor_cmd}"
+    );
+    assert_eq!(
+        anchor_cmd.matches("--distinct-from").count(),
+        4,
+        "all 4 overlapping law peers must get --distinct-from (no .take(3) truncation): {anchor_cmd}"
+    );
+    let anc_words = split_cli_words(anchor_cmd);
+    let anc_args: Vec<&str> = anc_words[2..].iter().map(String::as_str).collect();
+    let anc_exec = boxed(&fx, &anc_args);
+    assert_eq!(
+        anc_exec.status.code(),
+        Some(0),
+        "executing `{anchor_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&anc_exec.stdout),
+        text(&anc_exec.stderr)
+    );
+
+    // 3. Re-run `check --garden --all --json` and execute `latent_conflicts`:
+    //    - ADR vs ADR (`proposed: deferred` -> `conflict_command` includes `revisit_when` JSON and exits 0!)
+    //    - ADR vs Law or Law vs Law (test BOTH `distinct_command` AND non-`proposed` `law` `conflict_command`!)
+    let gv2: serde_json::Value =
+        serde_json::from_slice(&boxed(&fx, &["check", "--garden", "--all", "--json"]).stdout)
+            .unwrap();
+    let conflicts = gv2["latent_conflicts"].as_array().unwrap();
+
+    // 3a. Execute `conflict_command` on the `(adr_a, adr_b)` pair (`proposed: deferred`).
+    let adr_pair = conflicts
+        .iter()
+        .find(|c| {
+            (c["key_a"] == adr_a && c["key_b"] == adr_b)
+                || (c["key_a"] == adr_b && c["key_b"] == adr_a)
+        })
+        .expect("latent conflict between adr_a and adr_b");
+    let adr_conflict_cmd = adr_pair["conflict_command"].as_str().unwrap();
+    assert!(
+        adr_conflict_cmd.contains("revisit_when"),
+        "`proposed: deferred` ADR conflict command must include revisit_when: {adr_conflict_cmd}"
+    );
+    let ac_words = split_cli_words(adr_conflict_cmd);
+    let ac_args: Vec<&str> = ac_words[2..].iter().map(String::as_str).collect();
+    let ac_exec = boxed(&fx, &ac_args);
+    assert_eq!(
+        ac_exec.status.code(),
+        Some(0),
+        "executing ADR conflict_command `{adr_conflict_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&ac_exec.stdout),
+        text(&ac_exec.stderr)
+    );
+
+    // 3b. Add two unlinked lexical-twin `knowledge/laws` entries (no `proposed` status!) so
+    //     `latent_conflicts` emits a non-`proposed` law-pair `distinct_command` and `conflict_command`,
+    //     then execute both verbatim and assert exit 0!
+    let law_u1 = serde_json::from_slice::<serde_json::Value>(
+        &boxed_stdin_slice2(
+            &fx,
+            &[
+                "--json",
+                "knowledge/laws",
+                "add",
+                "--kind",
+                "law",
+                "--title",
+                "Quorum lease fencing epoch protocol",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Quorum lease fencing epoch validation consensus protocol.\n",
+        )
+        .stdout,
+    )
+    .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let law_u2 = serde_json::from_slice::<serde_json::Value>(
+        &boxed_stdin_slice2(
+            &fx,
+            &[
+                "--json",
+                "knowledge/laws",
+                "add",
+                "--kind",
+                "law",
+                "--title",
+                "Quorum lease fencing epoch validation",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Quorum lease fencing epoch validation consensus protocol.\n",
+        )
+        .stdout,
+    )
+    .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let law_u3 = serde_json::from_slice::<serde_json::Value>(
+        &boxed_stdin_slice2(
+            &fx,
+            &[
+                "--json",
+                "knowledge/laws",
+                "add",
+                "--kind",
+                "law",
+                "--title",
+                "Quorum lease fencing epoch consensus",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Quorum lease fencing epoch validation consensus protocol.\n",
+        )
+        .stdout,
+    )
+    .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let gv3: serde_json::Value =
+        serde_json::from_slice(&boxed(&fx, &["check", "--garden", "--all", "--json"]).stdout)
+            .unwrap();
+    let law_conflicts = gv3["latent_conflicts"].as_array().unwrap();
+    let pair_12 = law_conflicts
+        .iter()
+        .find(|c| {
+            (c["key_a"] == law_u1 && c["key_b"] == law_u2)
+                || (c["key_a"] == law_u2 && c["key_b"] == law_u1)
+        })
+        .expect("latent conflict between law_u1 and law_u2");
+    let dist_cmd = pair_12["distinct_command"].as_str().unwrap();
+    let dist_words = split_cli_words(dist_cmd);
+    let dist_args: Vec<&str> = dist_words[2..].iter().map(String::as_str).collect();
+    let dist_exec = boxed(&fx, &dist_args);
+    assert_eq!(
+        dist_exec.status.code(),
+        Some(0),
+        "executing law distinct_command `{dist_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&dist_exec.stdout),
+        text(&dist_exec.stderr)
+    );
+
+    let pair_23 = law_conflicts
+        .iter()
+        .find(|c| {
+            (c["key_a"] == law_u2 && c["key_b"] == law_u3)
+                || (c["key_a"] == law_u3 && c["key_b"] == law_u2)
+        })
+        .expect("latent conflict between law_u2 and law_u3");
+    let law_conf_cmd = pair_23["conflict_command"].as_str().unwrap();
+    assert!(
+        !law_conf_cmd.contains("--conflicts-with"),
+        "non-`proposed` law box must never emit active-conflict `edit --conflicts-with`: {law_conf_cmd}"
+    );
+    let lc_words = split_cli_words(law_conf_cmd);
+    let lc_args: Vec<&str> = lc_words[2..].iter().map(String::as_str).collect();
+    let lc_exec = boxed(&fx, &lc_args);
+    assert_eq!(
+        lc_exec.status.code(),
+        Some(0),
+        "executing law conflict_command `{law_conf_cmd}` failed:\nstdout={}\nstderr={}",
+        text(&lc_exec.stdout),
+        text(&lc_exec.stderr)
+    );
+}

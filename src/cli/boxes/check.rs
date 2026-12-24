@@ -627,7 +627,7 @@ fn graph_findings(
     if collection_keys.is_empty() {
         return Vec::new();
     }
-    let input = crate::librarian::kg::hydrate::load_kg_input(root);
+    let input = crate::librarian::kg::hydrate::load_kg_input_readonly(root);
     let derived = crate::librarian::kg::datalog::evaluate_kg(&input);
     derived
         .witnesses
@@ -1112,6 +1112,201 @@ pub(super) fn push_list(text: &mut String, label: &str, list: &[String]) {
     }
 }
 
+/// Whether `args` request the propose-only graph-gardening mode (`check --garden`).
+pub fn asks_garden(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--garden")
+}
+
+fn parse_garden_args(
+    args: &[String],
+) -> std::result::Result<(crate::librarian::kg::garden::GardenOptions, Vec<String>), String> {
+    let mut opts = crate::librarian::kg::garden::GardenOptions::default();
+    let mut notes = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--garden" => i += 1,
+            "--all" => {
+                opts.all = true;
+                i += 1;
+            }
+            "--limit" => {
+                let Some(val) = args.get(i + 1) else {
+                    return Err(
+                        "`--limit` on `check --garden` requires a positive whole number".to_owned(),
+                    );
+                };
+                let Ok(n) = val.trim().parse::<usize>() else {
+                    return Err(format!(
+                        "`--limit` on `check --garden` takes a whole number >= 1, got {val:?}"
+                    ));
+                };
+                if n == 0 {
+                    return Err("`--limit` on `check --garden` must be >= 1".to_owned());
+                }
+                opts.limit = Some(n);
+                i += 2;
+            }
+            other => {
+                if let Some(val) = other.strip_prefix("--limit=") {
+                    let Ok(n) = val.trim().parse::<usize>() else {
+                        return Err(format!(
+                            "`--limit` on `check --garden` takes a whole number >= 1, got {val:?}"
+                        ));
+                    };
+                    if n == 0 {
+                        return Err("`--limit` on `check --garden` must be >= 1".to_owned());
+                    }
+                    opts.limit = Some(n);
+                } else {
+                    notes.push(format!(
+                        "ignored {other}: `check --garden` takes --limit N, --all and --json"
+                    ));
+                }
+                i += 1;
+            }
+        }
+    }
+    Ok((opts, notes))
+}
+
+fn garden_report_json(report: &crate::librarian::kg::garden::GardenReport) -> serde_json::Value {
+    json!({
+        "schema_version": super::READ_SCHEMA_VERSION,
+        "shown": true,
+        "garden": true,
+        "propose_only": true,
+        "scope": report.scope,
+        "limit": report.limit,
+        "truncated": report.truncated,
+        "counts": report.counts,
+        "typed_edge_upgrades": report.typed_edge_upgrades,
+        "missing_anchors": report.missing_anchors,
+        "latent_conflicts": report.latent_conflicts,
+    })
+}
+
+/// Propose-only `codescout box check --garden` across all live collections of `root`.
+pub fn garden_root(
+    root: &Path,
+    json: bool,
+    args: &[String],
+    out: &mut dyn Write,
+) -> Result<Outcome> {
+    let (rest, json) = super::read::without_json(args, json);
+    let (opts, notes) = match parse_garden_args(&rest) {
+        Ok(p) => p,
+        Err(why) => return Ok(not_done(json, &why)),
+    };
+    if collection_addresses(root).is_empty() {
+        return Ok(crate::cli::hot_view::not_shown(
+            json,
+            "no boxes in this repository",
+        ));
+    }
+    let scope = crate::librarian::kg::garden::GardenScope::all_boxes();
+    let report = crate::librarian::kg::garden::run_garden(root, &scope, opts);
+    if json {
+        let stdout = format!("{}\n", garden_report_json(&report));
+        Ok(super::read::with_notes(
+            Outcome { code: 0, stdout },
+            &notes,
+            true,
+        ))
+    } else {
+        let mut rendered = report.render_text();
+        for note in &notes {
+            rendered.push_str(&format!("note: {note}\n"));
+        }
+        let _ = out.write_all(rendered.as_bytes());
+        let _ = out.flush();
+        Ok(Outcome {
+            code: 0,
+            stdout: String::new(),
+        })
+    }
+}
+
+/// Propose-only `codescout box <box> check --garden` across the collections of a multi-collection box.
+pub fn garden_in_box(
+    root: &Path,
+    box_key: &str,
+    collections: &[Address],
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
+    let (rest, json) = super::read::without_json(args, json);
+    let (opts, notes) = match parse_garden_args(&rest) {
+        Ok(p) => p,
+        Err(why) => return Ok(not_done(json, &why)),
+    };
+    if collections.is_empty() {
+        return Ok(not_done(
+            json,
+            &format!("box `{box_key}` holds no collection"),
+        ));
+    }
+    let set: std::collections::BTreeSet<String> =
+        collections.iter().map(ToString::to_string).collect();
+    let scope = crate::librarian::kg::garden::GardenScope {
+        label: format!("box {box_key}"),
+        collections: Some(set),
+    };
+    let report = crate::librarian::kg::garden::run_garden(root, &scope, opts);
+    let stdout = if json {
+        format!("{}\n", garden_report_json(&report))
+    } else {
+        report.render_text()
+    };
+    Ok(super::read::with_notes(
+        Outcome { code: 0, stdout },
+        &notes,
+        json,
+    ))
+}
+
+fn garden_collection(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Outcome> {
+    target_name(key).map_err(|e| anyhow!(e))?;
+    let loaded = load_collection_lenient(root, key)?;
+    let (rest, json) = super::read::without_json(args, json);
+    let (opts, notes) = match parse_garden_args(&rest) {
+        Ok(p) => p,
+        Err(why) => return Ok(not_done(json, &why)),
+    };
+    let addr_str = loaded.address.to_string();
+    let scope = crate::librarian::kg::garden::GardenScope {
+        label: addr_str.clone(),
+        collections: Some(std::collections::BTreeSet::from([addr_str])),
+    };
+    let report = crate::librarian::kg::garden::run_garden(root, &scope, opts);
+    if json {
+        let stdout = format!("{}\n", garden_report_json(&report));
+        Ok(super::read::with_notes(
+            Outcome { code: 0, stdout },
+            &notes,
+            true,
+        ))
+    } else {
+        let mut rendered = report.render_text();
+        for note in &notes {
+            rendered.push_str(&format!("note: {note}\n"));
+        }
+        let _ = out.write_all(rendered.as_bytes());
+        let _ = out.flush();
+        Ok(Outcome {
+            code: 0,
+            stdout: String::new(),
+        })
+    }
+}
+
 /// Check the box `key`: print the findings to `out`, run its `check.py` if it has one, and decide
 /// the exit code. `exe` is the `codescout` binary `check.py` runs through. In text mode the whole
 /// report went to `out` and the outcome carries no text; in JSON mode `out` gets nothing and the
@@ -1126,6 +1321,9 @@ pub fn check_box(
     args: &[String],
     out: &mut dyn Write,
 ) -> Result<Outcome> {
+    if asks_garden(args) {
+        return garden_collection(root, key, args, json, out);
+    }
     check_with(exe, root, key, json, args, out, None)
 }
 
@@ -3771,5 +3969,108 @@ mod cross_repo_tests {
         let v: Value = serde_json::from_str(&json_out.stdout).unwrap();
         let witnesses = v["graph_witnesses"].as_array().unwrap();
         assert_eq!(witnesses.len(), 6, "{witnesses:?}");
+    }
+
+    #[test]
+    fn check_garden_is_propose_only_exits_0_and_never_runs_check_py() {
+        use crate::cli::boxes::tests::Repo;
+        let r = Repo::new();
+        r.write("src/router.rs", "pub fn route() -> bool {\n    true\n}\n");
+        r.write(
+            "docs/boxes/knowledge/adr/readme.md",
+            "---\ntitle: ADR\nlifetime: ledger\ntype: decision\n---\nADR.\n",
+        );
+        r.write(
+            "docs/boxes/work/tasks/readme.md",
+            "---\ntitle: Tasks\nlifetime: ledger\ntype: task\n---\nTasks.\n",
+        );
+        // A `check.py` that would exit 1 and create a sentinel file if `check --garden` ever ran it!
+        r.write(
+            "docs/boxes/work/tasks/scripts/check.py",
+            "import pathlib, sys\npathlib.Path('check_py_ran.sentinel').write_text('bad')\nsys.exit(1)\n",
+        );
+        // Unanchored ADR citing `src/router.rs#route` (and a dead path `src/ghost.rs#missing`), plus a conflicting ADR!
+        r.write(
+            "docs/boxes/knowledge/adr/2026-12-01-adr-route.md",
+            "---\nentry_kind: decision\ntitle: Router contract dispatch policy\nstatus: accepted\nstatus_since: 2026-12-01\ncreated: 2026-12-01\n---\nRouter contract dispatch policy enforced in `src/router.rs#route` (not `src/ghost.rs#missing`).\n",
+        );
+        r.write(
+            "docs/boxes/knowledge/adr/2026-12-02-adr-route-alt.md",
+            "---\nentry_kind: decision\ntitle: Router contract dispatch rules\nstatus: accepted\nstatus_since: 2026-12-02\ncreated: 2026-12-02\n---\nRouter contract dispatch policy rules enforced in `src/router.rs#route`.\n",
+        );
+        // Task with untyped prose citation `[[2026-12-01-adr-route]]`.
+        r.write(
+            "docs/boxes/work/tasks/2026-12-03-task-impl.md",
+            "---\nentry_kind: task\ntitle: Wire router\nstatus: open\nstatus_since: 2026-12-03\ncreated: 2026-12-03\n---\nImplements [[2026-12-01-adr-route]] in router.\n",
+        );
+        // Commit `src/router.rs` so `reaffirm --anchor` target preparation verifies committed HEAD state.
+        for args in [
+            &["add", "-A"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+        ] {
+            let mut cmd = std::process::Command::new("git");
+            cmd.arg("-C").arg(r.path()).args(args);
+            for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+                cmd.env_remove(var);
+            }
+            assert!(cmd.status().unwrap().success(), "git {args:?}");
+        }
+
+        // 1. Root `check --garden --json` (works without `runtime/runtime`!).
+        let mut sink = Vec::new();
+        let root_out = garden_root(r.path(), true, &["--garden".into()], &mut sink).unwrap();
+        assert_eq!(root_out.code, 0, "{}", root_out.stdout);
+        assert!(
+            !r.path().join("check_py_ran.sentinel").exists(),
+            "check --garden must never run check.py"
+        );
+        let rv: Value = serde_json::from_str(&root_out.stdout).unwrap();
+        assert_eq!(rv["shown"], true, "{rv}");
+        assert_eq!(rv["garden"], true, "{rv}");
+        assert_eq!(rv["propose_only"], true, "{rv}");
+        assert!(
+            !rv["typed_edge_upgrades"].as_array().unwrap().is_empty(),
+            "{rv}"
+        );
+        let anchors = rv["missing_anchors"].as_array().unwrap();
+        assert!(!anchors.is_empty(), "{rv}");
+        assert!(
+            anchors
+                .iter()
+                .all(|p| !p["command"].as_str().unwrap().contains("ghost.rs")),
+            "dead paths must never be proposed: {anchors:?}"
+        );
+        assert!(
+            !rv["latent_conflicts"].as_array().unwrap().is_empty(),
+            "{rv}"
+        );
+
+        // 2. Single-collection `check_box` with `--garden --limit 1` in text mode.
+        let mut text_buf = Vec::new();
+        let coll_out = check_box(
+            Err("no binary"),
+            r.path(),
+            "work/tasks",
+            false,
+            &["--garden".into(), "--limit".into(), "1".into()],
+            &mut text_buf,
+        )
+        .unwrap();
+        assert_eq!(coll_out.code, 0);
+        let rendered = String::from_utf8(text_buf).unwrap();
+        assert!(rendered.contains("garden: work/tasks ("), "{rendered}");
+        assert!(
+            rendered.contains("--rel implements=2026-12-01-adr-route"),
+            "{rendered}"
+        );
     }
 }

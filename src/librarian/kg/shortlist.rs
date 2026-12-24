@@ -24,9 +24,11 @@ use crate::librarian::lifecycle::timeline::is_in_force_status;
 use crate::librarian::read_door;
 
 /// Maximum total shortlist candidates returned across `possible_conflicts` and `candidate_links`.
+// cap-class: NOT_A_CAP — bounds the optional write-time advisory shortlist printed beside add/edit/reaffirm; the primary write outcome reaches the caller whole
 const MAX_SHORTLIST: usize = 5;
 
 /// Relevance score threshold (`[0.0, 1.0+]`) below which candidates stay silent (IRON LAW D).
+// cap-class: NOT_A_CAP — relevance floor gating optional write-time advisory shortlist hints beside add/edit/reaffirm; the primary write outcome reaches the caller whole
 const SCORE_THRESHOLD: f64 = 0.44;
 
 /// Common English & Markdown boilerplate words excluded from BM25 token matching.

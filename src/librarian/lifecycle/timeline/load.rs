@@ -417,24 +417,22 @@ fn incoming_typed_edge_paths(
     if loaded_keys.is_empty() {
         return Vec::new();
     }
-    if crate::librarian::derived::guard::opted_in(root).unwrap_or(false) {
-        if let Ok(fresh) = crate::librarian::derived::reader::open_fresh(root) {
-            if let Ok(mut stmt) = fresh.conn.prepare_cached(
-                "SELECT DISTINCT src_rel_path, dst_key FROM edge \
-                 WHERE origin IN ('body_rel', 'frontmatter_ref') AND dst_key IS NOT NULL \
-                 AND (direction IN ('inverse', 'symmetric') OR canonical_rel = 'conflicts_with')",
-            ) {
-                if let Ok(rows) =
-                    stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-                {
-                    let mut out = BTreeSet::new();
-                    for (src_path, dst_key) in rows.flatten() {
-                        if loaded_keys.contains(&dst_key) && !seen.contains(&src_path) {
-                            out.insert(src_path);
-                        }
+    if let Some(conn) = crate::librarian::derived::reader::open_if_current_readonly(root) {
+        if let Ok(mut stmt) = conn.prepare_cached(
+            "SELECT DISTINCT src_rel_path, dst_key FROM edge \
+             WHERE origin IN ('body_rel', 'frontmatter_ref') AND dst_key IS NOT NULL \
+             AND (direction IN ('inverse', 'symmetric') OR canonical_rel = 'conflicts_with')",
+        ) {
+            if let Ok(rows) =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            {
+                let mut out = BTreeSet::new();
+                for (src_path, dst_key) in rows.flatten() {
+                    if loaded_keys.contains(&dst_key) && !seen.contains(&src_path) {
+                        out.insert(src_path);
                     }
-                    return out.into_iter().collect();
                 }
+                return out.into_iter().collect();
             }
         }
     }

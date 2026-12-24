@@ -2,6 +2,9 @@
 //! semi-naive stratified Datalog evaluator, and Rattle-style structured failure witnesses.
 
 pub mod datalog;
+pub mod delivery;
+pub mod find_rank;
+pub mod garden;
 pub mod hydrate;
 pub mod ontology;
 pub mod shapes;

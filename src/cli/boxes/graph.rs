@@ -19,7 +19,7 @@ use super::core::CORE;
 use super::read::{with_notes, without_json};
 use crate::cli::hot_view::{not_shown, Outcome};
 use crate::librarian::kg::datalog::{evaluate_kg, DocFact, KgInput};
-use crate::librarian::kg::hydrate::load_kg_input;
+use crate::librarian::kg::hydrate::load_kg_input_readonly;
 use crate::librarian::kg::ontology::{
     classify_relation_label, normalize_rel_token, valid_relation_names, EdgeOrigin,
     RelationDirection,
@@ -29,6 +29,7 @@ use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::timeline::is_in_force_status;
 
 const READ_SCHEMA_VERSION: u64 = super::READ_SCHEMA_VERSION;
+// cap-class: RESULT_CAP box_graph.entry_budget — probed
 const ENTRY_BUDGET: usize = 200;
 const CITES_REL: &str = "cites";
 const ANCHORS_REL: &str = "anchors";
@@ -721,7 +722,7 @@ fn run_graph(
         Err(why) => return Ok(not_shown(json, &why)),
     };
 
-    let kg = load_kg_input(root);
+    let kg = load_kg_input_readonly(root);
     let index = GraphIndex::from_kg(&kg);
     let filter = match build_rel_filter(&opts.rels, &index.custom_relations, &mut notes) {
         Ok(f) => f,

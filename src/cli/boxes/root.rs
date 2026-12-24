@@ -158,7 +158,9 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
     // `list <collection>` and `check <collection>` read that collection and never read it either
     // ([`names_a_target`]).
     let searches_every_box = args.verb.as_deref() == Some("find")
-        || (args.verb.as_deref() == Some("list") && super::read::asks_a_filter(&args.args))
+        || (args.verb.as_deref() == Some("list")
+            && (super::read::asks_ready(&args.args) || super::read::asks_a_filter(&args.args)))
+        || (args.verb.as_deref() == Some("check") && super::check::asks_garden(&args.args))
         || (matches!(args.verb.as_deref(), Some("list" | "check"))
             && args.args.first().is_some_and(|w| names_a_target(root, w)))
         || (args.verb.as_deref() == Some("show")
@@ -553,6 +555,9 @@ pub fn check_root(
     args: &[String],
     out: &mut dyn Write,
 ) -> anyhow::Result<Outcome> {
+    if check::asks_garden(args) {
+        return check::garden_root(root, json, args, out);
+    }
     let loaded = load_collection_lenient(root, ROOT_LEDGER)?;
     let no_topic = without_topic(&loaded);
     let problems = root_problems(root);

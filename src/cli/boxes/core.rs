@@ -35,8 +35,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "check",
-        usage: "codescout box <key> check",
-        summary: "the findings of the box, then the box's check.py when it has one; exit 1 on findings",
+        usage: "codescout box <key> check [--garden [--limit N|--all]]",
+        summary: "the findings of the box, then the box's check.py when it has one; exit 1 on findings; --garden runs a read-only Knowledge Graph gardening sweep proposing typed edge upgrades, verified missing anchors, and latent conflicts (exit 0, writes nothing)",
     },
     CoreVerb {
         name: "close",
@@ -61,7 +61,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "find",
         usage: "codescout box <key> find [<text>] [--all] [--tag T] [--kind K] [--status S], or codescout box [<key>] find --meaning \"<query>\" [--limit N]",
-        summary: "entries whose title or body holds the text (no text: every entry that matches the filters; several words that no entry holds as one text: the entries that hold every word, with a note); --tag T searches only the entries that carry the tag T; --kind K (a comma list or a repeated flag, case ignored) and --status S filter too, and with --kind each line names the kind; with no box key it searches every live box; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not), over one box or, with no key or the key of a box of several collections, over all of them with one global rank; when no index answers it searches the longest word as text and says so",
+        summary: "entries whose title or body holds the text, ranked by lexical relevance, optional local sqlite-vec proximity, in-force normative standing and 1-hop Knowledge Graph citation authority (no text: every entry that matches the filters; hyphen/space compounds match directly, and several words that no entry holds as one text return the entries that hold every word, with a note); --tag T searches only the entries that carry the tag T; --kind K (a comma list or a repeated flag, case ignored) and --status S filter too, and with --kind each line names the kind; with no box key it searches every live box under one global rank; --meaning ranks the entries by semantic meaning combined with normative standing and 1-hop citation authority (closed ones included, archived ones not), over one box or, with no key or the key of a box of several collections, over all of them; when no index answers it searches the longest word as text and says so",
     },
     CoreVerb {
         name: "graph",
@@ -75,8 +75,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "list",
-        usage: "codescout box <key> list [--status S] [--all] [--full] [--tag T] [--kind K] [--<field> V]",
-        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`; `rank` and `sink` order them (`rank` lists enum, number or date fields and created, status_since, revisit_by, closed; ascending is oldest, smallest or an enum's declared order, and a `-` prefix reverses it; a missing value sorts last); --full adds each entry's markdown `body` to `--json` output; --tag T keeps the entries that carry the tag T in their frontmatter `tags`; --kind K keeps the entries of that kind (a comma list or a repeated flag, case ignored); --<field> V keeps the entries whose declared readme field holds V (`--severity high`; a list field holds it as an element, case ignored); `list` with a filter and no box key reads every live box, as `find` does; `box add` JSON, a box's own verb or `codescout doc update` sets tags",
+        usage: "codescout box <key> list [--ready] [--status S] [--all] [--full] [--tag T] [--kind K] [--<field> V]",
+        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`; `rank` and `sink` order them (`rank` lists enum, number or date fields, unblocks, and created, status_since, revisit_by, closed; ascending is oldest, smallest or an enum's declared order, and a `-` prefix reverses it; a missing value sorts last); --ready keeps actionable open items whose depends_on / incoming blocks edges are all satisfied and breaks ties by transitive downstream unblocks count (with no box key, sweeps every live box); --full adds each entry's markdown `body` to `--json` output; --tag T keeps the entries that carry the tag T in their frontmatter `tags`; --kind K keeps the entries of that kind (a comma list or a repeated flag, case ignored); --<field> V keeps the entries whose declared readme field holds V (`--severity high`; a list field holds it as an element, case ignored); `list` with a filter and no box key reads every live box, as `find` does; `box add` JSON, a box's own verb or `codescout doc update` sets tags",
     },
     CoreVerb {
         name: "now",
@@ -96,7 +96,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "show",
         usage: "codescout box <key> show <entry> [--full] [--section H]",
-        summary: "status and the Now section of one entry, or the short body if Now is absent; <entry> is a key, or a fragment of a key or a title that fits one entry",
+        summary: "status and the Now section of one entry, or the short body if Now is absent, plus a compact 1-hop Knowledge Graph Edges: block when non-empty (typed outgoing and incoming relations, work-DAG readiness or blockers, active conflicts and SUSPECT reasons; omitted when empty or with --section H, and emitted as `edges` in --json); <entry> is a key, or a fragment of a key or a title that fits one entry",
     },
     CoreVerb {
         name: "supersede",
@@ -145,23 +145,23 @@ pub const CARD: &str = concat!(
     "box core: the verbs every box has\n",
     "codescout box <key> <verb>:\n",
     "  (no verb)     open: verbs, hot view, memories, rules\n",
-    "  list          live entries [--status S] [--all]\n",
-    "  show <entry>  status, text [--full]\n",
+    "  list          live entries [--ready|--status S|--all]\n",
+    "  show <entry>  status, text, edges [--full]\n",
     "  find <text>   title/body [--all|--meaning Q]\n",
     "  add           file an entry [--title T] [--kind K]\n",
     "  now <entry>   replace its Now [--text body -]\n",
     "  edit <entry>  old->new, title, fields, status, tags\n",
     "  close <entry> <status>  terminal status [--text reason -]\n",
-    "  promote <entry>  to another collection [--to BOX/COLL|--to-file F]\n",
+    "  promote <entry>  to collection [--to BOX/COLL|--to-file F]\n",
     "  end           end a finished stream\n",
-    "  check         its findings\n",
+    "  check         findings [--garden]\n",
     "  help [verb]   card or verb\n",
     "  decisions timeline graph supersede reaffirm (codescout box help <verb>)\n",
     "<entry>: key or fragment of key/title.\n",
     "Tags: --tag T --kind K on list/find (no key: all boxes); edit --tag/--untag T; promote keeps tags.\n",
-    "Input: JSON (arg, @file, stdin); --text FIELD PATH (- for stdin); --encoded (program JSON).\n",
-    "now, edit, close, promote, end print the git line, commit nothing. A linked worktree writes its own files.\n",
-    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing. --json: one object.\n",
+    "Input: JSON (arg, @file, stdin); --text FIELD PATH (- stdin); --encoded (program JSON).\n",
+    "now, edit, close, promote, end print git line, commit nothing. A linked worktree writes its own files.\n",
+    "Exit 2: refused, 0 written (NOT DONE/NOT SHOWN). Exit 1: failed after write. --json: one object.\n",
 );
 
 /// What `codescout box help` adds to the card at the root: the commands that need no box key.
@@ -182,7 +182,8 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime/runtime\n",
     "  codescout box runtime/runtime ...  the same ledger, as a normal collection view\n",
     "  codescout box find <text>  search every live box\n",
-    "  codescout box check  the ledger's findings and the box candidates\n",
+    "  codescout box list --ready  ready open work items across every live box\n",
+    "  codescout box check [--garden]  the ledger's findings and the box candidates, or propose-only KG gardening\n",
     typed_help!(),
     "Note: flags of `box` itself (`--project`, `--json`, `--help`) go before the verb.\n",
 );

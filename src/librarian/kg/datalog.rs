@@ -459,26 +459,34 @@ pub const ACYCLIC_RELATIONS: [&str; 5] = [
 ];
 
 /// Unsatisfying closed/terminal statuses for `dependency_abandoned`.
-const UNSATISFYING_CLOSED_STATUSES: &[&str] = &[
+pub const UNSATISFYING_CLOSED_STATUSES: &[&str] = &[
     "dropped",
     "wontfix",
     "wont-fix",
     "wont_fix",
+    "duplicate",
+    "not-a-bug",
+    "not_a_bug",
+    "invalid",
     "abandoned",
     "cancelled",
     "canceled",
     "rejected",
+    "superseded",
 ];
 
 /// Satisfying statuses for `depends_on` targets.
 pub const SATISFYING_STATUSES: &[&str] = &[
     "done",
     "fixed",
+    "fixed-verified",
+    "fixed_verified",
     "mitigated",
     "accepted",
     "adopted",
     "in-force",
     "in_force",
+    "current",
     "shipped",
     "complete",
     "completed",
@@ -490,24 +498,228 @@ pub const SATISFYING_STATUSES: &[&str] = &[
 /// Whether a closed/non-live target status triggers `dependency_abandoned`.
 pub fn is_abandoned_dependency_status(doc: &DocFact) -> bool {
     let lower = doc.status.to_ascii_lowercase();
-    if UNSATISFYING_CLOSED_STATUSES.contains(&lower.as_str()) {
+    UNSATISFYING_CLOSED_STATUSES.contains(&lower.as_str())
+}
+
+/// Whether `doc` has reached a status that satisfies an incoming `depends_on` (or outgoing
+/// `blocks`) dependency edge in the work execution DAG (§ 7).
+///
+/// Completed terminal entries (`done`, `fixed`, `mitigated`, custom non-abandoned `Terminal`
+/// statuses) continue to satisfy downstream dependents even after archival; archived entries that
+/// remained in an open/uncompleted status (`open`, `taken`, `blocked`, `proposed`) do not.
+pub fn is_satisfying_dependency_status(doc: &DocFact) -> bool {
+    if is_abandoned_dependency_status(doc) {
+        return false;
+    }
+    if is_settled_normative_doc(doc) {
         return true;
     }
-    !doc.live
-        && doc.status_class == Some(StatusClass::Terminal)
-        && lower != "superseded"
-        && !SATISFYING_STATUSES.contains(&lower.as_str())
+    let lower = doc.status.to_ascii_lowercase();
+    if SATISFYING_STATUSES.contains(&lower.as_str()) {
+        return true;
+    }
+    doc.status_class == Some(StatusClass::Terminal)
+}
+
+/// True when `doc` is an already-settled normative rule in force (`decision`, `law`, `gotcha`,
+/// `memory`, `fragment`), rather than an actionable uncompleted work item.
+pub fn is_settled_normative_doc(doc: &DocFact) -> bool {
+    doc.is_judged && crate::librarian::lifecycle::timeline::is_in_force_status(&doc.status)
+}
+
+/// Work-DAG dependency and downstream fanout facts for one document/entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DagItemState {
+    /// True when the entry has at least one `depends_on` (or incoming `blocks`) edge.
+    pub has_dependencies: bool,
+    /// True when the entry itself qualifies for the `list --ready` frontier.
+    pub ready: bool,
+    /// Direct `depends_on` target keys that exist and are neither satisfied nor abandoned.
+    pub waiting_on: Vec<String>,
+    /// Direct `depends_on` target keys closed in an unsatisfying (`is_abandoned_dependency_status`) status.
+    pub dependency_abandoned: Vec<String>,
+    /// Unresolved/missing/ambiguous `depends_on` citation targets written on this entry.
+    pub broken_dependencies: Vec<String>,
+    /// True when this entry participates in a `depends_on` cycle.
+    pub in_cycle: bool,
+    /// Count of distinct live non-archived downstream work items transitively waiting on this item.
+    pub unblocks: usize,
+}
+
+impl DagItemState {
+    /// True when zero unresolved, cyclic, abandoned, or open/unsatisfied dependencies block this item.
+    pub fn dependencies_satisfied(&self) -> bool {
+        self.waiting_on.is_empty()
+            && self.dependency_abandoned.is_empty()
+            && self.broken_dependencies.is_empty()
+            && !self.in_cycle
+    }
+}
+
+/// Repository-wide derived Work Execution DAG snapshot (§ 7).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkDag {
+    pub items: BTreeMap<String, DagItemState>,
+    /// Maps every document's `rel_path` to its KG primary `key` (handling shared-stem entries
+    /// whose `has_key == false` makes `doc.key == doc.rel_path`).
+    pub key_by_rel_path: BTreeMap<String, String>,
+}
+
+impl WorkDag {
+    pub fn get(&self, key: &str) -> Option<&DagItemState> {
+        self.items.get(key)
+    }
+
+    pub fn get_for_path_or_key(&self, rel_path: &str, fallback_key: &str) -> Option<&DagItemState> {
+        let k = self
+            .key_by_rel_path
+            .get(rel_path)
+            .map_or(fallback_key, String::as_str);
+        self.items.get(k)
+    }
+
+    pub fn unblocks_of(&self, key: &str) -> usize {
+        self.items.get(key).map_or(0, |s| s.unblocks)
+    }
+
+    pub fn unblocks_for_path_or_key(&self, rel_path: &str, fallback_key: &str) -> usize {
+        self.get_for_path_or_key(rel_path, fallback_key)
+            .map_or(0, |s| s.unblocks)
+    }
+
+    pub fn is_ready(&self, key: &str) -> bool {
+        self.items.get(key).is_some_and(|s| s.ready)
+    }
+}
+
+/// Compute the Work Execution DAG (`list --ready` frontier, blocker classifications, and
+/// transitive downstream `unblocks` fanout counts) from `input` and `derived` (§ 7).
+pub fn evaluate_work_dag(input: &KgInput, derived: &KgDerived) -> WorkDag {
+    let docs_by_key: BTreeMap<&str, &DocFact> =
+        input.docs.iter().map(|d| (d.key.as_str(), d)).collect();
+    let key_by_rel_path: BTreeMap<String, String> = input
+        .docs
+        .iter()
+        .map(|d| (d.rel_path.clone(), d.key.clone()))
+        .collect();
+
+    let mut items: BTreeMap<String, DagItemState> = BTreeMap::new();
+    for &key in docs_by_key.keys() {
+        items.insert(key.to_owned(), DagItemState::default());
+    }
+
+    // 1. Direct normalized `depends_on` edges (includes inverse `blocks` across all boxes).
+    for (rel, src_key, dst_key) in derived.norm_edges.iter() {
+        if rel != "depends_on" {
+            continue;
+        }
+        let state = items.entry(src_key.clone()).or_default();
+        state.has_dependencies = true;
+        match docs_by_key.get(dst_key.as_str()) {
+            Some(dst_doc) => {
+                if is_abandoned_dependency_status(dst_doc) {
+                    if !state.dependency_abandoned.contains(dst_key) {
+                        state.dependency_abandoned.push(dst_key.clone());
+                    }
+                } else if !is_satisfying_dependency_status(dst_doc)
+                    && !state.waiting_on.contains(dst_key)
+                {
+                    state.waiting_on.push(dst_key.clone());
+                }
+            }
+            None => {
+                if !state.broken_dependencies.contains(dst_key) {
+                    state.broken_dependencies.push(dst_key.clone());
+                }
+            }
+        }
+    }
+
+    // 2. Broken / missing / ambiguous `depends_on` edges that could not resolve into `norm_edges`.
+    for e in &input.edges {
+        if !matches!(e.origin, EdgeOrigin::BodyRel | EdgeOrigin::FrontmatterRef) {
+            continue;
+        }
+        if e.target_repo.is_some() || e.resolution_kind == "cross_repo" {
+            continue;
+        }
+        if e.canonical_rel.as_deref() != Some("depends_on") {
+            continue;
+        }
+        let resolved_ok = e
+            .dst_key
+            .as_deref()
+            .is_some_and(|dst| docs_by_key.contains_key(dst));
+        if resolved_ok {
+            continue;
+        }
+        let cited = e.cited_target().unwrap_or_else(|| "<malformed>".to_owned());
+        if e.direction == Some(RelationDirection::Inverse) {
+            continue;
+        }
+        let state = items.entry(e.src_key.clone()).or_default();
+        state.has_dependencies = true;
+        if !state.broken_dependencies.contains(&cited) {
+            state.broken_dependencies.push(cited);
+        }
+    }
+
+    // 3. Cycles & transitive downstream `unblocks(U)` over live non-archived work items `D != U`.
+    let mut unblocks_sets: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (d_key, u_key) in derived.trans_depends_on.iter() {
+        if d_key == u_key {
+            if let Some(state) = items.get_mut(d_key.as_str()) {
+                state.in_cycle = true;
+            }
+            continue;
+        }
+        let Some(d_doc) = docs_by_key.get(d_key.as_str()) else {
+            continue;
+        };
+        if d_doc.entry_kind.is_some()
+            && !d_doc.archived
+            && d_doc.live
+            && !is_settled_normative_doc(d_doc)
+        {
+            unblocks_sets
+                .entry(u_key.as_str())
+                .or_default()
+                .insert(d_key.as_str());
+        }
+    }
+    for (u_key, downstream) in unblocks_sets {
+        if let Some(state) = items.get_mut(u_key) {
+            state.unblocks = downstream.len();
+        }
+    }
+
+    // 4. Finalize deterministic sorting and `ready` predicate per entry.
+    for (key, state) in &mut items {
+        state.waiting_on.sort();
+        state.dependency_abandoned.sort();
+        state.broken_dependencies.sort();
+        if let Some(doc) = docs_by_key.get(key.as_str()) {
+            let open_unclaimed = doc.entry_kind.is_some()
+                && !doc.archived
+                && doc.live
+                && doc.status_class == Some(StatusClass::Open)
+                && !matches!(doc.status.as_str(), "taken" | "blocked")
+                && !is_settled_normative_doc(doc);
+            state.ready = open_unclaimed && state.dependencies_satisfied();
+        }
+    }
+
+    WorkDag {
+        items,
+        key_by_rel_path,
+    }
 }
 
 /// Run Stratum 1 (positive semi-naive fixpoints) followed by Stratum 2 (closed-world negation &
 /// violation witnesses).
 pub fn evaluate_kg(input: &KgInput) -> KgDerived {
-    let docs_by_key: BTreeMap<&str, &DocFact> = input
-        .docs
-        .iter()
-        .filter(|d| d.has_key)
-        .map(|d| (d.key.as_str(), d))
-        .collect();
+    let docs_by_key: BTreeMap<&str, &DocFact> =
+        input.docs.iter().map(|d| (d.key.as_str(), d)).collect();
 
     // --- STRATUM 1: Normalized directed edges & provenance ---
     let mut norm_vec: Vec<(String, String, String)> = Vec::new();
@@ -2396,6 +2608,288 @@ mod tests {
         assert_eq!(
             w_spec.remedy,
             "edit docs/superpowers/specs/spec-1.md: remove `rests_on` target `[[missing-target]]`"
+        );
+    }
+
+    #[test]
+    fn work_dag_evaluates_ready_frontier_satisfying_vs_abandoned_and_transitive_unblocks() {
+        let mut archived_done = doc_fact(
+            "dep-arch-done",
+            "w/t",
+            "task",
+            "done",
+            StatusClass::Terminal,
+        );
+        archived_done.archived = true;
+        archived_done.live = false;
+
+        let mut archived_open = doc_fact("dep-arch-open", "w/t", "task", "open", StatusClass::Open);
+        archived_open.archived = true;
+        archived_open.live = false;
+
+        let input = KgInput {
+            docs: vec![
+                // Ready root task that transitively unblocks `t-mid` and `t-top` (2 live work items),
+                // NOT counting `t-closed-down` (already done) or `adr-settled` (judged in-force rule).
+                doc_fact("t-root", "w/t", "task", "open", StatusClass::Open),
+                doc_fact("t-mid", "w/t", "task", "open", StatusClass::Open),
+                doc_fact("t-top", "w/t", "task", "open", StatusClass::Open),
+                doc_fact(
+                    "t-closed-down",
+                    "w/t",
+                    "task",
+                    "done",
+                    StatusClass::Terminal,
+                ),
+                // Ready task whose dependencies are an accepted ADR and an archived `done` task.
+                doc_fact("t-ready-after", "w/t", "task", "open", StatusClass::Open),
+                doc_fact(
+                    "adr-settled",
+                    "k/adr",
+                    "decision",
+                    "accepted",
+                    StatusClass::Open,
+                ),
+                archived_done,
+                // Excluded items: taken, manually blocked, archived-open dependency, abandoned dependency, broken dependency.
+                doc_fact("t-taken", "w/t", "task", "taken", StatusClass::Open),
+                doc_fact("t-blocked", "w/t", "task", "blocked", StatusClass::Blocked),
+                doc_fact("t-wait-arch-open", "w/t", "task", "open", StatusClass::Open),
+                archived_open,
+                doc_fact(
+                    "t-wait-superseded",
+                    "w/t",
+                    "task",
+                    "open",
+                    StatusClass::Open,
+                ),
+                doc_fact(
+                    "dep-superseded",
+                    "w/t",
+                    "task",
+                    "superseded",
+                    StatusClass::Terminal,
+                ),
+                doc_fact("t-broken-dep", "w/t", "task", "open", StatusClass::Open),
+            ],
+            edges: vec![
+                // t-root --blocks--> t-mid (inverse -> t-mid depends_on t-root)
+                body_edge(
+                    "t-root",
+                    "blocks",
+                    "depends_on",
+                    RelationDirection::Inverse,
+                    Some("t-mid"),
+                    "file",
+                ),
+                // t-top depends_on t-mid
+                body_edge(
+                    "t-top",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    Some("t-mid"),
+                    "file",
+                ),
+                // t-closed-down depends_on t-root (closed -> does not inflate unblocks)
+                body_edge(
+                    "t-closed-down",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    Some("t-root"),
+                    "file",
+                ),
+                // t-ready-after depends_on adr-settled + dep-arch-done (both satisfied!)
+                body_edge(
+                    "t-ready-after",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    Some("adr-settled"),
+                    "file",
+                ),
+                body_edge(
+                    "t-ready-after",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    Some("dep-arch-done"),
+                    "file",
+                ),
+                // t-wait-arch-open depends_on archived open entry (NOT satisfied!)
+                body_edge(
+                    "t-wait-arch-open",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    Some("dep-arch-open"),
+                    "file",
+                ),
+                // t-wait-superseded depends_on superseded entry (abandoned!)
+                body_edge(
+                    "t-wait-superseded",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    Some("dep-superseded"),
+                    "file",
+                ),
+                // t-broken-dep depends_on missing target
+                body_edge(
+                    "t-broken-dep",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    None,
+                    "unknown_key",
+                ),
+            ],
+            anchors: Vec::new(),
+            shapes: Vec::new(),
+        };
+
+        let derived = evaluate_kg(&input);
+        let dag = evaluate_work_dag(&input, &derived);
+
+        let ready_keys: Vec<&str> = dag
+            .items
+            .iter()
+            .filter(|(_, s)| s.ready)
+            .map(|(k, _)| k.as_str())
+            .collect();
+        assert_eq!(ready_keys, ["t-ready-after", "t-root"]);
+        assert_eq!(dag.unblocks_of("t-root"), 2);
+        assert_eq!(dag.unblocks_of("t-mid"), 1);
+        assert_eq!(dag.unblocks_of("t-top"), 0);
+        assert!(
+            !dag.is_ready("adr-settled"),
+            "in-force ADR is not a work item"
+        );
+        assert!(!dag.is_ready("t-taken"));
+        assert!(!dag.is_ready("t-blocked"));
+        assert_eq!(
+            dag.get("t-wait-arch-open").unwrap().waiting_on,
+            vec!["dep-arch-open"]
+        );
+        assert_eq!(
+            dag.get("t-wait-superseded").unwrap().dependency_abandoned,
+            vec!["dep-superseded"]
+        );
+        assert_eq!(
+            dag.get("t-broken-dep").unwrap().broken_dependencies,
+            vec!["missing-target"]
+        );
+    }
+
+    #[test]
+    fn work_dag_satisfies_in_force_new_and_open_judged_rules_and_tracks_shared_stem_entries() {
+        // 1. Law in `new` (`StatusClass::Open`, `is_judged: true`, in force) and ADR in `open`
+        //    (`is_judged: true`, in force) satisfy dependent tasks, while `proposed` ADR does not!
+        // 2. Shared-stem task (`has_key: false`, `key == rel_path`) blocked on `t-prereq` is NOT
+        //    ready and resolves cleanly via `get_for_path_or_key`!
+        let mut shared_task = doc_fact(
+            "docs/boxes/b/c/shared-plan.md",
+            "b/c",
+            "task",
+            "open",
+            StatusClass::Open,
+        );
+        shared_task.rel_path = "docs/boxes/b/c/shared-plan.md".into();
+        shared_task.has_key = false;
+
+        let input = KgInput {
+            docs: vec![
+                doc_fact("law-new", "knowledge/laws", "law", "new", StatusClass::Open),
+                doc_fact(
+                    "adr-open",
+                    "knowledge/adr",
+                    "decision",
+                    "open",
+                    StatusClass::Open,
+                ),
+                doc_fact(
+                    "adr-prop",
+                    "knowledge/adr",
+                    "decision",
+                    "proposed",
+                    StatusClass::Deferred,
+                ),
+                doc_fact("t-on-judged", "b/c", "task", "open", StatusClass::Open),
+                doc_fact("t-on-proposed", "b/c", "task", "open", StatusClass::Open),
+                doc_fact("t-prereq", "b/c", "task", "open", StatusClass::Open),
+                shared_task,
+            ],
+            edges: vec![
+                body_edge(
+                    "t-on-judged",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    Some("law-new"),
+                    "file",
+                ),
+                body_edge(
+                    "t-on-judged",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    Some("adr-open"),
+                    "file",
+                ),
+                body_edge(
+                    "t-on-proposed",
+                    "depends_on",
+                    "depends_on",
+                    RelationDirection::Forward,
+                    Some("adr-prop"),
+                    "file",
+                ),
+                EdgeFact {
+                    src_key: "docs/boxes/b/c/shared-plan.md".into(),
+                    src_rel_path: "docs/boxes/b/c/shared-plan.md".into(),
+                    line: 6,
+                    origin: EdgeOrigin::BodyRel,
+                    written_rel: Some("depends_on".into()),
+                    canonical_rel: Some("depends_on".into()),
+                    direction: Some(RelationDirection::Forward),
+                    target_repo: None,
+                    target_key: Some("t-prereq".into()),
+                    target_token: None,
+                    dst_key: Some("t-prereq".into()),
+                    resolution_kind: "file".into(),
+                    ref_many: false,
+                    ref_to: None,
+                    ref_statuses: Vec::new(),
+                },
+            ],
+            anchors: Vec::new(),
+            shapes: Vec::new(),
+        };
+
+        let derived = evaluate_kg(&input);
+        let dag = evaluate_work_dag(&input, &derived);
+
+        assert!(
+            dag.is_ready("t-on-judged"),
+            "open task depending on in-force `new` law and `open` ADR must be ready"
+        );
+        assert!(
+            !dag.is_ready("t-on-proposed"),
+            "open task depending on `proposed` ADR must wait"
+        );
+        let shared_state = dag
+            .get_for_path_or_key("docs/boxes/b/c/shared-plan.md", "shared-plan")
+            .expect("shared-stem entry tracked in WorkDag");
+        assert!(
+            !shared_state.ready,
+            "shared-stem blocked task must not be ready"
+        );
+        assert_eq!(shared_state.waiting_on, vec!["t-prereq"]);
+        assert_eq!(
+            dag.unblocks_for_path_or_key("docs/boxes/b/c/t-prereq.md", "t-prereq"),
+            1,
+            "t-prereq unblocks the shared-stem downstream task"
         );
     }
 }
