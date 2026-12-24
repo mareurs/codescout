@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: blocked
+status: dropped
 title: Measure Codex semantic search on natural concept-to-code episodes
+closed: 2026-12-24
 created: 2026-11-26
 entry_kind: measurement
 log:
 - '2026-11-26 blocked created codescout:anonymous'
-revisit_by: 2026-12-04
-status_since: 2026-11-26
+- '2026-12-24 blocked -> dropped codescout:c659121b-e67e-423d-8549-9ff0ae95ca91'
+status_since: 2026-12-24
 topics:
 - tool-usage
 - semantic-search
@@ -42,3 +43,14 @@ Read native searches from the transcript. Use `.codescout/usage.db` for MCP outc
 The operator's first observed root session with an explicit startup exposure marker was `01a21a22-d9db-71e3-b93e-de430d02c373`. The developer instruction appears at rollout line 5 and the operator asks to resolve frictions at line 14. The agent opened the two friction records at line 48. The records provided literal CLI errors for `box add` and `box find --tag`; at line 124 the agent made a lexical search using those literal errors. This is an exact-text lookup after exposure. It is outside the concept-to-code sample, which remained 0 at this checkpoint.
 
 The active and archived transcript roots were inspected separately. For the window starting 2026-10-27 UTC, the local active root scan matched seven non-subagent, non-guardian rollouts to this checkout or a linked worktree, including the exposed session. The archived root held one JSONL file and yielded no match for that project scope. The historical tool-call totals use a different denominator from eligible concept episodes. Omit a historical adoption rate until comparable historical episodes can be graded from their starting context.
+
+## Closed
+
+The operator dropped it on 2026-12-24 (the operator's decision log, entry 2026-12-24-codex-semantic-search-measurement-in-codescout-the-operator). No task was ever graded.
+
+- `~/.codex/sessions` holds no session from 2026-11-26 to 2026-12-21, so the exposure evidence cited above is gone. The cause is not known.
+- The routing rule is not in `~/.codex/config.toml` or its two backups, and there is no `~/.codex/AGENTS.md`.
+- `semantic_search` is a retired name since 2026-12-02 (7004a3387); the tool is `search_by_description`.
+- The 10 Codex sessions left for this checkout (2026-12-22 and 2026-12-23) are technical probes or empty.
+
+To ask the question again, file a new measurement with a rule that names the current tool and a new cutoff. The sampling and scoring rules above can be used again.
