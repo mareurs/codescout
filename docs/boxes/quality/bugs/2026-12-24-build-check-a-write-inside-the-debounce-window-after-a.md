@@ -14,6 +14,6 @@ status_since: 2026-12-24
 
 **Root cause (read, not reproduced):** `may_start` (`src/agent/build_check.rs:218`) refuses for two reasons: a check runs, or the debounce window is open. `decide_start` calls `defer()` for both. Only the task of a running check calls `drain_pending`; when no check runs, nobody replays the deferred write. A check that ends fast (a held cargo lock, a skip) leaves the largest gap.
 
-**Found by:** [[2026-11-30-auto-reindex-build-check-is-the-precedent-for-a-debounced]]
+**Found by:** [[2026-12-01-auto-reindex-build-check-is-the-precedent-for-a-debounced]]
 
 **Resume:** write a test for `decide_start` with a finished state and `now` inside the window, then drain after the rest of the window. The auto-reindex task has the trailing shape.

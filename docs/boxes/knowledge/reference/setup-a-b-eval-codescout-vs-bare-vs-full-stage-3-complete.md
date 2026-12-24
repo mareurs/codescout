@@ -12,7 +12,7 @@ status_since: 2026-12-13
 
 **Moved from the topic `research/setup-ab-eval` on 2026-12-14.**
 
-> Current location (2026-11-25). The experiment harness, registrations, plans and specifications live on the local Git branch `research/setup-ab-eval`, checked out at `/home/marius/.codex/worktrees/4b34/codescout`. Raw evidence remains under `/home/marius/work/claude/setup-ab-data/`. The notes below describe the historical study and its original paths.
+> Current location (checked 2026-12-25). The harness, its branch `research/setup-ab-eval`, its worktree and the raw evidence folder `setup-ab-data` are gone from this machine. The harness tree is in Git history: `git show 89b895005^:tools/setup-ab-eval/`. The notes below describe the historical study and its original paths.
 
 Branch `research/setup-ab-eval-20261027` in worktree `/home/marius/work/claude/codescout/.worktrees/setup-ab-eval` (from `experiments`), HEAD d297762f7, clean. Merge into `experiments` is ON HOLD (operator chose "merge locally"; a peer session has `bug-triage-2026-10-27.md` staged in the shared index; branch holds a `tools/setup-ab-eval/vendor/` tree). Spec Stage 0-3: `docs/superpowers/specs/2026-10-27-codescout-setup-ab-design.md`; report `docs/research/2026-10-31-setup-ab-stage3.md`. Raw evidence (not in git; keep): `/home/marius/work/claude/setup-ab-data/` (study/, live/, sdd-ledger-2026-10-27.md, sdd-ledger-2026-10-31-live-tasks.md). Related memory: `research/setup-ab-eval-token-files`.
 
