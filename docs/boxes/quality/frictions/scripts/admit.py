@@ -119,13 +119,38 @@ def entry_rows(root):
     return [r for r in rows if note.is_entry(r, root)]
 
 
+def entries_in_full(root):
+    """Every entry that is not archived, with its fields and its file text (frontmatter included) as `body`.
+
+    One `list` call names them all and the text comes from disk: one `doc.get` per entry starts one
+    process per entry, which took 100 s for 271 entries.
+    """
+    listed = codescout.run(
+        "box", "--project", root, codescout.box.key(), "list", "--all", "--json"
+    )
+    docs = []
+    for row in listed["entries"]:
+        if row["archived"]:
+            continue
+        try:
+            body = Path(root, row["path"]).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            raise Refusal(f"cannot read {row['path']}: {e}") from e
+        docs.append(
+            {
+                "rel_path": row["path"],
+                "status": row["status"],
+                "tags": row["tags"],
+                "extra": row["fields"],
+                "body": body,
+            }
+        )
+    return docs
+
+
 def numbered_docs(root):
     """Every entry that can hold an `FR-N` (not `inbox`), read in full."""
-    return [
-        codescout.doc.get(id=note.ref_of(r), full=True)
-        for r in entry_rows(root)
-        if r.get("status") != "inbox"
-    ]
+    return [d for d in entries_in_full(root) if d["status"] != "inbox"]
 
 
 def admit(argv):
