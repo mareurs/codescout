@@ -1,16 +1,19 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: MCP Tool::call_content fails to match anchored box entries for .worktrees/<wt>/<path> paths (0/328 deliveries vs working codescout box at)
+anchors:
+- src/tools/core/types.rs sha256:d1c1dc1c6e60747c66db1b80071d23d7fce2ba734e1e28b27f88f9512ea92f76
+- src/cli/boxes/at.rs sha256:95f01b8239c351bf5996c932f8be031d855d99171f25ea7497606deba52be13f
+closed: 2026-12-24
 created: 2026-12-24
 entry_kind: bug
 log:
 - '2026-12-24 open created codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-24 open -> landed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-24 landed -> fixed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 severity: med
 status_since: 2026-12-24
-anchors:
-- src/tools/core/types.rs sha256:d1c1dc1c6e60747c66db1b80071d23d7fce2ba734e1e28b27f88f9512ea92f76
-- src/cli/boxes/at.rs sha256:95f01b8239c351bf5996c932f8be031d855d99171f25ea7497606deba52be13f
 ---
 
 ## Summary
@@ -34,10 +37,32 @@ In an external consumer repository's post-restore `usage.db` (2026-12-20..2026-1
 - Measured on external consumer repository `usage.db` (2026-12-20..2026-12-24): 328 MCP calls with `.worktrees/<wt>/...` in `path` yielded 0 deliveries; 2 calls with `workspace` pinned to the worktree and repo-relative `path` yielded deliveries; 5 `native:*` calls via `codescout box at` inside a linked worktree yielded deliveries.
 
 ## Fix
-Normalize each named file in `Tool::call_content` using the same per-file git-worktree root resolution as `codescout box at` (`lookup_git_root(&abs)` + `worktree_main_root`) when `abs` falls inside a linked worktree belonging to `anchor_root`, so `.worktrees/<wt>/<rel>` maps to `<rel>` for `engines::path_delivery`. Add a regression test covering MCP calls with `.worktrees/<wt>/<rel>` paths from the main checkout root.
+Added `resolve_anchored_path` (`src/tools/core/types.rs:630`) mirroring `codescout box at`'s linked-worktree resolution (`lookup_git_root` + `is_linked_worktree` + `worktree_main_root`), and updated `Tool::call_content` (`src/tools/core/types.rs:1940`) to resolve each named file into `(own_root, rel)` and dispatch linked-worktree targets through `engines::path_delivery::path_facts_in(&root, own_root, rel, is_write_call, held_write)`.
+
+- Relative `.worktrees/<wt>/<rel>`, absolute worktree, and sibling linked-worktree paths now map to `<rel>` and deliver main's anchored box entries once per shared principal ledger.
+- Worktree-only newly created files and worktree-only drifted specs inspect `own_root` (the worktree copy the call touched).
+- Workspace members, monorepo subproject boxes, pinned worktrees, relative `gitdir:` pointers, dot segments, repeated separators, and symlinked roots are handled; foreign worktrees, submodules, submodule worktrees, nested repos, `..` segments, directories, and missing files do not falsely match.
+- Verified with `193/193` `tools::core::tests`, `cargo clippy -p codescout --lib --tests --features local-embed -- -D warnings`, `cargo clippy -p codescout --lib --tests --no-default-features -- -D warnings`, and `rustfmt --check` on `3661a76ef` (merged cleanly with `feat/knowledge-graph` at `1a9bbd303`).
 
 ## Tests added
-None yet (filed during Track 5 Gate 2 investigation).
+- `src/tools/core/tests.rs:4939` (`a_call_on_a_real_linked_worktree_path_delivers_anchored_entries`)
+- `src/tools/core/tests.rs:5042` (`a_worktree_only_created_file_and_worktree_drifted_spec_deliver_from_main_checkout`)
+- `src/tools/core/tests.rs:5127` (`a_linked_worktree_with_relative_gitdir_pointer_delivers_anchored_entries`)
+- `src/tools/core/tests.rs:5148` (`foreign_worktrees_submodules_nested_repos_and_dotdot_paths_do_not_falsely_match`)
+- `src/tools/core/tests.rs:5243` (`monorepo_member_and_subproject_boxes_resolve_linked_worktrees`)
+- `src/tools/core/tests.rs:5320` (`a_call_pinned_to_a_linked_worktree_reads_its_own_boxes_and_isolates_sibling_worktrees`)
+- `src/tools/core/tests.rs:5375` (`resolve_anchored_path_handles_dot_segments_double_slashes_and_symlinks`)
 
 ## Resume
-Reproduce in a unit/integration test under `src/tools/core/` (or `tests/`), unify `Tool::call_content` worktree path normalization with `src/cli/boxes/at.rs:126-155`, and check whether `s2_live_measure.py` `rel_path` needs matching normalization for S2 `(e)` reads.
+Closed `fixed` on `experiments` (binary install via `./scripts/rb.sh` deferred until the operator approves installing post-`1a9bbd303` `experiments`).
+
+Follow-up note (not altered here to respect the pre-registered S2 ADR `2026-12-21-s2-experiment-anchored-box-entries-arrive-at-the-edit`): `docs/research/data/2026-11-24-s2-delivery-replay/s2_live_measure.py:159-172` (`rel_path`) still strips only `project_root` and `str(root)` without stripping a linked worktree prefix (`.worktrees/<wt>/`), so post-fix S2 deliveries on main-rooted calls targeting `.worktrees/<wt>/<rel>` will not be matched by `rel_path` in the `(a')` edit denominator unless an explicit ADR ruling updates the measurement script.
+
+## Fix provenance
+
+- **SHA:** `3661a76efd38d07ff858cc33a26a288b758f4eab` (`experiments`)
+- **patch-id:** `f6490cb6fe845a481147200bdae430c562f876b2`
+
+## Closed
+
+Fixed in 3661a76ef via resolve_anchored_path and path_facts_in with 7 linked-worktree regression tests
