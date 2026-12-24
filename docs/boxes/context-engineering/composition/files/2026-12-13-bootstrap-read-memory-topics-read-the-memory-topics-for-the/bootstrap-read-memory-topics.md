@@ -1,2 +1,2 @@
-- Read memories for your task (`codescout box memories` when present).
+- Read memories for your task (`codescout box memories list` when present; `show <entry> --full`).
 - Topic store: `memory(action="list")`, then `read` matching topics.

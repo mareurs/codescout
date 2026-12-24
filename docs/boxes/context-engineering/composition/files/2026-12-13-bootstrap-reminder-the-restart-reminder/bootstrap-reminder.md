@@ -1,1 +1,3 @@
-Session restarted. Load what this project knows: `codescout box memories` when present, else `memory(action="list")` then matching topics. Run reconnaissance before a contract change.
+Session restarted. Load memories (`codescout box memories list` when present) and run reconnaissance before a contract change.
+
+Topic store: `memory(action="list")`, then matching topics.

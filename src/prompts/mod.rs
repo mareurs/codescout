@@ -3060,18 +3060,19 @@ mod tests {
         assert!(!short.contains("project-activation-bootstrap"), "{short}");
     }
 
-    /// ADR 2026-12-21: the session opener and restart reminder prefer `codescout box memories`,
+    /// ADR 2026-12-21: the session opener and restart reminder prefer `codescout box memories list`,
     /// keep `memory(action="list")` only as the topic-store fallback, name no deleted hardcoded
-    /// topic (`architecture`, `gotchas`, `conventions`), and keep the box line when `memory` is
-    /// withheld.
+    /// topic (`architecture`, `gotchas`, `conventions`), and both retain `codescout box memories list`
+    /// plus `reconnaissance` when `memory` is withheld.
     #[test]
     fn the_openers_prefer_the_memories_box_and_keep_the_box_line_under_withholding() {
         let full = crate::prompts::topic_body("project-activation-bootstrap").unwrap();
         let reminder = crate::prompts::REMINDER_OPENING_BODY.as_str();
+        let withheld = [String::from("memory")];
         for (label, text) in [("bootstrap", full), ("reminder", reminder)] {
             assert!(
-                text.contains("codescout box memories"),
-                "{label} must prefer `codescout box memories`: {text}"
+                text.contains("codescout box memories list"),
+                "{label} must prefer `codescout box memories list`: {text}"
             );
             assert!(
                 text.contains(r#"memory(action="list")"#),
@@ -3083,17 +3084,24 @@ mod tests {
                     "{label} still hardcodes deleted topic {deleted:?}: {text}"
                 );
             }
+            let cut = crate::prompts::withhold::withhold_prose(text, &withheld);
+            assert!(
+                crate::prompts::withhold::holds_prose(&cut),
+                "withholding `memory` must not erase {label}: {cut:?}"
+            );
+            assert!(
+                cut.contains("codescout box memories list"),
+                "withholding `memory` must not drop `codescout box memories list` in {label}: {cut}"
+            );
+            assert!(
+                cut.contains("reconnaissance"),
+                "withholding `memory` must not drop `reconnaissance` in {label}: {cut}"
+            );
+            assert!(
+                !cut.contains("memory("),
+                "withholding `memory` must cut the topic-store fallback in {label}: {cut}"
+            );
         }
-        let withheld = [String::from("memory")];
-        let cut = crate::prompts::withhold::withhold_prose(full, &withheld);
-        assert!(
-            cut.contains("codescout box memories"),
-            "withholding `memory` must not drop `codescout box memories`: {cut}"
-        );
-        assert!(
-            !cut.contains("memory("),
-            "withholding `memory` must cut the topic-store fallback: {cut}"
-        );
     }
 
     /// Pin the usage and safety details in the scripting reference.

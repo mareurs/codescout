@@ -13,7 +13,7 @@ log:
 status_since: 2026-12-23
 ---
 
-**Holds:** The reminder after a restart: load project memories via `codescout box memories` when present (else `memory(action="list")` then matching topics), and run reconnaissance before a contract change.
+**Holds:** Two short paragraphs after a restart: load project memories via `codescout box memories list` when present and run reconnaissance before a contract change; fall back to `memory(action="list")` then matching topics for topic stores (split into its own paragraph so withholding `memory` preserves the restart reminder).
 
 **Part of:** [[2026-12-13-a-session-reads-the-text-of-its-opening-guide-whole-short-or]]
 
