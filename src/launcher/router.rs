@@ -870,6 +870,19 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_of_the_old_child_is_gone_after_the_change_over() {
+        let mut router = greeted();
+        prove_next(&mut router);
+        let id = id_of(&router.ask_ready()[0]);
+        current(
+            &mut router,
+            &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"ready":true,"session":"s"}}}}"#),
+        );
+        router.change_over();
+        assert_eq!(router.take_ready(), None);
+    }
+
+    #[test]
     fn the_greeting_replays_the_client_s_own_initialize_and_hides_the_answers() {
         let mut router = greeted();
         let initialize = router.greet_next();
@@ -928,6 +941,19 @@ mod tests {
         next(
             &mut router,
             &format!(r#"{{"jsonrpc":"2.0","id":{list},"result":{{"tools":[]}}}}"#),
+        );
+        assert!(!router.next_is_proven());
+    }
+
+    #[test]
+    fn an_error_answer_to_the_tool_list_is_not_proven() {
+        let mut router = greeted();
+        let initialize = router.greet_next();
+        let followers = next(&mut router, &answer(&id_of(&initialize[0])));
+        let list = id_of(&followers[1]);
+        next(
+            &mut router,
+            &format!(r#"{{"jsonrpc":"2.0","id":{list},"error":{{"code":-32603,"message":"no"}}}}"#),
         );
         assert!(!router.next_is_proven());
     }
@@ -1000,6 +1026,17 @@ mod tests {
         );
         // The unanswered question to the dead child does not hold back a new one.
         assert_eq!(router.ask_ready().len(), 1);
+    }
+
+    #[test]
+    fn the_next_child_gets_the_client_s_own_initialized_line() {
+        let said = r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{"x":1}}"#;
+        let mut router = Router::new();
+        client(&mut router, INIT);
+        current(&mut router, INIT_ANSWER);
+        client(&mut router, said);
+        let id = id_of(&router.greet_next()[0]);
+        assert_eq!(next(&mut router, &answer(&id))[0], out(To::Next, said));
     }
 
     #[test]
