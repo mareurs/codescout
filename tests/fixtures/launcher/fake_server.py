@@ -30,7 +30,7 @@ import time
 BEHAVIOUR = "ok"
 
 LOG = sys.argv[sys.argv.index("--log") + 1]
-TOOLS = ["echo", "pid", "sleep", "big", "late", "die"]
+TOOLS = ["echo", "pid", "sleep", "big", "late", "end_later", "die"]
 WRITING = threading.Lock()
 
 
@@ -55,10 +55,10 @@ def session():
         return "fake-session"
 
 
-def send_later(seconds, message):
+def later(seconds, action, *args):
     def run():
         time.sleep(seconds)
-        send(message)
+        action(*args)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -76,7 +76,10 @@ def call(name, args, answer):
         answer("x" * args["bytes"])
     elif name == "late":
         # Answers now and sends a notification after some seconds.
-        send_later(args["seconds"], {"method": "notifications/late"})
+        later(args["seconds"], send, {"method": "notifications/late"})
+        answer("later")
+    elif name == "end_later":
+        later(args["seconds"], os._exit, 0)
         answer("later")
     elif name == "die":
         if "orphan_seconds" in args:
@@ -116,7 +119,7 @@ def main():
             else:
                 yes = {"id": request, "result": {"ready": True, "session": session()}}
                 if BEHAVIOUR == "slow_yes":
-                    send_later(1, yes)
+                    later(1, send, yes)
                 else:
                     send(yes)
         elif method == "tools/call":

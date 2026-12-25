@@ -4,9 +4,10 @@
 //! One thread and one `poll` loop. A step of the loop reads what the client, the
 //! signals and the children sent, takes up the children that ended, looks at the
 //! times, and only then decides on a swap; so no line of the client is read
-//! between a yes to `swapReady` and the change-over. Nothing that the loop writes
-//! can block it: each reader has a queue, and the loop goes on reading while a
-//! queue is not empty.
+//! between a yes to `swapReady` and the change-over. A write to the client or to a
+//! child cannot block the loop: each reader has a queue, and the loop goes on
+//! reading while a queue is not empty. A message on stderr has no queue: `tell`
+//! drops it when stderr does not take it at once.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -96,7 +97,7 @@ pub fn run(cfg: Config, client_in: OwnedFd, client_out: OwnedFd, wake: OwnedFd) 
     match Pump::new(cfg, client_in, client_out, wake) {
         Ok(pump) => pump.serve(),
         Err(error) => {
-            eprintln!("codescout launcher: cannot start the server: {error}");
+            tell(&format!("cannot start the server: {error}"));
             1
         }
     }
@@ -599,7 +600,7 @@ impl Pump {
             .filter(|at| self.children[*at].can_serve() && self.children[*at].until > now);
         match old {
             Some(at) => {
-                eprintln!("codescout launcher: the new server ended; the old one goes on");
+                tell("the new server ended; the old one goes on");
                 self.children[at].role = Role::Current;
                 let out = self.router.take_back();
                 self.send(out);
@@ -616,7 +617,7 @@ impl Pump {
             return;
         }
         if self.at(Role::Current).is_some() {
-            eprintln!("codescout launcher: the new server did not start; the old one goes on");
+            tell("the new server did not start; the old one goes on");
             self.build_failed(build, now);
         } else if self.restart_at.is_none() {
             // Otherwise the current child ended in the same step and was counted.
@@ -736,7 +737,7 @@ impl Pump {
                 self.send(out);
             }
             Err(error) => {
-                eprintln!("codescout launcher: cannot start the server again: {error}");
+                tell(&format!("cannot start the server again: {error}"));
                 self.died(1, now);
                 self.restart_at = self.restart_at.map(|_| now + RESTART_PAUSE);
             }
@@ -837,7 +838,7 @@ impl Pump {
                 self.send(out);
             }
             Err(error) => {
-                eprintln!("codescout launcher: cannot start the new server: {error}");
+                tell(&format!("cannot start the new server: {error}"));
                 self.build_failed(build, now);
             }
         }
@@ -860,6 +861,24 @@ impl Pump {
         for line in std::mem::take(&mut self.held) {
             self.take_client_line(line);
         }
+    }
+}
+
+/// Says one line on stderr, if stderr takes it at once. A reader that is gone or does not read
+/// costs the line and nothing else: `eprintln!` would panic on the first, and wait on the
+/// second. Only a child that fills the last of a shared stderr between the look and the write
+/// can still make the write wait.
+fn tell(text: &str) {
+    let mut polled = libc::pollfd {
+        fd: libc::STDERR_FILENO,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: `polled` is one valid `pollfd` for the length of the call.
+    let count = unsafe { libc::poll(&mut polled, 1, 0) };
+    if count > 0 && polled.revents & libc::POLLOUT != 0 {
+        let line = format!("codescout launcher: {text}\n");
+        let _ = std::io::stderr().write_all(line.as_bytes());
     }
 }
 
@@ -1124,6 +1143,30 @@ mod tests {
         assert!(pump.children.is_empty());
         assert_eq!(pump.deaths.len(), 1);
         assert!(pump.restart_at.is_some());
+    }
+
+    #[test]
+    fn an_old_child_that_does_not_end_is_killed_while_the_launcher_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "while :; do sleep 0.1; done";
+        let (mut pump, _to, _from, _signal) = pump(program(dir.path(), text));
+        pump.stop_wait = Duration::from_millis(100);
+        let now = Instant::now();
+        pump.children[0].role = Role::Old;
+        pump.children[0].until = now;
+        pump.start(Role::Current, None, now).unwrap();
+        while pump.children.len() > 1 && now.elapsed() < Duration::from_secs(5) {
+            pump.keep_times(Instant::now());
+            pump.collect_ended(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let left: Vec<Role> = pump.children.iter().map(|child| child.role).collect();
+        for child in &mut pump.children {
+            child.process.kill().unwrap();
+            child.process.wait().unwrap();
+        }
+        assert_eq!(left, [Role::Current]);
+        assert!(pump.end.is_none());
     }
 
     /// Such a child can answer nothing, so the client would wait for ever.

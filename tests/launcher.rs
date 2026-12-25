@@ -168,16 +168,20 @@ impl Place {
 
     fn expect_no_child(&self) {
         for start in self.starts() {
-            let pid = start["pid"].as_i64().unwrap() as i32;
-            // SAFETY: signal 0 only asks whether the process is there.
-            let there = unsafe { libc::kill(pid, 0) } == 0;
-            assert!(!there, "child {pid} is left");
+            assert!(!is_there(&start["pid"]), "a child is left: {start}");
         }
     }
 
     fn wait_for_starts(&self, count: usize) {
         wait_until("a child started", || self.starts().len() >= count);
     }
+}
+
+/// Whether the process with this pid runs or was not waited for yet.
+fn is_there(pid: &Value) -> bool {
+    let pid = pid.as_i64().unwrap() as i32;
+    // SAFETY: signal 0 only asks whether the process is there.
+    unsafe { libc::kill(pid, 0) == 0 }
 }
 
 fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
@@ -535,8 +539,12 @@ fn is_dropped(behaviour: &str, times: Times) {
     place.wait_for_starts(3);
     assert!(first.elapsed() >= Duration::from_millis(200), "no pause");
     client.expect_silence(1500);
-    assert_eq!(place.starts().len(), 3);
+    let starts = place.starts();
+    assert_eq!(starts.len(), 3);
     assert_eq!(client.pid(), pid);
+    wait_until("the dropped servers ended", || {
+        !starts[1..].iter().any(|start| is_there(&start["pid"]))
+    });
     assert_eq!(client.close(&place), 0);
 }
 
@@ -722,6 +730,18 @@ fn the_fourth_death_in_the_window_ends_the_launcher() {
 }
 
 #[test]
+fn restarts_that_fail_count_as_deaths() {
+    let place = Place::new();
+    place.release("ok", "a");
+    let mut client = Client::greeted(&place, times());
+    place.install("exit_at_start", "b");
+    let open = client.ask("die", json!({}));
+    assert_eq!(client.next(), died(open));
+    assert_eq!(client.end(&place), 3);
+    assert_eq!(place.starts().len(), 4);
+}
+
+#[test]
 fn deaths_outside_the_window_do_not_count() {
     let place = Place::new();
     place.release("ok", "a");
@@ -848,6 +868,27 @@ fn the_quiet_time_counts_from_the_answer() {
 }
 
 #[test]
+fn the_quiet_time_holds_for_a_new_server_that_waits() {
+    let place = Place::new();
+    place.release("ok", "a");
+    let longer = Times {
+        quiet: Duration::from_millis(900),
+        ..times()
+    };
+    let mut client = Client::greeted(&place, longer);
+    place.release("slow_start", "b");
+    place.wait_for_starts(2);
+    // Longer than the start, so that the new server waits when the answer comes.
+    let open = client.ask("sleep", json!({"seconds": 1.5}));
+    assert_eq!(client.next()["id"], open);
+    assert_eq!(place.requests("tools/list").len(), 1);
+    client.expect_silence(600);
+    client.expect_list_changed();
+    assert_eq!(place.starts().len(), 2);
+    client.close(&place);
+}
+
+#[test]
 fn a_yes_from_before_a_call_does_not_count() {
     let place = Place::new();
     place.release("slow_yes", "a");
@@ -907,6 +948,38 @@ fn what_the_old_server_still_writes_reaches_nobody() {
 }
 
 #[test]
+fn an_old_server_that_ends_by_itself_does_not_matter() {
+    let place = Place::new();
+    place.release("ok", "a");
+    let mut client = Client::greeted(&place, times());
+    client.call("end_later", json!({"seconds": 1.5}));
+    place.release("ok", "b");
+    client.expect_list_changed();
+    let old = &place.starts()[0]["pid"];
+    assert!(is_there(old), "it ended before the swap");
+    wait_until("the old server ended", || !is_there(old));
+    client.expect_silence(200);
+    client.pid();
+    assert_eq!(place.starts().len(), 2);
+    assert_eq!(client.close(&place), 0);
+}
+
+#[test]
+fn a_client_that_did_not_say_initialized_is_not_swapped() {
+    let place = Place::new();
+    place.release("ok", "a");
+    let mut client = Client::launch(&place, times());
+    client.initialize("claude-code");
+    client.answer(0);
+    place.release("ok", "b");
+    client.expect_silence(600);
+    assert_eq!(place.requests("codescout/swapReady").len(), 0);
+    client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    client.expect_list_changed();
+    client.close(&place);
+}
+
+#[test]
 fn another_client_is_not_swapped() {
     let place = Place::new();
     place.release("ok", "a");
@@ -938,6 +1011,30 @@ fn take_skips_the_quiet_time() {
     // It counts for one swap.
     place.release("ok", "c");
     client.expect_silence(400);
+    client.close(&place);
+}
+
+#[test]
+fn take_does_not_skip_the_no_of_a_busy_server() {
+    let place = Place::new();
+    let busy = place.dir.path().join("log.busy");
+    std::fs::write(&busy, "").unwrap();
+    place.release("busy", "a");
+    let long = Times {
+        quiet: Duration::from_secs(600),
+        ..times()
+    };
+    let mut client = Client::greeted(&place, long);
+    place.release("ok", "b");
+    client.signal(b'U');
+    wait_until("the server was asked twice", || {
+        place.requests("codescout/swapReady").len() >= 2
+    });
+    client.expect_silence(400);
+    assert_eq!(place.starts().len(), 1);
+    // The request still holds when the server is free.
+    std::fs::remove_file(&busy).unwrap();
+    client.expect_list_changed();
     client.close(&place);
 }
 
@@ -1079,4 +1176,75 @@ fn a_stop_signal_ends_every_child() {
     client.signal(b'T');
     // The fake server has no handler: the signal ends it.
     assert_eq!(client.end(&place), 1);
+}
+
+/// Set in the process that `with_stderr` starts.
+const IN_CHILD: &str = "LAUNCHER_TEST_IN_CHILD";
+
+/// Runs the test `name` of this file again, alone in a process with this stderr. Without
+/// `--nocapture` the test harness would keep the messages of the launcher from it.
+fn with_stderr(name: &str, stderr: PipeWriter) {
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(IN_CHILD, "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(stderr)
+        .spawn()
+        .unwrap();
+    // Longer than the child's own patience, so that its failure is not taken for a hang.
+    let end = Instant::now() + 2 * PATIENCE;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > end {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the launcher hangs");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "{status}");
+}
+
+/// The launcher says that it dropped a new server, and goes on.
+fn drops_a_new_server() {
+    let place = Place::new();
+    place.release("ok", "a");
+    let mut client = Client::greeted(&place, times());
+    let pid = client.pid();
+    place.release("exit_at_start", "b");
+    place.wait_for_starts(3);
+    client.expect_silence(200);
+    assert_eq!(client.pid(), pid);
+    assert_eq!(client.close(&place), 0);
+}
+
+#[test]
+fn a_closed_stderr_does_not_end_the_launcher() {
+    if std::env::var_os(IN_CHILD).is_some() {
+        return drops_a_new_server();
+    }
+    let (_, stderr) = std::io::pipe().unwrap();
+    with_stderr("a_closed_stderr_does_not_end_the_launcher", stderr);
+}
+
+#[test]
+fn a_full_stderr_does_not_stop_the_launcher() {
+    if std::env::var_os(IN_CHILD).is_some() {
+        return drops_a_new_server();
+    }
+    let (_reader, stderr) = std::io::pipe().unwrap();
+    let flags = |command, flags: i32| {
+        // SAFETY: `F_GETFL` and `F_SETFL` read and write one integer; no pointer is passed.
+        let flags = unsafe { libc::fcntl(stderr.as_raw_fd(), command, flags) };
+        assert_ne!(flags, -1);
+        flags
+    };
+    let blocking = flags(libc::F_GETFL, 0);
+    flags(libc::F_SETFL, blocking | libc::O_NONBLOCK);
+    while (&stderr).write(&[b'x'; 1 << 12]).is_ok() {}
+    while (&stderr).write(b"x").is_ok() {}
+    flags(libc::F_SETFL, blocking);
+    with_stderr("a_full_stderr_does_not_stop_the_launcher", stderr);
 }
