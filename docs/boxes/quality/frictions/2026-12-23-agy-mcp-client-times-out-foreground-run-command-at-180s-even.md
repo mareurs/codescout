@@ -1,14 +1,15 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: AGY MCP client times out foreground run_command at 180s even when timeout_secs=240 (schema warns at ~250s/300s)
 created: 2026-12-23
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-23 inbox created codescout:44a1b50e-5682-4681-a977-79c1a33126e5'
+- '2026-12-25 inbox -> fixing codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
 severity: low
-status_since: 2026-12-23
+status_since: 2026-12-25
 tool: run_command
 ---
 
@@ -16,4 +17,8 @@ No detail given.
 
 ## Now
 
-Field rows, `.codescout/usage.db`, read 2026-12-25: 3 of 1,272 calls of `antigravity-client` since 2026-12-20 ran 175 s or more, all `run_command` with a cargo test, at 175,045, 175,068 and 180,012 ms, and none ran longer. That fits a client limit of about 180 s; the client's own error text was not read. The schema of `timeout_secs` names only the 300 s limit of Codex and "over ~250 s use run_in_background". Fix to weigh: say 170 s there.
+Confirmed in the client's transcripts, 2026-12-25: "MCP tool call to server "codescout" timed out after 3m0s: context deadline exceeded", many times since 2026-12-23. The rows of `usage.db` that were read before do not show it: their 170, 175 and 180 s are the `timeout_secs` of the calls.
+
+Fixed by 9691b0ec1 and 04479db8b, merged in d99256c1e, not in the installed build yet: a foreground call from agy with `timeout_secs` over 170 is refused at once with the background advice, as one from Codex over 250 is, and the schema names both limits.
+
+**Close when:** on the installed build, an agy call with `timeout_secs=240` is refused at once.

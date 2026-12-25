@@ -3124,7 +3124,14 @@ mod tests {
             "doc update must mark file dirty via fallback"
         );
         assert!(
-            core_ctx.agent.build_check.lock().unwrap().edits.is_empty(),
+            core_ctx
+                .agent
+                .build_check
+                .of(&root)
+                .lock()
+                .unwrap()
+                .edits
+                .is_empty(),
             "markdown doc writes must not arm the Rust build check"
         );
 

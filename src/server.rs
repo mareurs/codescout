@@ -11755,11 +11755,8 @@ mod tests {
         let root = std::fs::canonicalize(dir.path()).unwrap();
 
         {
-            let mut st = server
-                .agent
-                .build_check
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let state = server.agent.build_check.of(&root);
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             st.state = crate::agent::build_check::BuildCheckState::Done {
                 my_break: Some("  src/mine.rs:12  mismatched types".to_string()),
                 delivered: false,
@@ -11822,11 +11819,8 @@ mod tests {
         let (dir, server) = make_server().await;
         let root = std::fs::canonicalize(dir.path()).unwrap();
         {
-            let mut st = server
-                .agent
-                .build_check
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let state = server.agent.build_check.of(&root);
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             st.state = crate::agent::build_check::BuildCheckState::Done {
                 my_break: Some("  src/mine.rs:12  mismatched types".to_string()),
                 delivered: false,
@@ -11863,11 +11857,8 @@ mod tests {
         // block it follows ends with one. Behind the tool's own block alone (the banner and
         // the status block are spent after one delivery) its seam is the only one on the table.
         {
-            let mut st = server
-                .agent
-                .build_check
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let state = server.agent.build_check.of(&root);
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             st.state = crate::agent::build_check::BuildCheckState::Done {
                 my_break: Some("  src/mine.rs:12  mismatched types".to_string()),
                 delivered: false,

@@ -2,6 +2,7 @@
 //! when it is not.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::Context;
 use rusqlite::Connection;
@@ -9,7 +10,7 @@ use rusqlite::Connection;
 use super::build::{BuildInput, BuildReport, HistoryWork, RefreshWork, PARSER_VERSION};
 use super::build_lock;
 use super::guard::{open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path};
-use super::memory_copy::current_copy;
+use super::memory_copy::{current_copy, stamp};
 use super::schema::{self, derived_catalog_in};
 use super::seed::{main_catalog, seed_from_main, Seeded};
 use super::worktree::{layer_matches, update_with_working_tree};
@@ -171,6 +172,19 @@ pub(super) fn readonly_uris(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The size and the time of a checkout's index and of its WAL. A writer that commits changes the
+/// WAL, and a checkpoint changes the index.
+pub(super) type IndexFiles = [Option<(u64, SystemTime)>; 2];
+
+pub(super) fn index_files(git_root: &Path) -> IndexFiles {
+    let index = derived_catalog_in(git_root);
+    let mut wal = index.as_os_str().to_os_string();
+    wal.push("-wal");
+    // An empty WAL holds no rows: a process that only opens the index can leave one.
+    let wal = stamp(Path::new(&wal)).ok().filter(|(len, _)| *len > 0);
+    [stamp(&index).ok(), wal]
+}
+
 /// Open a SQLite file strictly read-only without creating `-shm` or `-wal` side files when no
 /// active non-empty `<path>-wal` exists on disk.
 pub(crate) fn open_sqlite_readonly_no_sidefiles(path: &Path) -> Option<Connection> {
@@ -206,7 +220,7 @@ thread_local! {
 /// (another schema or parser version, other rules): the caller reads the documents itself. It never
 /// creates `.codescout/`, never takes `.build-lock`, never seeds, and never writes `-shm` when
 /// `-wal` is absent.
-pub(crate) fn open_readonly(git_root: &Path) -> Option<Connection> {
+pub(super) fn open_readonly(git_root: &Path) -> Option<Connection> {
     #[cfg(test)]
     READONLY_OPENS.with(|n| n.set(n.get() + 1));
     if !super::guard::opted_in(git_root).unwrap_or(false) {

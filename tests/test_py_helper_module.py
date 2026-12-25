@@ -381,6 +381,28 @@ def test_box_and_collection_are_the_two_parts_of_the_address(module, monkeypatch
     assert "CODESCOUT_BOX_KEY" in str(caught.value)
 
 
+# `codescout py` does not set the box variables, so its name in the remedy sends the caller back to the call that failed.
+@pytest.mark.parametrize(
+    ("name", "read"),
+    [("CODESCOUT_BOX_KEY", "key"), ("CODESCOUT_BOX_DIR", "dir"), ("CODESCOUT_BOX_STATE", "state_dir")],
+)
+def test_a_missing_box_variable_names_the_box_verb_not_codescout_py(module, monkeypatch, name, read):
+    monkeypatch.delenv(name, raising=False)
+    with pytest.raises(module.CodescoutError) as caught:
+        getattr(module.box, read)()
+    text = str(caught.value)
+    assert f"{name} is not set" in text
+    assert "`codescout box <box>[/<collection>] <verb>`" in text
+    assert "codescout py" not in text
+
+
+def test_a_missing_project_variable_names_codescout_py(module, monkeypatch):
+    monkeypatch.delenv("CODESCOUT_PROJECT", raising=False)
+    with pytest.raises(module.CodescoutError) as caught:
+        module._environment("CODESCOUT_PROJECT")
+    assert "`codescout py`" in str(caught.value)
+
+
 def test_collection_is_none_for_a_box_verb(module, monkeypatch):
     monkeypatch.setenv("CODESCOUT_BOX_KEY", "eval")
     assert (module.box.box(), module.box.collection()) == ("eval", None)

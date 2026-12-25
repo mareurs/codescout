@@ -32,4 +32,8 @@ Promoted from a consumer repository's frictions box (first filed 2026-11-26, see
 
 ## Now
 
-Read 2026-12-25 in the plugin repository: the skill and its references no longer name `box frictions note`. One verb is left, `SKILL.md:28`, `codescout box recon lessons`, with no fallback for a recon box that has no `lessons` verb.
+Read 2026-12-25 in the plugin repository: the skill and its references no longer name `box frictions note`. One verb is left, `SKILL.md:28`, `codescout box recon lessons`, with no word for a recon box that lacks it.
+
+**What is left is small:** the four recon boxes of this machine have the verb now. In an older consumer box it costs one refused call a run, and the agent goes on.
+
+**Not fixed, on purpose:** `references/maintenance.md` asks for both suites of the skill before any change of `SKILL.md`, and their last run cost 46.44 USD. Put this in the next change of the skill that pays for them: "No recon box, or one with no verb `lessons`: go on."

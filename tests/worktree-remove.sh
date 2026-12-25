@@ -568,6 +568,37 @@ case_a_blocker_that_is_the_session_says_to_leave_the_worktree() {
     eq "the worktree is untouched" present "$(present "$WT")"
 }
 
+case_a_session_of_kind_other_is_told_to_leave_the_worktree() {
+    echo "a_session_of_kind_other_is_told_to_leave_the_worktree"
+    # The process of a session is not a cargo: its kind is `other`. That is the case the advice is for.
+    new_case session_other_parent
+    run_with_fake_parent "$WT" x --stop
+    eq "exit 4: the parent is a blocker" 4 "$RC"
+    eq "the parent keeps the kind other" "other" "$(kinds)"
+    contains "the parent is marked" "  ${PPID_FAKE}  bash -c x  (the parent of this script)" "$ERR"
+    contains "the refusal says to leave the worktree first" "ExitWorktree action=keep" "$ERR"
+    # The session starts a shell that starts the script: the session is an ancestor, not the parent.
+    new_case session_other_ancestor
+    fake 5097001 "$WT" claude
+    PARENT_PPID=5097001 run_with_fake_parent "$C" x --stop
+    eq "exit 4: the session is a blocker" 4 "$RC"
+    eq "the session is listed once, with its mark" "  5097001  claude  (an ancestor of this script)" "$(grep 5097001 <<<"$ERR")"
+    contains "the refusal says to leave the worktree first" "ExitWorktree action=keep" "$ERR"
+    # Without --stop the same session gets the same advice, not only a second refusal after --stop.
+    PARENT_PPID=5097001 run_with_fake_parent "$C" x
+    eq "exit 3: --stop was not given" 3 "$RC"
+    contains "exit 3 says to leave the worktree first too" "ExitWorktree action=keep" "$ERR"
+    # An editor that did not start the script is not the session: no mark, no advice.
+    new_case session_other_peer
+    fake 5097002 "$WT" vim a.txt
+    run --stop "$WT"
+    eq "exit 4: the editor is a blocker" 4 "$RC"
+    lacks "the editor gets no advice to leave" "ExitWorktree" "$ERR"
+    run "$WT"
+    eq "exit 3 for the editor" 3 "$RC"
+    lacks "exit 3 gives the editor no advice to leave" "ExitWorktree" "$ERR"
+}
+
 case_no_holders_removes_cleanly() {
     echo "no_holders_removes_cleanly"
     new_case clean
@@ -1338,6 +1369,7 @@ case_a_scan_that_blocks_is_bounded
 case_a_failed_final_scan_names_its_outcome
 case_the_parent_that_is_stoppable_by_kind_is_a_blocker
 case_a_blocker_that_is_the_session_says_to_leave_the_worktree
+case_a_session_of_kind_other_is_told_to_leave_the_worktree
 case_no_holders_removes_cleanly
 case_a_detached_head_worktree_is_removed
 case_holders_without_stop_signal_nothing

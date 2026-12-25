@@ -167,7 +167,7 @@ fn refuse_half_made_worktree(command: &str, work_dir: &Path) -> anyhow::Result<(
         ),
         format!(
             "From the main checkout, look at what the folder holds (`ls -A {half}`). Only if none of \
-             it is somebody's work, delete it and make the worktree again with timeout_secs=240. \
+             it is somebody's work, delete it and make the worktree again with timeout_secs=170. \
              acknowledge_risk=true runs the command there as it is."
         ),
     )
