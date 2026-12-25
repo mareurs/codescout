@@ -260,6 +260,11 @@ impl SessionBuildState {
         self.edits.clone()
     }
 
+    /// Whether a check runs, or a write waits for one.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.pending || matches!(self.state, BuildCheckState::Running)
+    }
+
     /// How long a deferred write still has to wait for its check, or `None` when nothing
     /// waits: no write was deferred, or a running check will drain it when it ends.
     pub(crate) fn replay_wait(&self, now: Instant, window: Duration) -> Option<Duration> {
@@ -692,6 +697,14 @@ impl BuildChecks {
     pub(crate) fn of(&self, root: &Path) -> Arc<Mutex<SessionBuildState>> {
         let mut by_root = self.0.lock().unwrap_or_else(|e| e.into_inner());
         by_root.entry(canonical(root)).or_default().clone()
+    }
+
+    /// Whether a check runs or waits in any checkout.
+    pub(crate) fn is_busy(&self) -> bool {
+        let checks = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        checks
+            .values()
+            .any(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_busy())
     }
 
     /// One notice to append to this tool response, if the author has an unreported break. Its

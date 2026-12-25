@@ -81,6 +81,9 @@ pub(crate) struct AutoReindexState {
     /// Every write seen, counted before any gate, so a wiring test reads no environment.
     pub writes_seen: u64,
     last_write: HashMap<PathBuf, Instant>,
+    /// Roots whose index is being built now, the derived vectors after the code included. Each has
+    /// its timer in `last_write` too.
+    building: HashSet<PathBuf>,
     /// Roots whose scope needs a confirmation that nobody can give here (see
     /// [`scope_needs_confirmation`]): no timer starts for them again in this session, so a huge
     /// tree is walked once, not once per edit.
@@ -92,6 +95,40 @@ impl AutoReindexState {
     #[cfg(test)]
     pub(crate) fn has_timer(&self, root: &Path) -> bool {
         self.last_write.contains_key(root)
+    }
+
+    /// Whether the index of a root is being built.
+    pub(crate) fn is_building(&self) -> bool {
+        !self.building.is_empty()
+    }
+
+    /// Whether a root waits for its build.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.last_write
+            .keys()
+            .any(|root| !self.building.contains(root))
+    }
+}
+
+/// The index of one root is being built, until this is dropped.
+pub(crate) struct Building {
+    slot: Arc<Mutex<AutoReindexState>>,
+    root: PathBuf,
+}
+
+impl Building {
+    pub(crate) fn start(slot: &Arc<Mutex<AutoReindexState>>, root: &Path) -> Self {
+        locked(slot).building.insert(root.to_path_buf());
+        Self {
+            slot: slot.clone(),
+            root: root.to_path_buf(),
+        }
+    }
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        locked(&self.slot).building.remove(&self.root);
     }
 }
 
@@ -269,6 +306,8 @@ pub(crate) async fn debounced_reindex_with_derived<F, Fut, D, DFut>(
             continue;
         }
 
+        // To the end of this round: the derived vectors are written after the slot says `Done`.
+        let _building = Building::start(&slot, &target.root);
         let job = ProjectSyncJob {
             root: target.root.clone(),
             project_id: target.project_id.clone(),
@@ -644,6 +683,47 @@ mod tests {
             "a derived sync error must not re-dirty files"
         );
         assert!(!timer_runs(&f));
+    }
+
+    /// The slot of the build says `Done` before the derived vectors are written, so the timer's own
+    /// state must cover both.
+    #[tokio::test(start_paused = true)]
+    async fn a_root_is_building_from_the_code_sync_to_the_end_of_the_derived_vectors() {
+        let f = fixture(&["docs/notes.md"]).await;
+        assert!(!f.slot.lock().unwrap().is_building());
+        assert!(f.slot.lock().unwrap().is_pending(), "the timer runs");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let look = |phase: &'static str| {
+            let (slot, seen) = (f.slot.clone(), seen.clone());
+            move || {
+                let st = slot.lock().unwrap();
+                let state = (phase, st.is_building(), st.is_pending());
+                seen.lock().unwrap().push(state);
+            }
+        };
+        let (in_code, in_derived) = (look("code"), look("derived"));
+        debounced_reindex_with_derived(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| {
+                in_code();
+                async { Ok((crate::retrieval::sync::SyncReport::default(), String::new())) }
+            },
+            move |_root| {
+                in_derived();
+                async { Ok(()) }
+            },
+        )
+        .await;
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [("code", true, false), ("derived", true, false)]
+        );
+        let st = f.slot.lock().unwrap();
+        assert!(!st.is_building() && !st.is_pending());
     }
 
     // mutation: run `sync_derived` even when the code sync fails.

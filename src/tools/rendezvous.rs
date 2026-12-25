@@ -46,6 +46,10 @@ pub struct Entry {
     /// which `hook_at` cannot: the liveness refresher keeps moving it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_source_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The launcher that runs this server as its child; `ppid` is then the client above it.
+    /// `None`: the client started this server itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launcher: Option<u32>,
 }
 
 /// The companion's own write cadence for this slot's `hook_at`, not invented here:
@@ -108,6 +112,21 @@ impl Rendezvous {
     /// finds the same session, and reports no change. Seeding it `None` instead
     /// would re-arm the ledger on every server start.
     pub fn publish(dir: Option<PathBuf>, session: Option<&str>) -> Self {
+        let (client, launcher) = (
+            crate::platform::parent_pid(),
+            crate::platform::launcher_pid(),
+        );
+        Self::publish_under(dir, session, client, launcher)
+    }
+
+    /// [`publish`](Self::publish) for a server that `client` started, through `launcher` if there
+    /// is one.
+    fn publish_under(
+        dir: Option<PathBuf>,
+        session: Option<&str>,
+        client: u32,
+        launcher: Option<u32>,
+    ) -> Self {
         let inert = || Self {
             path: None,
             last_mtime: None,
@@ -129,7 +148,7 @@ impl Rendezvous {
         let pid = std::process::id();
         let entry = Entry {
             pid,
-            ppid: crate::platform::parent_pid(),
+            ppid: client,
             started_at: chrono::Utc::now(),
             cwd: std::env::current_dir()
                 .map(|p| p.display().to_string())
@@ -138,6 +157,7 @@ impl Rendezvous {
             hook_at: inherited.hook_at,
             hook_source: inherited.source.as_ref().map(|(s, _)| s.clone()),
             hook_source_at: inherited.source.as_ref().map(|(_, at)| *at),
+            launcher,
         };
         let path = dir.join(format!("{pid}.json"));
         match serde_json::to_string(&entry) {
@@ -227,6 +247,14 @@ impl Rendezvous {
     /// corrupt slot costs the `/clear` refresh, never correctness.
     pub fn poll(&mut self) -> Option<String> {
         self.poll_for(None)
+    }
+
+    /// The session that the slot names now. It takes nothing: the next [`poll`](Self::poll)
+    /// still reports a change.
+    pub fn peek(&self) -> Option<String> {
+        let mut now = self.clone();
+        now.poll();
+        now.current
     }
 
     /// Accept a slot stamp only from the expected conversation when the request has a native root.
@@ -562,6 +590,23 @@ mod tests {
                  this VDI); a 0 would mean the snapshot API failed"
             );
         }
+    }
+
+    #[test]
+    fn the_slot_names_the_client_as_parent_and_the_launcher() {
+        let dir = tempfile::tempdir().unwrap();
+        let publish = |launcher| {
+            Rendezvous::publish_under(Some(dir.path().to_path_buf()), None, 4242, launcher);
+            let path = dir.path().join(format!("{}.json", std::process::id()));
+            let slot = std::fs::read_to_string(path).unwrap();
+            serde_json::from_str::<serde_json::Value>(&slot).unwrap()
+        };
+        let slot = publish(Some(77));
+        assert_eq!(slot["ppid"], 4242);
+        assert_eq!(slot["launcher"], 77);
+        let slot = publish(None);
+        assert_eq!(slot["ppid"], 4242);
+        assert!(slot.get("launcher").is_none(), "{slot}");
     }
 
     #[test]
@@ -1050,6 +1095,7 @@ mod tests {
             hook_at: Some(chrono::Utc::now()),
             hook_source: None,
             hook_source_at: None,
+            launcher: None,
         };
         std::fs::write(r.path().unwrap(), serde_json::to_string(&repaired).unwrap()).unwrap();
         filetime::set_file_mtime(
@@ -1116,6 +1162,7 @@ mod tests {
             hook_at: stamped.then(chrono::Utc::now),
             hook_source: None,
             hook_source_at: None,
+            launcher: None,
         };
         std::fs::write(
             dir.join(format!("{pid}.json")),
@@ -1167,6 +1214,7 @@ mod tests {
             hook_at: Some(at),
             hook_source: Some(source.to_string()),
             hook_source_at: Some(at),
+            launcher: None,
         };
         std::fs::write(
             dir.join(format!("{pid}.json")),

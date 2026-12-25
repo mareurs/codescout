@@ -1,5 +1,7 @@
 //! MCP server — bridges our `Tool` registry to rmcp's `ServerHandler`.
 
+pub mod swap;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -408,6 +410,8 @@ pub struct CodeScoutServer {
     /// When started with `--read-only`, write/exec tools are omitted from `tools/list` and refused
     /// on direct `tools/call`.
     read_only: bool,
+    /// The active project when this server was made: the one a server started in its place gets.
+    start_root: Option<PathBuf>,
 }
 
 impl CodeScoutServer {
@@ -670,6 +674,7 @@ impl CodeScoutServer {
             last_activity: Arc::new(parking_lot::Mutex::new(tokio::time::Instant::now())),
             locked_project_root: None,
             read_only: false,
+            start_root: guide_project_root,
         }
     }
 
@@ -3343,12 +3348,16 @@ impl ServerHandler for CodeScoutServer {
         ))
     }
 
-    /// A request rmcp could not match to a typed one: see `custom_request_error`.
+    /// The launcher's question, or a request rmcp could not match to a typed one: see
+    /// `custom_request_error`.
     async fn on_custom_request(
         &self,
         request: rmcp::model::CustomRequest,
         _ctx: RequestContext<RoleServer>,
     ) -> std::result::Result<rmcp::model::CustomResult, McpError> {
+        if request.method == swap::SWAP_READY {
+            return Ok(rmcp::model::CustomResult::new(swap::answer(self).await));
+        }
         Err(custom_request_error(&request.method))
     }
 
@@ -4405,6 +4414,7 @@ pub async fn run_with_tool_selection(
         instance_id,
         selection,
         StartSecurityOptions::default(),
+        None,
     )
     .await
 }
@@ -4420,7 +4430,12 @@ pub async fn run_with_options(
     instance_id: Option<String>,
     selection: McpToolSelection,
     security: StartSecurityOptions,
+    launched: Option<swap::Launched>,
 ) -> Result<()> {
+    if let Some(launched) = launched {
+        crate::platform::set_client_pid(launched.client_pid);
+        tracing::info!(?launched, "started by the launcher");
+    }
     if security.locked_project && project.is_none() {
         anyhow::bail!("--locked-project requires -p / --project <root>");
     }

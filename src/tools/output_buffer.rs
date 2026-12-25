@@ -669,6 +669,8 @@ struct BufferInner {
     // --- background job store ---
     background_jobs: HashMap<String, BackgroundJob>,
     background_order: Vec<String>,
+    /// The jobs whose end was not seen yet, the ones whose handle was dropped included.
+    running_jobs: std::collections::HashSet<String>,
 }
 
 impl OutputBuffer {
@@ -705,6 +707,7 @@ impl OutputBuffer {
                 max_pending: 20,
                 background_jobs: HashMap::new(),
                 background_order: Vec::new(),
+                running_jobs: std::collections::HashSet::new(),
             }),
             max_bytes: clamped,
             #[cfg(test)]
@@ -1946,19 +1949,31 @@ impl OutputBuffer {
             }
         }
 
+        if job.state == JobState::Running {
+            inner.running_jobs.insert(id.clone());
+        }
         inner.background_jobs.insert(id.clone(), job);
         inner.background_order.push(id.clone());
         id
     }
 
+    /// Whether a background job of this server still runs.
+    pub fn has_running_job(&self) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        !inner.running_jobs.is_empty()
+    }
+
     /// Record a background job's observed state. Called by the supervisor task
     /// once `wait()` returns.
     ///
-    /// Silently no-ops when the handle has already been evicted: a job whose
+    /// Leaves the handles alone when this one has already been evicted: a job whose
     /// handle is gone has no reader left to inform, and the supervisor must not
     /// resurrect an entry the buffer deliberately dropped.
     pub fn set_job_state(&self, id: &str, state: JobState) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state != JobState::Running {
+            inner.running_jobs.remove(id);
+        }
         if let Some(job) = inner.background_jobs.get_mut(id) {
             job.state = state;
         }

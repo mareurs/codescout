@@ -5,6 +5,7 @@
 use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::mpsc::{channel, Receiver};
@@ -119,15 +120,20 @@ impl Place {
         self.dir.path().join("log")
     }
 
-    /// Replaces the program in one step by a build with this behaviour; `tag` makes its hash
-    /// its own. `cp` writes the file, so that this process never holds it open for writing: a
-    /// child of another test, forked at that moment, would hold it too and the start would fail.
+    /// Installs the fake server with this behaviour; `tag` makes the hash of the build its own.
     fn install(&self, behaviour: &str, tag: &str) {
         let line = "\nBEHAVIOUR = \"ok\"\n";
         assert!(FAKE_SERVER.contains(line));
         let text = FAKE_SERVER.replace(line, &format!("\nBEHAVIOUR = \"{behaviour}\"\n"));
+        self.install_script(&format!("{text}# {tag}\n"));
+    }
+
+    /// Replaces the program in one step. `cp` writes the file, so that this process never holds
+    /// it open for writing: a child of another test, forked at that moment, would hold it too and
+    /// the start would fail.
+    fn install_script(&self, script: &str) {
         let source = self.dir.path().join("source");
-        std::fs::write(&source, format!("{text}# {tag}\n")).unwrap();
+        std::fs::write(&source, script).unwrap();
         std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
         let staged = self.dir.path().join("staged");
         let copied = Command::new("cp")
@@ -219,16 +225,19 @@ struct Client {
 }
 
 impl Client {
-    /// Starts the launcher and says nothing yet.
+    /// Starts the launcher with the fake server and says nothing yet.
     fn launch(place: &Place, times: Times) -> Self {
-        let config = Config {
+        Self::launch_with(Config {
             program: place.program(),
             args: ["start".into(), "--log".into(), place.log_path().into()].to_vec(),
             client_pid: 4242,
             marker: place.marker(),
             times,
             restarts: 3,
-        };
+        })
+    }
+
+    fn launch_with(config: Config) -> Self {
         let (launcher_in, to) = std::io::pipe().unwrap();
         let (from, launcher_out) = std::io::pipe().unwrap();
         let (launcher_wake, wake) = std::io::pipe().unwrap();
@@ -242,6 +251,31 @@ impl Client {
             );
             let _ = end.send(code);
         });
+        Self::on(to, from, wake, ended)
+    }
+
+    /// Starts `command` as a client does, and gives its pid. Its exit code is -1 after a signal.
+    fn spawn(mut command: Command) -> (Self, u32) {
+        let (process_in, to) = std::io::pipe().unwrap();
+        let (from, process_out) = std::io::pipe().unwrap();
+        let mut process = command
+            .stdin(process_in)
+            .stdout(process_out)
+            .spawn()
+            .unwrap();
+        // It holds the process's ends of the pipes.
+        drop(command);
+        let pid = process.id();
+        let (end, ended) = channel();
+        std::thread::spawn(move || {
+            let code = process.wait().unwrap().code();
+            let _ = end.send(code.unwrap_or(-1));
+        });
+        let (_, no_wake) = std::io::pipe().unwrap();
+        (Self::on(to, from, no_wake, ended), pid)
+    }
+
+    fn on(to: PipeWriter, from: PipeReader, wake: PipeWriter, ended: Receiver<i32>) -> Self {
         Self {
             to: Some(to),
             from,
@@ -260,10 +294,15 @@ impl Client {
 
     fn greeted_as(name: &str, place: &Place, times: Times) -> Self {
         let mut client = Self::launch(place, times);
-        client.initialize(name);
-        assert!(client.answer(0)["result"].is_object());
-        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        client.greet(name);
         client
+    }
+
+    /// The client's side of the greeting.
+    fn greet(&mut self, name: &str) {
+        self.initialize(name);
+        assert!(self.answer(0)["result"].is_object());
+        self.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     }
 
     fn initialize(&mut self, name: &str) {
@@ -1247,4 +1286,250 @@ fn a_full_stderr_does_not_stop_the_launcher() {
     while (&stderr).write(b"x").is_ok() {}
     flags(libc::F_SETFL, blocking);
     with_stderr("a_full_stderr_does_not_stop_the_launcher", stderr);
+}
+
+// ---- The real server ----
+
+/// The project and the state of real servers, all in one temp folder.
+struct Real {
+    place: Place,
+}
+
+impl Real {
+    fn new() -> Self {
+        let real = Self {
+            place: Place::new(),
+        };
+        for name in ["project", "home", "run", "tmp", "bin"] {
+            std::fs::create_dir(real.path(name)).unwrap();
+        }
+        let private = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(real.path("run"), private).unwrap();
+        std::fs::write(real.path("workspace.toml"), "").unwrap();
+        real
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.place.dir.path().join(name)
+    }
+
+    fn marker(&self) -> PathBuf {
+        marker_path(self.place.dir.path())
+    }
+
+    /// The whole environment of a real server: each folder that codescout derives from it is in
+    /// the temp folder, and nothing of the session that runs the tests is left.
+    fn env(&self) -> Vec<(&'static str, PathBuf)> {
+        vec![
+            ("PATH", std::env::var_os("PATH").unwrap().into()),
+            ("HOME", self.path("home")),
+            ("XDG_STATE_HOME", self.path("state")),
+            ("XDG_CACHE_HOME", self.path("cache")),
+            ("XDG_CONFIG_HOME", self.path("config")),
+            ("XDG_DATA_HOME", self.path("data")),
+            ("XDG_RUNTIME_DIR", self.path("run")),
+            ("TMPDIR", self.path("tmp")),
+            ("LIBRARIAN_WORKSPACE", self.path("workspace.toml")),
+            ("LIBRARIAN_DB", self.path("catalog.db")),
+        ]
+    }
+
+    /// `codescout start` as a client runs it.
+    fn start(&self) -> Command {
+        let mut command = Command::new(BINARY);
+        command
+            .args(["start", "--project"])
+            .arg(self.path("project"))
+            .current_dir(self.path("project"))
+            .env_clear()
+            .envs(self.env());
+        command
+    }
+
+    /// Installs a build that runs the real server through `run`, and names it in `marker`; `tag`
+    /// makes its hash its own.
+    fn release(&self, run: &str, marker: &Path, tag: &str) {
+        let script = format!("#!/bin/sh\n{run} '{BINARY}' \"$@\"\n# {tag}\n");
+        self.place.install_script(&script);
+        marker::write(marker, &self.place.program(), tag).unwrap();
+    }
+
+    /// The slots of the servers, by pid.
+    fn slots(&self) -> Vec<Value> {
+        let Ok(dir) = std::fs::read_dir(self.path("state/codescout/servers")) else {
+            return Vec::new();
+        };
+        let mut slots: Vec<Value> = dir
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|end| end == "json"))
+            .map(|path| serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap())
+            .collect();
+        slots.sort_by_key(|slot| slot["pid"].as_u64());
+        slots
+    }
+
+    /// The slot of the only server.
+    fn slot(&self) -> Value {
+        let mut slots = self.slots();
+        assert_eq!(slots.len(), 1, "{slots:?}");
+        slots.remove(0)
+    }
+}
+
+fn signal(pid: u32, signal: i32) {
+    // SAFETY: `kill` takes plain integers; the test started this process and it was not waited
+    // for yet.
+    assert_eq!(unsafe { libc::kill(pid as i32, signal) }, 0);
+}
+
+fn parent_of(pid: &Value) -> u32 {
+    let out = Command::new("ps")
+        .args(["-o", "ppid=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    text.trim().parse().unwrap()
+}
+
+#[test]
+fn without_a_marker_start_has_no_child() {
+    let real = Real::new();
+    let log = std::fs::File::create(real.path("stderr")).unwrap();
+    let mut command = real.start();
+    command.stderr(log);
+    let (mut client, pid) = Client::spawn(command);
+    client.greet("claude-code");
+    let slot = real.slot();
+    assert_eq!(slot["pid"], pid, "the process that the client started");
+    assert_eq!(slot["ppid"], std::process::id());
+    assert!(slot.get("launcher").is_none(), "{slot}");
+    client.to = None;
+    assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
+    let said = std::fs::read_to_string(real.path("stderr")).unwrap();
+    assert!(!said.contains("launcher"), "{said}");
+}
+
+#[test]
+fn with_a_marker_the_server_runs_under_the_launcher_and_its_slot_names_the_client() {
+    let real = Real::new();
+    // As a client names it: found on the PATH, behind a symlink.
+    let installed = real.path("bin/codescout");
+    std::os::unix::fs::symlink(BINARY, &installed).unwrap();
+    marker::write(&real.marker(), &installed, "a").unwrap();
+    let mut paths = real.path("bin").into_os_string();
+    paths.push(":");
+    paths.push(std::env::var_os("PATH").unwrap());
+    let mut command = real.start();
+    command.arg0("codescout").env("PATH", paths);
+
+    let (mut client, launcher) = Client::spawn(command);
+    client.greet("claude-code");
+    let slot = real.slot();
+    assert_ne!(slot["pid"], launcher);
+    assert_eq!(parent_of(&slot["pid"]), launcher);
+    assert_eq!(slot["launcher"], launcher);
+    assert_eq!(slot["ppid"], std::process::id());
+    let answer = client.call("workspace", json!({"action": "status"}));
+    assert!(answer.contains("project"), "{answer}");
+    client.to = None;
+    assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
+    assert!(!is_there(&slot["pid"]));
+}
+
+/// The server alone ends on SIGTERM although its blocked read of stdin never returns; the launcher
+/// must not wait for the client either.
+#[test]
+fn sigterm_ends_the_launcher_while_the_client_holds_stdin_open() {
+    let real = Real::new();
+    real.release("exec", &real.marker(), "a");
+    let mut command = real.start();
+    command.arg0(real.place.program());
+    let (mut client, launcher) = Client::spawn(command);
+    client.greet("claude-code");
+    let server = real.slot();
+    assert_eq!(server["launcher"], launcher);
+    signal(launcher, libc::SIGTERM);
+    assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
+    assert!(client.to.is_some());
+    assert!(!is_there(&server["pid"]));
+}
+
+#[test]
+fn sigusr1_makes_the_launcher_take_the_release_at_once() {
+    let real = Real::new();
+    real.release("exec", &real.marker(), "a");
+    let mut command = real.start();
+    command.arg0(real.place.program());
+    let (mut client, launcher) = Client::spawn(command);
+    client.greet("claude-code");
+    let first = real.slot()["pid"].clone();
+    real.release("exec", &real.marker(), "b");
+    signal(launcher, libc::SIGUSR1);
+    client.expect_list_changed();
+    let slots = real.slots();
+    assert_eq!(slots.len(), 2, "{slots:?}");
+    assert!(slots.iter().any(|slot| slot["pid"] == first));
+    assert!(slots.iter().all(|slot| slot["launcher"] == launcher));
+    client.to = None;
+    assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
+}
+
+#[test]
+fn after_a_new_session_id_the_swapped_server_keeps_it() {
+    const SESSION: &str = "CLAUDE_CODE_SESSION_ID";
+    let real = Real::new();
+    // The launcher runs in this process, whose environment is not that of the servers.
+    let env: Vec<String> = real
+        .env()
+        .iter()
+        .map(|(name, value)| format!("{name}='{}'", value.display()))
+        .collect();
+    let release = |session: &str, tag: &str| {
+        let run = format!("exec /usr/bin/env -i {} {SESSION}={session}", env.join(" "));
+        real.release(&run, &real.place.marker(), tag);
+    };
+    release("at-the-start", "a");
+    let project = real.path("project").into_os_string();
+    let mut client = Client::launch_with(Config {
+        program: real.place.program(),
+        args: vec!["start".into(), "--project".into(), project],
+        client_pid: 4242,
+        marker: real.place.marker(),
+        times: Times {
+            start_limit: Duration::from_secs(60),
+            ..times()
+        },
+        restarts: 3,
+    });
+    client.greet("claude-code");
+    let mut slot = real.slot();
+    assert_eq!(slot["session"], "at-the-start");
+    assert_eq!(slot["ppid"], 4242);
+    assert_eq!(slot["launcher"], std::process::id());
+
+    // What the companion's SessionStart hook does after `/clear`.
+    let old = slot["pid"].clone();
+    slot["session"] = "after-clear".into();
+    slot["hook_at"] = json!(chrono::Utc::now());
+    slot["hook_source"] = "clear".into();
+    slot["hook_source_at"] = slot["hook_at"].clone();
+    let path = real.path(&format!("state/codescout/servers/{old}.json"));
+    let staged = path.with_extension("json.tmp");
+    std::fs::write(&staged, slot.to_string()).unwrap();
+    std::fs::rename(&staged, &path).unwrap();
+
+    // This build takes the session that the launcher gives it.
+    release(&format!("\"${SESSION}\""), "b");
+    client.expect_list_changed();
+    let slots = real.slots();
+    assert_eq!(slots.len(), 2, "{slots:?}");
+    let new = slots.iter().find(|slot| slot["pid"] != old).unwrap();
+    assert_eq!(new["session"], "after-clear");
+    assert_eq!(new["hook_source"], "clear");
+    assert_eq!(new["ppid"], 4242);
+    assert_eq!(new["launcher"], std::process::id());
+    let answer = client.call("workspace", json!({"action": "status"}));
+    assert!(answer.contains("project"), "{answer}");
+    client.to = None;
+    assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
 }

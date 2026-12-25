@@ -85,8 +85,8 @@ const CHUNK: usize = 1 << 16;
 const LEFT_IN_PIPE: usize = 1 << 20;
 const SESSION: &str = "CLAUDE_CODE_SESSION_ID";
 /// The bytes of `wake`.
-const STOP: u8 = b'T';
-const TAKE: u8 = b'U';
+pub(super) const STOP: u8 = b'T';
+pub(super) const TAKE: u8 = b'U';
 
 /// Runs until the client closes, a stop signal comes, or the server ends on its own with
 /// code 0. Gives the exit code.
@@ -1008,7 +1008,7 @@ fn close_on_exec(fd: RawFd) -> std::io::Result<()> {
     add_flag(fd, libc::F_GETFD, libc::F_SETFD, libc::FD_CLOEXEC)
 }
 
-fn non_blocking(fd: RawFd) -> std::io::Result<()> {
+pub(super) fn non_blocking(fd: RawFd) -> std::io::Result<()> {
     add_flag(fd, libc::F_GETFL, libc::F_SETFL, libc::O_NONBLOCK)
 }
 

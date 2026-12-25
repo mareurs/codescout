@@ -75,6 +75,15 @@ enum Commands {
         /// Deprecated alias for --debug.
         #[arg(long, hide = true)]
         diagnostic: bool,
+
+        /// Given by the launcher to the server that it runs: the pid of the client.
+        #[arg(long, value_name = "PID", hide = true)]
+        launched_by: Option<u32>,
+
+        /// Given by the launcher to a server that takes the place of another one: the time, in
+        /// Unix seconds.
+        #[arg(long, value_name = "SECONDS", hide = true)]
+        swapped_at: Option<i64>,
     },
 
     /// Print the tree-sitter symbol outline of a source file
@@ -542,6 +551,11 @@ fn main() -> Result<()> {
     if let Some(code) = codescout::cli::boxes::merge_driver(&args) {
         std::process::exit(code);
     }
+    // Before the runtime: the launcher has one thread and starts children.
+    #[cfg(unix)]
+    if let Some(code) = codescout::launcher::run_if_needed(&args) {
+        std::process::exit(code);
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -621,8 +635,10 @@ async fn run_main() -> Result<()> {
             locked_project,
             read_only,
             diagnostic,
+            launched_by,
+            swapped_at,
         } => {
-            use codescout::server::{McpToolSelection, StartSecurityOptions};
+            use codescout::server::{swap::Launched, McpToolSelection, StartSecurityOptions};
 
             if locked_project && project.is_none() {
                 anyhow::bail!("--locked-project requires -p / --project <root>");
@@ -657,6 +673,10 @@ async fn run_main() -> Result<()> {
                     locked_project,
                     read_only,
                 },
+                launched_by.map(|client_pid| Launched {
+                    client_pid,
+                    swapped_at,
+                }),
             )
             .await?;
         }
