@@ -48,6 +48,7 @@ pub mod fs;
 pub mod git;
 pub mod hardware;
 pub mod heartbeat;
+pub mod launcher;
 pub mod legibility;
 
 pub mod librarian;

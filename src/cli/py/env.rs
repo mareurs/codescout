@@ -313,7 +313,7 @@ const PYTHON_NAMES: &[&str] = if cfg!(windows) {
 };
 
 /// The first of `names` that is an executable file in a directory of `path`.
-fn find_on_path(path: Option<&OsStr>, names: &[&str]) -> Option<PathBuf> {
+pub(crate) fn find_on_path(path: Option<&OsStr>, names: &[&str]) -> Option<PathBuf> {
     std::env::split_paths(path?)
         .filter(|dir| !dir.as_os_str().is_empty())
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))

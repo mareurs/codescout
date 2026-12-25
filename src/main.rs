@@ -478,6 +478,9 @@ enum Commands {
     /// when it cannot run (no git repository, a source that is not in `HEAD`).
     Trackers(codescout::cli::trackers::TrackersArgs),
 
+    /// Record which build is the installed release, in a per-user marker file.
+    Release(codescout::cli::release::ReleaseArgs),
+
     /// Read-only query: which active constitution rules apply to a given
     /// path. Used by codescout-companion's PreToolUse hook — not meant for
     /// interactive use. Always exits 0; prints `[]` on any internal error.
@@ -910,6 +913,9 @@ async fn run_main() -> Result<()> {
         }
         Commands::Trackers(args) => {
             codescout::cli::trackers::run(args).await?;
+        }
+        Commands::Release(args) => {
+            codescout::cli::release::run(args)?;
         }
         Commands::ConstitutionCheck(args) => {
             codescout::cli::constitution_check::run(args).await;
