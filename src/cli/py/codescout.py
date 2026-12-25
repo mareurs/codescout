@@ -84,10 +84,11 @@ class InputError(CodescoutError):
 def _environment(name):
     value = os.environ.get(name)
     if not value:
-        raise CodescoutError(
-            f"{name} is not set; run this script with `codescout py`, which sets it",
-            exit_code=-1,
-        )
+        # `codescout py` sets the project and the binary; only a box verb sets the CODESCOUT_BOX_* names.
+        remedy = "run this script with `codescout py`, which sets it"
+        if name.startswith("CODESCOUT_BOX_"):
+            remedy = "a script of a box runs as a verb: `codescout box <box>/<collection> <verb>`"
+        raise CodescoutError(f"{name} is not set; {remedy}", exit_code=-1)
     return value
 
 
