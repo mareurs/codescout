@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: 'build check: a write in a second checkout inside the debounce window of the first is never checked'
+closed: 2026-12-25
 created: 2026-12-25
 entry_kind: bug
 log:
 - '2026-12-25 open created codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
 - '2026-12-25 open -> landed codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
+- '2026-12-25 landed -> fixed codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
 severity: low
 status_since: 2026-12-25
 ---
@@ -22,3 +24,7 @@ status_since: 2026-12-25
 Fixed by 31d762f29 and 04479db8b, merged in d99256c1e, not in the installed build yet. The state is kept by root (`BuildChecks`), so a write in a second checkout has its own check, and a notice names its checkout. Reproduced first: two tests failed with one state for all roots, and a third one failed when the wiring used the active project.
 
 **Verify after the next install:** in one session, a Rust write in checkout A and, within a second, a breaking one in a shared checkout B through `workspace` lead to a notice with `Checkout: <B>`.
+
+## Closed
+
+Verified on the installed build 0f203b22a, 2026-12-25, through `codescout start` with two throwaway crates, each shared by two live sessions: a write in A, then at once a breaking write in B through `workspace`. 8 of 8 runs gave the notice, with `Checkout: <B>`; on 4b84adbdf 2 of 8 did. The old build missed the write only when it landed while the check of A ran.

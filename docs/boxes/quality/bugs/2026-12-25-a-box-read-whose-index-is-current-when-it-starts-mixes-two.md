@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: a box read whose index is current when it starts mixes two states of it when another process refreshes meanwhile
+closed: 2026-12-25
 created: 2026-12-25
 entry_kind: bug
 log:
 - '2026-12-25 open created codescout:b892625b-8a92-4e23-915e-eaaea917e1f7'
 - '2026-12-25 open -> landed codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
+- '2026-12-25 landed -> fixed codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
 severity: low
 status_since: 2026-12-25
 ---
@@ -46,3 +48,9 @@ The debug build held all of the fix but the last move of one function between tw
 **Not covered:** two parts of one graph can be of two states (`box check` asks for the incoming relations and then for the graph); each part is right. The readers through `open_fresh` are a bug of their own: [[2026-12-25-a-reader-through-open-fresh-runs-its-queries-with-no]].
 
 **Verify after the next install:** the script gives 0 wrong, and `box knowledge/adr graph <entry> --json` is not slower than on 4b84adbdf. The speed of the fix was not measured.
+
+## Closed
+
+Verified on the installed build 0f203b22a, 2026-12-25, with the attached script on a throwaway clone: 200 runs, 171 paused, 0 wrong (4b84adbdf: 12 wrong of 72 paused).
+
+The speed is the same: `box knowledge/adr graph <entry> --json`, 40 runs of each build in turn, median 500 ms on both.
