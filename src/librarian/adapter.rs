@@ -195,6 +195,16 @@ pub(crate) fn doc_call_can_write(input: &Value) -> bool {
     true
 }
 
+/// Whether a successful `doc()` write response actually mutated files on disk.
+///
+/// False for dry-run previews (`applied: false` from `rekey_prefix`, `dry_run: true`) and for
+/// no-op deletes of already-removed working-tree files (`deleted: false` from `delete::call_gone`).
+pub(crate) fn doc_write_result_mutated(result: &Value) -> bool {
+    result.get("applied").and_then(Value::as_bool) != Some(false)
+        && result.get("deleted").and_then(Value::as_bool) != Some(false)
+        && result.get("dry_run").and_then(Value::as_bool) != Some(true)
+}
+
 /// Bridge a librarian-side `RecoverableError` into the host `RecoverableError`
 /// so `route_tool_error`'s exact-type `downcast_ref` matches it (→ `isError:
 /// false`, sibling parallel calls not aborted). The two types are distinct
@@ -284,5 +294,30 @@ mod tests {
                 "takes_write_lock({tool}, {input})"
             );
         }
+    }
+
+    // mutation: return true for `applied: false`, `deleted: false`, or `dry_run: true`, or false
+    // for a real mutating response.
+    #[test]
+    fn doc_write_result_mutated_excludes_previews_and_noop_deletes() {
+        assert!(!doc_write_result_mutated(
+            &json!({"rel_path": "docs/a.md", "applied": false})
+        ));
+        assert!(!doc_write_result_mutated(
+            &json!({"rel_path": "docs/a.md", "deleted": false})
+        ));
+        assert!(!doc_write_result_mutated(
+            &json!({"rel_path": "docs/a.md", "dry_run": true})
+        ));
+        assert!(doc_write_result_mutated(
+            &json!({"rel_path": "docs/a.md", "deleted": true})
+        ));
+        assert!(doc_write_result_mutated(
+            &json!({"rel_path": "docs/a.md", "applied": true})
+        ));
+        assert!(doc_write_result_mutated(&json!({"updated": true})));
+        assert!(doc_write_result_mutated(
+            &json!({"key": "a", "rel_path": "docs/a.md"})
+        ));
     }
 }

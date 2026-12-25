@@ -791,6 +791,17 @@ async fn run_recorded_tail(
         &result,
         latency_ms,
     );
+    if tool == "doc"
+        && crate::librarian::adapter::doc_call_can_write(&input)
+        && result
+            .as_ref()
+            .ok()
+            .is_some_and(crate::librarian::adapter::doc_write_result_mutated)
+    {
+        if let Some(project) = ctx.current_project.as_deref() {
+            crate::librarian::tools::reindex_derived::spawn_background_sync(&project.git_root);
+        }
+    }
     result
 }
 

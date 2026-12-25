@@ -1,6 +1,6 @@
 //! Central orchestrator: manages projects, tool registry, and shared state.
 
-mod auto_reindex;
+pub(crate) mod auto_reindex;
 pub(crate) mod build_check;
 #[cfg(test)]
 mod declared_member_tests;
@@ -1652,13 +1652,18 @@ impl Agent {
             )
         };
         if start {
-            tokio::spawn(auto_reindex::debounced_reindex(
+            tokio::spawn(auto_reindex::debounced_reindex_with_derived(
                 self.clone(),
                 self.auto_reindex.clone(),
                 target,
                 env,
                 None,
                 project_sync::sync_once,
+                |root| async move {
+                    let _ = crate::librarian::tools::reindex_derived::sync_checkout_from_env(&root)
+                        .await;
+                    Ok(())
+                },
             ));
         }
     }

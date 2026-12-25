@@ -119,6 +119,22 @@ pub(super) fn is_scratch(args: &BoxArgs) -> bool {
     !args.root_form && args.key.as_deref() == Some(SCRATCH)
 }
 
+/// Whether the call is `codescout box scratch [...] promote ...` (the one scratch verb that files
+/// an entry into a repository box collection rather than only touching the outside-git scratch dir).
+pub(super) fn is_promote(args: &BoxArgs) -> bool {
+    if !is_scratch(args) || args.help {
+        return false;
+    }
+    let (words, _) = words_of(args);
+    if words.iter().any(|w| super::is_help_word(w)) || words.first().is_some_and(|w| w == "help") {
+        return false;
+    }
+    let Ok((_, rest)) = take_session(&words) else {
+        return false;
+    };
+    rest.first().is_some_and(|w| w == "promote")
+}
+
 /// The words of the call after the key (the verb first), without `--json`, and whether it asks
 /// for JSON: every word after `scratch` is the binary's.
 fn words_of(args: &BoxArgs) -> (Vec<String>, bool) {
