@@ -17,3 +17,7 @@ status_since: 2026-12-24
 **Found by:** [[2026-12-01-auto-reindex-build-check-is-the-precedent-for-a-debounced]]
 
 **Resume:** write a test for `decide_start` with a finished state and `now` inside the window, then drain after the rest of the window. The auto-reindex task has the trailing shape.
+
+## Now
+
+Read again 2026-12-25 at 74c0b89f8, still there: `decide_start` calls `defer()` both when a check runs and when the debounce window is open, and `drain_pending` has one caller, the loop of a running check in `on_source_write`. With no check running, nothing takes the deferred write. Not reproduced by a test yet.

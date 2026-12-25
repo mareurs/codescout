@@ -29,3 +29,7 @@ Two failed calls per recon run. The same refusal in codescout's own recon box ([
 **Recovery:** made a box with `codescout box new worklog frictions` and used `add`; skipped the lessons read.
 
 Promoted from a consumer repository's frictions box (first filed 2026-11-26, seen again 2026-12-08).
+
+## Now
+
+Read 2026-12-25 in the plugin repository: the skill and its references no longer name `box frictions note`. One verb is left, `SKILL.md:28`, `codescout box recon lessons`, with no fallback for a recon box that has no `lessons` verb.
