@@ -4,8 +4,9 @@
 //! point at a box once per hop of its citations. Each answer needs the derived index (a `git
 //! status` to know it is current) or a read of every document, so a command makes one
 //! [`RepoGraph`] and passes it down: each part is loaded when it is first asked for, and once.
-//! It writes nothing on disk. It shows the checkout as it was at the first question, so a command
-//! that writes makes a new one after the write.
+//! It writes nothing on disk. Each part shows the checkout as it was when it was first asked for:
+//! one part is of one state, and two parts can be of two when another process refreshes the index
+//! between them. A command that writes makes a new one after the write.
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;

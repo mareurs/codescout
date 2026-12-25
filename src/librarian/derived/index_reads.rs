@@ -7,13 +7,14 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use rusqlite::Connection;
 
-use super::memory_copy::stamp;
-use super::reader::open_readonly;
-use super::schema::derived_catalog_in;
+use super::reader::{index_files, open_readonly, IndexFiles};
+
+/// One refresh changes the files twice, at its commit and at the checkpoint of its close, so one
+/// refresh can spoil two tries.
+const TRIES: usize = 3;
 
 /// The index of one checkout. It is opened at the first read, and again after a change. The
 /// connection stays in here: a query outside [`read`](IndexReads::read) can mix two states.
@@ -26,12 +27,24 @@ pub(crate) struct IndexReads {
 struct Opened {
     conn: Connection,
     /// The files before the open; `None` for a copy in memory, which nothing changes.
-    before: Option<Files>,
+    before: Option<IndexFiles>,
 }
 
-/// The size and the time of the index and of its WAL. A writer that commits changes the WAL, and
-/// a checkpoint changes the index.
-type Files = [Option<(u64, SystemTime)>; 2];
+impl Opened {
+    fn new(
+        files: impl Fn() -> IndexFiles,
+        open: impl FnOnce() -> Option<Connection>,
+    ) -> Option<Opened> {
+        // Taken first: a change while the index opens must count.
+        let before = files();
+        let conn = open()?;
+        let on_disk = conn.path().is_some_and(|p| !p.is_empty());
+        Some(Opened {
+            conn,
+            before: on_disk.then_some(before),
+        })
+    }
+}
 
 impl IndexReads {
     pub(crate) fn new(root: &Path) -> IndexReads {
@@ -42,14 +55,19 @@ impl IndexReads {
     }
 
     /// What `read` answers, all of one state of the index. `None` when there is no index, when
-    /// `read` gives `None`, or when the index changed during both tries: the caller reads the
-    /// documents itself. `read` can run twice.
+    /// `read` gives `None`, or when the index changed during each of [`TRIES`] tries: the caller
+    /// reads the documents itself. Two calls can answer from two states. `read` must not call this
+    /// again, and can run more than once.
     pub(crate) fn read<T>(&self, read: impl Fn(&Connection) -> Option<T>) -> Option<T> {
         let mut open = self.open.borrow_mut();
-        for _ in 0..2 {
+        // Changed since the last read: that connection has nothing right to say.
+        if matches!(&*open, Some(Some(index)) if self.changed(index)) {
+            *open = None;
+        }
+        for _ in 0..TRIES {
             let index = open.get_or_insert_with(|| self.open()).as_ref()?;
             let answer = read(&index.conn);
-            if index.before.is_none_or(|before| before == self.files()) {
+            if !self.changed(index) {
                 return answer;
             }
             *open = None;
@@ -57,23 +75,16 @@ impl IndexReads {
         None
     }
 
-    fn open(&self) -> Option<Opened> {
-        let before = self.files();
-        let conn = open_readonly(&self.root)?;
-        let on_disk = conn.path().is_some_and(|p| !p.is_empty());
-        Some(Opened {
-            conn,
-            before: on_disk.then_some(before),
-        })
+    fn changed(&self, index: &Opened) -> bool {
+        index.before.is_some_and(|before| before != self.files())
     }
 
-    fn files(&self) -> Files {
-        let index = derived_catalog_in(&self.root);
-        let mut wal = index.as_os_str().to_os_string();
-        wal.push("-wal");
-        // An empty WAL holds no rows: a process that only opens the index can leave one.
-        let wal = stamp(Path::new(&wal)).ok().filter(|(len, _)| *len > 0);
-        [stamp(&index).ok(), wal]
+    fn open(&self) -> Option<Opened> {
+        Opened::new(|| self.files(), || open_readonly(&self.root))
+    }
+
+    fn files(&self) -> IndexFiles {
+        index_files(&self.root)
     }
 }
 
@@ -145,7 +156,25 @@ mod tests {
         let reads = IndexReads::new(&root);
         assert_eq!(title_and_citation(&reads, || {}), state(0));
         write_and_refresh(&root, 1);
-        assert_eq!(title_and_citation(&reads, || {}), state(1));
+        let runs = Cell::new(0);
+        let answer = title_and_citation(&reads, || runs.set(runs.get() + 1));
+        assert_eq!(answer, state(1));
+        assert_eq!(runs.get(), 1, "the old connection is not read again");
+    }
+
+    #[test]
+    fn a_refresh_during_the_open_counts_as_a_change() {
+        let (_tmp, root) = current_index();
+        let reads = IndexReads::new(&root);
+        let opened = Opened::new(
+            || reads.files(),
+            || {
+                let conn = open_readonly(&root);
+                write_and_refresh(&root, 1);
+                conn
+            },
+        );
+        assert_ne!(opened.unwrap().before, Some(reads.files()));
     }
 
     #[test]
@@ -157,7 +186,7 @@ mod tests {
             write_and_refresh(&root, runs.get());
         });
         assert_eq!(answer, None);
-        assert_eq!(runs.get(), 2);
+        assert_eq!(runs.get(), TRIES);
     }
 
     /// An index with an active WAL is opened without `immutable`; a commit then changes the WAL

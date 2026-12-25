@@ -199,41 +199,63 @@ fn get_timeout_u64(v: &Value) -> Option<u64> {
     }
 }
 
-/// A foreground call that asks for more than this many seconds cannot return on a client that
-/// cuts a tool call at 300 s. It leaves 50 s for startup, the 5 s a filtered pipe may add, and
-/// the reply. Measured on Codex 2026-12-21: `timeout_secs=450` failed at about 300 s.
-// cap-class: NOT_A_CAP — bounds the `timeout_secs` a Codex client may ask of a foreground call; a call over it is refused whole with a hint (`run_in_background`), so no result is cut and nothing is presented as complete
-const CODEX_FOREGROUND_LIMIT_SECS: u64 = 250;
-
-/// Does `clientInfo.name` name Codex (`codex-mcp-client`)? Codex cuts an MCP tool call at 300 s
-/// whatever `timeout_secs` says: the call fails with no exit code and no output, while the
-/// command may keep running. Pure + testable, like `client_name_can_spawn_subagents`.
-fn client_name_is_codex(name: Option<&str>) -> bool {
-    name.is_some_and(|n| n.to_lowercase().contains("codex"))
+/// A client that cuts an MCP tool call after a fixed time, whatever `timeout_secs` says: the call
+/// fails with no exit code and no output, while the command may keep running.
+struct ClientCut {
+    /// A part of `clientInfo.name`, in lower case.
+    client: &'static str,
+    cut_secs: u64,
+    /// The most a foreground call may ask for. The rest of the time goes to startup, the 5 s a
+    /// filtered pipe may add, and the reply.
+    // cap-class: NOT_A_CAP — bounds the `timeout_secs` such a client may ask of a foreground call; a call over it is refused whole with a hint (`run_in_background`), so no result is cut and nothing is presented as complete
+    limit_secs: u64,
 }
 
-/// The refusal for a foreground call that Codex would cut, or `None` when the call may run.
-/// Nothing has run when it answers, so the agent pays one short call instead of 300 s.
-fn codex_foreground_cut_refusal(
+const CLIENT_CUTS: &[ClientCut] = &[
+    // `codex-mcp-client`, measured 2026-12-21: `timeout_secs=450` failed at about 300 s.
+    ClientCut {
+        client: "codex",
+        cut_secs: 300,
+        limit_secs: 250,
+    },
+    // `antigravity-client`, read in its transcripts 2026-12-25: "timed out after 3m0s: context
+    // deadline exceeded". Calls with `timeout_secs=170` came back.
+    ClientCut {
+        client: "antigravity",
+        cut_secs: 180,
+        limit_secs: 170,
+    },
+];
+
+fn client_cut(name: Option<&str>) -> Option<&'static ClientCut> {
+    let name = name?.to_lowercase();
+    CLIENT_CUTS.iter().find(|c| name.contains(c.client))
+}
+
+/// The refusal for a foreground call that the client would cut, or `None` when the call may run.
+/// Nothing has run when it answers, so the agent pays one short call instead of the whole wait.
+fn foreground_cut_refusal(
     client_name: Option<&str>,
     timeout_secs: u64,
     run_in_background: bool,
 ) -> Option<crate::error::RecoverableError> {
-    if run_in_background
-        || timeout_secs <= CODEX_FOREGROUND_LIMIT_SECS
-        || !client_name_is_codex(client_name)
-    {
+    let ClientCut {
+        cut_secs,
+        limit_secs,
+        ..
+    } = client_cut(client_name)?;
+    if run_in_background || timeout_secs <= *limit_secs {
         return None;
     }
     Some(crate::error::RecoverableError::with_hint(
         format!(
-            "not run: this client cuts a tool call at 300 s, so a foreground call with \
+            "not run: this client cuts a tool call at {cut_secs} s, so a foreground call with \
              timeout_secs={timeout_secs} cannot return."
         ),
         format!(
             "Repeat it with run_in_background=true: the job returns a @bg_* handle at once and \
              keeps running; read it with run_command(\"tail -50 @bg_xxxx\"). Or lower \
-             timeout_secs to {CODEX_FOREGROUND_LIMIT_SECS} or less if the command is short."
+             timeout_secs to {limit_secs} or less if the command is short."
         ),
     ))
 }
@@ -429,7 +451,7 @@ impl Tool for RunCommand {
                     "type": "string",
                     "description": "Shell command. May reference @cmd_* buffers (e.g. grep FAILED @cmd_abc)."
                 },
-                "timeout_secs": { "type": "integer", "default": 30, "description": "Max seconds (a filtered pipe may take 5 s more). A client may cut a foreground call earlier (agy: 180 s, Codex: 300 s): over ~170 s use run_in_background." },
+                "timeout_secs": { "type": "integer", "default": 30, "description": "Max seconds (a filtered pipe may take 5 s more). A client may cut a foreground call earlier (agy: 180 s, Codex: 300 s): for longer work use run_in_background." },
                 "cwd": { "type": "string", "description": "Subdirectory of project root." },
                 "acknowledge_risk": { "type": "boolean", "description": "Bypass dangerous-command check. Prefer @ack_* handle from the rejection." },
                 "run_in_background": { "type": "boolean", "description": "Detach, return immediately. For long-running or `&` commands." },
@@ -518,7 +540,7 @@ impl Tool for RunCommand {
             // A detached job applies no timeout: its supervisor waits on the child with no deadline.
             // A hint on how `timeout_secs` was read would name a duration nothing used.
             let timeout_hint = timeout_hint.filter(|_| !run_in_background);
-            if let Some(refusal) = codex_foreground_cut_refusal(
+            if let Some(refusal) = foreground_cut_refusal(
                 ctx.client_name().as_deref(),
                 timeout_secs,
                 run_in_background,

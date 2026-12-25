@@ -1669,7 +1669,7 @@ impl Agent {
     /// The author-side build notice for this response, if one is pending. Consumes it,
     /// so a break is announced once rather than on every later call.
     pub fn take_build_notice(&self) -> Option<String> {
-        self.build_check.take_notice()
+        self.build_check.pending_notice()
     }
 
     /// Pinned twin of `add_session_write_root`.
@@ -5578,6 +5578,21 @@ mod tests {
              one method precisely so the nine write-tool call sites cannot each forget it. \
              recorded: {edits:?}"
         );
+    }
+
+    /// A write pinned to a second checkout arms the check of that one, not of the project.
+    #[tokio::test]
+    async fn marking_a_rust_file_dirty_in_a_second_checkout_reaches_its_own_state() {
+        let (home, second) = (tempdir().unwrap(), tempdir().unwrap());
+        for dir in [&home, &second] {
+            std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        }
+        let agent = Agent::new(Some(home.path().to_path_buf())).await.unwrap();
+        let file = second.path().join("src/lib.rs");
+        agent.mark_file_dirty_for(Some(second.path()), file).await;
+
+        let edits = |root: &Path| agent.build_check.of(root).lock().unwrap().edits.len();
+        assert_eq!((edits(home.path()), edits(second.path())), (0, 1));
     }
 
     /// The extension filter is reached THROUGH the wiring, not merely present in the

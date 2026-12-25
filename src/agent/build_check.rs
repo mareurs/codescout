@@ -56,6 +56,8 @@
 //!   `Edit`/`Write`/`Bash` reach no tool here. Measured: 8 of 72 sessions run cargo
 //!   entirely through `Bash`.
 //! * **Rust only.** The trigger is `.rs` + `cargo check`.
+//! * **Two checkouts can each run a check at the same time.** The cargo lock that a check looks
+//!   at is the one of its own `target/`.
 //! * A **deliberate mutation** trips this, and mutation runs are routine in this repo.
 //!   `CODESCOUT_NO_BUILD_CHECK=1` is the escape.
 //! * **`check`, not `test` — and this is the one ceiling the header above used to present
@@ -175,7 +177,8 @@ pub(crate) struct LiveSession {
     pub cwd: Option<PathBuf>,
 }
 
-/// Everything this session knows about its own build health, in one lock.
+/// Everything this session knows about its own build health in one checkout, in one lock
+/// ([`BuildChecks`] holds one for each checkout).
 ///
 /// Per-session because the codescout server process is per-session — so no disk state,
 /// no per-sid record, and nothing to garbage-collect. `Default` is the whole
@@ -680,7 +683,6 @@ fn source_written<S, F, Fut>(
     });
 }
 
-/// The notice to append to this tool response, if the author has an unreported break.
 /// The state of each checkout that this session writes, by its root. A session can write in a
 /// second checkout with the `workspace` argument, and a check of one says nothing of the other.
 #[derive(Default)]
@@ -692,17 +694,14 @@ impl BuildChecks {
         by_root.entry(canonical(root)).or_default().clone()
     }
 
-    /// One undelivered notice, which this call marks delivered. Its paths are relative, so it
-    /// names its checkout when the session wrote in more than one.
-    pub(crate) fn take_notice(&self) -> Option<String> {
-        let by_root = self.0.lock().ok()?;
-        let (root, notice) = by_root
-            .iter()
-            .find_map(|(root, slot)| Some((root, take_notice(&mut slot.lock().ok()?.state)?)))?;
-        Some(if by_root.len() > 1 {
-            format!("{notice}\nCheckout: {}", root.display())
-        } else {
-            notice
+    /// One notice to append to this tool response, if the author has an unreported break. Its
+    /// paths are relative and the session's project can be another checkout, so it names its own.
+    pub(crate) fn pending_notice(&self) -> Option<String> {
+        // A copy: a write that waits for `of` must not wait for a state that is in use.
+        let checks = self.0.lock().ok()?.clone();
+        checks.iter().find_map(|(root, slot)| {
+            let notice = take_notice(&mut slot.lock().ok()?.state)?;
+            Some(format!("{notice}\nCheckout: {}", root.display()))
         })
     }
 }
@@ -1353,7 +1352,18 @@ mod tests {
         assert_eq!(checked.len(), 2);
     }
 
-    /// The paths of a notice are relative, so with two checkouts it says which one it means.
+    /// The session's project can be another checkout than the one it wrote in.
+    #[test]
+    fn a_notice_names_its_checkout_also_when_it_is_the_only_one() {
+        let checks = BuildChecks::default();
+        checks.of(Path::new("/b")).lock().unwrap().state = BuildCheckState::Done {
+            my_break: Some("  src/lib.rs:1  broken".to_owned()),
+            delivered: false,
+        };
+        let notice = checks.pending_notice().unwrap();
+        assert!(notice.contains("Checkout: /b"), "{notice}");
+    }
+
     #[test]
     fn each_checkout_gives_its_own_notice_once_and_names_itself() {
         let checks = BuildChecks::default();
@@ -1364,11 +1374,11 @@ mod tests {
             };
         }
         for root in ["/a", "/b"] {
-            let notice = checks.take_notice().unwrap();
+            let notice = checks.pending_notice().unwrap();
             assert!(notice.contains(&format!("broken in {root}")), "{notice}");
             assert!(notice.contains(&format!("Checkout: {root}")), "{notice}");
         }
-        assert_eq!(checks.take_notice(), None);
+        assert_eq!(checks.pending_notice(), None);
     }
 
     // ---- the replay of a write the debounce window refused ----
