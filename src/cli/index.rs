@@ -80,7 +80,9 @@ fn derived_line(outcome: Option<&AutoDerivedSyncOutcome>, queued: bool) -> Optio
         Some(AutoDerivedSyncOutcome::Ran(report)) => return format_derived_summary(report),
         Some(AutoDerivedSyncOutcome::SkippedNotOptedIn) => return None,
         Some(AutoDerivedSyncOutcome::SkippedNotConfigured) => {
-            "no embedding model or vector store is configured".to_string()
+            "no embedder is available: none is configured, or it could not start (a warning on \
+             stderr then names the cause)"
+                .to_string()
         }
         Some(AutoDerivedSyncOutcome::SkippedAlreadyRunning) if queued => {
             "another sync is running; the next one is queued in the background".to_string()
@@ -318,7 +320,11 @@ mod derived_summary_tests {
         use AutoDerivedSyncOutcome::*;
         assert_eq!(derived_line(Some(&SkippedNotOptedIn), false), None);
         for (outcome, queued, says) in [
-            (Some(SkippedNotConfigured), false, "no embedding model"),
+            (
+                Some(SkippedNotConfigured),
+                false,
+                "no embedder is available",
+            ),
             (Some(SkippedAlreadyRunning), true, "queued"),
             (
                 Some(SkippedAlreadyRunning),

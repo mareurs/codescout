@@ -335,9 +335,11 @@ pub enum WhenBusy {
 enum OnDeadEmbedder {
     /// Try every pending chunk and name each failure: an explicit `reindex`.
     TryAll,
-    /// Stop at a failed dimension probe or at the first batch with no vector at all. A failed batch
-    /// is retried item by item with a backoff, so a sync that nobody watches would hold the vectors
-    /// lock for seconds per chunk. The chunks keep no marker, so the next sync takes them up.
+    /// Stop at a failed dimension probe, or at a batch with no vector when the embedder does not
+    /// answer a probe either: a sync that nobody watches would hold the vectors lock for the retries
+    /// and timeouts of every other batch. The chunks keep no marker, so the next sync takes them up.
+    /// A batch of texts that the embedder refuses does not stop it, or the chunks after them would
+    /// never get a vector.
     Stop,
 }
 
@@ -440,7 +442,7 @@ async fn embed_with_lock(
             // Per item processed, failed ones included.
             done = done.saturating_add(1);
         }
-        embedder_dead = stop_when_dead && unwritten.is_empty();
+        embedder_dead = stop_when_dead && unwritten.is_empty() && !svc.answers().await;
         let refused = flush_batch(
             store.as_ref(),
             &mut sidecar,
@@ -480,7 +482,7 @@ async fn embed_with_lock(
         report.errors.insert(
             0,
             format!(
-                "the embedder made no vector: stopped, and {left} chunk(s) wait for the next sync"
+                "the embedder does not answer: stopped, and {left} chunk(s) wait for the next sync"
             ),
         );
     }
@@ -532,8 +534,9 @@ async fn embed_with_lock(
 
 /// Embed the derived chunks of `project`'s checkout into its vector store.
 ///
-/// The order is the contract: read the derived index fresh, compose each chunk's input, open the
-/// store and the sidecar, take the markers of this store under `svc`'s model key, embed every
+/// The order is the contract: take the vectors lock, read the derived index fresh (a list read
+/// before the lock would drop, as stale, a chunk that the sync before this one embedded), compose
+/// each chunk's input, open the store and the sidecar, take the markers of this store under `svc`'s model key, embed every
 /// chunk whose marker does not hold its input hash (all of them when `reembed`), write per
 /// [`UPSERT_BATCH`] (store, then the batch's markers, then the vector cache), drop the vectors and
 /// markers of chunks that are gone, and publish a progress row with `scope = "derived"` for the
@@ -556,13 +559,12 @@ pub async fn run(
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("no derived vector store is configured"))?;
 
-    let (root, items) = read_embed_items(project).await?;
-
     // Acquire the single-flight vectors lock before opening `.codescout/derived.db.vectors` or
     // touching the vector store, and hold it until after `reindex_progress::clear`.
-    let lock_root = root.clone();
+    let lock_root = project.git_root.clone();
     let vectors_lock =
         tokio::task::spawn_blocking(move || -> anyhow::Result<Option<VectorsLock>> {
+            let lock_root = std::fs::canonicalize(&lock_root).unwrap_or(lock_root);
             let repo = match git2::Repository::open(&lock_root) {
                 Ok(repo) => repo,
                 Err(e) => {
@@ -587,6 +589,7 @@ pub async fn run(
         })
         .await??;
 
+    let (root, items) = read_embed_items(project).await?;
     embed_with_lock(
         factory.as_ref(),
         &root,
@@ -883,14 +886,14 @@ pub fn spawn_background_sync(root: &Path) -> bool {
     }
 }
 
-/// The command of a background worker for the checkout at `git_root`: null stdio, the checkout as
-/// its working directory (the caller's may be a folder that somebody removes), and [`detach`].
+/// The command of a background worker for the checkout at `git_root`: null stdio and [`detach`]. It
+/// keeps the caller's working directory: a relative path in the environment (`LIBRARIAN_DB`) means
+/// the same file for both.
 fn worker_command(exe: &Path, git_root: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("sync-derived-vectors")
         .arg("--project")
         .arg(git_root)
-        .current_dir(git_root)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -2679,25 +2682,20 @@ mod tests {
                     .unwrap()
             })
         };
-        // The waiter has its place once the queue file is locked.
+        // The waiter has its place once the queue file is locked. It opens the file first, and a
+        // look at the lock in between would take its place: so wait for the file, then a moment.
         let queue = fx
             .root
             .join(crate::librarian::derived::guard::VECTORS_QUEUE_LOCK_NAME);
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        loop {
-            let free = match std::fs::File::open(&queue) {
-                Ok(f) => f.try_lock_shared().is_ok(),
-                Err(_) => true,
-            };
-            if !free {
-                break;
-            }
+        while !queue.exists() {
             assert!(
                 std::time::Instant::now() < deadline,
                 "the second sync never waited"
             );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        tokio::time::sleep(Duration::from_millis(300)).await;
 
         // A write while one sync runs and one waits: its own sync has nothing to do.
         std::fs::write(
@@ -2784,8 +2782,8 @@ mod tests {
                 "precondition: {}",
                 down.chunks
             );
-            // One batch costs its grouped calls and one call per item; a failed probe costs itself.
-            let most = if learns_late { 1 } else { 2 * UPSERT_BATCH };
+            // The dimension probe; or the first group, the probe after it and that of the batch.
+            let most = if learns_late { 1 } else { 3 };
             assert!(
                 emb.embed_calls() <= most,
                 "{} calls to an embedder that is down",
@@ -2812,6 +2810,88 @@ mod tests {
         }
     }
 
+    // mutation: stop at a batch with no vector and ask the embedder nothing.
+    #[tokio::test]
+    async fn chunks_the_embedder_refuses_do_not_keep_the_later_ones_from_their_vectors() {
+        // `docs/ledger.md` sorts before `docs/notes.md`, and its entries fill more than a batch.
+        let emb = CountingEmbedder::new(8);
+        let fx = dim_fx_emb(
+            Arc::new(InMemoryDerivedStore::new()),
+            emb.clone(),
+            2 * UPSERT_BATCH,
+        );
+        emb.refuse("body of entry");
+        let project = plain(&fx.root);
+        let svc = fx.ctx.embedding.as_ref().unwrap();
+
+        let report = match run_incremental(&fx.ctx, &project, svc, WhenBusy::Skip)
+            .await
+            .unwrap()
+        {
+            AutoDerivedSyncOutcome::Ran(r) => r,
+            other => panic!("expected Ran, got {other:?}"),
+        };
+
+        assert!(
+            emb.seen().iter().any(|t| t.contains("beta paragraph")),
+            "the document after the refused ones is embedded"
+        );
+        assert!(
+            report.errors.len() > UPSERT_BATCH,
+            "precondition: a whole batch is refused: {}",
+            report.errors.len()
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .all(|e| e.contains("refuses this text")),
+            "the embedder answers, so nothing says that it does not: {:?}",
+            report.errors[0]
+        );
+    }
+
+    // mutation: read the checkout before the lock in `run`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_explicit_reindex_reads_the_checkout_after_it_has_the_lock() {
+        // It waits only `VECTORS_LOCK_WAIT`, so a loaded machine can make it give up: try again.
+        for _ in 0..10 {
+            let fx = Arc::new(fx());
+            let project = plain(&fx.root);
+            let repo = git2::Repository::open(&fx.root).unwrap();
+            let held = match try_acquire_vectors_lock(&repo, &fx.root, Duration::ZERO) {
+                VectorsLockAttempt::Acquired(lock) => lock,
+                other => panic!("free vectors lock should be acquired, got {other:?}"),
+            };
+            let explicit = {
+                let (fx, project) = (fx.clone(), project.clone());
+                tokio::spawn(async move {
+                    let svc = fx.ctx.embedding.as_ref().unwrap();
+                    run(&fx.ctx, &project, svc, false).await
+                })
+            };
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            std::fs::write(
+                fx.root.join("docs/late.md"),
+                "---\nkind: spec\nstatus: active\ntitle: Late\n---\n\nWritten while it waited.\n",
+            )
+            .unwrap();
+            drop(held);
+            if explicit.await.unwrap().is_err() {
+                continue;
+            }
+            assert!(
+                fx.emb
+                    .seen()
+                    .iter()
+                    .any(|t| t.contains("Written while it waited")),
+                "the list was read before the lock"
+            );
+            return;
+        }
+        panic!("the explicit reindex never got the lock");
+    }
+
     // mutation: stop an explicit reindex at the first batch with no vector.
     #[tokio::test]
     async fn an_explicit_reindex_tries_every_chunk_when_the_embedder_fails() {
@@ -2828,11 +2908,11 @@ mod tests {
 
     /// What the worker process sees, told by a script that `sh` finds in its working directory
     /// under the worker's first argument.
-    // mutation: drop `detach`, `process_group`, the close-on-exec marks, `current_dir`, or one of
-    // the null stdio streams in `worker_command`.
+    // mutation: drop `detach`, `process_group`, the close-on-exec marks, or one of the null stdio
+    // streams in `worker_command`.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_worker_inherits_no_file_no_group_and_no_folder_of_its_caller() {
+    fn a_worker_inherits_no_file_and_no_group_of_its_caller() {
         use std::os::fd::AsRawFd;
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -2845,21 +2925,20 @@ mod tests {
             file=closed; [ -e /proc/$$/fd/INHERITED ] && file=kept
             streams=$(for n in 0 1 2; do readlink /proc/$$/fd/$n; done | tr '\n' ' ')
             group=$(cut -d' ' -f5 /proc/$$/stat)
-            printf 'file=%s\npwd=%s\nstreams=%s\npid=%s group=%s\n' \
-                "$file" "$(pwd -P)" "$streams" $$ "$group" > "$2/seen"
+            printf 'file=%s\nstreams=%s\npid=%s group=%s\n' \
+                "$file" "$streams" $$ "$group" > "$2/seen"
         "#
         .replace("INHERITED", &inherited.to_string());
         std::fs::write(root.join("sync-derived-vectors"), script).unwrap();
 
-        let status = worker_command(Path::new("/bin/sh"), &root)
-            .status()
-            .unwrap();
+        let mut worker = worker_command(Path::new("/bin/sh"), &root);
+        assert_eq!(worker.get_current_dir(), None, "the caller's folder");
+        let status = worker.current_dir(&root).status().unwrap();
         // SAFETY: closes the copy made above.
         unsafe { libc::close(inherited) };
         assert!(status.success(), "{status:?}");
         let seen = std::fs::read_to_string(root.join("seen")).unwrap();
         assert!(seen.contains("file=closed"), "{seen}");
-        assert!(seen.contains(&format!("pwd={}", root.display())), "{seen}");
         assert!(seen.contains("/dev/null /dev/null /dev/null"), "{seen}");
         let last = seen.lines().last().unwrap();
         let (pid, group) = last

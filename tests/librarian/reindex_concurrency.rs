@@ -36,6 +36,10 @@ impl Embedder for ConcurrentEmbedder {
     }
 
     async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        // The probe the service sends after a failure, to tell a refused text from a dead embedder.
+        if !texts.iter().any(|text| text.contains("spec-")) {
+            return Ok(vec![vec![1.0, 0.0, 0.0, 0.0]; texts.len()]);
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(active, Ordering::SeqCst);

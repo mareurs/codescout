@@ -191,18 +191,22 @@ pub(crate) fn queue_for_vectors_lock(repo: &git2::Repository, root: &Path) -> Ve
     attempt
 }
 
+/// Open the lock file at `path`, made when missing and never truncated.
+fn open_vectors_lock_at(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+}
+
 /// Take the lock file at `path` and block until its holder lets go: a sync can hold it for many
 /// minutes, so the waiter sleeps in the kernel instead of polling.
 fn wait_for_vectors_lock_at(path: &Path) -> VectorsLockAttempt {
     let unavailable = |e: &std::io::Error| {
         VectorsLockAttempt::Unavailable(format!("the vectors lock failed: {}", e.kind()))
     };
-    let file = match std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(path)
-    {
+    let file = match open_vectors_lock_at(path) {
         Ok(file) => file,
         Err(e) => return unavailable(&e),
     };
@@ -216,12 +220,7 @@ fn wait_for_vectors_lock_at(path: &Path) -> VectorsLockAttempt {
 }
 
 fn try_acquire_vectors_lock_at(path: &Path, wait: Duration) -> VectorsLockAttempt {
-    let file = match std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(path)
-    {
+    let file = match open_vectors_lock_at(path) {
         Ok(file) => file,
         Err(e) => {
             return VectorsLockAttempt::Unavailable(format!(

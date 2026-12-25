@@ -93,9 +93,9 @@ fn no_vectors_hint(chunks: usize) -> String {
     ))
 }
 
-/// [`text_only_hint`] for a session with no embedder or no vector store.
-fn not_configured_hint() -> String {
-    text_only_hint("no embedding model or vector store is configured")
+/// [`text_only_hint`] for a session whose embedder is not configured or did not start.
+fn no_embedder_hint() -> String {
+    text_only_hint("no embedder is available: none is configured, or it could not start")
 }
 
 /// [`text_only_hint`] for a vector backend that could not be reached.
@@ -378,7 +378,7 @@ async fn discover_members(
                     Err(e) => return Err(e),
                 }
             } else {
-                text_only = Some(not_configured_hint());
+                text_only = Some(no_embedder_hint());
                 substring_topic(ctx, members, topic, a.include_archived).await?
             }
         }
@@ -430,7 +430,7 @@ async fn discover(
         return Ok((docs, capped, None));
     };
     let archived = (!a.include_archived).then(hidden_clause);
-    let mut text_only = not_configured_hint();
+    let mut text_only = no_embedder_hint();
 
     if let (Some(svc), Some(_)) = (&ctx.embedding, &ctx.derived_vectors) {
         let vec = svc.embedder.embed_query(topic).await?;

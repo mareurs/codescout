@@ -236,7 +236,7 @@ async fn without_a_derived_vector_store_the_topic_is_a_substring_over_the_index(
         .await
         .unwrap();
     assert!(included(&none).is_empty(), "{none}");
-    assert!(text_only(&none).contains("is configured"), "{none}");
+    assert!(text_only(&none).contains("no embedder"), "{none}");
     let beta = call(&derived, json!({"topic": "Beta", "max_tokens": 5000}))
         .await
         .unwrap();

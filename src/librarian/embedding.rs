@@ -5,7 +5,8 @@ use crate::librarian::vector_cache::{
 use anyhow::Result;
 use codescout_embed::Embedder;
 use futures::StreamExt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 /// Maximum number of single-chunk cache misses sent in one `Embedder::embed` batch call.
 // cap-class: NOT_A_CAP — embedder request sub-batch size; every item is still embedded and returned
@@ -15,6 +16,18 @@ pub(crate) const MAX_EMBED_BATCH: usize = 16;
 /// chosen to stay below llama-server's `--ubatch-size`.
 // cap-class: NOT_A_CAP — embedder request character sub-batch budget; every item is still embedded and returned
 pub(crate) const MAX_EMBED_BATCH_CHARS: usize = 12_000;
+
+/// How long [`EmbeddingService::answers`] waits. A request has its own retries and timeouts, which
+/// add up to minutes; an embedder that needs longer than this for a few words is not answering.
+const PROBE_LIMIT: Duration = Duration::from_secs(60);
+
+/// Holds the error after which the embedder did not answer a probe either; unset while it answers.
+type Gone = OnceLock<String>;
+
+/// The error of an item that was not sent because the embedder is gone, with the cause.
+fn not_sent(cause: &str) -> anyhow::Error {
+    anyhow::anyhow!("not sent, the embedder stopped answering: {cause}")
+}
 
 fn compose_artifact_text(title: Option<&str>, body: &str) -> String {
     format!("{}\n\n{}", title.unwrap_or(""), body)
@@ -242,7 +255,9 @@ impl EmbeddingService {
     /// [`MAX_EMBED_BATCH_CHARS`] total characters and sent via [`Embedder::embed`]. If a
     /// multi-item `embed` call fails or returns the wrong number of vectors, the sub-batch falls
     /// back item-by-item to [`Self::embed_document_one`] so one bad input never fails its
-    /// siblings. Oversized misses (`> budget_chars`) go through the segmented mean-pooling path
+    /// siblings. After each failure one probe ([`Self::answers`]) tells a bad input from an
+    /// embedder that is gone: when it is gone, no other item of the call is sent, because every
+    /// try would cost its retries and timeouts again. Oversized misses (`> budget_chars`) go through the segmented mean-pooling path
     /// unchanged. Every newly computed vector is staged in the vector cache identically to
     /// [`Self::embed_artifact_cached`].
     pub async fn embed_artifacts_batch_cached(
@@ -267,6 +282,8 @@ impl EmbeddingService {
         let mut blank_misses: Vec<Miss> = Vec::new();
         let mut oversized_misses: Vec<Miss> = Vec::new();
 
+        let gone = Gone::new();
+
         // A remote embedder reports 0 dimensions until its first successful response, and the
         // vector cache treats dim == 0 as a miss. Embed item 0 first so subsequent items in this
         // batch can still hit the cache once dimensions() is known.
@@ -276,11 +293,7 @@ impl EmbeddingService {
             let hash = embed_input_hash(title, body);
             let text = compose_artifact_text(title, body);
             let mut cache_failed = false;
-            let vector = if text.chars().count() <= self.budget_chars {
-                self.embed_document_one(&text).await
-            } else {
-                self.embed_segmented(&text).await
-            };
+            let vector = self.embed_unless_gone(&text, &gone).await;
             self.stage_in_cache(&hash, &vector, &mut cache_failed);
             results[0] = Some(CachedEmbed {
                 vector,
@@ -365,11 +378,13 @@ impl EmbeddingService {
         }
 
         let batch_stream = futures::stream::iter(batches)
-            .map(|batch| async move {
+            .map(|batch| {
+                let gone = &gone;
+                async move {
                 let mut out: Vec<BatchItemOut> = Vec::with_capacity(batch.len());
                 if batch.len() == 1 {
                     let miss = batch.into_iter().next().unwrap();
-                    let vector = self.embed_document_one(&miss.text).await;
+                    let vector = self.embed_unless_gone(&miss.text, gone).await;
                     out.push(BatchItemOut {
                         orig_idx: miss.orig_idx,
                         hash: miss.hash,
@@ -379,7 +394,14 @@ impl EmbeddingService {
                     return out;
                 }
                 let texts: Vec<&str> = batch.iter().map(|m| m.text.as_str()).collect();
-                match self.embedder.embed(&texts).await {
+                let embedded = match gone.get() {
+                        Some(cause) => Err(not_sent(cause)),
+                        None => self.embedder.embed(&texts).await,
+                    };
+                    if let Err(e) = &embedded {
+                        self.note_failure(gone, e).await;
+                    }
+                match embedded {
                     Ok(vecs) if vecs.len() == batch.len() => {
                         for (miss, v) in batch.into_iter().zip(vecs) {
                             out.push(BatchItemOut {
@@ -397,7 +419,7 @@ impl EmbeddingService {
                             "embedder returned mismatched vector count for batch; falling back item-by-item"
                         );
                         for miss in batch {
-                            let vector = self.embed_document_one(&miss.text).await;
+                            let vector = self.embed_unless_gone(&miss.text, gone).await;
                             out.push(BatchItemOut {
                                 orig_idx: miss.orig_idx,
                                 hash: miss.hash,
@@ -413,7 +435,7 @@ impl EmbeddingService {
                             "batched embed failed; falling back item-by-item"
                         );
                         for miss in batch {
-                            let vector = self.embed_document_one(&miss.text).await;
+                            let vector = self.embed_unless_gone(&miss.text, gone).await;
                             out.push(BatchItemOut {
                                 orig_idx: miss.orig_idx,
                                 hash: miss.hash,
@@ -424,6 +446,7 @@ impl EmbeddingService {
                     }
                 }
                 out
+                }
             })
             .buffer_unordered(self.concurrency);
         futures::pin_mut!(batch_stream);
@@ -448,7 +471,7 @@ impl EmbeddingService {
 
         for miss in oversized_misses {
             let mut cache_failed = miss.cache_failed;
-            let vector = self.embed_segmented(&miss.text).await;
+            let vector = self.embed_unless_gone(&miss.text, &gone).await;
             if let Some(hash) = miss.hash.as_deref() {
                 self.stage_in_cache(hash, &vector, &mut cache_failed);
             }
@@ -490,6 +513,37 @@ impl EmbeddingService {
         batch
             .pop()
             .ok_or_else(|| anyhow::anyhow!("embedder returned an empty batch for one input"))
+    }
+
+    /// Whether the embedder embeds a short text within [`PROBE_LIMIT`]: tells an input that it
+    /// refuses from an embedder that is down or hangs.
+    pub(crate) async fn answers(&self) -> bool {
+        let probe = self.embed_document_one("codescout embedder probe");
+        matches!(tokio::time::timeout(PROBE_LIMIT, probe).await, Ok(Ok(_)))
+    }
+
+    /// After the failed embed `e`: set `gone` when the embedder does not answer a probe either.
+    async fn note_failure(&self, gone: &Gone, e: &anyhow::Error) {
+        if gone.get().is_none() && !self.answers().await {
+            let _ = gone.set(format!("{e:#}"));
+        }
+    }
+
+    /// Embed one composed text, segmented when it is over the budget; with `gone` set, an error
+    /// and no request.
+    async fn embed_unless_gone(&self, text: &str, gone: &Gone) -> Result<Vec<f32>> {
+        if let Some(cause) = gone.get() {
+            return Err(not_sent(cause));
+        }
+        let vector = if text.chars().count() <= self.budget_chars {
+            self.embed_document_one(text).await
+        } else {
+            self.embed_segmented(text).await
+        };
+        if let Err(e) = &vector {
+            self.note_failure(gone, e).await;
+        }
+        vector
     }
 
     /// The width of the vectors this service makes. A remote embedder reports 0 until its first
@@ -575,6 +629,7 @@ pub(crate) mod test_support {
         learns_late: bool,
         learned: AtomicBool,
         failing: AtomicBool,
+        refused: Mutex<Option<&'static str>>,
         embed_invocations: AtomicUsize,
         seen: Mutex<Vec<String>>,
     }
@@ -588,6 +643,7 @@ pub(crate) mod test_support {
                 learns_late,
                 learned: AtomicBool::new(false),
                 failing: AtomicBool::new(false),
+                refused: Mutex::new(None),
                 embed_invocations: AtomicUsize::new(0),
                 seen: Mutex::new(Vec::new()),
             })
@@ -615,6 +671,11 @@ pub(crate) mod test_support {
 
         pub(crate) fn set_failing(&self, on: bool) {
             self.failing.store(on, Ordering::SeqCst);
+        }
+
+        /// Refuse every request that holds a text with `part` in it; answer the others.
+        pub(crate) fn refuse(&self, part: &'static str) {
+            *self.refused.lock() = Some(part);
         }
 
         /// Texts embedded. A failed call records nothing.
@@ -649,6 +710,12 @@ pub(crate) mod test_support {
                 !self.failing.load(Ordering::SeqCst),
                 "the counting embedder is set to fail"
             );
+            if let Some(part) = *self.refused.lock() {
+                anyhow::ensure!(
+                    !texts.iter().any(|t| t.contains(part)),
+                    "the counting embedder refuses this text"
+                );
+            }
             let mut out = Vec::with_capacity(texts.len());
             for t in texts {
                 self.seen.lock().push((*t).to_owned());
@@ -1640,8 +1707,8 @@ mod tests {
         assert!(out[0].vector.is_ok(), "sibling 0 must succeed");
         assert!(out[1].vector.is_err(), "poison item must fail");
         assert!(out[2].vector.is_ok(), "sibling 2 must succeed");
-        // 1 failed batch + 3 single-item fallbacks = 4 calls.
-        assert_eq!(emb.calls.load(Ordering::SeqCst), 4);
+        // 1 failed batch + 3 single-item fallbacks, and a probe after each of the 2 failures.
+        assert_eq!(emb.calls.load(Ordering::SeqCst), 6);
 
         // Case 2: wrong vector count on multi-item response triggers item-by-item fallback.
         let emb2 = Arc::new(RejectPoison {
@@ -1655,6 +1722,26 @@ mod tests {
         assert!(out2[0].vector.is_ok());
         assert!(out2[1].vector.is_ok());
         assert_eq!(emb2.calls.load(Ordering::SeqCst), 3);
+    }
+
+    // mutation: do not probe after a failure, or go on with the items after a failed probe.
+    #[tokio::test]
+    async fn batch_cached_sends_nothing_more_to_an_embedder_that_is_gone() {
+        let emb = CountingEmbedder::new(4);
+        let svc = EmbeddingService::with_budget(emb.clone(), 50);
+        emb.set_failing(true);
+        let oversized = "word ".repeat(30);
+        let mut bodies: Vec<String> = (0..40).map(|i| format!("text {i}")).collect();
+        bodies.extend([oversized.clone(), oversized, " ".to_string()]);
+        let items: Vec<(Option<&str>, &str)> = bodies.iter().map(|b| (None, b.as_str())).collect();
+
+        let out = svc.embed_artifacts_batch_cached(&items, true).await;
+
+        for c in &out {
+            let e = c.vector.as_ref().unwrap_err().to_string();
+            assert!(e.contains("is set to fail"), "names the cause: {e}");
+        }
+        assert_eq!(emb.embed_calls(), 2, "the first batch and one probe");
     }
 
     #[tokio::test]
