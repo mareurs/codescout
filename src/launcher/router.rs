@@ -170,6 +170,13 @@ impl Router {
         self.initialize.as_ref()?["params"]["clientInfo"]["name"].as_str()
     }
 
+    /// Whether the client sent its `initialize` and has the answer.
+    pub fn initialize_answered(&self) -> bool {
+        self.initialize
+            .as_ref()
+            .is_some_and(|asked| !self.client_open.contains(&asked["id"]))
+    }
+
     /// Whether the client said `notifications/initialized`.
     pub fn initialized(&self) -> bool {
         self.initialized.is_some()
@@ -1075,7 +1082,11 @@ mod tests {
         let mut router = Router::new();
         assert_eq!(router.client_name(), None);
         assert_eq!(router.greet_next(), []);
+        assert!(!router.initialize_answered());
         client(&mut router, INIT);
+        assert!(!router.initialize_answered());
+        current(&mut router, INIT_ANSWER);
+        assert!(router.initialize_answered());
         assert_eq!(router.client_name(), Some("claude-code"));
         assert!(!router.initialized());
         client(&mut router, SAID_INITIALIZED);
