@@ -53,3 +53,7 @@ The pin to the workspace's own root is treated as no pin. A pin to any other reg
 **Known?** No open issue states this. Related, different symptoms: `docs/issues/archive/2026-09-28-a-pinned-write-lifts-a-read-only-activation-for-every-caller.md`, `docs/issues/archive/2026-07-10-memory-cross-embed-ignores-workspace-pin.md`, and open `docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md`. Albert did not compare them line by line.
 
 **Idea:** Resolve a pin by canonical path against the registered roots, including the workspace root. If a pin cannot be honoured, refuse and name the root that would have been used, not a silent fallback.
+
+## Now
+
+**Not reproduced on 2026-12-25** (installed build of `bf4a102c7`, a fresh server over stdio, no other caller). With another project active, `tree` with the pin `<repo>`, `tree` with `<repo>/`, `symbols` and `grep` pinned to the home root all answered from the home root; the unpinned `tree` answered from the active project. Tried with three active projects: `tests/fixtures/rust-library` (language rust) and two fixture folders for which the activation named no language, the state of the report. This is the second re-check with this result. Candidate for closing.
