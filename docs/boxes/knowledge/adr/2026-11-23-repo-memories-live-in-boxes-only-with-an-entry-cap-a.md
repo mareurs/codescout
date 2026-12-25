@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: superseded
+status: adopted
 title: Repo memories live in boxes only, with an entry cap, a duplicate check at write time and delivery at the edit
 closed: 2026-12-21
 confidence: med
@@ -10,9 +10,10 @@ log:
 - '2026-11-23 proposed created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
 - '2026-12-08 edited:revisit_by codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 - '2026-12-21 proposed -> superseded codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
+- '2026-12-25 superseded -> adopted codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 revisit_by: 2027-01-15
 source: architecture session 2026-11-23 (Snow Lion + reconnaissance), memory-architecture-session-log F-1 to F-4
-status_since: 2026-12-21
+status_since: 2026-12-25
 ---
 
 **Decision:** Repo-wide memory lives in the boxes, apart from the seven map topics of `.codescout/memories/` (`architecture`, `conventions`, `development-commands`, `domain-glossary`, `gotchas`, `onboarding`, `project-overview`), which stay as product surface for every project. A memory is an entry of a box. A box may cap the size of its entries (`entry_cap`, opt-in, no default; the `laws` box declares 8192 B), and a project may cap its shared topics (`[memory] topic_cap_bytes`, opt-in). An entry over the cap becomes an index entry with child entries. A write shows the agent its contract (box, kind, bytes against the cap) and the entries that may already hold what it writes. The server delivers the entries anchored at a file when a tool reads or edits that file, once per session. The other memory topics moved into `knowledge/reference` and `runtime/work-streams` on 2026-12-14 (P2).
@@ -197,6 +198,6 @@ The steps, ordered by gain against risk:
 
 ## Closed
 
-**Superseded by:** [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]] (storage and organization, Variant A: unified `memories/` box on one core `memory` type).
+**Adopted as:** [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]] (storage and organization, Variant A: unified `memories/` box on one core `memory` type; S1, S1.5, and P2 were built and shipped from this proposal). Status corrected from `superseded` to `adopted` on 2026-12-25 to match the `adr` proposal lifecycle (`proposed` -> `adopted` or `dropped`).
 
 The decoupled S2 delivery-at-edit experiment continues unchanged, carried verbatim into [[2026-12-21-s2-experiment-anchored-box-entries-arrive-at-the-edit]]. All history and amendments above are preserved as recorded.

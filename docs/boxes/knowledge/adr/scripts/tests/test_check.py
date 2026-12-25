@@ -458,6 +458,9 @@ def test_f9_the_deleted_note_must_name_the_same_path(verb):
         "docs/research/evidence/run1/out.txt",
         "docs/trackers/ecc-integration/evidence/a.md",
         ".codescout/audit/ripper-1.jsonl",
+        "docs/boxes/quality/probes/files/run/out.json",
+        "docs/issues/archive/2026-09-01-old.md",
+        "docs/trackers/archive/old-log.md",
         "docs/evals/data/run/result.json",
         "some/dir/log.jsonl",
         "CHANGELOG.md",
@@ -465,6 +468,18 @@ def test_f9_the_deleted_note_must_name_the_same_path(verb):
 )
 def test_f9_recorded_evidence_is_not_scanned(verb, path):
     assert run(verb, [], {path: f"see {OLD}\n"}) == []
+
+
+def test_f8_a_not_citations_file_is_skipped(verb):
+    old = doc("2026-11-01-old", status="superseded", body="**Superseded by:** [[n]]\n")
+    path = "scripts/baseline.txt"
+    verb.NOT_CITATIONS = (*verb.NOT_CITATIONS, path)
+    assert run(verb, [old], {path: "see [[2026-11-01-old]]\n"}) == []
+
+
+def test_f9_an_audit_doc_refs_ignore_directive_is_not_a_citation(verb):
+    text = f"<!-- audit-doc-refs:ignore-refs `{OLD}` — deleted -->\n"
+    assert run(verb, [], {"docs/boxes/runtime/probes/p.md": text}) == []
 
 
 def test_f9_a_markdown_file_under_evals_data_is_scanned(verb):

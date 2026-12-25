@@ -25,9 +25,11 @@ Findings:
   - F10 (note) two decisions in force with the same anchor target.
 
 Evidence, never scanned: tracked files under `docs/research/evidence/`,
-`docs/trackers/ecc-integration/evidence/` and `.codescout/audit/`, files ending in `.jsonl`,
-`CHANGELOG.md`, and files under `docs/evals/data/` that do not end in `.md`. F8 and F9 also skip this
-box's own folder and files over 2 MB, binary files and `NOT_CITATIONS`.
+`docs/trackers/ecc-integration/evidence/`, `.codescout/audit/`, `docs/boxes/quality/probes/files/`,
+`docs/issues/archive/` and `docs/trackers/archive/`, files ending in `.jsonl`, `CHANGELOG.md`, and
+files under `docs/evals/data/` that do not end in `.md`. F8 and F9 also skip this box's own folder
+and files over 2 MB, binary files and `NOT_CITATIONS`; F9 ignores `<!-- audit-doc-refs:ignore-refs`
+suppression directives.
 
 The entries are those of one `codescout box <this box> list --all --json`, the archived ones left out;
 their text is read from disk. An entry file that does not parse is reported by the core `check`.
@@ -58,6 +60,9 @@ EVIDENCE_PREFIXES = (
     "docs/research/evidence/",
     "docs/trackers/ecc-integration/evidence/",
     ".codescout/audit/",
+    "docs/boxes/quality/probes/files/",
+    "docs/issues/archive/",
+    "docs/trackers/archive/",
 )
 EVIDENCE_SUFFIXES = (".jsonl",)
 EVIDENCE_FILES = ("CHANGELOG.md",)
@@ -71,20 +76,24 @@ LINE_LIMIT = re.compile(r"Anchor line limit: (\d+)\.")
 FRONTMATTER = re.compile(r"---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)", re.S | re.M)
 REVISIT_BY = re.compile(r"(?m)^revisit_by:(.*)$")
 
-# Files that name `docs/adrs/` paths on purpose, as a fixture or a pattern and not as a citation.
+# Files that name old `docs/adrs/` or ended-ADR paths on purpose, as a fixture, baseline,
+# migration/supersession plan, or closed historical record, and not as a live citation.
 NOT_CITATIONS = (
     # A test fixture: the path of a referencing document in a severity table; the file cites no ADR.
     "src/librarian/tools/audit_doc_refs/resolver.rs",
-    # The migration record names the old paths on purpose.
+    # Machine-read CI baseline of known `audit-doc-refs` findings (`<file>\t<reference>`).
+    "scripts/audit-doc-refs-baseline.txt",
+    # Migration and supersession plans that name the old or superseded ADR paths on purpose.
     "docs/superpowers/specs/2026-11-23-adr-box-design.md",
     "docs/superpowers/plans/2026-11-23-adr-box.md",
+    "docs/superpowers/plans/2026-12-02-artifact-identity-plan-e8-2-the-live-readers-drop-the-catalog.md",
     # The tests of this check plant old `docs/adrs/` paths as fixtures.
     "docs/boxes/knowledge/adr/scripts/tests/test_check.py",
+    # Closed historical bug records about ended ADRs (their own resolutions record the supersession).
+    "docs/issues/2026-10-16-artifact-id-adr-promises-full-fidelity-on-any-developer-machine.md",
+    "docs/boxes/quality/bugs/2026-11-23-the-artifact-vec-v2-dimension-rebuild-warns-about-every.md",
     # Recorded output names the path as output: the paths sit inside fenced blocks of tool
-    # output captured at a date (a doc-ref audit count, an `edit_file` repro, a usage.db row
-    # dump). The one prose citation of the first file is in the deleted form.
-    "docs/issues/archive/2026-08-06-audit-doc-refs-misreads-symbol-paths-as-files.md",
-    "docs/issues/archive/2026-09-03-librarian-guard-refuses-text-grammar-while-promising-it-works.md",
+    # output captured at a date (a usage.db row dump).
     "docs/research/2026-11-11-usage-stats-latency.md",
     # Recorded model output names the path as output: eval review runs that
     # `check_reviews.py score` reads back as scoring input.
@@ -445,7 +454,7 @@ def _scan_findings(docs, tracked, read, root):
     found = []
     skip = set(NOT_CITATIONS)
     for path in sorted(tracked):
-        if is_evidence(path) or path.startswith(box + "/"):
+        if is_evidence(path) or path.startswith(box + "/") or path in skip:
             continue
         text = read(os.path.join(root, path))
         if text is None or len(text) > MAX_BYTES:
@@ -455,11 +464,14 @@ def _scan_findings(docs, tracked, read, root):
                 found.append(_finding(
                     "F8", path, f"cites {key}, which is ended: point it at the successor or the convention",
                 ))
-        if path in skip or "adrs/" not in text:
+        if "adrs/" not in text:
             continue
         cited = []
         for match in OLD_ADR.finditer(text):
             if text.endswith("git log --all -- ", 0, match.start()):
+                continue
+            line_start = text.rfind("\n", 0, match.start()) + 1
+            if text[line_start:match.start()].lstrip().startswith("<!-- audit-doc-refs:ignore-refs"):
                 continue
             note = DELETED_NOTE.match(text, match.end())
             if note and note.group(1) == match.group(0):
