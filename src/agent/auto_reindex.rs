@@ -162,6 +162,7 @@ async fn scope_needs_confirmation(
 /// scope guard: a scope that needs confirmation ends the task for the session, because the sync would
 /// embed everything new in it and nobody is here to confirm. `lock_dir` is the test seam of
 /// `begin_project_sync`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn debounced_reindex<F, Fut>(
     agent: Agent,
     slot: Arc<Mutex<AutoReindexState>>,
@@ -172,6 +173,29 @@ pub(crate) async fn debounced_reindex<F, Fut>(
 ) where
     F: Fn(PathBuf, String, bool, Vec<String>) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<(crate::retrieval::sync::SyncReport, String)>>,
+{
+    debounced_reindex_with_derived(agent, slot, target, env, lock_dir, sync, |_root| async {
+        Ok(())
+    })
+    .await;
+}
+
+/// [`debounced_reindex`] with a best-effort derived-vector sync callback that runs after each
+/// successful code sync. A failure in `sync_derived` is logged and never fails the code sync or
+/// re-dirties files.
+pub(crate) async fn debounced_reindex_with_derived<F, Fut, D, DFut>(
+    agent: Agent,
+    slot: Arc<Mutex<AutoReindexState>>,
+    target: ReindexTarget,
+    env: AutoReindexEnv,
+    lock_dir: Option<PathBuf>,
+    sync: F,
+    sync_derived: D,
+) where
+    F: Fn(PathBuf, String, bool, Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<(crate::retrieval::sync::SyncReport, String)>>,
+    D: Fn(PathBuf) -> DFut,
+    DFut: std::future::Future<Output = anyhow::Result<()>>,
 {
     let mut busy = 0u32;
     let mut index_ignores = None;
@@ -273,7 +297,16 @@ pub(crate) async fn debounced_reindex<F, Fut>(
                     return;
                 }
             }
-            None => busy = 0,
+            None => {
+                busy = 0;
+                if let Err(e) = sync_derived(target.root.clone()).await {
+                    tracing::warn!(
+                        root = %target.root.display(),
+                        error = %format!("{e:#}"),
+                        "auto re-index derived-vector sync failed"
+                    );
+                }
+            }
         }
     }
 }
@@ -566,6 +599,76 @@ mod tests {
         assert!(
             !timer_runs(&f),
             "the timer ends, so the next write starts a new task"
+        );
+    }
+
+    // mutation: drop the `sync_derived` call in `debounced_reindex_with_derived`, or propagate its
+    // error into `IndexingState::Failed` / re-dirty files.
+    #[tokio::test(start_paused = true)]
+    async fn derived_sync_runs_after_successful_code_sync_and_ignores_derived_error() {
+        let f = fixture(&["docs/notes.md"]).await;
+        let code_calls = f.calls.clone();
+        let derived_roots = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        let derived_roots_cb = derived_roots.clone();
+        debounced_reindex_with_derived(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| {
+                code_calls.fetch_add(1, Ordering::SeqCst);
+                async { Ok((crate::retrieval::sync::SyncReport::default(), String::new())) }
+            },
+            move |root| {
+                derived_roots_cb.lock().unwrap().push(root);
+                async { Err(anyhow::anyhow!("derived embedder offline")) }
+            },
+        )
+        .await;
+        assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            *derived_roots.lock().unwrap(),
+            vec![f.target.root.clone()],
+            "derived sync must run for the checkout root after a successful code sync"
+        );
+        assert!(
+            matches!(
+                *f.agent.indexing.lock().unwrap(),
+                IndexingState::Done { .. }
+            ),
+            "a derived sync error must not mark the code sync Failed"
+        );
+        assert!(
+            f.target.dirty.lock().unwrap().is_empty(),
+            "a derived sync error must not re-dirty files"
+        );
+        assert!(!timer_runs(&f));
+    }
+
+    // mutation: run `sync_derived` even when the code sync fails.
+    #[tokio::test(start_paused = true)]
+    async fn derived_sync_does_not_run_when_code_sync_fails() {
+        let f = fixture(&["docs/notes.md"]).await;
+        let derived_calls = Arc::new(AtomicUsize::new(0));
+        let derived_calls_cb = derived_calls.clone();
+        debounced_reindex_with_derived(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| async { Err(anyhow::anyhow!("code embedder down")) },
+            move |_root| {
+                derived_calls_cb.fetch_add(1, Ordering::SeqCst);
+                async { Ok(()) }
+            },
+        )
+        .await;
+        assert_eq!(
+            derived_calls.load(Ordering::SeqCst),
+            0,
+            "derived sync must not run when code sync fails"
         );
     }
 

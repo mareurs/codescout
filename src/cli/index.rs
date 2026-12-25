@@ -15,6 +15,24 @@ pub async fn index_project_on(
     force: bool,
     backend: VectorBackend,
 ) -> anyhow::Result<String> {
+    index_project_on_with(root, force, backend, |r| async move {
+        crate::librarian::tools::reindex_derived::sync_checkout_from_env(&r).await
+    })
+    .await
+}
+
+async fn index_project_on_with<F, Fut>(
+    root: &Path,
+    force: bool,
+    backend: VectorBackend,
+    derived_sync: F,
+) -> anyhow::Result<String>
+where
+    F: FnOnce(std::path::PathBuf) -> Fut,
+    Fut: std::future::Future<
+        Output = Option<crate::librarian::tools::reindex_derived::AutoDerivedSyncOutcome>,
+    >,
+{
     // Resolve project_id via Agent activation, then drive the retrieval-stack sync directly.
     let agent = crate::agent::Agent::new(Some(root.to_path_buf())).await?;
     let (project_id, ignore_patterns) = agent
@@ -39,7 +57,34 @@ pub async fn index_project_on(
         backend,
     )
     .await?;
-    Ok(format!("{report}{suffix}"))
+    let mut out = format!("{report}{suffix}");
+    if let Some(crate::librarian::tools::reindex_derived::AutoDerivedSyncOutcome::Ran(derived)) =
+        derived_sync(root.to_path_buf()).await
+    {
+        if let Some(line) = format_derived_summary(&derived) {
+            out.push('\n');
+            out.push_str(&line);
+        }
+    }
+    Ok(out)
+}
+
+/// Concise summary line appended to `codescout index` output when derived vectors processed chunks,
+/// removed stale vectors, or recorded errors.
+fn format_derived_summary(
+    report: &crate::librarian::tools::reindex_derived::DerivedEmbedReport,
+) -> Option<String> {
+    if report.chunks == 0 && report.removed == 0 && report.errors.is_empty() {
+        return None;
+    }
+    let mut line = format!(
+        "Derived vectors: {} embedded, {} cached, {} up-to-date, {} removed",
+        report.embedded, report.from_cache, report.up_to_date, report.removed
+    );
+    if !report.errors.is_empty() {
+        line.push_str(&format!(", {} error(s)", report.errors.len()));
+    }
+    Some(line)
 }
 
 /// What the scope check of a build decided.
@@ -174,6 +219,106 @@ mod tests {
             state.dirty_paths.contains(&"src/a.rs".to_string()),
             "src/a.rs is not in main's index, so it is dirty: {:?}",
             state.dirty_paths
+        );
+    }
+
+    // mutation: fail `index_project_on` when derived sync returns `None`/skips, or drop the
+    // summary line when derived sync ran with `chunks > 0`.
+    #[tokio::test]
+    async fn cli_index_runs_best_effort_derived_sync_without_failing_code_index() {
+        use crate::librarian::tools::reindex_derived::{
+            AutoDerivedSyncOutcome, DerivedEmbedReport,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap().join("empty");
+        crate::librarian::derived::testkit::committed_checkout(
+            &root,
+            &[(".codescout/project.toml", &project_toml("empty-idx"))],
+        );
+
+        // Non-opted-in checkout via production `index_project_on` skips cleanly and creates no
+        // derived db or vectors sidecar.
+        let plain_out = index_project_on(&root, false, VectorBackend::SqliteVec)
+            .await
+            .expect("non-opted-in index_project_on must succeed");
+        assert!(
+            !plain_out.contains("Derived vectors:"),
+            "non-opted-in checkout must not print derived summary: {plain_out}"
+        );
+        assert!(!root.join(".codescout/derived.db").exists());
+        assert!(!root.join(".codescout/derived.db.vectors").exists());
+
+        // Derived sync failure (`None`) never fails `index_project_on_with`.
+        let err_out =
+            index_project_on_with(&root, false, VectorBackend::SqliteVec, |_r| async { None })
+                .await
+                .expect("derived sync error must not fail code indexing");
+        assert!(!err_out.contains("Derived vectors:"), "{err_out}");
+
+        // Derived sync that ran over chunks appends the summary line.
+        let ran_out = index_project_on_with(&root, false, VectorBackend::SqliteVec, |_r| async {
+            Some(AutoDerivedSyncOutcome::Ran(DerivedEmbedReport {
+                chunks: 5,
+                embedded: 3,
+                from_cache: 1,
+                up_to_date: 1,
+                removed: 2,
+                errors: vec!["one warning".into()],
+                ..DerivedEmbedReport::default()
+            }))
+        })
+        .await
+        .expect("index_project_on_with with derived report must succeed");
+        assert!(
+            ran_out.contains(
+                "\nDerived vectors: 3 embedded, 1 cached, 1 up-to-date, 2 removed, 1 error(s)"
+            ),
+            "expected derived summary line in output: {ran_out}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod derived_summary_tests {
+    use super::*;
+    use crate::librarian::tools::reindex_derived::DerivedEmbedReport;
+
+    // mutation: emit a summary line when `chunks == 0` or omit the error count when `errors` is
+    // non-empty.
+    #[test]
+    fn format_derived_summary_handles_empty_clean_and_error_reports() {
+        assert_eq!(format_derived_summary(&DerivedEmbedReport::default()), None);
+
+        let clean = DerivedEmbedReport {
+            chunks: 4,
+            embedded: 2,
+            from_cache: 1,
+            up_to_date: 1,
+            removed: 0,
+            ..DerivedEmbedReport::default()
+        };
+        assert_eq!(
+            format_derived_summary(&clean).as_deref(),
+            Some("Derived vectors: 2 embedded, 1 cached, 1 up-to-date, 0 removed")
+        );
+
+        let with_errs = DerivedEmbedReport {
+            errors: vec!["boom".into(), "pow".into()],
+            ..clean
+        };
+        assert_eq!(
+            format_derived_summary(&with_errs).as_deref(),
+            Some("Derived vectors: 2 embedded, 1 cached, 1 up-to-date, 0 removed, 2 error(s)")
+        );
+
+        let removals_only = DerivedEmbedReport {
+            removed: 2,
+            ..DerivedEmbedReport::default()
+        };
+        assert_eq!(
+            format_derived_summary(&removals_only).as_deref(),
+            Some("Derived vectors: 0 embedded, 0 cached, 0 up-to-date, 2 removed")
         );
     }
 }

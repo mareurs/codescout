@@ -379,6 +379,15 @@ enum Commands {
     #[command(hide = true)]
     ConceptReplay(codescout::cli::concept_replay::ConceptReplayArgs),
 
+    /// Incrementally sync derived vectors for one opted-in checkout (internal — spawned
+    /// automatically after CLI writes).
+    #[command(hide = true)]
+    SyncDerivedVectors {
+        /// Checkout root path to sync
+        #[arg(long)]
+        project: std::path::PathBuf,
+    },
+
     /// Run a Python script in the project's own Python environment, where `from codescout import
     /// doc` calls the `doc` actions as functions (the module is embedded in this binary).
     ///
@@ -902,6 +911,10 @@ async fn run_main() -> Result<()> {
         Commands::ConceptReplay(args) => {
             codescout::cli::concept_replay::run(args).await?;
         }
+        Commands::SyncDerivedVectors { project } => {
+            let _ = codescout::librarian::tools::reindex_derived::sync_checkout_from_env(&project)
+                .await;
+        }
         Commands::Py(args) => {
             codescout::cli::py::run(args).await?;
         }
@@ -1246,6 +1259,37 @@ mod tests {
         assert_eq!(
             kind(&["codescout", "call", "--client", "help"]),
             Some(ErrorKind::MissingRequiredArgument)
+        );
+    }
+
+    // mutation: remove `#[command(hide = true)]` from `SyncDerivedVectors` or drop `--project`.
+    #[test]
+    fn sync_derived_vectors_subcommand_parses_and_stays_hidden_from_help() {
+        use clap::CommandFactory;
+        let parsed = cli_from(
+            [
+                "codescout",
+                "sync-derived-vectors",
+                "--project",
+                "/tmp/proj",
+            ]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .collect(),
+        )
+        .expect("sync-derived-vectors --project <dir> must parse");
+        match parsed.command {
+            super::Commands::SyncDerivedVectors { project } => {
+                assert_eq!(project, std::path::PathBuf::from("/tmp/proj"));
+            }
+            _ => panic!("expected SyncDerivedVectors"),
+        }
+
+        let mut cmd = super::Cli::command();
+        let top_help = cmd.render_long_help().to_string();
+        assert!(
+            !top_help.contains("sync-derived-vectors"),
+            "hidden subcommand must not appear in codescout --help:\n{top_help}"
         );
     }
 }

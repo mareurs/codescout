@@ -357,6 +357,171 @@ async fn an_umbrella_topic_with_every_vector_backend_unreachable_is_a_substring_
     }
 }
 
+/// On an opted-in checkout whose derived vector store is reachable but holds 0 of N embedded
+/// chunks (`page.items.is_empty() && page.embedded == 0 && page.chunks > 0`), `context(topic=…)`
+/// falls back to the lexical `topic_filter` over the derived index instead of returning an empty
+/// pack.
+// mutation: remove the `page.items.is_empty() && page.embedded == 0 && page.chunks > 0` arm in
+// `discover`.
+#[tokio::test]
+async fn zero_embedded_chunks_falls_back_to_topic_filter_on_single_checkout() {
+    let doc = |t: &str| md("spec", "active", t, "");
+    // Empty vector store: 0 of N chunks embedded, store is reachable.
+    let fx = fx(
+        &[("docs/a.md", &doc("Alpha")), ("docs/b.md", &doc("Beta"))],
+        &[],
+    )
+    .await;
+
+    let beta = call(&fx.ctx, json!({"topic": "Beta", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert_eq!(included(&beta), [id_at(&fx.root, "docs/b.md")], "{beta}");
+
+    let none = call(&fx.ctx, json!({"topic": TOPIC, "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert!(included(&none).is_empty(), "{none}");
+}
+
+/// At scope `umbrella`, when every answering member has 0 of N chunks embedded
+/// (`page.items.is_empty() && page.embedded == 0 && page.chunks > 0`), `context(topic=…)` falls
+/// back to `substring_topic` over the members' derived indexes.
+// mutation: remove the `page.items.is_empty() && page.embedded == 0 && page.chunks > 0` arm in
+// `discover_members`.
+#[tokio::test]
+async fn zero_embedded_chunks_falls_back_to_substring_topic_on_umbrella() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let doc = |t: &str| md("spec", "active", t, "");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/a.md", &doc("Umbrella Alpha"))],
+    );
+    let beta = member(
+        &base,
+        "beta",
+        "beta",
+        &[("docs/b.md", &doc("Umbrella Beta"))],
+    );
+    let empty_store: Arc<dyn DerivedVectorStore> = Arc::new(InMemoryDerivedStore::new());
+    let mut ctx = members_only_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
+    ctx.embedding = Some(embedding());
+    ctx.derived_vectors = Some(Arc::new(InMemoryDerivedFactory::new(empty_store)));
+
+    let v = call(
+        &ctx,
+        json!({"scope": "umbrella", "topic": "Beta", "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+    let text = markdown_of(&v);
+    assert!(text.contains("Umbrella Beta"), "{v}");
+    assert!(!text.contains("Umbrella Alpha"), "{v}");
+}
+
+/// Control invariant: when `page.embedded > 0` and semantic search returns 0 items (e.g. the
+/// embedded document is archived/filtered out), `context(topic=…)` must NOT fall back to the
+/// lexical `topic_filter` / `substring_topic` path.
+// mutation: drop `&& page.embedded == 0` so any empty semantic page triggers substring fallback.
+#[tokio::test]
+async fn embedded_nonzero_with_zero_semantic_hits_does_not_trigger_substring_fallback() {
+    use crate::librarian::derived::vectors;
+
+    let archived_doc = md("spec", "archived", "Archived", "");
+    let active_beta = md("spec", "active", "Beta", "");
+
+    // Single-checkout control: `docs/archived.md` is embedded and marked (`embedded == 1 > 0`),
+    // while `docs/beta.md` is active with title "Beta" and has no vector. `hidden_clause` filters
+    // out `docs/archived.md`, yielding `page.items.is_empty()` with `page.embedded == 1`.
+    let store = InMemoryDerivedStore::new();
+    let store_id = store.store_id();
+    let fx = fx_with(
+        &[
+            ("docs/archived.md", &archived_doc),
+            ("docs/beta.md", &active_beta),
+        ],
+        &[("docs/archived.md", 0.1)],
+        store,
+    )
+    .await;
+    let archived_ids = chunk_ids(&fx.root, "docs/archived.md");
+    assert!(!archived_ids.is_empty());
+    let rows: Vec<(String, String)> = archived_ids
+        .into_iter()
+        .map(|id| (id, "hash".to_string()))
+        .collect();
+    let svc = embedding();
+    let model_key = svc.model_key().map_or("", |k| k.as_str());
+    {
+        let mut conn = vectors::open_in(&fx.root).unwrap();
+        vectors::record(&mut conn, &store_id, model_key, &rows).unwrap();
+    }
+
+    let v = call(&fx.ctx, json!({"topic": "Beta", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert!(
+        included(&v).is_empty(),
+        "embedded > 0 with 0 semantic hits must not fall back to lexical topic_filter: {v}"
+    );
+
+    // Umbrella control: `alpha` has an embedded archived doc (`embedded == 1 > 0`), `beta` has an
+    // active doc titled "Umbrella Beta" with no vector.
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/archived.md", &archived_doc)],
+    );
+    let beta = member(
+        &base,
+        "beta",
+        "beta",
+        &[("docs/b.md", &md("spec", "active", "Umbrella Beta", ""))],
+    );
+    let umbrella_store = Arc::new(InMemoryDerivedStore::new());
+    let u_store_id = umbrella_store.store_id();
+    let alpha_ids = chunk_ids(&alpha, "docs/archived.md");
+    let vec = near(0.1);
+    let items: Vec<DerivedVector<'_>> = alpha_ids
+        .iter()
+        .map(|id| DerivedVector {
+            chunk_id: id,
+            rel_path: "docs/archived.md",
+            vector: &vec,
+        })
+        .collect();
+    umbrella_store.upsert(&items).await.unwrap();
+    let u_rows: Vec<(String, String)> = alpha_ids
+        .into_iter()
+        .map(|id| (id, "hash".to_string()))
+        .collect();
+    {
+        let mut conn = vectors::open_in(&alpha).unwrap();
+        vectors::record(&mut conn, &u_store_id, model_key, &u_rows).unwrap();
+    }
+    let dyn_store: Arc<dyn DerivedVectorStore> = umbrella_store;
+    let mut u_ctx = members_only_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
+    u_ctx.embedding = Some(svc);
+    u_ctx.derived_vectors = Some(Arc::new(InMemoryDerivedFactory::new(dyn_store)));
+
+    let uv = call(
+        &u_ctx,
+        json!({"scope": "umbrella", "topic": "Beta", "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        included(&uv).is_empty(),
+        "umbrella embedded > 0 with 0 semantic hits must not fall back to substring_topic: {uv}"
+    );
+}
+
 /// A topic on a sqlite-vec checkout whose sidecar is not a database is a local fault: the call
 /// fails with that error, and never answers a substring as if the backend were merely unreachable.
 // mutation: map every store error that is not a dimension error to the unreachable backend.

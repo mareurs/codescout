@@ -3355,7 +3355,7 @@ pub async fn find_many_through(
     json: bool,
 ) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
-    let (opts, notes) = match meaning_args(&args) {
+    let (opts, mut notes) = match meaning_args(&args) {
         Err(why) => return Ok(not_done(json, &why)),
         Ok(None) => return find_over(door.root(), targets, in_box, &args, json),
         Ok(Some(parsed)) => parsed,
@@ -3381,11 +3381,453 @@ pub async fn find_many_through(
             return find_many_text(door.root(), targets, in_box, &opts, notes, note, json);
         }
     };
+    let fallback = if let Some(chunks) = zero_vector_chunks(&answer) {
+        notes.push(zero_vectors_note(chunks));
+        let not_searched: BTreeSet<&str> = answer["not_searched"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|n| n["key"].as_str())
+            .collect();
+        let collections: Vec<(Option<String>, String)> = targets
+            .iter()
+            .filter(|(_, addr)| !not_searched.contains(addr.to_string().as_str()))
+            .map(|(name, addr)| (Some(name.clone()), addr.to_string()))
+            .collect();
+        Some(fallback_rank_zero_vectors(
+            door.root(),
+            &collections,
+            &opts,
+            chunks,
+        ))
+    } else {
+        None
+    };
     Ok(with_notes(
-        many_meaning_outcome(door.root(), &targets, in_box, &opts, &answer, json),
+        many_meaning_outcome(
+            door.root(),
+            &targets,
+            in_box,
+            &opts,
+            &answer,
+            fallback,
+            json,
+        ),
         &notes,
         json,
     ))
+}
+
+/// Common English function/question words excluded when selecting lexical candidates for a
+/// natural-language `--meaning` fallback query (unless the query holds no other tokens).
+const MEANING_FALLBACK_STOP_WORDS: &[&str] = &[
+    "the", "and", "for", "with", "that", "this", "from", "are", "not", "but", "its", "has", "have",
+    "was", "were", "into", "when", "than", "then", "them", "can", "may", "all", "any", "will",
+    "must", "only", "also", "how", "why", "what", "who", "where", "which", "does", "did", "been",
+    "being", "about", "after", "before", "under", "over", "between", "through", "during",
+    "without", "within", "should", "would", "could", "there", "their", "these", "those", "here",
+    "such", "each", "other", "more", "most", "some", "very", "just", "out", "off", "per", "via",
+    "to", "in", "of", "on", "at", "by", "as", "is", "be", "or", "an", "it", "if", "no", "so", "do",
+    "we", "up", "my", "us", "he", "me",
+];
+
+/// Returns `Some(chunks)` when `answer["semantic_coverage"]` reports `embedded == 0 && chunks > 0`:
+/// the checkout's derived index has chunks to embed, but none has a vector under the current model.
+fn zero_vector_chunks(answer: &Value) -> Option<u64> {
+    let cov = answer.get("semantic_coverage")?;
+    let embedded = cov.get("embedded")?.as_u64()?;
+    let chunks = cov.get("chunks")?.as_u64()?;
+    (embedded == 0 && chunks > 0).then_some(chunks)
+}
+
+/// Explicit fallback note explaining that 0 of `chunks` derived chunks have vectors and naming the
+/// command to rebuild them.
+fn zero_vectors_note(chunks: u64) -> String {
+    let word = if chunks == 1 { "chunk" } else { "chunks" };
+    format!(
+        "0 of {chunks} derived {word} have vectors; ranked entries locally by BM25 + KG \
+         authority instead. Run `codescout call librarian \
+         '{{\"action\":\"reindex\",\"scope\":\"project\"}}'` to build vectors"
+    )
+}
+
+fn tokenize_alnum(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn is_meaningful_fallback_token(tok: &str) -> bool {
+    tok.chars().count() >= 2 && !MEANING_FALLBACK_STOP_WORDS.contains(&tok)
+}
+
+/// Light, deterministic English inflection stemmer for zero-vector fallback token matching
+/// (e.g. `retries` <-> `retry`, `vectors` <-> `vector`, `embedded` <-> `embed`,
+/// `cached`/`caching` <-> `cache`, `archived` <-> `archive`). Non-ASCII words pass through
+/// untouched so byte-length checks never mangle multibyte text.
+fn light_stem(word: &str) -> String {
+    if !word.is_ascii() {
+        return word.to_string();
+    }
+    let dedup_trailing = |stem: &str| -> String {
+        let bytes = stem.as_bytes();
+        if bytes.len() >= 4 {
+            let last = bytes[bytes.len() - 1];
+            let prev = bytes[bytes.len() - 2];
+            if last.is_ascii_alphabetic()
+                && last == prev
+                && !matches!(last, b's' | b'l' | b'f' | b'z')
+            {
+                return stem[..stem.len() - 1].to_string();
+            }
+        }
+        stem.to_string()
+    };
+    let strip_silent_e = |stem: &str| -> String {
+        if stem.len() >= 5 && stem.ends_with('e') && !stem.ends_with("ee") {
+            stem[..stem.len() - 1].to_string()
+        } else {
+            stem.to_string()
+        }
+    };
+    if word.len() >= 5 {
+        if let Some(stem) = word.strip_suffix("ies") {
+            return format!("{stem}y");
+        }
+        if let Some(stem) = word.strip_suffix("ing") {
+            if stem.len() >= 3 {
+                return dedup_trailing(stem);
+            }
+        }
+        if let Some(stem) = word.strip_suffix("ed") {
+            if stem.len() >= 3 {
+                return dedup_trailing(stem);
+            }
+        }
+        if let Some(stem) = word.strip_suffix("es") {
+            if stem.len() >= 3
+                && (stem.ends_with("sh")
+                    || stem.ends_with("ch")
+                    || stem.ends_with('x')
+                    || stem.ends_with('s')
+                    || stem.ends_with('z'))
+            {
+                return stem.to_string();
+            }
+        }
+    }
+    if word.len() >= 4
+        && word.ends_with('s')
+        && !word.ends_with("ss")
+        && !word.ends_with("us")
+        && !word.ends_with("is")
+    {
+        return strip_silent_e(&word[..word.len() - 1]);
+    }
+    strip_silent_e(word)
+}
+
+/// Best matching line in `body` for `rank_lexical_hits`, mirroring its heading/phrase/all-tokens
+/// structural tiers.
+fn best_matching_line(
+    body: &str,
+    variants: &[String],
+    query_tokens: &[String],
+    query_stems: &[String],
+) -> Option<String> {
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    struct LineRank {
+        phrase_heading: bool,
+        phrase: bool,
+        all_heading: bool,
+        all: bool,
+        hits: usize,
+        is_heading: bool,
+    }
+    let mut best: Option<(LineRank, String)> = None;
+    let total = query_tokens.len();
+    for raw in body.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        let is_heading = trimmed.starts_with('#');
+        let has_phrase = !variants.is_empty() && contains_phrase_or_compound(&lower, variants);
+        let line_tokens: BTreeSet<String> = tokenize_alnum(&lower).into_iter().collect();
+        let line_stems: BTreeSet<String> = line_tokens.iter().map(|t| light_stem(t)).collect();
+        let hits = query_tokens
+            .iter()
+            .zip(query_stems.iter())
+            .filter(|(qt, qs)| {
+                line_tokens.contains(qt.as_str()) || line_stems.contains(qs.as_str())
+            })
+            .count();
+        if !has_phrase && hits == 0 {
+            continue;
+        }
+        let all_tokens = total > 0 && hits == total;
+        let rank = LineRank {
+            phrase_heading: has_phrase && is_heading,
+            phrase: has_phrase,
+            all_heading: all_tokens && is_heading,
+            all: all_tokens,
+            hits,
+            is_heading,
+        };
+        if best.as_ref().is_none_or(|(best_rank, _)| rank > *best_rank) {
+            best = Some((rank, trimmed.to_string()));
+        }
+    }
+    best.map(|(_, line)| line)
+}
+
+/// Local BM25 + KG authority fallback results when `semantic_coverage` reports `0 of N` chunks
+/// embedded.
+struct ZeroVectorFallback {
+    chunks: u64,
+    hits: Vec<Value>,
+    has_more: bool,
+}
+
+/// Scan non-archived entries (including closed entries, matching `--meaning`) across `collections`,
+/// select candidates matching meaningful query tokens in title, headings, or body (preferring
+/// entries with more distinct token hits), and rank them deterministically via
+/// [`rank_lexical_hits`].
+fn fallback_rank_zero_vectors(
+    root: &Path,
+    collections: &[(Option<String>, String)],
+    opts: &MeaningArgs,
+    chunks: u64,
+) -> ZeroVectorFallback {
+    let raw_tokens = tokenize_alnum(&opts.query);
+    let mut meaningful: Vec<String> = Vec::new();
+    for tok in &raw_tokens {
+        if is_meaningful_fallback_token(tok) && !meaningful.contains(tok) {
+            meaningful.push(tok.clone());
+        }
+    }
+    let query_tokens: Vec<String> = if !meaningful.is_empty() {
+        meaningful
+    } else {
+        let mut deduped = Vec::new();
+        for tok in raw_tokens {
+            if !deduped.contains(&tok) {
+                deduped.push(tok);
+            }
+        }
+        deduped
+    };
+    let query_stems: Vec<String> = query_tokens.iter().map(|t| light_stem(t)).collect();
+    let raw_rank_query = if !query_tokens.is_empty() {
+        query_tokens.join(" ")
+    } else {
+        opts.query.trim().to_lowercase()
+    };
+    let variants = phrase_variants(&raw_rank_query);
+    let literal_fallback = opts.query.trim().to_lowercase();
+
+    struct Candidate {
+        box_name: Option<String>,
+        key: String,
+        rel_path: String,
+        title: String,
+        body: String,
+        doc_tokens: BTreeSet<String>,
+        matched_line: Option<String>,
+        kind: String,
+        status: String,
+        is_live: bool,
+        matched_tokens: usize,
+    }
+
+    let mut candidates: Vec<Candidate> = Vec::new();
+    for (box_name, address) in collections {
+        let Ok(loaded) = load_collection_lenient(root, address) else {
+            continue;
+        };
+        for row in rows(&loaded) {
+            if row.node.archived {
+                continue;
+            }
+            let body = std::fs::read_to_string(root.join(&row.node.rel_path))
+                .ok()
+                .and_then(|raw| frontmatter::parse(&raw).ok().map(|(_, b)| b.to_owned()))
+                .unwrap_or_default();
+            let title_lower = row.node.meta.title.to_lowercase();
+            let body_lower = body.to_lowercase();
+
+            let (matched_tokens, doc_tokens, matched_line) = if !query_tokens.is_empty() {
+                let mut doc_tokens: BTreeSet<String> =
+                    tokenize_alnum(&title_lower).into_iter().collect();
+                doc_tokens.extend(tokenize_alnum(&body_lower));
+                let doc_stems: BTreeSet<String> =
+                    doc_tokens.iter().map(|t| light_stem(t)).collect();
+                let mut count = query_tokens
+                    .iter()
+                    .zip(query_stems.iter())
+                    .filter(|(qt, qs)| {
+                        doc_tokens.contains(qt.as_str()) || doc_stems.contains(qs.as_str())
+                    })
+                    .count();
+                if !variants.is_empty()
+                    && (contains_phrase_or_compound(&title_lower, &variants)
+                        || contains_phrase_or_compound(&body_lower, &variants))
+                {
+                    count = count.max(query_tokens.len());
+                }
+                if count == 0 {
+                    continue;
+                }
+                (count, doc_tokens, None)
+            } else if !literal_fallback.is_empty() {
+                if !title_lower.contains(&literal_fallback)
+                    && !body_lower.contains(&literal_fallback)
+                {
+                    continue;
+                }
+                let line = body
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| l.to_lowercase().contains(&literal_fallback))
+                    .map(str::to_string);
+                (1, BTreeSet::new(), line)
+            } else {
+                continue;
+            };
+
+            candidates.push(Candidate {
+                box_name: box_name.clone(),
+                key: row.node.key.as_str().to_string(),
+                rel_path: row.node.rel_path.clone(),
+                title: row.node.meta.title.clone(),
+                body,
+                doc_tokens,
+                matched_line,
+                kind: row.node.meta.entry_kind.clone(),
+                status: row.node.meta.status.clone(),
+                is_live: row.live,
+                matched_tokens,
+            });
+        }
+    }
+
+    if candidates.is_empty() {
+        return ZeroVectorFallback {
+            chunks,
+            hits: Vec::new(),
+            has_more: false,
+        };
+    }
+
+    // Prefer entries matching more distinct query tokens so single-token incidental noise does not
+    // crowd out multi-token topical hits, while 1-token paraphrased queries still surface cleanly
+    // when no multi-token match exists.
+    let max_matched = candidates
+        .iter()
+        .map(|c| c.matched_tokens)
+        .max()
+        .unwrap_or(0);
+    let min_keep = if max_matched <= 1 {
+        1
+    } else {
+        max_matched.div_ceil(2).max(2)
+    };
+    candidates.retain(|c| c.matched_tokens >= min_keep);
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.matched_tokens));
+
+    // Resolve the ranking query for `rank_lexical_hits` against the surviving candidate pool:
+    // drop zero-DF natural-language filler tokens (which would otherwise disable all-tokens title
+    // and line structural tiers) and map stem-matched tokens (e.g. `retries` -> `retry`) to their
+    // dominant surface form in the candidates so BM25 and title/line matching score them.
+    let mut effective_tokens: Vec<String> = Vec::new();
+    if !query_tokens.is_empty() {
+        for (qt, qs) in query_tokens.iter().zip(query_stems.iter()) {
+            let mut surface_df: BTreeMap<&str, usize> = BTreeMap::new();
+            for c in &candidates {
+                for tok in &c.doc_tokens {
+                    if tok == qt || light_stem(tok) == *qs {
+                        *surface_df.entry(tok.as_str()).or_default() += 1;
+                    }
+                }
+            }
+            if let Some((&best_tok, _)) = surface_df.iter().max_by(|(&ta, dfa), (&tb, dfb)| {
+                dfa.cmp(dfb)
+                    .then_with(|| (ta == qt.as_str()).cmp(&(tb == qt.as_str())))
+                    .then_with(|| (ta == qs.as_str()).cmp(&(tb == qs.as_str())))
+                    .then_with(|| tb.len().cmp(&ta.len()))
+                    .then_with(|| tb.cmp(ta))
+            }) {
+                let owned = best_tok.to_string();
+                if !effective_tokens.contains(&owned) {
+                    effective_tokens.push(owned);
+                }
+            }
+        }
+    }
+    let rank_query = if !effective_tokens.is_empty() {
+        effective_tokens.join(" ")
+    } else {
+        raw_rank_query
+    };
+    if !effective_tokens.is_empty() {
+        let effective_stems: Vec<String> = effective_tokens.iter().map(|t| light_stem(t)).collect();
+        let effective_variants = phrase_variants(&rank_query);
+        for c in &mut candidates {
+            c.matched_line = best_matching_line(
+                &c.body,
+                &effective_variants,
+                &effective_tokens,
+                &effective_stems,
+            );
+        }
+    }
+
+    let authority = FindAuthorityIndex::load(root);
+    let inputs: Vec<LexicalHitInput<'_>> = candidates
+        .iter()
+        .map(|c| LexicalHitInput {
+            key: &c.key,
+            rel_path: &c.rel_path,
+            title: &c.title,
+            body: &c.body,
+            matched_line: c.matched_line.as_deref(),
+            kind: &c.kind,
+            status: &c.status,
+            is_live: Some(c.is_live),
+        })
+        .collect();
+    let order = rank_lexical_hits(root, &authority, &rank_query, &inputs);
+    let has_more = order.len() > opts.limit;
+    let hits: Vec<Value> = order
+        .into_iter()
+        .take(opts.limit)
+        .map(|idx| {
+            let c = &candidates[idx];
+            match &c.box_name {
+                Some(bx) => json!({
+                    "box": bx,
+                    "key": c.key,
+                    "status": c.status,
+                    "title": c.title,
+                    "path": c.rel_path,
+                }),
+                None => json!({
+                    "key": c.key,
+                    "status": c.status,
+                    "title": c.title,
+                    "path": c.rel_path,
+                }),
+            }
+        })
+        .collect();
+
+    ZeroVectorFallback {
+        chunks,
+        hits,
+        has_more,
+    }
 }
 
 /// The answer of a `--meaning` query over several collections that no semantic index can give:
@@ -3423,6 +3865,7 @@ fn many_meaning_outcome(
     in_box: Option<&str>,
     opts: &MeaningArgs,
     answer: &Value,
+    fallback: Option<ZeroVectorFallback>,
     json: bool,
 ) -> Outcome {
     let name_of = |key: &str| -> String {
@@ -3431,29 +3874,35 @@ fn many_meaning_outcome(
             .find(|(_, address)| address.to_string() == key)
             .map_or_else(|| key.to_string(), |(name, _)| name.clone())
     };
-    let mut hits: Vec<Value> = answer["entries"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .map(|entry| {
-            let path = entry["path"].as_str().unwrap_or_default();
-            let stem = Path::new(path)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            json!({
-                "box": name_of(entry["box"].as_str().unwrap_or_default()),
-                "key": stem,
-                "status": entry["status"],
-                "title": entry["title"],
-                "path": relative_to(root, path),
-            })
-        })
-        .collect();
-    rerank_meaning_hits(root, &mut hits);
     let searched = answer["boxes"].as_u64().unwrap_or(0);
-    let has_more = hits.len() > opts.limit || answer["has_more"].as_bool().unwrap_or(false);
-    hits.truncate(opts.limit);
+    let (hits, has_more, fallback_chunks) = match fallback {
+        Some(fb) => (fb.hits, fb.has_more, Some(fb.chunks)),
+        None => {
+            let mut hits: Vec<Value> = answer["entries"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|entry| {
+                    let path = entry["path"].as_str().unwrap_or_default();
+                    let stem = Path::new(path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default();
+                    json!({
+                        "box": name_of(entry["box"].as_str().unwrap_or_default()),
+                        "key": stem,
+                        "status": entry["status"],
+                        "title": entry["title"],
+                        "path": relative_to(root, path),
+                    })
+                })
+                .collect();
+            rerank_meaning_hits(root, &mut hits);
+            let has_more = hits.len() > opts.limit || answer["has_more"].as_bool().unwrap_or(false);
+            hits.truncate(opts.limit);
+            (hits, has_more, None)
+        }
+    };
     let not_searched: Vec<(String, String)> = answer["not_searched"]
         .as_array()
         .map_or(&[][..], Vec::as_slice)
@@ -3479,7 +3928,12 @@ fn many_meaning_outcome(
         None => format!("{searched} {}", if searched == 1 { "box" } else { "boxes" }),
     };
     let mut scope = vec![
-        format!("semantic index of {over}"),
+        match fallback_chunks {
+            Some(chunks) => {
+                format!("BM25 + KG fallback over {over} (0 of {chunks} derived chunks embedded)")
+            }
+            None => format!("semantic index of {over}"),
+        },
         "closed entries included".to_string(),
         "archived entries not searched".to_string(),
     ];
@@ -3501,7 +3955,7 @@ fn many_meaning_outcome(
             names.join(", ")
         ));
     }
-    if hits.is_empty() && searched > 0 {
+    if fallback_chunks.is_none() && hits.is_empty() && searched > 0 {
         scope.push(
             "an entry the index has not embedded is never ranked: codescout box find <text> \
              reads the folders"
@@ -3586,7 +4040,7 @@ async fn find_meaning(
     door: &dyn DocDoor,
     key: &str,
     opts: &MeaningArgs,
-    notes: Vec<String>,
+    mut notes: Vec<String>,
     json: bool,
 ) -> Result<Outcome> {
     let pool_limit = opts.limit.saturating_mul(3).max(15);
@@ -3609,19 +4063,26 @@ async fn find_meaning(
             return find_the_text(door.root(), key, opts, notes, note, json);
         }
     };
-    // An answer with no entry says what the folder holds that the index did not rank: an entry
-    // that is not embedded is never ranked, and this is the only sign of it.
-    let unranked = match answer["entries"].as_array() {
-        Some(entries) if !entries.is_empty() => 0,
-        _ => load_collection_lenient(door.root(), key).map_or(0, |loaded| {
-            rows(&loaded)
-                .iter()
-                .filter(|row| !row.node.archived)
-                .count()
-        }),
+    let (fallback, unranked) = if let Some(chunks) = zero_vector_chunks(&answer) {
+        notes.push(zero_vectors_note(chunks));
+        let fb = fallback_rank_zero_vectors(door.root(), &[(None, key.to_string())], opts, chunks);
+        (Some(fb), 0)
+    } else {
+        // An answer with no entry says what the folder holds that the index did not rank: an entry
+        // that is not embedded is never ranked, and this is the only sign of it.
+        let unranked = match answer["entries"].as_array() {
+            Some(entries) if !entries.is_empty() => 0,
+            _ => load_collection_lenient(door.root(), key).map_or(0, |loaded| {
+                rows(&loaded)
+                    .iter()
+                    .filter(|row| !row.node.archived)
+                    .count()
+            }),
+        };
+        (None, unranked)
     };
     Ok(with_notes(
-        meaning_outcome(door.root(), key, opts, &answer, unranked, json),
+        meaning_outcome(door.root(), key, opts, &answer, unranked, fallback, json),
         &notes,
         json,
     ))
@@ -3645,34 +4106,46 @@ fn meaning_outcome(
     opts: &MeaningArgs,
     answer: &serde_json::Value,
     unranked: usize,
+    fallback: Option<ZeroVectorFallback>,
     json: bool,
 ) -> Outcome {
-    let mut hits: Vec<serde_json::Value> = answer["entries"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .map(|entry| {
-            let path = entry["path"].as_str().unwrap_or_default();
-            let stem = Path::new(path)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            json!({
-                "key": stem,
-                "status": entry["status"],
-                "title": entry["title"],
-                "path": relative_to(root, path),
-            })
-        })
-        .collect();
-    rerank_meaning_hits(root, &mut hits);
-    let has_more = hits.len() > opts.limit || answer["has_more"].as_bool().unwrap_or(false);
-    hits.truncate(opts.limit);
+    let (hits, has_more, fallback_chunks) = match fallback {
+        Some(fb) => (fb.hits, fb.has_more, Some(fb.chunks)),
+        None => {
+            let mut hits: Vec<serde_json::Value> = answer["entries"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|entry| {
+                    let path = entry["path"].as_str().unwrap_or_default();
+                    let stem = Path::new(path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default();
+                    json!({
+                        "key": stem,
+                        "status": entry["status"],
+                        "title": entry["title"],
+                        "path": relative_to(root, path),
+                    })
+                })
+                .collect();
+            rerank_meaning_hits(root, &mut hits);
+            let has_more = hits.len() > opts.limit || answer["has_more"].as_bool().unwrap_or(false);
+            hits.truncate(opts.limit);
+            (hits, has_more, None)
+        }
+    };
     let unparsed = answer["unparsed"].as_array().map_or(0, Vec::len);
     let unread: &[serde_json::Value] = answer["unread"].as_array().map_or(&[][..], Vec::as_slice);
     let dir = relative_to(root, answer["dir"].as_str().unwrap_or_default());
     let mut scope = vec![
-        format!("semantic index of {dir}"),
+        match fallback_chunks {
+            Some(chunks) => {
+                format!("BM25 + KG fallback over {dir} (0 of {chunks} derived chunks embedded)")
+            }
+            None => format!("semantic index of {dir}"),
+        },
         "closed entries included".to_string(),
         "archived entries and other boxes not searched".to_string(),
     ];
@@ -8688,5 +9161,740 @@ mod tests {
             "ADR from semantic rank 3 must promote to #1 inside `--limit 2`: {v}"
         );
         assert_eq!(v["has_more"], true, "{v}");
+    }
+
+    #[tokio::test]
+    async fn single_box_find_meaning_at_zero_vectors_falls_back_to_bm25_kg_over_body_and_closed_entries(
+    ) {
+        let r = Repo::new();
+        r.ledger("k");
+        // Title shares zero words with the paraphrased query so `fuse_title_rank` returns empty,
+        // while the body holds the matching tokens (`retry`, `budget`, `exhausted`).
+        r.write(
+            "docs/boxes/k/k/2026-12-01-body-match.md",
+            "---\nentry_kind: finding\ntitle: Transient failure handling\nstatus: open\n\
+             status_since: 2026-12-01\ncreated: 2026-12-01\n---\n\
+             ## Retry budget\n\nWhen the retry budget is exhausted, callers back off.\n",
+        );
+        // Closed entry matching the same query tokens in body — must remain searchable under
+        // `--meaning` semantics.
+        r.write(
+            "docs/boxes/k/k/2026-12-02-closed-match.md",
+            "---\nentry_kind: finding\ntitle: Old queue policy\nstatus: fixed\n\
+             status_since: 2026-12-02\ncreated: 2026-12-02\n---\n\
+             The retry budget was capped at three attempts before backoff.\n",
+        );
+        // Archived entry matching every query token — must never be searched.
+        r.write(
+            "docs/boxes/k/k/archive/2026-11-01-archived-match.md",
+            "---\nentry_kind: finding\ntitle: How retries end when budget exhausted\n\
+             status: fixed\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n\
+             Retry budget exhausted.\n",
+        );
+        // Unrelated entry with zero query tokens.
+        r.write(
+            "docs/boxes/k/k/2026-12-03-unrelated.md",
+            "---\nentry_kind: finding\ntitle: Color palette choices\nstatus: open\n\
+             status_since: 2026-12-03\ncreated: 2026-12-03\n---\n\
+             Blue and green accents.\n",
+        );
+
+        let hint = "0 of the 7 chunks of this checkout's derived index have a vector.";
+        let mut door = RankedDoor::new(&r, &[]);
+        door.page_metadata["semantic_coverage"] = json!({ "embedded": 0, "chunks": 7 });
+        door.page_metadata["hints"]["semantic_coverage_hint"] = json!(hint);
+
+        // Precondition: `box_query` itself returns 0 entries because `fuse_title_rank` checks titles
+        // only (>= 60% overlap) and none of the non-archived titles overlap the query.
+        let raw_mcp = box_query(&door, "k", "how do retries end when budget is exhausted", 5)
+            .await
+            .unwrap();
+        assert_eq!(raw_mcp["count"], 0, "precondition: {raw_mcp}");
+
+        // Text output with `--limit 1`: surfaces the live body/heading match first, reports
+        // `has_more`, prints `semantic_coverage_hint` and the explicit fallback note naming
+        // `0 of 7` and `codescout call librarian '{"action":"reindex","scope":"project"}'`.
+        let text = find_through(
+            &door,
+            "k",
+            &strings(&[
+                "--meaning",
+                "how do retries end when budget is exhausted",
+                "--limit",
+                "1",
+            ]),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(text.code, 0, "{text:?}");
+        assert!(
+            text.stdout
+                .starts_with("2026-12-01-body-match  open  Transient failure handling\n"),
+            "{text:?}"
+        );
+        assert!(text.stdout.contains(hint), "{text:?}");
+        assert!(
+            text.stdout.contains("0 of 7 derived chunks have vectors"),
+            "{text:?}"
+        );
+        assert!(
+            text.stdout.contains(
+                "codescout call librarian '{\"action\":\"reindex\",\"scope\":\"project\"}'"
+            ),
+            "{text:?}"
+        );
+
+        // JSON output with default limit: includes both live and closed matches, excludes archived
+        // and unrelated entries, preserves `semantic_coverage` and `hints`, and records `notes`.
+        let json_out = find_through(
+            &door,
+            "k",
+            &strings(&["--meaning", "how do retries end when budget is exhausted"]),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(json_out.code, 0, "{json_out:?}");
+        let v = parse(&json_out);
+        assert_eq!(v["shown"], true, "{v}");
+        assert_eq!(v["has_more"], false, "{v}");
+        assert_eq!(
+            v["semantic_coverage"],
+            json!({ "embedded": 0, "chunks": 7 }),
+            "{v}"
+        );
+        assert_eq!(v["hints"]["semantic_coverage_hint"], json!(hint), "{v}");
+        let keys: Vec<&str> = v["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["2026-12-01-body-match", "2026-12-02-closed-match"],
+            "{v}"
+        );
+        assert!(
+            v["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|n| n.contains("0 of 7 derived chunks have vectors")
+                    && n.contains(
+                        "codescout call librarian '{\"action\":\"reindex\",\"scope\":\"project\"}'"
+                    )),
+            "{v}"
+        );
+
+        // Verify `--limit 1` sets `has_more: true` in JSON too.
+        let capped = find_through(
+            &door,
+            "k",
+            &strings(&[
+                "--meaning",
+                "how do retries end when budget is exhausted",
+                "--limit",
+                "1",
+            ]),
+            true,
+        )
+        .await
+        .unwrap();
+        let vc = parse(&capped);
+        assert_eq!(vc["hits"].as_array().unwrap().len(), 1, "{vc}");
+        assert_eq!(vc["has_more"], true, "{vc}");
+
+        // Zero-match query at `0 of 7`: still exit 0, `shown: true`, empty hits, preserves
+        // `semantic_coverage` and `hints`, and does not claim unembedded entries were not searched.
+        let empty = find_through(
+            &door,
+            "k",
+            &strings(&["--meaning", "quantum xylophone"]),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(empty.code, 0, "{empty:?}");
+        let ve = parse(&empty);
+        assert_eq!(ve["shown"], true, "{ve}");
+        assert!(ve["hits"].as_array().unwrap().is_empty(), "{ve}");
+        assert_eq!(ve["semantic_coverage"]["chunks"], 7, "{ve}");
+        assert!(
+            !ve["scope"].as_str().unwrap().contains("is never ranked"),
+            "{ve}"
+        );
+    }
+
+    #[tokio::test]
+    async fn multi_box_find_meaning_at_zero_vectors_ranks_normative_body_matches_with_bm25_kg() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/codescout/recon/readme.md",
+            "---\ntitle: Recon\nlifetime: ledger\nentry_kinds: [recon]\n\
+             statuses: {open: open, done: terminal}\ninitial_status: open\n---\nRecon.\n",
+        );
+        r.write(
+            "docs/boxes/knowledge/adr/readme.md",
+            "---\ntitle: ADR\nlifetime: ledger\ntype: decision\n---\nADR.\n",
+        );
+        r.write(
+            "docs/boxes/quality/bugs/readme.md",
+            "---\ntitle: Bugs\nlifetime: ledger\ntype: bug\n---\nBugs.\n",
+        );
+        // Alphabetically first noisy telemetry log mentioning the same body terms.
+        r.write(
+            "docs/boxes/codescout/recon/2026-12-20-recon-vectors.md",
+            "---\nentry_kind: recon\ntitle: Session scratchpad\nstatus: open\n\
+             status_since: 2026-12-20\ncreated: 2026-12-20\n---\n\
+             Noticed sqlite-vec sidecar locking while reading derived vectors. \
+             Cites [[2026-11-18-sqlite-vec-sidecar]].\n",
+        );
+        // Authoritative ADR whose body holds the key terms (title does NOT share >= 60% of the
+        // paraphrased query words) and receives a live incoming KG citation from the recon entry.
+        r.write(
+            "docs/boxes/knowledge/adr/2026-11-18-sqlite-vec-sidecar.md",
+            "---\nentry_kind: decision\ntitle: Local derived vector storage\nstatus: accepted\n\
+             status_since: 2026-11-18\ncreated: 2026-11-18\n---\n\
+             ## Sidecar locking\n\n\
+             The sqlite-vec sidecar holds derived vectors locally without server locks.\n",
+        );
+        // An unrelated ADR matching only 1 incidental token (`locks`) — must NOT outrank the
+        // multi-token topical hits.
+        r.write(
+            "docs/boxes/knowledge/adr/2026-11-10-unrelated-lock.md",
+            "---\nentry_kind: decision\ntitle: Unrelated policy\nstatus: accepted\n\
+             status_since: 2026-11-10\ncreated: 2026-11-10\n---\n\
+             Avoids global locks during startup.\n",
+        );
+        // Closed bug also matching via body.
+        r.write(
+            "docs/boxes/quality/bugs/2026-12-15-sidecar-lock-bug.md",
+            "---\nentry_kind: bug\ntitle: Transient failure\nstatus: fixed\n\
+             status_since: 2026-12-15\ncreated: 2026-12-15\n---\n\
+             Fixed sqlite-vec sidecar locking during derived vector reads.\n",
+        );
+
+        struct ZeroCoverageDoor {
+            root: PathBuf,
+            page: Value,
+        }
+        #[async_trait::async_trait]
+        impl DocDoor for ZeroCoverageDoor {
+            async fn call(&self, _input: Value) -> Result<Value> {
+                Ok(self.page.clone())
+            }
+            fn root(&self) -> &Path {
+                &self.root
+            }
+        }
+
+        let hint = "0 of the 15 chunks of this checkout's derived index have a vector.";
+        let root_canon = std::fs::canonicalize(r.path()).unwrap();
+        let door = ZeroCoverageDoor {
+            root: root_canon,
+            page: json!({
+                "items": [],
+                "semantic_coverage": { "embedded": 0, "chunks": 15 },
+                "hints": { "semantic_coverage_hint": hint },
+            }),
+        };
+        let query = "why does sqlite vec sidecar locking happen on derived vectors";
+
+        // JSON mode: authoritative ADR ranks #1 above the alphabetically earlier recon log,
+        // single-token unrelated ADR is filtered out, `semantic_coverage` + `hints` + `notes`
+        // survive, exit 0.
+        let targets = collection_targets(r.path());
+        let json_out = find_many_through(
+            &door,
+            targets.clone(),
+            None,
+            &strings(&["--meaning", query, "--limit", "2"]),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(json_out.code, 0, "{json_out:?}");
+        let v = parse(&json_out);
+        assert_eq!(v["shown"], true, "{v}");
+        assert_eq!(v["has_more"], true, "{v}");
+        assert_eq!(
+            v["semantic_coverage"],
+            json!({ "embedded": 0, "chunks": 15 }),
+            "{v}"
+        );
+        assert_eq!(v["hints"]["semantic_coverage_hint"], json!(hint), "{v}");
+        let hits = v["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 2, "{v}");
+        assert_eq!(
+            hits[0]["box"], "adr",
+            "normative cited ADR must rank #1 over alphabetical recon log: {v}"
+        );
+        assert_eq!(hits[0]["key"], "2026-11-18-sqlite-vec-sidecar", "{v}");
+        assert!(
+            hits.iter().all(|h| h["key"] != "2026-11-10-unrelated-lock"),
+            "1-token incidental ADR must not hijack multi-token results: {v}"
+        );
+        assert!(
+            v["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|n| n.contains("0 of 15 derived chunks have vectors")
+                    && n.contains(
+                        "codescout call librarian '{\"action\":\"reindex\",\"scope\":\"project\"}'"
+                    )),
+            "{v}"
+        );
+
+        // Text mode prints the ranked hits, `semantic_coverage_hint`, and explicit fallback note.
+        let text = find_many_through(
+            &door,
+            targets.clone(),
+            None,
+            &strings(&["--meaning", query, "--limit", "2"]),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(text.code, 0, "{text:?}");
+        assert!(
+            text.stdout.starts_with(
+                "adr  2026-11-18-sqlite-vec-sidecar  accepted  Local derived vector storage\n"
+            ),
+            "{text:?}"
+        );
+        assert!(text.stdout.contains(hint), "{text:?}");
+        assert!(
+            text.stdout.contains("0 of 15 derived chunks have vectors"),
+            "{text:?}"
+        );
+        assert!(
+            text.stdout.contains(
+                "codescout call librarian '{\"action\":\"reindex\",\"scope\":\"project\"}'"
+            ),
+            "{text:?}"
+        );
+
+        // With higher `--limit`, the closed bug also surfaces while the 1-token unrelated ADR stays out.
+        let all_out = find_many_through(
+            &door,
+            targets,
+            None,
+            &strings(&["--meaning", query, "--limit", "5"]),
+            true,
+        )
+        .await
+        .unwrap();
+        let va = parse(&all_out);
+        let all_keys: Vec<&str> = va["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["key"].as_str().unwrap())
+            .collect();
+        assert!(
+            all_keys.contains(&"2026-12-15-sidecar-lock-bug"),
+            "closed bug must remain searchable under --meaning fallback: {va}"
+        );
+        assert!(
+            !all_keys.contains(&"2026-11-10-unrelated-lock"),
+            "1-token unrelated ADR must remain filtered out: {va}"
+        );
+        assert_eq!(va["has_more"], false, "{va}");
+    }
+
+    #[tokio::test]
+    async fn find_meaning_control_with_embedded_nonzero_keeps_semantic_ranking_without_body_override(
+    ) {
+        let r = Repo::new();
+        r.ledger("k");
+        // Semantic hit returned by the vector store (does NOT contain the literal query words).
+        r.write(
+            "docs/boxes/k/k/2026-12-01-semantic-hit.md",
+            "---\nentry_kind: finding\ntitle: Exponential backoff curve\nstatus: open\n\
+             status_since: 2026-12-01\ncreated: 2026-12-01\n---\n\
+             Delays double between consecutive attempts.\n",
+        );
+        // Body-matching entry that the semantic store did NOT return.
+        r.write(
+            "docs/boxes/k/k/2026-12-02-lexical-only.md",
+            "---\nentry_kind: finding\ntitle: Unrelated heading\nstatus: open\n\
+             status_since: 2026-12-02\ncreated: 2026-12-02\n---\n\
+             Retry budget exhausted immediately on timeout.\n",
+        );
+
+        // Single-box control: `embedded == 2 > 0` (partial or full coverage) keeps semantic
+        // ranking and must NOT trigger the full-body zero-vector fallback.
+        let mut door = RankedDoor::new(
+            &r,
+            &[(
+                "2026-12-01-semantic-hit",
+                "open",
+                "Exponential backoff curve",
+            )],
+        );
+        door.page_metadata["semantic_coverage"] = json!({ "embedded": 2, "chunks": 4 });
+        let out = find_through(
+            &door,
+            "k",
+            &strings(&["--meaning", "retry budget exhausted timeout"]),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        let v = parse(&out);
+        let keys: Vec<&str> = v["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["2026-12-01-semantic-hit"],
+            "embedded > 0 must keep semantic ranking without full-body override: {v}"
+        );
+        assert!(
+            v.get("notes").is_none(),
+            "embedded > 0 must not emit zero-vector fallback note: {v}"
+        );
+
+        // Multi-box control: `embedded == 1 > 0` with empty semantic hits also does NOT trigger
+        // the zero-vector full-body fallback.
+        let mut many_door = ManyDoor::new(&r, &[]);
+        many_door.page_metadata["semantic_coverage"] = json!({ "embedded": 1, "chunks": 4 });
+        let targets = collection_targets(r.path());
+        let mout = find_many_through(
+            &many_door,
+            targets,
+            None,
+            &strings(&["--meaning", "retry budget exhausted timeout"]),
+            true,
+        )
+        .await
+        .unwrap();
+        let mv = parse(&mout);
+        assert!(
+            mv["hits"].as_array().unwrap().is_empty(),
+            "multi-box embedded > 0 with 0 semantic hits must not trigger full-body override: {mv}"
+        );
+        assert!(mv.get("notes").is_none(), "{mv}");
+    }
+
+    #[tokio::test]
+    async fn zero_vector_fallback_resolves_stemmed_and_unmatched_tokens_for_bm25_and_structural_tiers(
+    ) {
+        // Subcase A & B & D: single-box stemmed title ranking, silent-`e` stemming, punctuation,
+        // and non-ASCII queries.
+        let r = Repo::new();
+        r.ledger("k");
+        // Older entry with stem-matching title (`Retry policy`).
+        r.write(
+            "docs/boxes/k/k/2026-12-01-retry-policy.md",
+            "---\nentry_kind: finding\ntitle: Retry policy\nstatus: open\n\
+             status_since: 2026-12-01\ncreated: 2026-12-01\n---\n\
+             When a call fails, retry up to three times.\n",
+        );
+        // Newer entry (listed first in reverse-chronological `rows`) with body-only stem match.
+        r.write(
+            "docs/boxes/k/k/2026-12-02-misc-notes.md",
+            "---\nentry_kind: finding\ntitle: Misc notes\nstatus: open\n\
+             status_since: 2026-12-02\ncreated: 2026-12-02\n---\n\
+             We should retry later.\n",
+        );
+        // Entry matching via silent-`e` inflections (`cached` <-> `cache`, `archived` <-> `archive`).
+        r.write(
+            "docs/boxes/k/k/2026-12-03-cache-archive.md",
+            "---\nentry_kind: finding\ntitle: Archive cache policy\nstatus: open\n\
+             status_since: 2026-12-03\ncreated: 2026-12-03\n---\n\
+             Stale cache entries move to archive with marker ??? and über.\n",
+        );
+
+        let mut door = RankedDoor::new(&r, &[]);
+        door.page_metadata["semantic_coverage"] = json!({ "embedded": 0, "chunks": 5 });
+
+        // `"retries"` resolves to `"retry"` for `rank_lexical_hits`, so the older title match
+        // (`Retry policy`) outranks the newer body-only entry (`Misc notes`).
+        let stem_out = find_through(&door, "k", &strings(&["--meaning", "retries"]), true)
+            .await
+            .unwrap();
+        let sv = parse(&stem_out);
+        let skeys: Vec<&str> = sv["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            skeys,
+            vec!["2026-12-01-retry-policy", "2026-12-02-misc-notes"],
+            "stemmed query must score title match above newer body mention: {sv}"
+        );
+
+        // Silent-`e` inflections (`cached`, `archived`) match `cache` and `archive`.
+        let silent_e_out = find_through(
+            &door,
+            "k",
+            &strings(&["--meaning", "how are cached entries archived"]),
+            true,
+        )
+        .await
+        .unwrap();
+        let sev = parse(&silent_e_out);
+        assert_eq!(
+            sev["hits"][0]["key"], "2026-12-03-cache-archive",
+            "silent-e inflections must match cache/archive: {sev}"
+        );
+
+        // Punctuation-only and non-ASCII queries work cleanly without panicking.
+        let punct = find_through(&door, "k", &strings(&["--meaning", "???"]), true)
+            .await
+            .unwrap();
+        assert_eq!(punct.code, 0, "{punct:?}");
+        assert_eq!(parse(&punct)["hits"][0]["key"], "2026-12-03-cache-archive");
+
+        let unicode = find_through(&door, "k", &strings(&["--meaning", "über"]), true)
+            .await
+            .unwrap();
+        assert_eq!(unicode.code, 0, "{unicode:?}");
+        assert_eq!(
+            parse(&unicode)["hits"][0]["key"],
+            "2026-12-03-cache-archive"
+        );
+
+        // Subcase C: a zero-DF natural-language filler word (`happen`) must be dropped before
+        // `rank_lexical_hits` so the 4-token open bug keeps its `all_on_line` structural tier
+        // (+1.40) and beats a 2-token ADR (+1.45 standing).
+        let r2 = Repo::new();
+        r2.write(
+            "docs/boxes/knowledge/adr/readme.md",
+            "---\ntitle: ADR\nlifetime: ledger\ntype: decision\n---\nADR.\n",
+        );
+        r2.write(
+            "docs/boxes/quality/bugs/readme.md",
+            "---\ntitle: Bugs\nlifetime: ledger\ntype: bug\n---\nBugs.\n",
+        );
+        r2.write(
+            "docs/boxes/knowledge/adr/2026-11-10-advisory-lock.md",
+            "---\nentry_kind: decision\ntitle: Advisory lock\nstatus: accepted\n\
+             status_since: 2026-11-10\ncreated: 2026-11-10\n---\n\
+             We use sqlite advisory locking for writes.\n",
+        );
+        r2.write(
+            "docs/boxes/quality/bugs/2026-12-15-sidecar-hang.md",
+            "---\nentry_kind: bug\ntitle: Startup hang\nstatus: open\n\
+             status_since: 2026-12-15\ncreated: 2026-12-15\n---\n\
+             The sqlite-vec sidecar locking hangs on startup.\n",
+        );
+        let mut many_door = ManyDoor::new(&r2, &[]);
+        many_door.page_metadata["semantic_coverage"] = json!({ "embedded": 0, "chunks": 6 });
+        let targets = collection_targets(r2.path());
+        let out2 = find_many_through(
+            &many_door,
+            targets,
+            None,
+            &strings(&["--meaning", "why does sqlite vec sidecar locking happen"]),
+            true,
+        )
+        .await
+        .unwrap();
+        let v2 = parse(&out2);
+        assert_eq!(
+            v2["hits"][0]["key"], "2026-12-15-sidecar-hang",
+            "zero-DF filler word `happen` must not disable all_on_line for the 4-token bug: {v2}"
+        );
+    }
+
+    #[tokio::test]
+    async fn multi_box_zero_vector_fallback_skips_not_searched_boxes() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/good/good/readme.md",
+            "---\ntitle: Good\nlifetime: ledger\nentry_kinds: [finding]\n\
+             statuses: {open: open, done: terminal}\ninitial_status: open\n---\nGood.\n",
+        );
+        r.write(
+            "docs/boxes/good/good/2026-12-01-sidecar.md",
+            "---\nentry_kind: finding\ntitle: Sidecar note\nstatus: open\n\
+             status_since: 2026-12-01\ncreated: 2026-12-01\n---\n\
+             Derived vector sidecar details.\n",
+        );
+        // Unopenable collection (missing required `statuses`/`lifetime` frontmatter) so
+        // `boxes_query` records it in `not_searched`.
+        r.write("docs/boxes/bad/bad/readme.md", "---\ntitle: Bad\n---\n");
+
+        let mut door = ManyDoor::new(&r, &[]);
+        door.page_metadata["semantic_coverage"] = json!({ "embedded": 0, "chunks": 4 });
+        let targets = collection_targets(r.path());
+        assert_eq!(targets.len(), 2, "{targets:?}");
+        let out = find_many_through(
+            &door,
+            targets,
+            None,
+            &strings(&["--meaning", "derived vector sidecar"]),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["boxes_searched"], 1, "{v}");
+        assert_eq!(v["not_searched_boxes"][0]["key"], "bad", "{v}");
+        assert_eq!(v["hits"][0]["box"], "good", "{v}");
+        assert_eq!(v["hits"][0]["key"], "2026-12-01-sidecar", "{v}");
+    }
+
+    /// End-to-end verification through the real `LibrarianDoor`, real SQLite `.codescout/derived.db`
+    /// (`chunks > 0`), and real `SqliteVecDerivedStore` with 0 embedded vectors (`embedded == 0`):
+    /// both single-box (`find_through`) and multi-box (`find_many_through`) receive the real
+    /// `doc(find)` `semantic_coverage` + `hints.semantic_coverage_hint` and fall back to BM25 + KG
+    /// authority ranking.
+    #[tokio::test]
+    async fn find_meaning_through_real_librarian_door_and_sqlite_vec_at_zero_vectors() {
+        use super::super::door::LibrarianDoor;
+        use crate::librarian::derived_vectors::test_support::InMemoryDerivedFactory;
+        use crate::librarian::derived_vectors::{DerivedVectorStore, SqliteVecDerivedStore};
+        use crate::librarian::embedding::EmbeddingService;
+        use crate::librarian::tools::TestToolContextBuilder;
+        use crate::librarian::workspace::{Root, WorkspaceConfig};
+        use std::sync::Arc;
+
+        struct UnitEmbedder;
+        #[async_trait::async_trait]
+        impl codescout_embed::Embedder for UnitEmbedder {
+            fn dimensions(&self) -> usize {
+                4
+            }
+            async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+                Ok(texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect())
+            }
+        }
+
+        let r = Repo::new();
+        let root = std::fs::canonicalize(r.path()).unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        r.write(
+            "docs/boxes/codescout/recon/readme.md",
+            "---\ntitle: Recon\nlifetime: ledger\nentry_kinds: [recon]\n\
+             statuses: {open: open, done: terminal}\ninitial_status: open\n---\nRecon.\n",
+        );
+        r.write(
+            "docs/boxes/knowledge/adr/readme.md",
+            "---\ntitle: ADR\nlifetime: ledger\ntype: decision\n---\nADR.\n",
+        );
+        r.write(
+            "docs/boxes/codescout/recon/2026-12-20-recon-vectors.md",
+            "---\nentry_kind: recon\ntitle: Session scratchpad\nstatus: open\n\
+             status_since: 2026-12-20\ncreated: 2026-12-20\n---\n\
+             Observed sqlite-vec sidecar locking while reading derived vectors. \
+             Cites [[2026-11-18-sqlite-vec-sidecar]].\n",
+        );
+        r.write(
+            "docs/boxes/knowledge/adr/2026-11-18-sqlite-vec-sidecar.md",
+            "---\nentry_kind: decision\ntitle: Local derived vector storage\nstatus: accepted\n\
+             status_since: 2026-11-18\ncreated: 2026-11-18\n---\n\
+             ## Sidecar locking\n\n\
+             The sqlite-vec sidecar holds derived vectors locally without server locks.\n",
+        );
+        crate::librarian::derived::testkit::committed_checkout(
+            &root,
+            &[(
+                ".gitignore",
+                &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
+            )],
+        );
+        let project =
+            crate::librarian::current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        // Real `SqliteVecDerivedStore` with zero upserted vectors (`embedded == 0 && chunks > 0`).
+        let store: Arc<dyn DerivedVectorStore> = Arc::new(SqliteVecDerivedStore::new(&root));
+        let ctx = TestToolContextBuilder::new()
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
+            .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)))
+            .build();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+
+        // Single-box real E2E: paraphrased body query over `knowledge/adr`.
+        let single_json = find_through(
+            &door,
+            "knowledge/adr",
+            &strings(&[
+                "--meaning",
+                "why does sqlite vec sidecar locking happen on derived vectors",
+            ]),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(single_json.code, 0, "{single_json:?}");
+        let sv = parse(&single_json);
+        let chunks = sv["semantic_coverage"]["chunks"].as_u64().unwrap();
+        assert_eq!(sv["semantic_coverage"]["embedded"], 0, "{sv}");
+        assert!(chunks > 0, "{sv}");
+        assert!(
+            sv["hints"]["semantic_coverage_hint"]
+                .as_str()
+                .is_some_and(|h| h.contains(&format!("0 of the {chunks} chunks"))),
+            "{sv}"
+        );
+        assert_eq!(
+            sv["hits"][0]["key"], "2026-11-18-sqlite-vec-sidecar",
+            "{sv}"
+        );
+        assert!(
+            sv["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|n| n.contains(&format!("0 of {chunks} derived"))
+                    && n.contains(
+                        "codescout call librarian '{\"action\":\"reindex\",\"scope\":\"project\"}'"
+                    )),
+            "{sv}"
+        );
+
+        // Multi-box real E2E: authoritative ADR outranks alphabetically earlier recon scratchpad.
+        let targets = collection_targets(&root);
+        let multi_text = find_many_through(
+            &door,
+            targets.clone(),
+            None,
+            &strings(&[
+                "--meaning",
+                "why does sqlite vec sidecar locking happen on derived vectors",
+            ]),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(multi_text.code, 0, "{multi_text:?}");
+        assert!(
+            multi_text.stdout.starts_with(
+                "adr  2026-11-18-sqlite-vec-sidecar  accepted  Local derived vector storage\n"
+            ),
+            "{multi_text:?}"
+        );
+        assert!(
+            multi_text
+                .stdout
+                .contains(&format!("0 of the {chunks} chunks")),
+            "{multi_text:?}"
+        );
+        assert!(
+            multi_text.stdout.contains(
+                "codescout call librarian '{\"action\":\"reindex\",\"scope\":\"project\"}'"
+            ),
+            "{multi_text:?}"
+        );
     }
 }
