@@ -1012,9 +1012,10 @@ mod tests {
         (
             "derived/build_lock.rs",
             "std::fs::OpenOptions::new()",
-            1,
-            "creates and locks the build lock file beside the derived index (create, no truncate); \
-             the lock is an flock on a file with no content, and nothing is read from it",
+            2,
+            "creates and locks the build lock file and the vectors lock file beside the derived \
+             index (create, no truncate); each lock is an flock on a file with no content, and \
+             nothing is read from it",
         ),
     ];
 

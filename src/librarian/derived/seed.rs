@@ -21,7 +21,7 @@ use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 
 use super::guard::{refuse_unsafe_catalog_path, CATALOG_NAMES};
-use super::schema::{self, derived_catalog_in, BUSY_TIMEOUT_MS, SCHEMA_VERSION};
+use super::schema::{self, BUSY_TIMEOUT_MS, SCHEMA_VERSION};
 
 /// What [`seed_from_main`] did. Every outcome but `Seeded` leaves the target as it was, and the
 /// refresh then builds as without a seed.
@@ -141,8 +141,13 @@ pub(super) fn seed_from_main_with(
 }
 
 /// The main checkout's index file, for a linked worktree `repo` at `root` that has none and will
-/// only read; `None` when there is none, or it fails the main checkout's own guard.
-pub(super) fn main_catalog(repo: &git2::Repository, root: &Path) -> Option<PathBuf> {
+/// only read; `None` when there is none, or it fails the main checkout's own guard. `catalog_of`
+/// gives the index path of a checkout root.
+pub(super) fn main_catalog(
+    repo: &git2::Repository,
+    root: &Path,
+    catalog_of: fn(&Path) -> PathBuf,
+) -> Option<PathBuf> {
     if !repo.is_worktree() {
         return None;
     }
@@ -150,7 +155,7 @@ pub(super) fn main_catalog(repo: &git2::Repository, root: &Path) -> Option<PathB
     if main.root == root || refuse_unsafe_catalog_path(&main.repo, &main.root).is_err() {
         return None;
     }
-    let source = derived_catalog_in(&main.root);
+    let source = catalog_of(&main.root);
     std::fs::symlink_metadata(&source)
         .is_ok_and(|m| m.is_file())
         .then_some(source)
@@ -433,7 +438,7 @@ mod tests {
     use crate::librarian::derived::build::{BuildInput, FullReason, HistoryWork, RefreshWork};
     use crate::librarian::derived::reader::{open_fresh, open_fresh_with, Refresh};
     use crate::librarian::derived::scan::open_commit;
-    use crate::librarian::derived::schema::{dump_all, open_in_memory};
+    use crate::librarian::derived::schema::{derived_catalog_in, dump_all, open_in_memory};
     use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree, opted_in};
     use crate::librarian::derived::worktree::update_with_working_tree;
 
