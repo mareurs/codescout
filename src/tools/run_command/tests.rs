@@ -6721,13 +6721,13 @@ async fn a_failed_producer_with_no_test_verdict_is_not_typed_as_a_test_run() {
 /// A `timeout_secs` above 86,400 is read as milliseconds and converted, and the response says so in
 /// `timeout_hint`. A detached job applies no timeout: its supervisor waits on the child with no
 /// deadline, so the hint named a duration nothing used. A background call therefore carries none,
-/// for the oversize value and for `0` ("using default of 30s"); the foreground call keeps both.
+/// for the oversize value and for `0` ("using default of 60s"); the foreground call keeps both.
 /// BUG docs/issues/archive/2026-11-11-background-command-timeout-hint-is-not-applied.md
 #[cfg(unix)]
 #[tokio::test]
 async fn a_background_job_carries_no_timeout_hint_because_no_timeout_applies() {
     let (_dir, ctx) = project_ctx().await;
-    for (timeout, wording) in [(172_800_u64, "172s"), (0, "default of 30s")] {
+    for (timeout, wording) in [(172_800_u64, "172s"), (0, "default of 60s")] {
         let foreground = RunCommand
             .call(json!({ "command": "true", "timeout_secs": timeout }), &ctx)
             .await
@@ -9512,7 +9512,7 @@ fn parse_timeout_input_correct_key_large() {
 fn parse_timeout_input_correct_key_zero() {
     let input = serde_json::json!({ "timeout_secs": 0 });
     let (secs, hint) = parse_timeout_input(&input);
-    assert_eq!(secs, 30);
+    assert_eq!(secs, 60);
     assert!(hint.is_some());
 }
 
@@ -9536,7 +9536,7 @@ fn parse_timeout_input_wrong_key_large() {
 fn parse_timeout_input_wrong_key_zero() {
     let input = serde_json::json!({ "timeout": 0 });
     let (secs, hint) = parse_timeout_input(&input);
-    assert_eq!(secs, 30);
+    assert_eq!(secs, 60);
     assert!(hint.is_some());
 }
 
@@ -9544,8 +9544,24 @@ fn parse_timeout_input_wrong_key_zero() {
 fn parse_timeout_input_neither_key() {
     let input = serde_json::json!({});
     let (secs, hint) = parse_timeout_input(&input);
-    assert_eq!(secs, 30);
+    assert_eq!(secs, 60);
     assert!(hint.is_none());
+}
+
+/// The schema, the description and the parser give one default: an agent that reads 60 and is cut
+/// at another number cannot tell why.
+#[test]
+fn the_default_timeout_is_the_same_in_the_schema_the_text_and_the_parser() {
+    let (secs, _) = parse_timeout_input(&json!({}));
+    assert_eq!(
+        RunCommand.input_schema()["properties"]["timeout_secs"]["default"],
+        secs
+    );
+    let text = RunCommand.long_docs().unwrap_or_default();
+    assert!(
+        text.contains(&format!("`timeout_secs`: default {secs};")),
+        "{text}"
+    );
 }
 
 #[test]
@@ -10577,7 +10593,7 @@ async fn a_truncated_buffer_counts_its_notice_in_every_query() {
                 (format!("cat {id}"), 10),
                 (format!("sed -n '1,30p' {id}"), 10),
                 (format!("grep -v NO_SUCH_LINE {id}"), 10),
-                // `timeout_secs: 0` is corrected to 30 and says so in `timeout_hint`, another key
+                // `timeout_secs: 0` is corrected to 60 and says so in `timeout_hint`, another key
                 // `call` attaches to every response shape.
                 (format!("cat {id}"), 0),
             ] {

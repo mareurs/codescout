@@ -34,7 +34,7 @@ print(len(hits), *(d["title"] for d in hits))
 - `help(doc)` lists the `doc` methods; `codescout call doc help [<action>]` the actions or an action's fields; `codescout call doc --schema` the schema. MCP lists only the common actions; the others work too.
 
 <!-- @seg scripting-first-run-manifest -->
-The first run installs the packages its committed manifest declares: in an untrusted checkout, read `.codescout/py/requirements.txt` first. A manifest cannot include files: an `-r` or `-c` line is refused (exit 70). A first run or `add` can pass `run_command`'s 30 s default: give it a `timeout_secs`; a killed setup or `add` restarts from nothing. Outside `run_command`, call `codescout` by absolute path unless it is on PATH.
+The first run installs the packages its committed manifest declares: in an untrusted checkout, read `.codescout/py/requirements.txt` first. A manifest cannot include files: an `-r` or `-c` line is refused (exit 70). A first run or `add` can pass `run_command`'s 60 s default: give it a `timeout_secs`; a killed setup or `add` restarts from nothing. Outside `run_command`, call `codescout` by absolute path unless it is on PATH.
 
 <!-- @seg scripting-full-rights -->
 A script runs with your full rights, network included.
