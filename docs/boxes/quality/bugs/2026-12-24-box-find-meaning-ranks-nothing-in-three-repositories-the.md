@@ -21,3 +21,9 @@ status_since: 2026-12-24
 **Why it matters:** the page says how to repair it in a footer after an empty answer. The database is rebuilt by itself after a loss, and the vectors are not, so the verb stays empty until someone runs a reindex by hand. It stayed so for five days.
 
 **Fix shape (not decided):** repair the three checkouts with `codescout call librarian '{"action":"reindex","scope":"project"}'`; then either embed in the background when the coverage is 0, or have `--meaning` fall back to the index of `search_by_description`, or refuse with the command instead of an empty page.
+
+**Update 2026-12-25 (repair started, bug still open):**
+- A recompile and a restart brought no vectors back: at 12:18 one checkout still had 0 of 8066, and the other two still had no sidecar.
+- The binary built at 12:16 holds `d1ecb398c` (a lock for the vectors, a reindex that does not hold `write.lock`, batched embeds). With it, `codescout call librarian '{"action":"reindex","scope":"project"}'` embedded 8095 chunks in 10m18s and 8067 in 9m09s with no error in the two smaller checkouts. `--meaning` ranks entries again in both (checked 13:17).
+- The codescout checkout (60619 chunks) was at 31232 at 13:16. Not yet verified there.
+- What keeps the bug open: nothing embeds by itself. Chunks added after a reindex have no vector until the next one by hand (25 of 8118 and 6 of 8071 within the hour), so the gap grows again.
