@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: 'build check: a write inside the debounce window after a finished check is deferred and never replayed'
+closed: 2026-12-25
 created: 2026-12-24
 entry_kind: bug
 log:
 - '2026-12-24 open created codescout:f89fb351-d513-4860-a36f-08913d1233cd'
 - '2026-12-25 open -> landed codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
+- '2026-12-25 landed -> fixed codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
 severity: low
 status_since: 2026-12-25
 ---
@@ -26,3 +28,15 @@ Fixed by 7e2096b63 and db8e3d295, merged in b4e6805cc, not in the installed buil
 **Not covered:** a replay that finds the cargo lock held is skipped and not tried again, as every check is. A second checkout is a bug of its own: [[2026-12-25-build-check-a-write-in-a-second-checkout-inside-the-debounce]].
 
 **Verify after the next install:** in a shared checkout, two Rust edits one second apart, the second one breaking the build, lead to a build notice with no third edit.
+
+## Closed
+
+Fixed by 7e2096b63 and db8e3d295, merged in b4e6805cc, installed 2026-12-25 as 4b84adbdf.
+
+Replayed 2026-12-25 through `codescout start` on a throwaway crate, with two live sessions in its registry. Two edits 1.07 s apart, the second one breaking the build, then one `read_file` 8 s later:
+
+- d1ecb398c (before the fix): no notice.
+- 4b84adbdf: "your uncommitted edit does not compile", with `src/lib.rs:2`.
+- Control, one breaking edit: both builds give the notice.
+
+**For the next replay:** read the notice through any tool but `run_command`; `post_process` returns before the notice for that tool, so it never carries one.
