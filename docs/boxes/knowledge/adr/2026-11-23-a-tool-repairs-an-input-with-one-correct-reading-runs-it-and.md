@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: A tool repairs an input with one correct reading, runs it, and notes the correction
 anchors:
-- src/tools/core/types.rs#Tool/call_content sha256:426fd8a3273d2b19b20203dd213c3998e31bbf731b9970e503ab7bc01893b023
+- src/tools/core/types.rs#Tool/call_content sha256:638921e3d7d5d4dbe7669f61ea59622e7fd26b01aebec25aba219da7bad023f2
 - src/tools/core/param_alias.rs sha256:b4ce42f4e72056bc4e933daa20b135a2e21e5689324874d7d61d86d4d35d674e
 - src/librarian/filter.rs#repair_inverted_leaves sha256:de33f532d587d9198249e8af826c7f9b42033f2e2174ef6e3e592e0ae823cddf
 - src/fs/mod.rs#PATH_PARAM_ALIASES sha256:f1824372524cbc2d1e344c842435f6a37048a28a000de69cf825be1dd5b81a78
@@ -15,8 +15,9 @@ log:
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-27 accepted confirmed codescout:8be1f019-5144-4ade-800f-60c84abd9d46'
 - '2026-12-20 accepted confirmed codescout:1c3ea741-8189-4fcc-a66e-2d73829848bf'
+- '2026-12-25 accepted confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 source: migrated from docs/adrs/2026-07-10-repair-and-continue-input-handling.md on 2026-11-23
-status_since: 2026-12-20
+status_since: 2026-12-25
 ---
 
 **Decision:** When a tool can infer the intended input from a malformed one deterministically (exactly one correct reading), it repairs the input, runs, returns the result and attaches an advisory note under `corrections`, instead of returning a `RecoverableError`; a `RecoverableError` with a teaching hint is kept for input that is missing, unknown or ambiguous.
@@ -61,3 +62,5 @@ status_since: 2026-12-20
 2026-11-27: 2026-11-28: checked Tool::call_content in src/tools/core/types.rs at the bytes. The law holds. normalize_params runs at 1717 before anything reads the input; an unpinned write with two aliases racing for a canonical key never sent is refused at 1735; the advisory {params, hint} is built once at 1762; the four render paths exist (error 1857, buffered envelope 2111-2124, small-output merge 2176, text prefix from 2238). The line numbers in Evidence are older than the code. The changes since 2026-11-23 add write-path and workspace notices around the function and do not touch the repair law.
 
 2026-12-20: Checked `Tool::call_content` and `param_alias.rs` at the bytes. The repair law holds: `normalize_params` is still the first statement that reads the input, and a write with two aliases racing for a canonical key never sent is still refused. New since c967ee440 (2026-12-13): after the alias repair, `undeclared_params` compares the top-level keys with the tool's schema, and `advisory` names each key the tool does not have in `corrections.param_aliases.ignored` ("'<key>' is not a parameter of <tool> — not applied."); the call still runs. Before that commit such a key was dropped with no word, and no decision covered it (bug `2026-12-13-an-mcp-tool-call-with-an-argument-the-tool-does-not-have`). So the clause that keeps a `RecoverableError` for unknown input does not apply to an undeclared top-level key: it is noted, not refused. `workspace` and the keys of `Tool::accepted_undeclared_params` are exempt.
+
+2026-12-25: Checked `Tool::call_content` in `src/tools/core/types.rs` at the bytes after `3661a76ef` (linked-worktree anchored-path delivery via `resolve_anchored_path` and `path_facts_in`). The input-repair boundary (`normalize_params`, write alias-race refusal, `corrections.param_aliases` across all four render paths) is untouched; the decision holds.
