@@ -1,98 +1,107 @@
-# The stdio server swaps itself to a new release: design
+# The stdio server takes a new release without /mcp: design
 
-Status: proposed 2026-12-25. Approach A is chosen; this document waits for the operator's approval. Size: medium, `src/server.rs` and `scripts/rb.sh`.
+Status: proposed 2026-12-25, second version. The first version chose approach A (`execv` in place). A review against the code found that A can leave a session with no server, so this version proposes approach B. It waits for the operator's approval. Size: medium.
 
 ## Intent
 
-After a release build, each open Claude Code session keeps the old server until a person types `/mcp` in it, and an agent that waits for the new code stops until then. In 14 days one operator typed about 55 messages that say only "reconnected". The server should take the new release by itself.
+After a release build, each open Claude Code session keeps the old server until a person types `/mcp` in it, and an agent that waits for the new code stops until then. In 14 days one operator typed about 55 messages that say only "reconnected". The session should take the new release by itself.
 
-**Goals:** no `/mcp` after `scripts/rb.sh`; the session never ends up without a server; an agent is told when the code under it changed.
+**Goals:** no `/mcp` after `scripts/rb.sh`; at no moment a session without a working server; an agent is told when the code under it changed.
 
-**Not goals:** surviving a crash of the server; plugin reloads; LSP muxes (they end by themselves); Windows; clients other than Claude Code, until the probe is repeated on them.
+**Not goals:** plugin reloads; LSP muxes (they end by themselves); Windows; a swap for clients other than Claude Code, until it is tried on them.
 
-**It fails if** a session loses its server, a request is lost, or a call runs in another project than the agent thinks. Each is worse than a `/mcp`.
-
-## What was shown
-
-The probe `srv.py`, attached to [[2026-12-25-the-stdio-server-replaces-itself-with-a-new-release-in-the]], ran `execv` on itself between two calls. The pid, the parent and the pipes stayed. Claude Code 2.1.358 read the tool list again after `notifications/tools/list_changed` and called a tool that only the new image had, with `-p` and in an interactive session. Not shown yet: the same with codescout; whether new server `instructions` reach a running session (assume they do not).
+**It fails if** a session loses its server, a request is lost or answered twice, or a call runs in another project than the agent thinks. Each is worse than a `/mcp`.
 
 ## Approaches
 
 | | For | Against |
 |---|---|---|
-| **A. `execv` in place (chosen)** | no extra process; pid and parent pid stay, and the hooks match sessions by them; every terminal | a bad release can spread; Unix only |
-| B. A launcher keeps the pipes and restarts a child | survives a crash too | one more process per session; the parent pid no longer names the client; a second program that must itself never change |
+| A. The server calls `execv` on itself | no extra process | the old image is gone before the new one has served anything: if it dies, an interactive session has no server. Needs its own stdin reader so that no byte is lost, a trial child, and a first-session protocol |
+| **B. A launcher holds the pipes; the server is its child (proposed)** | the new server answers before the old one stops, and the old one can take over again; no byte is lost, because one process reads stdin; the server's transport code does not change | one more small process per session; the launcher itself stays at its version until the session restarts |
 | C. A terminal tool types `/mcp` | no change here | only in terminals that the tool owns; may type into the operator's text |
+
+**Shown for B, with the installed codescout and a throwaway launcher (`launch.py`, `stress.py`, attached to [[2026-12-25-the-stdio-server-replaces-itself-with-a-new-release-in-the]]):**
+
+- 1,000 requests, 4 at a time, across 3 swaps: 1,000 answers, none twice, no error. The new child answered `initialize` after about 0.1 s.
+- `claude -p` 2.1.358 went on after a swap that fell between its start and its first tool call.
+- Claude Code reads the tool list again after `notifications/tools/list_changed`, also in an interactive session (shown with the probe of approach A).
+
+**Not shown:** the launcher in an interactive session; whether new server `instructions` reach a running session (assume not); the memory that the launcher takes.
 
 ## Design
 
-### 1. The release marker says what may be taken
+### 1. The launcher
 
-`scripts/rb.sh`, after a build that exits 0, writes `<state>/codescout/release.json`: the path, size, mtime and inode of the installed binary, its git sha, and the time. A plain `cargo build` or `cargo rb` writes none.
+`codescout start` over stdio on Unix, when a release marker (section 2) exists on the machine, runs as the launcher and starts the server as its child: the same binary and arguments, and a variable that says it is the child. With no marker it is today's server, so nothing changes for a user who does not build with `rb.sh`.
 
-A server looks at the marker every 30 s. It has work when the marker is newer than its own start and the binary at **its own** start path matches the marker's identity. The marker only says yes: the server never runs a path that it read from the marker. No marker, no swap, so a machine that does not use `rb.sh` sees no change.
+The launcher is started before the tokio runtime is built. It is single-threaded, uses `poll`, and knows of MCP only: lines, request ids, `initialize`, `initialized`. It saves the last two. It must stay small, because a session keeps its launcher for life.
 
-### 2. The moment
+The child reads the client's pid from a variable, inside `platform::parent_pid()`. So the slot file, the session registry and the companion hooks go on matching by the client's pid.
 
-All of these must hold:
+When stdin ends or a stop signal comes, the launcher passes it on, waits for the child as long as the server's own shutdown may take, and exits with the child's code. If the launcher is killed, the child's stdin ends and it exits as today.
 
-- no request is in flight, and no server request waits for the client's answer;
-- no background job of this server runs, and no index build does;
-- the active project is the one that the server started with, for the main agent and for each subagent;
-- no tool call for 120 s. For the server whose session ran `rb.sh`, 0 s: the script finds it among its parent processes and names its pid in the marker.
+### 2. The release marker says what may be taken
 
-A condition that does not hold only delays the swap. A `/mcp` typed by hand still works.
+`rb.sh`, after a build that exits 0, writes `<state>/codescout/release.json`: the SHA-256 and git sha of the binary, and the time. It does so only when the built file **is** the installed one (the target of the `codescout` on the `PATH`). A build in another worktree is marked after the copy, with `rb.sh --mark`. A plain `cargo build` or `cargo rb` writes none.
 
-### 3. No byte is lost
+The launcher looks at the marker every 30 s. It has work when the binary at its own start path has the marker's hash and the running child is another build. It never runs a path that it read from the marker.
 
-`guard_stdio` already passes each line between the client and rmcp, so it counts the requests that wait for a reply. Its input changes on Unix: `tokio::io::stdin()` keeps a blocking `read` open on another thread, and a request that arrives during the swap would be read by the old image and lost. In its place, one thread waits in `poll` on stdin and on a wake pipe, and reads only when stdin is ready. To swap, the server wakes it; it stops before the next read and answers whether it holds a part of a line. If it does, the swap waits. What the client writes from then on stays in the pipe for the new image.
+### 3. The moment
 
-### 4. The new release proves itself first
+The launcher sees that no request is in flight in either direction and that no tool call came for 120 s. Then it asks the child over the same pipe, with the private method `codescout/swapReady`. The child says no, with a reason, while:
 
-Before the swap the server starts the new binary as a child, with its own arguments, in a temporary state folder, and sends `initialize` and `tools/list`. It goes on only if both answers come within 20 s and the list is not empty. Otherwise the old image stays and writes the reason beside the marker, and no server tries that release again.
+- a background job, an index build (project or library), a build check or a pending reindex is running;
+- the default project is not the one that the server started with. Roots of subagents do not count: they are on disk and are restored.
 
-### 5. One session first
+If yes, the answer holds the current session id, which after `/clear` is not the one in the environment. A no delays the swap to the next look.
 
-The first server that is ready takes the file `<marker>.first` (created exclusively) and swaps. When its new image has answered one request from the client and lived for 60 s, it writes `<marker>.proven`. The others wait for that file. If the first server's process is gone before it wrote the file, the release is marked bad and nobody else takes it.
+**The session that builds** does not wait 120 s: `rb.sh` ends with `codescout release take`, which finds the launcher by the session id in the slot files and signals it. The swap then comes at the first moment that meets the other conditions, so after the call or the job that ran `rb.sh`.
 
-### 6. The swap
+### 4. The swap
 
-The old image saves the client's `initialize` line, shuts down its LSP clients as on exit, waits for the writer to finish, and calls `execv` with the same arguments and environment plus one variable that names the saved line's file (private, mode 0600). If `execv` returns, the old image starts its reader again and stays.
+1. The launcher starts the new child, with the current session id as `CLAUDE_CODE_SESSION_ID`, and checks through `/proc/<pid>/exe` that it runs the marked build.
+2. It sends the saved `initialize` and `initialized` and a `tools/list`, and keeps the answers for itself. The old child serves the client all this time.
+3. When the list is there and not empty, and no request is in flight, it asks `swapReady` once more, sends every later line to the new child, and sends the client `notifications/tools/list_changed`.
+4. The old child stays for 60 s with its stdin open. Then its stdin is closed and the launcher waits for it.
 
-The new image gives the saved line to rmcp through `guard_stdio` and drops the reply, because the client already has one. So rmcp and every handler start as they do today, with the client's name and capabilities. It then deletes the file and the variable, and sends `notifications/tools/list_changed`.
+If step 2 does not end in 60 s, or the new child exits, the new child is stopped and the old one goes on. The launcher tries the same build once more after 10 min, then not again in this session.
 
-### 7. What the agent reads
+If the new child dies within the 60 s of step 4, the old child takes over and the client gets `list_changed` again. If a child dies later, the launcher starts the installed binary again, at most 3 times in 10 min. A request that was in flight in a dead child gets an error that says so. It is never sent a second time, because it may have written.
 
-- The first tool result after a swap has one line: `codescout now runs <sha> (swapped at 14:05, no /mcp needed); @cmd_* and @tool_* handles from before are gone.`
-- An unknown handle after a swap says the same and to run the command again.
-- `workspace(action="status")` names a release that waits and what delays it.
-- `rb.sh`, `stale-servers.sh`, `docs/RELEASE.md` and the memory `development-commands` stop asking for `/mcp`, except for a server that started before this change, a client other than Claude Code, and a release marked bad.
+### 5. What the agent reads
+
+- The first tool result after a swap has one line: `codescout now runs <sha> (since 14:05, no /mcp needed); handles (@cmd_, @tool_, @bg_, @file_, @ack_) and write approvals from before are gone.`
+- Handle numbers of a child start at a base of its own, so an old handle is never the name of new output. An old handle gets: from before the swap at 14:05, run the command again.
+- Write approvals are not carried over: the next write outside the project asks again. This is what `/mcp` does today.
+- `workspace(action="status")` names a release that waits, and the last reason for no.
+- `rb.sh`, `stale-servers.sh`, `docs/RELEASE.md` and the memory `development-commands` stop asking for `/mcp`, except in a session that has no launcher, and for other clients.
+- `stale-servers.sh`, `peer-sessions.sh` and `worktree-remove.sh` learn the launcher as a third kind. One that runs a deleted binary needs no action.
 
 ## Tests
 
-Test first, against a real child process on real pipes:
+Test first, with real processes on real pipes:
 
-1. Two builds of a small fixture server around `guard_stdio`: 1,000 requests sent without pause across a swap; each gets one answer, none gets two.
-2. A request written between the reader's stop and `execv` is answered by the new image.
-3. For each condition of section 2, a case where only that condition fails, and no swap follows.
-4. A new binary that exits, hangs, or gives an empty list: the old image goes on answering.
-5. The first server dies before `.proven`: no other server swaps.
-6. After a swap the session keeps its slot, its guide ledger (no guide is delivered twice) and its client name.
-7. By hand, once: codescout itself in an interactive Claude Code session, then two sessions at the same time.
+1. The stress of the probe as a test: 1,000 requests across 3 swaps, one answer each.
+2. For each condition of section 3, a case where only that one fails, and no swap follows.
+3. A new binary that exits at once, hangs, gives an empty list, or is replaced during the start: the old child goes on, and the client sees nothing.
+4. The new child dies 5 s after the swap: the old one answers the next request. A child dies in the middle of a call: an error for that call, and the next one works.
+5. After `/clear` and a swap: the new session id in the slot, guides neither held back nor given twice, the client's name and pid as before.
+6. A handle from before the swap is refused with the text of section 5.
+7. By hand, once: an interactive Claude Code session, then two at the same time.
 
 ## Consequences
 
-- A release reaches every idle session within minutes, also one that no gate passed: `rb.sh` warns about that today and does not refuse. Sections 4 and 5 catch a release that does not start or dies early. They do not catch a wrong answer.
+- A release reaches every quiet session within minutes, also a release that no gate passed: `rb.sh` warns about that today and does not refuse. A release that does not start or dies early is held back. A release that gives wrong answers is not.
+- A release that raises the schema of a shared database locks out the servers of the old build, as today, and here also the old child that waits in step 4. Taking the release everywhere shortens that time.
+- The launcher's side of `swapReady` and of the variables is a contract between versions: a later release may add to it and not change it.
 - Sessions that run now need one last `/mcp`.
-- One session can hold two builds. This is already so with `/mcp`; `usage.db` records the build of each call.
-- `server.rs` gets a second way to start, which each later change of the start code must keep working. Test 6 guards it.
 
 ## Calls made here, open to correction
 
-- 120 s of quiet. Shorter reaches the sessions sooner and loses more `@cmd_*` handles in the middle of work.
-- An ungated release is taken too. The other choice, only a gated one, would keep `/mcp` for each quick build.
-- Claude Code only, by the client name in `initialize`.
+- 120 s of quiet. Shorter reaches the sessions sooner and loses more handles in the middle of work.
+- An ungated release is taken too. Taking only a gated one would keep `/mcp` for each quick build.
+- Only when `initialize` names Claude Code.
 
 ## Left to the builder
 
-File layout, the names of the files beside the marker, and whether the fixture server is a test binary or an example.
+File layout, the names of the variables, and the fixture binaries of the tests.
