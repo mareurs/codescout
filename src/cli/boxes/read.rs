@@ -9186,9 +9186,10 @@ mod tests {
         );
         // Archived entry matching every query token — must never be searched.
         r.write(
-            "docs/boxes/k/k/archive/2026-11-01-archived-match.md",
+            "docs/boxes/k/k/2026-11-01-archived-match.md",
             "---\nentry_kind: finding\ntitle: How retries end when budget exhausted\n\
-             status: fixed\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n\
+             status: fixed\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n\
+             archived: 2026-11-02\n---\n\
              Retry budget exhausted.\n",
         );
         // Unrelated entry with zero query tokens.

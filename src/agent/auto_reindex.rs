@@ -174,28 +174,24 @@ pub(crate) async fn debounced_reindex<F, Fut>(
     F: Fn(PathBuf, String, bool, Vec<String>) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<(crate::retrieval::sync::SyncReport, String)>>,
 {
-    debounced_reindex_with_derived(agent, slot, target, env, lock_dir, sync, |_root| async {
-        Ok(())
-    })
-    .await;
+    debounced_reindex_with_derived(agent, slot, target, env, lock_dir, sync, |_root| {}).await;
 }
 
-/// [`debounced_reindex`] with a best-effort derived-vector sync callback that runs after each
-/// successful code sync. A failure in `sync_derived` is logged and never fails the code sync or
-/// re-dirties files.
-pub(crate) async fn debounced_reindex_with_derived<F, Fut, D, DFut>(
+/// [`debounced_reindex`] that calls `start_derived` with the root after each successful code sync.
+/// The callback starts the derived-vector sync elsewhere and returns at once: an embed run here
+/// would keep every later write of this root from its code sync until it ended.
+pub(crate) async fn debounced_reindex_with_derived<F, Fut, D>(
     agent: Agent,
     slot: Arc<Mutex<AutoReindexState>>,
     target: ReindexTarget,
     env: AutoReindexEnv,
     lock_dir: Option<PathBuf>,
     sync: F,
-    sync_derived: D,
+    start_derived: D,
 ) where
     F: Fn(PathBuf, String, bool, Vec<String>) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<(crate::retrieval::sync::SyncReport, String)>>,
-    D: Fn(PathBuf) -> DFut,
-    DFut: std::future::Future<Output = anyhow::Result<()>>,
+    D: Fn(&Path),
 {
     let mut busy = 0u32;
     let mut index_ignores = None;
@@ -299,13 +295,7 @@ pub(crate) async fn debounced_reindex_with_derived<F, Fut, D, DFut>(
             }
             None => {
                 busy = 0;
-                if let Err(e) = sync_derived(target.root.clone()).await {
-                    tracing::warn!(
-                        root = %target.root.display(),
-                        error = %format!("{e:#}"),
-                        "auto re-index derived-vector sync failed"
-                    );
-                }
+                start_derived(&target.root);
             }
         }
     }
@@ -602,10 +592,9 @@ mod tests {
         );
     }
 
-    // mutation: drop the `sync_derived` call in `debounced_reindex_with_derived`, or propagate its
-    // error into `IndexingState::Failed` / re-dirty files.
+    // mutation: drop the `start_derived` call in `debounced_reindex_with_derived`.
     #[tokio::test(start_paused = true)]
-    async fn derived_sync_runs_after_successful_code_sync_and_ignores_derived_error() {
+    async fn derived_sync_starts_after_a_successful_code_sync() {
         let f = fixture(&["docs/notes.md"]).await;
         let code_calls = f.calls.clone();
         let derived_roots = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
@@ -621,8 +610,7 @@ mod tests {
                 async { Ok((crate::retrieval::sync::SyncReport::default(), String::new())) }
             },
             move |root| {
-                derived_roots_cb.lock().unwrap().push(root);
-                async { Err(anyhow::anyhow!("derived embedder offline")) }
+                derived_roots_cb.lock().unwrap().push(root.to_path_buf());
             },
         )
         .await;
@@ -637,16 +625,16 @@ mod tests {
                 *f.agent.indexing.lock().unwrap(),
                 IndexingState::Done { .. }
             ),
-            "a derived sync error must not mark the code sync Failed"
+            "the code sync is done"
         );
         assert!(
             f.target.dirty.lock().unwrap().is_empty(),
-            "a derived sync error must not re-dirty files"
+            "no file is dirty again"
         );
         assert!(!timer_runs(&f));
     }
 
-    // mutation: run `sync_derived` even when the code sync fails.
+    // mutation: call `start_derived` even when the code sync fails.
     #[tokio::test(start_paused = true)]
     async fn derived_sync_does_not_run_when_code_sync_fails() {
         let f = fixture(&["docs/notes.md"]).await;
@@ -661,7 +649,6 @@ mod tests {
             move |_r, _p, _f, _i| async { Err(anyhow::anyhow!("code embedder down")) },
             move |_root| {
                 derived_calls_cb.fetch_add(1, Ordering::SeqCst);
-                async { Ok(()) }
             },
         )
         .await;
