@@ -200,6 +200,7 @@ Only declared relation labels (core ontology + `TypeDef` / collection `readme.md
 
 - Extend [mod.rs](../../../src/librarian/lifecycle/timeline/mod.rs#L95-L110) from 1-hop `decision -> decision` to a **cycle-safe BFS over `derived.db`** along `rests_on` and `implements` into all downstream decisions, laws, memories, specs, and open tasks.
 - Downstream files on disk are **never mutated**; `SUSPECT` reasons report the shortest provenance chain (e.g., `SUSPECT: rests on [[adr-a]] -> anchor src/server.rs#init changed`).
+- An upstream ending (`superseded`, `dropped`, `promoted`, closed) is a cause only when it is later than the last `reaffirm` of every entry on the chain, the judged one included. A creation or a status change does not count: whoever writes a decision on a plan need not know that the plan lost its foundation. So `reaffirm` of the judged entry clears it even when no verb reaffirms the entry between (a `design`). A cause with no date (a changed anchor, a citation that does not resolve) is cleared only at its own document.
 
 ---
 

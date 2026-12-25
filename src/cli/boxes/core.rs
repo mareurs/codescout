@@ -91,7 +91,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "reaffirm",
         usage: "codescout box <key> reaffirm <entry> [--anchor TARGET]... [--distinct-from K]... [--text reason -]",
-        summary: "record that the entry still holds: re-confirm its status and re-hash its anchors (--anchor replaces them, and repairs a list that does not read; --distinct-from K declares an overlapping anchor orthogonal); --text reason - adds a dated paragraph under Reaffirmed; takes an entry of a kind the box anchors (`anchored_kinds`, else `decision`); an entry that left force refuses; commits nothing and prints the git commit line to run",
+        summary: "record that the entry still holds, after you committed the files it is anchored at (a file that differs from HEAD refuses the call): re-confirm its status and re-hash its anchors (--anchor replaces them, and repairs a list that does not read; --distinct-from K declares an overlapping anchor orthogonal); --text reason - adds a dated paragraph under Reaffirmed; takes an entry of a kind the box anchors (`anchored_kinds`, else `decision`); an entry that left force refuses; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "show",

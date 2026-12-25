@@ -22,3 +22,11 @@ Seen 2026-12-25 on the installed build of bf4a102c7.
 **Cost:** three decisions reread and reaffirmed, all three still listed; the reader of `box check` cannot tell them from unread ones, and reaffirm gives no hint that the reason will stay.
 
 **Possible repairs:** let reaffirm take any entry kind that can carry a suspect on; or let a reaffirm of D that is later than the end of F stop the chain for D; at the least, print in the answer of reaffirm which reasons remain.
+
+## Now
+
+Fixed in the code by 9677cd456, not in an installed build yet: an upstream ending counts only when it is later than the last `reaffirm` of every entry on the chain, so `reaffirm D` clears the line and P needs no verb. A creation or a status change is not a confirmation.
+
+Compared with the installed build on clones of two repositories: 14 suspects fell to 11 in one (exactly the three reaffirmed decisions, nothing new), 2 stayed 2 in the other. Three of the four new tests fail on the old code.
+
+Not done: `reaffirm` does not print the reasons that remain (a changed anchor or an unresolved citation upstream). Close after the replay on the installed build.

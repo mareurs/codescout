@@ -493,6 +493,152 @@ fn suspicion_propagates_multi_hop_across_rests_on_and_implements_into_all_downst
     );
 }
 
+/// An entry of the kind `design`, which no verb reaffirms, in force since 2026-11-10.
+fn design(extra: &str, body: &str) -> String {
+    format!(
+        "---\nentry_kind: design\ntitle: t\nstatus: adopted\nstatus_since: 2026-11-10\n\
+         created: 2026-11-01\n{extra}---\n{body}\n"
+    )
+}
+
+/// A decision of 2026-11-01 that `reaffirm` confirmed on `on`.
+fn confirmed(on: &str, body: &str) -> String {
+    let lines = [
+        "2026-11-01 open created me".to_string(),
+        format!("{on} open confirmed me"),
+    ];
+    dec("open", on, &log(&[&lines[0], &lines[1]]), body)
+}
+
+/// The reasons that make the entry `key` suspect, as the views print them.
+fn reasons_of(docs: &DocSet, key: &str, states: &[(&str, AnchorState)]) -> Vec<String> {
+    match assess(docs, doc_of(docs, key), &tree(states)) {
+        State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn a_confirmation_after_an_upstream_ending_clears_the_chain_and_an_earlier_one_does_not() {
+    // D rests on the design P, and P rests on F, superseded on 2026-11-20 after P's status_since.
+    let judged = |d: String| {
+        let docs = set(&[
+            (
+                &p("2026-11-01-f"),
+                &dec("superseded", "2026-11-20", &superseded_extra(), ""),
+            ),
+            (
+                &p("2026-11-02-p"),
+                &design("", "**Rests on:** [[2026-11-01-f]]"),
+            ),
+            (&p("2026-11-03-d"), &d),
+        ]);
+        reasons_of(&docs, "2026-11-03-d", &[])
+    };
+    let rests = "**Rests on:** [[2026-11-02-p]]";
+    let suspect =
+        ["rests on [[2026-11-02-p]], which is suspect (rests on [[2026-11-01-f]], which was superseded)"];
+    assert_eq!(judged(confirmed("2026-11-19", rests)), suspect);
+    // Dates are days: a confirmation on the day of the ending counts as later, as for a direct citation.
+    assert!(judged(confirmed("2026-11-20", rests)).is_empty());
+    assert!(judged(confirmed("2026-11-25", rests)).is_empty());
+    // A decision that was only written or accepted after the ending may not know of it.
+    assert_eq!(
+        judged(dec_on("2026-11-25", "open", "2026-11-25", "", rests)),
+        suspect
+    );
+    let accepted = log(&[
+        "2026-11-01 proposed created me",
+        "2026-11-25 proposed -> accepted me",
+    ]);
+    assert_eq!(
+        judged(dec("accepted", "2026-11-25", &accepted, rests)),
+        suspect
+    );
+}
+
+#[test]
+fn a_confirmation_clears_only_the_upstream_endings_before_it() {
+    let ended = |on: &str| dec("dropped", on, &format!("closed: {on}\n"), "");
+    let docs = set(&[
+        (&p("2026-11-01-f"), &ended("2026-11-20")),
+        (&p("2026-11-01-g"), &ended("2026-11-28")),
+        (
+            &p("2026-11-02-p"),
+            &design(
+                "",
+                "**Rests on:** [[2026-11-01-f]]\n**Rests on:** [[2026-11-01-g]]",
+            ),
+        ),
+        (
+            &p("2026-11-03-d"),
+            &confirmed("2026-11-25", "**Rests on:** [[2026-11-02-p]]"),
+        ),
+    ]);
+    assert_eq!(
+        reasons_of(&docs, "2026-11-03-d", &[]),
+        ["rests on [[2026-11-02-p]], which is suspect (rests on [[2026-11-01-g]], which was dropped)"]
+    );
+}
+
+#[test]
+fn a_confirmation_does_not_clear_an_upstream_cause_that_has_no_date() {
+    let docs = set(&[
+        (
+            &p("2026-11-02-p"),
+            &design(
+                &anchors(&[("src/b.rs#g", 'b')]),
+                "**Rests on:** [[2026-11-01-gone]]",
+            ),
+        ),
+        (
+            &p("2026-11-03-d"),
+            &confirmed("2026-12-30", "**Rests on:** [[2026-11-02-p]]"),
+        ),
+    ]);
+    assert_eq!(
+        reasons_of(&docs, "2026-11-03-d", &[("src/b.rs#g", hash_of('x'))]),
+        ["rests on [[2026-11-02-p]], which is suspect (anchor src/b.rs#g changed)"]
+    );
+    assert_eq!(
+        reasons_of(&docs, "2026-11-03-d", &[("src/b.rs#g", hash_of('b'))]),
+        ["rests on [[2026-11-02-p]], which is suspect (rests on [[2026-11-01-gone]], which names no document)"]
+    );
+}
+
+#[test]
+fn a_confirmed_entry_between_stops_the_chain_and_an_unconfirmed_longer_path_still_carries_it() {
+    let f = dec("superseded", "2026-11-20", &superseded_extra(), "");
+    let ending = design("", "**Rests on:** [[2026-11-01-f]]");
+    let rests = |since: &str, on: &str| dec("open", since, "", &format!("**Rests on:** [[{on}]]"));
+    let m = confirmed("2026-11-25", "**Rests on:** [[2026-11-02-p]]");
+    let mut docs = vec![
+        (p("2026-11-01-f"), f),
+        (p("2026-11-02-p"), ending),
+        (p("2026-11-03-m"), m),
+        (p("2026-11-06-r"), rests("2026-11-10", "2026-11-03-m")),
+        (p("2026-11-07-d"), rests("2026-11-10", "2026-11-06-r")),
+    ];
+    let judged = |docs: &[(String, String)]| {
+        let docs = DocSet::from_texts(docs.iter().cloned());
+        reasons_of(&docs, "2026-11-07-d", &[])
+    };
+    assert!(judged(&docs).is_empty());
+    // R also reaches P by two entries that nobody confirmed. The search meets P first through M.
+    docs[3].1 = dec(
+        "open",
+        "2026-11-10",
+        "",
+        "**Rests on:** [[2026-11-03-m]]\n**Rests on:** [[2026-11-04-x]]",
+    );
+    docs.push((p("2026-11-04-x"), rests("2026-11-10", "2026-11-05-y")));
+    docs.push((p("2026-11-05-y"), rests("2026-11-10", "2026-11-02-p")));
+    assert_eq!(
+        judged(&docs),
+        ["rests on [[2026-11-06-r]] -> [[2026-11-04-x]] -> [[2026-11-05-y]] -> [[2026-11-02-p]]: rests on [[2026-11-01-f]], which was superseded"]
+    );
+}
+
 #[test]
 fn proposed_is_not_in_force_and_enters_force_only_when_accepted() {
     let still_proposed = dec_on(
