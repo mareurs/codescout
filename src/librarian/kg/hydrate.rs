@@ -16,7 +16,8 @@ use super::witness::FailureWitness;
 use crate::librarian::classify::{classify, default_rules, CompiledRule};
 use crate::librarian::derived::build::parse_document;
 use crate::librarian::derived::guard::opted_in;
-use crate::librarian::derived::reader::{open_fresh, open_readonly};
+use crate::librarian::derived::index_reads::IndexReads;
+use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::identity::grammar::{parse_target as parse_cite_target, Reference};
 use crate::librarian::identity::index::{DocInput, KeyIndex, Resolution};
 use crate::librarian::identity::key::{key_of, Key};
@@ -155,15 +156,15 @@ pub fn load_kg_input(root: &Path) -> KgInput {
 /// Strictly zero-write read-only [`KgInput`] hydration for a read that asks once; a command that
 /// asks more than once makes a [`RepoGraph`](super::repo_graph::RepoGraph).
 pub fn load_kg_input_readonly(root: &Path) -> KgInput {
-    kg_input_from(root, open_readonly(root).as_ref())
+    kg_input_from(root, Some(&IndexReads::new(root)))
 }
 
-/// The [`KgInput`] of `root` from `index`, its derived index as [`open_readonly`] gives it, and
-/// from the working tree via `ReadDoor` when there is none. It writes nothing.
-pub(super) fn kg_input_from(root: &Path, index: Option<&rusqlite::Connection>) -> KgInput {
+/// The [`KgInput`] of `root` from `index`, and from the working tree via `ReadDoor` when it gives
+/// no answer. It writes nothing.
+pub(super) fn kg_input_from(root: &Path, index: Option<&IndexReads>) -> KgInput {
     let (collections, shapes) = load_collections(root);
     index
-        .and_then(|conn| hydrate_from_conn(conn, &collections, &shapes))
+        .and_then(|index| index.read(|conn| hydrate_from_conn(conn, &collections, &shapes)))
         .unwrap_or_else(|| from_worktree(root, &collections, shapes))
 }
 

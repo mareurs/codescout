@@ -12,6 +12,7 @@ pub(crate) mod foreign;
 pub mod guard;
 mod history;
 pub mod incremental;
+pub(crate) mod index_reads;
 mod memory_copy;
 pub mod query;
 pub mod reader;
