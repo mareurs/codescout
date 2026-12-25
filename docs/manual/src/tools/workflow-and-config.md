@@ -84,7 +84,7 @@ discovery, and memory writing scoped to that project.
 |------|------|----------|---------|-------------|
 | `command` | string | yes | — | Shell command to execute. May reference output buffer handles with `@cmd_*` syntax (e.g. `grep FAILED @cmd_a1b2`). Never prefix with `cd /abs/path &&` — already in the project root. |
 | `cwd` | string | no | — | Subdirectory relative to project root to run the command in. Validated to stay within the project. |
-| `timeout_secs` | integer | no | `30` | Max execution time in seconds. Ignored when `run_in_background` is true. |
+| `timeout_secs` | integer | no | `60` | Max execution time in seconds. Ignored when `run_in_background` is true. |
 | `acknowledge_risk` | boolean | no | `false` | Bypass the dangerous-command check directly. Prefer the `@ack_*` handle protocol — see below. |
 | `run_in_background` | boolean | no | `false` | Spawn the command detached and return immediately with a log path. Use for long-running processes or commands that background subprocesses with `&`. |
 
