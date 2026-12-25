@@ -197,6 +197,8 @@ fn opted_in_repo(extra_files: &[(&str, &str)]) -> (tempfile::TempDir, std::path:
 fn isolated_codescout(sandbox: &Path, embed_url: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
     cmd.env("HOME", sandbox.join("home"))
+        // The lock of an index run lies here, under the project's name: two tests share that name.
+        .env("XDG_RUNTIME_DIR", sandbox.join("home"))
         .env("CODESCOUT_ENV_FILE", sandbox.join("empty.env"))
         .env("LIBRARIAN_WORKSPACE", sandbox.join("workspace.toml"))
         .env("LIBRARIAN_DB", sandbox.join("librarian/catalog.db"))
@@ -387,7 +389,7 @@ fn an_index_run_beside_a_running_sync_queues_the_next_one() {
 
     let out = isolated_codescout(sandbox.path(), &url)
         .env("CODESCOUT_EMBED_URL", &url)
-        .env("CODESCOUT_EMBED_MODEL", "fixture-model")
+        .env("CODESCOUT_EMBEDDING_MODEL", "fixture-model")
         .args(["index", "--yes", "--project"])
         .arg(&root)
         .output()
@@ -428,7 +430,7 @@ fn an_index_run_makes_the_vectors_and_an_mcp_write_only_refreshes_them() {
     let codescout = || {
         let mut cmd = isolated_codescout(sandbox.path(), &url);
         cmd.env("CODESCOUT_EMBED_URL", &url)
-            .env("CODESCOUT_EMBED_MODEL", "fixture-model")
+            .env("CODESCOUT_EMBEDDING_MODEL", "fixture-model")
             .env("XDG_STATE_HOME", sandbox.path().join("state"));
         cmd
     };
