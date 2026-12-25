@@ -40,6 +40,7 @@ use crate::librarian::derived::foreign::{judge, resolve_repo, Resolved, Verdict}
 use crate::librarian::identity::grammar::{self, Reference};
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::repo_name::{self, RepoName};
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::{collection_addresses, has_readme};
 use crate::librarian::lifecycle::collection::{
@@ -474,17 +475,18 @@ fn holds_readme(dir: &Path) -> bool {
 
 /// The findings for the live collection `key`. The workspace file is read only when an entry cites
 /// another repository ([`workspace_from_env`]).
-pub fn findings(root: &Path, key: &str) -> Result<Findings> {
-    findings_with(root, key, workspace_from_env)
+pub fn findings(graph: &RepoGraph, key: &str) -> Result<Findings> {
+    findings_with(graph, key, workspace_from_env)
 }
 
 /// [`findings`] with the workspace given by `workspace`, called only when an entry cites another
 /// repository.
 fn findings_with(
-    root: &Path,
+    graph: &RepoGraph,
     key: &str,
     workspace: impl FnOnce() -> (WorkspaceConfig, Option<String>),
 ) -> Result<Findings> {
+    let root = graph.root();
     target_name(key).map_err(|e| anyhow!(e))?;
     let loaded = load_collection_lenient(root, key)?;
     let mut problems: Vec<String> = loaded
@@ -510,7 +512,7 @@ fn findings_with(
     // The entries the box judges: a box with none reads no repository listing. When the
     // documents cannot be listed or read, the entries are not judged and a finding says so (a
     // check that skipped them would pass them).
-    let judged = judge_box(root, &loaded).unwrap_or_else(|e| {
+    let judged = judge_box(graph, &loaded).unwrap_or_else(|e| {
         problems.push(format!("the entries of this box were not judged: {e}"));
         Vec::new()
     });
@@ -577,7 +579,7 @@ fn findings_with(
     let (cross_repo, cross_repo_notes) = cross_repo_findings(root, &loaded, workspace);
     notes.extend(cross_repo_notes);
     let promoted_without_target = promoted_without_target(root, &loaded);
-    let graph_witnesses = graph_findings(root, &loaded);
+    let graph_witnesses = graph_findings(graph, &loaded);
     let graph: Vec<String> = graph_witnesses.iter().map(ToString::to_string).collect();
     Ok(Findings {
         address: loaded.address.clone(),
@@ -614,7 +616,7 @@ fn findings_with(
 /// Evaluate the stratified Knowledge Graph Datalog rules across `root` and return the witnesses
 /// involving `loaded`'s entries.
 fn graph_findings(
-    root: &Path,
+    graph: &RepoGraph,
     loaded: &LoadedCollection,
 ) -> Vec<crate::librarian::kg::witness::FailureWitness> {
     use std::collections::BTreeSet;
@@ -627,12 +629,12 @@ fn graph_findings(
     if collection_keys.is_empty() {
         return Vec::new();
     }
-    let input = crate::librarian::kg::hydrate::load_kg_input_readonly(root);
-    let derived = crate::librarian::kg::datalog::evaluate_kg(&input);
-    derived
+    graph
+        .derived()
         .witnesses
-        .into_iter()
+        .iter()
         .filter(|w| w.involves_any(&collection_keys))
+        .cloned()
         .collect()
 }
 
@@ -1315,16 +1317,16 @@ fn garden_collection(
 /// An error is a `NOT SHOWN` reason: no such box, or a key that is not a plain name.
 pub fn check_box(
     exe: std::result::Result<&Path, &str>,
-    root: &Path,
+    graph: &RepoGraph,
     key: &str,
     json: bool,
     args: &[String],
     out: &mut dyn Write,
 ) -> Result<Outcome> {
     if asks_garden(args) {
-        return garden_collection(root, key, args, json, out);
+        return garden_collection(graph.root(), key, args, json, out);
     }
-    check_with(exe, root, key, json, args, out, None)
+    check_with(exe, graph, key, json, args, out, None)
 }
 
 /// [`check_box`] with an `extra` that adds findings, notes and JSON keys after those of the box
@@ -1333,14 +1335,15 @@ pub fn check_box(
 /// without `shown` and `box_check`>, "box_check", …the extra's keys}`.
 pub(super) fn check_with(
     exe: std::result::Result<&Path, &str>,
-    root: &Path,
+    graph: &RepoGraph,
     key: &str,
     json: bool,
     args: &[String],
     out: &mut dyn Write,
     extra: Option<&Addendum>,
 ) -> Result<Outcome> {
-    let f = findings(root, key)?;
+    let root = graph.root();
+    let f = findings(graph, key)?;
     let address = resolve(root, key)?;
     let has_script = script(root, Some(&address), "check").is_some();
     let exe = match (has_script, exe) {
@@ -1531,7 +1534,15 @@ mod tests {
         /// [`Repo::check`] for the box `key`.
         fn check_key(&self, key: &str, json: bool) -> (String, Outcome) {
             let mut out = Vec::new();
-            let o = check_box(Err("none"), self.0.path(), key, json, &[], &mut out).unwrap();
+            let o = check_box(
+                Err("none"),
+                &RepoGraph::new(self.0.path()),
+                key,
+                json,
+                &[],
+                &mut out,
+            )
+            .unwrap();
             (String::from_utf8(out).unwrap(), o)
         }
     }
@@ -1708,7 +1719,7 @@ mod tests {
             "docs/boxes/l/l/a.md",
             "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nsev: bogus\nn: seven\n---\n",
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         let joined = f.problems.join("\n");
         assert!(
             joined.contains("a.md") && joined.contains("\"sev\""),
@@ -1725,7 +1736,7 @@ mod tests {
     fn a_readme_body_of_3001_bytes_is_a_finding() {
         let r = Repo::new();
         r.body(&body_of(3001));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.readme_over_budget, Some(3001), "{f:?}");
         assert!(!f.is_empty(), "{f:?}");
         let (text, o) = r.check(false);
@@ -1743,7 +1754,7 @@ mod tests {
     fn a_readme_body_of_3000_bytes_is_clean() {
         let r = Repo::new();
         r.body(&body_of(3000));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.readme_over_budget, None, "{f:?}");
         let (text, o) = r.check(false);
         assert_eq!(o.code, 0, "{text}");
@@ -1754,7 +1765,7 @@ mod tests {
     fn a_readme_body_of_2700_bytes_is_a_note_and_not_a_finding() {
         let r = Repo::new();
         r.body(&body_of(2700));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.readme_over_budget, None, "{f:?}");
         assert_eq!(f.readme_bytes, Some(2700), "{f:?}");
         assert_eq!(f.notes.len(), 1, "{f:?}");
@@ -1775,7 +1786,7 @@ mod tests {
     fn a_readme_body_of_2699_bytes_has_no_note() {
         let r = Repo::new();
         r.body(&body_of(2699));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.readme_bytes, Some(2699), "{f:?}");
         assert!(f.notes.is_empty(), "{f:?}");
     }
@@ -1789,7 +1800,7 @@ mod tests {
                 .replace("lifetime: ledger\n", "lifetime: ledger\ntemplate: issues\n")
                 .replace("Body.\n", &body_of(2900)),
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(f.readme_over_budget.is_some(), "{f:?}");
         let (name, bytes) = f.readme_inherited.clone().unwrap();
         assert_eq!(name, "issues");
@@ -1815,7 +1826,7 @@ mod tests {
             "docs/boxes/l/l/readme.md",
             &README.replace("lifetime: ledger\n", "lifetime: ledger\ntemplate: nope\n"),
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(
             f.notes,
             vec!["template nope not found; the readme is read as written".to_string()],
@@ -1832,7 +1843,7 @@ mod tests {
             README.replace("lifetime: ledger\n", &format!("lifetime: ledger\n{extra}"))
         };
         r.write("docs/boxes/l/l/readme.md", &untyped("template: adr\n"));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(
             f.notes,
             vec![
@@ -1847,14 +1858,17 @@ mod tests {
 
         // The built-in `issues` states core verbs only: every box inherits it.
         r.write("docs/boxes/l/l/readme.md", &untyped("template: issues\n"));
-        assert!(findings(r.0.path(), "l").unwrap().notes.is_empty());
+        assert!(findings(&RepoGraph::new(r.0.path()), "l")
+            .unwrap()
+            .notes
+            .is_empty());
 
         // A box that holds the type inherits the template and says nothing.
         r.write(
             "docs/boxes/l/l/readme.md",
             "---\ntitle: L\nlifetime: ledger\ntype: decision\ntemplate: adr\n---\nBody.\n",
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(f.notes.is_empty(), "{f:?}");
     }
 
@@ -1894,10 +1908,10 @@ mod tests {
         let r = Repo::new();
         // 1,500 two-byte characters, no newline: 1,500 chars, 3,000 bytes.
         r.body(&"é".repeat(1500));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.readme_over_budget, None, "3000 bytes, 1500 chars: {f:?}");
         r.body(&"é".repeat(1501));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.readme_over_budget, Some(3002), "1501 chars: {f:?}");
     }
 
@@ -1905,10 +1919,10 @@ mod tests {
     fn a_crlf_counts_as_two_bytes() {
         let r = Repo::new();
         r.body(&format!("{}\r\n", "x".repeat(2998)));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.readme_over_budget, None, "2998 + CRLF = 3000 bytes");
         r.body(&format!("{}\r\n", "x".repeat(2999)));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.readme_over_budget, Some(3001), "2999 + CRLF = 3001 bytes");
     }
 
@@ -1927,7 +1941,15 @@ mod tests {
         assert!(crate::cli::boxes::readme::served(r.0.path(), "docs/nowhere", None).is_none());
         // `check` of such a box is the refusal it always was (`NOT SHOWN`), not a panic.
         let mut out = Vec::new();
-        assert!(check_box(Err("none"), r.0.path(), "l", false, &[], &mut out).is_err());
+        assert!(check_box(
+            Err("none"),
+            &RepoGraph::new(r.0.path()),
+            "l",
+            false,
+            &[],
+            &mut out
+        )
+        .is_err());
         assert!(out.is_empty());
     }
 
@@ -1946,7 +1968,7 @@ mod tests {
             "merge-entry",
         ] {
             let r = Repo::with_key(key);
-            let f = findings(r.0.path(), key).unwrap();
+            let f = findings(&RepoGraph::new(r.0.path()), key).unwrap();
             assert_eq!(f.reserved_key.as_deref(), Some(key), "{f:?}");
             assert!(f.notes.is_empty(), "{f:?}");
             assert!(!f.is_empty(), "{f:?}");
@@ -1977,7 +1999,7 @@ mod tests {
     #[test]
     fn a_box_keyed_scratch_is_a_reserved_key_finding() {
         let r = Repo::with_key("scratch");
-        let f = findings(r.0.path(), "scratch").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "scratch").unwrap();
         assert_eq!(f.reserved_key.as_deref(), Some("scratch"), "{f:?}");
         assert!(f.notes.is_empty(), "{f:?}");
         let (text, o) = r.check_key("scratch", false);
@@ -2065,7 +2087,7 @@ mod tests {
             ),
             "{text}"
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.promoted_without_target, ["a"]);
     }
 
@@ -2074,7 +2096,7 @@ mod tests {
         let r = promoted_entry("**Promoted to:** [[other]]\n");
         let (text, o) = r.check(false);
         assert_eq!(o.code, 0, "{text}");
-        assert!(findings(r.0.path(), "l")
+        assert!(findings(&RepoGraph::new(r.0.path()), "l")
             .unwrap()
             .promoted_without_target
             .is_empty());
@@ -2103,7 +2125,7 @@ mod tests {
     fn an_entry_that_is_not_promoted_needs_no_promoted_to_line() {
         let r = Repo::new();
         r.entry("a", "open", &[]);
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(f.promoted_without_target.is_empty());
     }
 
@@ -2145,7 +2167,7 @@ mod tests {
                 "{new: open, superseded: terminal, dropped: terminal}",
             ),
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
         assert!(
             f.problems[0].contains("judged_kinds") && f.problems[0].contains("note"),
@@ -2166,7 +2188,7 @@ mod tests {
                 "{new: open, done: terminal}",
             ),
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         // `note` is not anchored, so the box judges nothing: one finding, about the unjudgeable kind.
         assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
         assert!(
@@ -2187,7 +2209,7 @@ mod tests {
                 "{new: open, done: terminal}",
             ),
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
         assert!(
             f.problems[0].contains("superseded") && f.problems[0].contains("dropped"),
@@ -2203,7 +2225,7 @@ mod tests {
             "docs/boxes/l/l/readme.md",
             &judging_readme("[law]", "", "{new: open, done: terminal}"),
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(f.problems.is_empty(), "{:?}", f.problems);
     }
 
@@ -2217,7 +2239,7 @@ mod tests {
             )
         };
         r.write("docs/boxes/l/l/readme.md", &readme("[bug]"));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
         assert!(
             f.problems[0].contains("shared_anchor_kinds") && f.problems[0].contains("bug"),
@@ -2226,7 +2248,7 @@ mod tests {
         );
 
         r.write("docs/boxes/l/l/readme.md", &readme("[law]"));
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(f.problems.is_empty(), "{:?}", f.problems);
     }
 
@@ -2255,7 +2277,7 @@ mod tests {
         // A closed entry is not live.
         bug("2026-11-03-closed", "done", "src/gone.rs");
 
-        let f = findings(r.0.path(), "b").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "b").unwrap();
         assert_eq!(f.problems.len(), 1, "{:?}", f.problems);
         assert!(
             f.problems[0].contains("2026-11-01-gone.md")
@@ -2280,7 +2302,7 @@ mod tests {
                 "a".repeat(64)
             ),
         );
-        let f = findings(r.0.path(), "b").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "b").unwrap();
         assert!(
             f.problems.iter().any(|p| p.contains("#A\nB is gone")),
             "the finding keeps its text: {:?}",
@@ -2334,7 +2356,15 @@ mod tests {
         /// The check of the box `key`: the report as text, and the outcome.
         fn check_of(&self, key: &str, json: bool) -> (String, Outcome) {
             let mut out = Vec::new();
-            let o = check_box(Err("none"), self.0.path(), key, json, &[], &mut out).unwrap();
+            let o = check_box(
+                Err("none"),
+                &RepoGraph::new(self.0.path()),
+                key,
+                json,
+                &[],
+                &mut out,
+            )
+            .unwrap();
             (String::from_utf8(out).unwrap(), o)
         }
     }
@@ -2371,7 +2401,7 @@ mod tests {
             text.contains("suspect decisions (1):\n- docs/boxes/l/l/2026-11-01-a.md: suspect: rests on [[2026-11-02-b]], which was superseded\n"),
             "{text}"
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.suspect.len(), 1, "{f:?}");
         assert!(f.supersedes_target_live.is_empty(), "{f:?}");
 
@@ -2411,7 +2441,7 @@ mod tests {
             text.contains("supersedes with a live target (1):\n- docs/boxes/l/l/2026-11-05-new.md: supersedes [[2026-11-01-old]], which is still in force; run `codescout box l close 2026-11-01-old superseded`\n"),
             "{text}"
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(
             f.suspect.is_empty(),
             "a supersession is a note, not a reason: {f:?}"
@@ -2475,7 +2505,7 @@ mod tests {
         let p = dir.path().join("docs/boxes/l/l");
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("readme.md"), README).unwrap();
-        let f = findings(dir.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(dir.path()), "l").unwrap();
         assert!(f.is_empty(), "{f:?}");
     }
 
@@ -2537,7 +2567,15 @@ mod tests {
             text.contains("refs (1):\n- docs/boxes/l/l/s.md: case: entry \"2026-11-01-a\" of cases has status \"draft\", not labelled;"),
             "{text}"
         );
-        let o = check_box(Err("none"), r.0.path(), "l", true, &[], &mut Vec::new()).unwrap();
+        let o = check_box(
+            Err("none"),
+            &RepoGraph::new(r.0.path()),
+            "l",
+            true,
+            &[],
+            &mut Vec::new(),
+        )
+        .unwrap();
         let v: Value = serde_json::from_str(&o.stdout).unwrap();
         assert_eq!(v["refs"].as_array().unwrap().len(), 1, "{v}");
     }
@@ -2603,7 +2641,7 @@ mod tests {
         // A collection that would not load as a target changes nothing for a box with no `ref` field.
         r.write("docs/boxes/q/cases/readme.md", CASES_README);
         r.write("docs/boxes/w/cases/readme.md", CASES_README);
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(f.refs.is_empty(), "{f:?}");
         let (text, o) = r.check(false);
         assert_eq!(o.code, 0, "{text}");
@@ -2674,7 +2712,7 @@ mod tests {
             &format!("{FILES_DIR_L}/2026-10-01-b.md"),
             "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-10-02\ncreated: 2026-10-01\nclosed: 2026-10-02\narchived: 2026-10-03\nlog:\n- 2026-10-01 fixed created codescout:a\n---\n",
         );
-        let key = findings(r.0.path(), "l").unwrap();
+        let key = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(key.log_disagreements.is_empty(), "{key:?}");
         let loaded = load_collection_lenient(r.0.path(), "l").unwrap();
         let archived_key = loaded.node().entries[0].key.to_string();
@@ -3092,7 +3130,7 @@ mod tests {
         let r = Repo::new();
         r.write("docs/boxes/l/l/scripts/a.ts", "x");
         r.write("docs/boxes/l/l/scripts/index.md", "# Index\n");
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.scripts_index.len(), 1, "{:?}", f.scripts_index);
         assert!(!f.is_empty(), "a scripts index finding alone is a finding");
         let text = render_text(&f, None);
@@ -3106,7 +3144,7 @@ mod tests {
     #[test]
     fn a_collection_without_scripts_has_no_scripts_index_finding() {
         let r = Repo::new();
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(f.scripts_index.is_empty());
         assert!(render_text(&f, None).contains("no findings.\n"));
     }
@@ -3119,7 +3157,7 @@ mod tests {
             "docs/boxes/l/l/scripts/index.md",
             "- `a.ts`: does a. Run: `node a.ts`.\n",
         );
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(f.scripts_index.is_empty(), "{:?}", f.scripts_index);
         assert!(render_text(&f, None).contains("no findings.\n"));
     }
@@ -3138,7 +3176,7 @@ mod tests {
     fn a_script_with_a_core_name_is_a_finding_and_check_py_is_not() {
         let r = Repo::new();
         r.write("docs/boxes/l/l/scripts/find.py", "\"\"\"Shadow.\"\"\"\n");
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert_eq!(f.shadowed, ["docs/boxes/l/l/scripts/find.py".to_string()]);
         assert!(!f.is_empty(), "a shadowed script alone is a finding");
         let text = render_text(&f, None);
@@ -3151,7 +3189,7 @@ mod tests {
         // `check.py` runs after the findings: it is no shadowed script.
         std::fs::remove_file(r.0.path().join("docs/boxes/l/l/scripts/find.py")).unwrap();
         r.write("docs/boxes/l/l/scripts/check.py", "print(1)\n");
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(f.shadowed.is_empty(), "{f:?}");
         assert!(f.is_empty(), "{f:?}");
     }
@@ -3165,7 +3203,7 @@ mod tests {
             "---\ntitle: L\nlifetime: ledger\ntype: bug\n---\n",
         );
         r.write("docs/boxes/l/l/scripts/fix.py", "\"\"\"Shadow.\"\"\"\n");
-        let text = render_text(&findings(r.0.path(), "l").unwrap(), None);
+        let text = render_text(&findings(&RepoGraph::new(r.0.path()), "l").unwrap(), None);
         assert!(
             text.contains(
                 "- docs/boxes/l/l/scripts/fix.py: a script with the name of a verb of the box's type is never run; give it another name\n"
@@ -3186,7 +3224,7 @@ mod tests {
         r.entry("good", "open", &["2026-11-10 open created codescout:a"]);
         r.entry("hand", "fixed", &["2026-11-10 open created codescout:a"]);
         write_unreadable(&r, "bad");
-        let f = findings(r.0.path(), "l").unwrap();
+        let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
         assert!(!f.is_empty(), "{f:?}");
         assert_eq!(f.unread.len(), 1, "{f:?}");
         assert!(
@@ -3240,7 +3278,15 @@ mod tests {
         let r = Repo::new();
         let mut out = Vec::new();
         for key in ["nope", "l/../x"] {
-            let e = check_box(Err("none"), r.0.path(), key, false, &[], &mut out).unwrap_err();
+            let e = check_box(
+                Err("none"),
+                &RepoGraph::new(r.0.path()),
+                key,
+                false,
+                &[],
+                &mut out,
+            )
+            .unwrap_err();
             assert!(!format!("{e}").is_empty());
         }
         assert!(out.is_empty());
@@ -3340,7 +3386,7 @@ mod cross_repo_tests {
 
         /// The findings of the box `l`, with no workspace file.
         fn findings(&self) -> Findings {
-            findings_with(&self.home, "l", no_workspace).unwrap()
+            findings_with(&RepoGraph::new(&self.home), "l", no_workspace).unwrap()
         }
 
         /// The first seven characters of the target's `HEAD`.
@@ -3442,7 +3488,7 @@ mod cross_repo_tests {
             "open",
             "```\n[[target/zzz]]\n```\n\nInline `[[target/zzz]]` and a label [[a|target/zzz]].\n",
         );
-        let f = findings_with(&m.home, "l", unread_workspace).unwrap();
+        let f = findings_with(&RepoGraph::new(&m.home), "l", unread_workspace).unwrap();
         assert!(f.cross_repo.is_empty(), "{:?}", f.cross_repo);
     }
 
@@ -3546,7 +3592,7 @@ mod cross_repo_tests {
     fn a_citation_that_names_this_repository_is_not_foreign() {
         let m = machine(&[("docs/a.md", "# A\n")], true);
         m.entry("a", "open", "[[home/zzz]] [[home/zzz:F-1]] [[zzz]]\n");
-        let f = findings_with(&m.home, "l", unread_workspace).unwrap();
+        let f = findings_with(&RepoGraph::new(&m.home), "l", unread_workspace).unwrap();
         assert!(f.cross_repo.is_empty(), "{:?}", f.cross_repo);
     }
 
@@ -3566,7 +3612,7 @@ mod cross_repo_tests {
             entries.iter().any(|e| e.meta.status == "fixed"),
             "precondition: a terminal entry"
         );
-        let f = findings_with(&m.home, "l", unread_workspace).unwrap();
+        let f = findings_with(&RepoGraph::new(&m.home), "l", unread_workspace).unwrap();
         assert!(f.cross_repo.is_empty(), "{:?}", f.cross_repo);
     }
 
@@ -3579,7 +3625,7 @@ mod cross_repo_tests {
             "open",
             "[[a-doc]] and [[a-doc:F-1]] and F-2 and [[bad/x/y]].\n",
         );
-        let f = findings_with(&m.home, "l", unread_workspace).unwrap();
+        let f = findings_with(&RepoGraph::new(&m.home), "l", unread_workspace).unwrap();
         assert!(f.cross_repo.is_empty(), "{:?}", f.cross_repo);
         assert!(f.notes.is_empty(), "{:?}", f.notes);
     }
@@ -3624,7 +3670,7 @@ mod cross_repo_tests {
             assert!(!note.contains('\n'), "{note}");
             let m = machine(&[("docs/a.md", "# A\n")], true);
             m.entry("a", "open", "[[target/zzz]]\n");
-            let f = findings_with(&m.home, "l", || {
+            let f = findings_with(&RepoGraph::new(&m.home), "l", || {
                 load_workspace_for_check(Some(path.clone()), no_default)
             })
             .unwrap();
@@ -3663,7 +3709,7 @@ mod cross_repo_tests {
         // The same citation with an absent default file: the findings are as before, no note.
         let m = machine(&[("docs/a.md", "# A\n")], true);
         m.entry("a", "open", "[[target/zzz]]\n");
-        let f = findings_with(&m.home, "l", || {
+        let f = findings_with(&RepoGraph::new(&m.home), "l", || {
             load_workspace_for_check(None, || Ok(absent.clone()))
         })
         .unwrap();
@@ -3810,7 +3856,15 @@ mod cross_repo_tests {
                     m.head7()
                 );
                 let mut out = Vec::new();
-                let o = check_box(Err("none"), &m.home, "l", false, &[], &mut out).unwrap();
+                let o = check_box(
+                    Err("none"),
+                    &RepoGraph::new(&m.home),
+                    "l",
+                    false,
+                    &[],
+                    &mut out,
+                )
+                .unwrap();
                 let text = String::from_utf8(out).unwrap();
                 assert_eq!(o.code, 1, "{text}");
                 assert!(
@@ -3819,7 +3873,15 @@ mod cross_repo_tests {
                 );
                 assert!(text.contains("- workspace.toml not read: "), "{text}");
                 let mut out = Vec::new();
-                let o = check_box(Err("none"), &m.home, "l", true, &[], &mut out).unwrap();
+                let o = check_box(
+                    Err("none"),
+                    &RepoGraph::new(&m.home),
+                    "l",
+                    true,
+                    &[],
+                    &mut out,
+                )
+                .unwrap();
                 let v: Value = serde_json::from_str(&o.stdout).unwrap();
                 assert_eq!(v["cross_repo"], serde_json::json!([finding]), "{v}");
                 let extra = Addendum {
@@ -3828,8 +3890,16 @@ mod cross_repo_tests {
                     notes: String::new(),
                     json: serde_json::Map::new(),
                 };
-                let o = check_with(Err("none"), &m.home, "l", true, &[], &mut out, Some(&extra))
-                    .unwrap();
+                let o = check_with(
+                    Err("none"),
+                    &RepoGraph::new(&m.home),
+                    "l",
+                    true,
+                    &[],
+                    &mut out,
+                    Some(&extra),
+                )
+                .unwrap();
                 let v: Value = serde_json::from_str(&o.stdout).unwrap();
                 assert_eq!(
                     v["findings"]["cross_repo"],
@@ -3841,7 +3911,15 @@ mod cross_repo_tests {
                 let unserved = machine(&[("docs/a.md", "# A\n")], false);
                 unserved.entry("a", "open", "[[target/zzz]]\n");
                 let mut out = Vec::new();
-                let o = check_box(Err("none"), &unserved.home, "l", false, &[], &mut out).unwrap();
+                let o = check_box(
+                    Err("none"),
+                    &RepoGraph::new(&unserved.home),
+                    "l",
+                    false,
+                    &[],
+                    &mut out,
+                )
+                .unwrap();
                 let text = String::from_utf8(out).unwrap();
                 assert_eq!(o.code, 0, "{text}");
                 assert!(text.contains("no findings."), "{text}");
@@ -4058,7 +4136,7 @@ mod cross_repo_tests {
         let mut text_buf = Vec::new();
         let coll_out = check_box(
             Err("no binary"),
-            r.path(),
+            &RepoGraph::new(r.path()),
             "work/tasks",
             false,
             &["--garden".into(), "--limit".into(), "1".into()],

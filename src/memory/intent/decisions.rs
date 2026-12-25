@@ -26,6 +26,7 @@ use super::boxes::{
 use super::text::append_to_section;
 use crate::error::RecoverableError;
 use crate::librarian::identity::key::Key;
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::anchor::{prepare, Anchor};
 use crate::librarian::lifecycle::collection::{load_collection_dir, resolve};
@@ -164,7 +165,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
         .chain(std::iter::once(new_dir.to_string()))
         .collect();
     let dirs: Vec<String> = dirs.into_iter().collect();
-    let set: DocSet = load_for_box_in(root, listed, &dirs)?;
+    let set: DocSet = load_for_box_in(&RepoGraph::new(root), listed, &dirs)?;
     let mut resolved = Vec::new();
     for (key, path, placement) in placed {
         let doc = set.doc_of(&key).map_err(|_| {
@@ -1317,7 +1318,7 @@ mod tests {
         // Nothing was committed or staged, and the reader sees the supersession whole.
         assert_eq!(git(&c.root, &["rev-parse", "HEAD"]), head);
         assert_eq!(git(&c.root, &["diff", "--cached", "--name-only"]), "");
-        let set = load_all_decision_boxes(&c.root).unwrap();
+        let set = load_all_decision_boxes(&RepoGraph::new(&c.root)).unwrap();
         let key = Key::parse(new).unwrap();
         assert!(supersedes_target_live(&set, set.doc_of(&key).unwrap()).is_empty());
         let old_doc = set.doc_of(&Key::parse(&old).unwrap()).unwrap();
@@ -1433,7 +1434,7 @@ mod tests {
             "the rest of the body is unchanged: {text}"
         );
         // The label is at column 0, so the relation parser reads it.
-        let set = load_all_decision_boxes(&c.root).unwrap();
+        let set = load_all_decision_boxes(&RepoGraph::new(&c.root)).unwrap();
         let old_doc = set
             .doc_of(&Key::parse("2026-11-01-shipped").unwrap())
             .unwrap();
@@ -1760,7 +1761,7 @@ mod tests {
     }
 
     fn state_of(c: &Checkout, key: &str) -> State {
-        let set = load_all_decision_boxes(&c.root).unwrap();
+        let set = load_all_decision_boxes(&RepoGraph::new(&c.root)).unwrap();
         assess(&set, set.doc_of(&Key::parse(key).unwrap()).unwrap(), &|t| {
             hash_in_worktree(&c.root, t)
         })

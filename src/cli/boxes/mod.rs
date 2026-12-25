@@ -119,6 +119,7 @@ use usage::{record_box_run, usage_input};
 
 use crate::cli::hot_view::{not_shown, one_line, Outcome};
 use crate::librarian::current_project::lookup_git_root;
+use crate::librarian::kg::repo_graph::RepoGraph;
 
 /// The `schema_version` emitted by versioned `codescout box ... --json` surfaces.
 /// Raised only on breaking key removals, renames, or type/meaning changes; additive keys keep it.
@@ -620,7 +621,14 @@ fn run_in_collection(
             return root::check_root(exe, root, json, &args.args, &mut std::io::stdout())
         }
         "check" => {
-            return check::check_box(exe, root, key, json, &args.args, &mut std::io::stdout())
+            return check::check_box(
+                exe,
+                &RepoGraph::new(root),
+                key,
+                json,
+                &args.args,
+                &mut std::io::stdout(),
+            )
         }
         "help" => {
             let (rest, _) = read::without_json(&args.args, json);
@@ -740,22 +748,20 @@ fn read_over(
         return check::garden_in_box(root, key, collections, &args.args, json)
             .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
     }
-    let shared_dag = if verb == "list" && read::asks_ready(&args.args) {
-        let kg = crate::librarian::kg::hydrate::load_kg_input_readonly(root);
-        let derived = crate::librarian::kg::datalog::evaluate_kg(&kg);
-        Some(crate::librarian::kg::datalog::evaluate_work_dag(
-            &kg, &derived,
-        ))
-    } else {
-        None
-    };
+    let graph = RepoGraph::new(root);
+    let shared_dag = (verb == "list" && read::asks_ready(&args.args)).then(|| graph.work_dag());
     on_box::over_each(key, collections, json, |address| {
         let target = address.to_string();
         match verb {
-            "list" => read::list_with_dag(root, &target, &args.args, json, shared_dag.as_ref()),
-            "check" => {
-                check::check_box(exe, root, &target, json, &args.args, &mut std::io::stdout())
-            }
+            "list" => read::list_with_dag(root, &target, &args.args, json, shared_dag),
+            "check" => check::check_box(
+                exe,
+                &graph,
+                &target,
+                json,
+                &args.args,
+                &mut std::io::stdout(),
+            ),
             "decisions" => timeline::decisions(root, Some(&target), &args.args, json),
             _ => timeline::timeline(root, Some(&target), &args.args, json),
         }
@@ -5072,7 +5078,8 @@ mod tests {
             );
             assert!(!out.stdout.contains("The readme body."), "{out:?}");
             // The box is a finding of `check`, which names the reserved word.
-            let found = crate::cli::boxes::check::findings(r.path(), "changes").unwrap();
+            let found =
+                crate::cli::boxes::check::findings(&RepoGraph::new(r.path()), "changes").unwrap();
             assert_eq!(found.reserved_key.as_deref(), Some("changes"), "{found:?}");
         }
 

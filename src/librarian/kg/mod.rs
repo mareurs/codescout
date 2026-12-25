@@ -8,6 +8,7 @@ pub mod garden;
 pub mod hydrate;
 pub mod ontology;
 pub mod overlay;
+pub mod repo_graph;
 pub mod shapes;
 pub mod shortlist;
 pub mod witness;

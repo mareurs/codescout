@@ -27,6 +27,7 @@ use super::script_index;
 use crate::cli::hot_view::{self, build_collection_hot_view, HotViewArgs, Outcome};
 use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::librarian::identity::repo_name;
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::{
     box_keys, collection_addresses, parse_box_readme, BoxReadme,
@@ -266,7 +267,8 @@ pub fn open_box(
     let (readme, readme_bytes) =
         readme_served(root, &loaded.dir, loaded.schema().template_with_types())?;
     // One judgement of the box serves the flags of the hot view and the counts of the open view.
-    let judged = judge_box(root, &loaded);
+    let graph = RepoGraph::new(root);
+    let judged = judge_box(&graph, &loaded);
     let hot = hot_view::evaluate_without_unread_note(
         &HotViewArgs {
             collection: key.to_string(),
@@ -275,6 +277,7 @@ pub fn open_box(
         },
         root,
         today,
+        &graph,
         judged
             .as_ref()
             .map(|judged| reasons_of(judged))
@@ -558,7 +561,7 @@ fn open_whole_box(
             .join("/")
     };
     let lines = collection_lines(
-        root,
+        &RepoGraph::new(root),
         collections.iter().map(|a| (a.to_string(), a.clone())),
         today,
     );
@@ -761,8 +764,8 @@ fn count_files(n: usize) -> String {
 
 /// Every live collection, by address, each under the shortest target that names it. A folder with
 /// no readme is no collection, and an ended collection is no longer listed.
-fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
-    collection_lines(root, collection_targets(root), today)
+fn collections(graph: &RepoGraph, today: NaiveDate) -> Vec<CollectionLine> {
+    collection_lines(graph, collection_targets(graph.root()), today)
         .into_iter()
         .filter(|c| c.ended.is_none())
         .collect()
@@ -771,10 +774,11 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
 /// The line of each target `(key, address)`. The collections are loaded first and the boxes that
 /// judge a kind are judged from one repository listing, not one each.
 fn collection_lines(
-    root: &Path,
+    graph: &RepoGraph,
     targets: impl IntoIterator<Item = (String, Address)>,
     today: NaiveDate,
 ) -> Vec<CollectionLine> {
+    let root = graph.root();
     let loaded: Vec<_> = targets
         .into_iter()
         .map(|(key, address)| {
@@ -786,7 +790,7 @@ fn collection_lines(
         .iter()
         .filter_map(|(_, _, loaded)| loaded.as_ref().ok())
         .collect();
-    let suspects = suspects_by_box(root, &boxes);
+    let suspects = suspects_by_box(graph, &boxes);
     loaded
         .into_iter()
         .filter_map(|(key, address, loaded)| {
@@ -794,7 +798,7 @@ fn collection_lines(
                 Ok(l) => suspects.get(&l.dir).cloned().unwrap_or_default(),
                 Err(_) => BTreeMap::new(),
             };
-            collection_line(root, key, address, today, loaded, &flags)
+            collection_line(graph, key, address, today, loaded, &flags)
         })
         .collect()
 }
@@ -802,7 +806,7 @@ fn collection_lines(
 /// The line of the collection `address`, listed as `key`; `None` when its folder holds no
 /// collection after all (it vanished since the walk).
 fn collection_line(
-    root: &Path,
+    graph: &RepoGraph,
     key: String,
     address: Address,
     today: NaiveDate,
@@ -812,14 +816,14 @@ fn collection_line(
     match loaded {
         Ok(loaded) => Some(CollectionLine {
             stream: (!loaded.node().ended)
-                .then(|| end::stream_view(root, &loaded))
+                .then(|| end::stream_view(graph.root(), &loaded))
                 .flatten(),
-            hot: build_collection_hot_view(root, &loaded, today, suspects)
+            hot: build_collection_hot_view(graph, &loaded, today, suspects)
                 .ok()
                 .map(|v| v.hot),
             lifecycle: lifecycle_word(loaded.schema().lifetime),
             unread: loaded.unread.len(),
-            summary: collection_summary(root, &loaded.dir),
+            summary: collection_summary(graph.root(), &loaded.dir),
             hot_cap: loaded.schema().hot_cap,
             dir: Some(loaded.dir.clone()),
             ended: loaded.schema().ended,
@@ -1013,10 +1017,11 @@ struct HotRow {
 
 /// The root ledger of `root` as of `today`. An ended root ledger still holds the key: it is
 /// `Broken` with that reason, so the view does not offer a `box new` that would be refused.
-fn runtime(root: &Path, today: NaiveDate) -> Runtime {
-    match load_collection_lenient(root, ROOT_LEDGER) {
+fn runtime(graph: &RepoGraph, today: NaiveDate) -> Runtime {
+    match load_collection_lenient(graph.root(), ROOT_LEDGER) {
         Ok(loaded) => {
-            match build_collection_hot_view(root, &loaded, today, &suspect_reasons(root, &loaded)) {
+            match build_collection_hot_view(graph, &loaded, today, &suspect_reasons(graph, &loaded))
+            {
                 Ok(view) => Runtime::Loaded {
                     lifecycle: lifecycle_word(loaded.schema().lifetime),
                     hot: view.hot,
@@ -1533,7 +1538,8 @@ fn gather_root(
         Err(reason) => format!("python environment: unknown ({reason})"),
     };
     let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
-    let cols = collections(root, today);
+    let graph = RepoGraph::new(root);
+    let cols = collections(&graph, today);
     let stalled = stalled_streams(root, today, &cols);
     let missing = missing_boxes(root, &collection_addresses(root));
     let boxes = box_facts(root, &cols);
@@ -1553,7 +1559,7 @@ fn gather_root(
         topics: memory_topics(root),
         missing,
         pend: super::pending::read(root),
-        runtime: runtime(root, today),
+        runtime: runtime(&graph, today),
         boxes,
         scratch: sweep.map_or_else(Vec::new, |s| {
             if expire_scratch {

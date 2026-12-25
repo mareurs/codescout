@@ -22,6 +22,7 @@ use super::new::RESERVED_KEYS;
 use super::templates::TEMPLATES_DIR;
 use super::topics::{normal, topics_in};
 use super::{BoxArgs, Outcome};
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{
     is_live_collection, load_collection_lenient, readme_problems, resolve, LoadedCollection,
@@ -593,7 +594,15 @@ pub fn check_root(
         .into_iter()
         .collect(),
     };
-    check::check_with(exe, root, ROOT_LEDGER, json, args, out, Some(&extra))
+    check::check_with(
+        exe,
+        &RepoGraph::new(root),
+        ROOT_LEDGER,
+        json,
+        args,
+        out,
+        Some(&extra),
+    )
 }
 
 #[cfg(test)]

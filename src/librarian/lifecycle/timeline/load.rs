@@ -25,6 +25,7 @@ use anyhow::{anyhow, bail};
 use chrono::NaiveDate;
 
 use crate::librarian::identity::key::{key_of, Key};
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::anchor::document::read_doc_anchors;
 use crate::librarian::lifecycle::anchor::{hash_text, Anchor, AnchorTarget, Source};
 use crate::librarian::lifecycle::checks::local_target;
@@ -399,82 +400,14 @@ fn is_under(path: &str, dir: &str) -> bool {
 /// no document (a successor key, and a key a `**Supersedes:**` line names, loads every file that
 /// shares it); the returned index holds every listed path whose file exists, so a reader can say
 /// why a key did not resolve. Only the files named above are parsed.
-pub fn load_for_box(root: &Path, box_dirs: &[String]) -> anyhow::Result<DocSet> {
-    load_for_box_in(root, repo_markdown(root)?, box_dirs)
-}
-
-/// Find paths outside `seen` that hold an incoming inverse (`Supports`, `Implemented by`) or
-/// symmetric (`Conflicts with`, `Contradicts`, `Excludes`) typed relation targeting any key in
-/// `loaded_keys`. Uses `derived.db` in O(1) when fresh, and otherwise scans `listed` leniently
-/// through `door` so cross-box conflicts and inverse foundations resolve even without `derived.db`.
-fn incoming_typed_edge_paths(
-    root: &Path,
-    door: &ReadDoor,
-    listed: &[String],
-    seen: &BTreeSet<String>,
-    loaded_keys: &BTreeSet<String>,
-) -> Vec<String> {
-    if loaded_keys.is_empty() {
-        return Vec::new();
-    }
-    if let Some(conn) = crate::librarian::derived::reader::open_if_current_readonly(root) {
-        if let Ok(mut stmt) = conn.prepare_cached(
-            "SELECT DISTINCT src_rel_path, dst_key FROM edge \
-             WHERE origin IN ('body_rel', 'frontmatter_ref') AND dst_key IS NOT NULL \
-             AND (direction IN ('inverse', 'symmetric') OR canonical_rel = 'conflicts_with')",
-        ) {
-            if let Ok(rows) =
-                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            {
-                let mut out = BTreeSet::new();
-                for (src_path, dst_key) in rows.flatten() {
-                    if loaded_keys.contains(&dst_key) && !seen.contains(&src_path) {
-                        out.insert(src_path);
-                    }
-                }
-                return out.into_iter().collect();
-            }
-        }
-    }
-    let empty_custom = BTreeSet::new();
-    let mut out = Vec::new();
-    for rel_path in listed {
-        if seen.contains(rel_path) {
-            continue;
-        }
-        let Ok(text) = door.text(&root.join(rel_path)) else {
-            continue;
-        };
-        let hits = relations_outside_events(&text).into_iter().any(|r| {
-            let Some(target) = local_target(&r) else {
-                return false;
-            };
-            if !loaded_keys.contains(target.as_str()) {
-                return false;
-            }
-            crate::librarian::kg::ontology::classify_relation_label(&r.label, &empty_custom)
-                .is_some_and(|res| {
-                    matches!(
-                        res.direction,
-                        crate::librarian::kg::ontology::RelationDirection::Inverse
-                            | crate::librarian::kg::ontology::RelationDirection::Symmetric
-                    ) && matches!(
-                        res.canonical_rel.as_str(),
-                        "rests_on" | "implements" | "conflicts_with" | "supersedes"
-                    )
-                })
-        });
-        if hits {
-            out.push(rel_path.clone());
-        }
-    }
-    out
+pub fn load_for_box(graph: &RepoGraph, box_dirs: &[String]) -> anyhow::Result<DocSet> {
+    load_for_box_in(graph, repo_markdown(graph.root())?, box_dirs)
 }
 
 /// [`load_for_box`] over a list of the repository's markdown (see [`repo_markdown`]) that the
 /// caller already holds, so a caller that needs the list for more than the load lists it once.
 pub fn load_for_box_in(
-    root: &Path,
+    graph: &RepoGraph,
     listed: Vec<String>,
     box_dirs: &[String],
 ) -> anyhow::Result<DocSet> {
@@ -487,7 +420,7 @@ pub fn load_for_box_in(
     let index_of = |missing: &BTreeSet<String>| {
         KeyIndex::from_paths(listed.iter().filter(|p| !missing.contains(*p)).cloned())
     };
-    let mut loader = Loader::new(root);
+    let mut loader = Loader::new(graph.root());
 
     // The box itself.
     loader.load(box_paths.iter().copied())?;
@@ -498,13 +431,13 @@ pub fn load_for_box_in(
     // Transitive closure over cited documents, incoming inverse/symmetric KG edges, and
     // `**Superseded by:**` chains across any number of hops.
     loop {
-        let loaded_keys: BTreeSet<String> = loader
-            .docs
-            .values()
-            .map(|d| d.key.as_str().to_owned())
+        let loaded_keys: BTreeSet<&str> = loader.docs.values().map(|d| d.key.as_str()).collect();
+        let incoming: Vec<String> = graph
+            .incoming_relations(&listed)
+            .iter()
+            .filter(|r| loaded_keys.contains(r.target.as_str()))
+            .map(|r| r.source.clone())
             .collect();
-        let incoming =
-            incoming_typed_edge_paths(root, &loader.door, &listed, &loader.seen, &loaded_keys);
         let next: BTreeSet<String> = loader
             .docs
             .values()
@@ -539,8 +472,8 @@ pub fn load_for_box_in(
 
 /// [`load_for_box`] over every collection folder under `docs/boxes/<box>/`, ended collections
 /// included (a folder is a collection when a listed file places in it).
-pub fn load_all_decision_boxes(root: &Path) -> anyhow::Result<DocSet> {
-    let listed = repo_markdown(root)?;
+pub fn load_all_decision_boxes(graph: &RepoGraph) -> anyhow::Result<DocSet> {
+    let listed = repo_markdown(graph.root())?;
     let dirs: BTreeSet<String> = listed
         .iter()
         .filter(|p| is_under(p, BOXES_DIR))
@@ -548,7 +481,7 @@ pub fn load_all_decision_boxes(root: &Path) -> anyhow::Result<DocSet> {
         .map(|placement| placement.collection_dir)
         .collect();
     let dirs: Vec<String> = dirs.into_iter().collect();
-    load_for_box_in(root, listed, &dirs)
+    load_for_box_in(graph, listed, &dirs)
 }
 
 /// What an anchor's target hashes to in the working tree.
@@ -719,7 +652,8 @@ mod tests {
             r.track("docs/boxes/l/l/readme.md", README);
             let body = format!("{}\n", superseded_by_line(new_key));
             r.track("docs/boxes/l/l/old.md", &decision("", &body));
-            let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+            let set =
+                load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
             let old = set.doc_of(&k("old")).unwrap();
             let found: Vec<_> = old
                 .relations
@@ -753,8 +687,8 @@ mod tests {
         let dirs = ["docs/boxes/l/l".to_string()];
         let listed = repo_markdown(r.root()).unwrap();
         assert!(listed.iter().any(|p| p.ends_with("/c.md")), "{listed:?}");
-        let via_list = load_for_box_in(r.root(), listed, &dirs).unwrap();
-        let direct = load_for_box(r.root(), &dirs).unwrap();
+        let via_list = load_for_box_in(&RepoGraph::new(r.root()), listed, &dirs).unwrap();
+        let direct = load_for_box(&RepoGraph::new(r.root()), &dirs).unwrap();
         assert_eq!(paths(&via_list), paths(&direct));
         assert_eq!(via_list.docs, direct.docs);
         assert!(paths(&via_list).contains(&"docs/boxes/l/l/c.md"));
@@ -795,7 +729,7 @@ mod tests {
         );
         r.track("docs/boxes/m/m/d.md", &decision("", "end\n"));
         r.track("docs/boxes/m/m/unrelated.md", &decision("", "not cited\n"));
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
             [
@@ -837,7 +771,7 @@ mod tests {
         r.track("docs/research/note.md", "**Rests on:** [[far]]\n");
         r.track("docs/research/far.md", "x\n");
         r.track("docs/research/untouched.md", "y\n");
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
             [
@@ -867,7 +801,7 @@ mod tests {
         );
         r.track("docs/one/twin.md", "x\n");
         r.track("docs/two/twin.md", "x\n");
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
             ["docs/boxes/l/l/a.md", "docs/boxes/l/l/readme.md"]
@@ -891,7 +825,7 @@ mod tests {
             "docs/boxes/m/m/new.md",
             &decision("", "**Supersedes:** [[old]]\n"),
         );
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(set.doc_of(&k("new")).is_ok(), "{:?}", paths(&set));
     }
     #[test]
@@ -909,7 +843,7 @@ mod tests {
             &decision("", "**Supersedes:** [[old]]\n"),
         );
         r.track("docs/plans/new.md", "# a plan\n");
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         let held = set.decision_of(&k("new"));
         assert_eq!(
             held.map(|d| d.rel_path.as_str()),
@@ -930,7 +864,7 @@ mod tests {
         r.track("docs/boxes/m/m/readme.md", README);
         r.track("docs/boxes/m/m/far.md", &decision("", ""));
         r.track("docs/plans/far.md", "# a plan\n");
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             set.decision_of(&k("far")).map(|d| d.rel_path.as_str()),
             Some("docs/boxes/m/m/far.md"),
@@ -949,7 +883,7 @@ mod tests {
             listed,
             ["docs/boxes/l/l/loose.md", "docs/boxes/l/l/readme.md"]
         );
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(matches!(
             set.index.resolve(&k("loose")),
             Resolution::One("docs/boxes/l/l/loose.md")
@@ -965,7 +899,7 @@ mod tests {
         r.write("docs/boxes/l/l/ignored.md", &decision("", "x\n"));
         let listed = repo_markdown(r.root()).unwrap();
         assert_eq!(listed, ["docs/boxes/l/l/readme.md"]);
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(matches!(set.index.resolve(&k("ignored")), Resolution::None));
     }
 
@@ -984,7 +918,7 @@ mod tests {
         assert!(repo_markdown(r.root())
             .unwrap()
             .contains(&"docs/boxes/m/m/b.md".to_string()));
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(set.doc_of(&k("a")).is_ok());
         assert!(matches!(set.doc_of(&k("b")), Err(Resolution::None)));
         assert!(set.unreadable.is_empty());
@@ -1005,7 +939,7 @@ mod tests {
         r.git(&["commit", "-q", "-m", "c"]);
         // Still listed by git as tracked, gone from the disk.
         std::fs::remove_file(r.root().join("docs/boxes/l/l/twin.md")).unwrap();
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         let survivor = set.doc_of(&k("twin")).map(|d| d.rel_path.as_str());
         assert_eq!(survivor, Ok("docs/research/twin.md"), "{:?}", paths(&set));
     }
@@ -1021,7 +955,7 @@ mod tests {
         std::fs::create_dir_all(r.root().join("docs/research")).unwrap();
         std::fs::write(r.root().join("docs/research/bin.md"), [0xff, 0xfe, b'x']).unwrap();
         r.git(&["add", "--", "docs/research/bin.md"]);
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(set.doc_of(&k("a")).is_ok());
         let reason = set.unreadable("docs/research/bin.md").expect("recorded");
         assert!(!reason.is_empty());
@@ -1041,7 +975,7 @@ mod tests {
         r.track("docs/boxes/l/l/readme.md", README);
         std::fs::write(r.root().join("docs/boxes/l/l/bin.md"), [0xff, 0xfe, b'x']).unwrap();
         r.git(&["add", "--", "docs/boxes/l/l/bin.md"]);
-        let err = load_for_box(r.root(), &["docs/boxes/l/l".to_string()])
+        let err = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()])
             .unwrap_err()
             .to_string();
         assert!(
@@ -1060,7 +994,7 @@ mod tests {
             &decision("", "**Rests on:** [[other-repo/b]]\n"),
         );
         r.track("docs/boxes/m/m/b.md", &decision("", "x\n"));
-        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
             ["docs/boxes/l/l/a.md", "docs/boxes/l/l/readme.md"]
@@ -1097,7 +1031,7 @@ mod tests {
             "{err}"
         );
         assert!(!err.contains("git init"), "{err}");
-        let err = load_for_box(&r.root().join("docs"), &[])
+        let err = load_for_box(&RepoGraph::new(&r.root().join("docs")), &[])
             .unwrap_err()
             .to_string();
         assert!(err.contains("is not the top level"), "{err}");
@@ -1114,7 +1048,7 @@ mod tests {
         r.track("docs/trackers/streams/gone/readme.md", README);
         r.track("docs/boxes/t/t/readme.md", README);
         r.track("docs/elsewhere/notes.md", "x\n");
-        let set = load_all_decision_boxes(r.root()).unwrap();
+        let set = load_all_decision_boxes(&RepoGraph::new(r.root())).unwrap();
         assert_eq!(
             paths(&set),
             [
@@ -1157,7 +1091,8 @@ mod tests {
         let r = Repo::new();
         r.track("docs/boxes/l/l/a.md", &text);
         r.track("docs/boxes/l/l/b.md", &decision("", "x\n"));
-        let loaded = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        let loaded =
+            load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(loaded.docs["docs/boxes/l/l/a.md"], *a);
     }
 
@@ -1278,7 +1213,7 @@ mod tests {
         drop(index);
         assert!(count > 0, "the instrument measured an empty repository");
         let start = std::time::Instant::now();
-        let set = load_all_decision_boxes(root).unwrap();
+        let set = load_all_decision_boxes(&RepoGraph::new(root)).unwrap();
         let load_ms = start.elapsed().as_millis();
         println!("markdown files: {count}");
         println!("repo_markdown + KeyIndex: {index_ms} ms");

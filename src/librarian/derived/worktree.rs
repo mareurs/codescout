@@ -41,6 +41,7 @@ use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
 use super::build::{key_space_from_commit, BuildInput, BuildReport, Parser};
+use super::changes::{plan, RefreshPlan};
 use super::refresh::refresh;
 use super::scan::{ScannedFile, Skip};
 use crate::librarian::identity::key_space::KeySpace;
@@ -416,6 +417,22 @@ pub fn update_with_working_tree(
 ) -> anyhow::Result<BuildReport> {
     let layer = working_tree_layer(input)?;
     refresh(conn, input, &Parser::PRODUCTION, &layer, None)
+}
+
+/// [`update_with_working_tree`], or `None` with nothing written when the refresh would rewrite
+/// every table.
+pub(super) fn update_unless_full(
+    conn: &mut Connection,
+    input: &BuildInput,
+) -> anyhow::Result<Option<BuildReport>> {
+    let layer = working_tree_layer(input)?;
+    if matches!(
+        plan(conn, input, &Parser::PRODUCTION, &layer).context("planning the refresh")?,
+        RefreshPlan::Full(_)
+    ) {
+        return Ok(None);
+    }
+    refresh(conn, input, &Parser::PRODUCTION, &layer, None).map(Some)
 }
 
 /// The working tree's changed markdown over `input.commit`, which must be `HEAD`'s commit, read

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::load::{AnchorState, DocSet};
 use super::*;
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::anchor::AnchorTarget;
 use crate::librarian::lifecycle::testkit::{d, k};
 
@@ -1769,7 +1770,8 @@ fn load_for_box_propagates_three_hop_inverse_labels_identically_under_derived_db
     let drifted_tree = tree(&[("src/core.rs#core_fn", hash_of('z'))]);
     let mut rendered = Vec::new();
     for root in [&opt_root, tmp_fb.path()] {
-        let loaded = load_for_box(root, &[String::from("docs/boxes/b3/b3")]).unwrap();
+        let loaded =
+            load_for_box(&RepoGraph::new(root), &[String::from("docs/boxes/b3/b3")]).unwrap();
         let top_doc = loaded.doc_of(&k("top-law")).expect("top-law loaded");
         assert!(
             loaded.doc_of(&k("mid-spec")).is_ok(),

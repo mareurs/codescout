@@ -3351,9 +3351,15 @@ mod tests {
         put(&d, ".hidden/k3/a.json", "[]");
         hashed(&d, "k3", &[("a.json", "[]")]);
         let mut out = Vec::new();
-        let o =
-            crate::cli::boxes::check::check_box(Err("none"), d.path(), "c", false, &[], &mut out)
-                .unwrap();
+        let o = crate::cli::boxes::check::check_box(
+            Err("none"),
+            &crate::librarian::kg::repo_graph::RepoGraph::new(d.path()),
+            "c",
+            false,
+            &[],
+            &mut out,
+        )
+        .unwrap();
         let text = String::from_utf8(out).unwrap();
         assert_eq!(o.code, 1, "{text}");
         let f = report(&d).findings;
@@ -3387,9 +3393,15 @@ mod tests {
             ["3 hidden files of 2 entries are not on this clone; their hashes were not verified"]
         );
         let mut out = Vec::new();
-        let o =
-            crate::cli::boxes::check::check_box(Err("none"), d.path(), "c", false, &[], &mut out)
-                .unwrap();
+        let o = crate::cli::boxes::check::check_box(
+            Err("none"),
+            &crate::librarian::kg::repo_graph::RepoGraph::new(d.path()),
+            "c",
+            false,
+            &[],
+            &mut out,
+        )
+        .unwrap();
         assert_eq!(o.code, 0, "{}", String::from_utf8_lossy(&out));
         // Singular.
         std::fs::remove_dir_all(d.path().join("docs/boxes/c/c/.hidden/e2")).unwrap();

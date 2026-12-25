@@ -23,6 +23,7 @@ use super::core::CORE;
 use super::read::{clipped, with_notes, without_json};
 use crate::cli::hot_view::{not_shown, Outcome};
 use crate::librarian::identity::key::Key;
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::CollectionPath;
 use crate::librarian::lifecycle::anchor::AnchorTarget;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, readme_schema};
@@ -862,9 +863,10 @@ fn load_scope(
         }
         None => None,
     };
+    let graph = RepoGraph::new(root);
     let set = match &only {
-        Some((_, dir)) if !whole => load::load_for_box(root, std::slice::from_ref(dir))?,
-        _ => load::load_all_decision_boxes(root)?,
+        Some((_, dir)) if !whole => load::load_for_box(&graph, std::slice::from_ref(dir))?,
+        _ => load::load_all_decision_boxes(&graph)?,
     };
     Ok((set, only, kinds))
 }

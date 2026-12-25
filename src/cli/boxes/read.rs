@@ -26,6 +26,7 @@ use crate::librarian::kg::find_rank::{
 };
 use crate::librarian::kg::hydrate::load_kg_input_readonly;
 use crate::librarian::kg::ontology::{EdgeOrigin, RelationDirection};
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
@@ -825,8 +826,7 @@ fn status_can_be_ready_in_schema(
 
 fn load_repo_work_dag(root: &Path) -> WorkDag {
     let kg = load_kg_input_readonly(root);
-    let derived = evaluate_kg(&kg);
-    evaluate_work_dag(&kg, &derived)
+    evaluate_work_dag(&kg, &evaluate_kg(&kg))
 }
 
 fn list_in_with_dag(
@@ -2023,9 +2023,8 @@ fn inspect_show_edges(
     let overlay_claimed =
         crate::librarian::kg::overlay::active_claimed_keys_readonly(root, &overlay_ctx);
 
-    let kg = load_kg_input_readonly(root);
-    let derived = evaluate_kg(&kg);
-    let dag = evaluate_work_dag(&kg, &derived);
+    let graph = RepoGraph::new(root);
+    let (kg, derived, dag) = (graph.input(), graph.derived(), graph.work_dag());
     let docs_by_key: BTreeMap<&str, &crate::librarian::kg::datalog::DocFact> =
         kg.docs.iter().map(|d| (d.key.as_str(), d)).collect();
     let entry_kg_key = kg
@@ -2143,7 +2142,7 @@ fn inspect_show_edges(
     let ready = classify_row_readiness(
         schema,
         row,
-        Some(&dag),
+        Some(dag),
         Some(&overlay_claimed),
         &mut dummy_breakdown,
     );
@@ -2203,7 +2202,7 @@ fn inspect_show_edges(
             || (row.live && (!row.node.meta.anchors.is_empty() || has_foundation_edge)));
     let mut suspect: Vec<String> = Vec::new();
     if should_assess_suspect {
-        if let Ok(set) = timeline::load::load_for_box(root, std::slice::from_ref(&loaded.dir)) {
+        if let Ok(set) = timeline::load::load_for_box(&graph, std::slice::from_ref(&loaded.dir)) {
             if let Some(doc) = set.docs.get(&row.node.rel_path) {
                 let hasher = timeline::load::WorktreeHasher::new(root);
                 if let timeline::State::Suspect(reasons) =

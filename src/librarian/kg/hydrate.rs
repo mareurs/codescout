@@ -16,14 +16,15 @@ use super::witness::FailureWitness;
 use crate::librarian::classify::{classify, default_rules, CompiledRule};
 use crate::librarian::derived::build::parse_document;
 use crate::librarian::derived::guard::opted_in;
-use crate::librarian::derived::reader::{open_fresh, open_if_current_readonly};
+use crate::librarian::derived::reader::{open_fresh, open_readonly};
 use crate::librarian::identity::grammar::{parse_target as parse_cite_target, Reference};
 use crate::librarian::identity::index::{DocInput, KeyIndex, Resolution};
 use crate::librarian::identity::key::{key_of, Key};
 use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
+use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::anchor::document::ENDED_STATUSES;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
-use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection};
+use crate::librarian::lifecycle::collection::{readme_schema, refuse_old_layout};
 use crate::librarian::lifecycle::layout::{place, Role};
 use crate::librarian::lifecycle::relations::relations_outside_events;
 use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, StatusClass};
@@ -68,26 +69,29 @@ struct CollectionMeta {
     ref_fields: BTreeMap<String, RefFieldMeta>,
 }
 
+/// What each collection's readme declares, by folder. No entry file is opened: every read of the
+/// graph asks this, and a repository holds thousands of entries.
 fn load_collections(root: &Path) -> (BTreeMap<String, CollectionMeta>, Vec<ShapeFact>) {
     let mut by_dir = BTreeMap::new();
     let mut shapes = Vec::new();
-    for addr in collection_addresses(root) {
-        let addr_str = addr.to_string();
-        let Ok(loaded) = load_collection_lenient(root, &addr_str) else {
-            continue;
-        };
-        insert_loaded_collection(&loaded, &mut by_dir, &mut shapes);
+    if refuse_old_layout(root).is_err() {
+        return (by_dir, shapes);
+    }
+    for address in collection_addresses(root) {
+        if let Some(schema) = readme_schema(root, &address) {
+            insert_collection(&address, &schema, &mut by_dir, &mut shapes);
+        }
     }
     (by_dir, shapes)
 }
 
-fn insert_loaded_collection(
-    loaded: &LoadedCollection,
+fn insert_collection(
+    address: &Address,
+    schema: &CollectionSchema,
     by_dir: &mut BTreeMap<String, CollectionMeta>,
     shapes: &mut Vec<ShapeFact>,
 ) {
-    let addr_str = loaded.address.to_string();
-    let schema = loaded.schema();
+    let addr_str = address.to_string();
     for (rel, shape) in &schema.relations {
         shapes.push(ShapeFact {
             collection: addr_str.clone(),
@@ -123,11 +127,11 @@ fn insert_loaded_collection(
         })
         .collect();
     by_dir.insert(
-        loaded.dir.clone(),
+        address.dir(),
         CollectionMeta {
             address: addr_str,
-            leaf: loaded.address.collection.leaf().as_str().to_owned(),
-            ended: loaded.node().ended,
+            leaf: address.collection.leaf().as_str().to_owned(),
+            ended: schema.ended.is_some(),
             types: schema.types.clone(),
             kind_types,
             statuses: schema.statuses.clone(),
@@ -148,19 +152,19 @@ pub fn load_kg_input(root: &Path) -> KgInput {
     from_worktree(root, &collections, shapes)
 }
 
-/// Strictly zero-write read-only [`KgInput`] hydration for read verbs (`list --ready`, `show`,
-/// `find`, `graph`, `check`, `check --garden`, `path_delivery`). Uses `.codescout/derived.db` only
-/// when it already exists on disk and is fresh against `HEAD` + working tree (creating zero
-/// `.codescout/`, `.build-lock`, or `-shm` files); otherwise hydrates directly from the working
-/// tree via `ReadDoor`.
+/// Strictly zero-write read-only [`KgInput`] hydration for a read that asks once; a command that
+/// asks more than once makes a [`RepoGraph`](super::repo_graph::RepoGraph).
 pub fn load_kg_input_readonly(root: &Path) -> KgInput {
+    kg_input_from(root, open_readonly(root).as_ref())
+}
+
+/// The [`KgInput`] of `root` from `index`, its derived index as [`open_readonly`] gives it, and
+/// from the working tree via `ReadDoor` when there is none. It writes nothing.
+pub(super) fn kg_input_from(root: &Path, index: Option<&rusqlite::Connection>) -> KgInput {
     let (collections, shapes) = load_collections(root);
-    if let Some(conn) = open_if_current_readonly(root) {
-        if let Some(input) = hydrate_from_conn(&conn, &collections, &shapes) {
-            return input;
-        }
-    }
-    from_worktree(root, &collections, shapes)
+    index
+        .and_then(|conn| hydrate_from_conn(conn, &collections, &shapes))
+        .unwrap_or_else(|| from_worktree(root, &collections, shapes))
 }
 
 /// Deterministically compute the `chunk_id` of chunk 0 (`chunk_ix == 0`) for `rel_path` and an

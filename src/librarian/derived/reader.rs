@@ -9,8 +9,9 @@ use rusqlite::Connection;
 use super::build::{BuildInput, BuildReport, HistoryWork, RefreshWork, PARSER_VERSION};
 use super::build_lock;
 use super::guard::{open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path};
+use super::memory_copy::current_copy;
 use super::schema::{self, derived_catalog_in};
-use super::seed::{seed_from_main, Seeded};
+use super::seed::{main_catalog, seed_from_main, Seeded};
 use super::worktree::{layer_matches, update_with_working_tree};
 use crate::librarian::tools::LibrarianRecoverableError;
 
@@ -139,71 +140,93 @@ pub(crate) fn is_built(git_root: &Path) -> bool {
         .is_some_and(|rows| rows > 0)
 }
 
+/// How much of an index a read-only connection maps. The `facts_json` of a parse-cache row lies behind
+/// its cached chunks, so a read of that column for every document walks 80 MB of overflow pages, which
+/// costs one system call a page without a map. No writer shortens the file (none runs `VACUUM`).
+pub(super) const MMAP_BYTES: i64 = 1 << 30;
+
+/// The URIs to open the SQLite file at `path` with, strictly read-only, best first: with an active
+/// (non-empty) `-wal` beside it the plain read-only open, which sees the WAL; and `immutable`, which
+/// makes no `-shm` or `-wal`.
+pub(super) fn readonly_uris(path: &Path) -> Vec<String> {
+    let Some(url) = std::path::absolute(path)
+        .ok()
+        .and_then(|abs| url::Url::from_file_path(abs).ok())
+    else {
+        return Vec::new();
+    };
+    let mut wal = path.as_os_str().to_os_string();
+    wal.push("-wal");
+    let has_active_wal =
+        std::fs::symlink_metadata(PathBuf::from(wal)).is_ok_and(|m| m.is_file() && m.len() > 0);
+    let with = |query: &str| {
+        let mut url = url.clone();
+        url.set_query(Some(query));
+        url.into()
+    };
+    has_active_wal
+        .then(|| with("mode=ro"))
+        .into_iter()
+        .chain([with("immutable=1")])
+        .collect()
+}
+
 /// Open a SQLite file strictly read-only without creating `-shm` or `-wal` side files when no
 /// active non-empty `<path>-wal` exists on disk.
 pub(crate) fn open_sqlite_readonly_no_sidefiles(path: &Path) -> Option<Connection> {
     if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
         return None;
     }
-    let open_immutable = |p: &Path| -> Option<Connection> {
-        let abs = std::path::absolute(p).ok()?;
-        let mut url = url::Url::from_file_path(&abs).ok()?;
-        url.set_query(Some("immutable=1"));
+    let conn = readonly_uris(path).iter().find_map(|uri| {
         Connection::open_with_flags(
-            url.as_str(),
+            uri,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
                 | rusqlite::OpenFlags::SQLITE_OPEN_URI
                 | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .ok()
-    };
-    let mut wal_os = path.as_os_str().to_os_string();
-    wal_os.push("-wal");
-    let wal_path = PathBuf::from(wal_os);
-    let has_active_wal =
-        std::fs::symlink_metadata(&wal_path).is_ok_and(|m| m.is_file() && m.len() > 0);
-    if has_active_wal {
-        match Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        ) {
-            Ok(conn) => {
-                let _ = conn.busy_timeout(std::time::Duration::from_millis(250));
-                Some(conn)
-            }
-            Err(_) => open_immutable(path),
-        }
-    } else {
-        open_immutable(path)
-    }
+    })?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(250));
+    let _ = conn.pragma_update(None, "mmap_size", MMAP_BYTES);
+    Some(conn)
 }
 
-/// Open `.codescout/derived.db` strictly read-only ONLY when it already exists on disk at the
-/// current [`schema::SCHEMA_VERSION`] and matches `HEAD` + working tree (`is_current`). Never
-/// creates `.codescout/`, never acquires `.build-lock`, never seeds, and never writes `-shm` when
+/// The derived index of the checkout at `git_root` as it is now (`HEAD` with the working tree laid
+/// over it), for a read that writes nothing: the stored index when it is current, else a copy of it
+/// brought up to date in memory ([`current_copy`]). A linked worktree with no index of its own
+/// starts from the main checkout's, as [`open_fresh`] seeds it.
+///
+/// `None` when there is no index to start from, or it is too far off to refresh in proportion
+/// (another schema or parser version, other rules): the caller reads the documents itself. It never
+/// creates `.codescout/`, never takes `.build-lock`, never seeds, and never writes `-shm` when
 /// `-wal` is absent.
-pub(crate) fn open_if_current_readonly(git_root: &Path) -> Option<Connection> {
+pub(crate) fn open_readonly(git_root: &Path) -> Option<Connection> {
     if !super::guard::opted_in(git_root).unwrap_or(false) {
         return None;
     }
     let root = std::fs::canonicalize(git_root).ok()?;
-    let db_path = derived_catalog_in(&root);
-    if !std::fs::symlink_metadata(&db_path).is_ok_and(|m| m.is_file()) {
-        return None;
-    }
     let repo = open_checkout(&root).ok()?;
     let head = head_commit(&repo).ok()?;
-    let conn = open_sqlite_readonly_no_sidefiles(&db_path)?;
-    let version: i64 = conn
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .ok()?;
-    if version != schema::SCHEMA_VERSION {
-        return None;
-    }
-    if !is_current(&conn, &repo, &head, &root).unwrap_or(false) {
-        return None;
-    }
-    Some(conn)
+    let own = derived_catalog_in(&root);
+    let source = if own.symlink_metadata().is_ok() {
+        let conn = open_sqlite_readonly_no_sidefiles(&own)?;
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .ok()?;
+        if version != schema::SCHEMA_VERSION {
+            return None;
+        }
+        if is_current(&conn, &repo, &head, &root).unwrap_or(false) {
+            return Some(conn);
+        }
+        own
+    } else {
+        main_catalog(&repo, &root)?
+    };
+    current_copy(&source, &repo, &head, &root)
+        .inspect_err(|e| tracing::debug!("derived index not refreshed in memory: {e:#}"))
+        .ok()
+        .flatten()
 }
 
 /// [`open_fresh`] with the seeding of a new linked worktree's index switched on or off: a test

@@ -30,6 +30,7 @@ use crate::cli::boxes::judge::{judge_box, reasons_of};
 use crate::cli::boxes::read::{clipped, clipped_to, UNREAD_PATH_CLIP};
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::identity::key::Key;
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection};
 use crate::librarian::lifecycle::hot_view::{
     hot_view, hot_view_with_unblocks, render_markdown, schema_ranks_by_unblocks, EndedCollection,
@@ -92,24 +93,26 @@ pub(crate) fn evaluate_without_unread_note(
     args: &HotViewArgs,
     cwd: &Path,
     today: NaiveDate,
-    suspects: Result<BTreeMap<Key, String>, String>,
+    graph: &RepoGraph,
+    suspects: Suspects,
 ) -> Outcome {
-    show(args, cwd, today, false, Some(suspects))
+    show(args, cwd, today, false, Some((graph, suspects)))
         .unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
 }
+
+/// The flags of a judged box, by entry key, or why it could not be judged.
+type Suspects = Result<BTreeMap<Key, String>, String>;
 
 /// Build `HotView` for `loaded`, evaluating the repository `WorkDag` read-only only when
 /// `loaded.schema()` declares the virtual `unblocks` rank term in `ranking.rank`.
 pub(crate) fn build_collection_hot_view(
-    root: &Path,
+    graph: &RepoGraph,
     loaded: &LoadedCollection,
     today: NaiveDate,
     suspects: &BTreeMap<Key, String>,
 ) -> std::result::Result<HotView, EndedCollection> {
     if schema_ranks_by_unblocks(loaded.schema()) {
-        let kg = crate::librarian::kg::hydrate::load_kg_input_readonly(root);
-        let derived = crate::librarian::kg::datalog::evaluate_kg(&kg);
-        let dag = crate::librarian::kg::datalog::evaluate_work_dag(&kg, &derived);
+        let dag = graph.work_dag();
         let unblocks: BTreeMap<Key, usize> = loaded
             .node()
             .entries
@@ -127,13 +130,13 @@ pub(crate) fn build_collection_hot_view(
     }
 }
 
-/// `suspects`: the flags the caller judged, or why it could not; `None` judges the box here.
+/// `judged`: the caller's graph with the flags it judged, or why it could not; `None` judges the box here.
 fn show(
     args: &HotViewArgs,
     cwd: &Path,
     today: NaiveDate,
     note_unread: bool,
-    suspects: Option<Result<BTreeMap<Key, String>, String>>,
+    judged: Option<(&RepoGraph, Suspects)>,
 ) -> Result<Outcome> {
     let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
     let start = std::fs::canonicalize(&start)
@@ -144,16 +147,22 @@ fn show(
     let loaded = load_collection_lenient(&root, &args.collection)?;
     // A box that could not be judged shows no flag: the view says so, since no flag would read as
     // "nothing is suspect".
-    let judged = suspects.unwrap_or_else(|| {
-        judge_box(&root, &loaded)
-            .map(|j| reasons_of(&j))
-            .map_err(|e| one_line(&e))
-    });
+    let own_graph;
+    let (graph, judged) = match judged {
+        Some((graph, suspects)) => (graph, suspects),
+        None => {
+            own_graph = RepoGraph::new(&root);
+            let suspects = judge_box(&own_graph, &loaded)
+                .map(|j| reasons_of(&j))
+                .map_err(|e| one_line(&e));
+            (&own_graph, suspects)
+        }
+    };
     let (suspects, not_judged) = match judged {
         Ok(flags) => (flags, None),
         Err(why) => (BTreeMap::new(), Some(why)),
     };
-    let view = build_collection_hot_view(&root, &loaded, today, &suspects)?;
+    let view = build_collection_hot_view(graph, &loaded, today, &suspects)?;
     let problems = loaded.tree.problems.len();
 
     let stdout = if args.json {

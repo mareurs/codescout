@@ -3,12 +3,12 @@
 //! the counts derives both from that one result.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use anyhow::Result;
 
 use super::timeline::{box_views, judge_held, live_supersessions, memoised, Only};
 use crate::librarian::identity::key::Key;
+use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::anchor::AnchorTarget;
 use crate::librarian::lifecycle::collection::LoadedCollection;
 use crate::librarian::lifecycle::timeline as judge;
@@ -41,12 +41,12 @@ fn holds_judged(loaded: &LoadedCollection) -> bool {
 /// first. Only the box's own entries: an entry of another box is that box's. The documents come from
 /// `load_for_box`, so a citation into another folder is followed. A box whose tree holds no
 /// judged entry costs no repository listing: the answer is empty and nothing is read.
-pub fn judge_box(root: &Path, loaded: &LoadedCollection) -> Result<Vec<Judged>> {
-    let hasher = load::WorktreeHasher::new(root);
+pub fn judge_box(graph: &RepoGraph, loaded: &LoadedCollection) -> Result<Vec<Judged>> {
+    let hasher = load::WorktreeHasher::new(graph.root());
     let hash = memoised(|target| hasher.hash(target));
     judge_box_with(
         loaded,
-        || load::load_for_box(root, std::slice::from_ref(&loaded.dir)),
+        || load::load_for_box(graph, std::slice::from_ref(&loaded.dir)),
         &hash,
     )
 }
@@ -113,8 +113,8 @@ pub fn reasons_of(judged: &[Judged]) -> BTreeMap<Key, String> {
 /// repository listing. When the documents cannot be read (no git, an unreadable tracker file) the
 /// map is empty: the hot view then shows no flag rather than failing, and `check` is what names the
 /// cause.
-pub fn suspect_reasons(root: &Path, loaded: &LoadedCollection) -> BTreeMap<Key, String> {
-    reasons_of(&judge_box(root, loaded).unwrap_or_default())
+pub fn suspect_reasons(graph: &RepoGraph, loaded: &LoadedCollection) -> BTreeMap<Key, String> {
+    reasons_of(&judge_box(graph, loaded).unwrap_or_default())
 }
 
 /// `(in force, suspect)` of `judged`, the entries of the box `loaded`, for the open view; `None`
@@ -133,7 +133,7 @@ pub fn decision_counts(loaded: &LoadedCollection, judged: &[Judged]) -> Option<(
 /// one set of documents. A box that holds none is absent, and when the documents cannot be read
 /// every box is absent: each box's own view names the cause.
 pub fn suspects_by_box(
-    root: &Path,
+    graph: &RepoGraph,
     boxes: &[&LoadedCollection],
 ) -> BTreeMap<String, BTreeMap<Key, String>> {
     let judged: Vec<&LoadedCollection> = boxes
@@ -145,10 +145,10 @@ pub fn suspects_by_box(
         return BTreeMap::new();
     }
     let dirs: Vec<String> = judged.iter().map(|loaded| loaded.dir.clone()).collect();
-    let Ok(set) = load::load_for_box(root, &dirs) else {
+    let Ok(set) = load::load_for_box(graph, &dirs) else {
         return BTreeMap::new();
     };
-    let hasher = load::WorktreeHasher::new(root);
+    let hasher = load::WorktreeHasher::new(graph.root());
     let hash = memoised(|target| hasher.hash(target));
     judged
         .into_iter()
