@@ -2098,22 +2098,41 @@ eq "Z20b and the run is a --check run" "$(z_field "$zf" check_only)" "1"
 # tip, commits ahead) from a run before the rebase. z-branch starts level with `experiments`.
 z_pos() { z_field "$1" base; z_field "$1" behind; z_field "$1" ahead; }
 z_at()  { grep '^result ' "$ZE" | sed -n "${1}p"; }
+ZD="$ZW"
 z_linked_gate() {
-    ( cd "$ZW" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \
+    ( cd "$ZD" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \
         HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/z-target" CODESCOUT_GATE_TMP_PREFLIGHT=off \
-        GATE_TEST_TAG="$1" GATE_TEST_WORK="$WORK" bash scripts/gate.sh --check ) > "$WORK/out-$1" 2>&1
+        GATE_TEST_TAG="$1" GATE_TEST_WORK="$WORK" CODESCOUT_GATE_BRANCH="${2:-}" bash scripts/gate.sh --check ) > "$WORK/out-$1" 2>&1
 }
 eq "Z21 a branch level with experiments is behind 0 ahead 0" "$(z_pos "$zf" | tr '\n' ' ')" "experiments 0 0 "
 git -C "$ZW" -c user.name=t -c user.email=t@t commit -q --allow-empty -m own
-z_linked_gate z6; rc=$?
+# The full gate runs once per release, on `experiments`: a branch run is refused before any lane, and names both ways out.
+z_linked_gate zr1; rc=$?
+eq "Z21b a linked worktree with a commit of its own is refused with exit 2, and no result line" "$rc$(grep -c '^result ' "$ZE")" "21"
+eq "Z21c no lane started" "$(state "$WORK/seen-zr1")" "gone"
+eq "Z21d the refusal names the targeted tests and the variable" \
+    "$(grep -c -E 'scripts/with-slot.sh cargo test <filter>.*CODESCOUT_GATE_BRANCH=1 ./scripts/gate.sh' "$WORK/out-zr1")" "1"
+z_linked_gate z6 1; rc=$?
 eq "Z22 a commit of its own makes it ahead 1, behind 0: the integration position" "$rc$(z_pos "$(z_at 2)" | tr '\n' ' ')" "0experiments 0 1 "
 git -C "$ZR" -c user.name=t -c user.email=t@t update-ref refs/heads/experiments \
     "$(git -C "$ZR" -c user.name=t -c user.email=t@t commit-tree -m tip -p experiments 'experiments^{tree}')"
-z_linked_gate z7; rc=$?
+z_linked_gate z7 1; rc=$?
 eq "Z23 a commit that experiments gained makes it behind 1, ahead 1: a run before the rebase" "$rc$(z_pos "$(z_at 3)" | tr '\n' ' ')" "0experiments 1 1 "
+# Level and behind with a clean tree is a release gate pinned to a commit: it runs. A changed tracked file is refused.
+git -C "$ZW" reset -q --hard "$(git -C "$ZR" rev-parse 'experiments^')"
+z_linked_gate zr2; rc=$?
+eq "Z23b a clean worktree with no commit outside experiments runs, also behind the tip" "$rc$(z_pos "$(z_at 4)" | tr '\n' ' ')" "0experiments 1 0 "
+git -C "$ZW" add scripts/python-tests.py
+z_linked_gate zr3; rc=$?
+eq "Z23c the same worktree with a changed tracked file is refused" "$rc$(grep -c '^result ' "$ZE")" "24"
+# The rule is for linked worktrees: the main checkout gates with work of its own.
+git -C "$ZR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m main-work
+cp -r "$ZW/scripts" "$ZW/bundled" "$ZR/"
+ZD="$ZR"; z_linked_gate zr4; rc=$?; ZD="$ZW"
+eq "Z23d the main checkout with a commit outside experiments runs" "$rc$(z_field "$(z_at 5)" kind)$(z_field "$(z_at 5)" ahead)" "0main1"
 git -C "$ZR" branch -q -D experiments
 z_linked_gate z8; rc=$?
-eq "Z24 with no experiments branch both are none, so the reader cannot call it an integration" "$rc$(z_pos "$(z_at 4)" | tr '\n' ' ')" "0experiments none none "
+eq "Z24 with no experiments branch both are none, so the reader cannot call it an integration" "$rc$(z_pos "$(z_at 6)" | tr '\n' ' ')" "0experiments none none "
 rm -rf "$POOL" "$ZLOG" "$ZR" "$ZW" "$ZE" "$WORK/z-target"
 
 echo "AA. a kept RAM slot over the ceiling is emptied before it is admitted, so one slot cannot grow until the pool is full (bug 1a6ad4aa9d098477)"

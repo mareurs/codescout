@@ -73,7 +73,7 @@ Never push. One file per step, in its own worktree, merged into `experiments` by
    context-engineering/composition check`: a `drifted` finding means a fragment's anchor changed.
 9. **Merge.** In ONE call: `git merge experiments` in the worktree, then `git -C <main> merge --ff-only
    step-<file>`. `experiments` moves all day, so two calls fail. Delete the worktree and the branch.
-10. **Gate.** After a series of steps, run `./scripts/gate.sh` in a clean worktree, in the background.
+10. **Gate.** None here: the release gate covers the series (`docs/RELEASE.md`).
 
 ## Traps
 
