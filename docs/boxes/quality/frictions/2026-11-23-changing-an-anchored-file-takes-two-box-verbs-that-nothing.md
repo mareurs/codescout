@@ -50,3 +50,7 @@ The amendment and append workflow from the original report is a separate issue. 
 On 2026-12-11, a moved-anchor replay in a repository with `one/adr` and `two/adr` exposed another guidance failure. The former `heal --dry-run` command used the ambiguous name `adr`. `check` now points to the repair preview for the exact collection and `heal` prints its full address with every target to keep. The emitted command moved one anchor and preserved the other. The full gate passed. See [[2026-12-11-adr-heal-prints-an-ambiguous-collection-name-in-the-anchor]]. Commit `f06a1dfe77be2007248f7279765d41a0f6b0fad8`, stable patch-id `696d6ba8bf04bb7f7589bcb69c0c70764e99bdb8`.
 
 On 2026-12-18, 56acc0d49 made the decisions hint for a changed anchor name `reaffirm <entry> --text reason -`, which records what changed, dated, under Reaffirmed. Still open: `edit` has no append mode.
+
+On 2026-12-25, 9677cd456 made the help of `reaffirm` say to commit the anchored files first. Measured since 2026-12-15 in one repository: 40 refusals of an anchor that differs from HEAD, 37 of them `reaffirm`; 20 of 21 sessions had read `help reaffirm` before the refusal, and it did not name the order. The rule itself stays. Not in an installed build yet; count the refusals again a week after the install.
+
+Still open: the help of `add` does not name the order (3 of the 40), and `edit` has no append mode.
