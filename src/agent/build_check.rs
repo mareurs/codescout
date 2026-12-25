@@ -187,8 +187,9 @@ pub(crate) struct SessionBuildState {
     pub state: BuildCheckState,
     /// When the last check started, for [`debounce_elapsed`].
     pub last_started: Option<Instant>,
-    /// A write arrived when no check could start — set by [`Self::defer`], drained by
-    /// [`Self::drain_pending`].
+    /// A write arrived when no check could start — set by [`Self::defer`]. The running check
+    /// drains it when it ends; with no check running, [`deferred_edits`] does when the
+    /// debounce window closes.
     ///
     /// **Without this the repair is the write most likely to be lost.** [`Self::may_start`]
     /// is false for the whole duration of a running check (~7 s for the `--all-targets`
@@ -235,15 +236,34 @@ impl SessionBuildState {
     /// rather than reusing the caller's clone, because the whole point is that the set
     /// grew after that clone was taken.
     ///
-    /// Called only where a check has just finished, which is the one moment
-    /// [`Self::may_start`] would refuse and no later write is guaranteed to arrive.
+    /// Called where a check has just finished and where the debounce window has just closed:
+    /// the two moments when no later write is guaranteed to arrive.
     pub(crate) fn drain_pending(&mut self, now: Instant) -> Option<HashSet<PathBuf>> {
         if !std::mem::take(&mut self.pending) {
             return None;
         }
+        Some(self.begin(now))
+    }
+
+    /// Mark a check as started at `now` and return the edits it covers.
+    ///
+    /// Every edit so far is in that set, so a deferral recorded before this moment is
+    /// answered by this check and is cleared.
+    pub(crate) fn begin(&mut self, now: Instant) -> HashSet<PathBuf> {
         self.state = BuildCheckState::Running;
         self.last_started = Some(now);
-        Some(self.edits.clone())
+        self.pending = false;
+        self.edits.clone()
+    }
+
+    /// How long a deferred write still has to wait for its check, or `None` when nothing
+    /// waits: no write was deferred, or a running check will drain it when it ends.
+    pub(crate) fn replay_wait(&self, now: Instant, window: Duration) -> Option<Duration> {
+        if !self.pending || matches!(self.state, BuildCheckState::Running) {
+            return None;
+        }
+        let open_for = self.last_started.map(|t| now.duration_since(t));
+        Some(open_for.map_or(Duration::ZERO, |t| window.saturating_sub(t)))
     }
 }
 
@@ -548,9 +568,7 @@ pub(crate) fn decide_start(
         st.state = BuildCheckState::Skipped(SkipReason::NotShared);
         return None;
     }
-    st.state = BuildCheckState::Running;
-    st.last_started = Some(now);
-    Some(st.edits.clone())
+    Some(st.begin(now))
 }
 
 /// Called by a write tool after it successfully writes a source file.
@@ -564,21 +582,83 @@ pub(crate) fn on_source_write(
     root: &Path,
     path: &Path,
 ) {
-    let env = BuildCheckEnv::from_env();
-    let edits = {
-        let Ok(mut st) = slot.lock() else { return };
-        let Some(e) = decide_start(&mut st, root, path, &env, Instant::now()) else {
-            return;
+    source_written(
+        slot,
+        root,
+        path,
+        BuildCheckEnv::from_env(),
+        |root| checkout_is_shared(&live_sessions(), root),
+        |root, edits, env| async move { run_once(&root, &edits, &env).await },
+    );
+}
+
+/// Wait until the debounce window closes and take the write it refused, or `None` when a
+/// check that started meanwhile has taken it or the checkout is no longer shared.
+///
+/// A check can start and end during the sleep, which opens a new window, so the wait is
+/// computed again after each sleep.
+async fn deferred_edits(
+    slot: &std::sync::Mutex<SessionBuildState>,
+    window: Duration,
+    shared: impl Fn() -> bool,
+) -> Option<HashSet<PathBuf>> {
+    loop {
+        let wait = {
+            let mut st = slot.lock().ok()?;
+            let now = Instant::now();
+            let wait = st.replay_wait(now, window)?;
+            if wait.is_zero() {
+                if !shared() {
+                    st.pending = false;
+                    st.state = BuildCheckState::Skipped(SkipReason::NotShared);
+                    return None;
+                }
+                return st.drain_pending(now);
+            }
+            wait
         };
-        e
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// [`on_source_write`] with its environment, its sharing gate and its check as arguments.
+fn source_written<S, F, Fut>(
+    slot: &std::sync::Arc<std::sync::Mutex<SessionBuildState>>,
+    root: &Path,
+    path: &Path,
+    env: BuildCheckEnv,
+    shared: S,
+    run: F,
+) where
+    S: Fn(&Path) -> bool + Send + Sync + 'static,
+    F: Fn(PathBuf, HashSet<PathBuf>, BuildCheckEnv) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = BuildCheckState> + Send,
+{
+    let started = {
+        let Ok(mut st) = slot.lock() else { return };
+        let already_waiting = st.pending;
+        let now = Instant::now();
+        let started = decide_start(&mut st, root, path, &env, now);
+        // One task per window: a write that was already deferred has its task, and a write
+        // refused by a running check is drained by that check.
+        if started.is_none() && (already_waiting || st.replay_wait(now, env.debounce).is_none()) {
+            return;
+        }
+        started
     };
 
     let slot = slot.clone();
     let root = root.to_path_buf();
     tokio::spawn(async move {
-        let mut edits = edits;
+        let mut edits = match started {
+            Some(e) => e,
+            None => match deferred_edits(&slot, env.debounce, || shared(&root)).await {
+                Some(e) => e,
+                None => return,
+            },
+        };
         loop {
-            let outcome = run_once(&root, &edits, &env).await;
+            let outcome = run(root.clone(), edits, env.clone()).await;
             // Scoped so the guard is dropped before the next `await` — a `MutexGuard` held
             // across one would make this future non-`Send` and stall the next writer.
             let next = {
@@ -1214,6 +1294,138 @@ mod tests {
             !st.pending,
             "nothing was refused, so nothing may be queued for replay"
         );
+    }
+
+    // ---- the replay of a write the debounce window refused ----
+
+    fn finished_check(started: Instant) -> SessionBuildState {
+        SessionBuildState {
+            state: BuildCheckState::Done {
+                my_break: None,
+                delivered: false,
+            },
+            last_started: Some(started),
+            ..Default::default()
+        }
+    }
+
+    /// Only a deferred write that no running check will drain has a wait of its own.
+    #[test]
+    fn a_deferred_write_waits_for_the_rest_of_the_window_only_when_no_check_runs() {
+        let window = Duration::from_millis(1500);
+        let started = Instant::now();
+        let now = started + Duration::from_millis(400);
+        let mut st = finished_check(started);
+        assert_eq!(st.replay_wait(now, window), None, "nothing was deferred");
+        st.defer();
+        assert_eq!(
+            st.replay_wait(now, window),
+            Some(Duration::from_millis(1100))
+        );
+        assert_eq!(
+            st.replay_wait(started + window * 2, window),
+            Some(Duration::ZERO),
+            "past the window the replay is due at once"
+        );
+        st.state = BuildCheckState::Running;
+        assert_eq!(
+            st.replay_wait(now, window),
+            None,
+            "the running check drains it; a second replay would be a second check"
+        );
+    }
+
+    /// A check that starts reads every edit so far, so an older deferral is answered by it.
+    #[test]
+    fn a_check_that_starts_takes_the_deferred_write_with_it() {
+        let mut st = finished_check(Instant::now());
+        st.note_write(Path::new("/w/a.rs"));
+        st.defer();
+        let edits = st.begin(Instant::now());
+        assert!(edits.contains(&canonical(Path::new("/w/a.rs"))));
+        assert!(
+            !st.pending,
+            "a kept deferral would run the same check twice"
+        );
+        assert_eq!(st.state, BuildCheckState::Running);
+    }
+
+    type Runs = std::sync::Arc<std::sync::Mutex<Vec<(Instant, HashSet<PathBuf>)>>>;
+
+    /// Drive the production path of a write with a recorded check in place of cargo.
+    fn write_with_recorder(
+        slot: &std::sync::Arc<std::sync::Mutex<SessionBuildState>>,
+        path: &str,
+        window: Duration,
+        shared: bool,
+        runs: &Runs,
+    ) {
+        let env = BuildCheckEnv {
+            debounce: window,
+            ..test_env()
+        };
+        let runs = runs.clone();
+        source_written(
+            slot,
+            Path::new("/w"),
+            Path::new(path),
+            env,
+            move |_| shared,
+            move |_, edits, _| {
+                runs.lock().unwrap().push((Instant::now(), edits));
+                async {
+                    BuildCheckState::Done {
+                        my_break: None,
+                        delivered: false,
+                    }
+                }
+            },
+        );
+    }
+
+    /// THE REGRESSION. A check has ended and its debounce window is still open: the write is
+    /// deferred, and no running check is there to drain it.
+    #[tokio::test]
+    async fn a_burst_after_a_finished_check_is_checked_once_when_the_window_closes() {
+        let window = Duration::from_millis(200);
+        let started = Instant::now();
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(finished_check(started)));
+        let runs = Runs::default();
+        write_with_recorder(&slot, "/w/one.rs", window, true, &runs);
+        write_with_recorder(&slot, "/w/two.rs", window, true, &runs);
+        assert!(runs.lock().unwrap().is_empty(), "the window is still open");
+
+        tokio::time::sleep(window * 4).await;
+
+        let runs = runs.lock().unwrap();
+        assert_eq!(
+            runs.len(),
+            1,
+            "one check for the burst, not zero and not two"
+        );
+        assert!(runs[0].0.duration_since(started) >= window);
+        for file in ["/w/one.rs", "/w/two.rs"] {
+            assert!(runs[0].1.contains(&canonical(Path::new(file))), "{file}");
+        }
+        let st = slot.lock().unwrap();
+        assert!(!st.pending);
+        assert!(matches!(st.state, BuildCheckState::Done { .. }));
+    }
+
+    /// The peer may have left while the window was open. The gate of a first write holds here too.
+    #[tokio::test]
+    async fn a_deferred_write_starts_no_check_when_the_checkout_is_no_longer_shared() {
+        let window = Duration::from_millis(50);
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(finished_check(Instant::now())));
+        let runs = Runs::default();
+        write_with_recorder(&slot, "/w/one.rs", window, false, &runs);
+
+        tokio::time::sleep(window * 6).await;
+
+        assert!(runs.lock().unwrap().is_empty());
+        let st = slot.lock().unwrap();
+        assert!(!st.pending);
+        assert_eq!(st.state, BuildCheckState::Skipped(SkipReason::NotShared));
     }
 
     /// A non-Rust write defers nothing either — the cheapest gate must stay first.
