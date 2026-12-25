@@ -114,6 +114,20 @@ mod tests {
         assert_eq!(mode(), 0o600, "a marker written over a readable one");
     }
 
+    // Replacing an open file can fail on Windows.
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_of_the_old_marker_keeps_it_whole() {
+        use std::io::Read;
+        let (_dir, binary, path) = fixture(b"abc");
+        let old = write(&path, &binary, "1a2b3c4").unwrap();
+        let mut open = std::fs::File::open(&path).unwrap();
+        write(&path, &binary, "5d6e7f8").unwrap();
+        let mut bytes = Vec::new();
+        open.read_to_end(&mut bytes).unwrap();
+        assert_eq!(serde_json::from_slice::<Marker>(&bytes).unwrap(), old);
+    }
+
     #[test]
     fn the_hash_changes_with_one_byte() {
         let mut bytes = vec![7u8; 200_000];
