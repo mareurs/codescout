@@ -79,10 +79,10 @@ pub struct Agent {
     /// Per-library indexing state (Idle / FetchingSources / Indexing / Done / Failed).
     pub library_index_states: Arc<std::sync::Mutex<HashMap<String, LibraryIndexState>>>,
     /// Author-side build check: what this session has written, and the state of the
-    /// background `cargo check` over it. Same `Arc<Mutex<_>>` shape as `indexing` above,
-    /// and per-session for the same reason the server is — see
+    /// background `cargo check` over it, for each checkout. Per-session for the same reason
+    /// the server is — see
     /// [`build_check`][crate::agent::build_check] for why it needs no session identity.
-    pub(crate) build_check: Arc<std::sync::Mutex<build_check::SessionBuildState>>,
+    pub(crate) build_check: Arc<build_check::BuildChecks>,
     /// Automatic re-index: the timers of this session's projects. See
     /// [`auto_reindex`][crate::agent::auto_reindex] for the gates and for why it only keeps an
     /// existing index fresh.
@@ -1196,9 +1196,7 @@ impl Agent {
             root_records: Arc::default(),
             embedding_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             library_index_states: Arc::new(std::sync::Mutex::new(HashMap::new())),
-            build_check: Arc::new(std::sync::Mutex::new(
-                build_check::SessionBuildState::default(),
-            )),
+            build_check: Arc::default(),
             auto_reindex: Arc::new(std::sync::Mutex::new(
                 auto_reindex::AutoReindexState::default(),
             )),
@@ -1617,7 +1615,7 @@ impl Agent {
             .with_project_at(workspace_override, |p| Ok(p.root.clone()))
             .await;
         if let Ok(root) = root {
-            build_check::on_source_write(&self.build_check, &root, path);
+            build_check::on_source_write(&self.build_check.of(&root), &root, path);
         }
     }
 
@@ -1671,7 +1669,7 @@ impl Agent {
     /// The author-side build notice for this response, if one is pending. Consumes it,
     /// so a break is announced once rather than on every later call.
     pub fn take_build_notice(&self) -> Option<String> {
-        build_check::pending_notice(&self.build_check)
+        self.build_check.take_notice()
     }
 
     /// Pinned twin of `add_session_write_root`.
@@ -5569,6 +5567,7 @@ mod tests {
 
         let edits = agent
             .build_check
+            .of(dir.path())
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .edits
@@ -5597,6 +5596,7 @@ mod tests {
 
         let edits = agent
             .build_check
+            .of(dir.path())
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .edits

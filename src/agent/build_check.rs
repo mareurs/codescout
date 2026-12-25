@@ -72,8 +72,9 @@
 //!   never opens this file still sees the notice
 //!   (`docs/issues/archive/2026-09-08-the-author-of-a-tree-reddening-write-is-the-one-party-never-told.md`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Set to any non-empty value to suppress the check entirely. Mirrors
@@ -680,11 +681,30 @@ fn source_written<S, F, Fut>(
 }
 
 /// The notice to append to this tool response, if the author has an unreported break.
-pub(crate) fn pending_notice(
-    slot: &std::sync::Arc<std::sync::Mutex<SessionBuildState>>,
-) -> Option<String> {
-    let mut st = slot.lock().ok()?;
-    take_notice(&mut st.state)
+/// The state of each checkout that this session writes, by its root. A session can write in a
+/// second checkout with the `workspace` argument, and a check of one says nothing of the other.
+#[derive(Default)]
+pub(crate) struct BuildChecks(Mutex<BTreeMap<PathBuf, Arc<Mutex<SessionBuildState>>>>);
+
+impl BuildChecks {
+    pub(crate) fn of(&self, root: &Path) -> Arc<Mutex<SessionBuildState>> {
+        let mut by_root = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        by_root.entry(canonical(root)).or_default().clone()
+    }
+
+    /// One undelivered notice, which this call marks delivered. Its paths are relative, so it
+    /// names its checkout when the session wrote in more than one.
+    pub(crate) fn take_notice(&self) -> Option<String> {
+        let by_root = self.0.lock().ok()?;
+        let (root, notice) = by_root
+            .iter()
+            .find_map(|(root, slot)| Some((root, take_notice(&mut slot.lock().ok()?.state)?)))?;
+        Some(if by_root.len() > 1 {
+            format!("{notice}\nCheckout: {}", root.display())
+        } else {
+            notice
+        })
+    }
 }
 
 /// The notice to show on this tool response, if any — and mark it delivered so the next
@@ -1292,6 +1312,63 @@ mod tests {
             !st.pending,
             "nothing was refused, so nothing may be queued for replay"
         );
+    }
+
+    // ---- one state for each checkout ----
+
+    /// A write in a second checkout is checked there, also while the window of the first is open.
+    #[tokio::test]
+    async fn a_write_in_a_second_checkout_is_checked_there() {
+        let checks = BuildChecks::default();
+        let roots = Arc::new(Mutex::new(Vec::new()));
+        for root in ["/a", "/b"] {
+            let roots = roots.clone();
+            source_written(
+                &checks.of(Path::new(root)),
+                Path::new(root),
+                &Path::new(root).join("lib.rs"),
+                test_env(),
+                |_| true,
+                move |root, edits, _| {
+                    roots.lock().unwrap().push((root, edits));
+                    async {
+                        BuildCheckState::Done {
+                            my_break: None,
+                            delivered: false,
+                        }
+                    }
+                },
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let checked = roots.lock().unwrap();
+        for root in ["/a", "/b"] {
+            let edits = HashSet::from([canonical(&Path::new(root).join("lib.rs"))]);
+            assert!(
+                checked.contains(&(PathBuf::from(root), edits)),
+                "{checked:?}"
+            );
+        }
+        assert_eq!(checked.len(), 2);
+    }
+
+    /// The paths of a notice are relative, so with two checkouts it says which one it means.
+    #[test]
+    fn each_checkout_gives_its_own_notice_once_and_names_itself() {
+        let checks = BuildChecks::default();
+        for root in ["/a", "/b"] {
+            checks.of(Path::new(root)).lock().unwrap().state = BuildCheckState::Done {
+                my_break: Some(format!("  src/lib.rs:1  broken in {root}")),
+                delivered: false,
+            };
+        }
+        for root in ["/a", "/b"] {
+            let notice = checks.take_notice().unwrap();
+            assert!(notice.contains(&format!("broken in {root}")), "{notice}");
+            assert!(notice.contains(&format!("Checkout: {root}")), "{notice}");
+        }
+        assert_eq!(checks.take_notice(), None);
     }
 
     // ---- the replay of a write the debounce window refused ----
