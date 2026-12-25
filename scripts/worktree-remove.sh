@@ -18,7 +18,6 @@
 #           the holders that survive a stop (rows in the same format as stdout), and what git
 #           or the verification found. A blocker is listed there as `  <pid>  <cmdline>`, with
 #           `(the parent of this script)` or `(an ancestor of this script)` after an ancestor
-#           that is not of kind `other`
 #   exit    0 the worktree is removed and verified gone
 #           2 refused (usage, unregistered path, main checkout, caller's cwd inside, no /proc,
 #             or the first process scan failed: nothing was changed)
@@ -512,15 +511,19 @@ scan_failed() {
 blockers_of() {
     local pid kind cmd
     while IFS=$'\t' read -r pid kind cmd; do
-        if [ "$kind" = other ]; then
-            printf '  %s  %s\n' "$pid" "$cmd"
-        elif [ "$pid" = "$PPID" ]; then
+        # The parent and the ancestors come before the kind: the process of a session is of kind
+        # `other`, and refuse_blockers gives its advice on the mark.
+        if [ "$pid" = "$PPID" ]; then
             printf '  %s  %s  (the parent of this script)\n' "$pid" "$cmd"
-        else
-            case $ANCESTRY in
-                *" $pid "*) printf '  %s  %s  (an ancestor of this script)\n' "$pid" "$cmd" ;;
-            esac
+            continue
         fi
+        case $ANCESTRY in
+            *" $pid "*)
+                printf '  %s  %s  (an ancestor of this script)\n' "$pid" "$cmd"
+                continue
+                ;;
+        esac
+        [ "$kind" != other ] || printf '  %s  %s\n' "$pid" "$cmd"
     done <<<"$1"
 }
 
