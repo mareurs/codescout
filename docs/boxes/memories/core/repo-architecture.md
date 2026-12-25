@@ -6,19 +6,19 @@ anchors:
 - src/tools/mod.rs sha256:7f6adf0140aeb3cf7e9298d661b190c545eba961be19b28c38500ba592fb7313
 - src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
 - src/server.rs sha256:0f9156cc33f8d6d73bf42afdbf6ed6331688110bf41a9c3127181aae3c461a1a
-- src/prompts/mod.rs sha256:a25ad64ffbc64d3ac9b3a042d0653a30042992727602837d1652d14ff8600bde
+- src/prompts/mod.rs sha256:95e9a43bfe0da88df771361bf68060032bc93863969d70d4fe39d0e6443db239
 - src/tools/core/path_strip.rs sha256:ad4f20f617a046afb998298ac8948d7c796a4a4d5e187776397e438d5dba9a5d
 - src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
 - '.codescout/system-prompt.md sha256:a92da99702f248dd76e62f4390e44958d6c39f7159487f19aeb9788081dfea9b'
 - src/prompts/workspace_onboarding_prompt.md sha256:58345da0fe64c497b08e98389e055a80daa673d790305686175eb8878440aef7
 - Cargo.toml sha256:e0510ff99b0d15ff975c64570a6c0831cb2df6fcc3f910be2bd96c0729a00858
-- src/tools/core/types.rs sha256:d1c1dc1c6e60747c66db1b80071d23d7fce2ba734e1e28b27f88f9512ea92f76
+- src/tools/core/types.rs sha256:e4d1140f67bbc83d811b5b0f629f8db533bf8850be55bd09408f2b18e26966f5
 - src/tools/output.rs sha256:6630f22cab5214e5dd95d9a7e23eb6c13af3525b3ff9f7f3db49e7fd62cadf67
 - src/agent/mod.rs sha256:c18dab824cdaa4f08648a3f87b9e348419589c363776c12e35fb6bae4ba83778
 - src/lsp/ops.rs sha256:1eaae78f9a2ccb41ac95763bb6d4c08ebbe62ee9bc3a66a460c5790f831dcef4
 - src/tools/output_buffer.rs sha256:35967c134d3b8a19ef7892debb95996ed943b49df785f936361b01ce6f281de9
 - src/agent/write_guard.rs sha256:2f72f4e468c61d9c5fabb7e081e14f656ba8aa638e2c44f69c4185613c12a5a2
-- src/util/path_security.rs sha256:2d3114dc9bf0aab83ec47422389323c734f15b92b3ffd359e95de81165aa20f4
+- src/util/path_security.rs sha256:0ff6c1f768bb8b174871192af846560ad6c403f8cea38c9f79bcc225f2a9f206
 - CLAUDE.md sha256:e6cc951cd4d3d397f4017611fee0e68d66b390b5f1dde71cda0711b722947dc4
 - src/tools/section_coverage.rs sha256:bed7385025dae418150bdd82a8e4bc1a71345e5e9a32dc3fefaae6f36bc598ab
 - src/library/auto_register.rs sha256:9a9818a2c91ce9a16f175b9e9b667252da184bb8ae978b7c9c0e8a4a9ad29c56
@@ -32,8 +32,9 @@ log:
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-24 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-25 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 revisit_by: 2027-03-21
-status_since: 2026-12-24
+status_since: 2026-12-25
 ---
 
 ## Module Structure (src/)
@@ -142,3 +143,5 @@ A reader of the raw prompt files sees only markers for a moved segment: read the
 2026-12-24: Audited `b37058167` (`src/lsp/manager.rs`: direct fallback refusal prints full cause and scopes Kotlin lock advice to Kotlin only): `LspManager` abstraction and data flow in `repo-architecture` hold.
 
 2026-12-24: Re-read after strengthening `the_openers_prefer_the_memories_box_and_keep_the_box_line_under_withholding` in `src/prompts/mod.rs` (93195b018); architecture invariants hold.
+
+2026-12-25: Audited `src/prompts/mod.rs` (`421b16bee`), `src/tools/core/types.rs` (`849ee2ee7`, `3661a76ef`), and `src/util/path_security.rs` (`57d8ee798`: added `opening_dir` and `is_assignment` for half-made worktree `run_command` refusal). Tool registry, MCP call data flow, and prompt surface invariants hold unchanged.
