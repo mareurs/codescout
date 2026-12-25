@@ -13,9 +13,9 @@
 use std::path::Path;
 
 use anyhow::Context;
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 
-use super::build::{BuildInput, PARSER_VERSION};
+use super::build::BuildInput;
 use super::reader::{readonly_uris, MMAP_BYTES};
 use super::schema;
 use super::worktree::update_unless_full;
@@ -25,7 +25,7 @@ const NOT_COPIED: [&str; 4] = ["chunk", "parse_cache", "doc_history", "history_m
 
 /// The index at `source` in memory, brought to `head` with the working tree of `root` laid over
 /// it; `None` when the refresh would have to rewrite every table, which costs more than the
-/// caller's own scan. `source` is the index of this checkout, or the main checkout's for a linked
+/// caller's own scan, or when other processes keep writing the index. `source` is the index of this checkout, or the main checkout's for a linked
 /// worktree that has none. It is opened read-only and no side file is made beside it.
 pub(super) fn current_copy(
     source: &Path,
@@ -33,13 +33,35 @@ pub(super) fn current_copy(
     head: &git2::Commit,
     root: &Path,
 ) -> anyhow::Result<Option<Connection>> {
-    let mut conn = schema::open_in_memory()?;
-    copy_rows(&mut conn, source, head)?;
-    let input = BuildInput::from_commit(repo, head, root)?;
+    let Some(mut conn) = steady_copy(source, &|| {})? else {
+        return Ok(None);
+    };
+    let input = BuildInput::from_commit(repo, head, root)?.without_history();
     Ok(update_unless_full(&mut conn, &input)?.map(|_| conn))
 }
 
-fn copy_rows(conn: &mut Connection, source: &Path, head: &git2::Commit) -> anyhow::Result<()> {
+/// The stored rows in memory, all of one state of the file; `None` when it changed during both
+/// tries. An `immutable` open takes no lock, so a writer that checkpoints meanwhile can leave the
+/// old rows of one table beside the new rows of another, and the refresh would take the stored
+/// layer for proof that the old documents are the new ones. `during` runs in the middle of each
+/// copy: a test's place to write.
+fn steady_copy(source: &Path, during: &dyn Fn()) -> anyhow::Result<Option<Connection>> {
+    let stamp = || -> anyhow::Result<_> {
+        let meta = std::fs::metadata(source).context("reading the index's file times")?;
+        Ok((meta.len(), meta.modified()?))
+    };
+    for _ in 0..2 {
+        let before = stamp()?;
+        let mut conn = schema::open_in_memory()?;
+        let copied = copy_rows(&mut conn, source, during);
+        if stamp()? == before {
+            return copied.map(|()| Some(conn));
+        }
+    }
+    Ok(None)
+}
+
+fn copy_rows(conn: &mut Connection, source: &Path, during: &dyn Fn()) -> anyhow::Result<()> {
     let mut attached = Err(anyhow::anyhow!("the index has no file URI"));
     for uri in readonly_uris(source) {
         attached = conn
@@ -52,7 +74,7 @@ fn copy_rows(conn: &mut Connection, source: &Path, head: &git2::Commit) -> anyho
     }
     attached?;
     conn.pragma_update(Some("stored"), "mmap_size", MMAP_BYTES)?;
-    // One transaction, so every table is read from one snapshot.
+    // One snapshot when the index has an active WAL; `steady_copy` covers an `immutable` open.
     let tx = conn.transaction()?;
     let version: i64 = tx.query_row("PRAGMA stored.user_version", [], |r| r.get(0))?;
     anyhow::ensure!(
@@ -69,6 +91,9 @@ fn copy_rows(conn: &mut Connection, source: &Path, head: &git2::Commit) -> anyho
             [],
         )
         .with_context(|| format!("copying the {table} rows"))?;
+        if table == "document" {
+            during();
+        }
     }
     // Readers ask `facts_json`. With no chunks a row does not decode, so a document the refresh
     // rereads is parsed again.
@@ -80,13 +105,99 @@ fn copy_rows(conn: &mut Connection, source: &Path, head: &git2::Commit) -> anyho
         [],
     )
     .context("copying the parse cache")?;
-    // The history is not copied; this row keeps the refresh from walking it.
-    tx.execute(
-        "INSERT INTO main.history_meta (one, commit_sha, parser_version, shallow) \
-         VALUES (1, ?1, ?2, 0)",
-        params![head.id().to_string(), PARSER_VERSION],
-    )?;
     tx.commit()?;
     conn.execute("DETACH DATABASE stored", [])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::librarian::derived::reader::{open_fresh, open_readonly};
+    use crate::librarian::derived::schema::derived_catalog_in;
+    use crate::librarian::derived::testkit::{clone_repo, git, opted_in};
+
+    fn count(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// Another process edits a document and refreshes the index.
+    fn write_and_refresh(root: &Path, title: &str) {
+        std::fs::write(root.join("docs/a.md"), format!("# {title}\n")).unwrap();
+        drop(open_fresh(root).unwrap());
+    }
+
+    #[test]
+    fn a_refresh_during_the_copy_is_seen_and_the_copy_is_made_again() {
+        let (_tmp, root) = opted_in(&[("docs/a.md", "# Old\n"), ("docs/b.md", "# B\n")]);
+        drop(open_fresh(&root).unwrap());
+        let source = derived_catalog_in(&root);
+        let copies = Cell::new(0);
+        let conn = steady_copy(&source, &|| {
+            copies.set(copies.get() + 1);
+            if copies.get() == 1 {
+                write_and_refresh(&root, "New");
+            }
+        })
+        .unwrap()
+        .expect("the second try is steady");
+        assert_eq!(copies.get(), 2);
+        // The layer row says that the document is the file on disk, so the title must be its own.
+        assert_eq!(count(&conn, "SELECT count(*) FROM worktree_layer"), 1);
+        assert_eq!(
+            count(&conn, "SELECT count(*) FROM document WHERE title = 'New'"),
+            1
+        );
+    }
+
+    #[test]
+    fn an_index_that_changes_during_each_copy_gives_none() {
+        let (_tmp, root) = opted_in(&[("docs/a.md", "# Old\n")]);
+        drop(open_fresh(&root).unwrap());
+        let copies = Cell::new(0);
+        let copy = steady_copy(&derived_catalog_in(&root), &|| {
+            copies.set(copies.get() + 1);
+            write_and_refresh(&root, &format!("Title {}", copies.get()));
+        });
+        assert!(copy.unwrap().is_none());
+        assert_eq!(copies.get(), 2);
+    }
+
+    #[test]
+    fn a_read_walks_no_history_even_in_a_shallow_clone() {
+        let (tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
+        let shallow = tmp.path().join("shallow");
+        clone_repo(&root, &shallow);
+        let head = git(&shallow, &["rev-parse", "HEAD"]);
+        std::fs::write(shallow.join(".git/shallow"), head).unwrap();
+        assert!(git2::Repository::open(&shallow).unwrap().is_shallow());
+        for checkout in [&root, &shallow] {
+            drop(open_fresh(checkout).unwrap());
+            std::fs::write(checkout.join("docs/a.md"), "# Edited\n").unwrap();
+            let conn = open_readonly(checkout).expect("a copy in memory");
+            assert_eq!(
+                count(
+                    &conn,
+                    "SELECT count(*) FROM document WHERE title = 'Edited'"
+                ),
+                1
+            );
+            assert_eq!(count(&conn, "SELECT count(*) FROM history_meta"), 0);
+            assert_eq!(count(&conn, "SELECT count(*) FROM doc_history"), 0);
+        }
+    }
+
+    #[test]
+    fn an_index_of_other_rules_is_not_rebuilt_in_memory() {
+        let (_tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
+        drop(open_fresh(&root).unwrap());
+        rusqlite::Connection::open(derived_catalog_in(&root))
+            .unwrap()
+            .execute("UPDATE checkout SET inputs_digest = 'other'", [])
+            .unwrap();
+        std::fs::write(root.join("docs/a.md"), "# Edited\n").unwrap();
+        assert!(open_readonly(&root).is_none());
+    }
 }

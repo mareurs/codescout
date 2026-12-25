@@ -191,6 +191,12 @@ pub(crate) fn open_sqlite_readonly_no_sidefiles(path: &Path) -> Option<Connectio
     Some(conn)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The calls of [`open_readonly`] on this thread: a command makes one.
+    pub(crate) static READONLY_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The derived index of the checkout at `git_root` as it is now (`HEAD` with the working tree laid
 /// over it), for a read that writes nothing: the stored index when it is current, else a copy of it
 /// brought up to date in memory ([`current_copy`]). A linked worktree with no index of its own
@@ -201,6 +207,8 @@ pub(crate) fn open_sqlite_readonly_no_sidefiles(path: &Path) -> Option<Connectio
 /// creates `.codescout/`, never takes `.build-lock`, never seeds, and never writes `-shm` when
 /// `-wal` is absent.
 pub(crate) fn open_readonly(git_root: &Path) -> Option<Connection> {
+    #[cfg(test)]
+    READONLY_OPENS.with(|n| n.set(n.get() + 1));
     if !super::guard::opted_in(git_root).unwrap_or(false) {
         return None;
     }

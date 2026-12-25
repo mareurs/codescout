@@ -86,12 +86,16 @@ impl RepoGraph {
     }
 }
 
+/// `dst_key` is null when the citation names no one document or entry (a key that two files hold, a
+/// token its document does not define). The relation still points at the key as written, and a
+/// document of that key can be in the box that asks.
 fn stored_incoming(conn: &Connection) -> rusqlite::Result<Vec<IncomingRelation>> {
     conn.prepare_cached(
-        "SELECT DISTINCT src_rel_path, dst_key FROM edge \
-         WHERE origin IN ('body_rel', 'frontmatter_ref') AND dst_key IS NOT NULL \
+        "SELECT DISTINCT src_rel_path, COALESCE(dst_key, target_key) AS target FROM edge \
+         WHERE origin IN ('body_rel', 'frontmatter_ref') AND kind != 'malformed' \
+         AND (dst_key IS NOT NULL OR (target_key IS NOT NULL AND target_repo IS NULL)) \
          AND (direction IN ('inverse', 'symmetric') OR canonical_rel = 'conflicts_with') \
-         ORDER BY src_rel_path, dst_key",
+         ORDER BY src_rel_path, target",
     )?
     .query_map([], |r| {
         Ok(IncomingRelation {
@@ -196,12 +200,9 @@ mod tests {
         assert_eq!(graph.input().edges, read.edges, "{state}: edges");
         assert_eq!(graph.input().anchors, read.anchors, "{state}: anchors");
         let listed = repo_markdown(root).unwrap();
-        // A read also keeps a relation to a key that names no document; nothing asks for one.
-        let mut incoming = read_incoming(root, &listed);
-        incoming.retain(|r| read.docs.iter().any(|d| d.has_key && d.key == r.target));
         assert_eq!(
             graph.incoming_relations(&listed),
-            incoming,
+            read_incoming(root, &listed),
             "{state}: incoming relations"
         );
         assert_eq!(on_disk(root), before, "{state}: a read changed .codescout/");
@@ -221,10 +222,25 @@ mod tests {
         );
         answers_from_an_index(&root, "an edit");
 
-        write("docs/boxes/w/w/four.md", &entry("Four", "Cites [[two]]."));
+        write(
+            "docs/boxes/w/w/four.md",
+            &entry(
+                "Four",
+                "## Relations\n\n**Supports:** [[three]], [[two:Z-9]], [[gone]], [[Bad Key!]]",
+            ),
+        );
         std::fs::create_dir_all(root.join("docs/other")).unwrap();
         write("docs/other/three.md", "# A second three\n");
         answers_from_an_index(&root, "a new file, and a key two files hold");
+        let relations = RepoGraph::new(&root)
+            .incoming_relations(&repo_markdown(&root).unwrap())
+            .to_vec();
+        let from_four: Vec<&str> = relations
+            .iter()
+            .filter(|r| r.source.ends_with("four.md"))
+            .map(|r| r.target.as_str())
+            .collect();
+        assert_eq!(from_four, ["gone", "three", "two"]);
 
         std::fs::remove_file(root.join("docs/boxes/w/w/one.md")).unwrap();
         answers_from_an_index(&root, "a deleted file");
@@ -266,7 +282,9 @@ mod tests {
             entry("Worktree only", "Cites [[two]]."),
         )
         .unwrap();
+        let before = on_disk(&main);
         answers_from_an_index(&worktree, "a linked worktree");
+        assert_eq!(on_disk(&main), before, "the read changed the main checkout");
     }
 
     #[test]

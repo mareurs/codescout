@@ -198,6 +198,8 @@ pub struct BuildInput<'a> {
     pub(super) root: &'a Path,
     pub(super) rules: Vec<CompiledRule>,
     pub(super) space: KeySpace,
+    /// Whether the build gets the git history ([`history_step`]).
+    history: bool,
 }
 
 impl<'a> BuildInput<'a> {
@@ -216,7 +218,17 @@ impl<'a> BuildInput<'a> {
             root,
             rules,
             space,
+            history: true,
         })
+    }
+
+    /// This input for an index whose reader never asks for the git history: the history tables stay
+    /// empty, and no walk is paid for.
+    pub(super) fn without_history(self) -> Self {
+        Self {
+            history: false,
+            ..self
+        }
     }
 
     /// The classification rules the build uses: the commit's own, then the built-in defaults.
@@ -269,6 +281,8 @@ pub enum HistoryWork {
     /// The stored history was extended by the `commits` first-parent commits between the stored
     /// commit and this one.
     Extended { commits: usize },
+    /// The input asked for none ([`BuildInput::without_history`]).
+    Skipped,
 }
 /// Why a refresh rewrote every table instead of rereading the changed documents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -688,6 +702,7 @@ pub(super) fn store_prepared(
 /// parse version and shallow state the stored history was walked from keeps it (`None`); one
 /// whose stored commit is on the first-parent line behind this commit extends it by the new
 /// segment; any other walks in full, and `build_full` (`!reuse_cache`) never reuses anything.
+/// An input [without history](BuildInput::without_history) does none of it.
 /// `history::extend` opens its own read transaction on `conn`, so this cannot run inside a write
 /// transaction; `history::settle` finishes the step under the write lock.
 pub(super) fn history_step(
@@ -696,7 +711,9 @@ pub(super) fn history_step(
     reuse_cache: bool,
 ) -> anyhow::Result<(Option<history::History>, HistoryWork)> {
     let walk = || history::walk(input.repo, input.commit).context("walking the git history");
-    Ok(if !reuse_cache {
+    Ok(if !input.history {
+        (None, HistoryWork::Skipped)
+    } else if !reuse_cache {
         (Some(walk()?), HistoryWork::Walked)
     } else if history::reusable(conn, input.repo, input.commit)? {
         (None, HistoryWork::Reused)

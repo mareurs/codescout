@@ -403,12 +403,18 @@ fn show(
             )
         }),
         // `decisions`, `timeline` and `graph` are reserved keys too: the same views over every box.
-        (Some("decisions"), verb) => {
-            timeline::decisions(root, None, &root_view_args(args, verb), json)
-        }
-        (Some("timeline"), verb) => {
-            timeline::timeline(root, None, &root_view_args(args, verb), json)
-        }
+        (Some("decisions"), verb) => timeline::decisions(
+            &RepoGraph::new(root),
+            None,
+            &root_view_args(args, verb),
+            json,
+        ),
+        (Some("timeline"), verb) => timeline::timeline(
+            &RepoGraph::new(root),
+            None,
+            &root_view_args(args, verb),
+            json,
+        ),
         (Some("graph"), verb) => graph::graph(root, None, &root_view_args(args, verb), json),
         // `changes` is a reserved key too: what changed in the boxes since this session last asked.
         (Some("changes"), verb) => changes::run(root, &root_view_args(args, verb), json, session),
@@ -654,8 +660,12 @@ fn run_in_collection(
         "show" => return read::show(root, key, &args.args, json),
         "find" if args.root_form => return read::find_all(root, &args.args, json),
         "find" => return read::find(root, key, &args.args, json),
-        "decisions" => return timeline::decisions(root, Some(key), &args.args, json),
-        "timeline" => return timeline::timeline(root, Some(key), &args.args, json),
+        "decisions" => {
+            return timeline::decisions(&RepoGraph::new(root), Some(key), &args.args, json)
+        }
+        "timeline" => {
+            return timeline::timeline(&RepoGraph::new(root), Some(key), &args.args, json)
+        }
         "graph" => return graph::graph(root, Some(key), &args.args, json),
         // A write is async and runs in `run` (`write_run`), never here: `evaluate` is not async.
         name if core::is_write(name) => {
@@ -762,8 +772,8 @@ fn read_over(
                 &args.args,
                 &mut std::io::stdout(),
             ),
-            "decisions" => timeline::decisions(root, Some(&target), &args.args, json),
-            _ => timeline::timeline(root, Some(&target), &args.args, json),
+            "decisions" => timeline::decisions(&graph, Some(&target), &args.args, json),
+            _ => timeline::timeline(&graph, Some(&target), &args.args, json),
         }
     })
 }
@@ -1682,6 +1692,41 @@ mod tests {
 
     fn today() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 11, 15).unwrap()
+    }
+
+    #[test]
+    fn a_verb_over_a_whole_box_opens_the_index_once() {
+        use crate::librarian::derived::reader::{open_fresh, READONLY_OPENS};
+        const README: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [decision]\n\
+            statuses: {accepted: open, superseded: terminal}\ninitial_status: accepted\n\
+            anchored_kinds: [decision]\n---\nRules.\n";
+        const ENTRY: &str = "---\nentry_kind: decision\ntitle: E\nstatus: accepted\n\
+            status_since: 2026-11-01\ncreated: 2026-11-01\n---\nText.\n";
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            ("docs/boxes/q/one/readme.md", README),
+            ("docs/boxes/q/one/first.md", ENTRY),
+            ("docs/boxes/q/two/readme.md", README),
+            ("docs/boxes/q/two/second.md", ENTRY),
+        ]);
+        drop(open_fresh(&root).unwrap());
+        let names::Aim::Box { collections, .. } = names::aim(&root, "q") else {
+            panic!("a box of two collections");
+        };
+        assert_eq!(collections.len(), 2);
+        for verb in ["check", "decisions", "timeline"] {
+            let args = BoxArgs {
+                key: Some("q".into()),
+                verb: Some(verb.into()),
+                args: Vec::new(),
+                project: None,
+                json: false,
+                help: false,
+                root_form: false,
+            };
+            READONLY_OPENS.with(|n| n.set(0));
+            read_over(&args, &root, "q", &collections, verb, Err("none"), false);
+            assert_eq!(READONLY_OPENS.with(|n| n.get()), 1, "{verb}");
+        }
     }
 
     /// A temp directory with a `.git` folder, the fixture of `hot_view`'s tests. The read verbs'

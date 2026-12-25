@@ -845,14 +845,14 @@ fn at_json(boxes: &[AtBox], date: NaiveDate) -> Value {
 /// (`decision` alone for every box). `whole` loads every box even for one key: a chain that crosses
 /// boxes needs documents the box itself does not cite.
 fn load_scope(
-    root: &Path,
+    graph: &RepoGraph,
     key: Option<&str>,
     whole: bool,
 ) -> Result<(DocSet, Option<Only>, Vec<String>)> {
     let mut kinds: Vec<String> = DECISIONS.iter().map(|k| k.to_string()).collect();
     let only = match key {
         Some(key) => {
-            let loaded = load_collection_lenient(root, key)?;
+            let loaded = load_collection_lenient(graph.root(), key)?;
             kinds = loaded
                 .schema()
                 .judged()
@@ -863,10 +863,9 @@ fn load_scope(
         }
         None => None,
     };
-    let graph = RepoGraph::new(root);
     let set = match &only {
-        Some((_, dir)) if !whole => load::load_for_box(&graph, std::slice::from_ref(dir))?,
-        _ => load::load_all_decision_boxes(&graph)?,
+        Some((_, dir)) if !whole => load::load_for_box(graph, std::slice::from_ref(dir))?,
+        _ => load::load_all_decision_boxes(graph)?,
     };
     Ok((set, only, kinds))
 }
@@ -882,14 +881,20 @@ fn outcome(json: bool, value: Value, text: String) -> Outcome {
 /// included), each fresh, suspect with its reasons, or unanchored, then the count of decisions
 /// hidden because they were superseded, dropped or promoted. `--at YYYY-MM-DD` lists what was in
 /// force on that date instead. The working tree is read, never written.
-pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) -> Result<Outcome> {
+pub fn decisions(
+    graph: &RepoGraph,
+    key: Option<&str>,
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
+    let root = graph.root();
     let (args, json) = without_json(args, json);
     let (opts, notes) = match parse_args(Verb::Decisions, &args) {
         Ok(parsed) => parsed,
         Err(why) => return Ok(not_shown(json, &why)),
     };
     let out = (|| -> Result<Outcome> {
-        let (set, only, kinds) = load_scope(root, key, false)?;
+        let (set, only, kinds) = load_scope(graph, key, false)?;
         if let Some(date) = opts.at {
             // History is decision-only: what was in force on a date is a chain of decisions.
             let views = box_views(&set, only.as_ref(), &DECISIONS);
@@ -1180,14 +1185,20 @@ fn refuse_a_shared_key(set: &DocSet, key: &Key) -> Result<(), String> {
 /// creation item (an empty `log` included) gets one `created <status>` line: the first status its
 /// `log` shows, or the status it has now when the `log` shows none. `--entry <entry>` follows one
 /// decision's chain of predecessors and successors across boxes.
-pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> Result<Outcome> {
+pub fn timeline(
+    graph: &RepoGraph,
+    key: Option<&str>,
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
+    let root = graph.root();
     let (args, json) = without_json(args, json);
     let (opts, notes) = match parse_args(Verb::Timeline, &args) {
         Ok(parsed) => parsed,
         Err(why) => return Ok(not_shown(json, &why)),
     };
     let out = (|| -> Result<Outcome> {
-        let (set, only, _) = load_scope(root, key, opts.entry.is_some())?;
+        let (set, only, _) = load_scope(graph, key, opts.entry.is_some())?;
         let (span, items) = match &opts.entry {
             Some(wanted) => {
                 let views = box_views(&set, only.as_ref(), &DECISIONS);
