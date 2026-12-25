@@ -11,7 +11,7 @@ status_since: 2026-12-13
 
 **Moved from the memory topic `albert-feedback-state` on 2026-12-14.** Its heading was: Albert's feedback: state (written 2026-11-18, checked 2026-11-27).
 
-RESUME HERE. Ledger: `docs/boxes/quality/albert-feedback/` (key `albert-feedback`; each entry carries its fix provenance). The batches as received: `docs/trackers/albert-feedback/batch-2026-11-part1/` and `batch-2026-11-part2/` (sha256 of part 2: `cd6b908a…e593a`). Every fix below is on `experiments`. `origin/experiments-albert` (`691fbe723`) is the public branch for Albert's testing; `origin/experiments` is not pushed.
+RESUME HERE. Ledger: `docs/boxes/quality/albert-feedback/` (key `albert-feedback`; each entry carries its fix provenance). The batches as received: `docs/trackers/albert-feedback/batch-2026-11-part1/` and `batch-2026-11-part2/` (sha256 of part 2: `cd6b908a…e593a`). Every fix below is on `experiments`. `origin/experiments-albert`, the public branch for Albert's testing, was deleted on 2026-12-25 on the operator's word; its commits are on `origin/experiments-micurs`. `origin/experiments` is not pushed.
 
 ## Done and verified live (details: the ledger entries and `git log`)
 - Index, tree, rename, CRLF, `create_file` and activate fixes (A-004 to A-009, A-013, A-015, A-101, A-102): code `7eab3a15d`, `c97d074f9`.
