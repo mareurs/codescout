@@ -5,6 +5,12 @@
 //! change of server can fall between two requests. Its own requests have the ids
 //! `codescout-launcher-<n>`, and an answer is its own only when it comes from the
 //! child that was asked.
+//!
+//! The ids of the requests that the children send to the client are unique per
+//! child, so that a late answer to one child is never read by another. The first
+//! child's pass as they are. A later child's request goes to the client as
+//! `codescout-<n>-<its id as JSON>`, `n` being the change-over that brought the
+//! child, and the answer goes back under the child's own id.
 
 use serde_json::{json, Value};
 
@@ -33,8 +39,25 @@ pub enum Ready {
 
 const LIST_CHANGED: &str = "notifications/tools/list_changed";
 const INITIALIZED: &str = "notifications/initialized";
+const CANCELLED: &str = "notifications/cancelled";
 const DIED: &str = "codescout ended during this call and was started again; the call may have taken effect, check before you repeat it";
 const NO_SWAP_READY: &str = "this server does not know swapReady";
+
+/// A request of the current child that the client has not answered.
+#[derive(Debug)]
+struct Question {
+    /// Its id as the client knows it.
+    known: Value,
+    /// Its id as the child gave it.
+    own: Value,
+}
+
+/// What becomes of one message of a line.
+enum Verdict {
+    AsItCame,
+    Changed,
+    Dropped,
+}
 
 /// How far the next child has come.
 #[derive(Debug)]
@@ -57,8 +80,14 @@ pub struct Router {
     initialized: Option<Value>,
     /// Ids of the client's requests that have no answer yet.
     client_open: Vec<Value>,
-    /// Ids of the current child's requests that the client has not answered.
-    server_open: Vec<Value>,
+    /// The current child's requests that the client has not answered.
+    server_open: Vec<Question>,
+    /// The number of the current child: 0 for the first, later the number of the
+    /// change-over that brought it.
+    child: u64,
+    /// The number of the child that was current before the last change-over.
+    previous_child: u64,
+    change_overs: u64,
     tool_calls: u64,
     /// The number in the last id of the router's own.
     own_ids: u64,
@@ -76,36 +105,20 @@ impl Router {
     /// A line of the client. The caller holds the client's lines while no child
     /// is current.
     pub fn from_client(&mut self, line: Vec<u8>) -> Vec<Out> {
-        let passes = match serde_json::from_slice::<Value>(&line) {
-            // A batch is one line: it goes on if any member of it does.
-            Ok(Value::Array(members)) => {
-                let mut passes = members.is_empty();
-                for member in &members {
-                    passes |= self.client_message(member);
-                }
-                passes
-            }
-            Ok(message) => self.client_message(&message),
-            Err(_) => true,
-        };
-        pass(passes, To::Current, line)
+        let line = relay(line, |message| self.client_message(message));
+        send(To::Current, line)
     }
 
     /// A line of the current child.
     pub fn from_current(&mut self, line: Vec<u8>) -> Vec<Out> {
-        let passes = match serde_json::from_slice::<Value>(&line) {
-            Ok(Value::Array(members)) => {
-                members.iter().for_each(|member| self.child_message(member));
-                true
+        let line = relay(line, |message| {
+            if self.is_ready_answer(message) {
+                Verdict::Dropped
+            } else {
+                self.child_message(message)
             }
-            Ok(message) if self.is_ready_answer(&message) => false,
-            Ok(message) => {
-                self.child_message(&message);
-                true
-            }
-            Err(_) => true,
-        };
-        pass(passes, To::Client, line)
+        });
+        send(To::Client, line)
     }
 
     /// A line of a child that is not current. Nothing of it reaches the client:
@@ -200,6 +213,9 @@ impl Router {
     /// in flight.
     pub fn change_over(&mut self) -> Vec<Out> {
         self.next = None;
+        self.previous_child = self.child;
+        self.change_overs += 1;
+        self.child = self.change_overs;
         self.forget_current();
         vec![list_changed()]
     }
@@ -208,6 +224,7 @@ impl Router {
     /// Call it after [`Router::current_died`], which drops what belonged to the
     /// child that died.
     pub fn take_back(&mut self) -> Vec<Out> {
+        self.child = self.previous_child;
         vec![list_changed()]
     }
 
@@ -216,20 +233,32 @@ impl Router {
         self.next = None;
     }
 
-    /// One error for each request of the client that the dead child has not
-    /// answered. Nothing is in flight afterwards.
+    /// Cancels, for the client, each request of the dead child that it has not
+    /// answered, and gives one error for each request of the client that the
+    /// child has not answered. Nothing is in flight afterwards. The caller reads
+    /// the dead child's output to its end first: an answer read after this would
+    /// be the client's second one.
     pub fn current_died(&mut self) -> Vec<Out> {
-        self.forget_current();
-        self.client_open
+        let mut out: Vec<Out> = self
+            .server_open
             .drain(..)
-            .map(|id| {
-                let error = json!({"code": -32000, "message": DIED});
+            .map(|question| {
+                let params = json!({"requestId": question.known});
                 write(
                     To::Client,
-                    &json!({"jsonrpc": "2.0", "id": id, "error": error}),
+                    &json!({"jsonrpc": "2.0", "method": CANCELLED, "params": params}),
                 )
             })
-            .collect()
+            .collect();
+        out.extend(self.client_open.drain(..).map(|id| {
+            let error = json!({"code": -32000, "message": DIED});
+            write(
+                To::Client,
+                &json!({"jsonrpc": "2.0", "id": id, "error": error}),
+            )
+        }));
+        self.forget_current();
+        out
     }
 
     /// Drops what belongs to one child only: its requests to the client and the
@@ -240,9 +269,8 @@ impl Router {
         self.ready = None;
     }
 
-    /// Books one message of the client. `false`: it answers a request that no
-    /// child waits for, so it must not be passed on.
-    fn client_message(&mut self, message: &Value) -> bool {
+    /// Books one message of the client.
+    fn client_message(&mut self, message: &mut Value) -> Verdict {
         match (message["method"].as_str(), id_of(message)) {
             (Some(method), Some(id)) => {
                 self.client_open.push(id.clone());
@@ -253,27 +281,70 @@ impl Router {
                 }
             }
             (Some(INITIALIZED), None) => self.initialized = Some(message.clone()),
-            (Some("notifications/cancelled"), None) => {
+            (Some(CANCELLED), None) => {
                 close(&mut self.client_open, &message["params"]["requestId"]);
             }
-            (None, Some(id)) if is_answer(message) => return close(&mut self.server_open, id),
+            (None, Some(_)) if is_answer(message) => return self.client_answer(message),
             _ => {}
         }
-        true
+        Verdict::AsItCame
     }
 
-    /// Books one message of the current child.
-    fn child_message(&mut self, message: &Value) {
+    /// The client's answer to a request of a child: it goes on only when the
+    /// current child waits for it, under the id that the child gave.
+    fn client_answer(&mut self, message: &mut Value) -> Verdict {
+        let asked = self
+            .server_open
+            .iter()
+            .position(|question| question.known == message["id"]);
+        let Some(at) = asked else {
+            return Verdict::Dropped;
+        };
+        let question = self.server_open.remove(at);
+        if question.known == question.own {
+            return Verdict::AsItCame;
+        }
+        message["id"] = question.own;
+        Verdict::Changed
+    }
+
+    /// Books one message of the current child, and gives a later child's request
+    /// the id that the client knows.
+    fn child_message(&mut self, message: &mut Value) -> Verdict {
         match (message["method"].as_str(), id_of(message)) {
-            (Some(_), Some(id)) => self.server_open.push(id.clone()),
-            (Some("notifications/cancelled"), None) => {
-                close(&mut self.server_open, &message["params"]["requestId"]);
+            (Some(_), Some(id)) => {
+                let own = id.clone();
+                let known = match self.child {
+                    0 => own.clone(),
+                    child => Value::String(format!("codescout-{child}-{own}")),
+                };
+                self.server_open.push(Question {
+                    known: known.clone(),
+                    own,
+                });
+                if self.child > 0 {
+                    message["id"] = known;
+                    return Verdict::Changed;
+                }
             }
-            (None, Some(id)) if is_answer(message) => {
-                close(&mut self.client_open, id);
+            (Some(CANCELLED), None) => {
+                let cancelled = &message["params"]["requestId"];
+                let asked = self
+                    .server_open
+                    .iter()
+                    .position(|question| question.own == *cancelled);
+                if let Some(at) = asked {
+                    let question = self.server_open.remove(at);
+                    if question.known != question.own {
+                        message["params"]["requestId"] = question.known;
+                        return Verdict::Changed;
+                    }
+                }
             }
+            (None, Some(id)) if is_answer(message) => close(&mut self.client_open, id),
             _ => {}
         }
+        Verdict::AsItCame
     }
 
     /// Takes the current child's answer to `swapReady`, if the message is it.
@@ -322,21 +393,55 @@ fn is_answer(message: &Value) -> bool {
         && (message.get("result").is_some() || message.get("error").is_some())
 }
 
-/// Removes one open request. `false`: none had this id.
-fn close(open: &mut Vec<Value>, id: &Value) -> bool {
-    let found = open.iter().position(|open| open == id);
-    if let Some(at) = found {
+/// Removes one open request, if one has this id.
+fn close(open: &mut Vec<Value>, id: &Value) {
+    if let Some(at) = open.iter().position(|open| open == id) {
         open.remove(at);
     }
-    found.is_some()
 }
 
-fn pass(passes: bool, to: To, line: Vec<u8>) -> Vec<Out> {
-    if passes {
-        vec![Out { to, line }]
+/// Books each message of one line and gives the line to pass on, if anything of
+/// it goes on: the line as it came unless a message of it was changed or taken
+/// out. A line that is not JSON goes on as it is.
+fn relay(line: Vec<u8>, mut book: impl FnMut(&mut Value) -> Verdict) -> Option<Vec<u8>> {
+    let Ok(mut message) = serde_json::from_slice::<Value>(&line) else {
+        return Some(line);
+    };
+    let changed = match &mut message {
+        // A batch: each member is a message of its own.
+        Value::Array(members) if !members.is_empty() => {
+            let mut changed = false;
+            members.retain_mut(|member| match book(member) {
+                Verdict::AsItCame => true,
+                Verdict::Changed => {
+                    changed = true;
+                    true
+                }
+                Verdict::Dropped => {
+                    changed = true;
+                    false
+                }
+            });
+            if members.is_empty() {
+                return None;
+            }
+            changed
+        }
+        message => match book(message) {
+            Verdict::AsItCame => false,
+            Verdict::Changed => true,
+            Verdict::Dropped => return None,
+        },
+    };
+    Some(if changed {
+        message.to_string().into_bytes()
     } else {
-        Vec::new()
-    }
+        line
+    })
+}
+
+fn send(to: To, line: Option<Vec<u8>>) -> Vec<Out> {
+    line.into_iter().map(|line| Out { to, line }).collect()
 }
 
 fn write(to: To, message: &Value) -> Out {
@@ -439,6 +544,12 @@ mod tests {
         assert!(router.next_is_proven());
     }
 
+    /// Greets the next child, proves it and changes over to it.
+    fn swap(router: &mut Router) {
+        prove_next(router);
+        router.change_over();
+    }
+
     #[test]
     fn a_request_is_in_flight_until_its_answer() {
         let mut router = greeted();
@@ -519,14 +630,140 @@ mod tests {
     }
 
     #[test]
-    fn a_late_answer_to_a_dead_child_does_not_reach_the_next_one() {
+    fn a_late_answer_to_a_dead_child_never_reaches_a_new_child_that_uses_the_same_id() {
         let mut router = greeted();
         current(&mut router, &elicit("0"));
         router.current_died();
         assert_eq!(router.in_flight(), 0);
-        prove_next(&mut router);
-        router.change_over();
+        swap(&mut router);
+        let known = r#""codescout-1-0""#;
+        assert_eq!(
+            current(&mut router, &elicit("0")),
+            [out(To::Client, &elicit(known))]
+        );
         assert_eq!(client(&mut router, &answer("0")), []);
+        assert_eq!(router.in_flight(), 1);
+        assert_eq!(
+            client(&mut router, &answer(known)),
+            [out(To::Current, &answer("0"))]
+        );
+        assert_eq!(router.in_flight(), 0);
+    }
+
+    #[test]
+    fn the_answer_comes_back_with_the_child_s_own_id_and_type() {
+        let mut router = greeted();
+        swap(&mut router);
+        let number = r#""codescout-1-3""#;
+        let string = r#""codescout-1-\"3\"""#;
+        assert_eq!(
+            current(&mut router, &elicit("3")),
+            [out(To::Client, &elicit(number))]
+        );
+        assert_eq!(
+            current(&mut router, &elicit(r#""3""#)),
+            [out(To::Client, &elicit(string))]
+        );
+        assert_eq!(
+            client(&mut router, &answer(string)),
+            [out(To::Current, &answer(r#""3""#))]
+        );
+        let refusal = |id: &str| {
+            format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-1,"message":"no"}}}}"#)
+        };
+        assert_eq!(
+            client(&mut router, &refusal(number)),
+            [out(To::Current, &refusal("3"))]
+        );
+        assert_eq!(router.in_flight(), 0);
+    }
+
+    #[test]
+    fn a_cancel_of_a_later_child_names_the_id_that_the_client_knows() {
+        let mut router = greeted();
+        swap(&mut router);
+        current(&mut router, &elicit("0"));
+        assert_eq!(
+            current(&mut router, &cancel("0")),
+            [out(To::Client, &cancel(r#""codescout-1-0""#))]
+        );
+        assert_eq!(router.in_flight(), 0);
+    }
+
+    #[test]
+    fn open_questions_of_a_dead_child_are_cancelled() {
+        let mut router = greeted();
+        client(&mut router, &call("1"));
+        current(&mut router, &elicit("0"));
+        current(&mut router, &elicit("1"));
+        client(&mut router, &answer("1"));
+        assert_eq!(
+            router.current_died(),
+            [out(To::Client, &cancel("0")), died("1")]
+        );
+        swap(&mut router);
+        current(&mut router, &elicit("0"));
+        assert_eq!(
+            router.current_died(),
+            [out(To::Client, &cancel(r#""codescout-1-0""#))]
+        );
+    }
+
+    #[test]
+    fn the_first_child_s_requests_pass_byte_for_byte() {
+        let mut router = greeted();
+        let request = r#"{ "method":"elicitation/create", "id" : 0,"jsonrpc":"2.0"}"#;
+        assert_eq!(current(&mut router, request), [out(To::Client, request)]);
+        let reply = r#"{"result" : {}, "id":0 ,"jsonrpc":"2.0"}"#;
+        assert_eq!(client(&mut router, reply), [out(To::Current, reply)]);
+        current(&mut router, request);
+        let cancelled =
+            r#"{ "params":{"requestId" :0},"method":"notifications/cancelled","jsonrpc":"2.0"}"#;
+        assert_eq!(
+            current(&mut router, cancelled),
+            [out(To::Client, cancelled)]
+        );
+    }
+
+    #[test]
+    fn each_child_has_ids_of_its_own() {
+        let mut router = greeted();
+        swap(&mut router);
+        swap(&mut router);
+        assert_eq!(
+            current(&mut router, &elicit("0")),
+            [out(To::Client, &elicit(r#""codescout-2-0""#))]
+        );
+        // The child that is taken back has the ids it had before.
+        router.current_died();
+        router.take_back();
+        assert_eq!(
+            current(&mut router, &elicit("5")),
+            [out(To::Client, &elicit(r#""codescout-1-5""#))]
+        );
+        router.current_died();
+        swap(&mut router);
+        assert_eq!(
+            current(&mut router, &elicit("0")),
+            [out(To::Client, &elicit(r#""codescout-3-0""#))]
+        );
+    }
+
+    #[test]
+    fn a_stale_answer_inside_a_batch_is_taken_out() {
+        let mut router = greeted();
+        swap(&mut router);
+        current(&mut router, &elicit("0"));
+        let batch = format!("[{},{}]", answer("0"), call("1"));
+        assert_eq!(
+            client(&mut router, &batch),
+            [out(To::Current, &format!("[{}]", call("1")))]
+        );
+        assert_eq!(client(&mut router, &format!("[{}]", answer("0"))), []);
+        assert_eq!(
+            client(&mut router, &format!("[{}]", answer(r#""codescout-1-0""#))),
+            [out(To::Current, &format!("[{}]", answer("0")))]
+        );
     }
 
     #[test]
@@ -784,7 +1021,10 @@ mod tests {
         router.change_over();
         client(&mut router, &call("1"));
         current(&mut router, &elicit("0"));
-        assert_eq!(router.current_died(), [died("1")]);
+        assert_eq!(
+            router.current_died(),
+            [out(To::Client, &cancel(r#""codescout-1-0""#)), died("1")]
+        );
         assert_eq!(router.take_back(), [out(To::Client, TOOLS_CHANGED)]);
         assert_eq!(router.in_flight(), 0);
         assert_eq!(
