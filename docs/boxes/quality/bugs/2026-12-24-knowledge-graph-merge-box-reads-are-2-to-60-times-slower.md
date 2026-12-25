@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'knowledge graph merge: box reads are 2 to 60 times slower, because each falls back to parsing every Markdown file when the derived index is one edit behind'
+closed: 2026-12-25
 created: 2026-12-24
 entry_kind: bug
 log:
 - '2026-12-24 open created codescout:b892625b-8a92-4e23-915e-eaaea917e1f7'
+- '2026-12-25 open -> fixed codescout:b892625b-8a92-4e23-915e-eaaea917e1f7'
 severity: high
-status_since: 2026-12-24
+status_since: 2026-12-25
 ---
 
 **Blocks the install of the merge 1a9bbd303.** The installed binary (`99589bf36`) does not have it.
@@ -43,3 +45,31 @@ Not measured: how the rest splits between hydration and `evaluate_kg` when the i
 ## To replay
 
 The attached `box_speed_bench.py`, on a release build. Do not build in the main checkout: the installed binary is a link into its `target/release`.
+
+## Now
+
+Fixed by `fix(kg): a box read answers from an index that is behind, and loads the graph once` and the commit after it. Not installed yet.
+
+A read copies an index that is behind into memory, without its chunks, and refreshes the copy; nothing is written on disk. One command loads the graph once.
+
+Median wall seconds of 5 runs, release builds, this repository, `99589bf36` (before the graph) / the graph merge / fixed:
+
+| verb | index current | one uncommitted edit behind |
+|---|---|---|
+| `box` | 1.71 / 3.08 / 1.78 | 1.70 / 21.43 / 1.95 |
+| `box decisions` | 1.05 / 1.44 / 1.19 | 1.06 / 3.80 / 1.38 |
+| `box find` | 0.40 / 1.22 / 0.69 | 0.39 / 2.61 / 0.75 |
+| `knowledge/adr show` | 0.11 / 1.64 / 0.58 | 0.11 / 8.04 / 0.62 |
+| `box check` | 0.14 / 1.61 / 0.42 | 0.15 / 9.68 / 0.48 |
+| `quality check` | 0.62 / 7.16 / 0.93 | 0.66 / 18.84 / 0.90 |
+| `quality/bugs check` | 0.21 / 1.09 / 0.53 | 0.20 / 2.49 / 0.53 |
+
+`box` one edit behind was timed again (9 runs, old and fixed), because its first runs were disturbed: 3.08 there.
+
+**What is left:** 0.2 to 0.5 s a call over the build before the graph, the cost of evaluating it. With no index at all a read still scans: 2.1 to 3.1 s, against 0.1 to 1.7 s.
+
+**The answers** are those of a refreshed index. The scan that they replace differed from it for a document with merge conflicts, a path that `key-space.toml` excludes, a symlink, an `--assume-unchanged` file and committed classification rules.
+
+## Closed
+
+A read refreshes a copy of the index in memory and loads the graph once per command. The numbers are in Now; what is left is 0.2 to 0.5 s a call.
