@@ -206,7 +206,7 @@ thread_local! {
 /// (another schema or parser version, other rules): the caller reads the documents itself. It never
 /// creates `.codescout/`, never takes `.build-lock`, never seeds, and never writes `-shm` when
 /// `-wal` is absent.
-pub(crate) fn open_readonly(git_root: &Path) -> Option<Connection> {
+pub(super) fn open_readonly(git_root: &Path) -> Option<Connection> {
     #[cfg(test)]
     READONLY_OPENS.with(|n| n.set(n.get() + 1));
     if !super::guard::opted_in(git_root).unwrap_or(false) {

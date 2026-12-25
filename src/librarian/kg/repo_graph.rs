@@ -16,7 +16,7 @@ use rusqlite::Connection;
 use super::datalog::{evaluate_kg, evaluate_work_dag, KgDerived, KgInput, WorkDag};
 use super::hydrate::kg_input_from;
 use super::ontology::{classify_relation_label, RelationDirection};
-use crate::librarian::derived::reader::open_readonly;
+use crate::librarian::derived::index_reads::IndexReads;
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::relations::relations_outside_events;
 use crate::librarian::read_door;
@@ -30,7 +30,7 @@ pub struct IncomingRelation {
 
 pub struct RepoGraph {
     root: PathBuf,
-    index: OnceCell<Option<Connection>>,
+    index: IndexReads,
     incoming: OnceCell<Vec<IncomingRelation>>,
     input: OnceCell<KgInput>,
     derived: OnceCell<KgDerived>,
@@ -41,7 +41,7 @@ impl RepoGraph {
     pub fn new(root: &Path) -> RepoGraph {
         RepoGraph {
             root: root.to_path_buf(),
-            index: OnceCell::new(),
+            index: IndexReads::new(root),
             incoming: OnceCell::new(),
             input: OnceCell::new(),
             derived: OnceCell::new(),
@@ -53,15 +53,9 @@ impl RepoGraph {
         &self.root
     }
 
-    fn index(&self) -> Option<&Connection> {
-        self.index
-            .get_or_init(|| open_readonly(&self.root))
-            .as_ref()
-    }
-
     pub fn input(&self) -> &KgInput {
         self.input
-            .get_or_init(|| kg_input_from(&self.root, self.index()))
+            .get_or_init(|| kg_input_from(&self.root, Some(&self.index)))
     }
 
     pub fn derived(&self) -> &KgDerived {
@@ -79,8 +73,8 @@ impl RepoGraph {
     /// [`repo_markdown`](crate::librarian::lifecycle::timeline::load::repo_markdown)).
     pub fn incoming_relations(&self, listed: &[String]) -> &[IncomingRelation] {
         self.incoming.get_or_init(|| {
-            self.index()
-                .and_then(|conn| stored_incoming(conn).ok())
+            self.index
+                .read(|conn| stored_incoming(conn).ok())
                 .unwrap_or_else(|| read_incoming(&self.root, listed))
         })
     }
@@ -194,7 +188,11 @@ mod tests {
     fn answers_from_an_index(root: &Path, state: &str) {
         let before = on_disk(root);
         let graph = RepoGraph::new(root);
-        assert!(graph.index().is_some(), "{state}: read without an index");
+        assert_eq!(
+            graph.index.read(|_| Some(())),
+            Some(()),
+            "{state}: read without an index"
+        );
         let read = kg_input_from(root, None);
         assert_eq!(graph.input().docs, read.docs, "{state}: documents");
         assert_eq!(graph.input().edges, read.edges, "{state}: edges");
@@ -268,7 +266,7 @@ mod tests {
     fn a_linked_worktree_with_no_index_reads_from_the_main_checkouts() {
         let files = files();
         let (_tmp, main, worktree, _proj) = linked_worktree(&borrowed(&files));
-        assert!(RepoGraph::new(&worktree).index().is_none());
+        assert_eq!(RepoGraph::new(&worktree).index.read(|_| Some(())), None);
         drop(open_fresh(&main).unwrap());
         // The main checkout's own edit is not the worktree's.
         std::fs::write(

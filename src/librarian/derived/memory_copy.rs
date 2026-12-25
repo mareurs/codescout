@@ -11,6 +11,7 @@
 //! (200 of the 230 MB of an index of 5,700 documents), and the git history.
 
 use std::path::Path;
+use std::time::SystemTime;
 
 use anyhow::Context;
 use rusqlite::Connection;
@@ -46,19 +47,21 @@ pub(super) fn current_copy(
 /// layer for proof that the old documents are the new ones. `during` runs in the middle of each
 /// copy: a test's place to write.
 fn steady_copy(source: &Path, during: &dyn Fn()) -> anyhow::Result<Option<Connection>> {
-    let stamp = || -> anyhow::Result<_> {
-        let meta = std::fs::metadata(source).context("reading the index's file times")?;
-        Ok((meta.len(), meta.modified()?))
-    };
     for _ in 0..2 {
-        let before = stamp()?;
+        let before = stamp(source)?;
         let mut conn = schema::open_in_memory()?;
         let copied = copy_rows(&mut conn, source, during);
-        if stamp()? == before {
+        if stamp(source)? == before {
             return copied.map(|()| Some(conn));
         }
     }
     Ok(None)
+}
+
+/// The size and the time of the file at `path`: another process that writes it changes them.
+pub(super) fn stamp(path: &Path) -> anyhow::Result<(u64, SystemTime)> {
+    let meta = std::fs::metadata(path).context("reading the index's file times")?;
+    Ok((meta.len(), meta.modified()?))
 }
 
 fn copy_rows(conn: &mut Connection, source: &Path, during: &dyn Fn()) -> anyhow::Result<()> {
