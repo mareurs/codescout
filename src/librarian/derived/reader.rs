@@ -229,7 +229,7 @@ pub(crate) fn open_readonly(git_root: &Path) -> Option<Connection> {
         }
         own
     } else {
-        main_catalog(&repo, &root)?
+        main_catalog(&repo, &root, derived_catalog_in)?
     };
     current_copy(&source, &repo, &head, &root)
         .inspect_err(|e| tracing::debug!("derived index not refreshed in memory: {e:#}"))
