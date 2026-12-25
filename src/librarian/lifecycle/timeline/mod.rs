@@ -335,8 +335,9 @@ fn is_satisfying_foundation_status(status: &str) -> bool {
         && crate::librarian::kg::datalog::SATISFYING_STATUSES.contains(&lower.as_str())
 }
 
-/// How `cited` ended after `since` (or ended at all when `since` is `None`), when it did.
-fn ended_after(cited: &Doc, since: Option<NaiveDate>) -> Option<Ended> {
+/// How and on which day `cited` ended after `since` (or ended at all when `since` is `None`), when
+/// it did.
+fn ended_after(cited: &Doc, since: Option<NaiveDate>) -> Option<(Ended, NaiveDate)> {
     let after_since = |end_date: NaiveDate| since.is_none_or(|s| end_date > s);
     if let Some(meta) = cited.meta.as_ref() {
         if is_ending(&meta.status) {
@@ -344,11 +345,12 @@ fn ended_after(cited: &Doc, since: Option<NaiveDate>) -> Option<Ended> {
             if !after_since(end_date) {
                 return None;
             }
-            return Some(match meta.status.as_str() {
+            let how = match meta.status.as_str() {
                 DROPPED => Ended::Dropped,
                 PROMOTED => Ended::PromotedTo(labelled_targets(cited, PROMOTED_TO).next().cloned()),
                 _ => Ended::SupersededBy(successor(cited)),
-            });
+            };
+            return Some((how, end_date));
         }
         if DocSet::is_decision(cited) || is_satisfying_foundation_status(&meta.status) {
             return None;
@@ -357,7 +359,7 @@ fn ended_after(cited: &Doc, since: Option<NaiveDate>) -> Option<Ended> {
     cited
         .closed
         .filter(|closed| after_since(*closed))
-        .map(Ended::Closed)
+        .map(|closed| (Ended::Closed(closed), closed))
 }
 
 /// Whether `doc` is live enough to transmit transitive `SUSPECT` along `rests_on` / `implements`.
@@ -405,87 +407,106 @@ pub fn anchor_list_reasons(
     reasons
 }
 
+/// A direct reason and the day it began. Only the ending of a cited document has a day; the state of
+/// an anchor or of a citation that does not resolve has none.
+type DatedReason = (Reason, Option<NaiveDate>);
+
+/// The day of the last `reaffirm` of `doc` that its `log` holds. A creation or a status change is
+/// none: whoever writes a decision on a plan need not know that the plan lost its foundation.
+fn confirmed_on(doc: &Doc) -> Option<NaiveDate> {
+    let log = &doc.meta.as_ref()?.log;
+    log.iter()
+        .filter(|item| matches!(item.event, LogEvent::Confirmed { .. }))
+        .map(|item| item.date)
+        .max()
+}
+
 /// Direct (non-transitive) reasons of `doc`: drifted/gone anchors first, then direct `rests_on` /
 /// `implements` citations that ended after `status_since`, are ambiguous, missing, or unreadable.
 fn own_reasons_of_doc(
     set: &DocSet,
     doc: &Doc,
     hash: &dyn Fn(&AnchorTarget) -> AnchorState,
-) -> Vec<Reason> {
+) -> Vec<DatedReason> {
     let anchors = match &doc.meta {
         Some(meta) => meta.anchors.as_slice(),
         None => doc.doc_anchors.as_slice(),
     };
     let since = doc.meta.as_ref().map(|m| m.status_since);
-    let mut reasons = anchor_list_reasons(anchors, hash);
+    let mut reasons: Vec<DatedReason> = anchor_list_reasons(anchors, hash)
+        .into_iter()
+        .map(|reason| (reason, None))
+        .collect();
     for (_edge, key) in foundation_edges(set, doc) {
-        match set.doc_of(&key) {
+        let undated = match set.doc_of(&key) {
             Ok(cited) => {
-                if let Some(how) = ended_after(cited, since) {
-                    reasons.push(Reason::RestsOnEnded { key, how });
+                if let Some((how, on)) = ended_after(cited, since) {
+                    reasons.push((Reason::RestsOnEnded { key, how }, Some(on)));
                 }
+                continue;
             }
-            Err(Resolution::Many(paths)) => reasons.push(Reason::RestsOnAmbiguous {
+            Err(Resolution::Many(paths)) => Reason::RestsOnAmbiguous {
                 key,
                 count: paths.len(),
-            }),
-            Err(Resolution::None) => reasons.push(Reason::RestsOnMissing { key }),
-            Err(Resolution::One(path)) => reasons.push(Reason::RestsOnUnreadable {
+            },
+            Err(Resolution::None) => Reason::RestsOnMissing { key },
+            Err(Resolution::One(path)) => Reason::RestsOnUnreadable {
                 key,
                 why: set.unreadable(path).unwrap_or(NOT_LOADED).to_string(),
-            }),
-        }
+            },
+        };
+        reasons.push((undated, None));
     }
     reasons
 }
 
-/// Shortest cycle-safe provenance chain from `first_doc` (`first_key`) to an active upstream
-/// document (including `first_doc` itself at distance 0) that has a direct root-cause `Reason`.
+/// Shortest cycle-safe provenance chain from `first_doc` (`first_key`), which `start` cites, to an
+/// active upstream document (including `first_doc` itself at distance 0) that has a direct
+/// root-cause `Reason`.
+///
+/// An ending is a cause only when it is later than every confirmation on the path ([`confirmed_on`]),
+/// that of `start` included: whoever confirmed an entry after a foundation ended judged it as it
+/// stands now. So
+/// `reaffirm` clears a chain whose root is an entry of a kind that no verb reaffirms. A cause with
+/// no day (a changed anchor, a citation that does not resolve) is cleared only at its own document.
 fn shortest_upstream_suspect(
     set: &DocSet,
-    start_key: &Key,
+    start: &Doc,
     first_key: &Key,
     first_doc: &Doc,
-    own_cache: &mut BTreeMap<Key, Vec<Reason>>,
+    own_cache: &mut BTreeMap<Key, Vec<DatedReason>>,
     hash: &dyn Fn(&AnchorTarget) -> AnchorState,
 ) -> Option<(Vec<Key>, String)> {
-    if !doc_transmits_drift(first_doc) {
-        return None;
-    }
-    let direct_of = |doc: &Doc, cache: &mut BTreeMap<Key, Vec<Reason>>| -> Option<String> {
-        let entry = cache
-            .entry(doc.key.clone())
-            .or_insert_with(|| own_reasons_of_doc(set, doc, hash));
-        entry.first().map(ToString::to_string)
-    };
-    if let Some(cause) = direct_of(first_doc, own_cache) {
-        return Some((Vec::new(), cause));
-    }
-    let mut visited: BTreeSet<Key> = BTreeSet::from([start_key.clone(), first_key.clone()]);
-    let mut queue: VecDeque<(Key, Vec<Key>)> = VecDeque::from([(first_key.clone(), Vec::new())]);
-    while let Some((curr_key, via_so_far)) = queue.pop_front() {
-        let Ok(curr_doc) = set.doc_of(&curr_key) else {
-            continue;
-        };
-        if !doc_transmits_drift(curr_doc) {
+    // The latest confirmation on the way to each document met so far. A later path to it with an
+    // earlier one is walked again: it can carry an ending that the first path had cleared.
+    let mut visited: BTreeMap<Key, Option<NaiveDate>> = BTreeMap::from([(start.key.clone(), None)]);
+    let mut queue: VecDeque<(Key, &Doc, Vec<Key>, Option<NaiveDate>)> = VecDeque::from([(
+        first_key.clone(),
+        first_doc,
+        Vec::new(),
+        confirmed_on(start),
+    )]);
+    while let Some((key, doc, via, before)) = queue.pop_front() {
+        if !doc_transmits_drift(doc) {
             continue;
         }
-        for (_edge, next_key) in foundation_edges(set, curr_doc) {
-            if !visited.insert(next_key.clone()) {
-                continue;
+        let confirmed = before.max(confirmed_on(doc));
+        if visited.get(&key).is_some_and(|seen| *seen <= confirmed) {
+            continue;
+        }
+        visited.insert(key, confirmed);
+        let own = own_cache
+            .entry(doc.key.clone())
+            .or_insert_with(|| own_reasons_of_doc(set, doc, hash));
+        if let Some((cause, _)) = own.iter().find(|(_, on)| on.is_none() || *on > confirmed) {
+            return Some((via, cause.to_string()));
+        }
+        for (_edge, next_key) in foundation_edges(set, doc) {
+            if let Ok(next_doc) = set.doc_of(&next_key) {
+                let mut next_via = via.clone();
+                next_via.push(next_key.clone());
+                queue.push_back((next_key, next_doc, next_via, confirmed));
             }
-            let Ok(next_doc) = set.doc_of(&next_key) else {
-                continue;
-            };
-            if !doc_transmits_drift(next_doc) {
-                continue;
-            }
-            let mut next_via = via_so_far.clone();
-            next_via.push(next_key.clone());
-            if let Some(cause) = direct_of(next_doc, own_cache) {
-                return Some((next_via, cause));
-            }
-            queue.push_back((next_key, next_via));
         }
     }
     None
@@ -496,7 +517,8 @@ fn shortest_upstream_suspect(
 ///
 /// Direct reasons come first (changed/gone anchors, then direct citations that ended after
 /// `status_since`, are ambiguous, missing, or unreadable), followed by multi-hop transitive
-/// upstream `SUSPECT` reasons reporting the shortest provenance chain to the root cause.
+/// upstream `SUSPECT` reasons reporting the shortest provenance chain to the root cause
+/// ([`shortest_upstream_suspect`]: an ending before a confirmation on the chain is no cause).
 /// Cycles terminate cleanly without false `SUSPECT` findings. Never mutates files on disk.
 pub fn assess(set: &DocSet, doc: &Doc, hash: &dyn Fn(&AnchorTarget) -> AnchorState) -> State {
     let anchors = match &doc.meta {
@@ -504,9 +526,11 @@ pub fn assess(set: &DocSet, doc: &Doc, hash: &dyn Fn(&AnchorTarget) -> AnchorSta
         None => doc.doc_anchors.as_slice(),
     };
     let since = doc.meta.as_ref().map(|m| m.status_since);
-    let mut own_cache: BTreeMap<Key, Vec<Reason>> = BTreeMap::new();
-    let mut reasons = own_reasons_of_doc(set, doc, hash);
-    own_cache.insert(doc.key.clone(), reasons.clone());
+    let mut own_cache: BTreeMap<Key, Vec<DatedReason>> = BTreeMap::new();
+    let mut reasons: Vec<Reason> = own_reasons_of_doc(set, doc, hash)
+        .into_iter()
+        .map(|(reason, _)| reason)
+        .collect();
 
     for (rel, cited_key) in foundation_edges(set, doc) {
         let Ok(cited) = set.doc_of(&cited_key) else {
@@ -516,7 +540,7 @@ pub fn assess(set: &DocSet, doc: &Doc, hash: &dyn Fn(&AnchorTarget) -> AnchorSta
             continue;
         }
         if let Some((via, cause)) =
-            shortest_upstream_suspect(set, &doc.key, &cited_key, cited, &mut own_cache, hash)
+            shortest_upstream_suspect(set, doc, &cited_key, cited, &mut own_cache, hash)
         {
             reasons.push(Reason::RestsOnSuspect {
                 rel,
