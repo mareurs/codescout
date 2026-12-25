@@ -2,18 +2,19 @@
 kind: entry
 status: new
 title: 'The pre-commit gate: how gate.sh runs, and why the order of its Cargo commands matters'
+anchors:
+- docs/conventions/gate-ordering.md sha256:bfc4366d5278844cbc6b42696a59072c824c166510d5456da693ca6d4ab049fb
+- docs/conventions/harness-neutral-session-context.md sha256:f011ac34739e58adbda83e55944f1d6f0173a2d1999f3f58a6dec308e17832cd
+- docs/issues/archive/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md sha256:accb578bc59f3283db2969c2826bc22f249b427e85f201ba1b9b60943692b862
+- scripts/gate.sh sha256:8026f1ff4148cfe84756b1ec7ed5f098d93a5c0f655402bd8456e9d8b8a6b6ed
+- tests/cli_doc.rs sha256:d6a2504eded65f6d3f148f38069475b2a0c93d8ca23897db08c5b238484ba703
+- '.github/workflows/ci.yml sha256:ebace2925e657acad0df3df3aba5aa25288901e6393b3743e321b697544c3bd0'
 created: 2026-12-14
 entry_kind: reference
 log:
 - '2026-12-14 new created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
-status_since: 2026-12-14
-anchors:
-- docs/conventions/gate-ordering.md sha256:37a7bd15fcadd6b5e08c452528c4ac9590af25a69019815c8b1a8b68f182a459
-- docs/conventions/harness-neutral-session-context.md sha256:affd08638081af98a1b773443e353cf2330d51fbe35f971c8ed8cfffcc0de1f5
-- docs/issues/archive/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md sha256:accb578bc59f3283db2969c2826bc22f249b427e85f201ba1b9b60943692b862
-- scripts/gate.sh sha256:35667248a3ed65ff8126059d5919f9352ee1988e4d1f83e498ac19498e39d0fe
-- tests/cli_doc.rs sha256:f06ad5ac328080ab6488702d586d73adfac27832587800fda3290a1bdae7edcc
-- .github/workflows/ci.yml sha256:8d145e084098395439cc25a953fdf9132afa2aa648a20823fd37b400085f2c0e
+- '2026-12-25 new confirmed codescout:fa612236-1abb-479c-8c03-015abbe31113'
+status_since: 2026-12-25
 ---
 
 **Moved from the topic `development-commands` on 2026-12-14.** Each claim was checked against the tree that day. Corrected in the move: the `ci.yml` line numbers (now job names), the path of the archived issue, the `cli_doc` test count and the pointer to the RAM tier calibration (a box entry now).
