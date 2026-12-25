@@ -1017,6 +1017,13 @@ mod tests {
              index (create, no truncate); each lock is an flock on a file with no content, and \
              nothing is read from it",
         ),
+        (
+            "lifecycle/timeline/anchor_cache.rs",
+            "std::fs::read_to_string(path)",
+            1,
+            "reads the per-checkout anchor hash cache under the resident cache root; no \
+             repository names it",
+        ),
     ];
 
     /// Production code of a Rust source: every `#[cfg(test)]` item blanked, and every string,

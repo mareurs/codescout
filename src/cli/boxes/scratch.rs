@@ -2520,9 +2520,10 @@ pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) 
     promote_lines(&all, super::wants_json(args))
 }
 
-/// How long the promote step of the root view may take. The companion's SessionStart hook runs
-/// `codescout box --json` and kills it after 3000 ms, and the view itself needs part of that. An
-/// entry the step has no time left for stays open for the next root view.
+/// How long the promote step of the text root view may spend starting new promotions (read-only
+/// `--json` skips the promote step). Before each entry starts, the remaining budget is checked; an
+/// in-flight filing finishes its write, commit, and scratch mark so it never leaves an untracked
+/// orphan file behind, and any remaining entries wait for the next root view.
 // cap-class: NOT_A_CAP — a time bound on the promote step; no listing or result is shortened, and an entry left open is counted and named with its cause in the root view
 const SCRATCH_PROMOTE_BUDGET: Duration = Duration::from_millis(1500);
 
@@ -2766,16 +2767,18 @@ impl PromoteStep<'_> {
                 Ok(Some(cause)) => return Err(self.stop(cause)),
                 Err(()) => return Err(self.stop(BUDGET_SPENT)),
             }
+            if self
+                .deadline
+                .checked_duration_since(Instant::now())
+                .is_none_or(|r| r.is_zero())
+            {
+                return Err(self.stop(BUDGET_SPENT));
+            }
         }
-        let Some(remaining) = self
-            .deadline
-            .checked_duration_since(Instant::now())
-            .filter(|r| !r.is_zero())
-        else {
-            return Err(self.stop(BUDGET_SPENT));
-        };
-        // Try the lock once: a free one is taken and dropped, a held one stops the step. The `add`
-        // below takes it again, with its own wait, bounded by what is left of the budget.
+        // Try the lock once: a free one is taken and dropped, a held one stops the step. Once the
+        // filing starts, let it complete rather than dropping it mid-flight on timeout: dropping
+        // between file creation and commit/mark leaves an untracked target file and an unmarked
+        // scratch entry that loops forever on every subsequent root view.
         match crate::cli::write_lock::take_at(
             &self.lock_root,
             Duration::ZERO,
@@ -2786,11 +2789,12 @@ impl PromoteStep<'_> {
             Ok(guard) => drop(guard),
             Err(_) => return Err(self.stop(LOCK_BUSY)),
         }
-        let filing = scratch.promote_entry(&found, &to, None, &[], self.place, self.mover);
-        let out = match tokio::time::timeout(remaining, filing).await {
-            Err(_) => return Err(self.stop(BUDGET_SPENT)),
-            Ok(Err(_)) => return Err(format!("error writing {to}")),
-            Ok(Ok(out)) => out,
+        let out = match scratch
+            .promote_entry(&found, &to, None, &[], self.place, self.mover)
+            .await
+        {
+            Err(_) => return Err(format!("error writing {to}")),
+            Ok(out) => out,
         };
         settled(root, scratch, loaded, &found, &to, &out)
     }
@@ -7361,6 +7365,66 @@ mod promote_dead_tests {
         );
         assert_eq!(std::fs::read(p.entry_path("gone-1", &key)).unwrap(), before);
         assert!(p.filed_names("runtime/residuals").is_empty());
+    }
+
+    // mutation: re-wrap `promote_entry` in `tokio::time::timeout(remaining, ...)` so an in-flight
+    // filing is dropped mid-write when a short budget expires during the first entry.
+    #[tokio::test]
+    async fn an_in_flight_promotion_finishes_atomically_then_stops_before_the_next_entry() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let first = p.add("gone-1", "residual", "First residual").await;
+        let second = p.add("gone-1", "residual", "Second residual").await;
+
+        let boxes_dir = p.boxes();
+        let rec = Recorder::none();
+        let dir_in = |_: &Path, id: &str| Ok(boxes_dir.join(id));
+        let place = Place {
+            root: p.checkout.path(),
+            cwd: p.checkout.path(),
+            dir_in: &dir_in,
+            rec: &rec,
+            today: DateTime::<Utc>::from(p.now).date_naive(),
+        };
+        let scratch = Scratch {
+            dir: &boxes_dir.join("gone-1"),
+            id: "gone-1",
+            own: false,
+            json: false,
+            today: place.today,
+        };
+        let loaded = scratch.load().unwrap();
+        let lock_root = crate::cli::write_lock::lock_root_for(p.checkout.path(), p.checkout.path());
+        let checkout = resident::checkout_id(p.checkout.path()).ok();
+        // `branch_asked: true` skips the git branch check and `lock_root`/`checkout` are resolved
+        // before `deadline` is sampled, so no subprocess runs before the entry-start budget check;
+        // the short deadline is guaranteed non-zero at entry 1 start and expired after its commit.
+        let mut step = PromoteStep {
+            place: &place,
+            deadline: Instant::now() + Duration::from_millis(50),
+            lock_root,
+            mover: Mover::RootView { caller: None },
+            halt: None,
+            branch_asked: true,
+            checkout,
+        };
+        let first_res = step.promote_one(&scratch, &loaded, &first).await;
+        let second_res = step.promote_one(&scratch, &loaded, &second).await;
+        assert_eq!(
+            first_res,
+            Ok(()),
+            "started promotion must finish atomically"
+        );
+        assert_eq!(second_res, Err(BUDGET_SPENT.to_string()));
+        assert_eq!(p.status("gone-1", &first), "promoted");
+        assert_eq!(p.status("gone-1", &second), "open");
+        assert_eq!(p.filed_names("runtime/residuals").len(), 1);
+        assert_eq!(
+            p.git(&["status", "--porcelain", "--", "docs/boxes"]).trim(),
+            "",
+            "promoted entry must be committed cleanly with no untracked orphan left behind"
+        );
     }
 
     // mutation: drop the cap of the lines of boxes left open, cap the JSON too, or cap the boxes

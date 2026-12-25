@@ -243,7 +243,7 @@ impl Tool for IndexStatus {
                     Err(e) => json!({
                         "indexed": false,
                         "project_id": project_id,
-                        "message": format!("Index status query failed: {e}"),
+                        "message": format!("Index status query failed: {e:#}"),
                     }),
                 }
             }
