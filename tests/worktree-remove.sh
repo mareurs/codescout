@@ -582,14 +582,21 @@ case_a_session_of_kind_other_is_told_to_leave_the_worktree() {
     fake 5097001 "$WT" claude
     PARENT_PPID=5097001 run_with_fake_parent "$C" x --stop
     eq "exit 4: the session is a blocker" 4 "$RC"
-    contains "the session is marked" "  5097001  claude  (an ancestor of this script)" "$ERR"
+    eq "the session is listed once, with its mark" "  5097001  claude  (an ancestor of this script)" "$(grep 5097001 <<<"$ERR")"
     contains "the refusal says to leave the worktree first" "ExitWorktree action=keep" "$ERR"
+    # Without --stop the same session gets the same advice, not only a second refusal after --stop.
+    PARENT_PPID=5097001 run_with_fake_parent "$C" x
+    eq "exit 3: --stop was not given" 3 "$RC"
+    contains "exit 3 says to leave the worktree first too" "ExitWorktree action=keep" "$ERR"
     # An editor that did not start the script is not the session: no mark, no advice.
     new_case session_other_peer
     fake 5097002 "$WT" vim a.txt
     run --stop "$WT"
     eq "exit 4: the editor is a blocker" 4 "$RC"
     lacks "the editor gets no advice to leave" "ExitWorktree" "$ERR"
+    run "$WT"
+    eq "exit 3 for the editor" 3 "$RC"
+    lacks "exit 3 gives the editor no advice to leave" "ExitWorktree" "$ERR"
 }
 
 case_no_holders_removes_cleanly() {

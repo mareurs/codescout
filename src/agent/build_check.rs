@@ -524,7 +524,7 @@ pub(crate) fn live_sessions() -> Vec<LiveSession> {
 /// The synchronous decision half of [`on_source_write`]: does this write start a check,
 /// and over what.
 ///
-/// Split out, and takes `env` and `now` rather than reading them, for exactly the reason
+/// Split out, and takes `shared`, `env` and `now` rather than reading them, for exactly the reason
 /// [`run_once`] does — this module's header forbids `EnvGuard`
 /// (`docs/conventions/test-env-isolation.md` marks it NOT VIABLE), so a branch that reads
 /// the environment is a branch no test can drive. Every gate below was unreachable from a
@@ -536,8 +536,8 @@ pub(crate) fn live_sessions() -> Vec<LiveSession> {
 /// `docs/issues/archive/2026-09-14-the-compile-advisory-reports-a-cached-failure-as-current-state.md`.
 pub(crate) fn decide_start(
     st: &mut SessionBuildState,
-    root: &Path,
     path: &Path,
+    shared: impl FnOnce() -> bool,
     env: &BuildCheckEnv,
     now: Instant,
 ) -> Option<HashSet<PathBuf>> {
@@ -564,7 +564,7 @@ pub(crate) fn decide_start(
     }
     // Only reached when a check is actually about to start, so the enumeration — which
     // reads several JSON files — stays off the hot path of an ordinary edit.
-    if !checkout_is_shared(&live_sessions(), root) {
+    if !shared() {
         st.state = BuildCheckState::Skipped(SkipReason::NotShared);
         return None;
     }
@@ -575,8 +575,8 @@ pub(crate) fn decide_start(
 ///
 /// Cheap gates first, in the order that costs least — the same staging discipline
 /// `attribute-red.py` uses, and for the same reason: the common case must stay free.
-/// A non-Rust write, an unshared checkout, or a debounced burst all return without
-/// spawning anything.
+/// A non-Rust write or an unshared checkout returns without spawning anything. A debounced
+/// burst spawns one task, which sleeps for the rest of the window.
 pub(crate) fn on_source_write(
     slot: &std::sync::Arc<std::sync::Mutex<SessionBuildState>>,
     root: &Path,
@@ -638,7 +638,7 @@ fn source_written<S, F, Fut>(
         let Ok(mut st) = slot.lock() else { return };
         let already_waiting = st.pending;
         let now = Instant::now();
-        let started = decide_start(&mut st, root, path, &env, now);
+        let started = decide_start(&mut st, path, || shared(root), &env, now);
         // One task per window: a write that was already deferred has its task, and a write
         // refused by a running check is drained by that check.
         if started.is_none() && (already_waiting || st.replay_wait(now, env.debounce).is_none()) {
@@ -1246,8 +1246,8 @@ mod tests {
 
         let started = decide_start(
             &mut st,
-            Path::new("/w"),
             Path::new("/w/repair.rs"),
+            || true,
             &test_env(),
             Instant::now(),
         );
@@ -1279,17 +1279,15 @@ mod tests {
         let env = test_env();
         assert!(st.may_start(Instant::now(), env.debounce));
 
-        // `decide_start` consults `checkout_is_shared` past this point, which reads the
-        // session registry, so the outcome here depends on the machine. The assertion is
-        // on `pending` alone — true on either branch, and the only thing this test claims.
-        let _ = decide_start(
+        let started = decide_start(
             &mut st,
-            Path::new("/w"),
             Path::new("/w/first.rs"),
+            || true,
             &env,
             Instant::now(),
         );
 
+        assert!(started.is_some());
         assert!(
             !st.pending,
             "nothing was refused, so nothing may be queued for replay"
@@ -1387,7 +1385,7 @@ mod tests {
     /// deferred, and no running check is there to drain it.
     #[tokio::test]
     async fn a_burst_after_a_finished_check_is_checked_once_when_the_window_closes() {
-        let window = Duration::from_millis(200);
+        let window = Duration::from_millis(500);
         let started = Instant::now();
         let slot = std::sync::Arc::new(std::sync::Mutex::new(finished_check(started)));
         let runs = Runs::default();
@@ -1395,7 +1393,7 @@ mod tests {
         write_with_recorder(&slot, "/w/two.rs", window, true, &runs);
         assert!(runs.lock().unwrap().is_empty(), "the window is still open");
 
-        tokio::time::sleep(window * 4).await;
+        tokio::time::sleep(window * 3).await;
 
         let runs = runs.lock().unwrap();
         assert_eq!(
@@ -1410,6 +1408,48 @@ mod tests {
         let st = slot.lock().unwrap();
         assert!(!st.pending);
         assert!(matches!(st.state, BuildCheckState::Done { .. }));
+    }
+
+    /// A check that started while the timer slept owns the deferral. Without the second look
+    /// the timer would start a second cargo beside it.
+    #[tokio::test]
+    async fn a_timer_that_wakes_during_a_running_check_leaves_the_deferral_to_it() {
+        let window = Duration::from_millis(100);
+        let slot = std::sync::Mutex::new(finished_check(Instant::now()));
+        slot.lock().unwrap().defer();
+        let timer = deferred_edits(&slot, window, || true);
+        let check = async {
+            tokio::time::sleep(window / 4).await;
+            let mut st = slot.lock().unwrap();
+            st.begin(Instant::now());
+            st.defer();
+        };
+        let (taken, ()) = tokio::join!(timer, check);
+        assert_eq!(taken, None);
+        let st = slot.lock().unwrap();
+        assert_eq!(st.state, BuildCheckState::Running);
+        assert!(st.pending, "the running check still has to drain it");
+    }
+
+    /// A write that starts a check at once, and one that lands while that check runs: the
+    /// second is checked when the first check ends.
+    #[tokio::test]
+    async fn a_write_during_a_check_is_checked_when_that_check_ends() {
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(SessionBuildState::default()));
+        let runs = Runs::default();
+        write_with_recorder(&slot, "/w/one.rs", test_env().debounce, true, &runs);
+        assert_eq!(slot.lock().unwrap().state, BuildCheckState::Running);
+        write_with_recorder(&slot, "/w/two.rs", test_env().debounce, true, &runs);
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let runs = runs.lock().unwrap();
+        assert_eq!(runs.len(), 2);
+        assert!(runs[1].1.contains(&canonical(Path::new("/w/two.rs"))));
+        assert!(matches!(
+            slot.lock().unwrap().state,
+            BuildCheckState::Done { .. }
+        ));
     }
 
     /// The peer may have left while the window was open. The gate of a first write holds here too.
@@ -1439,8 +1479,8 @@ mod tests {
 
         let started = decide_start(
             &mut st,
-            Path::new("/w"),
             Path::new("/w/notes.md"),
+            || true,
             &test_env(),
             Instant::now(),
         );

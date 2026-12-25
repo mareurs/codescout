@@ -392,7 +392,7 @@ def test_a_missing_box_variable_names_the_box_verb_not_codescout_py(module, monk
         getattr(module.box, read)()
     text = str(caught.value)
     assert f"{name} is not set" in text
-    assert "`codescout box <box>/<collection> <verb>`" in text
+    assert "`codescout box <box>[/<collection>] <verb>`" in text
     assert "codescout py" not in text
 
 

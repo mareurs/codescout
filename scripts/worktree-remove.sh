@@ -17,7 +17,9 @@
 #           `worktree-remove: could not signal <pid> <kind> (already gone, or not permitted)`),
 #           the holders that survive a stop (rows in the same format as stdout), and what git
 #           or the verification found. A blocker is listed there as `  <pid>  <cmdline>`, with
-#           `(the parent of this script)` or `(an ancestor of this script)` after an ancestor
+#           `(the parent of this script)` or `(an ancestor of this script)` after an ancestor;
+#           such a blocker is the session that runs the script, so exit 3 and exit 4 both tell it
+#           to leave the worktree first
 #   exit    0 the worktree is removed and verified gone
 #           2 refused (usage, unregistered path, main checkout, caller's cwd inside, no /proc,
 #             or the first process scan failed: nothing was changed)
@@ -527,18 +529,24 @@ blockers_of() {
     done <<<"$1"
 }
 
+# leave_advice BLOCKERS: the way on when a blocker is the parent or an ancestor of this script. That is
+# the session that runs it: a session that entered the worktree holds it with its own process, and no
+# signal from here may end it. Print nothing for any other blocker.
+leave_advice() {
+    case $1 in
+        *"(the parent of this script)"* | *"(an ancestor of this script)"*)
+            printf '%s\n' "$1" | grep -E '\((the parent|an ancestor) of this script\)$'
+            echo "  A holder marked as the parent or an ancestor of this script is the session that runs it:"
+            echo "  leave the worktree first (ExitWorktree action=keep, or cd out of it), then run this script again." ;;
+    esac
+}
+
 # refuse_blockers BLOCKERS: the exit-4 message; nothing was signalled.
 refuse_blockers() {
     {
         echo "worktree-remove: --stop refused; these holders are not stoppable (nothing was signalled):"
-        printf '%s\n' "$1"
-        # A parent or an ancestor of this script is the session that runs it: a session that entered
-        # the worktree holds it with its own process, and no signal from here may end it.
-        case $1 in
-            *"(the parent of this script)"* | *"(an ancestor of this script)"*)
-                echo "  A holder marked as the parent or an ancestor of this script is the session that runs it:"
-                echo "  leave the worktree first (ExitWorktree action=keep, or cd out of it), then run this script again." ;;
-        esac
+        printf '%s\n' "$1" | grep -vE '\((the parent|an ancestor) of this script\)$'
+        leave_advice "$1"
     } >&2
 }
 
@@ -807,6 +815,7 @@ main() {
         remove_worktree "$root" "$wt"
         exit $?
     fi
+    leave_advice "$blockers" >&2
     exit 3
 }
 
