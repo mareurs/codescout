@@ -18,17 +18,17 @@ anchors:
 
 **Moved from the topic `development-commands` on 2026-12-14.** Each claim was checked against the tree that day. Corrected in the move: the `ci.yml` line numbers (now job names), the path of the archived issue, the `cli_doc` test count and the pointer to the RAM tier calibration (a box entry now).
 
-Run `./scripts/gate.sh` before completing any task (CLAUDE.md § Development Commands is the
+Run `./scripts/gate.sh` in the main checkout, once per release (CLAUDE.md § Development Commands is the
 canonical statement). It runs, in this order: the light Python lane
 (`python3 ./scripts/python-tests.py --lane light`), `./bundled/fmt-mine.sh`, and then the three
 Cargo commands below, inside a `target/` **leased from a pool for that one run**
 (`~/.cache/codescout-gate`, `scripts/slot-pool.sh`). `docs/conventions/gate-ordering.md`
 carries the full evidence for each command; this is the executable summary.
 
-**A linked worktree gates once, at integration** (operator 2026-11-21, for now): per commit it runs the
-targeted tests (`scripts/with-slot.sh cargo test …`); the full gate runs once on the rebased branch,
-before `git merge --ff-only`. Steps: `docs/RELEASE.md` § Integrating a Branch into a Moving
-`experiments`; what it gives up: `docs/conventions/gate-ordering.md` § A linked worktree gates once.
+**A linked worktree does not gate its own work** (operator 2026-12-20): per commit, and before
+`git merge --ff-only`, it runs the targeted tests (`scripts/with-slot.sh cargo test …`), and `gate.sh`
+refuses there (`CODESCOUT_GATE_BRANCH=1` runs it anyway). Steps: `docs/RELEASE.md` § Integrating a Branch
+into a Moving `experiments`; what it gives up: `docs/conventions/gate-ordering.md` § A linked worktree gates once.
 How often that gate is red: `python3 -I scripts/gate_runs.py --kind linked` (the pool log, one machine).
 
 ```bash

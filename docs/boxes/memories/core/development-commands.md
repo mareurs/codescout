@@ -18,7 +18,7 @@ status_since: 2026-12-23
 
 ## The pre-commit gate — `./scripts/gate.sh`
 
-Run `./scripts/gate.sh` before completing any task. CLAUDE.md § Development Commands has the commands and their order, and the order is load-bearing. How the script behaves, its options, why each Cargo command has its wide form and the linked-worktree rule: `codescout box knowledge/reference show the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of`. The evidence: `docs/conventions/gate-ordering.md`.
+Before completing a task, run the targeted tests (`scripts/with-slot.sh cargo test …`); the full `./scripts/gate.sh` runs once per release (`docs/RELEASE.md`). CLAUDE.md § Development Commands has the commands and their order, and the order is load-bearing. How the script behaves, its options, why each Cargo command has its wide form and the linked-worktree rule: `codescout box knowledge/reference show the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of`. The evidence: `docs/conventions/gate-ordering.md`.
 
 ## codescout (main MCP server) — builds
 
