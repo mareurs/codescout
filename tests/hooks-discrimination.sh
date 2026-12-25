@@ -665,6 +665,24 @@ has "ack naming only ONE of two owners refuses" "$(guard_ack "$A" "$B")"       "
 has "ack naming BOTH owners passes"             "$(guard_ack "$A" "$B,$C2")"   "EXIT=0"
 rm -rf "$T"
 
+# Two renames, one source a named peer's and one unattributed: no ack can clear it, so none is
+# printed, and the repair for the unattributed half is.
+new_repo
+echo r1 > r1.txt
+echo r2 > r2.txt
+git add -A > /dev/null 2>&1
+git commit -qm base
+mkdir -p arch
+CLAUDE_CODE_SESSION_ID="$B" git rm -q --cached r1.txt
+env -u CLAUDE_CODE_SESSION_ID git rm -q --cached r2.txt
+mv r1.txt r2.txt arch/
+CLAUDE_CODE_SESSION_ID="$A" git add arch/r1.txt arch/r2.txt
+jdout="$(guard "$A")"
+has "joint with an unattributed source is still a joint archive" "$jdout" "JOINT ARCHIVE"
+hasnt "joint with an unattributed source prints no dead ack"     "$jdout" 'CODESCOUT_INDEX_ACK="'
+has "joint with an unattributed source prints the repair"        "$jdout" "git reset -q -- <file>"
+rm -rf "$T"
+
 # `-` IS NOT A PARTY, and the ack must not accept it as one.
 #
 # post-index-change-stage-log.sh records `-` for a pair it could not attribute (:395, :401)
@@ -692,6 +710,7 @@ has "ack of '-' does NOT clear an unattributed half" "$(guard_ack "$A" "-")" "EX
 has "refusal explains the UNATTRIBUTED half" "$(guard_ack "$A" "-")" "UNATTRIBUTED"
 # The `-` remedy must say to UNSTAGE first: a repeat `git add` of identical content records
 # nothing, so "stage again by exact file name" alone sends the caller back into the refusal.
+has "a rename half is told to go with the other half" "$(guard "$A")" "both halves"
 has "dash refusal says to unstage first" "$(guard_ack "$A" "-")" "git reset -q -- <file>"
 has "dash refusal says a repeat add records nothing" "$(guard_ack "$A" "-")" "repeat add of identical content records nothing"
 rm -rf "$T"
@@ -705,7 +724,6 @@ rm -rf "$T"
 # from `&&`, and `&&` would make the whole ack arm globally inert.
 pguard_ack() {
     cp .git/index ".git/next-index-$3.lock"
-    env -u GIT_INDEX_FILE 2>/dev/null; :
     CLAUDE_CODE_SESSION_ID="$1" CODESCOUT_INDEX_ACK="$2" \
         GIT_INDEX_FILE=".git/next-index-$3.lock" \
         bash "$SRC/pre-commit-foreign-index.sh" 2>&1
@@ -739,6 +757,102 @@ has "a sid that is a PREFIX of the owner does not satisfy the ack" \
 # this guard exists for, not a corner with no compliant route. Deleting the `pathspec`
 # conjunct is the cheapest wrong simplification and this is its only killer.
 has "BARE commit, all foreign, WITH an ack -> still refuses" "$(guard_ack "$A" "$B")" "EXIT=1"
+rm -rf "$T"
+
+# ---- UNATTRIBUTED ONLY: every contested path has owner `-`, so no other session is named ----
+#
+# 97 of 187 refusals in the transcripts of 2026-10-31 to 2026-12-25 were this shape, and each
+# opened with "another session wrote" and an ack the guard itself rejects. The repair stood at
+# line 66 of 128. These cases RUN the command that the refusal prints: a remedy nobody executes
+# is prose.
+new_repo
+mkdir -p sub
+echo base > sub/a.txt
+echo base > sub/gone.txt
+echo base > other.txt
+git add -A > /dev/null 2>&1
+git commit -qm base
+echo mine > sub/a.txt
+echo mine > "sub/new file.txt"
+rm sub/gone.txt
+CLAUDE_CODE_SESSION_ID="$A" git add -- sub
+eq "unattributed fixture: a directory add records no owner" "$(owner_of sub/a.txt)" "-"
+dout="$(pguard_ack "$A" "" 51)"
+has "unattributed pathspec still refuses"                  "$dout" "EXIT=1"
+has "unattributed refusal says no session is recorded"     "$dout" "no session is recorded"
+hasnt "unattributed refusal blames no other session"       "$dout" "another session wrote"
+hasnt "unattributed refusal does not prefill an ack"       "$dout" 'CODESCOUT_INDEX_ACK="'
+hasnt "unattributed refusal has no trailer for nobody"     "$dout" "Co-Authored-Session-Id"
+has "unattributed refusal keeps the logged cause"          "$dout" "blanket add"
+has "an ack of '-' does not clear an unattributed pathspec" "$(pguard_ack "$A" "-" 52)" "EXIT=1"
+restage="$(printf '%s\n' "$dout" | head -n 20 | sed -n 's/^    \(git reset -q -- .*\)$/\1/p')"
+eq "the repair is in the first 20 lines" "$restage" "git reset -q -- <file> && git add -- <file>"
+for f in sub/a.txt sub/gone.txt "sub/new file.txt"; do
+    CLAUDE_CODE_SESSION_ID="$A" bash -c "${restage//<file>/\"$f\"}"
+done
+eq "the printed repair restages the edit"     "$(owner_of sub/a.txt)" "$A"
+eq "the printed repair restages the deletion" "$(owner_of sub/gone.txt)" "$A"
+has "after the printed repair the same pathspec commit passes" "$(pguard_ack "$A" "" 53)" "EXIT=0"
+# What keeps the repair from being used on a peer's file.
+has "unattributed refusal says whose paths not to record" "$dout" "Do NOT record a path you did not write"
+has "unattributed refusal protects uncommitted work"      "$dout" "destroys it"
+has "unattributed refusal says the add takes the whole file" "$dout" "whole file"
+has "unattributed refusal says to ask"                    "$dout" "scripts/peer-sessions.sh"
+has "unattributed refusal names --no-verify as wrong"     "$dout" "--no-verify"
+has "unattributed refusal keeps the shared sequence"      "$dout" "This is one rule in a sequence"
+rm -rf "$T"
+
+# A DIRECTORY pathspec takes a peer's file in that directory too, so "a path in a pathspec commit
+# is one the committer typed" is false. The refusal must not print a command that names either.
+new_repo
+mkdir -p sub
+echo mine > sub/mine.txt
+echo peer > sub/peer.txt
+echo m > m.txt
+CLAUDE_CODE_SESSION_ID="$A" git add -- sub
+CLAUDE_CODE_SESSION_ID="$A" git add -- m.txt
+pdout="$(pguard_ack "$A" "" 56)"
+hasnt "a directory pathspec prefills no peer path in the add" "$pdout" "git add -- sub/"
+has "a pathspec refusal offers the commit without the rest"   "$pdout" "git commit -- m.txt"
+rm -rf "$T"
+
+# The BARE form takes the whole shared index, so the unattributed paths can be a peer's: the
+# refusal must not hand the reader a command that claims them.
+new_repo
+mkdir -p sub
+echo b > sub/b.txt
+echo c > c.txt
+CLAUDE_CODE_SESSION_ID="$B" git add -- sub
+CLAUDE_CODE_SESSION_ID="$A" git add -- c.txt
+bout="$(guard "$A")"
+has "unattributed bare commit still refuses"            "$bout" "EXIT=1"
+has "unattributed bare refusal says none is recorded"   "$bout" "no session is recorded"
+has "unattributed bare refusal lists the path"          "$bout" "sub/b.txt"
+has "unattributed bare refusal still offers my paths"   "$bout" "git commit -- c.txt"
+has "unattributed bare refusal keeps the file open"     "$bout" "git reset -q -- <file>"
+has "unattributed bare refusal names commit-mine"       "$bout" "scripts/commit-mine.sh"
+hasnt "unattributed bare refusal claims no path for me" "$bout" "git add -- sub/b.txt"
+rm -rf "$T"
+
+# MIXED: one named peer and one unattributed path. The peer keeps the ordinary refusal; the ack
+# that names `-` is one the guard rejects, so it must not be printed.
+new_repo
+mkdir -p sub
+echo b > b.txt
+echo d > sub/d.txt
+CLAUDE_CODE_SESSION_ID="$B" git add -- b.txt
+CLAUDE_CODE_SESSION_ID="$A" git add -- sub
+mout="$(pguard_ack "$A" "" 54)"
+has "mixed owners still refuse as a capture"          "$mout" "another session wrote"
+has "mixed owners name the peer"                      "$mout" "$B"
+hasnt "mixed owners print no ack that the guard rejects" "$mout" 'CODESCOUT_INDEX_ACK="'
+hasnt "mixed owners print no trailer for nobody"      "$mout" "Co-Authored-Session-Id: -"
+has "mixed owners say how to record the other half"   "$mout" "git reset -q -- <file>"
+has "an ack of the peer and '-' explains itself"      "$(pguard_ack "$A" "$B,-" 55)" "UNATTRIBUTED"
+# The bare form with a path of mine beside both: the repair for the `-` half must be there too.
+echo c > c.txt
+CLAUDE_CODE_SESSION_ID="$A" git add -- c.txt
+has "bare mixed owners say how to record the other half" "$(guard "$A")" "git reset -q -- <file>"
 rm -rf "$T"
 
 # The second design-carrying case. `mine` non-empty means a compliant route still exists --
@@ -2344,7 +2458,7 @@ eq "unstaging first and then adding by explicit path claims it" \
 has "...and the bare commit then passes" "$(guard "$S_A")" "EXIT=0"
 has "the blanket-add remedy says why a plain re-add fails" "$remedy_out" "records nothing"
 has "the blanket-add remedy limits the unstage to the reader's own paths" \
-    "$remedy_out" "Only for paths YOU wrote"
+    "$remedy_out" "Do NOT record a path you did not write"
 hasnt "the blanket-add remedy no longer promises a plain re-add works" \
     "$remedy_out" "Re-stage by explicit path"
 rm -rf "$T"
@@ -2999,9 +3113,9 @@ eq "a peer's add -A over your blob writes no note" "$(lost_rows b.txt)" "0"
 OUT="$(guard "$A")"
 hasnt "and the refusal is not the lost-stage one" "$OUT" "$LOST_SAYS"
 # `add -A` names no path, so the recorder stamps the new pair `-`, not B: the refusal lists
-# the path as someone else's without naming who.
+# the path as unattributed, which is all the record knows.
 has "the foreign-index refusal covers it"          "$OUT" "EXIT=1"
-has "and lists the path as theirs"                 "$OUT" "theirs:"
+has "and lists the path as unattributed"           "$OUT" $'UNATTRIBUTED:\n      b.txt'
 rm -rf "$T"
 
 # 13i. a NEW file: after the unstage neither the index nor HEAD has the path, which is the

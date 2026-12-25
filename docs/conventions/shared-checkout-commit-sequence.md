@@ -104,7 +104,7 @@ reaches the reader who opens the failure, and none of the results a fail-fast la
 ### 4. Stage, read the diff, then commit by pathspec
 
 ```
-git add <paths>
+git add <paths>                   # by FILE name: a directory records no owner, and the guard then refuses
 git diff --cached --name-only     # the index is SHARED — confirm these are all yours
 git diff --cached                 # read the content; that is the whole point
 git commit -m "..." -- <paths>
