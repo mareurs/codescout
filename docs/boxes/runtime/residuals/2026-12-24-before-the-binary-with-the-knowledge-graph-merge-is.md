@@ -17,6 +17,8 @@ status_since: 2026-12-24
 
 ## Now
 
-Timed 2026-12-24 on release builds: slower, do not install yet. Numbers and cause: [[2026-12-24-knowledge-graph-merge-box-reads-are-2-to-60-times-slower]].
+The slowdown is fixed on `experiments` (2026-12-25), so speed no longer blocks the install. What is left is 0.2 to 0.5 s a call over the installed `99589bf36`. Numbers: [[2026-12-24-knowledge-graph-merge-box-reads-are-2-to-60-times-slower]]. The install waits for the operator. The full gate has not run on this tree; it runs before `rb.sh`.
 
-**A second point for the install:** the merge moves the derived index from schema 4 to 5. Tested on a clone: once the new binary has rebuilt the index, `codescout call doc` of the old one is refused ("was made by a newer codescout than this one"); `box list` and `box decisions` of the old one still answer. So a server that started before the install will probably be refused too, until its session reconnects (`/mcp`). Going back to the old binary needs the index deleted and rebuilt (10 to 140 s per repository here). The replay of the worktree delivery fix 3661a76ef on the installed binary still waits for the install.
+**A second point for the install:** the merge moves the derived index from schema 4 to 5. Tested on a clone: once the new binary has rebuilt the index, `codescout call doc` of the old one is refused ("was made by a newer codescout than this one"); `box list` and `box decisions` of the old one still answer. So a server that started before the install will probably be refused too, until its session reconnects (`/mcp`). Going back to the old binary needs the index deleted and rebuilt (10 to 140 s per repository here).
+
+**After the install:** replay the worktree delivery fix 3661a76ef.
