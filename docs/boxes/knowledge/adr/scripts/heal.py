@@ -79,6 +79,15 @@ def plan(docs, found):
     ]
 
 
+def _whole(doc):
+    """The entry as the door reads it, for a write: its `id` when its key names two documents, its body
+    as `doc.update` takes it, and `overflow` when that body is cut."""
+    rows = codescout.doc.find_iter(filter={"rel_path": {"contains": doc["rel_path"]}}, include_archived=True)
+    row = next((r for r in rows if r["rel_path"] == doc["rel_path"]), {})
+    ref = row.get("id") or check.key_of(doc)
+    return ref, codescout.doc.get(id=ref, full=True)
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args not in ([], ["--dry-run"]):
@@ -95,16 +104,17 @@ def main(argv=None):
                 print(action[1])
                 continue
             _, doc, successor = action
-            if doc.get("overflow"):
+            ref, whole = _whole(doc)
+            if whole.get("overflow"):
                 # `doc.get` cut the body: writing it back would drop the rest of the entry.
                 print(f"not healed {check.key_of(doc)}: its body is longer than one read returns")
                 continue
             if dry:
                 print(f"would heal {check.key_of(doc)}: Superseded by [[{successor}]]")
                 continue
-            body = doc.get("body") or ""
+            body = whole.get("body") or ""
             codescout.doc.update(
-                id=doc.get("id") or doc["key"],
+                id=ref,
                 patch={"body": f"{body}\n**Superseded by:** [[{successor}]]\n"},
             )
             print(f"healed {check.key_of(doc)}: Superseded by [[{successor}]]")

@@ -2,7 +2,8 @@
 
 `codescout box adr check` reports the findings of the core `check`, then runs this script. It prints
 one line per finding, `F<n> <entry or file>: <text>`, each with its remedy, and a note as
-`note: F<n> ...`. Read-only: it writes nothing and runs no subprocess (it reads the git index itself).
+`note: F<n> ...`. Read-only: it writes nothing and runs one process, the list of the entries (it reads
+the git index itself).
 
 Findings:
   - F1  a `decision` that is `proposed` or `adopted`, or a `proposal` that is `accepted` or `superseded`.
@@ -28,8 +29,8 @@ Evidence, never scanned: tracked files under `docs/research/evidence/`,
 `CHANGELOG.md`, and files under `docs/evals/data/` that do not end in `.md`. F8 and F9 also skip this
 box's own folder and files over 2 MB, binary files and `NOT_CITATIONS`.
 
-The entries are the documents whose path, relative to the project root, starts with the folder of the
-box (`codescout.box.dir()`), the readme left out; a copy under `.worktrees/` is not one.
+The entries are those of one `codescout box <this box> list --all --json`, the archived ones left out;
+their text is read from disk. An entry file that does not parse is reported by the core `check`.
 
 For `heal.py`, which loads this script by path: `entries`, `findings`, `tracked_paths`, `read_text`,
 `anchors`, `key_of`, `Refusal` and `REFUSAL`. An F6 finding carries `repair={"from": <anchor target>,
@@ -37,7 +38,7 @@ For `heal.py`, which loads this script by path: `entries`, `findings`, `tracked_
 carries `repair={"successor": <key>}`, and with none `repair=None`.
 
 Exit codes: 1 when a finding that is not a note exists, 0 otherwise (nothing printed on a clean box),
-2 with `NOT DONE — <reason>` when the git index or codescout cannot be read.
+2 with `NOT DONE — <reason>` when the git index, an entry file or codescout cannot be read.
 """
 import collections
 import hashlib
@@ -67,6 +68,8 @@ EVIDENCE_DATA_DIR = "docs/evals/data/"
 OLD_ADR = re.compile(r"(?<![\w./-])(?:[\w./-]*/)?adrs/\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md")
 DELETED_NOTE = re.compile(r"\s*\(deleted; git log --all -- (\S+?) finds it\)")
 LINE_LIMIT = re.compile(r"Anchor line limit: (\d+)\.")
+FRONTMATTER = re.compile(r"---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)", re.S | re.M)
+REVISIT_BY = re.compile(r"(?m)^revisit_by:(.*)$")
 
 # Files that name `docs/adrs/` paths on purpose, as a fixture or a pattern and not as a citation.
 NOT_CITATIONS = (
@@ -213,44 +216,48 @@ def tracked_paths(root):
 
 
 def key_of(doc):
-    """The key of an entry: the `key` of a `doc.get` result, else the file stem of its path."""
-    key = doc.get("key")
-    if key:
-        return key
-    path = doc.get("rel_path") or doc["abs_path"]
-    return os.path.splitext(os.path.basename(path))[0]
+    return doc["key"]
 
 
-def _relative(abs_path, root):
-    """`abs_path` relative to `root`, `/`-separated; both resolved, so a symlinked root still matches."""
-    rel = os.path.relpath(os.path.realpath(abs_path), os.path.realpath(root))
-    return rel.replace(os.sep, "/")
+def split_frontmatter(text):
+    """`(frontmatter, body)` of an entry file; the frontmatter is empty when the file has none."""
+    match = FRONTMATTER.match(text)
+    return (match.group(1), text[match.end():]) if match else ("", text)
 
 
-def _row_path(row, root):
-    """The path of a find row relative to `root`, `/`-separated: its `rel_path` (the derived read
-    carries only that), else its `abs_path` made relative (the old catalog)."""
-    rel = row.get("rel_path")
-    if rel:
-        return rel.replace(os.sep, "/")
-    return _relative(row["abs_path"], root)
+def _revisit_by(frontmatter):
+    """The `revisit_by` value of a frontmatter block, None when it is absent or null."""
+    match = REVISIT_BY.search(frontmatter)
+    value = match.group(1).strip().strip("'\"") if match else ""
+    return None if value in ("", "null", "~") else value
 
 
 def entries(root):
-    """Each entry of the box in full, the readme left out.
+    """Each entry of the box that is not archived, ended ones included, with its body.
 
-    The door's `rel_path` filter is a substring match, so it also finds copies of the box under
-    `.worktrees/`; only a path that starts with the box folder, relative to `root`, is kept. A row is
-    named in the next call by its `id` when it has one, else by its `key`: the derived read gives an
-    `id` only where the key cannot name the document alone (two documents share it), and the old
-    catalog always gives one."""
-    box = _box_dir() + "/"
-    rows = codescout.doc.find_iter(filter={"rel_path": {"contains": box}})
+    One `list` call names them all and the text comes from disk: one `doc.get` per entry starts one
+    process per entry, 15 to 67 s for 46 entries. `doc.find` also leaves out superseded entries, which
+    F7 and F8 are about. The list has no `revisit_by`, so it is read from the frontmatter."""
+    listed = codescout.run("box", "--project", root, codescout.box.key(), "list", "--all", "--json")
     docs = []
-    for row in rows:
-        path = _row_path(row, root)
-        if path.startswith(box) and os.path.basename(path) != "readme.md":
-            docs.append(codescout.doc.get(id=row.get("id") or row["key"], full=True))
+    for row in listed["entries"]:
+        if row["archived"]:
+            continue
+        text = read_text(os.path.join(root, row["path"]))
+        if text is None:
+            raise Refusal(f"cannot read {row['path']}: missing, over 2 MB, binary or not UTF-8")
+        frontmatter, body = split_frontmatter(text)
+        docs.append({
+            "key": row["key"],
+            "rel_path": row["path"],
+            "status": row["status"],
+            "extra": {
+                "entry_kind": row["kind"],
+                "anchors": row["anchors"],
+                "revisit_by": _revisit_by(frontmatter),
+            },
+            "body": body,
+        })
     return sorted(docs, key=key_of)
 
 

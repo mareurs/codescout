@@ -2,14 +2,13 @@
 
 `heal.py` loads `check.py` beside it by path. A fake `codescout` module in `sys.modules` holds the
 entries of the box in a dict and records every `doc.update`. Its `doc.create`, `box.close` and `run`
-raise, and its `doc.update` refuses a patch with any key but `body`, so a test sees at once when `heal`
+(but for the list of the entries) raise, and its `doc.update` refuses a patch with any key but `body`, so a test sees at once when `heal`
 creates or closes an entry, changes more than a body, or runs a command (the only way to reaffirm or
 supersede). The fixture replaces `check.read_text` and `check.tracked_paths` with lookups in the
 module's `files` (absolute path to text) and `tracked` (relative paths).
 """
 import hashlib
 import importlib.util
-import json
 import sys
 import types
 from pathlib import Path
@@ -21,30 +20,27 @@ ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/boxes/knowledge/adr"
 
 
-def row_of(d):
-    """What a project-scope `doc find` returns for the document `d`: a key, a kind, a path relative to
-    the checkout, a status, a title and a time. No `id` and no `abs_path` (the derived read)."""
-    row = {
+def list_row_of(d):
+    """What `box list --all --json` returns for the entry `d`."""
+    return {
         "key": d["key"],
-        "kind": d.get("kind", "entry"),
-        "rel_path": d["rel_path"],
+        "path": d["rel_path"],
         "status": d["status"],
         "title": d["title"],
-        "updated_at": 1,
+        "kind": d["extra"].get("entry_kind"),
+        "anchors": d["extra"].get("anchors", []),
+        "archived": False,
+        "fields": {},
     }
-    if "id" in d:  # the derived read gives an `id` only where the key cannot name the document alone
+
+
+def find_row_of(d):
+    """What a project-scope `doc find` returns for `d`: an `id` only where the key cannot name the
+    document alone."""
+    row = {"key": d["key"], "kind": "entry", "rel_path": d["rel_path"], "status": d["status"], "title": d["title"]}
+    if "id" in d:
         row["id"] = d["id"]
     return row
-
-
-README = {
-    "key": "adr",
-    "kind": "collection",
-    "rel_path": f"{BOX_DIR}/readme.md",
-    "status": "active",
-    "title": "adr",
-}
-
 
 
 class FakeCodescout(types.ModuleType):
@@ -55,14 +51,16 @@ class FakeCodescout(types.ModuleType):
         super().__init__("codescout")
         self.docs = {}
         self.updates = []
+        self.entry_files = {}
         fake = self
 
         class Doc:
-            def find_iter(self, *, page=200, **filters):
-                if BOX_DIR not in json.dumps(filters):
-                    raise AssertionError(f"unexpected find: {filters}")
-                rows = [row_of(README)] + [row_of(d) for d in fake.docs.values()]
-                return iter(rows)
+            def find_iter(self, *, page=200, include_archived=False, filter):
+                path = filter["rel_path"]["contains"]
+                hidden = () if include_archived else ("superseded",)  # as the real find does
+                return iter([
+                    find_row_of(d) for d in fake.docs.values() if path in d["rel_path"] and d["status"] not in hidden
+                ])
 
             def get(self, **args):
                 assert args.get("full") is True
@@ -89,7 +87,11 @@ class FakeCodescout(types.ModuleType):
                 raise AssertionError("heal must not close")
 
         def run(*a, **k):
-            raise AssertionError("heal must not run a command")
+            if a != ("box", "--project", ROOT, fake.box.key(), "list", "--all", "--json"):
+                raise AssertionError(f"heal must not run a command: {a}")
+            for d in fake.docs.values():
+                fake.entry_files[f"{ROOT}/{d['rel_path']}"] = f"---\nstatus: {d['status']}\n---\n\n{d['body']}"
+            return {"entries": [list_row_of(d) for d in fake.docs.values()]}
 
         self.doc = Doc()
         self.box = Box()
@@ -108,7 +110,7 @@ def verb(monkeypatch):
     module.files = {}
     module.tracked = []
     module.check.tracked_paths = lambda root: list(module.tracked)
-    module.check.read_text = lambda path: module.files.get(path)
+    module.check.read_text = lambda path: {**fake.entry_files, **module.files}.get(path)
     return module
 
 

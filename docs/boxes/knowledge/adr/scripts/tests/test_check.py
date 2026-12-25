@@ -6,7 +6,6 @@ a dict of absolute path to text, so no test touches the real checkout.
 """
 import hashlib
 import importlib.util
-import json
 import struct
 import sys
 import time
@@ -21,29 +20,25 @@ BOX_DIR = "docs/boxes/knowledge/adr"
 
 
 def row_of(d):
-    """What a project-scope `doc find` returns for the document `d`: a key, a kind, a path relative to
-    the checkout, a status, a title and a time. No `id` and no `abs_path` (the derived read)."""
-    row = {
+    """What `box list --all --json` returns for the entry `d`. It has no `revisit_by`: the real list
+    leaves it out."""
+    return {
         "key": d["key"],
-        "kind": d.get("kind", "entry"),
-        "rel_path": d["rel_path"],
+        "path": d["rel_path"],
         "status": d["status"],
         "title": d["title"],
-        "updated_at": 1,
+        "kind": d["extra"].get("entry_kind"),
+        "anchors": d["extra"].get("anchors", []),
+        "archived": d.get("archived", False),
+        "fields": {},
     }
-    if "id" in d:  # the derived read gives an `id` only where the key cannot name the document alone
-        row["id"] = d["id"]
-    return row
 
 
-README = {
-    "key": "adr",
-    "kind": "collection",
-    "rel_path": f"{BOX_DIR}/readme.md",
-    "status": "active",
-    "title": "adr",
-}
-
+def file_of(d):
+    """The file of the entry `d`: its frontmatter, a blank line, its body."""
+    revisit = d["extra"].get("revisit_by")
+    lines = ["---", "kind: entry", f"status: {d['status']}", *([f"revisit_by: {revisit}"] if revisit else []), "---"]
+    return "\n".join(lines) + "\n\n" + d["body"]
 
 
 class FakeCodescout(types.ModuleType):
@@ -53,31 +48,11 @@ class FakeCodescout(types.ModuleType):
     def __init__(self):
         super().__init__("codescout")
         self.docs = {}
-        self.gets = []
-        self.ambiguous = set()
-        fake = self
+        self.runs = []
 
         class Doc:
-            def find_iter(self, *, page=200, **filters):
-                if BOX_DIR not in json.dumps(filters):
-                    raise AssertionError(f"unexpected find: {filters}")
-                rows = [row_of(README)] + [row_of(d) for d in fake.docs.values()]
-                return iter(rows)
-
-            def get(self, **args):
-                if args["id"] == "adr":
-                    raise AssertionError("the readme is not an entry")
-                assert args.get("full") is True
-                fake.gets.append(args)
-                if args["id"] in fake.ambiguous:
-                    raise fake.CodescoutError(f"the key {args['id']} does not name one document")
-                return fake.docs[args["id"]]
-
-            def create(self, **args):
-                raise AssertionError("check must not write")
-
-            def update(self, **args):
-                raise AssertionError("check must not write")
+            def __getattr__(self, name):
+                raise AssertionError(f"check reads the entries with one list call, not doc.{name}")
 
         class Box:
             def key(self):
@@ -88,6 +63,10 @@ class FakeCodescout(types.ModuleType):
 
         self.doc = Doc()
         self.box = Box()
+
+    def run(self, *argv):
+        self.runs.append(argv)
+        return {"schema_version": 1, "shown": True, "entries": [row_of(d) for d in self.docs.values()]}
 
 
 @pytest.fixture
@@ -119,6 +98,15 @@ def doc(key, kind="decision", status="accepted", anchors=(), body="**Scope:** al
         "extra": fields,
         "body": body,
     }
+
+
+def plant(verb, root, *docs):
+    """The entries `docs` in the list of the door, and their files under `root`."""
+    for d in docs:
+        verb.fake.docs[d["key"]] = d
+        path = root / d["rel_path"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(file_of(d), encoding="utf-8")
 
 
 def anchor(target, text="one\n"):
@@ -231,7 +219,7 @@ def test_main_prints_codes_and_exits_1(verb, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
     for key in ("2026-11-01-a", "2026-11-01-b"):
         d = doc(key, anchors=[anchor("src/s.rs")], body="no scope\n")
-        verb.fake.docs[key] = d
+        plant(verb, tmp_path, d)
     assert verb.main([]) == 1
     lines = capsys.readouterr().out.splitlines()
     assert sum(1 for line in lines if line.startswith("F5 2026-11-01-")) == 2
@@ -246,7 +234,7 @@ def test_main_points_a_moved_anchor_to_the_collection_heal_command(verb, tmp_pat
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
     monkeypatch.setattr(verb.fake.box, "key", lambda: "review/adr")
     key = "2026-11-01-move"
-    verb.fake.docs[key] = doc(key, anchors=[f"old/moved.rs sha256:{sha(content.rstrip())}"])
+    plant(verb, tmp_path, doc(key, anchors=[f"old/moved.rs sha256:{sha(content.rstrip())}"]))
 
     assert verb.main([]) == 1
     line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("F6 "))
@@ -261,7 +249,7 @@ def test_a_note_alone_exits_0(verb, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
     for key in ("2026-11-01-a", "2026-11-01-b"):
         d = doc(key, anchors=[anchor("src/s.rs")])
-        verb.fake.docs[key] = d
+        plant(verb, tmp_path, d)
     assert verb.main([]) == 0
     out = capsys.readouterr().out
     assert out.startswith("note: F10 ") and len(out.splitlines()) == 1
@@ -673,81 +661,76 @@ def test_a_codescout_error_prints_not_done_and_exits_2(verb, tmp_path, monkeypat
     write_index(tmp_path / ".git", build_index(2, []))
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
 
-    def boom(**filters):
+    def boom(*argv):
         raise verb.codescout.CodescoutError("door shut")
 
-    verb.fake.doc.find_iter = boom
+    verb.fake.run = boom
     assert verb.main([]) == 2
     assert capsys.readouterr().out.startswith("NOT DONE — codescout failed: door shut")
 
 
-def test_entries_leave_out_a_copy_of_the_box_under_a_worktree(verb):
-    real = doc("2026-11-01-a")
-    copy = doc("2026-11-01-b")
-    copy["rel_path"] = f".worktrees/x/{BOX_DIR}/2026-11-01-b.md"
-    verb.fake.docs.update({real["key"]: real, copy["key"]: copy})
-    assert [verb.key_of(d) for d in verb.entries(ROOT)] == ["2026-11-01-a"]
+def test_entries_are_read_with_one_list_call_and_from_disk(verb, tmp_path):
+    a = anchor("src/a.rs")
+    plant(verb, tmp_path, doc("2026-11-02-b", anchors=[a]), doc("2026-11-01-a", kind="proposal", status="proposed"))
+    first, second = verb.entries(str(tmp_path))
+    assert verb.fake.runs == [("box", "--project", str(tmp_path), "adr", "list", "--all", "--json")]
+    assert (first["key"], first["status"], first["extra"]["entry_kind"]) == ("2026-11-01-a", "proposed", "proposal")
+    assert (second["key"], second["rel_path"]) == ("2026-11-02-b", f"{BOX_DIR}/2026-11-02-b.md")
+    assert second["extra"]["anchors"] == [a]
+    assert second["body"].strip() == "**Scope:** all of it."
 
-def test_entries_read_the_row_of_a_project_scope_find_by_its_key_and_rel_path(verb):
-    # The shape the real helper returns for a row that its key names alone: no `id`, no `abs_path`.
-    # A fake that answered with both let `codescout box adr check` die of a KeyError on every call
-    # and stay green. What the script fetches is what this test pins.
+
+def test_a_superseded_entry_is_read_and_an_archived_one_is_not(verb, tmp_path):
+    # `doc.find` leaves out superseded entries, so F7 and F8 never saw one on the real box.
+    archived = {**doc("2026-11-03-c"), "archived": True}
+    plant(verb, tmp_path, doc("2026-11-01-a", status="superseded"), doc("2026-11-02-b", status="dropped"), archived)
+    docs = verb.entries(str(tmp_path))
+    assert [(d["key"], d["status"]) for d in docs] == [("2026-11-01-a", "superseded"), ("2026-11-02-b", "dropped")]
+    files = {"docs/x.md": "see [[2026-11-01-a]]\n"}
+    assert codes(run(verb, docs, files)) == ["F7", "F8"]
+
+
+@pytest.mark.parametrize(
+    "line,want",
+    [
+        ("revisit_by: 2027-01-15", "2027-01-15"),
+        ("revisit_by: '2027-01-15'", "2027-01-15"),
+        ("revisit_by: null", None),
+        ("revisit_by:", None),
+        ("title: a", None),
+    ],
+)
+def test_revisit_by_comes_from_the_frontmatter_and_not_from_the_body(verb, tmp_path, line, want):
+    d = doc("2026-11-01-a", kind="proposal", status="proposed")
+    plant(verb, tmp_path, d)
+    (tmp_path / d["rel_path"]).write_text(f"---\n{line}\nkind: entry\n---\n\nrevisit_by: 2030-01-01\n", encoding="utf-8")
+    docs = verb.entries(str(tmp_path))
+    assert docs[0]["extra"]["revisit_by"] == want
+    assert codes(run(verb, docs, {})) == ([] if want else ["F4"])
+
+
+def test_a_label_in_the_frontmatter_is_not_in_the_body(verb):
+    assert verb.split_frontmatter("---\na: |\n  **Scope:** x\n---\n\nbody\n---\nrest\n") == (
+        "a: |\n  **Scope:** x\n", "\nbody\n---\nrest\n",
+    )
+    assert verb.split_frontmatter("---\r\na: b\r\n---\r\nbody") == ("a: b\r\n", "body")
+    assert verb.split_frontmatter("no block\n---\n") == ("", "no block\n---\n")
+
+
+def test_an_entry_file_that_cannot_be_read_is_not_done_and_exits_2(verb, tmp_path, monkeypatch, capsys):
+    write_index(tmp_path / ".git", build_index(2, []))
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
     d = doc("2026-11-01-a")
-    verb.fake.docs[d["key"]] = d
-    assert [verb.key_of(x) for x in verb.entries(ROOT)] == ["2026-11-01-a"]
-    assert verb.fake.gets == [{"id": "2026-11-01-a", "full": True}]
+    plant(verb, tmp_path, d)
+    (tmp_path / d["rel_path"]).unlink()
+    assert verb.main([]) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("NOT DONE — ") and d["rel_path"] in out
 
 
-def test_a_row_that_carries_an_id_is_fetched_by_the_id_and_not_by_the_key(verb):
-    # The derived read gives an `id` only where the key cannot name the document alone, and a get by
-    # that key is refused: 17 rows have no key and 52 share one in this checkout (2026-11-23).
-    d = doc("2026-11-01-a")
-    d["id"] = "id-a"
-    verb.fake.docs["id-a"] = d
-    verb.fake.ambiguous.add("2026-11-01-a")
-    assert [verb.key_of(x) for x in verb.entries(ROOT)] == ["2026-11-01-a"]
-    assert verb.fake.gets == [{"id": "id-a", "full": True}]
-
-
-def test_the_key_of_a_document_with_no_key_is_the_stem_of_its_rel_path(verb):
-    d = doc("2026-11-01-a")
-    d["key"] = None
-    assert verb.key_of(d) == "2026-11-01-a"
-
-
-def test_entries_still_read_a_row_of_the_old_catalog_with_an_id_and_an_abs_path(verb):
-    legacy = doc("2026-11-01-a")
-    legacy["id"] = "id-a"
-    legacy["abs_path"] = f"{ROOT}/{BOX_DIR}/2026-11-01-a.md"
-    del legacy["key"], legacy["rel_path"]
-    verb.fake.docs["id-a"] = legacy
-
-    def find_iter(*, page=200, **filters):
-        row = {"id": "id-a", "title": "a", "status": "accepted", "abs_path": legacy["abs_path"]}
-        return iter([row])
-
-    verb.fake.doc.find_iter = find_iter
-    assert [verb.key_of(x) for x in verb.entries(ROOT)] == ["2026-11-01-a"]
-
-
-
-
-def test_the_find_filter_and_the_readme_path_follow_the_box_folder(verb):
+def test_the_readme_path_follows_the_box_folder(verb):
     other = "elsewhere/decisions"
     verb.fake.box.dir = lambda: other
-    inside, outside = doc("2026-11-01-a"), doc("2026-11-01-b")
-    inside["rel_path"] = f"{other}/2026-11-01-a.md"
-    verb.fake.docs.update({inside["key"]: inside, outside["key"]: outside})
-    seen = []
-
-    def find_iter(*, page=200, **filters):
-        seen.append(filters)
-        readme = {**README, "rel_path": f"{other}/readme.md"}
-        return iter([row_of(readme)] + [row_of(d) for d in (inside, outside)])
-
-    verb.fake.doc.find_iter = find_iter
-    assert [verb.key_of(d) for d in verb.entries(ROOT)] == ["2026-11-01-a"]
-    assert f'"{other}/"' in json.dumps(seen)
     text = "line\n" * 11
     files = {
         f"{other}/readme.md": "Anchor line limit: 10.\n",
