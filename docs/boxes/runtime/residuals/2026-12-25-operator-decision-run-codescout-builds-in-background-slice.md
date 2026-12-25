@@ -9,7 +9,7 @@ log:
 status_since: 2026-12-25
 ---
 
-**Waits for:** the operator. **When:** after the worktree `light-gate` of the sibling project (one whole Node test suite at a time) and the codescout worktree `gate-branch-refusal` (no full gate on a branch) are merged, and only if the laptop is still slow during builds.
+**Waits for:** the operator. **When:** after the worktree `light-gate` of the sibling project (one whole Node test suite at a time) and the codescout worktree `gate-branch-refusal` (no full gate on a branch) are merged, and only if the laptop is still slow during builds. Both merged on 2026-12-26 (5ffb534e there, baf5e6b62 here), so only the second condition is open: use the laptop for a few days of parallel work first.
 
 **Question:** may `scripts/gate.sh` and `scripts/with-slot.sh` start their builds with `systemd-run --user --scope --slice=background.slice`? Measured 2026-12-26 on one CPU for 4 s: a normal app got 3.04 s and 3.12 s against 0.88 s and 0.84 s for the build; with `nice 10` it was an even split, so `nice` is no alternative.
 
