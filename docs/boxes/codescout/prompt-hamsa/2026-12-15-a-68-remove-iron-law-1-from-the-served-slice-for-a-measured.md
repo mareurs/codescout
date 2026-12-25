@@ -34,3 +34,15 @@ status_since: 2026-12-15
 
 **Note 2026-12-15 (marker, A-70 and A-71).** The operator ran `rb.sh` by hand at 07:26 local (05:26 UTC): `~/.cargo/bin/codescout` is `a42b425bf` and serves the prompt without law 1. This is a local build, not a public release, but it opens the field window for the sessions of this machine; a session opened before 07:26 keeps the old prompt. Start the probe at `--since 2026-12-16` to leave out the mixed day, and keep the A-68 rule (14 days, 1,000 source-read calls): first verdict 2026-12-30 or later. The `Released: not yet` line above means no public release.
 A real-MCP A/B (A-70, A-71; two binaries off one tree, 100 runs, 9.5 USD) found no cost of the removal: on a task that tempts a whole read (s5, `engine.rs`), the arm WITH law 1 made the forbidden bare read in 10 of 10 runs and the arm without it in 9 of 10, with similar bytes; no shell read in either. Law 1 does not bind when served. That does not show the field cost.
+
+**Note 2026-12-25 (interim reading, no verdict).** `python3 -I scripts/probe_law1_field_use.py --since 2026-12-16`, day 10 of the 14 that the rule asks for, the last day partial. The rule above is unchanged and nothing is restored now; the verdict is due on 2026-12-30 or later.
+
+| Route | Baseline (472 sessions, 4,357 calls) | Interim (24 sessions, 1,116 calls) |
+|---|---|---|
+| symbols | 25.8% | 9.2% |
+| whole | 1.9% | 0.4% |
+| range | 34.2% | 37.5% |
+| shell (no verdict) | 38.1% | 52.8% |
+
+- `symbols` is under the RESTORE line of 15%. If it holds at the verdict, the rule restores law 1.
+- Read with care: only 10 of the 24 sessions used `symbols` at all. The share was already falling before the change (31%, 24%, 20% in the three sub-windows of the baseline). `8ba5da906` and A-69 are in the same window.
