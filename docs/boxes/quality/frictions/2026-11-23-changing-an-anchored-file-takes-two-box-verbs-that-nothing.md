@@ -51,6 +51,6 @@ On 2026-12-11, a moved-anchor replay in a repository with `one/adr` and `two/adr
 
 On 2026-12-18, 56acc0d49 made the decisions hint for a changed anchor name `reaffirm <entry> --text reason -`, which records what changed, dated, under Reaffirmed. Still open: `edit` has no append mode.
 
-On 2026-12-25, 9677cd456 made the help of `reaffirm` say to commit the anchored files first. Measured since 2026-12-15 in one repository: 40 refusals of an anchor that differs from HEAD, 37 of them `reaffirm`; 20 of 21 sessions had read `help reaffirm` before the refusal, and it did not name the order. The rule itself stays. Not in an installed build yet; count the refusals again a week after the install.
+On 2026-12-25, 9677cd456 made the help of `reaffirm` say to commit the anchored files first. Measured since 2026-12-15 in one repository: 40 refusals of an anchor that differs from HEAD, 37 of them `reaffirm`; 20 of 21 sessions had read `help reaffirm` before the refusal, and it did not name the order. The rule itself stays. Installed on 2026-12-25 12:16 (build of d1ecb398c); count the refusals again on 2027-01-01.
 
 Still open: the help of `add` does not name the order (3 of the 40), and `edit` has no append mode.

@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: 'box check: a decision suspect through a chain whose root is a design entry cannot be cleared by reaffirm'
+closed: 2026-12-25
 created: 2026-12-25
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-25 inbox created codescout:e02159a1-b687-4bb0-9246-557402b06a93'
+- '2026-12-25 inbox -> fixed-verified codescout:b892625b-8a92-4e23-915e-eaaea917e1f7'
 session: e02159a1-b687-4bb0-9246-557402b06a93
 severity: low
 status_since: 2026-12-25
@@ -30,3 +32,7 @@ Fixed in the code by 9677cd456, not in an installed build yet: an upstream endin
 Compared with the installed build on clones of two repositories: 14 suspects fell to 11 in one (exactly the three reaffirmed decisions, nothing new), 2 stayed 2 in the other. Three of the four new tests fail on the old code.
 
 Not done: `reaffirm` does not print the reasons that remain (a changed anchor or an unresolved citation upstream). Close after the replay on the installed build.
+
+## Closed
+
+Replayed on the installed build of d1ecb398c (2026-12-25 12:16), which holds the fix 9677cd456: the three reaffirmed decisions that were blocked no longer stand in `box check`, and no other line there names a chain. `reaffirm` still does not print the reasons that remain; file that again if it costs a turn.
