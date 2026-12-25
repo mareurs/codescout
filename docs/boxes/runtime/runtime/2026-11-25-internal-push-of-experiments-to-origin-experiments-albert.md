@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Internal push of experiments to origin/experiments-albert: the steps that worked on 2026-11-24'
+closed: 2026-12-25
 created: 2026-11-25
 entry_kind: note
 log:
 - '2026-11-25 open created codescout:ce0a6936-5650-4ce2-bd20-10d01f955692'
-status_since: 2026-11-25
+- '2026-12-25 open -> done codescout:b892625b-8a92-4e23-915e-eaaea917e1f7'
+status_since: 2026-12-25
 topics:
 - albert-push
 - pre-push-guard
@@ -22,3 +24,7 @@ topics:
 6. **Verify.** `git ls-remote origin refs/heads/experiments-albert` must print the pinned SHA.
 
 Measured on 2026-11-24: the push needed the operator's ack of the sessions listed in the banner. The operator said not to notify those sessions, because the branch is internal.
+
+## Closed
+
+The operator had origin/experiments-albert deleted on 2026-12-25 (last tip d1ecb398c, all of it on origin/experiments-micurs). Do not push it again. The same steps hold for `experiments-micurs`.

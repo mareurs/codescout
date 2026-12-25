@@ -159,6 +159,80 @@ fn scan_arrays(v: &Value, depth: usize, has_records: &mut bool, largest_index_by
     }
 }
 
+/// Extract written file path(s) from a successful mutating `doc` tool response so
+/// `Agent::mark_file_dirty_for` triggers `auto_reindex` (and derived-vector sync).
+///
+/// Returns empty on dry-run previews or no-op deletes (`applied: false`, `deleted: false`,
+/// `dry_run: true`). When a mutating response carries no path field (such as `update` or
+/// `event_create`), falls back to `active_root` so `dirty_files` becomes non-empty and
+/// `auto_reindex` still fires (`build_check` ignores non-`.rs` paths).
+fn dirty_paths_from_doc_write(
+    result: &Value,
+    active_root: Option<&std::path::Path>,
+) -> Vec<std::path::PathBuf> {
+    if !crate::librarian::adapter::doc_write_result_mutated(result) {
+        return Vec::new();
+    }
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    let mut push_unique = |p: std::path::PathBuf| {
+        if !paths.contains(&p) {
+            paths.push(p);
+        }
+    };
+    let resolve_rel = |rel: &str| match active_root {
+        Some(root) => root.join(rel),
+        None => std::path::PathBuf::from(rel),
+    };
+    if let Some(obj) = result.as_object() {
+        if let Some(p) = obj
+            .get("new_abs_path")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            push_unique(std::path::PathBuf::from(p));
+        } else if let Some(rel) = obj
+            .get("new_rel_path")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            push_unique(resolve_rel(rel));
+        }
+        if let Some(p) = obj
+            .get("abs_path")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            push_unique(std::path::PathBuf::from(p));
+        } else if let Some(rel) = obj
+            .get("rel_path")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            push_unique(resolve_rel(rel));
+        }
+        if let Some(p) = obj
+            .get("old_abs_path")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            push_unique(std::path::PathBuf::from(p));
+        }
+        if let Some(stage_also) = obj.get("stage_also").and_then(Value::as_array) {
+            for item in stage_also {
+                if let Some(p) = item.as_str().filter(|s| !s.is_empty()) {
+                    push_unique(std::path::PathBuf::from(p));
+                }
+            }
+        }
+    }
+    if paths.is_empty() {
+        if let Some(root) = active_root {
+            paths.push(root.to_path_buf());
+        }
+    }
+    paths
+}
+
 struct LibrarianAdapter {
     inner: Arc<dyn crate::librarian::tools::Tool>,
     ctx: Arc<LibToolContext>,
@@ -212,7 +286,8 @@ impl crate::tools::Tool for LibrarianAdapter {
         // error before any resolution below: `preflight` is the pure parse each write tool begins
         // with, and it never writes. Keyed on whether THIS call can write (`doc_call_can_write`):
         // a dry-run `delete` preview reaches the tool unchanged.
-        if self.inner.name() == "doc" && doc_call_can_write(&input) {
+        let is_doc_write = self.inner.name() == "doc" && doc_call_can_write(&input);
+        if is_doc_write {
             crate::librarian::tools::artifact::preflight(&input)
                 .map_err(bridge_recoverable_error)?;
         }
@@ -232,10 +307,20 @@ impl crate::tools::Tool for LibrarianAdapter {
             call_tool_timeout_secs(ctx).await,
             call_write_lock_timeout_secs(ctx).await,
         );
-        self.inner
+        let result = self
+            .inner
             .call(&lib_ctx, input)
             .await
-            .map_err(bridge_recoverable_error)
+            .map_err(bridge_recoverable_error)?;
+
+        if is_doc_write {
+            for path in dirty_paths_from_doc_write(&result, active_root.as_deref()) {
+                ctx.agent
+                    .mark_file_dirty_for(ctx.workspace_override.as_deref(), path)
+                    .await;
+            }
+        }
+        Ok(result)
     }
 
     fn is_write(&self, input: &Value) -> bool {
@@ -2960,6 +3045,125 @@ mod tests {
         assert_eq!(
             librarian_param_aliases("doc"),
             &[("query", "semantic"), ("q", "semantic")]
+        );
+    }
+
+    // mutation: remove the `mark_file_dirty_for` call in `LibrarianAdapter::call`, fire it on
+    // read actions (`find`/`get`), or drop the fallback when `update` omits `rel_path`.
+    #[tokio::test]
+    async fn doc_writes_mark_file_dirty_for_auto_reindex_while_reads_do_not() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::workspace::Root;
+        use crate::tools::Tool as _;
+
+        let (_tmp, root) = opted_in(&[(
+            "docs/notes.md",
+            "---\nkind: note\nstatus: active\ntitle: Notes\n---\n\n# Notes\n\nhello\n",
+        )]);
+        let core_ctx = core_ctx_for_guard(&root).await;
+        let lib_ctx = Arc::new(
+            crate::librarian::tools::TestToolContextBuilder::new()
+                .with_root(Root {
+                    name: "r".into(),
+                    path: root.clone(),
+                })
+                .build(),
+        );
+        let doc = LibrarianAdapter {
+            inner: lib_all_tools()
+                .into_iter()
+                .find(|t| t.name() == "doc")
+                .expect("doc tool is registered"),
+            ctx: lib_ctx,
+        };
+
+        let writes_seen = || core_ctx.agent.auto_reindex.lock().unwrap().writes_seen;
+
+        // Read actions must not trigger auto-reindex.
+        doc.call(json!({"action": "find"}), &core_ctx)
+            .await
+            .unwrap();
+        doc.call(json!({"action": "get", "id": "notes"}), &core_ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            writes_seen(),
+            0,
+            "doc read actions (find/get) must not mark files dirty"
+        );
+
+        // `create` returns `rel_path` and marks the file dirty.
+        doc.call(
+            json!({
+                "action": "create",
+                "rel_path": "docs/created.md",
+                "kind": "note",
+                "title": "Created",
+                "body": "# Created\n\nbody text\n"
+            }),
+            &core_ctx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(writes_seen(), 1, "doc create must mark file dirty");
+
+        // `update` returns `{"updated": true, "key": ...}` with no path; fallback marks dirty.
+        doc.call(
+            json!({
+                "action": "update",
+                "id": "created",
+                "patch": {"title": "Updated"}
+            }),
+            &core_ctx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            writes_seen(),
+            2,
+            "doc update must mark file dirty via fallback"
+        );
+        assert!(
+            core_ctx
+                .agent
+                .build_check
+                .of(&root)
+                .lock()
+                .unwrap()
+                .edits
+                .is_empty(),
+            "markdown doc writes must not arm the Rust build check"
+        );
+
+        // Dry-run previews and no-op deletes (`applied: false`, `deleted: false`, `dry_run: true`)
+        // produce no dirty paths.
+        for noop in [
+            json!({"rel_path": "docs/notes.md", "applied": false}),
+            json!({"rel_path": "docs/notes.md", "deleted": false}),
+            json!({"rel_path": "docs/notes.md", "dry_run": true}),
+        ] {
+            assert!(
+                dirty_paths_from_doc_write(&noop, Some(&root)).is_empty(),
+                "no-op doc write must produce no dirty paths: {noop}"
+            );
+        }
+
+        // `move` collects new, old, and citation-rewritten `stage_also` paths uniquely.
+        let moved = dirty_paths_from_doc_write(
+            &json!({
+                "old_abs_path": "/repo/docs/old.md",
+                "new_abs_path": "/repo/docs/new.md",
+                "stage_also": ["/repo/docs/citing.md", "/repo/docs/new.md"]
+            }),
+            Some(&root),
+        );
+        assert_eq!(
+            moved,
+            vec![
+                std::path::PathBuf::from("/repo/docs/new.md"),
+                std::path::PathBuf::from("/repo/docs/old.md"),
+                std::path::PathBuf::from("/repo/docs/citing.md"),
+            ]
         );
     }
 }

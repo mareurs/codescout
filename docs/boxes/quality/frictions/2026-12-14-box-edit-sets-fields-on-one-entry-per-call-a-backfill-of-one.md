@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: 'box edit sets fields on one entry per call: a backfill of one field on 21 entries needed a script'
+closed: 2026-12-25
 created: 2026-12-14
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-14 inbox created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 - '2026-12-17 inbox -> fixing codescout:b979af4a-f3a8-4f06-8bc8-df209a3f70e3'
+- '2026-12-25 fixing -> fixed-verified codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
 session: 5096a360-12a5-4ffd-b225-3ed00704000f
 severity: low
-status_since: 2026-12-17
+status_since: 2026-12-25
 tool: box
 ---
 
@@ -34,3 +36,7 @@ tool: box
 ## Now
 
 Triage 2026-12-18: the hint half is fixed in HEAD by 771663b35 (merged 8e12eced0). The ruling is made (see above): no bulk verb. The entry stays fixing until the wave 7 hint is seen in an organic session.
+
+## Closed
+
+Replayed 2026-12-25 on the installed build d1ecb398c (holds 771663b35): `run_command` with `codescout box nosuch/box edit "$k" "{\"fields\":{\"ships\":\"$v\"}}"`. The refusal now shows `codescout box <key> edit <entry> '{"fields":{"name":"value"}}'`. The other half, one field on many entries, is ruled out (2026-12-19: no bulk verb, a shell loop). Revisit as that ruling says.

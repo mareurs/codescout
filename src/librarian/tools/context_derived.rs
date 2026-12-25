@@ -321,6 +321,13 @@ async fn discover_members(
                 match semantic_page_scoped(ctx, members, &vec, archived.as_ref(), None, 1, 51, 0)
                     .await
                 {
+                    // Zero chunks of the answering members' derived indexes have vectors under the
+                    // current model: fall back to the title/topic substring below.
+                    Ok((page, _, _))
+                        if page.items.is_empty() && page.embedded == 0 && page.chunks > 0 =>
+                    {
+                        substring_topic(ctx, members, topic, a.include_archived).await?
+                    }
                     Ok((page, notes, _)) => {
                         let capped = page.items.len() > 50 || page.candidates_capped;
                         (page.items.into_iter().take(50).collect(), capped, notes)
@@ -390,6 +397,9 @@ async fn discover(
         // One chunk per document and 51 to see whether the 50 are capped: `context` packs a
         // neighbourhood, and several chunks of one document would crowd the others out.
         match semantic_page(ctx, project, scope, &vec, archived.as_ref(), None, 1, 51, 0).await {
+            // Zero chunks of this checkout's derived index have vectors under the current model:
+            // answer as a checkout with no vectors via the title/topic substring below.
+            Ok(page) if page.items.is_empty() && page.embedded == 0 && page.chunks > 0 => {}
             Ok(page) => {
                 let capped = page.items.len() > 50 || page.candidates_capped;
                 let docs = page

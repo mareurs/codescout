@@ -1675,6 +1675,16 @@ pub async fn run(args: BoxArgs) -> Result<()> {
             before.as_ref(),
         );
     }
+    if should_sync_after_box_run(
+        &args,
+        done.outcome.code,
+        &done.written_paths,
+        !promoted_lines.is_empty(),
+    ) {
+        if let Some(root) = done.root.as_deref().or(resolved_root.as_deref()) {
+            crate::librarian::tools::reindex_derived::spawn_background_sync(root);
+        }
+    }
     let out = done.outcome;
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(out.stdout.as_bytes());
@@ -1683,6 +1693,33 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         std::process::exit(out.code);
     }
     Ok(())
+}
+
+/// Whether a completed `codescout box` command wrote markdown files into the repository and should
+/// spawn the best-effort detached derived-vector sync.
+///
+/// `codescout box new` (`is_make`) is excluded here because `new::create` writes through
+/// `cli::call::call_tool`, which already triggers `spawn_background_sync` in `run_recorded_tail`.
+fn should_sync_after_box_run(
+    args: &BoxArgs,
+    exit_code: i32,
+    written_paths: &[String],
+    promoted_dead: bool,
+) -> bool {
+    if promoted_dead {
+        return true;
+    }
+    if exit_code != 0 || is_make(args) {
+        return false;
+    }
+    if scratch::is_scratch(args) {
+        return scratch::is_promote(args);
+    }
+    is_write(args)
+        || mv::is_mv(args)
+        || migrate::is_migrate(args)
+        || replay::is_relayout(args)
+        || !written_paths.is_empty()
 }
 
 #[cfg(test)]
@@ -5915,5 +5952,92 @@ mod tests {
             assert_eq!(row["verb"], "close", "{row}");
             assert_eq!(status_of(&root, ALPHA), "done");
         }
+    }
+
+    // mutation: drop `is_write`, `scratch::is_promote`, `mv::is_mv`, `written_paths`, or
+    // `promoted_dead` from `should_sync_after_box_run`, or return true on read-only / failed runs.
+    #[test]
+    fn should_sync_after_box_run_covers_all_mutating_box_paths_only() {
+        let mk = |key: Option<&str>, verb: Option<&str>, rest: &[&str]| BoxArgs {
+            key: key.map(str::to_string),
+            verb: verb.map(str::to_string),
+            args: rest.iter().map(|s| (*s).to_string()).collect(),
+            project: None,
+            json: false,
+            help: false,
+            root_form: false,
+        };
+
+        // Core write verbs sync on exit 0 only.
+        assert!(should_sync_after_box_run(
+            &mk(Some("notes"), Some("add"), &["--title", "T"]),
+            0,
+            &[],
+            false
+        ));
+        assert!(!should_sync_after_box_run(
+            &mk(Some("notes"), Some("add"), &["--title", "T"]),
+            2,
+            &[],
+            false
+        ));
+
+        // Read verbs do not sync unless dead-session scratch promotion or written_paths fired.
+        assert!(!should_sync_after_box_run(
+            &mk(Some("notes"), Some("list"), &[]),
+            0,
+            &[],
+            false
+        ));
+        assert!(should_sync_after_box_run(
+            &mk(Some("notes"), Some("list"), &[]),
+            0,
+            &[],
+            true
+        ));
+        assert!(should_sync_after_box_run(
+            &mk(Some("notes"), Some("custom-script"), &[]),
+            0,
+            &["docs/boxes/notes/notes/a.md".into()],
+            false
+        ));
+
+        // Scratch add stays outside git; scratch promote (including with `--session`) writes in-repo.
+        assert!(!should_sync_after_box_run(
+            &mk(Some("scratch"), Some("add"), &["--title", "T"]),
+            0,
+            &[],
+            false
+        ));
+        assert!(should_sync_after_box_run(
+            &mk(Some("scratch"), Some("promote"), &["e1", "--to", "notes"]),
+            0,
+            &[],
+            false
+        ));
+        assert!(should_sync_after_box_run(
+            &mk(
+                Some("scratch"),
+                Some("--session"),
+                &["s1", "promote", "e1", "--to", "notes"]
+            ),
+            0,
+            &[],
+            false
+        ));
+
+        // Structural box moves/migrations sync; `box new` delegates to `call::call_tool`.
+        assert!(should_sync_after_box_run(
+            &mk(Some("mv"), Some("a/b"), &["c/d"]),
+            0,
+            &[],
+            false
+        ));
+        assert!(!should_sync_after_box_run(
+            &mk(Some("new"), Some("ledger"), &["notes"]),
+            0,
+            &[],
+            false
+        ));
     }
 }

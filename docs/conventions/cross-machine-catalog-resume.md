@@ -27,7 +27,7 @@ codescout keeps its state in stores with **opposite** durability:
 | Layer | Lives in | Travels with `git pull`? |
 |---|---|---|
 | Markdown bodies, frontmatter, `entry_prefix`, `entry_high_water_*`, augmentation sidecars (`docs/augmentations/`) | the repo | **yes** |
-| Derived index of the checkout (documents, keys, links, events) and its vectors sidecar | the checkout's `.codescout/`, gitignored | **no** — the index is rebuilt from the files on the next read; its vectors by `reindex` |
+| Derived index of the checkout (documents, keys, links, events) and its vectors sidecar | the checkout's `.codescout/`, gitignored | **no** — the index is rebuilt from the files on the next read; its vectors by `codescout index` or `reindex`, then kept fresh automatically on writes |
 | Semantic index (code chunks + memory vectors) | Qdrant / local store | **no** |
 
 **Each missing layer is silent, and silent in a different way.** That is the whole
@@ -84,6 +84,12 @@ The derived index itself needs no step: every read refreshes it from the files, 
 vectors for semantic `find`; its `derived_embed` block reports `chunks`, `embedded` (made by
 the embedder), `from_cache` and `errors`. A checkout that has not opted in (no
 `/.codescout/derived.db*` line in its root `.gitignore`) is refused with the line to commit.
+
+`codescout index` (step 4) also runs an incremental derived-vector sync for opted-in checkouts
+when an embedder is configured. Once derived vectors are initialized, `auto_reindex` and
+`codescout box` / `doc` writes keep them up to date automatically in the background (single-flight
+and non-blocking), while `librarian(action="reindex")` remains the explicit full or manual entry
+point (including `reembed=true`).
 
 ### 3. Repair memory vectors
 

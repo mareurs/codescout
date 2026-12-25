@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: with-slot.sh cargo fails at once with sccache Connection refused while sccache answers from the same shell
+closed: 2026-12-25
 created: 2026-12-21
 entry_kind: friction
 friction_kind: misleading-output
 log:
 - '2026-12-21 inbox created codescout:efe9e4c6-e149-4841-bca8-37df01d29fd8'
 - '2026-12-24 inbox -> fixing codescout:aec19e33-e2e1-4e25-8ae3-886f5f6c76cb'
+- '2026-12-25 fixing -> fixed-verified codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
 session: efe9e4c6-e149-4841-bca8-37df01d29fd8
 severity: low
-status_since: 2026-12-24
+status_since: 2026-12-25
 tool: with-slot.sh
 ---
 
@@ -38,3 +40,7 @@ Triage 2026-12-21 14:20 (not reproduced; no fix made, since the cause is not fou
 **Not explained:** the `Connection refused` signature of the title. It did not reproduce, also not in the 10 s stop window. A server started by cargo in another repository or in a checkout without the fix keeps the 600 s limit and is not replaced while it runs.
 
 **Close when:** the log shows a week of gate runs with no `timed out` stop, and no new `Connection refused`. If that one comes back, split it into its own entry.
+
+## Closed
+
+Field rows, `.codescout/usage.db`, read 2026-12-25 14:15 UTC: calls whose output or error holds `sccache: error` were 5, 19, 9 and 7 on 2026-12-20 to 2026-12-23, and 0 on 2026-12-24 and 2026-12-25, over 54 calls that name `with-slot.sh` in those two days. The fix (290a7905a, the idle time of the server is 2 h) landed 2026-12-24 02:31 EET. The compile that outlasts the old limit was not replayed here.

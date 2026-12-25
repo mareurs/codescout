@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: edit_code insert in Rust fails when rust-analyzer is absent, and its hint talks about a Kotlin LSP lock
+closed: 2026-12-25
 created: 2026-12-22
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-22 inbox created codescout:573f11e1-9f1a-4d45-b171-51872b6604e4'
 - '2026-12-24 inbox -> fixing codescout:aec19e33-e2e1-4e25-8ae3-886f5f6c76cb'
+- '2026-12-25 fixing -> fixed-verified codescout:f42df70a-0593-4712-9136-c96c5b3e4928'
 session: 573f11e1-9f1a-4d45-b171-51872b6604e4
 severity: low
-status_since: 2026-12-24
+status_since: 2026-12-25
 tool: edit_code
 ---
 
@@ -33,3 +35,7 @@ tool: edit_code
 **The code half, fixed 2026-12-24:** `b37058167` (patch-id `416c553a8fcb9e0e8c27a87a92efac71c4ae149c`), on local `experiments`, not in the installed binary yet. Only Kotlin gets the lock advice, and the error prints its whole cause. Test: `the_direct_fallback_refusal_shows_the_cause_and_the_kotlin_lock_for_kotlin_only`; it fails when the cause chain is cut.
 
 **Close when:** after the next `./scripts/rb.sh`, a server with no `rust-analyzer` on PATH answers with the "not found on PATH" hint and no Kotlin text.
+
+## Closed
+
+Replayed 2026-12-25 on the installed build d1ecb398c (holds b37058167): `codescout start` over stdio with `PATH=/usr/bin:/bin` on a throwaway crate, then `edit_code` insert in `src/lib.rs`. The answer names the cause (`failed to spawn LSP server: rust-analyzer ... No such file or directory`) and the hint `The language server rust-analyzer was not found on PATH`. It holds no Kotlin text. In `usage.db`, no `mux_startup_fail` row since 2026-12-24.

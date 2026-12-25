@@ -56,6 +56,8 @@
 //!   `Edit`/`Write`/`Bash` reach no tool here. Measured: 8 of 72 sessions run cargo
 //!   entirely through `Bash`.
 //! * **Rust only.** The trigger is `.rs` + `cargo check`.
+//! * **Two checkouts can each run a check at the same time.** The cargo lock that a check looks
+//!   at is the one of its own `target/`.
 //! * A **deliberate mutation** trips this, and mutation runs are routine in this repo.
 //!   `CODESCOUT_NO_BUILD_CHECK=1` is the escape.
 //! * **`check`, not `test` — and this is the one ceiling the header above used to present
@@ -72,8 +74,9 @@
 //!   never opens this file still sees the notice
 //!   (`docs/issues/archive/2026-09-08-the-author-of-a-tree-reddening-write-is-the-one-party-never-told.md`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Set to any non-empty value to suppress the check entirely. Mirrors
@@ -174,7 +177,8 @@ pub(crate) struct LiveSession {
     pub cwd: Option<PathBuf>,
 }
 
-/// Everything this session knows about its own build health, in one lock.
+/// Everything this session knows about its own build health in one checkout, in one lock
+/// ([`BuildChecks`] holds one for each checkout).
 ///
 /// Per-session because the codescout server process is per-session — so no disk state,
 /// no per-sid record, and nothing to garbage-collect. `Default` is the whole
@@ -187,8 +191,9 @@ pub(crate) struct SessionBuildState {
     pub state: BuildCheckState,
     /// When the last check started, for [`debounce_elapsed`].
     pub last_started: Option<Instant>,
-    /// A write arrived when no check could start — set by [`Self::defer`], drained by
-    /// [`Self::drain_pending`].
+    /// A write arrived when no check could start — set by [`Self::defer`]. The running check
+    /// drains it when it ends; with no check running, [`deferred_edits`] does when the
+    /// debounce window closes.
     ///
     /// **Without this the repair is the write most likely to be lost.** [`Self::may_start`]
     /// is false for the whole duration of a running check (~7 s for the `--all-targets`
@@ -235,15 +240,34 @@ impl SessionBuildState {
     /// rather than reusing the caller's clone, because the whole point is that the set
     /// grew after that clone was taken.
     ///
-    /// Called only where a check has just finished, which is the one moment
-    /// [`Self::may_start`] would refuse and no later write is guaranteed to arrive.
+    /// Called where a check has just finished and where the debounce window has just closed:
+    /// the two moments when no later write is guaranteed to arrive.
     pub(crate) fn drain_pending(&mut self, now: Instant) -> Option<HashSet<PathBuf>> {
         if !std::mem::take(&mut self.pending) {
             return None;
         }
+        Some(self.begin(now))
+    }
+
+    /// Mark a check as started at `now` and return the edits it covers.
+    ///
+    /// Every edit so far is in that set, so a deferral recorded before this moment is
+    /// answered by this check and is cleared.
+    pub(crate) fn begin(&mut self, now: Instant) -> HashSet<PathBuf> {
         self.state = BuildCheckState::Running;
         self.last_started = Some(now);
-        Some(self.edits.clone())
+        self.pending = false;
+        self.edits.clone()
+    }
+
+    /// How long a deferred write still has to wait for its check, or `None` when nothing
+    /// waits: no write was deferred, or a running check will drain it when it ends.
+    pub(crate) fn replay_wait(&self, now: Instant, window: Duration) -> Option<Duration> {
+        if !self.pending || matches!(self.state, BuildCheckState::Running) {
+            return None;
+        }
+        let open_for = self.last_started.map(|t| now.duration_since(t));
+        Some(open_for.map_or(Duration::ZERO, |t| window.saturating_sub(t)))
     }
 }
 
@@ -504,7 +528,7 @@ pub(crate) fn live_sessions() -> Vec<LiveSession> {
 /// The synchronous decision half of [`on_source_write`]: does this write start a check,
 /// and over what.
 ///
-/// Split out, and takes `env` and `now` rather than reading them, for exactly the reason
+/// Split out, and takes `shared`, `env` and `now` rather than reading them, for exactly the reason
 /// [`run_once`] does — this module's header forbids `EnvGuard`
 /// (`docs/conventions/test-env-isolation.md` marks it NOT VIABLE), so a branch that reads
 /// the environment is a branch no test can drive. Every gate below was unreachable from a
@@ -516,8 +540,8 @@ pub(crate) fn live_sessions() -> Vec<LiveSession> {
 /// `docs/issues/archive/2026-09-14-the-compile-advisory-reports-a-cached-failure-as-current-state.md`.
 pub(crate) fn decide_start(
     st: &mut SessionBuildState,
-    root: &Path,
     path: &Path,
+    shared: impl FnOnce() -> bool,
     env: &BuildCheckEnv,
     now: Instant,
 ) -> Option<HashSet<PathBuf>> {
@@ -544,41 +568,101 @@ pub(crate) fn decide_start(
     }
     // Only reached when a check is actually about to start, so the enumeration — which
     // reads several JSON files — stays off the hot path of an ordinary edit.
-    if !checkout_is_shared(&live_sessions(), root) {
+    if !shared() {
         st.state = BuildCheckState::Skipped(SkipReason::NotShared);
         return None;
     }
-    st.state = BuildCheckState::Running;
-    st.last_started = Some(now);
-    Some(st.edits.clone())
+    Some(st.begin(now))
 }
 
 /// Called by a write tool after it successfully writes a source file.
 ///
 /// Cheap gates first, in the order that costs least — the same staging discipline
 /// `attribute-red.py` uses, and for the same reason: the common case must stay free.
-/// A non-Rust write, an unshared checkout, or a debounced burst all return without
-/// spawning anything.
+/// A non-Rust write or an unshared checkout returns without spawning anything. A debounced
+/// burst spawns one task, which sleeps for the rest of the window.
 pub(crate) fn on_source_write(
     slot: &std::sync::Arc<std::sync::Mutex<SessionBuildState>>,
     root: &Path,
     path: &Path,
 ) {
-    let env = BuildCheckEnv::from_env();
-    let edits = {
-        let Ok(mut st) = slot.lock() else { return };
-        let Some(e) = decide_start(&mut st, root, path, &env, Instant::now()) else {
-            return;
+    source_written(
+        slot,
+        root,
+        path,
+        BuildCheckEnv::from_env(),
+        |root| checkout_is_shared(&live_sessions(), root),
+        |root, edits, env| async move { run_once(&root, &edits, &env).await },
+    );
+}
+
+/// Wait until the debounce window closes and take the write it refused, or `None` when a
+/// check that started meanwhile has taken it or the checkout is no longer shared.
+///
+/// A check can start and end during the sleep, which opens a new window, so the wait is
+/// computed again after each sleep.
+async fn deferred_edits(
+    slot: &std::sync::Mutex<SessionBuildState>,
+    window: Duration,
+    shared: impl Fn() -> bool,
+) -> Option<HashSet<PathBuf>> {
+    loop {
+        let wait = {
+            let mut st = slot.lock().ok()?;
+            let now = Instant::now();
+            let wait = st.replay_wait(now, window)?;
+            if wait.is_zero() {
+                if !shared() {
+                    st.pending = false;
+                    st.state = BuildCheckState::Skipped(SkipReason::NotShared);
+                    return None;
+                }
+                return st.drain_pending(now);
+            }
+            wait
         };
-        e
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// [`on_source_write`] with its environment, its sharing gate and its check as arguments.
+fn source_written<S, F, Fut>(
+    slot: &std::sync::Arc<std::sync::Mutex<SessionBuildState>>,
+    root: &Path,
+    path: &Path,
+    env: BuildCheckEnv,
+    shared: S,
+    run: F,
+) where
+    S: Fn(&Path) -> bool + Send + Sync + 'static,
+    F: Fn(PathBuf, HashSet<PathBuf>, BuildCheckEnv) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = BuildCheckState> + Send,
+{
+    let started = {
+        let Ok(mut st) = slot.lock() else { return };
+        let already_waiting = st.pending;
+        let now = Instant::now();
+        let started = decide_start(&mut st, path, || shared(root), &env, now);
+        // One task per window: a write that was already deferred has its task, and a write
+        // refused by a running check is drained by that check.
+        if started.is_none() && (already_waiting || st.replay_wait(now, env.debounce).is_none()) {
+            return;
+        }
+        started
     };
 
     let slot = slot.clone();
     let root = root.to_path_buf();
     tokio::spawn(async move {
-        let mut edits = edits;
+        let mut edits = match started {
+            Some(e) => e,
+            None => match deferred_edits(&slot, env.debounce, || shared(&root)).await {
+                Some(e) => e,
+                None => return,
+            },
+        };
         loop {
-            let outcome = run_once(&root, &edits, &env).await;
+            let outcome = run(root.clone(), edits, env.clone()).await;
             // Scoped so the guard is dropped before the next `await` — a `MutexGuard` held
             // across one would make this future non-`Send` and stall the next writer.
             let next = {
@@ -599,12 +683,27 @@ pub(crate) fn on_source_write(
     });
 }
 
-/// The notice to append to this tool response, if the author has an unreported break.
-pub(crate) fn pending_notice(
-    slot: &std::sync::Arc<std::sync::Mutex<SessionBuildState>>,
-) -> Option<String> {
-    let mut st = slot.lock().ok()?;
-    take_notice(&mut st.state)
+/// The state of each checkout that this session writes, by its root. A session can write in a
+/// second checkout with the `workspace` argument, and a check of one says nothing of the other.
+#[derive(Default)]
+pub(crate) struct BuildChecks(Mutex<BTreeMap<PathBuf, Arc<Mutex<SessionBuildState>>>>);
+
+impl BuildChecks {
+    pub(crate) fn of(&self, root: &Path) -> Arc<Mutex<SessionBuildState>> {
+        let mut by_root = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        by_root.entry(canonical(root)).or_default().clone()
+    }
+
+    /// One notice to append to this tool response, if the author has an unreported break. Its
+    /// paths are relative and the session's project can be another checkout, so it names its own.
+    pub(crate) fn pending_notice(&self) -> Option<String> {
+        // A copy: a write that waits for `of` must not wait for a state that is in use.
+        let checks = self.0.lock().ok()?.clone();
+        checks.iter().find_map(|(root, slot)| {
+            let notice = take_notice(&mut slot.lock().ok()?.state)?;
+            Some(format!("{notice}\nCheckout: {}", root.display()))
+        })
+    }
 }
 
 /// The notice to show on this tool response, if any — and mark it delivered so the next
@@ -1166,8 +1265,8 @@ mod tests {
 
         let started = decide_start(
             &mut st,
-            Path::new("/w"),
             Path::new("/w/repair.rs"),
+            || true,
             &test_env(),
             Instant::now(),
         );
@@ -1199,21 +1298,261 @@ mod tests {
         let env = test_env();
         assert!(st.may_start(Instant::now(), env.debounce));
 
-        // `decide_start` consults `checkout_is_shared` past this point, which reads the
-        // session registry, so the outcome here depends on the machine. The assertion is
-        // on `pending` alone — true on either branch, and the only thing this test claims.
-        let _ = decide_start(
+        let started = decide_start(
             &mut st,
-            Path::new("/w"),
             Path::new("/w/first.rs"),
+            || true,
             &env,
             Instant::now(),
         );
 
+        assert!(started.is_some());
         assert!(
             !st.pending,
             "nothing was refused, so nothing may be queued for replay"
         );
+    }
+
+    // ---- one state for each checkout ----
+
+    /// A write in a second checkout is checked there, also while the window of the first is open.
+    #[tokio::test]
+    async fn a_write_in_a_second_checkout_is_checked_there() {
+        let checks = BuildChecks::default();
+        let roots = Arc::new(Mutex::new(Vec::new()));
+        for root in ["/a", "/b"] {
+            let roots = roots.clone();
+            source_written(
+                &checks.of(Path::new(root)),
+                Path::new(root),
+                &Path::new(root).join("lib.rs"),
+                test_env(),
+                |_| true,
+                move |root, edits, _| {
+                    roots.lock().unwrap().push((root, edits));
+                    async {
+                        BuildCheckState::Done {
+                            my_break: None,
+                            delivered: false,
+                        }
+                    }
+                },
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let checked = roots.lock().unwrap();
+        for root in ["/a", "/b"] {
+            let edits = HashSet::from([canonical(&Path::new(root).join("lib.rs"))]);
+            assert!(
+                checked.contains(&(PathBuf::from(root), edits)),
+                "{checked:?}"
+            );
+        }
+        assert_eq!(checked.len(), 2);
+    }
+
+    /// The session's project can be another checkout than the one it wrote in.
+    #[test]
+    fn a_notice_names_its_checkout_also_when_it_is_the_only_one() {
+        let checks = BuildChecks::default();
+        checks.of(Path::new("/b")).lock().unwrap().state = BuildCheckState::Done {
+            my_break: Some("  src/lib.rs:1  broken".to_owned()),
+            delivered: false,
+        };
+        let notice = checks.pending_notice().unwrap();
+        assert!(notice.contains("Checkout: /b"), "{notice}");
+    }
+
+    #[test]
+    fn each_checkout_gives_its_own_notice_once_and_names_itself() {
+        let checks = BuildChecks::default();
+        for root in ["/a", "/b"] {
+            checks.of(Path::new(root)).lock().unwrap().state = BuildCheckState::Done {
+                my_break: Some(format!("  src/lib.rs:1  broken in {root}")),
+                delivered: false,
+            };
+        }
+        for root in ["/a", "/b"] {
+            let notice = checks.pending_notice().unwrap();
+            assert!(notice.contains(&format!("broken in {root}")), "{notice}");
+            assert!(notice.contains(&format!("Checkout: {root}")), "{notice}");
+        }
+        assert_eq!(checks.pending_notice(), None);
+    }
+
+    // ---- the replay of a write the debounce window refused ----
+
+    fn finished_check(started: Instant) -> SessionBuildState {
+        SessionBuildState {
+            state: BuildCheckState::Done {
+                my_break: None,
+                delivered: false,
+            },
+            last_started: Some(started),
+            ..Default::default()
+        }
+    }
+
+    /// Only a deferred write that no running check will drain has a wait of its own.
+    #[test]
+    fn a_deferred_write_waits_for_the_rest_of_the_window_only_when_no_check_runs() {
+        let window = Duration::from_millis(1500);
+        let started = Instant::now();
+        let now = started + Duration::from_millis(400);
+        let mut st = finished_check(started);
+        assert_eq!(st.replay_wait(now, window), None, "nothing was deferred");
+        st.defer();
+        assert_eq!(
+            st.replay_wait(now, window),
+            Some(Duration::from_millis(1100))
+        );
+        assert_eq!(
+            st.replay_wait(started + window * 2, window),
+            Some(Duration::ZERO),
+            "past the window the replay is due at once"
+        );
+        st.state = BuildCheckState::Running;
+        assert_eq!(
+            st.replay_wait(now, window),
+            None,
+            "the running check drains it; a second replay would be a second check"
+        );
+    }
+
+    /// A check that starts reads every edit so far, so an older deferral is answered by it.
+    #[test]
+    fn a_check_that_starts_takes_the_deferred_write_with_it() {
+        let mut st = finished_check(Instant::now());
+        st.note_write(Path::new("/w/a.rs"));
+        st.defer();
+        let edits = st.begin(Instant::now());
+        assert!(edits.contains(&canonical(Path::new("/w/a.rs"))));
+        assert!(
+            !st.pending,
+            "a kept deferral would run the same check twice"
+        );
+        assert_eq!(st.state, BuildCheckState::Running);
+    }
+
+    type Runs = std::sync::Arc<std::sync::Mutex<Vec<(Instant, HashSet<PathBuf>)>>>;
+
+    /// Drive the production path of a write with a recorded check in place of cargo.
+    fn write_with_recorder(
+        slot: &std::sync::Arc<std::sync::Mutex<SessionBuildState>>,
+        path: &str,
+        window: Duration,
+        shared: bool,
+        runs: &Runs,
+    ) {
+        let env = BuildCheckEnv {
+            debounce: window,
+            ..test_env()
+        };
+        let runs = runs.clone();
+        source_written(
+            slot,
+            Path::new("/w"),
+            Path::new(path),
+            env,
+            move |_| shared,
+            move |_, edits, _| {
+                runs.lock().unwrap().push((Instant::now(), edits));
+                async {
+                    BuildCheckState::Done {
+                        my_break: None,
+                        delivered: false,
+                    }
+                }
+            },
+        );
+    }
+
+    /// THE REGRESSION. A check has ended and its debounce window is still open: the write is
+    /// deferred, and no running check is there to drain it.
+    #[tokio::test]
+    async fn a_burst_after_a_finished_check_is_checked_once_when_the_window_closes() {
+        let window = Duration::from_millis(500);
+        let started = Instant::now();
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(finished_check(started)));
+        let runs = Runs::default();
+        write_with_recorder(&slot, "/w/one.rs", window, true, &runs);
+        write_with_recorder(&slot, "/w/two.rs", window, true, &runs);
+        assert!(runs.lock().unwrap().is_empty(), "the window is still open");
+
+        tokio::time::sleep(window * 3).await;
+
+        let runs = runs.lock().unwrap();
+        assert_eq!(
+            runs.len(),
+            1,
+            "one check for the burst, not zero and not two"
+        );
+        assert!(runs[0].0.duration_since(started) >= window);
+        for file in ["/w/one.rs", "/w/two.rs"] {
+            assert!(runs[0].1.contains(&canonical(Path::new(file))), "{file}");
+        }
+        let st = slot.lock().unwrap();
+        assert!(!st.pending);
+        assert!(matches!(st.state, BuildCheckState::Done { .. }));
+    }
+
+    /// A check that started while the timer slept owns the deferral. Without the second look
+    /// the timer would start a second cargo beside it.
+    #[tokio::test]
+    async fn a_timer_that_wakes_during_a_running_check_leaves_the_deferral_to_it() {
+        let window = Duration::from_millis(100);
+        let slot = std::sync::Mutex::new(finished_check(Instant::now()));
+        slot.lock().unwrap().defer();
+        let timer = deferred_edits(&slot, window, || true);
+        let check = async {
+            tokio::time::sleep(window / 4).await;
+            let mut st = slot.lock().unwrap();
+            st.begin(Instant::now());
+            st.defer();
+        };
+        let (taken, ()) = tokio::join!(timer, check);
+        assert_eq!(taken, None);
+        let st = slot.lock().unwrap();
+        assert_eq!(st.state, BuildCheckState::Running);
+        assert!(st.pending, "the running check still has to drain it");
+    }
+
+    /// A write that starts a check at once, and one that lands while that check runs: the
+    /// second is checked when the first check ends.
+    #[tokio::test]
+    async fn a_write_during_a_check_is_checked_when_that_check_ends() {
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(SessionBuildState::default()));
+        let runs = Runs::default();
+        write_with_recorder(&slot, "/w/one.rs", test_env().debounce, true, &runs);
+        assert_eq!(slot.lock().unwrap().state, BuildCheckState::Running);
+        write_with_recorder(&slot, "/w/two.rs", test_env().debounce, true, &runs);
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let runs = runs.lock().unwrap();
+        assert_eq!(runs.len(), 2);
+        assert!(runs[1].1.contains(&canonical(Path::new("/w/two.rs"))));
+        assert!(matches!(
+            slot.lock().unwrap().state,
+            BuildCheckState::Done { .. }
+        ));
+    }
+
+    /// The peer may have left while the window was open. The gate of a first write holds here too.
+    #[tokio::test]
+    async fn a_deferred_write_starts_no_check_when_the_checkout_is_no_longer_shared() {
+        let window = Duration::from_millis(50);
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(finished_check(Instant::now())));
+        let runs = Runs::default();
+        write_with_recorder(&slot, "/w/one.rs", window, false, &runs);
+
+        tokio::time::sleep(window * 6).await;
+
+        assert!(runs.lock().unwrap().is_empty());
+        let st = slot.lock().unwrap();
+        assert!(!st.pending);
+        assert_eq!(st.state, BuildCheckState::Skipped(SkipReason::NotShared));
     }
 
     /// A non-Rust write defers nothing either — the cheapest gate must stay first.
@@ -1227,8 +1566,8 @@ mod tests {
 
         let started = decide_start(
             &mut st,
-            Path::new("/w"),
             Path::new("/w/notes.md"),
+            || true,
             &test_env(),
             Instant::now(),
         );
