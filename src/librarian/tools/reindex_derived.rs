@@ -333,7 +333,8 @@ pub enum WhenBusy {
 /// What the embed loop does when the embedder does not answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OnDeadEmbedder {
-    /// Try every pending chunk and name each failure: an explicit `reindex`.
+    /// Go through every batch and name each chunk that got no vector: an explicit `reindex`. After a
+    /// failed probe the rest of that batch is named and not sent.
     TryAll,
     /// Stop at a failed dimension probe, or at a batch with no vector when the embedder does not
     /// answer a probe either: a sync that nobody watches would hold the vectors lock for the retries
@@ -429,6 +430,7 @@ async fn embed_with_lock(
             .collect();
         // `reembed=true` skips the cache read; the fresh vector still refreshes the row.
         let batch_results = svc.embed_artifacts_batch_cached(&inputs, !reembed).await;
+        let errors_before = report.errors.len();
         for (item, embedded) in window.iter().zip(batch_results) {
             let CachedEmbed {
                 vector, from_cache, ..
@@ -442,7 +444,10 @@ async fn embed_with_lock(
             // Per item processed, failed ones included.
             done = done.saturating_add(1);
         }
-        embedder_dead = stop_when_dead && unwritten.is_empty() && !svc.answers().await;
+        // A vector from the cache says nothing about the embedder.
+        let failed = report.errors.len() > errors_before;
+        let made_one = unwritten.iter().any(|(_, _, from_cache)| !from_cache);
+        embedder_dead = stop_when_dead && failed && !made_one && !svc.answers().await;
         let refused = flush_batch(
             store.as_ref(),
             &mut sidecar,
@@ -478,11 +483,14 @@ async fn embed_with_lock(
     }
     let left = todo.len() - (report.embedded + report.from_cache).min(todo.len());
     if embedder_dead && left > 0 {
-        // First, for the same reason as above.
+        // First, for the same reason as above, and with the cause: an embedder that refuses the key
+        // or does not know the model ends here too.
+        let cause = report.errors.last().cloned().unwrap_or_default();
         report.errors.insert(
             0,
             format!(
-                "the embedder does not answer: stopped, and {left} chunk(s) wait for the next sync"
+                "the embedder gives no vectors: stopped, and {left} chunk(s) wait for the next \
+                 sync; the last error: {cause}"
             ),
         );
     }
@@ -2795,6 +2803,11 @@ mod tests {
                 "{:?}",
                 down.errors[0]
             );
+            assert!(
+                down.errors[0].contains("is set to fail"),
+                "names the cause: {:?}",
+                down.errors[0]
+            );
             assert!(all_markers_of(&fx.root, IN_MEMORY).is_empty());
 
             emb.set_failing(false);
@@ -2808,6 +2821,38 @@ mod tests {
             assert_eq!(up.embedded, up.chunks, "{up:?}");
             assert!(up.errors.is_empty(), "{up:?}");
         }
+    }
+
+    // mutation: take a vector from the cache for a sign that the embedder answers.
+    #[tokio::test]
+    async fn a_cached_vector_does_not_hide_that_the_embedder_is_down() {
+        let emb = CountingEmbedder::new(8);
+        let fx = dim_fx_emb(Arc::new(InMemoryDerivedStore::new()), emb.clone(), 2);
+        let project = plain(&fx.root);
+        let svc = fx.ctx.embedding.as_ref().unwrap();
+        run_incremental(&fx.ctx, &project, svc, WhenBusy::Skip)
+            .await
+            .unwrap();
+        // The vectors of the first entries are in the cache only, and more than two batches are new.
+        std::fs::remove_file(vectors::vectors_in(&fx.root)).unwrap();
+        std::fs::write(fx.root.join("docs/ledger.md"), ledger(3 * UPSERT_BATCH)).unwrap();
+        emb.set_failing(true);
+        let before = emb.embed_calls();
+
+        let report = match run_incremental(&fx.ctx, &project, svc, WhenBusy::Skip)
+            .await
+            .unwrap()
+        {
+            AutoDerivedSyncOutcome::Ran(r) => r,
+            other => panic!("expected Ran, got {other:?}"),
+        };
+
+        assert!(report.from_cache > 0, "precondition: {report:?}");
+        assert_eq!(
+            emb.embed_calls() - before,
+            3,
+            "the first group, the probe after it and that of the batch"
+        );
     }
 
     // mutation: stop at a batch with no vector and ask the embedder nothing.

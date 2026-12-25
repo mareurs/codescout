@@ -18,8 +18,10 @@ pub(crate) const MAX_EMBED_BATCH: usize = 16;
 pub(crate) const MAX_EMBED_BATCH_CHARS: usize = 12_000;
 
 /// How long [`EmbeddingService::answers`] waits. A request has its own retries and timeouts, which
-/// add up to minutes; an embedder that needs longer than this for a few words is not answering.
-const PROBE_LIMIT: Duration = Duration::from_secs(60);
+/// add up to minutes. The limit is above the time of one full batch on a CPU, because the probe can
+/// wait at the server behind a batch that it still works on.
+// cap-class: NOT_A_CAP — a wait for one probe; it shortens no result
+const PROBE_LIMIT: Duration = Duration::from_secs(180);
 
 /// Holds the error after which the embedder did not answer a probe either; unset while it answers.
 type Gone = OnceLock<String>;
