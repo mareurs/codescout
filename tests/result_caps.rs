@@ -1446,7 +1446,7 @@ fn truncation_sites_reach_the_real_corpus() {
 
     // `.next().await` on a stream is iteration, not capping — this
     // real drain site must never be reported.
-    let (file, line) = ("src/librarian/tools/reindex_derived.rs", 391usize);
+    let (file, line) = ("src/librarian/embedding.rs", 430usize);
     // The pin is a bare line number: assert it still names the drain, so a moved line fails here
     // with a message about the pin rather than passing for the wrong reason.
     let drain_src = std::fs::read_to_string(repo_root().join(file))

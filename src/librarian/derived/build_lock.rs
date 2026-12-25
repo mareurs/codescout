@@ -18,7 +18,10 @@ use std::time::{Duration, Instant};
 
 use fs4::fs_std::FileExt;
 
-use super::guard::{refuse_unsafe_build_lock_path, BUILD_LOCK_NAME};
+use super::guard::{
+    refuse_unsafe_build_lock_path, refuse_unsafe_vectors_lock_path,
+    refuse_vectors_lock_unless_ignored, BUILD_LOCK_NAME, VECTORS_LOCK_NAME,
+};
 
 /// How long a process waits for another one's build: the tool timeout, after which a call is
 /// answered with an error whatever it was doing.
@@ -113,6 +116,89 @@ fn lock_at(path: &Path, wait: Duration) -> Option<(BuildLock, Option<u64>)> {
 fn is_contended(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::WouldBlock
         || e.raw_os_error() == fs4::lock_contended_error().raw_os_error()
+}
+
+/// The held single-flight lock for derived vector reindexing; released on drop, and by the kernel
+/// if the process dies.
+#[derive(Debug)]
+pub(crate) struct VectorsLock {
+    file: std::fs::File,
+}
+
+impl Drop for VectorsLock {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.file);
+    }
+}
+
+/// Outcome of [`try_acquire_vectors_lock`]: acquired, already held by another process, or
+/// unavailable (unsafe path or filesystem error).
+#[derive(Debug)]
+pub(crate) enum VectorsLockAttempt {
+    Acquired(VectorsLock),
+    Contended,
+    Unavailable(String),
+}
+
+/// Take the derived-vectors lock of the checkout at `root` (canonical; `repo` is its repository),
+/// waiting up to `wait` for another holder to finish.
+///
+/// Pass `Duration::ZERO` to probe without waiting (for background/opportunistic callers that skip
+/// silently when busy), or a short timeout for explicit `reindex` calls that fail with a clear
+/// contention error when another vector reindex is already running.
+pub(crate) fn try_acquire_vectors_lock(
+    repo: &git2::Repository,
+    root: &Path,
+    wait: Duration,
+) -> VectorsLockAttempt {
+    if let Err(e) = refuse_unsafe_vectors_lock_path(repo, root) {
+        return VectorsLockAttempt::Unavailable(e.to_string());
+    }
+    if let Err(e) = refuse_vectors_lock_unless_ignored(repo) {
+        return VectorsLockAttempt::Unavailable(e.to_string());
+    }
+    if let Err(e) = std::fs::create_dir_all(root.join(".codescout")) {
+        return VectorsLockAttempt::Unavailable(format!(
+            ".codescout directory cannot be created: {}",
+            e.kind()
+        ));
+    }
+    try_acquire_vectors_lock_at(&root.join(VECTORS_LOCK_NAME), wait)
+}
+
+fn try_acquire_vectors_lock_at(path: &Path, wait: Duration) -> VectorsLockAttempt {
+    let file = match std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) => {
+            return VectorsLockAttempt::Unavailable(format!(
+                "the vectors lock file cannot be opened: {}",
+                e.kind()
+            ));
+        }
+    };
+    let started = Instant::now();
+    loop {
+        match file.try_lock_exclusive() {
+            Ok(()) => return VectorsLockAttempt::Acquired(VectorsLock { file }),
+            Err(e) if is_contended(&e) => {
+                if started.elapsed() >= wait {
+                    return VectorsLockAttempt::Contended;
+                }
+                std::thread::sleep(POLL);
+            }
+            Err(e) => {
+                return VectorsLockAttempt::Unavailable(format!(
+                    "the vectors lock failed: {}",
+                    e.kind()
+                ));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -251,6 +337,102 @@ mod tests {
         assert!(
             BUILD_LOCK_NAME.starts_with(glob_prefix),
             "{BUILD_LOCK_NAME}"
+        );
+        assert!(
+            VECTORS_LOCK_NAME.starts_with(glob_prefix),
+            "{VECTORS_LOCK_NAME}"
+        );
+    }
+
+    #[test]
+    fn vectors_lock_contends_immediately_with_zero_wait_and_acquires_after_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("derived.db.vectors.lock");
+
+        let holder = match try_acquire_vectors_lock_at(&path, Duration::ZERO) {
+            VectorsLockAttempt::Acquired(lock) => lock,
+            other => panic!("free vectors lock should be acquired, got {other:?}"),
+        };
+
+        let started = Instant::now();
+        let second = try_acquire_vectors_lock_at(&path, Duration::ZERO);
+        assert!(
+            matches!(second, VectorsLockAttempt::Contended),
+            "held lock must report Contended, got {second:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "Duration::ZERO wait must not sleep: {:?}",
+            started.elapsed()
+        );
+
+        let waiter_path = path.clone();
+        let waiter = std::thread::spawn(move || {
+            matches!(
+                try_acquire_vectors_lock_at(&waiter_path, Duration::from_secs(5)),
+                VectorsLockAttempt::Acquired(_)
+            )
+        });
+        std::thread::sleep(Duration::from_millis(80));
+        drop(holder);
+
+        assert!(
+            waiter.join().unwrap(),
+            "waiter must acquire vectors lock once holder drops it"
+        );
+    }
+
+    #[test]
+    fn vectors_lock_unavailable_when_parent_directory_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("no-such-dir")
+            .join("derived.db.vectors.lock");
+        assert!(matches!(
+            try_acquire_vectors_lock_at(&path, Duration::ZERO),
+            VectorsLockAttempt::Unavailable(_)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_vectors_lock_name_is_unavailable_and_creates_nothing() {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        let ignore = format!("{IGNORE_LINE}\n");
+        committed_checkout(&root, &[(".gitignore", ignore.as_str())]);
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        let outside = tmp.path().join("outside");
+        std::os::unix::fs::symlink(&outside, root.join(VECTORS_LOCK_NAME)).unwrap();
+        let repo = git2::Repository::open(&root).unwrap();
+
+        assert!(matches!(
+            try_acquire_vectors_lock(&repo, &root, Duration::ZERO),
+            VectorsLockAttempt::Unavailable(_)
+        ));
+        assert!(!outside.exists(), "nothing was created through the link");
+    }
+
+    #[test]
+    fn vectors_lock_refuses_unignored_checkout_without_creating_files() {
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        committed_checkout(&root, &[("README.md", "# hi\n")]);
+        let repo = git2::Repository::open(&root).unwrap();
+
+        assert!(matches!(
+            try_acquire_vectors_lock(&repo, &root, Duration::ZERO),
+            VectorsLockAttempt::Unavailable(_)
+        ));
+        assert!(
+            !root.join(".codescout").exists(),
+            "must not create .codescout or lock file in an un-ignored checkout"
         );
     }
 }

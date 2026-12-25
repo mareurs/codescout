@@ -18,9 +18,10 @@ use tempfile::TempDir;
 const ARTIFACT_COUNT: usize = 70;
 
 /// An embedder that records how many `embed` calls overlap. Each call yields to the scheduler a
-/// number of times that shrinks with the artifact's index, so a later artifact can finish before
-/// an earlier one: completion order differs from submission order, and a result filed under the
-/// wrong chunk shows up as a wrong vector.
+/// number of times that shrinks with the batch's first artifact index, so a later batch can finish
+/// before an earlier one: completion order differs from submission order, and a result filed under
+/// the wrong chunk shows up as a wrong vector. Any batch containing `spec-03.md` fails so the
+/// batched embedder's per-item fallback is exercised too, leaving only `spec-03.md` failed.
 #[derive(Default)]
 struct ConcurrentEmbedder {
     active: AtomicUsize,
@@ -38,17 +39,25 @@ impl Embedder for ConcurrentEmbedder {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(active, Ordering::SeqCst);
-        let index = (0..ARTIFACT_COUNT)
-            .find(|index| texts[0].contains(&format!("spec-{index:02}.md")))
-            .unwrap();
-        for _ in 0..(ARTIFACT_COUNT - index) {
+        let indices: Vec<usize> = texts
+            .iter()
+            .map(|text| {
+                (0..ARTIFACT_COUNT)
+                    .find(|index| text.contains(&format!("spec-{index:02}.md")))
+                    .unwrap()
+            })
+            .collect();
+        for _ in 0..(ARTIFACT_COUNT - indices[0]) {
             tokio::task::yield_now().await;
         }
         self.active.fetch_sub(1, Ordering::SeqCst);
-        if index == 3 {
+        if indices.contains(&3) {
             anyhow::bail!("one remote request failed");
         }
-        Ok(vec![vec![1.0, index as f32, 0.0, 0.0]])
+        Ok(indices
+            .into_iter()
+            .map(|index| vec![1.0, index as f32, 0.0, 0.0])
+            .collect())
     }
 }
 
@@ -166,11 +175,12 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
     let temp = TempDir::new().unwrap();
     let root = std::fs::canonicalize(temp.path()).unwrap();
     std::fs::create_dir_all(root.join("docs/specs")).unwrap();
+    let body = "word ".repeat(300);
     for index in 0..ARTIFACT_COUNT {
         let name = format!("spec-{index:02}.md");
         std::fs::write(
             root.join("docs/specs").join(&name),
-            format!("# {name}\nbody\n"),
+            format!("# {name}\n{body}\n"),
         )
         .unwrap();
     }
@@ -213,7 +223,11 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
 
     assert_eq!(embedder.peak.load(Ordering::SeqCst), expected_peak);
     assert_eq!(embedder.active.load(Ordering::SeqCst), 0);
-    assert_eq!(embedder.calls.load(Ordering::SeqCst), 70);
+    let calls = embedder.calls.load(Ordering::SeqCst);
+    assert!(
+        calls < ARTIFACT_COUNT,
+        "short chunks must be batched into fewer embed() calls than chunks: calls={calls}"
+    );
     let derived = &result["derived_embed"];
     assert_eq!(derived["chunks"], 70, "{result}");
     assert_eq!(derived["embedded"], 69, "{result}");

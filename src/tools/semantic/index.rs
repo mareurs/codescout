@@ -714,7 +714,7 @@ fn integrity_verdict(
 /// **What this tool actually verifies is two lanes, not the index.** It opens
 /// `code_chunks` for the project and the shared memory store, and nothing else.
 /// The librarian's artifact chunk vectors live in a *separate* per-project
-/// store (`artifact_chunks_<base>_<hash>` on Qdrant, or the sqlite-vec
+/// store (`derived_chunks_<base>_<hash>` on Qdrant, or the sqlite-vec
 /// `chunk_vec` sidecar escape hatch) which this tool never constructs — the core
 /// `ToolContext` carries no catalog and no artifact store, so it cannot.
 ///
@@ -725,7 +725,15 @@ fn integrity_verdict(
 /// never been built there. Every field was accurate. The sentence was the
 /// defect, and it was quoted back as evidence the catalog was fully restored.
 fn complete_hint(collection: &str) -> String {
-    format!("Index is level with HEAD and covers every eligible file in `{collection}`, plus the shared memory store. NOT covered: the librarian's artifact vectors, which live in a separate per-project store this tool never opens and can be wholly absent while every field above reads clean. Check that lane separately — `doc(action=\"find\", semantic=\"…\")` returning results is the cheapest positive test; `librarian(action=\"reindex\", reembed=true)` builds it.")
+    format!(
+        "Index is level with HEAD and covers every eligible file in `{collection}`, plus the \
+         shared memory store. NOT covered: the librarian's artifact vectors, which live in a \
+         separate per-project store this tool never opens and can be wholly absent while every \
+         field above reads clean. Check that lane separately — `doc(action=\"find\", \
+         semantic=\"…\")` returning results is the cheapest positive test; `codescout call \
+         librarian '{{\"action\":\"reindex\",\"scope\":\"project\"}}'` builds it (plain \
+         `reindex` uses the vector cache; pass `\"reembed\":true` only to bypass it)."
+    )
 }
 
 /// The next action for a memory-coverage result.
@@ -1060,8 +1068,13 @@ mod integrity_verdict_tests {
          memory store, never the artifact vector store: {h}"
         );
         assert!(
-            h.contains("semantic=") || h.contains("reembed=true"),
-            "a scope disclaimer with no positive test to run is not actionable: {h}"
+            h.contains("semantic=")
+                && h.contains(r#"codescout call librarian '{"action":"reindex","scope":"project"}'"#),
+            "a scope disclaimer with no positive test or plain reindex command is not actionable: {h}"
+        );
+        assert!(
+            !h.contains("librarian(action=\"reindex\", reembed=true)"),
+            "must not recommend reembed=true by default — plain reindex uses the vector cache: {h}"
         );
     }
 }

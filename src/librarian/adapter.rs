@@ -129,6 +129,22 @@ pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
     }
 }
 
+/// Whether this librarian call must hold the checkout's cross-process write lock
+/// (`.codescout/write.lock`).
+///
+/// `librarian(action="reindex")` writes only the rebuildable derived vectors store and its
+/// sidecar (never tracked files or the document catalog), and takes its own single-flight
+/// [`VectorsLock`](crate::librarian::derived::build_lock::VectorsLock) instead. Keeping it
+/// classified as a write in [`librarian_call_is_write`] preserves `--read-only` and
+/// `security.file_write_enabled = false` enforcement while letting concurrent writers proceed
+/// during a reindex.
+pub(crate) fn librarian_call_takes_write_lock(tool_name: &str, input: &Value) -> bool {
+    if tool_name == "librarian" && input.get("action").and_then(Value::as_str) == Some("reindex") {
+        return false;
+    }
+    librarian_call_is_write(tool_name, input)
+}
+
 /// `doc()` actions that mutate the catalog or its backing files — the set
 /// [`crate::tools::librarian_adapter::LibrarianAdapter`]'s `call` runs `preflight` against before
 /// dispatch. Read actions (`find`, `get`, `graph`, `state_at`, `event_list`) write nothing and are
@@ -203,5 +219,70 @@ pub(crate) fn bridge_recoverable_error(e: anyhow::Error) -> anyhow::Error {
             bridged.with_kind(lib.kind).into()
         }
         Err(orig) => orig,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reindex_is_a_write_but_does_not_take_the_write_lock() {
+        for input in [
+            json!({"action": "reindex"}),
+            json!({"action": "reindex", "scope": "project"}),
+            json!({"action": "reindex", "reembed": true}),
+        ] {
+            assert!(
+                librarian_call_is_write("librarian", &input),
+                "reindex stays classified as a write for read-only gating: {input}"
+            );
+            assert!(
+                !librarian_call_takes_write_lock("librarian", &input),
+                "reindex must not take .codescout/write.lock: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_librarian_and_doc_writes_still_take_the_write_lock() {
+        for (tool, input, expected) in [
+            (
+                "librarian",
+                json!({"action": "link_scan", "write": true}),
+                true,
+            ),
+            (
+                "librarian",
+                json!({"action": "link_scan", "write": false}),
+                false,
+            ),
+            ("librarian", json!({"action": "link_scan"}), false),
+            (
+                "librarian",
+                json!({"action": "audit_doc_refs", "write_baseline": true}),
+                true,
+            ),
+            ("librarian", json!({"action": "audit_doc_refs"}), false),
+            ("librarian", json!({"action": "status"}), false),
+            ("librarian", json!({"action": "doctor"}), false),
+            ("doc", json!({"action": "create"}), true),
+            ("doc", json!({"action": "update"}), true),
+            ("doc", json!({"action": "append_entry"}), true),
+            ("doc", json!({"action": "find"}), false),
+            ("doc", json!({"action": "get"}), false),
+        ] {
+            assert_eq!(
+                librarian_call_is_write(tool, &input),
+                expected,
+                "is_write({tool}, {input})"
+            );
+            assert_eq!(
+                librarian_call_takes_write_lock(tool, &input),
+                expected,
+                "takes_write_lock({tool}, {input})"
+            );
+        }
     }
 }

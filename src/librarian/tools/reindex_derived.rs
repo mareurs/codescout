@@ -7,11 +7,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::time::Duration;
 
-use futures::{stream, StreamExt};
 use rusqlite::Connection;
 
 use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::build_lock::{
+    try_acquire_vectors_lock, VectorsLock, VectorsLockAttempt,
+};
 use crate::librarian::derived::chunk::embed_input_hash;
 use crate::librarian::derived::query::{self, ChunkForEmbed};
 use crate::librarian::derived::vectors;
@@ -25,6 +28,13 @@ use super::ToolContext;
 
 /// The `scope` of the progress row the derived phase publishes (E5a-R8).
 const PROGRESS_SCOPE: &str = "derived";
+
+/// How long an explicit `reindex` waits for another process's vectors lock before failing with a
+/// contention error.
+const VECTORS_LOCK_WAIT: Duration = Duration::from_millis(500);
+
+const VECTORS_LOCK_CONTENDED_MSG: &str = "another derived vector reindex is already running for \
+    this checkout; run librarian(action=\"status\") to observe progress";
 
 /// What the derived phase did. Serialised as the `reindex` output field `derived_embed`.
 ///
@@ -330,6 +340,35 @@ pub async fn run(
     })
     .await?;
 
+    // Acquire the single-flight vectors lock before opening `.codescout/derived.db.vectors` or
+    // touching the vector store, and hold it until after `reindex_progress::clear`.
+    let lock_root = root.clone();
+    let vectors_lock =
+        tokio::task::spawn_blocking(move || -> anyhow::Result<Option<VectorsLock>> {
+            let repo = match git2::Repository::open(&lock_root) {
+                Ok(repo) => repo,
+                Err(e) => {
+                    tracing::warn!(
+                    "derived vector reindex proceeding without vectors lock: git open failed: {e}"
+                );
+                    return Ok(None);
+                }
+            };
+            match try_acquire_vectors_lock(&repo, &lock_root, VECTORS_LOCK_WAIT) {
+                VectorsLockAttempt::Acquired(lock) => Ok(Some(lock)),
+                VectorsLockAttempt::Contended => Err(super::LibrarianRecoverableError::new(
+                    VECTORS_LOCK_CONTENDED_MSG,
+                )),
+                VectorsLockAttempt::Unavailable(reason) => {
+                    tracing::warn!(
+                        "derived vector reindex proceeding without vectors lock: {reason}"
+                    );
+                    Ok(None)
+                }
+            }
+        })
+        .await??;
+
     let store = factory.for_checkout(&root)?;
     let store_id = store.store_id();
     let model_key = svc.model_key().map_or("", |k| k.as_str()).to_owned();
@@ -373,56 +412,46 @@ pub async fn run(
 
     // Nothing from here to the clear below returns early, so the row never outlives the loop.
     let mut unwritten: Vec<(&Item, Vec<f32>, bool)> = Vec::new();
-    // Indices, not `&Item`s, into the stream: a closure over a reference
-    // argument is not general enough for the `Send` bound on the tool's future.
-    let todo = &todo;
-    let embeddings = stream::iter(0..todo.len())
-        .map(|ix| async move {
-            let item: &Item = todo[ix];
-            // `reembed=true` skips the cache read; the fresh vector still refreshes the row.
-            let embedded = svc
-                .embed_artifact_cached(item.title.as_deref(), &item.text, !reembed)
-                .await;
-            (item, embedded)
-        })
-        .buffer_unordered(svc.concurrency());
-    futures::pin_mut!(embeddings);
     let mut stopped_on_dimension = false;
-    while let Some((item, embedded)) = embeddings.next().await {
-        let CachedEmbed {
-            vector, from_cache, ..
-        } = embedded;
-        match vector {
-            Ok(vector) => {
-                unwritten.push((item, vector, from_cache));
-                if unwritten.len() >= UPSERT_BATCH {
-                    let refused = flush_batch(
-                        store.as_ref(),
-                        &mut sidecar,
-                        &store_id,
-                        &model_key,
-                        &mut unwritten,
-                        &mut report,
-                    )
-                    .await;
-                    // One cache transaction beside each store batch.
-                    let _ = svc.flush_cache();
-                    if refused {
-                        stopped_on_dimension = true;
-                        break;
-                    }
-                }
+    for window in todo.chunks(UPSERT_BATCH) {
+        let inputs: Vec<(Option<&str>, &str)> = window
+            .iter()
+            .map(|item| (item.title.as_deref(), item.text.as_str()))
+            .collect();
+        // `reembed=true` skips the cache read; the fresh vector still refreshes the row.
+        let batch_results = svc.embed_artifacts_batch_cached(&inputs, !reembed).await;
+        for (item, embedded) in window.iter().zip(batch_results) {
+            let CachedEmbed {
+                vector, from_cache, ..
+            } = embedded;
+            match vector {
+                Ok(vector) => unwritten.push((*item, vector, from_cache)),
+                Err(e) => report
+                    .errors
+                    .push(format!("{}: embed failed: {e}", item.chunk_id)),
             }
-            Err(e) => report
-                .errors
-                .push(format!("{}: embed failed: {e}", item.chunk_id)),
+            // Per item processed, failed ones included.
+            done = done.saturating_add(1);
         }
-        // Per item processed, failed ones included.
-        done = done.saturating_add(1);
+        let refused = flush_batch(
+            store.as_ref(),
+            &mut sidecar,
+            &store_id,
+            &model_key,
+            &mut unwritten,
+            &mut report,
+        )
+        .await;
+        // One cache transaction beside each store batch.
+        let _ = svc.flush_cache();
         let now = reindex_progress::now_ms();
         if reindex_progress::should_publish(last_published_ms, now) {
             last_published_ms = now;
             publish_sidecar_progress(&sidecar, &progress_row(done, now));
+        }
+        if refused {
+            stopped_on_dimension = true;
+            break;
         }
     }
     if stopped_on_dimension {
@@ -437,16 +466,6 @@ pub async fn run(
         ),
         );
     }
-    // The last, partial batch (empty after a stop).
-    let _ = flush_batch(
-        store.as_ref(),
-        &mut sidecar,
-        &store_id,
-        &model_key,
-        &mut unwritten,
-        &mut report,
-    )
-    .await;
     let _ = svc.flush_cache();
 
     // The vectors of every chunk, under any model, that is no longer live: the marked ones and the
@@ -489,6 +508,7 @@ pub async fn run(
     }
     // Read after the loop: the cache file opens at the first lookup, so a failed open shows now.
     report.cache = svc.cache_status();
+    drop(vectors_lock);
     Ok(report)
 }
 /// The derived phase of one umbrella member: the member's name and what [`run`] did there.
@@ -2053,6 +2073,63 @@ mod tests {
             fx.emb.seen().iter().all(|t| !t.contains(OUTSIDE)),
             "text of the outside file reached the embedder: {:?}",
             fx.emb.seen()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_refuses_when_vectors_lock_is_held_and_releases_it_after_completion() {
+        let fx = fx();
+        let repo = git2::Repository::open(&fx.root).unwrap();
+        let held = match try_acquire_vectors_lock(&repo, &fx.root, Duration::ZERO) {
+            VectorsLockAttempt::Acquired(lock) => lock,
+            other => panic!("free vectors lock should be acquired, got {other:?}"),
+        };
+
+        let project = plain(&fx.root);
+        let svc = fx.ctx.embedding.as_ref().unwrap();
+        let err = run(&fx.ctx, &project, svc, false)
+            .await
+            .expect_err("contended vectors lock must refuse reindex_derived::run");
+        assert_eq!(err.to_string(), VECTORS_LOCK_CONTENDED_MSG);
+        assert!(
+            fx.store.upsert_batches().is_empty(),
+            "contended run must not touch the vector store"
+        );
+        assert!(
+            !crate::librarian::derived::vectors::vectors_in(&fx.root).exists(),
+            "contended run must not open or create .codescout/derived.db.vectors"
+        );
+
+        drop(held);
+
+        let report = run(&fx.ctx, &project, svc, false)
+            .await
+            .expect("after lock is released, reindex_derived::run succeeds");
+        assert_eq!(report.embedded, report.chunks);
+        assert!(report.chunks > 0);
+        assert!(
+            matches!(
+                try_acquire_vectors_lock(&repo, &fx.root, Duration::ZERO),
+                VectorsLockAttempt::Acquired(_)
+            ),
+            "vectors lock must be released when reindex_derived::run finishes"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_batches_short_chunks_into_fewer_embedder_calls() {
+        let fx = fx_with(InMemoryDerivedStore::new(), 10);
+        let d = fx.derived(project_args()).await;
+        let chunks = n(&d, "chunks");
+        assert!(
+            chunks >= 10,
+            "precondition: at least 10 chunks, got {chunks}"
+        );
+        assert_eq!(n(&d, "embedded"), chunks, "{d}");
+        assert!(
+            fx.emb.embed_calls() < chunks,
+            "short chunks must be batched: embed_calls={} chunks={chunks}",
+            fx.emb.embed_calls()
         );
     }
 }

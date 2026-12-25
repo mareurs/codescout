@@ -1380,6 +1380,11 @@ impl CodeScoutServer {
         if !self.is_write_call(name, input) {
             return Ok(Ok(None));
         }
+        if name == "librarian"
+            && !crate::librarian::adapter::librarian_call_takes_write_lock(name, input)
+        {
+            return Ok(Ok(None));
+        }
         // regime-3: pin the write guard to the SAME workspace the tool body will
         // resolve. A write pinned via `workspace` must acquire that project's
         // write_lock/file_lock, not the session default's — otherwise a
@@ -15945,6 +15950,62 @@ mod guide_hint_tests {
         assert!(!server.is_write_call("librarian", &json!({"action": "link_scan"})));
         assert!(server.is_write_call("librarian", &json!({"action": "link_scan", "write": true})));
         assert!(!server.is_write_call("librarian", &json!({"action": "link_scan", "write": false})));
+    }
+
+    /// `librarian(action="reindex")` stays classified as a write in `is_write_call` (so read-only /
+    /// `file_write_enabled = false` gates still apply), but skips `.codescout/write.lock` in
+    /// `acquire_write_guard_if_writing` because it takes its own `VectorsLock`.
+    #[tokio::test]
+    async fn librarian_reindex_skips_write_guard_while_staying_classified_as_a_write() {
+        let (_dir, server) = make_server().await;
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/a.md", "x\n")]);
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/project.toml"),
+            "[project]\nname = \"t\"\n\n[security]\nwrite_lock_timeout_secs = 1\n",
+        )
+        .unwrap();
+        let _held = server
+            .acquire_write_guard_if_writing(
+                "memory",
+                &json!({"action": "write", "topic": "t", "content": "c"}),
+                Some(&root),
+                None,
+            )
+            .await
+            .expect("no protocol error")
+            .expect("first writer takes write.lock")
+            .expect("memory write holds guard");
+
+        let reindex = json!({"action": "reindex", "scope": "project"});
+        assert!(
+            server.is_write_call("librarian", &reindex),
+            "reindex must remain a write for read-only / file_write_enabled enforcement"
+        );
+        let started = std::time::Instant::now();
+        let guard = server
+            .acquire_write_guard_if_writing("librarian", &reindex, Some(&root), None)
+            .await
+            .expect("no protocol error")
+            .expect("reindex must not contend on held write.lock");
+        assert!(guard.is_none(), "reindex must not acquire write.lock");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "reindex must bypass write.lock without waiting: {:?}",
+            started.elapsed()
+        );
+
+        // Control: a librarian write that still takes write.lock is refused while the lock is held.
+        let link_scan_write = json!({"action": "link_scan", "write": true});
+        assert!(server.is_write_call("librarian", &link_scan_write));
+        let refusal = server
+            .acquire_write_guard_if_writing("librarian", &link_scan_write, Some(&root), None)
+            .await
+            .expect("no protocol error");
+        assert!(
+            refusal.is_err(),
+            "control: librarian link_scan(write=true) must still block on held write.lock"
+        );
     }
 
     #[tokio::test]

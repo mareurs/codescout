@@ -52,7 +52,9 @@ use crate::cli::text_fields::{
 use crate::cli::{open_ctx, read_at_or_stdin, write_lock, CommonOpts};
 use crate::engines::coordinator::{Emitted, PostCtx};
 use crate::engines::emitters::emit_guide_sections;
-use crate::librarian::adapter::{bridge_recoverable_error, librarian_call_is_write};
+use crate::librarian::adapter::{
+    bridge_recoverable_error, librarian_call_is_write, librarian_call_takes_write_lock,
+};
 use crate::librarian::tools::{all_tools, ToolContext};
 use crate::tools::action_selector_key;
 use crate::tools::guide_ledger::GuideLedger;
@@ -793,7 +795,8 @@ async fn run_recorded_tail(
 }
 
 /// The write lock for a call the server would also treat as a write (held until the tool body
-/// returns; a read takes none), then the tool's own `call`.
+/// returns; a read takes none, and `librarian(action="reindex")` takes its own vectors lock
+/// instead of `.codescout/write.lock`), then the tool's own `call`.
 async fn run_tool(
     ctx: &ToolContext,
     tool: &str,
@@ -809,8 +812,12 @@ async fn run_tool(
         if tool == "doc" && input.get("repo").is_none() {
             crate::librarian::tools::derived_checkout_for_write(ctx)?;
         }
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("");
-        Some(write_lock::take(ctx, &format!("call {tool}.{action}")).await?)
+        if librarian_call_takes_write_lock(tool, &input) {
+            let action = input.get("action").and_then(Value::as_str).unwrap_or("");
+            Some(write_lock::take(ctx, &format!("call {tool}.{action}")).await?)
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -2141,5 +2148,103 @@ mod server_family_tests {
             assert_eq!(out.code, 1, "{raw}: {}", out.stdout);
             assert_eq!(rows(&dir), added, "{raw}");
         }
+    }
+
+    struct StubLibTool {
+        called: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::librarian::tools::Tool for StubLibTool {
+        fn name(&self) -> &'static str {
+            "librarian"
+        }
+        fn description(&self) -> &'static str {
+            "stub librarian"
+        }
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        async fn call(&self, _ctx: &ToolContext, _args: Value) -> anyhow::Result<Value> {
+            self.called.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({"ok": true}))
+        }
+    }
+
+    #[tokio::test]
+    async fn run_tool_refuses_reindex_when_file_writes_are_disabled() {
+        let (dir, ctx) = project_with_usage_db();
+        std::fs::write(
+            dir.path().join(".codescout/project.toml"),
+            "[project]\nname = \"t\"\n\n[security]\nfile_write_enabled = false\n",
+        )
+        .unwrap();
+        let stub = StubLibTool {
+            called: std::sync::atomic::AtomicBool::new(false),
+        };
+
+        let err = run_tool(&ctx, "librarian", &stub, json!({"action": "reindex"}))
+            .await
+            .expect_err("file_write_enabled = false must still refuse reindex");
+        assert!(
+            err.to_string().to_lowercase().contains("write"),
+            "refusal should mention writes disabled: {err}"
+        );
+        assert!(
+            !stub.called.load(std::sync::atomic::Ordering::SeqCst),
+            "refused call must not invoke the tool body"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_tool_reindex_does_not_block_on_held_write_lock() {
+        let (dir, ctx) = project_with_usage_db();
+        std::fs::write(
+            dir.path().join(".codescout/project.toml"),
+            "[project]\nname = \"t\"\n\n[security]\nwrite_lock_timeout_secs = 1\n",
+        )
+        .unwrap();
+        let _held =
+            write_lock::take_at(dir.path(), std::time::Duration::from_secs(1), "test-holder")
+                .await
+                .expect("holder takes write.lock");
+
+        let stub = StubLibTool {
+            called: std::sync::atomic::AtomicBool::new(false),
+        };
+        let started = std::time::Instant::now();
+        let out = run_tool(&ctx, "librarian", &stub, json!({"action": "reindex"}))
+            .await
+            .expect("reindex must succeed while write.lock is held");
+        assert_eq!(out, json!({"ok": true}));
+        assert!(stub.called.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "reindex must not wait on write.lock: {:?}",
+            started.elapsed()
+        );
+
+        // Control: a librarian write that still takes write.lock is blocked while it is held.
+        let blocked_stub = StubLibTool {
+            called: std::sync::atomic::AtomicBool::new(false),
+        };
+        let err = run_tool(
+            &ctx,
+            "librarian",
+            &blocked_stub,
+            json!({"action": "link_scan", "write": true}),
+        )
+        .await
+        .expect_err("link_scan(write=true) must still wait on and fail against a held write.lock");
+        assert!(
+            err.to_string().contains("test-holder"),
+            "control error should name the write.lock holder: {err}"
+        );
+        assert!(
+            !blocked_stub
+                .called
+                .load(std::sync::atomic::Ordering::SeqCst),
+            "blocked call must not invoke the tool body"
+        );
     }
 }

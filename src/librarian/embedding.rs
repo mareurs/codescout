@@ -4,7 +4,21 @@ use crate::librarian::vector_cache::{
 };
 use anyhow::Result;
 use codescout_embed::Embedder;
+use futures::StreamExt;
 use std::sync::Arc;
+
+/// Maximum number of single-chunk cache misses sent in one `Embedder::embed` batch call.
+// cap-class: NOT_A_CAP — embedder request sub-batch size; every item is still embedded and returned
+pub(crate) const MAX_EMBED_BATCH: usize = 16;
+
+/// Conservative total character budget across all items in one `Embedder::embed` batch call,
+/// chosen to stay below llama-server's `--ubatch-size`.
+// cap-class: NOT_A_CAP — embedder request character sub-batch budget; every item is still embedded and returned
+pub(crate) const MAX_EMBED_BATCH_CHARS: usize = 12_000;
+
+fn compose_artifact_text(title: Option<&str>, body: &str) -> String {
+    format!("{}\n\n{}", title.unwrap_or(""), body)
+}
 
 /// What [`EmbeddingService::embed_artifact_cached`] returns.
 #[must_use = "the vector and the cache report are lost when this is dropped"]
@@ -200,18 +214,255 @@ impl EmbeddingService {
             }
         }
         let vector = self.embed_artifact(title, body).await;
-        if let Ok(v) = &vector {
-            let live = self.embedder.dimensions();
-            let width_agrees = live == 0 || live == v.len();
-            if !(width_agrees && seam.cache.stage(&seam.model, &hash, v)) {
-                cache_failed = true;
-            }
-        }
+        self.stage_in_cache(&hash, &vector, &mut cache_failed);
         CachedEmbed {
             vector,
             from_cache: false,
             cache_failed,
         }
+    }
+
+    fn stage_in_cache(&self, hash: &str, vector: &Result<Vec<f32>>, cache_failed: &mut bool) {
+        let Some(seam) = &self.seam else {
+            return;
+        };
+        if let Ok(v) = vector {
+            let live = self.embedder.dimensions();
+            let width_agrees = live == 0 || live == v.len();
+            if !(width_agrees && seam.cache.stage(&seam.model, hash, v)) {
+                *cache_failed = true;
+            }
+        }
+    }
+
+    /// Embed a batch of artifacts through the vector cache, preserving exact input order.
+    ///
+    /// Cache hits are served without calling the embedder. Cache misses whose composed text fits
+    /// within `budget_chars` are grouped into sub-batches bounded by [`MAX_EMBED_BATCH`] items and
+    /// [`MAX_EMBED_BATCH_CHARS`] total characters and sent via [`Embedder::embed`]. If a
+    /// multi-item `embed` call fails or returns the wrong number of vectors, the sub-batch falls
+    /// back item-by-item to [`Self::embed_document_one`] so one bad input never fails its
+    /// siblings. Oversized misses (`> budget_chars`) go through the segmented mean-pooling path
+    /// unchanged. Every newly computed vector is staged in the vector cache identically to
+    /// [`Self::embed_artifact_cached`].
+    pub async fn embed_artifacts_batch_cached(
+        &self,
+        items: &[(Option<&str>, &str)],
+        read_cache: bool,
+    ) -> Vec<CachedEmbed> {
+        if items.is_empty() {
+            return Vec::new();
+        }
+
+        struct Miss {
+            orig_idx: usize,
+            text: String,
+            chars: usize,
+            hash: Option<String>,
+            cache_failed: bool,
+        }
+
+        let mut results: Vec<Option<CachedEmbed>> = (0..items.len()).map(|_| None).collect();
+        let mut short_misses: Vec<Miss> = Vec::new();
+        let mut blank_misses: Vec<Miss> = Vec::new();
+        let mut oversized_misses: Vec<Miss> = Vec::new();
+
+        // A remote embedder reports 0 dimensions until its first successful response, and the
+        // vector cache treats dim == 0 as a miss. Embed item 0 first so subsequent items in this
+        // batch can still hit the cache once dimensions() is known.
+        let mut start_idx = 0;
+        if read_cache && self.seam.is_some() && self.embedder.dimensions() == 0 {
+            let (title, body) = items[0];
+            let hash = embed_input_hash(title, body);
+            let text = compose_artifact_text(title, body);
+            let mut cache_failed = false;
+            let vector = if text.chars().count() <= self.budget_chars {
+                self.embed_document_one(&text).await
+            } else {
+                self.embed_segmented(&text).await
+            };
+            self.stage_in_cache(&hash, &vector, &mut cache_failed);
+            results[0] = Some(CachedEmbed {
+                vector,
+                from_cache: false,
+                cache_failed,
+            });
+            start_idx = 1;
+        }
+
+        for (offset, &(title, body)) in items[start_idx..].iter().enumerate() {
+            let orig_idx = start_idx + offset;
+            let mut cache_failed = false;
+            let hash = if let Some(seam) = &self.seam {
+                let h = embed_input_hash(title, body);
+                if read_cache {
+                    match seam.cache.get(&seam.model, self.embedder.dimensions(), &h) {
+                        CacheLookup::Hit(vector) => {
+                            results[orig_idx] = Some(CachedEmbed {
+                                vector: Ok(vector),
+                                from_cache: true,
+                                cache_failed: false,
+                            });
+                            continue;
+                        }
+                        CacheLookup::Failed => cache_failed = true,
+                        CacheLookup::Miss => {}
+                    }
+                }
+                Some(h)
+            } else {
+                None
+            };
+
+            let text = compose_artifact_text(title, body);
+            let chars = text.chars().count();
+            let is_blank = text.trim().is_empty();
+            let miss = Miss {
+                orig_idx,
+                text,
+                chars,
+                hash,
+                cache_failed,
+            };
+            if is_blank {
+                // Never pack a whitespace-only item into a multi-item batch: `RemoteEmbedder`
+                // fills blank slots with zero vectors when paired with non-empty siblings,
+                // whereas `embed_artifact_cached` sends it alone and surfaces the refusal.
+                blank_misses.push(miss);
+            } else if chars <= self.budget_chars {
+                short_misses.push(miss);
+            } else {
+                oversized_misses.push(miss);
+            }
+        }
+
+        let mut batches: Vec<Vec<Miss>> = Vec::new();
+        let mut current_batch: Vec<Miss> = Vec::new();
+        let mut current_chars: usize = 0;
+        for miss in short_misses {
+            let would_exceed_count = current_batch.len() >= MAX_EMBED_BATCH;
+            let would_exceed_chars = !current_batch.is_empty()
+                && current_chars.saturating_add(miss.chars) > MAX_EMBED_BATCH_CHARS;
+            if would_exceed_count || would_exceed_chars {
+                batches.push(std::mem::take(&mut current_batch));
+                current_chars = 0;
+            }
+            current_chars = current_chars.saturating_add(miss.chars);
+            current_batch.push(miss);
+        }
+        if !current_batch.is_empty() {
+            batches.push(current_batch);
+        }
+        for miss in blank_misses {
+            batches.push(vec![miss]);
+        }
+
+        struct BatchItemOut {
+            orig_idx: usize,
+            hash: Option<String>,
+            cache_failed: bool,
+            vector: Result<Vec<f32>>,
+        }
+
+        let batch_stream = futures::stream::iter(batches)
+            .map(|batch| async move {
+                let mut out: Vec<BatchItemOut> = Vec::with_capacity(batch.len());
+                if batch.len() == 1 {
+                    let miss = batch.into_iter().next().unwrap();
+                    let vector = self.embed_document_one(&miss.text).await;
+                    out.push(BatchItemOut {
+                        orig_idx: miss.orig_idx,
+                        hash: miss.hash,
+                        cache_failed: miss.cache_failed,
+                        vector,
+                    });
+                    return out;
+                }
+                let texts: Vec<&str> = batch.iter().map(|m| m.text.as_str()).collect();
+                match self.embedder.embed(&texts).await {
+                    Ok(vecs) if vecs.len() == batch.len() => {
+                        for (miss, v) in batch.into_iter().zip(vecs) {
+                            out.push(BatchItemOut {
+                                orig_idx: miss.orig_idx,
+                                hash: miss.hash,
+                                cache_failed: miss.cache_failed,
+                                vector: Ok(v),
+                            });
+                        }
+                    }
+                    Ok(vecs) => {
+                        tracing::warn!(
+                            expected = batch.len(),
+                            got = vecs.len(),
+                            "embedder returned mismatched vector count for batch; falling back item-by-item"
+                        );
+                        for miss in batch {
+                            let vector = self.embed_document_one(&miss.text).await;
+                            out.push(BatchItemOut {
+                                orig_idx: miss.orig_idx,
+                                hash: miss.hash,
+                                cache_failed: miss.cache_failed,
+                                vector,
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        tracing::debug!(
+                            batch_len = batch.len(),
+                            error = %e,
+                            "batched embed failed; falling back item-by-item"
+                        );
+                        for miss in batch {
+                            let vector = self.embed_document_one(&miss.text).await;
+                            out.push(BatchItemOut {
+                                orig_idx: miss.orig_idx,
+                                hash: miss.hash,
+                                cache_failed: miss.cache_failed,
+                                vector,
+                            });
+                        }
+                    }
+                }
+                out
+            })
+            .buffer_unordered(self.concurrency);
+        futures::pin_mut!(batch_stream);
+        while let Some(batch_out) = batch_stream.next().await {
+            for BatchItemOut {
+                orig_idx,
+                hash,
+                mut cache_failed,
+                vector,
+            } in batch_out
+            {
+                if let Some(hash) = hash.as_deref() {
+                    self.stage_in_cache(hash, &vector, &mut cache_failed);
+                }
+                results[orig_idx] = Some(CachedEmbed {
+                    vector,
+                    from_cache: false,
+                    cache_failed,
+                });
+            }
+        }
+
+        for miss in oversized_misses {
+            let mut cache_failed = miss.cache_failed;
+            let vector = self.embed_segmented(&miss.text).await;
+            if let Some(hash) = miss.hash.as_deref() {
+                self.stage_in_cache(hash, &vector, &mut cache_failed);
+            }
+            results[miss.orig_idx] = Some(CachedEmbed {
+                vector,
+                from_cache: false,
+                cache_failed,
+            });
+        }
+
+        results
+            .into_iter()
+            .map(|slot| slot.expect("every input item produces a CachedEmbed"))
+            .collect()
     }
 
     /// Write the staged vectors to the cache in one transaction. The default outcome
@@ -278,12 +529,15 @@ impl EmbeddingService {
     /// blank now surfaces as a named error in the reindex's `embed_errors` instead of
     /// quietly embedding a prefix that carried none of its content.
     pub async fn embed_artifact(&self, title: Option<&str>, body: &str) -> Result<Vec<f32>> {
-        let text = format!("{}\n\n{}", title.unwrap_or(""), body);
+        let text = compose_artifact_text(title, body);
         if text.chars().count() <= self.budget_chars {
             return self.embed_document_one(&text).await;
         }
+        self.embed_segmented(&text).await
+    }
 
-        let segments = crate::embed::document::segment_for_budget(&text, self.budget_chars);
+    async fn embed_segmented(&self, text: &str) -> Result<Vec<f32>> {
+        let segments = crate::embed::document::segment_for_budget(text, self.budget_chars);
         tracing::debug!(
             segments = segments.len(),
             budget_chars = self.budget_chars,
@@ -303,7 +557,7 @@ impl EmbeddingService {
 pub(crate) mod test_support {
     use super::*;
     use parking_lot::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     enum Shape {
         /// `[1, 0, 0, ...]`
@@ -321,6 +575,7 @@ pub(crate) mod test_support {
         learns_late: bool,
         learned: AtomicBool,
         failing: AtomicBool,
+        embed_invocations: AtomicUsize,
         seen: Mutex<Vec<String>>,
     }
 
@@ -333,6 +588,7 @@ pub(crate) mod test_support {
                 learns_late,
                 learned: AtomicBool::new(false),
                 failing: AtomicBool::new(false),
+                embed_invocations: AtomicUsize::new(0),
                 seen: Mutex::new(Vec::new()),
             })
         }
@@ -366,6 +622,11 @@ pub(crate) mod test_support {
             self.seen.lock().len()
         }
 
+        /// Number of `Embedder::embed` batch invocations (including failed calls).
+        pub(crate) fn embed_calls(&self) -> usize {
+            self.embed_invocations.load(Ordering::SeqCst)
+        }
+
         /// The exact texts, in order.
         pub(crate) fn seen(&self) -> Vec<String> {
             self.seen.lock().clone()
@@ -383,6 +644,7 @@ pub(crate) mod test_support {
         }
 
         async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+            self.embed_invocations.fetch_add(1, Ordering::SeqCst);
             anyhow::ensure!(
                 !self.failing.load(Ordering::SeqCst),
                 "the counting embedder is set to fail"
@@ -1235,7 +1497,9 @@ mod tests {
                 let n_bare = line.matches(".embed_artifact(").count()
                     + line.matches("::embed_artifact(").count();
                 let n_cached = line.matches(".embed_artifact_cached(").count()
-                    + line.matches("::embed_artifact_cached(").count();
+                    + line.matches("::embed_artifact_cached(").count()
+                    + line.matches(".embed_artifacts_batch_cached(").count()
+                    + line.matches("::embed_artifacts_batch_cached(").count();
                 if n_bare > 0 {
                     *bare.entry(rel.clone()).or_default() += n_bare;
                 }
@@ -1265,5 +1529,244 @@ mod tests {
             "the one embed site that goes through the vector cache: the derived reindex \
              phase. A site that loses its call embeds around the cache"
         );
+    }
+
+    #[tokio::test]
+    async fn batch_cached_groups_short_misses_into_fewer_embed_calls_and_preserves_order() {
+        let emb = CountingEmbedder::lengths(4);
+        let cache = Arc::new(VectorCache::in_memory());
+        let svc =
+            EmbeddingService::with_budget(emb.clone(), 4000).with_vector_cache("test-model", cache);
+
+        let bodies: Vec<String> = (0..20).map(|i| "x".repeat(i + 1)).collect();
+        let items: Vec<(Option<&str>, &str)> =
+            bodies.iter().map(|b| (Some("T"), b.as_str())).collect();
+
+        let out = svc.embed_artifacts_batch_cached(&items, true).await;
+        assert_eq!(out.len(), 20);
+        // 20 short items -> 2 embed() calls (16 + 4), not 20.
+        assert_eq!(emb.embed_calls(), 2);
+        assert_eq!(emb.calls(), 20);
+        for (i, item) in out.iter().enumerate() {
+            assert!(!item.from_cache);
+            let v = item.vector.as_ref().unwrap();
+            // "T\n\n" (3 chars) + (i + 1)
+            assert_eq!(v[0], (i + 4) as f32, "order preserved at index {i}");
+        }
+
+        // Flush cache, then re-run: all 20 served from cache with zero new embed calls.
+        svc.flush_cache();
+        let second = svc.embed_artifacts_batch_cached(&items, true).await;
+        assert_eq!(emb.embed_calls(), 2, "cache hits must not call embedder");
+        assert!(second.iter().all(|c| c.from_cache && c.vector.is_ok()));
+    }
+
+    #[tokio::test]
+    async fn batch_cached_splits_sub_batches_on_char_budget_and_handles_mixed_cache_hits() {
+        let emb = CountingEmbedder::lengths(4);
+        let cache = Arc::new(VectorCache::in_memory());
+        let svc =
+            EmbeddingService::with_budget(emb.clone(), 6000).with_vector_cache("test-model", cache);
+
+        // Pre-populate item 1 in cache.
+        let cached_body = "c".repeat(100);
+        let _ = svc
+            .embed_artifact_cached(Some("T"), &cached_body, true)
+            .await;
+        svc.flush_cache();
+        let calls_before = emb.embed_calls();
+
+        // Three misses of 5000 chars each: 5000+5000=10000 <= 12000 (batch 1), 3rd starts batch 2.
+        let big_a = "a".repeat(5000);
+        let big_b = "b".repeat(5000);
+        let big_d = "d".repeat(5000);
+        let items = vec![
+            (Some("T"), big_a.as_str()),
+            (Some("T"), cached_body.as_str()),
+            (Some("T"), big_b.as_str()),
+            (Some("T"), big_d.as_str()),
+        ];
+
+        let out = svc.embed_artifacts_batch_cached(&items, true).await;
+        assert_eq!(out.len(), 4);
+        assert!(!out[0].from_cache);
+        assert!(out[1].from_cache);
+        assert!(!out[2].from_cache);
+        assert!(!out[3].from_cache);
+        assert_eq!(
+            emb.embed_calls() - calls_before,
+            2,
+            "3 x 5000-char misses should split into 2 char-bounded batches (2 + 1)"
+        );
+    }
+
+    #[tokio::test]
+    async fn batch_cached_falls_back_item_by_item_on_batch_error_and_wrong_length() {
+        struct RejectPoison {
+            calls: AtomicUsize,
+            wrong_len_on_batch: bool,
+        }
+
+        #[async_trait::async_trait]
+        impl Embedder for RejectPoison {
+            fn dimensions(&self) -> usize {
+                4
+            }
+            async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if self.wrong_len_on_batch && texts.len() > 1 {
+                    return Ok(vec![vec![1.0, 0.0, 0.0, 0.0]]); // wrong count
+                }
+                if texts.iter().any(|t| t.contains("POISON")) {
+                    anyhow::bail!("poison input rejected");
+                }
+                Ok(texts
+                    .iter()
+                    .map(|t| vec![t.chars().count() as f32, 1.0, 0.0, 0.0])
+                    .collect())
+            }
+        }
+
+        // Case 1: batch error isolates the single failing item; siblings still succeed.
+        let emb = Arc::new(RejectPoison {
+            calls: AtomicUsize::new(0),
+            wrong_len_on_batch: false,
+        });
+        let cache = Arc::new(VectorCache::in_memory());
+        let svc =
+            EmbeddingService::with_budget(emb.clone(), 4000).with_vector_cache("test-model", cache);
+        let items = vec![(None, "alpha"), (None, "POISON"), (None, "gamma-long")];
+        let out = svc.embed_artifacts_batch_cached(&items, true).await;
+        assert!(out[0].vector.is_ok(), "sibling 0 must succeed");
+        assert!(out[1].vector.is_err(), "poison item must fail");
+        assert!(out[2].vector.is_ok(), "sibling 2 must succeed");
+        // 1 failed batch + 3 single-item fallbacks = 4 calls.
+        assert_eq!(emb.calls.load(Ordering::SeqCst), 4);
+
+        // Case 2: wrong vector count on multi-item response triggers item-by-item fallback.
+        let emb2 = Arc::new(RejectPoison {
+            calls: AtomicUsize::new(0),
+            wrong_len_on_batch: true,
+        });
+        let svc2 = EmbeddingService::with_budget(emb2.clone(), 4000);
+        let out2 = svc2
+            .embed_artifacts_batch_cached(&[(None, "one"), (None, "two")], true)
+            .await;
+        assert!(out2[0].vector.is_ok());
+        assert!(out2[1].vector.is_ok());
+        assert_eq!(emb2.calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn batch_cached_segments_oversized_items_while_batching_short_ones() {
+        let emb = CountingEmbedder::lengths(4);
+        let cache = Arc::new(VectorCache::in_memory());
+        let svc =
+            EmbeddingService::with_budget(emb.clone(), 50).with_vector_cache("test-model", cache);
+
+        let oversized = "word ".repeat(30); // 150 chars > 50 budget
+        let items = vec![
+            (Some("A"), "short one"),
+            (Some("B"), oversized.as_str()),
+            (Some("C"), "short two"),
+        ];
+        let out = svc.embed_artifacts_batch_cached(&items, true).await;
+        assert_eq!(out.len(), 3);
+        assert!(out.iter().all(|c| c.vector.is_ok() && !c.from_cache));
+        // Short items 0 and 2 were batched together into 1 call; oversized item 1 segmented (>1 segments).
+        assert!(
+            emb.calls() >= 4,
+            "oversized item must be segmented into multiple calls, total texts={}",
+            emb.calls()
+        );
+        assert_eq!(
+            out[0].vector.as_ref().unwrap()[0],
+            "A\n\nshort one".chars().count() as f32
+        );
+        assert_eq!(
+            out[2].vector.as_ref().unwrap()[0],
+            "C\n\nshort two".chars().count() as f32
+        );
+    }
+
+    #[tokio::test]
+    async fn batch_cached_empty_input_returns_empty_without_calling_embedder() {
+        let emb = CountingEmbedder::new(4);
+        let svc = EmbeddingService::with_budget(emb.clone(), 4000);
+        let out = svc.embed_artifacts_batch_cached(&[], true).await;
+        assert!(out.is_empty());
+        assert_eq!(emb.embed_calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn batch_cached_isolates_blank_inputs_from_non_empty_batches() {
+        struct RemoteBlankSemantics;
+
+        #[async_trait::async_trait]
+        impl Embedder for RemoteBlankSemantics {
+            fn dimensions(&self) -> usize {
+                4
+            }
+            async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+                if texts.iter().all(|t| t.trim().is_empty()) {
+                    anyhow::bail!("all texts are empty/whitespace");
+                }
+                // Mirrors RemoteEmbedder: blank items mixed with non-empty ones receive zeros.
+                Ok(texts
+                    .iter()
+                    .map(|t| {
+                        if t.trim().is_empty() {
+                            vec![0.0; 4]
+                        } else {
+                            vec![t.chars().count() as f32, 1.0, 0.0, 0.0]
+                        }
+                    })
+                    .collect())
+            }
+        }
+
+        let cache = Arc::new(VectorCache::in_memory());
+        let svc = EmbeddingService::with_budget(Arc::new(RemoteBlankSemantics), 4000)
+            .with_vector_cache("test-model", cache.clone());
+        let items = vec![(None, "alpha"), (None, "   "), (None, "beta")];
+        let out = svc.embed_artifacts_batch_cached(&items, true).await;
+        assert!(out[0].vector.is_ok(), "non-empty sibling 0 must succeed");
+        assert!(
+            out[1].vector.is_err(),
+            "blank input must fail rather than receive a fabricated zero vector"
+        );
+        assert!(out[2].vector.is_ok(), "non-empty sibling 2 must succeed");
+        svc.flush_cache();
+        assert_eq!(cache.len(), 2, "failed blank input must not be cached");
+    }
+
+    #[tokio::test]
+    async fn batch_cached_learning_embedder_hits_cache_for_subsequent_items() {
+        let cache = Arc::new(VectorCache::in_memory());
+        // Pre-populate cache with a known-width service.
+        let primer = EmbeddingService::with_budget(CountingEmbedder::new(4), 4000)
+            .with_vector_cache("test-model", cache.clone());
+        let items = vec![
+            (None, "zero"),
+            (None, "one"),
+            (None, "two"),
+            (None, "three"),
+        ];
+        let _ = primer.embed_artifacts_batch_cached(&items, true).await;
+        primer.flush_cache();
+
+        // Now use a learning embedder (dimensions() == 0 until its first embed).
+        let emb = CountingEmbedder::learning(4);
+        let svc =
+            EmbeddingService::with_budget(emb.clone(), 4000).with_vector_cache("test-model", cache);
+        let out = svc.embed_artifacts_batch_cached(&items, true).await;
+        assert_eq!(out.len(), 4);
+        assert!(out.iter().all(|c| c.vector.is_ok()));
+        assert!(!out[0].from_cache, "item 0 learns dimensions()");
+        assert!(
+            out[1..].iter().all(|c| c.from_cache),
+            "items 1.. must hit the cache once dimensions() is learned"
+        );
+        assert_eq!(emb.calls(), 1);
     }
 }
