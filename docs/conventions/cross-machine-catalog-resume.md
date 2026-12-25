@@ -87,8 +87,8 @@ the embedder), `from_cache` and `errors`. A checkout that has not opted in (no
 
 `codescout index` (step 4) also runs an incremental derived-vector sync for opted-in checkouts
 when an embedder is configured. Once derived vectors are initialized, `auto_reindex` and
-`codescout box` / `doc` writes keep them up to date automatically in the background (single-flight
-and non-blocking), while `librarian(action="reindex")` remains the explicit full or manual entry
+`codescout box` / `doc` writes keep them up to date automatically: each starts a detached worker, one
+runs and at most one waits behind it, and a worker stops when the embedder does not answer. Meanwhile `librarian(action="reindex")` remains the explicit full or manual entry
 point (including `reembed=true`).
 
 ### 3. Repair memory vectors

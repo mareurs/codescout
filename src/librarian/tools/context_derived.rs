@@ -79,6 +79,37 @@ fn goal_filter(include_archived: bool) -> FilterNode {
     FilterNode::And { and: clauses }
 }
 
+/// The hint of a topic that was matched as text because there was no way to match it by meaning: a
+/// pack without it, an empty one above all, reads as "nothing here is about this topic".
+fn text_only_hint(why: &str) -> String {
+    format!("the topic was matched as text in titles and topics, not by meaning: {why}")
+}
+
+/// [`text_only_hint`] for indexes whose `chunks` chunks all lack a vector.
+fn no_vectors_hint(chunks: usize) -> String {
+    text_only_hint(&format!(
+        "0 of the {chunks} chunks have a vector under the current model. \
+         Run librarian(action=\"reindex\")"
+    ))
+}
+
+/// [`text_only_hint`] for a session with no embedder or no vector store.
+fn not_configured_hint() -> String {
+    text_only_hint("no embedding model or vector store is configured")
+}
+
+/// [`text_only_hint`] for a vector backend that could not be reached.
+fn unreachable_hint(e: &anyhow::Error) -> String {
+    text_only_hint(&format!("the vector backend cannot be reached: {e}"))
+}
+
+/// Put the hint of a topic matched as text into `response`.
+fn mark_text_only(response: &mut Value, hint: Option<String>) {
+    if let Some(hint) = hint {
+        response["hints"]["text_only"] = json!(hint);
+    }
+}
+
 /// The documents whose title or topic holds `topic` (the archived are hidden unless
 /// `include_archived`).
 fn topic_filter(topic: &str, include_archived: bool) -> FilterNode {
@@ -166,7 +197,7 @@ pub(super) async fn call(
         );
     }
 
-    let (documents, capped) = discover(ctx, project, a, scope).await?;
+    let (documents, capped, text_only) = discover(ctx, project, a, scope).await?;
     let shapes = read_fresh(project, |fresh| {
         Ok(query::augmentation_shapes(&fresh.conn)?)
     })
@@ -176,7 +207,7 @@ pub(super) async fn call(
         documents,
         shapes,
     };
-    pack_derived(
+    let mut response = pack_derived(
         ctx,
         &[source],
         a,
@@ -185,7 +216,9 @@ pub(super) async fn call(
         char_cap,
         scope,
         Some(project),
-    )
+    )?;
+    mark_text_only(&mut response, text_only);
+    Ok(response)
 }
 
 /// `context` over the derived indexes of the member checkouts of `members`, the ones that have
@@ -203,7 +236,7 @@ pub(super) async fn call_members(
         let project = crate::librarian::tools::derived_checkout_for_read(ctx)?;
         return call(ctx, project, a, scope, char_cap).await;
     }
-    let (found, capped, notes) = discover_members(ctx, members, a).await?;
+    let (found, capped, notes, text_only) = discover_members(ctx, members, a).await?;
     let mut by_member: Vec<Vec<PackDoc>> = members.checkouts.iter().map(|_| Vec::new()).collect();
     for (at, doc) in found {
         by_member[at].push(doc);
@@ -234,6 +267,7 @@ pub(super) async fn call_members(
         scope,
         ctx.current_project.as_deref(),
     )?;
+    mark_text_only(&mut response, text_only);
     if !members.not_opted_in.is_empty() {
         mark_skipped_members(&mut response, &members.not_opted_in, &members.no_git);
     }
@@ -289,12 +323,14 @@ async fn substring_topic(
 
 /// [`discover`] over the members: the candidates, each with the index of the member (of
 /// `members.checkouts`) that holds it, in the order of the merged page, ranked by that order; whether
-/// discovery hit its cap; and what the fan-out left out.
+/// discovery hit its cap; what the fan-out left out; and the [`text_only_hint`] of a topic that was
+/// not matched by meaning.
 async fn discover_members(
     ctx: &ToolContext,
     members: &Members,
     a: &Args,
-) -> Result<(Vec<(usize, PackDoc)>, bool, FanoutNotes)> {
+) -> Result<(Vec<(usize, PackDoc)>, bool, FanoutNotes, Option<String>)> {
+    let mut text_only = None;
     let (items, capped, notes) = match a.topic.as_deref() {
         None => {
             let (page, notes) = derived_page_scoped(
@@ -326,6 +362,7 @@ async fn discover_members(
                     Ok((page, _, _))
                         if page.items.is_empty() && page.embedded == 0 && page.chunks > 0 =>
                     {
+                        text_only = Some(no_vectors_hint(page.chunks));
                         substring_topic(ctx, members, topic, a.include_archived).await?
                     }
                     Ok((page, notes, _)) => {
@@ -335,11 +372,13 @@ async fn discover_members(
                     // Every member's vector backend cannot be reached: the members answer as
                     // ones with no vectors, the title/topic substring below.
                     Err(e) if e.is::<VectorBackendUnavailable>() => {
+                        text_only = Some(unreachable_hint(&e));
                         substring_topic(ctx, members, topic, a.include_archived).await?
                     }
                     Err(e) => return Err(e),
                 }
             } else {
+                text_only = Some(not_configured_hint());
                 substring_topic(ctx, members, topic, a.include_archived).await?
             }
         }
@@ -357,18 +396,18 @@ async fn discover_members(
             Some((at, doc))
         })
         .collect();
-    Ok((found, capped, notes))
+    Ok((found, capped, notes, text_only))
 }
 
 /// The candidates of a call with no anchor: a topic (semantic with an embedder and a reachable
-/// derived vector store, else a title/topic substring) or the active goal trackers, and whether
-/// discovery hit its cap.
+/// derived vector store, else a title/topic substring) or the active goal trackers, whether
+/// discovery hit its cap, and the [`text_only_hint`] of a topic that was not matched by meaning.
 async fn discover(
     ctx: &ToolContext,
     project: &CurrentProject,
     a: &Args,
     scope: Scope,
-) -> Result<(Vec<PackDoc>, bool)> {
+) -> Result<(Vec<PackDoc>, bool, Option<String>)> {
     let Some(topic) = a.topic.as_deref() else {
         // No anchor, no topic: the active goal trackers, 10 and one more to see the cap.
         let page = derived_page(
@@ -388,9 +427,10 @@ async fn discover(
             .take(10)
             .map(|i| item_doc(i.row.id.clone(), &i))
             .collect();
-        return Ok((docs, capped));
+        return Ok((docs, capped, None));
     };
     let archived = (!a.include_archived).then(hidden_clause);
+    let mut text_only = not_configured_hint();
 
     if let (Some(svc), Some(_)) = (&ctx.embedding, &ctx.derived_vectors) {
         let vec = svc.embedder.embed_query(topic).await?;
@@ -399,7 +439,9 @@ async fn discover(
         match semantic_page(ctx, project, scope, &vec, archived.as_ref(), None, 1, 51, 0).await {
             // Zero chunks of this checkout's derived index have vectors under the current model:
             // answer as a checkout with no vectors via the title/topic substring below.
-            Ok(page) if page.items.is_empty() && page.embedded == 0 && page.chunks > 0 => {}
+            Ok(page) if page.items.is_empty() && page.embedded == 0 && page.chunks > 0 => {
+                text_only = no_vectors_hint(page.chunks);
+            }
             Ok(page) => {
                 let capped = page.items.len() > 50 || page.candidates_capped;
                 let docs = page
@@ -408,11 +450,11 @@ async fn discover(
                     .take(50)
                     .map(|i| item_doc(i.row.id.clone(), &i))
                     .collect();
-                return Ok((docs, capped));
+                return Ok((docs, capped, None));
             }
             // A checkout whose vector backend cannot be reached answers as one with no vectors:
             // the title/topic substring below.
-            Err(e) if e.is::<VectorBackendUnavailable>() => {}
+            Err(e) if e.is::<VectorBackendUnavailable>() => text_only = unreachable_hint(&e),
             Err(e) => return Err(e),
         }
     }
@@ -434,7 +476,7 @@ async fn discover(
         .take(50)
         .map(|i| item_doc(i.row.id.clone(), &i))
         .collect();
-    Ok((docs, capped))
+    Ok((docs, capped, Some(text_only)))
 }
 
 /// The pack document of a page item: its path comes from the derived facts every derived item has.

@@ -13,7 +13,7 @@ use rusqlite::Connection;
 
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build_lock::{
-    try_acquire_vectors_lock, VectorsLock, VectorsLockAttempt,
+    queue_for_vectors_lock, try_acquire_vectors_lock, VectorsLock, VectorsLockAttempt,
 };
 use crate::librarian::derived::chunk::embed_input_hash;
 use crate::librarian::derived::query::{self, ChunkForEmbed};
@@ -39,7 +39,8 @@ const VECTORS_LOCK_CONTENDED_MSG: &str = "another derived vector reindex is alre
 /// What the derived phase did. Serialised as the `reindex` output field `derived_embed`.
 ///
 /// `chunks` counts the chunks with text to embed (a blank chunk is skipped); each of them is
-/// `embedded`, `from_cache`, `up_to_date`, or named in `errors`.
+/// `embedded`, `from_cache`, `up_to_date`, or named in `errors`; the chunks that an automatic sync
+/// left when the embedder stopped answering are counted there on one line.
 /// `embedded` counts the vectors the embedder made and `from_cache` those the vector cache
 /// supplied, both once they landed in the store. `removed` counts the vectors of chunks that are
 /// gone, dropped from the store. `cache` is named only when the vector cache could not be opened
@@ -238,30 +239,30 @@ async fn flush_batch(
 ///
 /// The embedder's width is learned by a probe embed when it does not report one yet. Nothing
 /// happens when the width stays unknown, when the store holds nothing (`None`), or when they
-/// agree. A probe that fails is named in `report.errors` and the
-/// phase goes on: the upsert then decides, and the dimension stop in the loop caps the cost at one
-/// batch. An `Err` means the mismatch was found and the store could not be brought to the
-/// embedder's size.
+/// agree. A probe that fails is named in `report.errors` and answered with `Ok(false)`: the
+/// embedder did not answer. An explicit reindex goes on then: the upsert decides, and the
+/// dimension stop in the loop caps the cost at one batch. An `Err` means the mismatch was found
+/// and the store could not be brought to the embedder's size.
 async fn recover_dimension(
     store: &dyn DerivedVectorStore,
     sidecar: &mut Connection,
     store_id: &str,
     svc: &EmbeddingService,
     report: &mut DerivedEmbedReport,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     // A remote embedder knows its width only after its first response: learn it by a probe, as
     // the backfill does, so the check runs in a process that has embedded nothing yet.
     let want = match svc
         .probe_dimensions("codescout derived dimension probe")
         .await
     {
-        Ok(0) => return Ok(()),
+        Ok(0) => return Ok(true),
         Ok(want) => want,
         Err(e) => {
             report.errors.push(format!(
                 "the embedder's vector size could not be learned, so the store's was not checked: {e}"
             ));
-            return Ok(());
+            return Ok(false);
         }
     };
     let have = match store.dimension().await {
@@ -270,11 +271,11 @@ async fn recover_dimension(
             report
                 .errors
                 .push(format!("the store's vector size could not be read: {e}"));
-            return Ok(());
+            return Ok(true);
         }
     };
     let Some(have) = have.filter(|have| *have != want) else {
-        return Ok(());
+        return Ok(true);
     };
     let unrecoverable = |step: &str, e: anyhow::Error| {
         anyhow::Error::from(crate::error::RecoverableError::with_hint(
@@ -290,7 +291,7 @@ async fn recover_dimension(
         .recreate(want)
         .await
         .map_err(|e| unrecoverable("recreating the store", e))?;
-    Ok(())
+    Ok(true)
 }
 
 /// Best-effort write of the derived phase's progress row into the sidecar. Never propagates, as
@@ -306,14 +307,38 @@ fn publish_sidecar_progress(sidecar: &Connection, p: &ReindexProgress) {
 pub enum AutoDerivedSyncOutcome {
     /// The sync acquired the single-flight lock and ran to completion.
     Ran(DerivedEmbedReport),
-    /// The checkout has not opted in to the derived index (or has no usable git checkout / lock).
+    /// The checkout has not opted in to the derived index (or is no usable git checkout).
     SkippedNotOptedIn,
     /// No derived vector store (or embedder, via checkout entrypoints) is configured.
     SkippedNotConfigured,
-    /// Another derived-vector sync already holds the checkout's vectors lock.
+    /// Another sync holds the vectors lock ([`WhenBusy::Skip`]), or one already waits for it and
+    /// covers this caller's writes ([`WhenBusy::Queue`]).
     SkippedAlreadyRunning,
-    /// Automatic sync was explicitly disabled by the caller/configuration.
-    SkippedDisabled,
+    /// The vectors lock could not be taken for a reason other than a holder; a background sync
+    /// never runs unlocked.
+    SkippedLockUnavailable(String),
+}
+
+/// What an incremental sync does while another one holds the vectors lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhenBusy {
+    /// Answer [`AutoDerivedSyncOutcome::SkippedAlreadyRunning`] at once: a person waits for the
+    /// command.
+    Skip,
+    /// Wait for the holder, unless another sync waits already: the holder has read the checkout,
+    /// so the write that started this sync is not in its run.
+    Queue,
+}
+
+/// What the embed loop does when the embedder does not answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnDeadEmbedder {
+    /// Try every pending chunk and name each failure: an explicit `reindex`.
+    TryAll,
+    /// Stop at a failed dimension probe or at the first batch with no vector at all. A failed batch
+    /// is retried item by item with a backoff, so a sync that nobody watches would hold the vectors
+    /// lock for seconds per chunk. The chunks keep no marker, so the next sync takes them up.
+    Stop,
 }
 
 /// Read the derived index fresh on a blocking thread (holding no catalog lock) and compose each
@@ -335,13 +360,14 @@ async fn read_embed_items(
 
 /// Embed `items` into `factory`'s store for `root` while holding `vectors_lock` (when acquired),
 /// updating sidecar markers, pruning stale vectors, and publishing/clearing the sidecar progress
-/// row. Shared by both explicit [`run`] and non-blocking [`run_if_idle`].
+/// row. Shared by the explicit [`run`] and the automatic [`run_incremental`].
 async fn embed_with_lock(
     factory: &dyn DerivedVectorsFactory,
     root: &Path,
     items: &[Item],
     svc: &EmbeddingService,
     reembed: bool,
+    on_dead_embedder: OnDeadEmbedder,
     vectors_lock: Option<VectorsLock>,
 ) -> anyhow::Result<DerivedEmbedReport> {
     let store = factory.for_checkout(root)?;
@@ -352,7 +378,8 @@ async fn embed_with_lock(
         chunks: items.len(),
         ..DerivedEmbedReport::default()
     };
-    recover_dimension(store.as_ref(), &mut sidecar, &store_id, svc, &mut report).await?;
+    let embedder_answers =
+        recover_dimension(store.as_ref(), &mut sidecar, &store_id, svc, &mut report).await?;
     let marked = vectors::markers(&sidecar, &store_id, &model_key)?;
     // Every chunk this store may hold a vector for, under any model: the markers are keyed by
     // `(chunk_id, store_id)`, so a chunk that died under an older model has a marker only here.
@@ -388,7 +415,12 @@ async fn embed_with_lock(
     // Nothing from here to the clear below returns early, so the row never outlives the loop.
     let mut unwritten: Vec<(&Item, Vec<f32>, bool)> = Vec::new();
     let mut stopped_on_dimension = false;
+    let stop_when_dead = on_dead_embedder == OnDeadEmbedder::Stop;
+    let mut embedder_dead = stop_when_dead && !embedder_answers;
     for window in todo.chunks(UPSERT_BATCH) {
+        if embedder_dead {
+            break;
+        }
         let inputs: Vec<(Option<&str>, &str)> = window
             .iter()
             .map(|item| (item.title.as_deref(), item.text.as_str()))
@@ -408,6 +440,7 @@ async fn embed_with_lock(
             // Per item processed, failed ones included.
             done = done.saturating_add(1);
         }
+        embedder_dead = stop_when_dead && unwritten.is_empty();
         let refused = flush_batch(
             store.as_ref(),
             &mut sidecar,
@@ -438,6 +471,16 @@ async fn embed_with_lock(
                  stopped after one batch, so no marker was recorded for the rest; rerun reindex to \
                  recreate the store at the embedder's size",
                 svc.embedder.dimensions()
+            ),
+        );
+    }
+    let left = todo.len() - (report.embedded + report.from_cache).min(todo.len());
+    if embedder_dead && left > 0 {
+        // First, for the same reason as above.
+        report.errors.insert(
+            0,
+            format!(
+                "the embedder made no vector: stopped, and {left} chunk(s) wait for the next sync"
             ),
         );
     }
@@ -544,7 +587,16 @@ pub async fn run(
         })
         .await??;
 
-    embed_with_lock(factory.as_ref(), &root, &items, svc, reembed, vectors_lock).await
+    embed_with_lock(
+        factory.as_ref(),
+        &root,
+        &items,
+        svc,
+        reembed,
+        OnDeadEmbedder::TryAll,
+        vectors_lock,
+    )
+    .await
 }
 
 /// Canonicalize `root` before resolving its enclosing git root so relative paths (e.g. `.` from
@@ -554,17 +606,19 @@ fn resolve_git_root(root: &Path) -> Option<std::path::PathBuf> {
     crate::librarian::current_project::lookup_git_root(&canonical)
 }
 
-/// Opportunistic, non-blocking, single-flight incremental derived-vector sync for `project`.
+/// Automatic, single-flight, incremental derived-vector sync for `project`.
 ///
-/// Checks checkout opt-in before touching any `.codescout/derived.db*` or `.lock` file, acquires
-/// the checkout's [`VectorsLock`] with `Duration::ZERO` (skipping cleanly when another process is
-/// already running or the lock is unavailable — background sync never runs unlocked), and runs an
-/// incremental embed (`reembed = false`, reusing the C3 vector cache and skipping already-marked
-/// `up_to_date` chunks).
-pub async fn run_if_idle(
+/// Checks checkout opt-in before touching any `.codescout/derived.db*` or `.lock` file, takes the
+/// checkout's [`VectorsLock`] as `when_busy` says (it never runs unlocked), and runs an incremental
+/// embed (`reembed = false`, reusing the C3 vector cache and skipping already-marked `up_to_date`
+/// chunks) that stops when the embedder does not answer ([`OnDeadEmbedder::Stop`]).
+///
+/// The checkout is read after the lock is held: [`queue_for_vectors_lock`] rests on that order.
+pub async fn run_incremental(
     ctx: &ToolContext,
     project: &CurrentProject,
     svc: &EmbeddingService,
+    when_busy: WhenBusy,
 ) -> anyhow::Result<AutoDerivedSyncOutcome> {
     let opt_root = project.git_root.clone();
     let opted = tokio::task::spawn_blocking(move || {
@@ -579,7 +633,7 @@ pub async fn run_if_idle(
             tracing::warn!(
                 root = %project.git_root.display(),
                 error = %format!("{e:#}"),
-                "non-blocking derived-vector sync skipped: opt-in check failed"
+                "automatic derived-vector sync skipped: opt-in check failed"
             );
             return Ok(AutoDerivedSyncOutcome::SkippedNotOptedIn);
         }
@@ -606,7 +660,10 @@ pub async fn run_if_idle(
                 return VectorsLockAttempt::Unavailable(format!("git open failed: {e}"));
             }
         };
-        try_acquire_vectors_lock(&repo, &canonical, Duration::ZERO)
+        match when_busy {
+            WhenBusy::Skip => try_acquire_vectors_lock(&repo, &canonical, Duration::ZERO),
+            WhenBusy::Queue => queue_for_vectors_lock(&repo, &canonical),
+        }
     })
     .await?;
 
@@ -617,9 +674,9 @@ pub async fn run_if_idle(
             tracing::debug!(
                 root = %project.git_root.display(),
                 reason = %reason,
-                "non-blocking derived-vector sync skipped: vectors lock unavailable"
+                "automatic derived-vector sync skipped: vectors lock unavailable"
             );
-            return Ok(AutoDerivedSyncOutcome::SkippedNotOptedIn);
+            return Ok(AutoDerivedSyncOutcome::SkippedLockUnavailable(reason));
         }
     };
 
@@ -633,14 +690,14 @@ pub async fn run_if_idle(
         &items,
         svc,
         false,
+        OnDeadEmbedder::Stop,
         Some(vectors_lock),
     )
     .await?;
     Ok(AutoDerivedSyncOutcome::Ran(report))
 }
 
-/// Best-effort, single-flight, non-blocking incremental derived-vector sync for `root` using an
-/// explicit [`LibrarianEnv`](crate::librarian::LibrarianEnv).
+/// Best-effort [`run_incremental`] for the checkout of `root` using an explicit [`LibrarianEnv`](crate::librarian::LibrarianEnv).
 ///
 /// Checks checkout opt-in cheaply before building a [`ToolContext`] so non-opted-in checkouts pay
 /// zero embedder or vector-store startup cost. Never fails the caller: startup or runtime errors
@@ -648,6 +705,7 @@ pub async fn run_if_idle(
 pub async fn sync_checkout_with_env(
     root: &Path,
     env: &crate::librarian::LibrarianEnv,
+    when_busy: WhenBusy,
 ) -> Option<AutoDerivedSyncOutcome> {
     let opt_root = root.to_path_buf();
     let opted =
@@ -710,7 +768,7 @@ pub async fn sync_checkout_with_env(
     let Some(svc) = ctx.embedding.as_deref() else {
         return Some(AutoDerivedSyncOutcome::SkippedNotConfigured);
     };
-    match run_if_idle(&ctx, project, svc).await {
+    match run_incremental(&ctx, project, svc, when_busy).await {
         Ok(outcome) => Some(outcome),
         Err(e) => {
             tracing::warn!(
@@ -724,9 +782,12 @@ pub async fn sync_checkout_with_env(
 }
 
 /// [`sync_checkout_with_env`] reading [`LibrarianEnv::from_env`](crate::librarian::LibrarianEnv::from_env).
-pub async fn sync_checkout_from_env(root: &Path) -> Option<AutoDerivedSyncOutcome> {
+pub async fn sync_checkout_from_env(
+    root: &Path,
+    when_busy: WhenBusy,
+) -> Option<AutoDerivedSyncOutcome> {
     let env = crate::librarian::LibrarianEnv::from_env();
-    sync_checkout_with_env(root, &env).await
+    sync_checkout_with_env(root, &env, when_busy).await
 }
 
 /// Resolve the eligible canonical git root for a detached background sync, or `None` when any
@@ -750,10 +811,11 @@ fn eligible_background_sync_root(
         .then_some(git_root)
 }
 
-/// Whether a CLI write in `root` should spawn a detached `codescout sync-derived-vectors` worker.
+/// Whether a write in `root` (by the CLI or by the MCP server) should spawn a detached
+/// `codescout sync-derived-vectors` worker.
 ///
 /// Mirrors `auto_reindex`'s `index-state.json` gate: the initial cold build is explicit via
-/// `codescout index` or `librarian(action="reindex")`, while ongoing CLI writes automatically keep
+/// `codescout index` or `librarian(action="reindex")`, while ongoing writes automatically keep
 /// an already-initialized derived vectors sidecar fresh without surprising cold embed storms or
 /// spawning background workers in normal test fixtures.
 pub fn should_spawn_background_sync(root: &Path, auto_reindex_enabled: bool) -> bool {
@@ -777,14 +839,15 @@ fn is_cli_binary(exe: &Path) -> bool {
 
 /// Fire-and-forget spawn of `codescout sync-derived-vectors --project <git_root>` with null
 /// stdin/stdout/stderr so callers (including `Command::output()` and shell pipelines) never block
-/// waiting on inherited pipes.
+/// waiting on inherited pipes ([`worker_command`]).
 ///
 /// No-ops unless [`should_spawn_background_sync`] holds and `self_exe()` is the `codescout` CLI
-/// binary. Spawn errors are logged at `debug` level and never fail the caller.
-pub fn spawn_background_sync(root: &Path) {
+/// binary. Spawn errors are logged at `debug` level and never fail the caller. Returns whether a
+/// worker started.
+pub fn spawn_background_sync(root: &Path) -> bool {
     let enabled = std::env::var_os(crate::agent::auto_reindex::DISABLE_ENV).is_none();
     let Some(git_root) = eligible_background_sync_root(root, enabled) else {
-        return;
+        return false;
     };
     let exe = match crate::util::self_exe::self_exe() {
         Ok(exe) if is_cli_binary(&exe) => exe,
@@ -793,28 +856,100 @@ pub fn spawn_background_sync(root: &Path) {
                 exe = %exe.display(),
                 "skipping detached derived-vector sync: running binary is not the codescout CLI"
             );
-            return;
+            return false;
         }
         Err(e) => {
             tracing::debug!(error = %e, "skipping detached derived-vector sync: self_exe failed");
-            return;
+            return false;
         }
     };
-    let mut cmd = std::process::Command::new(&exe);
+    match worker_command(&exe, &git_root).spawn() {
+        Ok(mut child) => {
+            // The MCP server lives on after the worker: without a `wait` each worker would stay
+            // behind as a zombie. A CLI call exits first, and init reaps its worker.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(e) => {
+            tracing::debug!(
+                root = %git_root.display(),
+                error = %e,
+                "failed to spawn detached derived-vector sync"
+            );
+            false
+        }
+    }
+}
+
+/// The command of a background worker for the checkout at `git_root`: null stdio, the checkout as
+/// its working directory (the caller's may be a folder that somebody removes), and [`detach`].
+fn worker_command(exe: &Path, git_root: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
     cmd.arg("sync-derived-vectors")
         .arg("--project")
-        .arg(&git_root)
+        .arg(git_root)
+        .current_dir(git_root)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    if let Err(e) = cmd.spawn() {
-        tracing::debug!(
-            root = %git_root.display(),
-            error = %e,
-            "failed to spawn detached derived-vector sync"
-        );
+    detach(&mut cmd);
+    cmd
+}
+
+/// Cut what a background worker would inherit from its caller besides stdio: the process group, so
+/// a Ctrl-C or a group kill meant for the caller does not end the sync, and every other open file,
+/// so an `flock` that the caller's shell holds is not kept until the sync ends.
+#[cfg(unix)]
+fn detach(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+    // SAFETY: `close_inherited_on_exec` makes system calls only, which is all that the child of a
+    // fork in a threaded process may do before `exec`.
+    unsafe {
+        cmd.pre_exec(|| {
+            close_inherited_on_exec();
+            Ok(())
+        });
     }
 }
+
+#[cfg(not(unix))]
+fn detach(_cmd: &mut std::process::Command) {}
+
+/// Mark every file descriptor from 3 up close-on-exec. Marked and not closed: `Command::spawn`
+/// reports a failed `exec` through one of them.
+#[cfg(unix)]
+fn close_inherited_on_exec() {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: plain system call with integer arguments. The number is used because the libc
+        // wrapper needs glibc 2.34; the flag needs Linux 5.11, else the loop below does it.
+        let marked = unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                3 as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC as libc::c_uint,
+            )
+        };
+        if marked == 0 {
+            return;
+        }
+    }
+    // SAFETY: `sysconf` and `fcntl` on an integer; a closed descriptor answers an error, ignored.
+    unsafe {
+        let open_max = libc::sysconf(libc::_SC_OPEN_MAX).clamp(256, 65_536) as libc::c_int;
+        for fd in 3..open_max {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
+}
+
 /// The derived phase of one umbrella member: the member's name and what [`run`] did there.
 /// Serialised flat, so an entry reads as `{"checkout": <name>, "chunks": …, "errors": …}`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -2437,9 +2572,9 @@ mod tests {
         );
     }
 
-    // mutation: skip the opt-in check in `run_if_idle`, or create `.codescout/` before checking.
+    // mutation: skip the opt-in check in `run_incremental`, or create `.codescout/` before checking.
     #[tokio::test]
-    async fn run_if_idle_skips_not_opted_in_without_creating_files() {
+    async fn run_incremental_skips_not_opted_in_without_creating_files() {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
         committed_checkout(&root, &[("docs/notes.md", NOTES)]);
@@ -2450,9 +2585,14 @@ mod tests {
         let svc = service(&emb, &cache, "test-model");
         let ctx = ctx_for(project.clone(), svc, Some(store.clone()));
 
-        let outcome = run_if_idle(&ctx, &project, ctx.embedding.as_ref().unwrap())
-            .await
-            .unwrap();
+        let outcome = run_incremental(
+            &ctx,
+            &project,
+            ctx.embedding.as_ref().unwrap(),
+            WhenBusy::Skip,
+        )
+        .await
+        .unwrap();
         assert_eq!(outcome, AutoDerivedSyncOutcome::SkippedNotOptedIn);
         assert!(
             !root.join(".codescout").exists(),
@@ -2464,7 +2604,7 @@ mod tests {
 
     // mutation: return an error instead of `SkippedNotConfigured` when `ctx.derived_vectors` is None.
     #[tokio::test]
-    async fn run_if_idle_skips_when_store_is_not_configured() {
+    async fn run_incremental_skips_when_store_is_not_configured() {
         let (_tmp, root) = opted_in(&[("docs/notes.md", NOTES)]);
         let emb = CountingEmbedder::new(4);
         let cache = Arc::new(VectorCache::in_memory());
@@ -2472,9 +2612,14 @@ mod tests {
         let svc = service(&emb, &cache, "test-model");
         let ctx = ctx_for(project.clone(), svc, None);
 
-        let outcome = run_if_idle(&ctx, &project, ctx.embedding.as_ref().unwrap())
-            .await
-            .unwrap();
+        let outcome = run_incremental(
+            &ctx,
+            &project,
+            ctx.embedding.as_ref().unwrap(),
+            WhenBusy::Skip,
+        )
+        .await
+        .unwrap();
         assert_eq!(outcome, AutoDerivedSyncOutcome::SkippedNotConfigured);
         assert!(
             !root.join(".codescout").exists(),
@@ -2482,10 +2627,10 @@ mod tests {
         );
     }
 
-    // mutation: wait on a contended vectors lock in `run_if_idle` or return an error instead of
+    // mutation: wait on a contended vectors lock in `run_incremental` or return an error instead of
     // `SkippedAlreadyRunning`.
     #[tokio::test]
-    async fn run_if_idle_skips_immediately_when_vectors_lock_is_held() {
+    async fn run_incremental_skips_immediately_when_vectors_lock_is_held() {
         let fx = fx();
         let repo = git2::Repository::open(&fx.root).unwrap();
         let held = match try_acquire_vectors_lock(&repo, &fx.root, Duration::ZERO) {
@@ -2496,29 +2641,245 @@ mod tests {
         let project = plain(&fx.root);
         let svc = fx.ctx.embedding.as_ref().unwrap();
         let started = std::time::Instant::now();
-        let outcome = run_if_idle(&fx.ctx, &project, svc).await.unwrap();
+        let outcome = run_incremental(&fx.ctx, &project, svc, WhenBusy::Skip)
+            .await
+            .unwrap();
         assert_eq!(outcome, AutoDerivedSyncOutcome::SkippedAlreadyRunning);
         assert!(
             started.elapsed() < Duration::from_millis(200),
-            "run_if_idle must not wait on a held lock: {:?}",
+            "run_incremental must not wait on a held lock: {:?}",
             started.elapsed()
         );
         assert!(fx.store.upsert_batches().is_empty());
         assert!(
             !vectors::vectors_in(&fx.root).exists(),
-            "contended run_if_idle must not create the vectors sidecar"
+            "contended run_incremental must not create the vectors sidecar"
         );
         drop(held);
     }
 
-    // mutation: pass `reembed = true` in `run_if_idle`, or bypass markers / vector cache.
+    // mutation: read the checkout before the lock in `run_incremental`, skip instead of waiting in
+    // `queue_for_vectors_lock`, or let a second sync wait too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_write_during_a_running_sync_is_in_the_run_of_the_one_that_waits() {
+        let fx = Arc::new(fx());
+        let project = plain(&fx.root);
+        let repo = git2::Repository::open(&fx.root).unwrap();
+        let running = match try_acquire_vectors_lock(&repo, &fx.root, Duration::ZERO) {
+            VectorsLockAttempt::Acquired(lock) => lock,
+            other => panic!("free vectors lock should be acquired, got {other:?}"),
+        };
+
+        let waiter = {
+            let (fx, project) = (fx.clone(), project.clone());
+            tokio::spawn(async move {
+                let svc = fx.ctx.embedding.as_ref().unwrap();
+                run_incremental(&fx.ctx, &project, svc, WhenBusy::Queue)
+                    .await
+                    .unwrap()
+            })
+        };
+        // The waiter has its place once the queue file is locked.
+        let queue = fx
+            .root
+            .join(crate::librarian::derived::guard::VECTORS_QUEUE_LOCK_NAME);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let free = match std::fs::File::open(&queue) {
+                Ok(f) => f.try_lock_shared().is_ok(),
+                Err(_) => true,
+            };
+            if !free {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the second sync never waited"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        // A write while one sync runs and one waits: its own sync has nothing to do.
+        std::fs::write(
+            fx.root.join("docs/late.md"),
+            "---\nkind: spec\nstatus: active\ntitle: Late\n---\n\nWritten while a sync ran.\n",
+        )
+        .unwrap();
+        let svc = fx.ctx.embedding.as_ref().unwrap();
+        let third = tokio::time::timeout(
+            Duration::from_secs(20),
+            run_incremental(&fx.ctx, &project, svc, WhenBusy::Queue),
+        )
+        .await
+        .expect("a third sync does not wait too")
+        .unwrap();
+        assert_eq!(third, AutoDerivedSyncOutcome::SkippedAlreadyRunning);
+        assert!(fx.store.upsert_batches().is_empty(), "nothing ran yet");
+
+        drop(running);
+        let outcome = tokio::time::timeout(Duration::from_secs(20), waiter)
+            .await
+            .expect("the waiter runs when the holder lets go")
+            .unwrap();
+        assert!(
+            matches!(&outcome, AutoDerivedSyncOutcome::Ran(r) if r.errors.is_empty()),
+            "{outcome:?}"
+        );
+        assert!(
+            fx.emb
+                .seen()
+                .iter()
+                .any(|t| t.contains("Written while a sync ran")),
+            "the late write is embedded: {:?}",
+            fx.emb.seen()
+        );
+    }
+
+    // mutation: run without the lock when it is unavailable.
     #[tokio::test]
-    async fn run_if_idle_embeds_incrementally_and_reuses_cache() {
+    async fn run_incremental_never_runs_without_the_lock() {
+        let fx = fx();
+        std::fs::create_dir_all(
+            fx.root
+                .join(crate::librarian::derived::guard::VECTORS_LOCK_NAME),
+        )
+        .unwrap();
+        let project = plain(&fx.root);
+        let svc = fx.ctx.embedding.as_ref().unwrap();
+        for when_busy in [WhenBusy::Skip, WhenBusy::Queue] {
+            let outcome = run_incremental(&fx.ctx, &project, svc, when_busy)
+                .await
+                .unwrap();
+            assert!(
+                matches!(&outcome, AutoDerivedSyncOutcome::SkippedLockUnavailable(why)
+                    if why.contains("is a directory")),
+                "{when_busy:?}: {outcome:?}"
+            );
+        }
+        assert_eq!(fx.emb.embed_calls(), 0);
+    }
+
+    // mutation: go on after a batch with no vector, or after a failed probe.
+    #[tokio::test]
+    async fn an_automatic_sync_stops_when_the_embedder_is_down_and_the_next_one_finishes() {
+        for (emb, learns_late) in [
+            (CountingEmbedder::new(8), false),
+            (CountingEmbedder::learning(8), true),
+        ] {
+            let store = Arc::new(InMemoryDerivedStore::new());
+            let fx = dim_fx_emb(store.clone(), emb.clone(), 3 * UPSERT_BATCH);
+            let project = plain(&fx.root);
+            let svc = fx.ctx.embedding.as_ref().unwrap();
+            emb.set_failing(true);
+
+            let down = match run_incremental(&fx.ctx, &project, svc, WhenBusy::Skip)
+                .await
+                .unwrap()
+            {
+                AutoDerivedSyncOutcome::Ran(r) => r,
+                other => panic!("expected Ran, got {other:?}"),
+            };
+            assert!(
+                down.chunks > 3 * UPSERT_BATCH,
+                "precondition: {}",
+                down.chunks
+            );
+            // One batch costs its grouped calls and one call per item; a failed probe costs itself.
+            let most = if learns_late { 1 } else { 2 * UPSERT_BATCH };
+            assert!(
+                emb.embed_calls() <= most,
+                "{} calls to an embedder that is down",
+                emb.embed_calls()
+            );
+            assert!(
+                down.errors[0]
+                    .contains(&format!("{} chunk(s) wait for the next sync", down.chunks)),
+                "{:?}",
+                down.errors[0]
+            );
+            assert!(all_markers_of(&fx.root, IN_MEMORY).is_empty());
+
+            emb.set_failing(false);
+            let up = match run_incremental(&fx.ctx, &project, svc, WhenBusy::Skip)
+                .await
+                .unwrap()
+            {
+                AutoDerivedSyncOutcome::Ran(r) => r,
+                other => panic!("expected Ran, got {other:?}"),
+            };
+            assert_eq!(up.embedded, up.chunks, "{up:?}");
+            assert!(up.errors.is_empty(), "{up:?}");
+        }
+    }
+
+    // mutation: stop an explicit reindex at the first batch with no vector.
+    #[tokio::test]
+    async fn an_explicit_reindex_tries_every_chunk_when_the_embedder_fails() {
+        let emb = CountingEmbedder::new(8);
+        let fx = dim_fx_emb(
+            Arc::new(InMemoryDerivedStore::new()),
+            emb.clone(),
+            2 * UPSERT_BATCH,
+        );
+        emb.set_failing(true);
+        let d = fx.run().await;
+        assert_eq!(n(&d, "error_count"), n(&d, "chunks"), "{d}");
+    }
+
+    /// What the worker process sees, told by a script that `sh` finds in its working directory
+    /// under the worker's first argument.
+    // mutation: drop `detach`, `process_group`, the close-on-exec marks, `current_dir`, or one of
+    // the null stdio streams in `worker_command`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_worker_inherits_no_file_no_group_and_no_folder_of_its_caller() {
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let lock = std::fs::File::create(root.join("caller.lock")).unwrap();
+        // A copy that an exec keeps, as a shell's `exec 9>lock` makes one.
+        // SAFETY: `fcntl` on an open descriptor; the copy is closed below.
+        let inherited = unsafe { libc::fcntl(lock.as_raw_fd(), libc::F_DUPFD, 200) };
+        assert!(inherited >= 200);
+        let script = r#"
+            file=closed; [ -e /proc/$$/fd/INHERITED ] && file=kept
+            streams=$(for n in 0 1 2; do readlink /proc/$$/fd/$n; done | tr '\n' ' ')
+            group=$(cut -d' ' -f5 /proc/$$/stat)
+            printf 'file=%s\npwd=%s\nstreams=%s\npid=%s group=%s\n' \
+                "$file" "$(pwd -P)" "$streams" $$ "$group" > "$2/seen"
+        "#
+        .replace("INHERITED", &inherited.to_string());
+        std::fs::write(root.join("sync-derived-vectors"), script).unwrap();
+
+        let status = worker_command(Path::new("/bin/sh"), &root)
+            .status()
+            .unwrap();
+        // SAFETY: closes the copy made above.
+        unsafe { libc::close(inherited) };
+        assert!(status.success(), "{status:?}");
+        let seen = std::fs::read_to_string(root.join("seen")).unwrap();
+        assert!(seen.contains("file=closed"), "{seen}");
+        assert!(seen.contains(&format!("pwd={}", root.display())), "{seen}");
+        assert!(seen.contains("/dev/null /dev/null /dev/null"), "{seen}");
+        let last = seen.lines().last().unwrap();
+        let (pid, group) = last
+            .strip_prefix("pid=")
+            .and_then(|l| l.split_once(" group="))
+            .unwrap();
+        assert_eq!(pid, group, "the worker leads its own process group: {seen}");
+    }
+
+    // mutation: pass `reembed = true` in `run_incremental`, or bypass markers / vector cache.
+    #[tokio::test]
+    async fn run_incremental_embeds_incrementally_and_reuses_cache() {
         let fx = fx();
         let project = plain(&fx.root);
         let svc = fx.ctx.embedding.as_ref().unwrap();
 
-        let first = match run_if_idle(&fx.ctx, &project, svc).await.unwrap() {
+        let first = match run_incremental(&fx.ctx, &project, svc, WhenBusy::Skip)
+            .await
+            .unwrap()
+        {
             AutoDerivedSyncOutcome::Ran(r) => r,
             other => panic!("expected Ran on idle opted-in checkout, got {other:?}"),
         };
@@ -2529,7 +2890,10 @@ mod tests {
         let calls_after_first = fx.emb.calls();
 
         // Second run with unchanged files skips every chunk as up-to-date.
-        let second = match run_if_idle(&fx.ctx, &project, svc).await.unwrap() {
+        let second = match run_incremental(&fx.ctx, &project, svc, WhenBusy::Skip)
+            .await
+            .unwrap()
+        {
             AutoDerivedSyncOutcome::Ran(r) => r,
             other => panic!("expected Ran on second idle pass, got {other:?}"),
         };
@@ -2548,7 +2912,10 @@ mod tests {
             let mut sidecar = vectors::open_in(&fx.root).unwrap();
             vectors::forget_model(&mut sidecar, IN_MEMORY).unwrap();
         }
-        let third = match run_if_idle(&fx.ctx, &project, svc).await.unwrap() {
+        let third = match run_incremental(&fx.ctx, &project, svc, WhenBusy::Skip)
+            .await
+            .unwrap()
+        {
             AutoDerivedSyncOutcome::Ran(r) => r,
             other => panic!("expected Ran on cache-replay pass, got {other:?}"),
         };
@@ -2637,7 +3004,7 @@ mod tests {
         };
 
         // Non-opted-in checkout skips before `open_ctx_with` (so missing workspace is never read).
-        let outcome = sync_checkout_with_env(&root, &env).await;
+        let outcome = sync_checkout_with_env(&root, &env, WhenBusy::Skip).await;
         assert_eq!(outcome, Some(AutoDerivedSyncOutcome::SkippedNotOptedIn));
         assert!(!root.join(".codescout").exists());
 
@@ -2650,7 +3017,7 @@ mod tests {
                 embed_model: model,
                 ..Default::default()
             };
-            let outcome = sync_checkout_with_env(&opted_root, &unconfigured).await;
+            let outcome = sync_checkout_with_env(&opted_root, &unconfigured, WhenBusy::Skip).await;
             assert_eq!(outcome, Some(AutoDerivedSyncOutcome::SkippedNotConfigured));
             assert!(!opted_root.join(".codescout").exists());
         }

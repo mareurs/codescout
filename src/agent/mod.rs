@@ -1659,10 +1659,13 @@ impl Agent {
                 env,
                 None,
                 project_sync::sync_once,
-                |root| async move {
-                    let _ = crate::librarian::tools::reindex_derived::sync_checkout_from_env(&root)
-                        .await;
-                    Ok(())
+                |root| {
+                    // The worker process of the CLI writes, with its gate: a checkout with no
+                    // vectors sidecar is not embedded because of one write.
+                    let root = root.to_path_buf();
+                    tokio::task::spawn_blocking(move || {
+                        crate::librarian::tools::reindex_derived::spawn_background_sync(&root)
+                    });
                 },
             ));
         }

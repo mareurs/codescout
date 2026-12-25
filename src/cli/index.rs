@@ -2,6 +2,10 @@
 
 use std::path::Path;
 
+use crate::librarian::tools::reindex_derived::{
+    spawn_background_sync, sync_checkout_from_env, AutoDerivedSyncOutcome, DerivedEmbedReport,
+    WhenBusy,
+};
 use crate::retrieval::code_store::VectorBackend;
 
 /// Build or refresh the retrieval index of the project at `root`; returns the printed report.
@@ -16,7 +20,7 @@ pub async fn index_project_on(
     backend: VectorBackend,
 ) -> anyhow::Result<String> {
     index_project_on_with(root, force, backend, |r| async move {
-        crate::librarian::tools::reindex_derived::sync_checkout_from_env(&r).await
+        sync_checkout_from_env(&r, WhenBusy::Skip).await
     })
     .await
 }
@@ -29,9 +33,7 @@ async fn index_project_on_with<F, Fut>(
 ) -> anyhow::Result<String>
 where
     F: FnOnce(std::path::PathBuf) -> Fut,
-    Fut: std::future::Future<
-        Output = Option<crate::librarian::tools::reindex_derived::AutoDerivedSyncOutcome>,
-    >,
+    Fut: std::future::Future<Output = Option<AutoDerivedSyncOutcome>>,
 {
     // Resolve project_id via Agent activation, then drive the retrieval-stack sync directly.
     let agent = crate::agent::Agent::new(Some(root.to_path_buf())).await?;
@@ -58,22 +60,43 @@ where
     )
     .await?;
     let mut out = format!("{report}{suffix}");
-    if let Some(crate::librarian::tools::reindex_derived::AutoDerivedSyncOutcome::Ran(derived)) =
-        derived_sync(root.to_path_buf()).await
-    {
-        if let Some(line) = format_derived_summary(&derived) {
-            out.push('\n');
-            out.push_str(&line);
-        }
+    let derived = derived_sync(root.to_path_buf()).await;
+    // The running sync has read the checkout already. A worker waits for it, so this command does
+    // not have to.
+    let queued = derived == Some(AutoDerivedSyncOutcome::SkippedAlreadyRunning)
+        && spawn_background_sync(root);
+    if let Some(line) = derived_line(derived.as_ref(), queued) {
+        out.push('\n');
+        out.push_str(&line);
     }
     Ok(out)
 }
 
+/// The line `codescout index` prints about the derived vectors. `None` for a checkout that has not
+/// opted in and for one with nothing to embed; every other checkout is told what happened, a skip
+/// included. `queued` says that a background sync waits for the one that runs.
+fn derived_line(outcome: Option<&AutoDerivedSyncOutcome>, queued: bool) -> Option<String> {
+    let why = match outcome {
+        Some(AutoDerivedSyncOutcome::Ran(report)) => return format_derived_summary(report),
+        Some(AutoDerivedSyncOutcome::SkippedNotOptedIn) => return None,
+        Some(AutoDerivedSyncOutcome::SkippedNotConfigured) => {
+            "no embedding model or vector store is configured".to_string()
+        }
+        Some(AutoDerivedSyncOutcome::SkippedAlreadyRunning) if queued => {
+            "another sync is running; the next one is queued in the background".to_string()
+        }
+        Some(AutoDerivedSyncOutcome::SkippedAlreadyRunning) => {
+            "another sync is running; run `codescout index` again when it ends".to_string()
+        }
+        Some(AutoDerivedSyncOutcome::SkippedLockUnavailable(reason)) => reason.clone(),
+        None => "the sync failed; the warning on stderr names the cause".to_string(),
+    };
+    Some(format!("Derived vectors: not synced: {why}"))
+}
+
 /// Concise summary line appended to `codescout index` output when derived vectors processed chunks,
 /// removed stale vectors, or recorded errors.
-fn format_derived_summary(
-    report: &crate::librarian::tools::reindex_derived::DerivedEmbedReport,
-) -> Option<String> {
+fn format_derived_summary(report: &DerivedEmbedReport) -> Option<String> {
     if report.chunks == 0 && report.removed == 0 && report.errors.is_empty() {
         return None;
     }
@@ -81,8 +104,11 @@ fn format_derived_summary(
         "Derived vectors: {} embedded, {} cached, {} up-to-date, {} removed",
         report.embedded, report.from_cache, report.up_to_date, report.removed
     );
-    if !report.errors.is_empty() {
-        line.push_str(&format!(", {} error(s)", report.errors.len()));
+    if let Some(first) = report.errors.first() {
+        line.push_str(&format!(
+            ", {} error(s), the first: {first}",
+            report.errors.len()
+        ));
     }
     Some(line)
 }
@@ -249,12 +275,15 @@ mod tests {
         assert!(!root.join(".codescout/derived.db").exists());
         assert!(!root.join(".codescout/derived.db.vectors").exists());
 
-        // Derived sync failure (`None`) never fails `index_project_on_with`.
+        // Derived sync failure (`None`) never fails `index_project_on_with`, and is said.
         let err_out =
             index_project_on_with(&root, false, VectorBackend::SqliteVec, |_r| async { None })
                 .await
                 .expect("derived sync error must not fail code indexing");
-        assert!(!err_out.contains("Derived vectors:"), "{err_out}");
+        assert!(
+            err_out.contains("\nDerived vectors: not synced: the sync failed"),
+            "{err_out}"
+        );
 
         // Derived sync that ran over chunks appends the summary line.
         let ran_out = index_project_on_with(&root, false, VectorBackend::SqliteVec, |_r| async {
@@ -272,7 +301,7 @@ mod tests {
         .expect("index_project_on_with with derived report must succeed");
         assert!(
             ran_out.contains(
-                "\nDerived vectors: 3 embedded, 1 cached, 1 up-to-date, 2 removed, 1 error(s)"
+                "\nDerived vectors: 3 embedded, 1 cached, 1 up-to-date, 2 removed, 1 error(s), the first: one warning"
             ),
             "expected derived summary line in output: {ran_out}"
         );
@@ -282,7 +311,34 @@ mod tests {
 #[cfg(test)]
 mod derived_summary_tests {
     use super::*;
-    use crate::librarian::tools::reindex_derived::DerivedEmbedReport;
+
+    // mutation: answer `None` for a skip, or a line for a checkout that has not opted in.
+    #[test]
+    fn every_outcome_but_not_opted_in_has_a_line() {
+        use AutoDerivedSyncOutcome::*;
+        assert_eq!(derived_line(Some(&SkippedNotOptedIn), false), None);
+        for (outcome, queued, says) in [
+            (Some(SkippedNotConfigured), false, "no embedding model"),
+            (Some(SkippedAlreadyRunning), true, "queued"),
+            (
+                Some(SkippedAlreadyRunning),
+                false,
+                "`codescout index` again",
+            ),
+            (
+                Some(SkippedLockUnavailable("the lock is a directory".into())),
+                false,
+                "the lock is a directory",
+            ),
+            (None, false, "failed"),
+        ] {
+            let line = derived_line(outcome.as_ref(), queued).unwrap_or_default();
+            assert!(
+                line.starts_with("Derived vectors: not synced: ") && line.contains(says),
+                "{outcome:?} queued={queued}: {line:?}"
+            );
+        }
+    }
 
     // mutation: emit a summary line when `chunks == 0` or omit the error count when `errors` is
     // non-empty.
@@ -309,7 +365,7 @@ mod derived_summary_tests {
         };
         assert_eq!(
             format_derived_summary(&with_errs).as_deref(),
-            Some("Derived vectors: 2 embedded, 1 cached, 1 up-to-date, 0 removed, 2 error(s)")
+            Some("Derived vectors: 2 embedded, 1 cached, 1 up-to-date, 0 removed, 2 error(s), the first: boom")
         );
 
         let removals_only = DerivedEmbedReport {

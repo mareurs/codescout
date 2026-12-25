@@ -202,6 +202,7 @@ async fn fifty_one_hits_pack_fifty_and_report_the_cap() {
     assert!(v.get("derived_candidates_without_old_id").is_none(), "{v}");
     assert_eq!(v["overflow"]["candidates"], json!(50), "{v}");
     assert_eq!(v["overflow"]["candidates_capped"], json!(true), "{v}");
+    assert_eq!(text_only(&v), "", "matched by meaning: {v}");
     assert_eq!(included(&v)[0], id_at(&fx.root, "docs/d00.md"), "{v}");
 }
 
@@ -217,6 +218,11 @@ fn no_store_ctx(root: &Path) -> ToolContext {
         .build()
 }
 
+/// The hint of a pack whose topic was matched as text; a pack matched by meaning has none.
+fn text_only(v: &Value) -> &str {
+    v["hints"]["text_only"].as_str().unwrap_or("")
+}
+
 /// Without a derived vector store a topic on an opted-in checkout is a title/topic substring over
 /// the index.
 #[tokio::test]
@@ -230,6 +236,7 @@ async fn without_a_derived_vector_store_the_topic_is_a_substring_over_the_index(
         .await
         .unwrap();
     assert!(included(&none).is_empty(), "{none}");
+    assert!(text_only(&none).contains("is configured"), "{none}");
     let beta = call(&derived, json!({"topic": "Beta", "max_tokens": 5000}))
         .await
         .unwrap();
@@ -264,6 +271,7 @@ async fn an_unreachable_vector_backend_leaves_the_topic_a_substring_over_the_ind
         .await
         .unwrap();
     assert!(included(&none).is_empty(), "{none}");
+    assert!(text_only(&none).contains("cannot be reached"), "{none}");
 }
 
 /// A topic on an opted-in checkout whose store is made but fails its query (a Qdrant that is down
@@ -354,6 +362,7 @@ async fn an_umbrella_topic_with_every_vector_backend_unreachable_is_a_substring_
         let text = markdown_of(&v);
         assert!(text.contains("Umbrella Beta"), "{v}");
         assert!(!text.contains("Umbrella Alpha"), "{v}");
+        assert!(text_only(&v).contains("cannot be reached"), "{v}");
     }
 }
 
@@ -382,6 +391,9 @@ async fn zero_embedded_chunks_falls_back_to_topic_filter_on_single_checkout() {
         .await
         .unwrap();
     assert!(included(&none).is_empty(), "{none}");
+    for v in [&beta, &none] {
+        assert!(text_only(v).contains("0 of the "), "{v}");
+    }
 }
 
 /// At scope `umbrella`, when every answering member has 0 of N chunks embedded
@@ -418,6 +430,7 @@ async fn zero_embedded_chunks_falls_back_to_substring_topic_on_umbrella() {
     .await
     .unwrap();
     let text = markdown_of(&v);
+    assert!(text_only(&v).contains("0 of the "), "{v}");
     assert!(text.contains("Umbrella Beta"), "{v}");
     assert!(!text.contains("Umbrella Alpha"), "{v}");
 }
