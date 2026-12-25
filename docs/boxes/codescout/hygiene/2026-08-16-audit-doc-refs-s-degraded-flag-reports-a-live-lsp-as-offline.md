@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: '`audit_doc_refs`''s `degraded` flag reports a live LSP as offline, and scan size is a proxy for the real cause'
+closed: 2026-12-25
 created: 2026-08-16
 entry_kind: meta
-status_since: 2026-08-16
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-6 — `audit_doc_refs`'s `degraded` flag reports a live LSP as offline, and scan size is a proxy for the real cause
@@ -54,3 +57,7 @@ costs 60-69 resolutions, so the coverage really was incomplete. **Only the word 
 wrong** — and the sweep's provisional discard of the numbers was, in hindsight, the right
 instinct applied to the wrong field: the scan's coverage was genuinely reduced, just not
 because anything was down.
+
+## Closed
+
+fixed the same day in 56fe1dd4

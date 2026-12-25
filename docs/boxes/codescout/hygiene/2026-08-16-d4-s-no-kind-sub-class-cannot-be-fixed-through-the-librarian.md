@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: D4's "no `kind:`" sub-class cannot be fixed through the librarian at all
+closed: 2026-12-25
 created: 2026-08-16
 entry_kind: meta
-status_since: 2026-08-16
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-4 — D4's "no `kind:`" sub-class cannot be fixed through the librarian at all
@@ -37,3 +40,9 @@ that a sweep now learns that from the error instead of from a wasted round-trip.
 the gap for real is the filed option 2 — accept `kind` in `patch`, re-classifying the
 catalog row atomically — deliberately not taken, because reclassification side effects
 need thought and are not required to stop the misrouting.
+
+## Closed
+
+D4 no longer proposes the refused edit when the catalog row holds the right kind
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:87

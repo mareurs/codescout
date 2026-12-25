@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: The verify-open cadence reaches 45% of frictions and 7% of bug files, and reports the shortfall as a clean backlog
+closed: 2026-12-25
 created: 2026-09-02
 entry_kind: meta
-status_since: 2026-09-02
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-25 — The verify-open cadence reaches 45% of frictions and 7% of bug files, and reports the shortfall as a clean backlog
@@ -144,3 +147,9 @@ was a shape I did not predict and would have mis-binned as undated.
 
 **Status:** open — findings recorded, no mechanism built; option 1 is a one-sentence
 CLAUDE.md change and is the one to take first.
+
+## Closed
+
+D16 reads every running collection by its own stale_after
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:97

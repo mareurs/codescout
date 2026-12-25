@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Miss: 32 trackers untouched since before 2026-10-01 — why each went stale, measured'
+closed: 2026-12-25
 created: 2026-10-01
 entry_kind: meta
-status_since: 2026-11-11
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-35 — Miss: 32 trackers untouched since before 2026-10-01 — why each went stale, measured
@@ -89,3 +92,9 @@ c = slow by design, content still correct · d = dormant (not done, nobody on it
 **Not automatically a fix:** each row above is a classification for design input, not an approved
 archive or edit. Scope: this repo's `docs/trackers/` top level only; the five sub-folders were not
 measured.
+
+## Closed
+
+the archive screen shows readers and open entries per file; the clock half is filed as a friction
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:110

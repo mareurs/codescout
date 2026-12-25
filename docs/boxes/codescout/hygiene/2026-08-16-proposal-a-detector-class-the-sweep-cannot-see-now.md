@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Proposal: a detector class the sweep cannot see, now implemented in the substrate ahead of the skill'
+closed: 2026-12-25
 created: 2026-08-16
 entry_kind: meta
-status_since: 2026-08-16
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-8 — Proposal: a detector class the sweep cannot see, now implemented in the substrate ahead of the skill
@@ -70,3 +73,7 @@ record it as such.
 reconciliation, 11 → 23 rows), `0dbfd0ee` (majority gate + the false positive it
 fixed), `af2508b4` (scope correction). Kin: [[codescout-hygiene:HY-5]] (a Phase-5 action creating drift
 Phase 5 does not repair), [[reconnaissance-patterns:R-97]], [[reconnaissance-patterns:R-95]].
+
+## Closed
+
+params snapshots do not exist any more: codescout refuses augmentation params

@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: 'Proposal: D10''s archive step needs a pre-flight list — five obstacles that one sweep hit'
+closed: 2026-12-25
 created: 2026-10-30
 entry_kind: meta
-status_since: 2026-10-30
+log:
+- '2026-12-25 open -> dropped codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-33 — Proposal: D10's archive step needs a pre-flight list — five obstacles that one sweep hit
@@ -26,3 +29,9 @@ status_since: 2026-10-30
 **What the dossiers were worth.** Seven read-only agents prepared one dossier each. The sweep spot-checked their claims before writing them into permanent records and found none wrong: the statement-validity W-3 void, `do_replace`'s response shape, the `testing-discipline.md:138` and `seam-classes.md:19` cites, and the `R-152` id all held. The sweep did not re-verify the rest. A dossier is agent-reported until someone checks it, and a digest that quotes one inherits that status.
 
 **A finding is not automatically a fix.** `TEMPLATE_EXEMPT` also names `local-onnx-embedding-session-log.md` and `release-promotion-session-log.md`. Both stay, because those logs stay live.
+
+## Closed
+
+doc(move) now rewrites path citations by itself; the rest is specific to one test file
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/references/d10-distill.md:81

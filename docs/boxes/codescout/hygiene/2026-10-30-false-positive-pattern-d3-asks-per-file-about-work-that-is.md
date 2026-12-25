@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'False-positive pattern: D3 asks per file about work that is live per stream, and four rejects in a row stopped it'
+closed: 2026-12-25
 created: 2026-10-30
 entry_kind: meta
-status_since: 2026-10-30
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-30 — False-positive pattern: D3 asks per file about work that is live per stream, and four rejects in a row stopped it
@@ -20,3 +23,9 @@ status_since: 2026-10-30
 **Reject reasons:** for the TU audit, the GF audit and the Fable family the owner chose the option "Still live" (or "All four still live") and gave no longer reason. The sweep recorded that choice as the reason. For the first approval, the evidence came from the sweep, not from the owner: `docs/RELEASE.md` step 4 no longer reconciles SHAs, so the queue had no consumer.
 
 **A finding is not automatically a fix.** The two rejected investigations have 13 and 15 live citers and 2 and 5 of them in code.
+
+## Closed
+
+idle files come on one screen, not one question per file
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:110

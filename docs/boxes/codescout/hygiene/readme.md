@@ -4,7 +4,6 @@ title: Tracker hygiene sweeps
 commit: new-entries
 entry_kinds:
 - sweep
-- meta
 exit_when: the repository stops running tracker hygiene
 fields:
   next_sweep_due:
@@ -30,14 +29,15 @@ The log of the `codescout-companion:tracker-hygiene` skill. The skill adds the e
 ## What goes here
 
 - `sweep`: one per sweep, filed with `--status done`. The body holds the scope, the table of findings per detector, every reject with its verbatim reason, the fixes applied, and the detector trust table after the update. The frontmatter field `next_sweep_due` (`YYYY-MM-DD`) is the sweep date plus 30 days. The newest `sweep` entry is the state of the project: the next sweep reads its trust table, and the hook reads the greatest `next_sweep_due`.
-- `meta`: an observation about the skill itself. Its body starts with `**Verdict:**`, one of `hit`, `miss`, `false-positive-pattern`, `proposal`, `promoted`, `wontfix`.
+
+A note about the skill itself does not go here: it is a friction of the repository that develops the skill (`SKILL.md`, Phase 5). The `HY-N` entries are such notes from before; they stay for their citations.
 
 ## How an entry ends
 
-- `done`: finished, and nothing is worth keeping. A `sweep` starts here.
-- `promoted`: a `meta` proposal landed in `SKILL.md`. The entry names the commit and plugin version in a `**Promoted to:**` line.
-- `dropped`: nobody will act on it. The entry says why in one line.
+- `done`: the sweep ran. A `sweep` starts here.
+- `promoted`: the entry moved to another box; it names the target.
+- `dropped`: the sweep was filed by mistake. The entry says why in one line.
 
-## Entry templates
+## Entry template
 
-The skill holds them: `skills/tracker-hygiene/references/tracker-hygiene-log-template.md`.
+The skill holds it: `skills/tracker-hygiene/references/tracker-hygiene-log-template.md`.

@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: 'Proposal: measure docs/trackers/temp/ for two sweeps before choosing its cleanup policy'
+closed: 2026-12-25
 created: 2026-11-11
 entry_kind: meta
-status_since: 2026-11-29
+log:
+- '2026-12-25 open -> dropped codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-34 — Proposal: measure docs/trackers/temp/ for two sweeps before choosing its cleanup policy
@@ -44,3 +47,7 @@ may stay longer on purpose.
 **Decide the policy when:** two sweeps have recorded `temp/` data. The open questions are
 what must be left after cleanup (archive, digest, nothing) and who ends a temporary tracker's
 life (its own exit condition, an age limit, or the owner).
+
+## Closed
+
+the folder holds two files; the sweep of 2026-11-30 measured nothing there

@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Zombie-open is a throughput problem, not a time problem: two in one day, both self-inflicted'
+closed: 2026-12-25
 created: 2026-08-16
 entry_kind: meta
-status_since: 2026-08-16
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-7 — Zombie-open is a throughput problem, not a time problem: two in one day, both self-inflicted
@@ -39,3 +42,9 @@ entry, so no automated gate catches it. Where two sessions run, reconcile before
 **No change proposed to the skill.** D3 (stale-active) is the file-grain detector and it
 remains correct; this is about entry-grain reconciliation, which is D6 territory (v2, not
 yet built). Recorded as evidence for D6's eventual scoping rather than as a proposal.
+
+## Closed
+
+closed by its own text; entry-level staleness is D16
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:97

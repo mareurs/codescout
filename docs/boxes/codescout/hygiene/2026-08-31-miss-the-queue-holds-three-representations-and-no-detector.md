@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Miss: the queue holds THREE representations, and no detector compares the two that drifted'
+closed: 2026-12-25
 created: 2026-08-31
 entry_kind: meta
-status_since: 2026-08-31
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-23 — Miss: the queue holds THREE representations, and no detector compares the two that drifted
@@ -16,3 +19,9 @@ walked into it.
 
 **Rests on:** `get_guide("tracker-conventions")` § *One entry format, never two*; this
 sweep's repair of `open-issue-work-queue.md` (`9a892c2a5976e296`).
+
+## Closed
+
+the queue is a box, with one representation per entry
+
+Evidence: docs/boxes/runtime/open-issue-work-queue/readme.md

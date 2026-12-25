@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: miss — docs/issues/ hygiene fell outside the detector set, and doctor already ships half of D8
+closed: 2026-12-25
 created: 2026-09-02
 entry_kind: meta
-status_since: 2026-09-02
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-26 — miss — docs/issues/ hygiene fell outside the detector set, and doctor already ships half of D8
@@ -66,3 +69,9 @@ current `doctor` check names, which is why the entry cites them rather than the 
 **Promote-when:** a second sweep meets `docs/issues/` drift and reaches for these four
 points — at which stage D8 is specified by evidence rather than designed from scratch, and
 this entry is its input.
+
+## Closed
+
+D8 exists and moves terminal bug files
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:90

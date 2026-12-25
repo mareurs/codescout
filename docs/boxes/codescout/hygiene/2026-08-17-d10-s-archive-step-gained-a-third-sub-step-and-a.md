@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'D10''s archive step gained a third sub-step and a precondition: the ledger''s committed mark must exist before the first compaction'
+closed: 2026-12-25
 created: 2026-08-17
 entry_kind: meta
-status_since: 2026-08-17
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-12 — D10's archive step gained a third sub-step and a precondition: the ledger's committed mark must exist before the first compaction
@@ -93,3 +96,9 @@ leading both other inputs) and
 **Related:** [[codescout-hygiene:HY-5]] §1 (path drift after archive moves — its proposal is now adopted in D10
 step 5c), [[codescout-hygiene:HY-9]] (D12 on link_scan's arrays), [[codescout-hygiene:HY-11]] (promotion-pointer drift; its
 prerequisite `**Promoted-to:**` field is still unwritten).
+
+## Closed
+
+the third sub-step is in force
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/references/d10-distill.md:81

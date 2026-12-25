@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: 'Observation: a resumed sub-agent refused to apply its own approved findings, citing permission-laundering risk — a false positive here, but a real trust gap in cross-agent resume'
+closed: 2026-12-25
 created: 2026-08-23
 entry_kind: meta
-status_since: 2026-08-23
+log:
+- '2026-12-25 open -> dropped codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-20 — Observation: a resumed sub-agent refused to apply its own approved findings, citing permission-laundering risk — a false positive here, but a real trust gap in cross-agent resume
@@ -46,3 +49,7 @@ weigh a later write request differently than one told, categorically, that no wr
 be asked of it.
 
 **Kin:** none yet in this ledger — first instance of this shape observed here.
+
+## Closed
+
+about resuming a subagent, not about this skill; seen once

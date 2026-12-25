@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: D9 fires hardest on the most actively maintained trackers, because `list_stale` measures bookkeeping, not staleness
+closed: 2026-12-25
 created: 2026-08-16
 entry_kind: meta
-status_since: 2026-08-16
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-3 — D9 fires hardest on the most actively maintained trackers, because `list_stale` measures bookkeeping, not staleness
@@ -30,3 +33,9 @@ the wrong-looking reason.
 augmentation prompt is mechanical (gather-driven), or cross-check `last_refreshed_at`
 against the file's git mtime and drop any artifact touched more recently than the threshold.
 A tracker edited today is not stale whatever its refresh counter says.
+
+## Closed
+
+the detector D9 and list_stale are gone; a test keeps them out
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/tracker-hygiene.test.sh

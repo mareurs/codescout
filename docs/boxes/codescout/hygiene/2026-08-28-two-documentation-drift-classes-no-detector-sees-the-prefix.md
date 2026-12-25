@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: Two documentation-drift classes no detector sees — the prefix registry, and a terminal bug's prose-only residual
+closed: 2026-12-25
 created: 2026-08-28
 entry_kind: meta
-status_since: 2026-08-28
+log:
+- '2026-12-25 open -> dropped codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-22 — Two documentation-drift classes no detector sees — the prefix registry, and a terminal bug's prose-only residual
@@ -98,3 +101,7 @@ to check, not a conclusion.
    the *declared* caveats; the undeclared ones — the population this entry found by hand —
    are still uncounted, and no detector can count them, because there is nothing to key on.
    That asymmetry is worth a detector proposal, but it is not this one's bug.
+
+## Closed
+
+seen once, in August; the repository's bugs live in a box whose check reads provenance

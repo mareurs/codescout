@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Proposal: compress the entry vocabulary to the spellings already dominant, and let the sweep move the standard as well as enforce it'
+closed: 2026-12-25
 created: 2026-08-17
 entry_kind: meta
-status_since: 2026-08-17
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-13 — Proposal: compress the entry vocabulary to the spellings already dominant, and let the sweep move the standard as well as enforce it
@@ -148,3 +151,7 @@ proposal and keep writing the plurality spellings, which is already what 82% of 
 destination half of `promoted` here, so the two should land together), [[codescout-hygiene:HY-9]] (D12), [[codescout-hygiene:HY-12]]
 (D10's precondition), and `get_guide("tracker-conventions")` § *Required fields*, which
 already says `**Status:**` is not optional — this entry says what it is allowed to contain.
+
+## Closed
+
+boxes replaced the per-log vocabulary: each readme declares its statuses

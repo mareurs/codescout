@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'carried forward: the 40-finding judgment-heavy entry-validity population, deferred intact with its re-derivation'
+closed: 2026-12-25
 created: 2026-09-11
 entry_kind: meta
-status_since: 2026-09-11
+log:
+- '2026-12-25 open -> promoted codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-28 — carried forward: the 40-finding judgment-heavy entry-validity population, deferred intact with its re-derivation
@@ -78,3 +81,7 @@ the same way.
 
 **Rests on:** `librarian(action="doctor")` at HEAD `1a34a131`; `bug-claim-liveness-session-log:W-1`;
 `HY-27`.
+
+## Closed
+
+**Promoted to:** [[2026-12-25-carried-forward-the-40-finding-judgment-heavy-entry-validity]]

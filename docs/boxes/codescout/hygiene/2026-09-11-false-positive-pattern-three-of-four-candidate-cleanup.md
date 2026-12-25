@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'false-positive-pattern: three of four candidate cleanup populations were states the repo deliberately holds, each invisible from a different surface'
+closed: 2026-12-25
 created: 2026-09-11
 entry_kind: meta
-status_since: 2026-09-11
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-27 — false-positive-pattern: three of four candidate cleanup populations were states the repo deliberately holds, each invisible from a different surface
@@ -54,3 +57,7 @@ population the report presented as actionable.
 **Rests on:** `src/librarian/tools/doctor.rs` (`scan_terminal_status_with_caveat`,
 `an_open_status_bug_under_archive_is_silent`, `scan_params_behind_body`);
 `bug-claim-liveness-session-log:W-1` and `:F-3`.
+
+## Closed
+
+still true; it lives on as the friction claude-plugins:2026-12-25-tracker-hygiene-a-sweep-proposes-to-repair-states-that-the

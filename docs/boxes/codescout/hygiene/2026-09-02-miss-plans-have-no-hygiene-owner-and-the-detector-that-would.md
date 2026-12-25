@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Miss: plans have no hygiene owner, and the detector that would catch the smaller half needs an archive convention the larger half never had'
+closed: 2026-12-25
 created: 2026-09-02
 entry_kind: meta
-status_since: 2026-09-02
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-24 — Miss: plans have no hygiene owner, and the detector that would catch the smaller half needs an archive convention the larger half never had
@@ -79,3 +82,9 @@ column.
 **Not proposed:** sweeping the 42. Absent a decision on what that directory is, flipping
 42 statuses is ceremony that also destroys the signal for whoever makes the decision
 later.
+
+## Closed
+
+docs/superpowers/ and docs/plans/ are excluded by name
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:22

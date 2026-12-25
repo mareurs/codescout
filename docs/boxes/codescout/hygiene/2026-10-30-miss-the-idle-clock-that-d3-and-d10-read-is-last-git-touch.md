@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Miss: the idle clock that D3 and D10 read is last git touch, and bulk commits keep resetting it'
+closed: 2026-12-25
 created: 2026-10-30
 entry_kind: meta
-status_since: 2026-10-30
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-29 — Miss: the idle clock that D3 and D10 read is last git touch, and bulk commits keep resetting it
@@ -20,3 +23,7 @@ status_since: 2026-10-30
 **Cost of not fixing it:** a sweep spends its first hour re-deriving real activity, as this one did.
 
 **A finding is not automatically a fix.** A log with a recent real entry and a bulk touch is still live. The newest-entry date answers that question.
+
+## Closed
+
+still true; it lives on as the friction claude-plugins:2026-12-25-tracker-hygiene-the-idle-clock-is-the-last-commit-and-bulk

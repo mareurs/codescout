@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Proposal: a structural check for headings no parser can see — six found, and the detector''s first draft was worthless'
+closed: 2026-12-25
 created: 2026-08-17
 entry_kind: meta
-status_since: 2026-08-17
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-14 — Proposal: a structural check for headings no parser can see — six found, and the detector's first draft was worthless
@@ -67,3 +70,7 @@ surfaces that scan these files all passed it — `read_markdown` silently omits 
 
 **Related:** [[codescout-hygiene:HY-13]] (vocabulary compression — same shape, one level up: the standard has to
 be measured, not decreed), [[codescout-hygiene:HY-5]] §1, `R-104`.
+
+## Closed
+
+still true; it lives on as the friction claude-plugins:2026-12-25-tracker-hygiene-no-detector-sees-a-heading-that-no-parser

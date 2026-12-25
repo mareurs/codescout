@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: Verify-open found a 0% zombie rate; that is the cadence working, not evidence against it
+closed: 2026-12-25
 created: 2026-08-06
 entry_kind: meta
-status_since: 2026-08-06
+log:
+- '2026-12-25 open -> dropped codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-2 — Verify-open found a 0% zombie rate; that is the cadence working, not evidence against it
@@ -58,3 +61,7 @@ beyond the code gate; the detector needs to read the Fix section, not just detec
 **Status:** open — both proposals unimplemented; recorded for the next real sweep.
 
 ---
+
+## Closed
+
+one observation of August; no later sweep needed the date of the last reconciliation

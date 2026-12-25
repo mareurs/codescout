@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: Correction to HY-4 — "no `kind:`" IS fixable through codescout, just not through `artifact(update)`
+closed: 2026-12-25
 created: 2026-08-23
 entry_kind: meta
-status_since: 2026-08-23
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-16 — Correction to HY-4 — "no `kind:`" IS fixable through codescout, just not through `artifact(update)`
@@ -29,3 +32,9 @@ plain `kind: unknown` tracker with none of those is directly editable. The fix i
 class narrower than [[codescout-hygiene:HY-4]] implied, not absent.
 
 **Kin:** [[codescout-hygiene:HY-4]] (the claim being corrected).
+
+## Closed
+
+the correction is folded into D4
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:87

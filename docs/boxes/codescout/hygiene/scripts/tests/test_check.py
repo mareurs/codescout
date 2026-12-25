@@ -1,4 +1,4 @@
-"""Tests for `check.py` of the `hygiene-box` template: what it reports for `sweep` and `meta` entries, and that it writes nothing.
+"""Tests for `check.py` of the `hygiene-box` template: what it reports for `sweep` entries, and that it writes nothing.
 
 A fake `codescout` module goes into `sys.modules` before the verb loads. It has no write method, so a verb
 that files, closes or edits anything fails with an `AttributeError`. The entry files are real files in `tmp_path`.
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 VERB_PATH = Path(__file__).resolve().parent.parent / "check.py"
-BOX = "hygiene/hygiene"
+BOX = "codescout/hygiene"
 
 
 class FakeCodescout(types.ModuleType):
@@ -49,7 +49,7 @@ def project_with(tmp_path, monkeypatch, files):
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
     entries = []
     for key, (kind, body) in files.items():
-        rel = f"docs/boxes/hygiene/hygiene/{key}.md"
+        rel = f"docs/boxes/codescout/hygiene/{key}.md"
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(body, encoding="utf-8")
         entries.append({"key": key, "kind": kind, "status": "done", "title": key, "path": rel})
@@ -57,11 +57,10 @@ def project_with(tmp_path, monkeypatch, files):
 
 
 SWEEP = "---\nkind: entry\nnext_sweep_due: '2026-12-28'\n---\n\n| Detector | Mode |\n|---|---|\n| D1 | individual |\n"
-META = "**Verdict:** hit\n\nthe detector caught drift\n"
 
 
-def test_a_complete_sweep_and_meta_are_clean(tmp_path, monkeypatch, capsys):
-    answer = project_with(tmp_path, monkeypatch, {"s": ("sweep", SWEEP), "m": ("meta", META)})
+def test_a_complete_sweep_is_clean(tmp_path, monkeypatch, capsys):
+    answer = project_with(tmp_path, monkeypatch, {"s": ("sweep", SWEEP)})
     assert load(FakeCodescout(answer)).main([]) == 0
     assert capsys.readouterr().out.strip() == ""
 
@@ -78,8 +77,7 @@ def test_an_unquoted_date_is_accepted(tmp_path, monkeypatch):
         ("sweep", SWEEP.replace("next_sweep_due: '2026-12-28'\n", ""), "`next_sweep_due` is missing"),
         ("sweep", SWEEP.replace("2026-12-28", "next month"), "`next_sweep_due` is missing"),
         ("sweep", SWEEP.split("| Detector")[0], "no detector trust table"),
-        ("meta", "the detector caught drift\n", "no `**Verdict:**` line"),
-        ("meta", "**Verdict:** great\n", "no `**Verdict:**` line"),
+        ("sweep", SWEEP.replace("| Mode |", "| Findings |"), "no detector trust table"),
     ],
 )
 def test_each_missing_part_is_a_finding(kind, body, finding, tmp_path, monkeypatch, capsys):
@@ -93,6 +91,25 @@ def test_each_missing_part_is_a_finding(kind, body, finding, tmp_path, monkeypat
 def test_another_kind_is_not_read(tmp_path, monkeypatch):
     answer = project_with(tmp_path, monkeypatch, {"x": ("friction", "no fields")})
     assert load(FakeCodescout(answer)).main([]) == 0
+
+
+def test_done_sweeps_are_asked_for_and_dropped_ones_are_skipped(tmp_path, monkeypatch):
+    """A `sweep` is filed `done`, and `list` hides terminal entries without `--all`."""
+    answer = project_with(tmp_path, monkeypatch, {"s": ("sweep", "no table")})
+    fake = FakeCodescout(answer)
+    assert load(fake).main([]) == 1
+    assert "--all" in fake.calls[0]
+    answer["entries"][0]["status"] = "dropped"
+    assert load(FakeCodescout(answer)).main([]) == 0
+
+
+def test_only_the_newest_sweep_is_read(tmp_path, monkeypatch, capsys):
+    old, new = "2026-11-01-sweep-2026-11-01", "2026-12-01-sweep-2026-12-01"
+    answer = project_with(tmp_path, monkeypatch, {new: ("sweep", SWEEP), old: ("sweep", "no table")})
+    assert load(FakeCodescout(answer)).main([]) == 0
+    answer = project_with(tmp_path, monkeypatch, {new: ("sweep", "no table"), old: ("sweep", SWEEP)})
+    assert load(FakeCodescout(answer)).main([]) == 1
+    assert old not in capsys.readouterr().out
 
 
 def test_an_argument_is_a_refusal(capsys):

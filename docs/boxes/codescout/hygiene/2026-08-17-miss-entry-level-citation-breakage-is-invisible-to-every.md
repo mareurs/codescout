@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Miss: entry-level citation breakage is invisible to every live detector, and it is the largest defect class yet measured'
+closed: 2026-12-25
 created: 2026-08-17
 entry_kind: meta
-status_since: 2026-08-17
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-9 — Miss: entry-level citation breakage is invisible to every live detector, and it is the largest defect class yet measured
@@ -74,3 +77,9 @@ signal the fix side is inverted.
 **Evidence:** `link_scan` counts above; `extract.rs` (headings define tokens);
 `resolve.rs` tests named above. Kin: [[codescout-hygiene:HY-8]] (the sibling entry-level detector, and the
 same two conditions), [[reconnaissance-patterns:R-95]], [[reconnaissance-patterns:R-99]].
+
+## Closed
+
+link_scan is read in Phase 2 and an undefined prefix is D7
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:89

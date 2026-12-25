@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Hit, under-actionable: `prefix_conflicts` names the prefix but not the token, and a nested fence is how the extra definer got there'
+closed: 2026-12-25
 created: 2026-08-27
 entry_kind: meta
-status_since: 2026-08-27
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-21 — Hit, under-actionable: `prefix_conflicts` names the prefix but not the token, and a nested fence is how the extra definer got there
@@ -97,3 +100,7 @@ defect, and every one of those was reconstructing information the scan already h
 `tracker` and which declares no `entry_prefix` is *probably* an accident — a plan, spec or
 bug file quoting an entry heading. Reported as its own class it would have named this file
 directly, with no token intersection needed.
+
+## Closed
+
+link_scan has no prefix_conflicts output any more

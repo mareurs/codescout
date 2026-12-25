@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Miss: D10 run on a 413-entry log, and steps 1 to 4 give no verdict or method for it'
+closed: 2026-12-25
 created: 2026-11-24
 entry_kind: meta
-status_since: 2026-11-24
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-36 — Miss: D10 run on a 413-entry log, and steps 1 to 4 give no verdict or method for it
@@ -18,3 +21,9 @@ status_since: 2026-11-24
 **Proposal:** filed as claude-plugins bug `2026-11-24-tracker-hygiene-d10-the-procedure-has-no-verdict-or-method`, with a corrected D10: owner first, one extraction script or box verb that skips template headings, a closed verdict list for wins and frictions, a status vocabulary that matches the entry template, current routing, and a fan-out rule. Nothing is implemented. Until then, a D10 run on a log over about 100 entries should parse it once and hand the agents the table.
 
 **Cost of not fixing it:** each large-log run re-derives the extraction, the verdict list and the routing, and four agents each choose their own. This run spent four agents and about 1.2M tokens on step 1 and 2 classification, part of which was inventing the table format.
+
+## Closed
+
+D10 has the extraction script and closed verdict lists
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/references/d10-distill.md:28

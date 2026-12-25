@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Hit: D11 found two void promotions in the profile CLAUDE.md files and eleven pointers to a skill body that was split'
+closed: 2026-12-25
 created: 2026-10-30
 entry_kind: meta
-status_since: 2026-10-30
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-31 — Hit: D11 found two void promotions in the profile CLAUDE.md files and eleven pointers to a skill body that was split
@@ -25,3 +28,9 @@ status_since: 2026-10-30
 **Deferred verdicts:** for compaction W-4 the sweep offered "retire the promotion" and "re-land as an operator rule", and the owner chose to defer on 2026-10-30. A dossier agent found the statement-validity W-3 void, and the sweep re-verified it by grep. The owner has not been asked for a verdict on W-3, so it has none. Neither promotion was changed.
 
 **A finding is not automatically a fix.** `OP-1` states a general verify rule, but it does not state the narrower publication-step rule that W-4 promoted. Calling W-4 `absorbed` would be a stretch.
+
+## Closed
+
+both promotions got a verdict: W-3 repointed, W-4 promoted by ruling
+
+Evidence: docs/trackers/archive/statement-validity-session-log.md:40

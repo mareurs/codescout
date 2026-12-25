@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Verify-open sweep: 56% of the R-N ledger had no disposition field, and five promotions were recorded nowhere'
+closed: 2026-12-25
 created: 2026-08-20
 entry_kind: meta
-status_since: 2026-08-20
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-15 — Verify-open sweep: 56% of the R-N ledger had no disposition field, and five promotions were recorded nowhere
@@ -92,3 +95,7 @@ a D11 sibling check for it.
 **Result:** 61/61 R-N entries carry a `Status:` line, zero duplicates. Distribution: 48 `open`,
 7 `promoted`, 2 `promoted-to-permanent-docs`, 2 `promote-when`, 1 `drafted`, 1 `proposal`.
 Committed `9a982ed5`.
+
+## Closed
+
+all 61 entries got a status on the day; a box entry cannot lack one

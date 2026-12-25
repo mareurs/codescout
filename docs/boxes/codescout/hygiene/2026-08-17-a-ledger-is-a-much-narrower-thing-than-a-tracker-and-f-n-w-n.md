@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: A ledger is a much narrower thing than a tracker, and F-N/W-N cannot be declared at all as currently namespaced
+closed: 2026-12-25
 created: 2026-08-17
 entry_kind: meta
-status_since: 2026-08-17
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-10 — A ledger is a much narrower thing than a tracker, and F-N/W-N cannot be declared at all as currently namespaced
@@ -107,3 +110,7 @@ rewrite that got the stem right and the number wrong announces itself.
 
 **Kin:** [[codescout-hygiene:HY-9]] (D12, and the ambiguous half of the same scan), [[reconnaissance-patterns:R-98]] (the allocation
 race), [[reconnaissance-patterns:R-100]], [[capability-proposals:CAP-5]].
+
+## Closed
+
+the decision was taken on 2026-08-17: the citation is qualified by the file stem

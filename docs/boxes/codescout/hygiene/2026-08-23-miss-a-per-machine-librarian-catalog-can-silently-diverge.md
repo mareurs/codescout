@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Miss: a per-machine librarian catalog can silently diverge from `HEAD`, and a sweep run against it undercounts by exactly the amount that''s hidden'
+closed: 2026-12-25
 created: 2026-08-23
 entry_kind: meta
-status_since: 2026-08-23
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-17 — Miss: a per-machine librarian catalog can silently diverge from `HEAD`, and a sweep run against it undercounts by exactly the amount that's hidden
@@ -45,3 +48,9 @@ for D4) and it converts a silent blind spot into a logged one.
 **Kin:** [[codescout-hygiene:HY-8]], [[codescout-hygiene:HY-9]] (the same shape — a detector class the file-level sweep cannot see because
 the state it's missing leaves no trace in any file); this session's tracker-hygiene sweep,
 which ran the reindex first specifically because of this.
+
+## Closed
+
+the gate before Phase 1 stops on a catalog that this host did not build
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/SKILL.md:26

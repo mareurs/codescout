@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: Archiving N files creates doc-ref drift that Phase 5 does not repair, and no index exists to drift against
+closed: 2026-12-25
 created: 2026-08-16
 entry_kind: meta
-status_since: 2026-08-16
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-5 — Archiving N files creates doc-ref drift that Phase 5 does not repair, and no index exists to drift against
@@ -29,3 +32,9 @@ trackers, 18% coverage. D1 reported 0 findings, which is true and nearly meaning
 remaining 51 files were discoverable only via `git ls-files` and the catalog. **Proposal:**
 either bootstrap a cluster index and let D1 earn its keep, or record explicitly that this
 project runs D1 at prefix-scope so future sweeps stop reading "D1: 0" as corpus-wide health.
+
+## Closed
+
+step 5c repairs the prose citations; a project with no index runs the thin sweep without D1
+
+Evidence: ../claude-plugins/codescout-companion/skills/tracker-hygiene/references/d10-distill.md:81

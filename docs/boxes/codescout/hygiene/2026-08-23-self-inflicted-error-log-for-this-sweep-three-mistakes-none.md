@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Self-inflicted-error log for this sweep: three mistakes, none caught by the write tools themselves, all caught by re-running the verifier'
+closed: 2026-12-25
 created: 2026-08-23
 entry_kind: meta
-status_since: 2026-08-23
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-19 — Self-inflicted-error log for this sweep: three mistakes, none caught by the write tools themselves, all caught by re-running the verifier
@@ -50,3 +53,7 @@ independent source before concluding a batch finished cleanly.
 **Kin:** the project bug file `docs/issues/archive/2026-03-21-parallel-edit-file-partial-state.md`
 ([[todo-tool-misbehaviors:BUG-021]], cited during item 1); this session's overall pattern of re-running `doctor` after every
 batch, which is what caught all three.
+
+## Closed
+
+a log of three mistakes of one session, all repaired in it

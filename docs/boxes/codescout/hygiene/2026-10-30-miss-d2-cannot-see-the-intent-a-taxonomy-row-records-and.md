@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Miss: D2 cannot see the intent a TAXONOMY row records, and `done` has no place in the archive vocabulary'
+closed: 2026-12-25
 created: 2026-10-30
 entry_kind: meta
-status_since: 2026-10-30
+log:
+- '2026-12-25 open -> done codescout:f89fb351-d513-4860-a36f-08913d1233cd'
+status_since: 2026-12-25
 ---
 
 ## HY-32 — Miss: D2 cannot see the intent a TAXONOMY row records, and `done` has no place in the archive vocabulary
@@ -25,3 +28,7 @@ status_since: 2026-10-30
 **D1:** no index exists to diff, as [[codescout-hygiene:HY-5]] recorded in 2026-08. `docs/TAXONOMY.md` maps prefixes to files and is not a tracker index. 53 of 90 live top-level trackers do not appear in it, and that is a fact about a registry, not a drift. D1 stays at zero findings until an index exists.
 
 **A finding is not automatically a fix.** The two `done` trackers are cited from code and live issues. Archiving them would have needed the full procedure for no gain.
+
+## Closed
+
+still true; it lives on as the friction claude-plugins:2026-12-25-tracker-hygiene-a-sweep-proposes-to-repair-states-that-the
