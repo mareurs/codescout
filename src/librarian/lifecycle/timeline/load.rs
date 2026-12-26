@@ -34,7 +34,7 @@ use crate::librarian::kg::ontology::{classify_relation_label, RelationDirection}
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::anchor::document::read_doc_anchors;
 use crate::librarian::lifecycle::anchor::{hash_text, Anchor, AnchorTarget, Source};
-use crate::librarian::lifecycle::box_folder::{is_symlink, DANGLING_SYMLINK};
+use crate::librarian::lifecycle::box_folder::{is_dangling_entry, DANGLING_SYMLINK};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::{parse_entry, EntryMeta};
 use crate::librarian::lifecycle::layout::{place, Placement, Role, BOXES_DIR};
@@ -196,8 +196,8 @@ pub struct DocSet {
     /// `CollectionNode::unparsed`. None of them is a decision to a reader of `docs`, so an answer
     /// that lists decisions names them.
     pub unparsed: BTreeSet<String>,
-    /// The entry files that are a symlink to nothing: path to the reason. Any other tracker file
-    /// that cannot be read fails the load.
+    /// The entry files that are a symlink to nothing: path to the reason. An entry file that cannot
+    /// be read for any other reason fails the load.
     pub unread: BTreeMap<String, String>,
 }
 
@@ -400,7 +400,7 @@ impl<'r> Loader<'r> {
                     }
                 }
                 Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                    if is_entry_path(rel_path) && is_symlink(&self.root.join(rel_path)) {
+                    if is_entry_path(rel_path) && is_dangling_entry(&self.root.join(rel_path)) {
                         self.unread
                             .insert(rel_path.to_string(), DANGLING_SYMLINK.to_string());
                     }

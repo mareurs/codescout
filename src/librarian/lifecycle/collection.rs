@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::address::{parse_target, Address, Target};
-use super::box_folder::{collection_addresses, has_readme, is_symlink, DANGLING_SYMLINK};
+use super::box_folder::{collection_addresses, has_readme, is_dangling_entry, DANGLING_SYMLINK};
 use super::layout::{place, Role};
 use super::schema::{parse_schema, CollectionSchema, SchemaError, SCHEMA_KEYS};
 use super::tree::{CollectionNode, DocInput, LifecycleTree, TreeProblem};
@@ -65,9 +65,18 @@ pub struct LoadedCollection {
     /// come from the file's name stay (an unread entry whose name is not a valid key still has
     /// its `Placement` problem).
     pub unread: Vec<Unread>,
+    /// The entry files that are a symlink to nothing, in path order. Every loader leaves them out of
+    /// the tree, as it does a file that is gone, and a write goes on beside them: a writer reads
+    /// [`Self::unread`], an answer that lists entries names [`Self::not_read`].
+    pub dangling: Vec<Unread>,
 }
 
 impl LoadedCollection {
+    /// Every entry file whose text no reader has: the unread files, then the dangling ones.
+    pub fn not_read(&self) -> Vec<&Unread> {
+        self.unread.iter().chain(&self.dangling).collect()
+    }
+
     /// The collection's node in [`Self::tree`]: live and archived entries both.
     pub fn node(&self) -> &CollectionNode {
         self.tree
@@ -310,6 +319,15 @@ fn list_files(
     Ok(())
 }
 
+/// What [`read_docs`] read below one folder; each list is in path order.
+struct FolderDocs {
+    docs: Vec<DocInput>,
+    /// Empty in [`Mode::Strict`].
+    unread: Vec<Unread>,
+    /// The entry files that are a symlink to nothing, in both modes.
+    dangling: Vec<Unread>,
+}
+
 /// Read every file below `dir` through the read door, as `scan::load_docs_with` does for a
 /// checkout: a Markdown file gets its text, any other file gets none (`place` refuses it by
 /// name), and a file gone between the listing and the read is skipped. Any other failed read is
@@ -318,13 +336,8 @@ fn list_files(
 /// In [`Mode::Lenient`] a Markdown file that `place` classes as an entry file of the collection
 /// `dir` itself (not of one nested below it), and that is not a
 /// folder index (`is_folder_index`: a readme, a nested one included), and that cannot be read is
-/// not an error: it gets empty text and is returned in the second list, in path order. So is an
-/// entry file that is a symlink to nothing, which [`Mode::Strict`] skips as a file that is gone.
-fn read_docs(
-    root: &Path,
-    dir: &str,
-    mode: Mode,
-) -> Result<(Vec<DocInput>, Vec<Unread>), CollectionLoadError> {
+/// not an error: it gets empty text and is named in [`FolderDocs::unread`].
+fn read_docs(root: &Path, dir: &str, mode: Mode) -> Result<FolderDocs, CollectionLoadError> {
     let canonical_root = root.canonicalize().ok();
     let roots: Vec<&Path> = std::iter::once(root)
         .chain(canonical_root.as_deref())
@@ -335,6 +348,14 @@ fn read_docs(
     let door = read_door::for_project(root);
     let mut docs = Vec::with_capacity(paths.len());
     let mut unread = Vec::new();
+    let mut dangling = Vec::new();
+    // An entry of this collection only: a file of a collection nested below it is that
+    // collection's, and refuses this load when it cannot be read.
+    let is_entry_file = |rel_path: &str| {
+        !is_folder_index(rel_path)
+            && matches!(place(rel_path), Some(Ok(p))
+                if p.role == Role::Entry && p.collection_dir == dir)
+    };
     for rel_path in paths {
         if !rel_path.to_ascii_lowercase().ends_with(".md") {
             docs.push(DocInput {
@@ -345,23 +366,17 @@ fn read_docs(
         }
         match door.text(&root.join(&rel_path)) {
             Ok(text) => docs.push(DocInput { rel_path, text }),
+            Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                if is_entry_file(&rel_path) && is_dangling_entry(&root.join(&rel_path)) {
+                    dangling.push(Unread {
+                        rel_path,
+                        reason: DANGLING_SYMLINK.to_string(),
+                    });
+                }
+            }
             Err(e) => {
-                // An entry of this collection only: a file of a collection nested below it is
-                // that collection's, and refuses this load.
-                let is_entry_file = !is_folder_index(&rel_path)
-                    && matches!(place(&rel_path), Some(Ok(p))
-                        if p.role == Role::Entry && p.collection_dir == dir);
-                let lenient_entry = mode == Mode::Lenient && is_entry_file;
-                let gone =
-                    matches!(&e, ReadError::Io(e) if e.kind() == std::io::ErrorKind::NotFound);
-                let reason = if !gone {
-                    portable_reason(&e.to_string(), &roots, &rel_path)
-                } else if lenient_entry && is_symlink(&root.join(&rel_path)) {
-                    DANGLING_SYMLINK.to_string()
-                } else {
-                    continue;
-                };
-                if lenient_entry {
+                let reason = portable_reason(&e.to_string(), &roots, &rel_path);
+                if mode == Mode::Lenient && is_entry_file(&rel_path) {
                     docs.push(DocInput {
                         rel_path: rel_path.clone(),
                         text: String::new(),
@@ -375,7 +390,11 @@ fn read_docs(
             }
         }
     }
-    Ok((docs, unread))
+    Ok(FolderDocs {
+        docs,
+        unread,
+        dangling,
+    })
 }
 
 /// Load the collection whose folder is `dir` (repo-relative; `\` is read as `/`, a trailing
@@ -427,7 +446,11 @@ fn read_collection_dir(
     if !has_readme(&root.join(&dir)) {
         return Err(not_a_collection());
     }
-    let (docs, unread) = read_docs(root, &dir, mode)?;
+    let FolderDocs {
+        docs,
+        unread,
+        dangling,
+    } = read_docs(root, &dir, mode)?;
     // The readme is the first in path order, as `LifecycleTree::build` reads it.
     let template = docs
         .iter()
@@ -465,6 +488,7 @@ fn read_collection_dir(
         dir,
         template,
         unread,
+        dangling,
     })
 }
 /// The `kind` a collection readme carries.

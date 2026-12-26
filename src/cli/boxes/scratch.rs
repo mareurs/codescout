@@ -738,16 +738,26 @@ impl Scratch<'_> {
         self.readme().is_file()
     }
 
-    /// The refusal of a box that lost its readme and still holds entry files, with the step that
-    /// brings it back: every verb but `add` needs the readme, and an answer that says "no scratch
+    /// The refusal of a box whose folder cannot be read, or that lost its readme and still holds
+    /// entry files, with the step that brings it back: every verb but `add` needs the readme, and an answer that says "no scratch
     /// box" would read as "no open work". `None` for a box with a readme and for one that is not
     /// there.
     fn lost_readme(&self) -> Option<String> {
         if self.exists() {
             return None;
         }
-        let entries = std::fs::read_dir(self.dir.join(COLLECTION_DIR))
-            .ok()?
+        let listed = match std::fs::read_dir(self.dir.join(COLLECTION_DIR)) {
+            Ok(listed) => listed,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                return Some(format!(
+                    "the scratch box of session {} is there and cannot be read: {e} ({})",
+                    self.id,
+                    self.dir.join(COLLECTION_DIR).display()
+                ))
+            }
+        };
+        let entries = listed
             .flatten()
             .filter(|e| {
                 e.file_name()
@@ -5282,6 +5292,18 @@ mod tests {
         let listed = t.call_json(&session("s-1"), &["list"]).await;
         let v: Value = serde_json::from_str(&listed.stdout).unwrap();
         assert_eq!(v["entries"].as_array().unwrap().len(), 2, "{v}");
+    }
+
+    /// A plain file in the place of the folder fails the listing for every user, root included.
+    #[tokio::test]
+    async fn a_box_whose_folder_cannot_be_read_is_refused() {
+        let t = T::new();
+        let folder = t.dir("s-1").join(COLLECTION_DIR);
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        std::fs::write(&folder, "x").unwrap();
+        let out = t.call_json(&session("s-1"), &["list"]).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("cannot be read"), "{out:?}");
     }
 
     #[tokio::test]

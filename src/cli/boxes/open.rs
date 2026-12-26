@@ -37,7 +37,7 @@ use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection,
 };
 use crate::librarian::lifecycle::layout::BOXES_DIR;
-use crate::librarian::lifecycle::listing::unparsed_only;
+use crate::librarian::lifecycle::listing::{unparsed_only, unread_json};
 use crate::librarian::lifecycle::resident;
 use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, Lifetime};
 use crate::markdown::frontmatter;
@@ -356,7 +356,7 @@ pub fn open_box(
                 value
             }).collect::<Vec<_>>(),
             "shadowed": shadowed,
-            "unread": loaded.unread.iter().map(|u| json!({"path": u.rel_path, "reason": u.reason})).collect::<Vec<_>>(),
+            "unread": unread_json(loaded.not_read()),
             "hot_view": hot,
             "readme": readme,
         });
@@ -456,9 +456,9 @@ pub fn open_box(
                 "decisions: {in_force} in force, {suspect} suspect (codescout box {key} decisions)"
             );
         }
-        if !loaded.unread.is_empty() {
+        if !loaded.not_read().is_empty() {
             let paths: Vec<String> = loaded
-                .unread
+                .not_read()
                 .iter()
                 .map(|u| clipped_to(&u.rel_path, UNREAD_PATH_CLIP))
                 .collect();
@@ -562,10 +562,17 @@ fn open_whole_box(
             .collect::<Vec<_>>()
             .join("/")
     };
-    let lines = collection_lines(
+    let mut lines = collection_lines(
         &RepoGraph::new(root),
         collections.iter().map(|a| (a.to_string(), a.clone())),
         today,
+    );
+    let here = format!("{key}/");
+    lines.extend(
+        unlisted_folders(root)
+            .iter()
+            .filter_map(unlisted_line)
+            .filter(|c| c.address.to_string().starts_with(&here)),
     );
     let body = readme_body(root, &format!("{BOXES_DIR}/{key}")).unwrap_or_default();
     let (box_list, box_shadowed) = Key::parse(key)
@@ -590,6 +597,8 @@ fn open_whole_box(
                 "hot": c.hot,
                 "ended": c.ended.map(|d| d.to_string()),
                 "problem": c.problem,
+                "unread": c.unread,
+                "unparsed": c.unparsed,
             })).collect::<Vec<_>>(),
             "readme": body,
         });
@@ -774,20 +783,15 @@ fn collections(graph: &RepoGraph, unlisted: &[Unlisted], today: NaiveDate) -> Ve
             .into_iter()
             .filter(|c| c.ended.is_none())
             .collect();
-    lines.extend(unlisted.iter().filter_map(|u| {
-        let address = unlisted_address(u)?;
-        Some(problem_line(address.to_string(), address, u.why.clone()))
-    }));
+    lines.extend(unlisted.iter().filter_map(unlisted_line));
     lines.sort_by(|a, b| a.address.cmp(&b.address));
     lines
 }
 
-/// The address `u` would have as a collection; `None` for a box folder.
-fn unlisted_address(u: &Unlisted) -> Option<Address> {
-    Some(Address {
-        box_key: u.box_key.clone(),
-        collection: u.collection.clone()?,
-    })
+/// The line of `u`, under its address; `None` for a box folder.
+fn unlisted_line(u: &Unlisted) -> Option<CollectionLine> {
+    let address = u.address()?;
+    Some(problem_line(address.to_string(), address, u.why.clone()))
 }
 
 /// The line of each target `(key, address)`. The collections are loaded first and the boxes that
@@ -841,7 +845,7 @@ fn collection_line(
                 .ok()
                 .map(|v| v.hot),
             lifecycle: lifecycle_word(loaded.schema().lifetime),
-            unread: loaded.unread.len(),
+            unread: loaded.not_read().len(),
             unparsed: unparsed_only(&loaded).len(),
             summary: collection_summary(graph.root(), &loaded.dir),
             hot_cap: loaded.schema().hot_cap,
@@ -1332,7 +1336,7 @@ fn box_list(root: &Path, cols: &[CollectionLine]) -> Vec<BoxItem> {
 fn box_facts(root: &Path, cols: &[CollectionLine], unlisted: &[Unlisted]) -> Vec<Value> {
     let mut broken: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for u in unlisted {
-        let place = unlisted_address(u).map_or(u.box_key.to_string(), |a| a.to_string());
+        let place = u.address().map_or(u.box_key.to_string(), |a| a.to_string());
         let whys = broken.entry(u.box_key.as_str()).or_default();
         whys.push(format!("{place}: {}", u.why));
     }
@@ -1350,6 +1354,7 @@ fn box_facts(root: &Path, cols: &[CollectionLine], unlisted: &[Unlisted]) -> Vec
                 "collections": cols
                     .iter()
                     .filter(|c| c.address.box_key.as_str() == key)
+                    .filter(|c| !unlisted.iter().any(|u| u.address().as_ref() == Some(&c.address)))
                     .map(|c| c.address.to_string())
                     .collect::<Vec<_>>(),
                 "problem": broken.get(key.as_str()).map(|whys| whys.join("; ")),
@@ -1584,7 +1589,7 @@ fn gather_root(
     let stalled = stalled_streams(root, today, &cols);
     // The state of a collection that is there and cannot be listed is not left over.
     let mut live = collection_addresses(root);
-    live.extend(unlisted.iter().filter_map(unlisted_address));
+    live.extend(unlisted.iter().filter_map(Unlisted::address));
     let missing = missing_boxes(root, &live);
     let boxes = box_facts(root, &cols, &unlisted);
     RootFacts {
@@ -2693,6 +2698,29 @@ mod tests {
         addresses.sort_unstable();
         assert_eq!(addresses, ["s/group/deep", "s/lost", "s/s"], "{v}");
         assert_eq!(
+            v["boxes"][0]["collections"],
+            json!(["s/group/deep", "s/s"]),
+            "a folder that is no collection is only in the problem: {v}"
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let whole = open_whole_box(
+            d.path(),
+            "s",
+            &collection_addresses(d.path()),
+            today,
+            true,
+            &Session::none(),
+            false,
+        )
+        .unwrap();
+        let whole: Value = serde_json::from_str(&whole.stdout).unwrap();
+        assert!(
+            collection_of(&whole, "s/lost")["problem"]
+                .as_str()
+                .is_some_and(|p| p.contains("no readme.md")),
+            "the view of one box says it too: {whole}"
+        );
+        assert_eq!(
             v["missing_boxes"],
             json!([]),
             "the state of a collection that is there: {v}"
@@ -2735,13 +2763,21 @@ mod tests {
         std::os::unix::fs::symlink(from("group"), boxes.join("s/team")).unwrap();
         std::os::unix::fs::symlink(from("group"), boxes.join("linked")).unwrap();
         std::os::unix::fs::symlink(from("data"), boxes.join("s/s/data")).unwrap();
+        std::os::unix::fs::symlink("nowhere", boxes.join("s/s/unmounted")).unwrap();
+        std::os::unix::fs::symlink(from("group/deep"), boxes.join("s/s/inner")).unwrap();
         let v = root_answer(&d);
         let team = collection_of(&v, "s/team");
         assert!(
             team["problem"].as_str().unwrap().contains("not follow"),
             "{v}"
         );
-        assert_eq!(v["collections"].as_array().unwrap().len(), 2, "{v}");
+        let addresses: Vec<&str> = v["collections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["address"].as_str().unwrap())
+            .collect();
+        assert_eq!(addresses, ["s/s", "s/s/inner", "s/team"], "in order: {v}");
         let boxes = v["boxes"].as_array().unwrap();
         let linked = boxes.iter().find(|b| b["key"] == "linked").unwrap();
         assert!(

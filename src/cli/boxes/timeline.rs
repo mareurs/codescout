@@ -26,6 +26,7 @@ use crate::librarian::identity::key::{folder_of, Key};
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::{Address, CollectionPath};
 use crate::librarian::lifecycle::anchor::AnchorTarget;
+use crate::librarian::lifecycle::box_folder::{boxes_dir_problem, unlisted_folders};
 use crate::librarian::lifecycle::collection::{load_collection_lenient, readme_schema};
 use crate::librarian::lifecycle::entry::{parse_date, EntryMeta};
 use crate::librarian::lifecycle::layout::{place, Role};
@@ -874,6 +875,8 @@ fn load_scope(
 /// `box <address> list --json`: `unparsed` holds paths, `unread` holds `{path, reason}`. Any of
 /// them may be a decision that the answer does not list. A call over every box names those of
 /// every collection, whatever kinds it holds: the kind of a file that does not parse is unknown.
+/// Its `unread` also holds the folders that no reader enters (`Unlisted::closed`), because the git
+/// listing the call reads leaves them out without a word.
 #[derive(Default)]
 struct Gaps {
     unparsed: Vec<String>,
@@ -881,10 +884,14 @@ struct Gaps {
 }
 
 impl Gaps {
-    /// The gaps of `set` in the box `only` (`None`: in every box). A document that the box cites
+    /// The gaps of `set`, read at `root`, in the box `only` (`None`: in every box). A document that the box cites
     /// from another box is loaded too, and is not a gap of this one.
-    fn of(set: &DocSet, only: Option<&Only>) -> Gaps {
+    fn of(root: &Path, set: &DocSet, only: Option<&Only>) -> Gaps {
         let here = |path: &String| only.is_none_or(|(_, dir)| folder_of(path) == *dir);
+        let folders = match only {
+            Some(_) => Vec::new(),
+            None => unlisted_folders(root),
+        };
         Gaps {
             unparsed: set.unparsed.iter().filter(|p| here(p)).cloned().collect(),
             unread: set
@@ -892,6 +899,12 @@ impl Gaps {
                 .iter()
                 .filter(|(p, _)| here(p))
                 .map(|(path, reason)| json!({"path": path, "reason": reason}))
+                .chain(
+                    folders
+                        .iter()
+                        .filter(|u| u.closed)
+                        .map(|u| json!({"path": u.dir(), "reason": u.why})),
+                )
                 .collect(),
         }
     }
@@ -920,9 +933,12 @@ pub fn decisions(
         Ok(parsed) => parsed,
         Err(why) => return Ok(not_shown(json, &why)),
     };
+    if let Some(why) = boxes_dir_problem(root) {
+        return Ok(not_shown(json, &why));
+    }
     let out = (|| -> Result<Outcome> {
         let (set, only, kinds) = load_scope(graph, key, false)?;
-        let gaps = Gaps::of(&set, only.as_ref());
+        let gaps = Gaps::of(root, &set, only.as_ref());
         if let Some(date) = opts.at {
             // History is decision-only: what was in force on a date is a chain of decisions.
             let views = box_views(&set, only.as_ref(), &DECISIONS);
@@ -1250,10 +1266,13 @@ pub fn timeline(
         Ok(parsed) => parsed,
         Err(why) => return Ok(not_shown(json, &why)),
     };
+    if let Some(why) = boxes_dir_problem(root) {
+        return Ok(not_shown(json, &why));
+    }
     let out = (|| -> Result<Outcome> {
         let (set, only, _) = load_scope(graph, key, opts.entry.is_some())?;
         // A chain crosses boxes, so a gap in any of them may break it.
-        let gaps = Gaps::of(&set, only.as_ref().filter(|_| opts.entry.is_none()));
+        let gaps = Gaps::of(root, &set, only.as_ref().filter(|_| opts.entry.is_none()));
         let (span, items) = match &opts.entry {
             Some(wanted) => {
                 let views = box_views(&set, only.as_ref(), &DECISIONS);
@@ -2151,6 +2170,7 @@ mod tests {
         assert_eq!(json["scope"], json!({"box": null}));
         assert_eq!(json["items"][2]["kind"], "superseded_by");
         assert_eq!(json["items"][2]["by_box"], "b");
+        assert_eq!(json["items"][2]["by_address"], "b/b");
         assert_eq!(json["items"][1]["from"], "open");
     }
 
@@ -2268,6 +2288,74 @@ mod tests {
                     .contains("symlink"),
                 "{v}"
             );
+        }
+    }
+
+    /// A decision deleted and not committed yet is gone, not unread, and so is a readme no reader of
+    /// decisions needs.
+    #[cfg(unix)]
+    #[test]
+    fn a_deleted_entry_and_a_dangling_readme_are_no_gap() {
+        let d = gapped();
+        let git = |args: &[&str]| {
+            let mut cmd = std::process::Command::new("git");
+            for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+                cmd.env_remove(var);
+            }
+            assert!(cmd
+                .arg("-C")
+                .arg(d.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        git(&["add", "--", "docs"]);
+        for name in ["k", "m"] {
+            std::fs::remove_file(d.path().join(format!("docs/boxes/{name}/adr/{BAD}"))).unwrap();
+        }
+        let readme = d.path().join("docs/boxes/m/adr/readme.md");
+        std::fs::remove_file(&readme).unwrap();
+        std::os::unix::fs::symlink("nowhere", &readme).unwrap();
+        let v = answer(&d, Verb::Decisions, None, &[]);
+        assert_eq!(
+            (&v["unparsed"], &v["unread"]),
+            (&json!([]), &json!([])),
+            "{v}"
+        );
+    }
+
+    /// Git lists nothing below a link, so only the walk of the folders can name it. A folder with
+    /// no readme is read, and is no gap.
+    #[cfg(unix)]
+    #[test]
+    fn the_answers_over_every_box_name_a_folder_no_reader_enters() {
+        let d = gapped();
+        std::os::unix::fs::symlink("nowhere", d.path().join("docs/boxes/k/issues")).unwrap();
+        std::fs::remove_file(d.path().join("docs/boxes/m/adr/readme.md")).unwrap();
+        for verb in [Verb::Decisions, Verb::Timeline] {
+            let v = answer(&d, verb, None, &[]);
+            let unread = v["unread"].as_array().unwrap();
+            assert_eq!(unread.len(), 1, "{v}");
+            assert_eq!(unread[0]["path"], "docs/boxes/k/issues", "{v}");
+        }
+        let one = answer(&d, Verb::Decisions, Some("k/adr"), &[]);
+        assert_eq!(one["unread"], json!([]), "{one}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_boxes_folder_that_cannot_be_read_is_refused_by_both_verbs() {
+        let d = gapped();
+        std::fs::remove_dir_all(d.path().join("docs/boxes")).unwrap();
+        std::os::unix::fs::symlink("nowhere", d.path().join("docs/boxes")).unwrap();
+        let graph = RepoGraph::new(d.path());
+        for out in [
+            decisions(&graph, None, &[], true).unwrap(),
+            timeline(&graph, None, &[], true).unwrap(),
+        ] {
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(out.stdout.contains("docs/boxes is a symlink"), "{out:?}");
         }
     }
 
