@@ -34,9 +34,10 @@ use crate::librarian::kg::ontology::{classify_relation_label, RelationDirection}
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::anchor::document::read_doc_anchors;
 use crate::librarian::lifecycle::anchor::{hash_text, Anchor, AnchorTarget, Source};
+use crate::librarian::lifecycle::box_folder::{is_dangling_entry, DANGLING_SYMLINK};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::{parse_entry, EntryMeta};
-use crate::librarian::lifecycle::layout::{place, Placement, BOXES_DIR};
+use crate::librarian::lifecycle::layout::{place, Placement, Role, BOXES_DIR};
 use crate::librarian::lifecycle::relations::{relations_outside_events, Relation};
 use crate::librarian::lifecycle::scan::{
     git, is_tracker_file, portable_reason, require_top_level, GitFor,
@@ -191,6 +192,13 @@ pub struct DocSet {
     /// out of the repository, deny-listed): repo-relative path to the reason, which names no
     /// machine path.
     pub unreadable: BTreeMap<String, String>,
+    /// The entry files of the loaded documents that do not parse as an entry, by the rule of
+    /// `CollectionNode::unparsed`. None of them is a decision to a reader of `docs`, so an answer
+    /// that lists decisions names them.
+    pub unparsed: BTreeSet<String>,
+    /// The entry files that are a symlink to nothing: path to the reason. An entry file that cannot
+    /// be read for any other reason fails the load.
+    pub unread: BTreeMap<String, String>,
 }
 
 impl DocSet {
@@ -243,8 +251,13 @@ impl DocSet {
     pub fn from_texts<I: IntoIterator<Item = (String, String)>>(docs: I) -> DocSet {
         let mut parsed = BTreeMap::new();
         let mut paths = Vec::new();
+        let mut unparsed = BTreeSet::new();
         for (rel_path, text) in docs {
-            if let Some(doc) = parse_doc(&rel_path, &text) {
+            let doc = parse_doc(&rel_path, &text);
+            if is_unparsed_entry(&rel_path, doc.as_ref()) {
+                unparsed.insert(rel_path.clone());
+            }
+            if let Some(doc) = doc {
                 parsed.insert(rel_path.clone(), doc);
             }
             paths.push(rel_path);
@@ -253,6 +266,8 @@ impl DocSet {
             docs: parsed,
             index: KeyIndex::from_paths(paths),
             unreadable: BTreeMap::new(),
+            unparsed,
+            unread: BTreeMap::new(),
         }
     }
 }
@@ -281,6 +296,16 @@ fn parse_doc(rel_path: &str, text: &str) -> Option<Doc> {
         relations: relations_outside_events(text),
         closed,
     })
+}
+
+/// Whether the file `rel_path`, parsed as `doc`, sits where an entry sits and is none.
+fn is_unparsed_entry(rel_path: &str, doc: Option<&Doc>) -> bool {
+    doc.is_none_or(|d| d.meta.is_none()) && is_entry_path(rel_path)
+}
+
+/// Whether `rel_path` is the place of an entry file of a collection.
+fn is_entry_path(rel_path: &str) -> bool {
+    place(rel_path).is_some_and(|p| p.is_ok_and(|p| p.role == Role::Entry))
 }
 
 /// The paths a document's relations cite that name exactly one file, and every file of a key
@@ -334,6 +359,8 @@ struct Loader<'r> {
     /// Listed paths whose file was gone from the disk.
     missing: BTreeSet<String>,
     unreadable: BTreeMap<String, String>,
+    unparsed: BTreeSet<String>,
+    unread: BTreeMap<String, String>,
     /// Every path already tried, whatever came of it.
     seen: BTreeSet<String>,
 }
@@ -347,6 +374,8 @@ impl<'r> Loader<'r> {
             docs: BTreeMap::new(),
             missing: BTreeSet::new(),
             unreadable: BTreeMap::new(),
+            unparsed: BTreeSet::new(),
+            unread: BTreeMap::new(),
             seen: BTreeSet::new(),
         }
     }
@@ -362,11 +391,19 @@ impl<'r> Loader<'r> {
             }
             match self.door.text(&self.root.join(rel_path)) {
                 Ok(text) => {
-                    if let Some(doc) = parse_doc(rel_path, &text) {
+                    let doc = parse_doc(rel_path, &text);
+                    if is_unparsed_entry(rel_path, doc.as_ref()) {
+                        self.unparsed.insert(rel_path.to_string());
+                    }
+                    if let Some(doc) = doc {
                         self.docs.insert(rel_path.to_string(), doc);
                     }
                 }
                 Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                    if is_entry_path(rel_path) && is_dangling_entry(&self.root.join(rel_path)) {
+                        self.unread
+                            .insert(rel_path.to_string(), DANGLING_SYMLINK.to_string());
+                    }
                     self.missing.insert(rel_path.to_string());
                 }
                 Err(e) => {
@@ -473,6 +510,8 @@ pub fn load_for_box_in(
         docs: loader.docs,
         index,
         unreadable: loader.unreadable,
+        unparsed: loader.unparsed,
+        unread: loader.unread,
     })
 }
 
@@ -636,6 +675,8 @@ pub fn load_for_entry_from_conn(
         docs: loader.docs,
         index,
         unreadable: loader.unreadable,
+        unparsed: loader.unparsed,
+        unread: loader.unread,
     })
 }
 

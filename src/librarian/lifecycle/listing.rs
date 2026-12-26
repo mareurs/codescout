@@ -53,9 +53,9 @@ pub fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
 }
 
 /// The `unread` array of a `--json` answer: `{path, reason}` per file.
-pub fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value> {
+pub fn unread_json<'a>(unread: impl IntoIterator<Item = &'a Unread>) -> Vec<serde_json::Value> {
     unread
-        .iter()
+        .into_iter()
         .map(|u| json!({"path": u.rel_path, "reason": u.reason}))
         .collect()
 }
