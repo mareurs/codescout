@@ -8,7 +8,7 @@ anchors:
 - docs/conventions/error-handling-derivations.md sha256:b587228b078ff6854118e3eea8b1f7e50c488cef464dba1a2399dae210497855
 - docs/conventions/test-env-isolation.md sha256:5891367f5d8c1866cc9b9690da68363f6f9f72f95944f03783730b66416ae316
 - docs/RELEASE.md#The gate runs once per release sha256:c895f8e2b78ea6fd573769ee2fd2e82df095f0b44500c9bd4f534a50192e7222
-- src/prompts/README.md#Surfaces sha256:138c6232ef6439f5d156d1b351e45eae85ef159d3b0ee9896b57e5074db202db
+- src/prompts/README.md#Surfaces sha256:5b8f46a85bd34ff25f021fb5ab83831a9ca8e85660b3f800bc7649f8228cc6d0
 - src/prompts/mod.rs#redesign_invariants/STATIC_SLICE_CHAR_BUDGET sha256:0d6e1162eb12733b9616a87c6f93807e63e85aba58ebbef0a4d0b8f282879346
 - src/prompts/mod.rs#CLIENT_INSTRUCTIONS_CHAR_LIMIT sha256:c3b50b02933bcd1e4b7ec57307f93de1716dc22129d53a533ff4125ad11ab662
 - src/tools/core/types.rs#annotate_write_path sha256:3d07145a710bb4c5d6ea505b3e14258a2584559c5a29a00b723646d99373dd10
