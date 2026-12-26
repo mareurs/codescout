@@ -17,7 +17,7 @@ use chrono::NaiveDate;
 
 use crate::librarian::identity::key::Key;
 use crate::librarian::kg::ontology::{classify_relation_label, RelationDirection};
-use crate::librarian::lifecycle::address::CollectionPath;
+use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::anchor::{Anchor, AnchorTarget};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::EntryMeta;
@@ -664,8 +664,9 @@ pub enum ItemKind {
 pub struct Item {
     pub date: NaiveDate,
     pub key: Key,
-    /// The collection the decision sits in, by its path below the box.
-    pub collection: CollectionPath,
+    /// The collection the decision sits in, with its box: two boxes may each hold a collection of
+    /// one name.
+    pub address: Address,
     pub kind: ItemKind,
 }
 
@@ -697,7 +698,7 @@ pub fn items(set: &DocSet, boxes: Option<&[String]>, since: Option<NaiveDate>) -
         let item = |date: NaiveDate, kind: ItemKind| Item {
             date,
             key: doc.key.clone(),
-            collection: place.address.collection.clone(),
+            address: place.address.clone(),
             kind,
         };
         // A log may hold no creation item (a box that writes none, or a decision that predates
