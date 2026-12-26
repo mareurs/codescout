@@ -149,9 +149,15 @@ check_plugin_texts() {
 build_and_exit() {
     warn_uncommitted_rust
     warn_ungated_rust
+    # A machine that builds one thing at a time (CODESCOUT_GATE_ONE_BUILD, gate_turn_take) makes the release build
+    # wait too. The turn ends with the build, not with the reports below, and the build does not inherit the lock: an
+    # sccache server that cargo starts would keep it.
+    . "$_rb_here/slot-pool.sh" || exit 2
+    gate_turn_take rb.sh || exit 2
     # shellcheck disable=SC2086  # deliberate word-splitting: the override is a command line
-    $CODESCOUT_RB_BUILD_CMD "$@"
+    ( [ -z "${GATE_TURN_FD:-}" ] || exec {GATE_TURN_FD}>&-; exec $CODESCOUT_RB_BUILD_CMD "$@" )
     local rc=$?
+    [ -z "${GATE_TURN_FD:-}" ] || exec {GATE_TURN_FD}>&-
     if [ "$rc" -eq 0 ]; then
         if [ -n "${CODESCOUT_RB_FLEET_CMD:-}" ]; then
             # shellcheck disable=SC2086

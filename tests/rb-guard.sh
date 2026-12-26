@@ -19,6 +19,7 @@
 
 set -u
 
+unset CODESCOUT_GATE_TURN   # this suite may run inside a gate that holds the turn
 PASS=0; FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
 no()   { echo "  FAIL  $1"; echo "        $2"; FAIL=$((FAIL + 1)); }
@@ -91,7 +92,7 @@ advance_origin() {
 
 run() {   # run <dir> [env assignments...]
     local dir="$1"; shift
-    OUT="$( cd "$dir" && env CODESCOUT_RB_BUILD_CMD="$WORK/fakebuild" CODESCOUT_RB_FLEET_CMD="$WORK/fakefleet" CODESCOUT_GATE_POOL_LOG="$POOLLOG" "$@" bash "$GUARD" 2>&1 )"
+    OUT="$( cd "$dir" && env CODESCOUT_RB_BUILD_CMD="$WORK/fakebuild" CODESCOUT_RB_FLEET_CMD="$WORK/fakefleet" CODESCOUT_GATE_POOL_LOG="$POOLLOG" CODESCOUT_GATE_ONE_BUILD=0 "$@" bash "$GUARD" 2>&1 )"
     EC=$?
 }
 
@@ -332,6 +333,29 @@ run "$WORK/clone"
 has "a green run on a commit this repository lacks: says so" "$OUT" "does not have"
 run "$WORK/clone" CODESCOUT_RB_BUILD_CMD="$WORK/failbuild"
 eq  "the warning does not hide the build's exit code (ungated)" "$EC" 7
+
+echo
+echo "one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD)"
+new_pair; mkdir -p "$WORK/pool"
+TURN=(CODESCOUT_GATE_ONE_BUILD=1 CODESCOUT_GATE_POOL="$WORK/pool" CODESCOUT_GATE_POOL_WAIT_S=0)
+exec {HELD}>"$WORK/pool/turn.lock"; flock -n "$HELD"
+run "$WORK/clone" "${TURN[@]}"
+eq  "a held turn: refused with exit 2"          "$EC" 2
+eq  "a held turn: nothing was built"            "$(built)" no
+has "a held turn: says so"                      "$OUT" "nothing was run"
+exec {HELD}>&-
+# The build looks at the lock itself: held while it runs (exit 1 from flock), by rb.sh and not by a copy of its own.
+cat > "$WORK/turnbuild" <<EOF
+#!/usr/bin/env bash
+flock -n "$WORK/pool/turn.lock" true; echo "HELD:\$?" >> "$BUILDMARK"
+for f in /proc/self/fd/*; do [ "\$(readlink "\$f")" = "$WORK/pool/turn.lock" ] && echo INHERITED >> "$BUILDMARK"; done
+exit 0
+EOF
+chmod +x "$WORK/turnbuild"
+run "$WORK/clone" "${TURN[@]}" CODESCOUT_RB_BUILD_CMD="$WORK/turnbuild"
+eq  "a free turn: the build ran"                "$EC" 0
+has "a free turn: held during the build"        "$(cat "$BUILDMARK")" "HELD:1"
+hasnt "a free turn: the build does not inherit the lock" "$(cat "$BUILDMARK")" "INHERITED"
 
 echo
 echo "-------------------------------------------"
