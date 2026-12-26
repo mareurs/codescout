@@ -3900,6 +3900,260 @@ pub fn generate_auth_token() -> String {
     format!("{:016x}{:016x}", hi, lo)
 }
 
+/// POSIX self-pipe backing [`ShutdownSignals`] on unix.
+///
+/// `tokio::signal::unix` wakes its signal driver by writing a byte to a `UnixStream::pair()`,
+/// whose `Write` impl calls `libc::send(..., MSG_NOSIGNAL)` (the `sendto` syscall on Linux).
+/// Seccomp network filters that deny `sendto` with `EPERM` — including `codex sandbox`
+/// (`workspace-write`) — silently break `tokio::signal`: `sigaction` still replaces `SIG_DFL`,
+/// then every signal handler write fails with `EPERM` and is discarded, leaving the process
+/// immune to `SIGTERM`, `SIGINT` and `SIGHUP` while stdin stays open.
+///
+/// Using an ordinary POSIX pipe (`pipe(2)` + `write(2)` + `read(2)`) needs no socket syscalls.
+#[cfg(unix)]
+mod unix_signals {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+    use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+    use std::sync::OnceLock;
+
+    const BIT_TERM: u32 = 1 << 0;
+    const BIT_HUP: u32 = 1 << 1;
+    const BIT_INT: u32 = 1 << 2;
+
+    /// Bitmask of shutdown signals delivered since the last [`recv`].
+    static PENDING: AtomicU32 = AtomicU32::new(0);
+    /// Write end of the immortal self-pipe (`-1` until initialized). Never closed, so the
+    /// async-signal-safe handler below can never write to a closed or reused descriptor.
+    static WAKE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+
+    struct SelfPipe {
+        read: OwnedFd,
+        _write: OwnedFd,
+    }
+
+    static SELF_PIPE: OnceLock<SelfPipe> = OnceLock::new();
+
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )))]
+    fn set_cloexec_and_nonblock(fd: RawFd) -> std::io::Result<()> {
+        // SAFETY: `fd` is a live descriptor owned by the caller.
+        let fd_flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if fd_flags < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `fd` is a valid descriptor and `FD_CLOEXEC` is a valid `F_SETFD` flag.
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, fd_flags | libc::FD_CLOEXEC) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `fd` is a live descriptor owned by the caller.
+        let fl_flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if fl_flags < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `fd` is a valid descriptor and `O_NONBLOCK` is a valid `F_SETFL` flag.
+        if unsafe { libc::fcntl(fd, libc::F_SETFL, fl_flags | libc::O_NONBLOCK) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))]
+    pub(super) fn create_nonblocking_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
+        let mut fds = [0 as RawFd; 2];
+        // SAFETY: `fds` is a valid two-element buffer for `pipe2(2)`.
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `pipe2(2)` succeeded and returned two newly owned descriptors.
+        let read = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        // SAFETY: `pipe2(2)` succeeded and returned two newly owned descriptors.
+        let write = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        Ok((read, write))
+    }
+
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )))]
+    pub(super) fn create_nonblocking_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
+        let mut fds = [0 as RawFd; 2];
+        // SAFETY: `fds` is a valid two-element buffer for `pipe(2)`.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `pipe(2)` succeeded and returned two newly owned descriptors.
+        let read = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        // SAFETY: `pipe(2)` succeeded and returned two newly owned descriptors.
+        let write = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        set_cloexec_and_nonblock(read.as_raw_fd())?;
+        set_cloexec_and_nonblock(write.as_raw_fd())?;
+        Ok((read, write))
+    }
+
+    fn ensure_self_pipe() -> std::io::Result<RawFd> {
+        if let Some(pipe) = SELF_PIPE.get() {
+            return Ok(pipe.read.as_raw_fd());
+        }
+        let (read, write) = create_nonblocking_pipe()?;
+        let pipe = SELF_PIPE.get_or_init(|| {
+            // Stored inside `get_or_init` so any thread observing `SELF_PIPE.get() == Some(_)` is
+            // synchronized-after this write and sees the winning pipe's write fd.
+            WAKE_WRITE_FD.store(write.as_raw_fd(), Ordering::Release);
+            SelfPipe {
+                read,
+                _write: write,
+            }
+        });
+        Ok(pipe.read.as_raw_fd())
+    }
+
+    /// Save and restore thread-local `errno` around async-signal-safe syscalls inside the signal
+    /// handler so a `write(2)` returning `EAGAIN` never clobbers an interrupted syscall's `errno`.
+    struct ErrnoGuard {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
+        saved: libc::c_int,
+    }
+
+    impl ErrnoGuard {
+        fn save() -> Self {
+            #[cfg(target_os = "linux")]
+            // SAFETY: `__errno_location` returns a valid pointer to this thread's `errno`.
+            let saved = unsafe { *libc::__errno_location() };
+            #[cfg(any(target_os = "macos", target_os = "freebsd"))]
+            // SAFETY: `__error` returns a valid pointer to this thread's `errno`.
+            let saved = unsafe { *libc::__error() };
+            Self {
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
+                saved,
+            }
+        }
+    }
+
+    impl Drop for ErrnoGuard {
+        fn drop(&mut self) {
+            #[cfg(target_os = "linux")]
+            // SAFETY: `__errno_location` returns a valid pointer to this thread's `errno`.
+            unsafe {
+                *libc::__errno_location() = self.saved;
+            }
+            #[cfg(any(target_os = "macos", target_os = "freebsd"))]
+            // SAFETY: `__error` returns a valid pointer to this thread's `errno`.
+            unsafe {
+                *libc::__error() = self.saved;
+            }
+        }
+    }
+
+    /// Async-signal-safe handler: records the signal bit and wakes the self-pipe with `write(2)`.
+    extern "C" fn handle_signal(sig: libc::c_int) {
+        let _errno = ErrnoGuard::save();
+        let bit = match sig {
+            libc::SIGTERM => BIT_TERM,
+            libc::SIGHUP => BIT_HUP,
+            libc::SIGINT => BIT_INT,
+            _ => return,
+        };
+        PENDING.fetch_or(bit, Ordering::Release);
+        let fd = WAKE_WRITE_FD.load(Ordering::Acquire);
+        if fd >= 0 {
+            let byte: u8 = 1;
+            // SAFETY: `libc::write` is async-signal-safe; `fd` is the immortal non-blocking
+            // write end of `SELF_PIPE`, and `&byte` is valid for 1 byte.
+            let _ = unsafe { libc::write(fd, (&byte as *const u8).cast::<libc::c_void>(), 1) };
+        }
+    }
+
+    fn install_handler(sig: libc::c_int) -> std::io::Result<()> {
+        // SAFETY: `libc::sigaction` is plain C data; `handle_signal` is an async-signal-safe
+        // `extern "C"` handler installed with `SA_RESTART`.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = handle_signal as extern "C" fn(libc::c_int) as usize;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            if libc::sigaction(sig, &action, std::ptr::null_mut()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn install() -> std::io::Result<tokio::io::unix::AsyncFd<OwnedFd>> {
+        let read_fd = ensure_self_pipe()?;
+        // Dup the read end so this `AsyncFd` owns an independent descriptor registered on the
+        // current Tokio runtime's reactor; dropping `ShutdownSignals` deregisters and closes only
+        // the dup while keeping `SELF_PIPE` alive.
+        // SAFETY: `read_fd` is the live read end of `SELF_PIPE`.
+        let dup_fd = unsafe { libc::fcntl(read_fd, libc::F_DUPFD_CLOEXEC, 0) };
+        if dup_fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `F_DUPFD_CLOEXEC` succeeded and returned a newly owned descriptor.
+        let owned_dup = unsafe { OwnedFd::from_raw_fd(dup_fd) };
+        // Register handlers AFTER the self-pipe and `WAKE_WRITE_FD` are ready so a signal
+        // arriving immediately after `sigaction` always finds a valid `WAKE_WRITE_FD`.
+        install_handler(libc::SIGTERM)?;
+        install_handler(libc::SIGHUP)?;
+        install_handler(libc::SIGINT)?;
+        tokio::io::unix::AsyncFd::with_interest(owned_dup, tokio::io::Interest::READABLE)
+    }
+
+    fn drain_pipe(fd: RawFd) {
+        let mut buf = [0u8; 64];
+        loop {
+            // SAFETY: `fd` is a live non-blocking pipe read end and `buf` is valid for its length.
+            let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast::<libc::c_void>(), buf.len()) };
+            if n > 0 {
+                continue;
+            }
+            if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+    }
+
+    fn take_pending() -> Option<&'static str> {
+        // Priority order matches the former `biased` `select!`: SIGTERM > SIGHUP > SIGINT.
+        for (bit, name) in [
+            (BIT_TERM, "SIGTERM"),
+            (BIT_HUP, "SIGHUP"),
+            (BIT_INT, "SIGINT"),
+        ] {
+            if PENDING.fetch_and(!bit, Ordering::AcqRel) & bit != 0 {
+                return Some(name);
+            }
+        }
+        None
+    }
+
+    pub(super) async fn recv(wake_rx: &mut tokio::io::unix::AsyncFd<OwnedFd>) -> &'static str {
+        loop {
+            if let Some(name) = take_pending() {
+                drain_pipe(wake_rx.get_ref().as_raw_fd());
+                return name;
+            }
+            let Ok(mut guard) = wake_rx.readable().await else {
+                std::future::pending::<()>().await;
+                unreachable!()
+            };
+            drain_pipe(wake_rx.get_ref().as_raw_fd());
+            guard.clear_ready();
+        }
+    }
+}
+
 /// The signals that ask this server to shut down, registered when the value is built.
 ///
 /// On unix, registering a signal replaces its default action, which ends the process at once
@@ -3907,28 +4161,24 @@ pub fn generate_auth_token() -> String {
 /// `recv` is held, and that `recv` returns it. So a server that installs these before it can
 /// answer `initialize` handles every shutdown signal a client can send it once it is reachable.
 ///
-/// SIGINT is `SignalKind::interrupt()`, the signal `tokio::signal::ctrl_c()` waits for on unix.
+/// On unix this uses a POSIX self-pipe (`unix_signals`) rather than `tokio::signal::unix`, so
+/// seccomp filters that block `sendto` on Unix sockets cannot silently swallow shutdown signals.
+/// The underlying signal bitmask (`PENDING`) and self-pipe are process-global and intended for a
+/// single active consumer per process (the stdio, HTTP, or dashboard server).
 /// On other targets only Ctrl-C is watched, and it is registered by the first `recv`.
 pub(crate) struct ShutdownSignals {
     #[cfg(unix)]
-    sigterm: tokio::signal::unix::Signal,
-    #[cfg(unix)]
-    sighup: tokio::signal::unix::Signal,
-    #[cfg(unix)]
-    sigint: tokio::signal::unix::Signal,
+    wake_rx: tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>,
 }
 
 impl ShutdownSignals {
-    /// Register SIGTERM, SIGHUP and SIGINT now (unix). Fails only when tokio cannot register a
-    /// handler for one of them.
+    /// Register SIGTERM, SIGHUP and SIGINT now (unix). Fails only when the self-pipe or a signal
+    /// handler cannot be registered.
     pub(crate) fn install() -> std::io::Result<Self> {
         #[cfg(unix)]
         {
-            use tokio::signal::unix::{signal, SignalKind};
             Ok(Self {
-                sigterm: signal(SignalKind::terminate())?,
-                sighup: signal(SignalKind::hangup())?,
-                sigint: signal(SignalKind::interrupt())?,
+                wake_rx: unix_signals::install()?,
             })
         }
 
@@ -3942,14 +4192,7 @@ impl ShutdownSignals {
     pub(crate) async fn recv(&mut self) -> &'static str {
         #[cfg(unix)]
         {
-            // `biased`: when two signals are waiting, the one recorded is the first listed, not a
-            // random one.
-            tokio::select! {
-                biased;
-                _ = self.sigterm.recv() => "SIGTERM",
-                _ = self.sighup.recv() => "SIGHUP",
-                _ = self.sigint.recv() => "SIGINT",
-            }
+            unix_signals::recv(&mut self.wake_rx).await
         }
 
         #[cfg(not(unix))]
@@ -4148,12 +4391,16 @@ fn classify_line(line: &[u8]) -> LineVerdict {
     }
 }
 
-/// The two ends rmcp serves on, and the task that owns the client's output.
+/// The two ends rmcp serves on, and the tasks that own the client's input and output.
 struct GuardedStdio {
     /// rmcp reads the client's lines from here.
     input: tokio::io::DuplexStream,
     /// rmcp writes its lines here.
     output: tokio::io::DuplexStream,
+    /// Reads lines from stdin and holds a `lines_tx` clone for error replies. Abort and await on
+    /// shutdown so `lines_tx` drops and `writer` can flush and exit promptly while the client
+    /// still holds stdin open.
+    reader: tokio::task::JoinHandle<()>,
     /// Ends after the last line reached `stdout`. Await it, bounded, before the process exits.
     writer: tokio::task::JoinHandle<()>,
 }
@@ -4179,7 +4426,7 @@ where
     let (lines_tx, mut lines_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
 
     let replies = lines_tx.clone();
-    tokio::spawn(async move {
+    let reader = tokio::spawn(async move {
         let mut reader = tokio::io::BufReader::new(stdin);
         loop {
             let mut line = Vec::new();
@@ -4231,6 +4478,7 @@ where
     GuardedStdio {
         input,
         output,
+        reader,
         writer,
     }
 }
@@ -4274,6 +4522,220 @@ pub(crate) async fn idle_watchdog(
         tokio::time::sleep(tick).await;
         if last_activity.lock().elapsed() >= limit {
             return;
+        }
+    }
+}
+
+/// Cancellable stdin reader for unix stdio MCP servers.
+///
+/// `tokio::io::stdin()` runs blocking `read(0, ...)` calls on Tokio's blocking pool, which cannot
+/// be cancelled while the client holds stdin open; `main`'s `runtime.shutdown_timeout(2s)` then
+/// waits out the full 2 s timeout on every handled shutdown signal even after graceful shutdown
+/// already finished (U-63).
+///
+/// This reader never sets `O_NONBLOCK` on fd 0 (which would mutate the shared open file
+/// description and interfere with Node.js / parent harnesses). Instead, its blocking thread waits
+/// in `poll(2)` on `[fd, stop_rd]`: dropping `CancellableStdin` writes a wake byte to `stop_tx`
+/// and closes it, waking `poll(2)` immediately so the blocking thread exits and runtime shutdown
+/// finishes at once.
+#[cfg(unix)]
+struct CancellableStdin {
+    rx: tokio::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    buf: Vec<u8>,
+    pos: usize,
+    /// Written to and closed on drop to wake the blocking `poll(2)` on `POLLIN`/`POLLHUP`.
+    stop_tx: std::os::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+impl Drop for CancellableStdin {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        let byte: u8 = 1;
+        // Write a wake byte before closing `stop_tx` so `poll(2)` wakes immediately on `POLLIN`
+        // even if a concurrent fork/exec ever inherited a duplicate of `stop_tx`.
+        // SAFETY: `self.stop_tx` is a live non-blocking pipe write end and `&byte` is 1 byte.
+        let _ = unsafe {
+            libc::write(
+                self.stop_tx.as_raw_fd(),
+                (&byte as *const u8).cast::<libc::c_void>(),
+                1,
+            )
+        };
+    }
+}
+
+#[cfg(unix)]
+impl CancellableStdin {
+    fn stdin() -> std::io::Result<Self> {
+        // SAFETY: `STDIN_FILENO` (fd 0) is open for the lifetime of this stdio server process.
+        unsafe { Self::from_raw_fd(libc::STDIN_FILENO) }.map(|(reader, _)| reader)
+    }
+
+    /// Spawn a blocking `poll(2)`/`read(2)` loop on `fd` that cancels when the returned
+    /// `CancellableStdin` is dropped.
+    ///
+    /// # Safety
+    /// `fd` must remain a valid open descriptor (not closed or reused for an unrelated resource)
+    /// until the returned `CancellableStdin` is dropped and the returned worker `JoinHandle`
+    /// finishes.
+    unsafe fn from_raw_fd(
+        fd: std::os::fd::RawFd,
+    ) -> std::io::Result<(Self, tokio::task::JoinHandle<()>)> {
+        use std::os::fd::AsRawFd;
+        let (stop_rd, stop_tx) = unix_signals::create_nonblocking_pipe()?;
+        let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Vec<u8>>>(16);
+        let worker = tokio::task::spawn_blocking(move || {
+            let mut read_buf = [0u8; 8192];
+            let mut poll_unsupported = false;
+            loop {
+                if !poll_unsupported {
+                    let mut pfds = [
+                        libc::pollfd {
+                            fd,
+                            events: libc::POLLIN,
+                            revents: 0,
+                        },
+                        libc::pollfd {
+                            fd: stop_rd.as_raw_fd(),
+                            events: libc::POLLIN,
+                            revents: 0,
+                        },
+                    ];
+                    // SAFETY: `pfds` is a valid 2-element array for `poll(2)` with live descriptors.
+                    let ready = unsafe { libc::poll(pfds.as_mut_ptr(), 2, -1) };
+                    if ready < 0 {
+                        let err = std::io::Error::last_os_error();
+                        if err.kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        let _ = tx.blocking_send(Err(err));
+                        break;
+                    }
+                    if pfds[1].revents != 0 {
+                        break;
+                    }
+                    if pfds[0].revents & libc::POLLNVAL != 0 {
+                        // Separate invalid fd from macOS devices/TTYs where `poll(2)` reports
+                        // `POLLNVAL` on a valid open descriptor: confirm via `fcntl(F_GETFD)`.
+                        // SAFETY: `fcntl(fd, F_GETFD)` safely tests whether `fd` is open.
+                        if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+                            tracing::debug!(
+                                fd,
+                                "cancellable stdin received POLLNVAL on invalid fd; stopping reader"
+                            );
+                            let _ = tx
+                                .blocking_send(Err(std::io::Error::from_raw_os_error(libc::EBADF)));
+                            break;
+                        }
+                        tracing::debug!(
+                            fd,
+                            "poll(2) returned POLLNVAL on valid stdin fd; falling back to blocking read"
+                        );
+                        poll_unsupported = true;
+                    } else if pfds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) == 0
+                    {
+                        continue;
+                    }
+                } else {
+                    let mut stop_pfd = libc::pollfd {
+                        fd: stop_rd.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // SAFETY: `stop_pfd` is a valid 1-element array with live `stop_rd`.
+                    if unsafe { libc::poll(&mut stop_pfd, 1, 0) } > 0 && stop_pfd.revents != 0 {
+                        break;
+                    }
+                }
+                // SAFETY: `fd` is a valid readable descriptor and `read_buf` is valid for its len.
+                let n = unsafe {
+                    libc::read(
+                        fd,
+                        read_buf.as_mut_ptr().cast::<libc::c_void>(),
+                        read_buf.len(),
+                    )
+                };
+                if n == 0 {
+                    break;
+                }
+                if n < 0 {
+                    let err = std::io::Error::last_os_error();
+                    match err.kind() {
+                        std::io::ErrorKind::Interrupted => continue,
+                        std::io::ErrorKind::WouldBlock => {
+                            // Node.js temporarily set O_NONBLOCK on the pipe (BUG-047): back off
+                            // 1 ms while still watching `stop_rd` so shutdown cancels immediately.
+                            let mut stop_pfd = libc::pollfd {
+                                fd: stop_rd.as_raw_fd(),
+                                events: libc::POLLIN,
+                                revents: 0,
+                            };
+                            // SAFETY: `stop_pfd` is a valid 1-element array with live `stop_rd`.
+                            let r = unsafe { libc::poll(&mut stop_pfd, 1, 1) };
+                            if r > 0 && stop_pfd.revents != 0 {
+                                break;
+                            }
+                            continue;
+                        }
+                        _ => {
+                            let _ = tx.blocking_send(Err(err));
+                            break;
+                        }
+                    }
+                }
+                if tx
+                    .blocking_send(Ok(read_buf[..n as usize].to_vec()))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Ok((
+            Self {
+                rx,
+                buf: Vec::new(),
+                pos: 0,
+                stop_tx,
+            },
+            worker,
+        ))
+    }
+}
+
+#[cfg(unix)]
+impl tokio::io::AsyncRead for CancellableStdin {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        if this.pos < this.buf.len() {
+            let avail = this.buf.len() - this.pos;
+            let take = avail.min(buf.remaining());
+            buf.put_slice(&this.buf[this.pos..this.pos + take]);
+            this.pos += take;
+            if this.pos == this.buf.len() {
+                this.buf.clear();
+                this.pos = 0;
+            }
+            return std::task::Poll::Ready(Ok(()));
+        }
+        match this.rx.poll_recv(cx) {
+            std::task::Poll::Pending => std::task::Poll::Pending,
+            std::task::Poll::Ready(None) => std::task::Poll::Ready(Ok(())),
+            std::task::Poll::Ready(Some(Err(e))) => std::task::Poll::Ready(Err(e)),
+            std::task::Poll::Ready(Some(Ok(chunk))) => {
+                let take = chunk.len().min(buf.remaining());
+                buf.put_slice(&chunk[..take]);
+                if take < chunk.len() {
+                    this.buf = chunk;
+                    this.pos = take;
+                }
+                std::task::Poll::Ready(Ok(()))
+            }
         }
     }
 }
@@ -4598,22 +5060,50 @@ pub async fn run_with_options(
                 );
             }
 
+            #[cfg(unix)]
+            let (stdin, stdout) = (
+                CancellableStdin::stdin().context("failed to initialize cancellable stdin")?,
+                tokio::io::stdout(),
+            );
+            #[cfg(not(unix))]
             let (stdin, stdout) = rmcp::transport::stdio();
             // Every line from the client passes `classify_line` before rmcp reads it, and every
             // line to the client leaves through one writer task.
             let GuardedStdio {
                 input,
                 output,
+                reader,
                 writer,
             } = guard_stdio(ResilientStdin::new(stdin), stdout);
             // A signal during the handshake ends the server the way one after it does.
-            let service = tokio::select! {
-                served = server.serve((input, output)) => {
-                    served.map_err(|e| anyhow::anyhow!("MCP server error: {}", e))?
+            // Resolve the `select!` before aborting `reader` and draining `writer` so the dropped
+            // `server.serve((input, output))` future closes `output` first, letting `pump` and
+            // `writer` flush queued replies (such as JSON-RPC errors) and exit promptly.
+            enum HandshakeOutcome {
+                Served(rmcp::service::RunningService<rmcp::RoleServer, CodeScoutServer>),
+                Signal(&'static str),
+                Error(anyhow::Error),
+            }
+            let service = match tokio::select! {
+                served = server.serve((input, output)) => match served {
+                    Ok(service) => HandshakeOutcome::Served(service),
+                    Err(e) => HandshakeOutcome::Error(anyhow::anyhow!("MCP server error: {}", e)),
+                },
+                reason = signals.recv() => HandshakeOutcome::Signal(reason),
+            } {
+                HandshakeOutcome::Served(service) => service,
+                HandshakeOutcome::Error(err) => {
+                    reader.abort();
+                    let _ = reader.await;
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), writer).await;
+                    return Err(err);
                 }
-                reason = signals.recv() => {
+                HandshakeOutcome::Signal(reason) => {
                     tracing::info!(instance = %instance_tag, reason, "service_exit");
+                    reader.abort();
+                    let _ = reader.await;
                     crate::tools::rendezvous::mark_exit_for_this_server(reason);
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), writer).await;
                     shutdown_lsp_servers(&lsp).await;
                     return Ok(());
                 }
@@ -4622,23 +5112,23 @@ pub async fn run_with_options(
             // Wait for service to end OR shutdown signal OR the idle window to elapse. The reason is
             // also written into this server's slot on the way out, so a server that is later found
             // gone can be told apart from one that left by a path it saw (U-62).
-            let exit_reason: String = tokio::select! {
+            let exit_outcome: Result<String> = tokio::select! {
                 result = service.waiting() => {
                     match result {
                         Ok(reason) => {
                             tracing::info!(instance = %instance_tag, ?reason, "service_exit");
-                            format!("service:{reason:?}")
+                            Ok(format!("service:{reason:?}"))
                         }
                         Err(e) => {
                             tracing::info!(instance = %instance_tag, %e, "service_exit join_error");
                             crate::tools::rendezvous::mark_exit_for_this_server(&format!("join_error:{e}"));
-                            return Err(anyhow::anyhow!("MCP server exited: {}", e));
+                            Err(anyhow::anyhow!("MCP server exited: {}", e))
                         }
                     }
                 }
                 reason = signals.recv() => {
                     tracing::info!(instance = %instance_tag, reason, "service_exit");
-                    reason.to_string()
+                    Ok(reason.to_string())
                 }
                 _ = idle_watchdog(idle_after, last_activity) => {
                     tracing::info!(
@@ -4647,15 +5137,30 @@ pub async fn run_with_options(
                         idle_shutdown_secs = idle_after.map(|d| d.as_secs()),
                         "service_exit"
                     );
-                    "idle_timeout".to_string()
+                    Ok("idle_timeout".to_string())
                 }
             };
-            crate::tools::rendezvous::mark_exit_for_this_server(&exit_reason);
+            // Stop reading stdin so the reader task drops its `lines_tx` clone and cancels the
+            // blocking stdin poll immediately. Dropping `RunningService` cancels its spawned
+            // service task, which then closes `output` so `pump` drains any final reply and drops
+            // the remaining `lines_tx`; `writer` then drains until EOF and exits promptly instead
+            // of waiting out its 2 s timeout while the client still holds stdin open.
+            reader.abort();
+            let _ = reader.await;
+            match exit_outcome {
+                Ok(exit_reason) => {
+                    crate::tools::rendezvous::mark_exit_for_this_server(&exit_reason);
 
-            // The last reply may still be in the pipe from rmcp to `stdout`.
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), writer).await;
-            shutdown_lsp_servers(&lsp).await;
-            Ok(())
+                    // The last reply may still be in the pipe from rmcp to `stdout`.
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), writer).await;
+                    shutdown_lsp_servers(&lsp).await;
+                    Ok(())
+                }
+                Err(err) => {
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), writer).await;
+                    Err(err)
+                }
+            }
         }
         #[cfg(feature = "http")]
         "http" => {
@@ -18371,5 +18876,73 @@ mod stdio_guard_tests {
         );
         let (rmcp_read, _) = run(&format!("{big}\n"), "").await;
         assert_eq!(rmcp_read, format!("{big}\n"));
+    }
+
+    /// Aborting `reader` and dropping `output` lets `writer` flush pending replies and exit
+    /// immediately even while the client keeps `stdin` open.
+    #[tokio::test]
+    async fn aborting_reader_lets_writer_finish_while_stdin_stays_open() {
+        use tokio::io::AsyncWriteExt;
+        let (_client_stdin_tx, server_stdin_rx) = tokio::io::duplex(1 << 16);
+        let (mut client_sees, client_stdout) = tokio::io::duplex(1 << 16);
+        let mut guarded = guard_stdio(server_stdin_rx, client_stdout);
+
+        let reply = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
+        guarded
+            .output
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        drop(guarded.output);
+
+        guarded.reader.abort();
+        let _ = guarded.reader.await;
+
+        tokio::time::timeout(std::time::Duration::from_millis(500), guarded.writer)
+            .await
+            .expect("writer must finish promptly once reader is aborted and output is dropped")
+            .unwrap();
+
+        let mut client_read = String::new();
+        client_sees.read_to_string(&mut client_read).await.unwrap();
+        assert_eq!(client_read, format!("{reply}\n"));
+    }
+
+    /// `CancellableStdin` streams bytes until EOF and — crucially — cancels its blocking `poll(2)`
+    /// thread immediately on drop even while the writer keeps the pipe open.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancellable_stdin_reads_and_cancels_while_pipe_stays_open() {
+        use std::os::fd::AsRawFd;
+
+        let (rd, wr) = unix_signals::create_nonblocking_pipe().unwrap();
+        // SAFETY: `rd` stays alive until after `stdin_reader` is dropped and `worker` finishes.
+        let pair = unsafe { CancellableStdin::from_raw_fd(rd.as_raw_fd()) }.unwrap();
+        let (mut stdin_reader, worker) = pair;
+
+        let payload = b"hello from pipe\n";
+        // SAFETY: `wr` is a live pipe write end and `payload` is valid for its length.
+        let written = unsafe {
+            libc::write(
+                wr.as_raw_fd(),
+                payload.as_ptr().cast::<libc::c_void>(),
+                payload.len(),
+            )
+        };
+        assert_eq!(written as usize, payload.len());
+
+        let mut got = vec![0u8; payload.len()];
+        stdin_reader.read_exact(&mut got).await.unwrap();
+        assert_eq!(got, payload);
+
+        // Drop the reader while `wr` (the client's write end) stays open: the blocking worker must
+        // wake from `poll(2)` and exit immediately rather than hanging until runtime shutdown.
+        drop(stdin_reader);
+        tokio::time::timeout(std::time::Duration::from_millis(500), worker)
+            .await
+            .expect("blocking stdin worker must exit immediately when CancellableStdin drops")
+            .unwrap();
+        drop(wr);
+        drop(rd);
     }
 }
