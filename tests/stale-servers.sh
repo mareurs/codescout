@@ -240,6 +240,7 @@ eq "under a parent that is no session the newest one still waits" \
 BY_ITSELF="$(bash "$SRC" --remedy 0 0 0 2)"
 eq "stale servers under a launcher take the release by itself" "yes" "$(has 'takes the release by itself' "$BY_ITSELF")"
 eq "and are not sent to reconnect"              "no"  "$(has 'Reconnect those sessions' "$BY_ITSELF")"
+eq "they are told when it does not come"        "yes" "$(has 'shows blocked_by; if it stays, type /mcp' "$BY_ITSELF")"
 eq "and the plain branch does not claim it"     "no"  "$(has 'takes the release by itself' "$SERVERS_ONLY")"
 
 F5="$(fleet '50|500|server|STALE|launched|/w/a|-' '51|501|server|STALE|live|/w/b|-' '52|502|server|current|launched|/w/c|-')"
@@ -249,6 +250,8 @@ eq "the other stale one takes the release by itself" "yes" \
    "$(has 'FLEET: 1 Claude Code session(s) on a replaced binary, each takes the release by itself' "$F5")"
 eq "and the line says on what condition" "yes" \
    "$(has 'once the build is marked (scripts/rb.sh marks it; after another build: scripts/rb.sh --mark)' "$F5")"
+eq "and what to do when it does not come" "yes" \
+   "$(has 'shows blocked_by; if it stays, type /mcp' "$F5")"
 eq "and is listed under that line, not under /mcp" "cc-socks/501.sock cc-socks/500.sock" \
    "$(printf '%s\n' "$F5" | grep -o 'cc-socks/50[0-9].sock' | tr '\n' ' ' | sed 's/ $//')"
 eq "a current server under a launcher is not listed" "no" "$(has '502.sock' "$F5")"

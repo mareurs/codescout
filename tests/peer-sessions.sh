@@ -232,6 +232,8 @@ eq "a current launcher and server read current" "cs current" "$(cs "$T/current")
 rm "$T/current/s/codescout"
 eq "a stale server under a launcher takes the release by itself" \
    "cs REPLACED, takes the release by itself" "$(cs "$T/current")"
+eq "and the report says what to do when it does not come" "1" \
+   "$(CODESCOUT_CC_SOCKS_DIR="$T/current/socks" bash "$SRC" 2>/dev/null | grep -c 'shows blocked_by; if it stays, type /mcp')"
 
 fleet "$T/launch"
 rm "$T/launch/l/codescout"

@@ -256,6 +256,8 @@ sessions_report() {
             if (m > 0) {
                 printf "FLEET: %d Claude Code session(s) on a replaced binary, each takes the release by itself, no /mcp,\n", m
                 print "once the build is marked (scripts/rb.sh marks it; after another build: scripts/rb.sh --mark):"
+                print "(held back by a job or another active project, and after two failed starts:"
+                print "workspace(action=\"status\") shows blocked_by; if it stays, type /mcp)"
                 for (i = 1; i <= m; i++)
                     printf "    %-9s %s/%s.sock  launched in %s%s\n", asess[i], sockdir, asess[i], acwd[i],
                         (ame[i] == "self" ? "   <-- you" : "")
@@ -294,6 +296,8 @@ remedy() {
     if [ "$by_itself" -gt 0 ]; then
         echo "LAUNCHERS: a stale server under a launcher takes the release by itself, with no /mcp, once"
         echo "the build is marked (scripts/rb.sh marks it; after another build: scripts/rb.sh --mark)."
+        echo "A job or another active project holds it back, and two failed starts end it:"
+        echo "workspace(action=\"status\") shows blocked_by; if it stays, type /mcp."
     fi
     if [ "$superseded" -gt 0 ]; then
         # Its own branch because the SERVERS remedy is wrong for it: /mcp is what left it.

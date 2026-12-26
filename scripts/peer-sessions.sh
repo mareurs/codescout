@@ -232,6 +232,7 @@ matched=0
 blind=0
 visible=0
 replaced=0
+by_itself=no
 unanswerable=0
 for sock in "$SOCK_DIR"/*.sock; do
     [ -e "$sock" ] || continue
@@ -294,8 +295,10 @@ for sock in "$SOCK_DIR"/*.sock; do
     fi
     if [ -n "$cs_pid" ]; then
         cs_show="cs $(binary_state "$cs_pid")"
-        [ -z "$launcher" ] || [ "$cs_show" != "cs REPLACED" ] ||
+        if [ -n "$launcher" ] && [ "$cs_show" = "cs REPLACED" ]; then
             cs_show="$cs_show, takes the release by itself"
+            by_itself=yes
+        fi
         # The server is the one that holds catalog locks, and it stops with its session,
         # so its state is reported beside its freshness rather than folded into STATE.
         cs_st=$(proc_state "$cs_pid")
@@ -364,6 +367,11 @@ if [ "$replaced" -gt 0 ]; then
     echo "~/.cargo/bin symlink all read healthy. Such a session's numbers are evidence about"
     echo "the build it LOADED, not about the tree on disk — the same discipline the note below"
     echo "applies to authorship, extended to the other thing a peer report invites you to infer."
+    if [ "$by_itself" = yes ]; then
+        echo "A release that a server takes by itself is held back by a job or another active"
+        echo "project, and given up after two failed starts: there workspace(action=\"status\")"
+        echo "shows blocked_by; if it stays, type /mcp."
+    fi
 else
     echo "No row above runs a replaced binary. Note what that does and does not say: it means"
     echo "each process still holds the inode at its path, not that the path holds current"
