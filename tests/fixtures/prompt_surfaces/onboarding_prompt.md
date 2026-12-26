@@ -22,7 +22,7 @@ memory is under 40 lines. Leave out what a reader finds by reading the code.
 You talk to the user; no one else will. In one message, ask only what the files cannot answer:
 which command must pass before a commit when several could, traps that live in people's
 heads, rules for the project; and whether you may commit what onboarding wrote: `.gitignore`
-when it changed, `.codescout/project.toml`, and the memories box, index and root ledger that
+when it changed, the new files under `.codescout/`, and the memories box, index and root ledger that
 `codescout box` makes after the yes and prints the commit lines for. One yes covers all of it.
 Fold the answers into the two memories. A `.codescout/system-prompt.md` holds only
 rules of the user: write one only when they give you rules, in their words.
@@ -37,8 +37,8 @@ rules of the user: write one only when they give you rules, in their words.
 ## Finish
 
 1. No yes, or the project is not the root of a git repository: a box cannot be made. Write each memory with `memory(action="write", topic=<name>, content=<text>)`, commit nothing, run no `codescout box`, and stop.
-2. With the yes: run `gitignore_commit` when present, then commit `.codescout/project.toml` and `.codescout/memories/`.
-3. Run these with `run_command`, one at a time, and the commit lines each one prints. They need the `.gitignore` line of `gitignore_commit` committed, and say so without it. With a memories box already there, skip the first.
+2. With the yes: run `gitignore_commit` when present, then commit the new files under `.codescout/`.
+3. Run these with `run_command`, one at a time, and any commit line a call prints (an entry commits itself once its box is committed). They need the `.gitignore` line of `gitignore_commit` committed, and say so without it. With a memories box already there, skip the first.
    - `codescout box new memory memories/core --title "Core repository memories"`
    - `codescout box memories/core add --title development-commands --text body -`, the memory on stdin; the same for `gotchas`
    - `codescout box`: makes the index and the root ledger

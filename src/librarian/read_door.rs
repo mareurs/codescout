@@ -1370,10 +1370,17 @@ mod tests {
             .filter(|p| p.extension().is_some_and(|x| x == "rs"))
             .collect();
         files.sort();
-        // Pass 1: the files a `#[cfg(test)] mod x;` declares are test code in full.
+        // Pass 1: the files a `#[cfg(test)] mod x;` declares are test code in full. With a
+        // `#[path = "…"]` between the two, the file is that path beside the declaring file.
+        let by_path =
+            regex::Regex::new(r#"(?m)^#\[cfg\(test\)\]\s*#\[path = "([^"]+)"\]\s*mod \w+;"#)
+                .unwrap();
         let mut test_files: std::collections::BTreeSet<PathBuf> = Default::default();
         for f in &files {
             let src = std::fs::read_to_string(f).unwrap();
+            for c in by_path.captures_iter(&src) {
+                test_files.insert(f.parent().unwrap().join(&c[1]));
+            }
             let (_, mods) = production_code(&src);
             let dir = if f.file_name().is_some_and(|n| n == "mod.rs") {
                 f.parent().unwrap().to_path_buf()

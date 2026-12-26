@@ -3,7 +3,7 @@ kind: entry
 status: current
 title: 'finish-run-box: run codescout box and its commit lines'
 anchors:
-- docs/boxes/context-engineering/composition/files/2026-12-14-finish-run-box-run-codescout-box-and-its-commit-lines/finish-run-box.md sha256:cceaaf233423a9db459056c5ccaae0732db80ab7bad7db2654871d1dacbf73f8
+- docs/boxes/context-engineering/composition/files/2026-12-14-finish-run-box-run-codescout-box-and-its-commit-lines/finish-run-box.md sha256:03fc3ac5825db8b33f456c2890e0b37d963feceba8ee75a22761555bf6f4dcce
 created: 2026-12-14
 entry_kind: fragment
 log:

@@ -238,7 +238,7 @@ pub(crate) fn build_system_prompt_draft(
     // Navigation strategy — per-project subsections for multi-project workspaces
     if projects_slice.len() > 1 {
         draft.push_str("## Navigation Strategy\n\n");
-        draft.push_str("1. `memory(action=\"read\", topic=\"architecture\")` — orient yourself to the workspace\n");
+        draft.push_str("1. The memory `architecture` — orient yourself to the workspace; the project map says where the memories are\n");
         draft.push_str(
             "2. `search_by_description(\"your concept\")` — find relevant code across projects\n",
         );
@@ -718,7 +718,13 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
     // Step 2: Write workspace-level memories
     prompt.push_str("## Write Workspace Memories\n\n");
     prompt.push_str(
-        "Write these 5 workspace-level memories (no `project_id:` parameter = workspace-level):\n\n",
+        "These 5 memories are about the whole workspace. File them in the memories box, with `run_command`:\n\n\
+         - `codescout box new memory memories/core --title \"Core repository memories\"` once; skip it when the box exists\n\
+         - `codescout box memories/core add --title <name> --text body -` for each, the memory on stdin\n\
+         - then the commit lines these calls print\n\n\
+         Without the user's yes, or when the first call is refused because no box can be made here, write each with \
+         `memory(action=\"write\", topic=<name>, content=<text>)` instead. One that already exists holds \
+         someone's content: merge into it where it is.\n\n",
     );
     prompt.push_str(
         "### 1. `architecture`\n\
@@ -792,8 +798,10 @@ pub(crate) fn build_workspace_instructions(
             "\
 Onboarding required — this is a workspace with {} projects.
 
-Step 1: Read prerequisites from the main prompt:
-  read_file(\"{p}\", headings=[\"## Phase 0: Embedding Model Selection\", \"## Phase 1: Semantic Index Check\"])
+Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
+  `.gitignore` when it changed, `.codescout/`, and the memories box.
+  With the yes, run the `gitignore_commit` of this response when present: the box needs it.
+  The templates of the memories are in read_file(\"{p}\").
 
 Step 2: Spawn {} subagents IN PARALLEL — one per project:",
             project_prompts.len(),
@@ -825,8 +833,10 @@ offer to refresh CLAUDE.md."
             "\
 Onboarding required — this is a workspace with {} projects.
 
-Step 1: Read prerequisites:
-  read_file(\"{p}\", headings=[\"## Phase 0: Embedding Model Selection\", \"## Phase 1: Semantic Index Check\"])
+Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
+  `.gitignore` when it changed, `.codescout/`, and the memories box.
+  With the yes, run the `gitignore_commit` of this response when present: the box needs it.
+  The templates of the memories are in read_file(\"{p}\").
 
 Step 2: Explore each project one at a time:",
             project_prompts.len(),
