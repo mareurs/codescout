@@ -2254,6 +2254,28 @@ mod tests {
         assert_eq!(clean["unparsed"], json!([]), "{clean}");
     }
 
+    /// The load of one box follows its citations into others; a file there is no gap of this box.
+    #[test]
+    fn one_box_does_not_name_a_cited_file_of_another_box() {
+        let d = gapped();
+        let bad = d.path().join("docs/boxes/m/adr/2026-11-03-cited.md");
+        std::fs::write(bad, "---\nkind: [entry\n---\n").unwrap();
+        let citing = decision(
+            "Good",
+            "open",
+            "2026-11-01",
+            "",
+            "**Rests on:** [[2026-11-03-cited]]",
+        );
+        std::fs::write(d.path().join(format!("docs/boxes/k/adr/{GOOD}")), citing).unwrap();
+        let v = answer(&d, Verb::Decisions, Some("k/adr"), &[]);
+        assert_eq!(
+            v["unparsed"],
+            json!([format!("docs/boxes/k/adr/{BAD}")]),
+            "{v}"
+        );
+    }
+
     /// The chain of an entry may run through any box, so its answer names the gaps of all of them.
     #[test]
     fn a_chain_names_the_gaps_of_every_box() {

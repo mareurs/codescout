@@ -2678,6 +2678,7 @@ mod tests {
             ),
             ("docs/boxes/s/s/files/x/note.md", b"a file of an entry"),
             (".codescout/box/state/s/lost/seen.json", b"{}"),
+            ("docs/boxes/z/other/2026-11-17-z.md", OPEN_ENTRY.as_bytes()),
         ]);
         let v = root_answer(&d);
         let lost = collection_of(&v, "s/lost");
@@ -2691,14 +2692,17 @@ mod tests {
             of_box.starts_with("s/lost: no readme.md, so its 1 entry file belongs to"),
             "{v}"
         );
-        let mut addresses: Vec<&str> = v["collections"]
+        let addresses: Vec<&str> = v["collections"]
             .as_array()
             .unwrap()
             .iter()
             .map(|c| c["address"].as_str().unwrap())
             .collect();
-        addresses.sort_unstable();
-        assert_eq!(addresses, ["s/group/deep", "s/lost", "s/s"], "{v}");
+        assert_eq!(
+            addresses,
+            ["s/group/deep", "s/lost", "s/s", "z/other"],
+            "in order: {v}"
+        );
         assert_eq!(
             v["boxes"][0]["collections"],
             json!(["s/group/deep", "s/s"]),
@@ -2721,6 +2725,10 @@ mod tests {
                 .as_str()
                 .is_some_and(|p| p.contains("no readme.md")),
             "the view of one box says it too: {whole}"
+        );
+        assert!(
+            !whole["collections"].to_string().contains("z/other"),
+            "a folder of another box: {whole}"
         );
         assert_eq!(
             v["missing_boxes"],
@@ -2768,6 +2776,21 @@ mod tests {
         );
         assert!(
             parts[1].starts_with("Old_Group/deep: the folder name \"Old_Group\""),
+            "{v}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_root_counts_an_entry_that_is_a_symlink_to_nothing_as_unread() {
+        let d = checkout(&[("docs/boxes/s/s/readme.md", STREAM_README.as_bytes())]);
+        let entry = d.path().join("docs/boxes/s/s/2026-11-17-first.md");
+        std::os::unix::fs::symlink("nowhere", entry).unwrap();
+        let v = root_answer(&d);
+        let c = collection_of(&v, "s/s");
+        assert_eq!(
+            (&c["unread"], &c["unparsed"]),
+            (&json!(1), &json!(0)),
             "{v}"
         );
     }
