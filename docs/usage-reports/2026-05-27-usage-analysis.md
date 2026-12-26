@@ -41,7 +41,7 @@ Ranked by signal-to-action ratio (highest leverage first):
 
 3. **[ux] `run_command` 30s default timeout clipping** — 389 calls hit ~30s, 102 at ~60s,
    51 at ~120s, 20 at ~300s, 4 at the 900s ceiling. Many of these are real long-running ops
-   (uv pytest, mrv ingest, builds) where the user passed a `timeout_secs` that still didn't
+   (uv pytest, report ingest, builds) where the user passed a `timeout_secs` that still didn't
    suffice, or didn't pass one at all. Suggest the LLM defaults to `run_in_background=true`
    for known-slow command patterns (pytest, build, ingest, eval).
    **Improvement candidate:** add a hint in the run_command timeout error pointing toward
@@ -78,18 +78,18 @@ The codescout dev project itself. Heavy `run_command` (build/test/clippy), `symb
 Notable: high session count (336) means many short turns. `2c6a550c` (247 calls) and
 `89359f47` (145 calls / 22 errors / 15.2%) stand out.
 
-### stefanini/southpole/MRV-poc (24,375 calls, 5.4% err, 86 ovfl, 156 sessions)
+### acme/client/report-poc (24,375 calls, 5.4% err, 86 ovfl, 156 sessions)
 
 Heavy ETL/eval workload. 274 `edit_file` errors (Python codebase, hitting the
 `debug_enforce_symbol_tools` gate). Source of every 900s timeout clip (3 of 4).
-Long-running `uv run mrv ingest` / `uv run pytest` calls dominate the >10s bucket.
+Long-running `uv run report ingest` / `uv run pytest` calls dominate the >10s bucket.
 
-### mirela/backend-kotlin (12,974 calls, 5.6% err, 84 ovfl, 91 sessions)
+### edproj/edproj-backend (12,974 calls, 5.6% err, 84 ovfl, 91 sessions)
 
 Kotlin LSP-heavy. 166 `edit_file` errors. Marathon session `92308a19`: 394 calls / 64
 errors / 6 overflows — drill-down candidate via `cc.py tool-calls`.
 
-### stefanini/invest-europe/lang-pal-engine (8,498 calls, 4.5% err, 65 ovfl, 43 sessions)
+### acme/invest-europe/lang-pal-engine (8,498 calls, 4.5% err, 65 ovfl, 43 sessions)
 
 106 `edit_file` errors. One 1,001s `uv run pytest -m permutation` call — eval test
 duration, not a bug. Tighter `timeout_secs` + `run_in_background` would help.
@@ -104,11 +104,11 @@ Highest error rate among top-5 projects. Session `ee0362c3` worst: 69 calls / 18
 Single-day bench session (2026-05-12). 45 `dense tei` errors during embedding-service
 outage. Excellent error rate (1.2%) when infrastructure was working.
 
-### mirela/eduplanner-ui (3,742 calls, 3.9% err, 39 ovfl, 38 sessions)
+### edproj/edproj-ui (3,742 calls, 3.9% err, 39 ovfl, 38 sessions)
 
 TS/JS LSP — fast, healthy. 39 `edit_file` errors (markdown redirects mostly).
 
-### stefanini/southpole/MRV-poc/.worktrees/reviewer-ui (3,278 calls, 6.2% err, 4 ovfl, 10 sessions)
+### acme/client/report-poc/.worktrees/reviewer-ui (3,278 calls, 6.2% err, 4 ovfl, 10 sessions)
 
 54 `edit_file` errors. Smaller session count, longer sessions — focused worktree work.
 
@@ -117,38 +117,38 @@ TS/JS LSP — fast, healthy. 39 `edit_file` errors (markdown redirects mostly).
 Healthy. 22 `edit_file` errors. Session `0608fbea` (67 calls / 9 errors / 13.4%) worth
 inspecting if you want a deeper drill.
 
-### stefanini/southpole/MRV-poc/.worktrees/gcp-native-retrieval (1,184 calls, 5.7% err, 1 ovfl, 6 sessions)
+### acme/client/report-poc/.worktrees/gcp-native-retrieval (1,184 calls, 5.7% err, 1 ovfl, 6 sessions)
 
-Recent worktree (2026-05-18 onward). Patterns mirror parent MRV-poc.
+Recent worktree (2026-05-18 onward). Patterns mirror parent report-poc.
 
 ## Other Projects (20–1,162 calls)
 
 | Project | Calls | Err% | Ovfl | Sessions | Note |
 |---|---|---|---|---|---|
-| mirela/deployment | 1,163 | 6.4 | 1 | 25 | 1 × 900s build clip |
-| stefanini/southpole/tools/workspace-mcp | 1,132 | 6.4 | 7 | 13 | |
+| edproj/deployment | 1,163 | 6.4 | 1 | 25 | 1 × 900s build clip |
+| acme/client/tools/workspace-mcp | 1,132 | 6.4 | 7 | 13 | |
 | claude/topictracker | 1,021 | 2.5 | 0 | 6 | Cleanest project |
-| mirela/backend-kotlin/ktor-server | 900 | **11.0** | 8 | 6 | Sub-project, Kotlin LSP impact |
-| mirela/backend-kotlin/.worktrees/weekly-pattern | 593 | 3.7 | 0 | 1 | |
+| edproj/edproj-backend/ktor-server | 900 | **11.0** | 8 | 6 | Sub-project, Kotlin LSP impact |
+| edproj/edproj-backend/.worktrees/weekly-pattern | 593 | 3.7 | 0 | 1 | |
 | claude/playground | 335 | 6.3 | 2 | 13 | |
-| stefanini/southpole/MRV-poc/.worktrees/vertex-ai-search | 224 | 6.7 | 0 | 1 | |
-| stefanini/invest-europe/pal/.worktrees/phase1-openapi/pal-api | 167 | 4.8 | 0 | 1 | |
+| acme/client/report-poc/.worktrees/vertex-ai-search | 224 | 6.7 | 0 | 1 | |
+| acme/invest-europe/pal/.worktrees/phase1-openapi/pal-api | 167 | 4.8 | 0 | 1 | |
 | claude/opencode | 162 | 0.6 | 9 | 2 | |
-| stefanini/extenda/extenda-buddy-smartstore | 162 | 3.1 | 0 | 3 | |
-| stefanini/southpole/P-C AI Project | 151 | 7.3 | 0 | 6 | |
+| acme/extenda/extenda-buddy-smartstore | 162 | 3.1 | 0 | 3 | |
+| acme/client/P-C AI Project | 151 | 7.3 | 0 | 6 | |
 | claude/claude-plugins/buddy | 144 | **11.1** | 2 | 1 | Single session, high err |
 | ionut/hotel | 142 | 4.2 | 1 | 3 | |
 | personal/home/ha | 135 | 6.7 | 0 | 1 | |
-| mirela/backend-kotlin/python-services | 123 | **15.4** | 0 | 2 | Highest err% of >100-call group |
-| mirela | 90 | 4.4 | 3 | 3 | |
-| stefanini/invest-europe/lang-pal-engine/docling-worker | 80 | **18.8** | 0 | 2 | Highest err% overall |
-| mrv-vertex-probe | 79 | 0.0 | 0 | 1 | |
-| mirela/optaplanner | 75 | **10.7** | 0 | 3 | |
-| mirela/eduplanner-site | 67 | **10.4** | 0 | 2 | |
-| stefanini/utils/tempo | 49 | 6.1 | 0 | 2 | |
-| mirela/eduplanner-mobile | 39 | 5.1 | 0 | 3 | |
+| edproj/edproj-backend/python-services | 123 | **15.4** | 0 | 2 | Highest err% of >100-call group |
+| edproj | 90 | 4.4 | 3 | 3 | |
+| acme/invest-europe/lang-pal-engine/docling-worker | 80 | **18.8** | 0 | 2 | Highest err% overall |
+| report-vertex-probe | 79 | 0.0 | 0 | 1 | |
+| edproj/optaplanner | 75 | **10.7** | 0 | 3 | |
+| edproj/edproj-site | 67 | **10.4** | 0 | 2 | |
+| acme/utils/tempo | 49 | 6.1 | 0 | 2 | |
+| edproj/edproj-mobile | 39 | 5.1 | 0 | 3 | |
 | personal/phone | 37 | 0.0 | 0 | 1 | |
-| stefanini/southpole/verra-mrv-scraper | 34 | 0.0 | 0 | 1 | |
+| acme/client/verra-report-scraper | 34 | 0.0 | 0 | 1 | |
 
 (Projects with <20 calls omitted entirely: 10 DBs, mostly tests/fixtures and probes.)
 
@@ -182,13 +182,13 @@ Sessions matching trigger criteria (>50 calls, >10% errors, or >5 overflows):
 
 | project | session prefix | calls | errs | err% | ovfl | drill? |
 |---|---|---|---|---|---|---|
-| mirela/backend-kotlin | 92308a19 | **394** | 64 | 16.2 | 6 | ✓ marathon |
+| edproj/edproj-backend | 92308a19 | **394** | 64 | 16.2 | 6 | ✓ marathon |
 | claude/code-explorer | 2c6a550c | 247 | 33 | 13.4 | 0 | ✓ |
 | claude/code-explorer | 89359f47 | 145 | 22 | 15.2 | 0 | ✓ |
-| stefanini/southpole/MRV-poc | cf26c267 | 101 | 18 | 17.8 | 0 | ✓ |
+| acme/client/report-poc | cf26c267 | 101 | 18 | 17.8 | 0 | ✓ |
 | claude/code-explorer | ddd18a18 | 104 | 16 | 15.4 | 0 | ✓ |
 | claude/claude-plugins | ee0362c3 | 69 | 18 | **26.1** | 0 | ✓ worst err% |
-| stefanini/southpole/MRV-poc | 918077ec | 76 | 18 | 23.7 | 0 | ✓ |
+| acme/client/report-poc | 918077ec | 76 | 18 | 23.7 | 0 | ✓ |
 
 To drill any of these, run:
 

@@ -17,7 +17,7 @@ tool: box
 
 **What happened (2026-12-22, codescout checkout, branch experiments):** `codescout box quality/frictions edit <key> --status fixed-verified` printed nothing for 15 min until an outer `timeout 900` killed it; the status was unchanged. A first try had run past 30 s. The same day `codescout box frictions note --title ... --tool box` outlived a 30 s tool limit and, started again in background, ran 10 min; both calls wrote an entry (a duplicate). Earlier the same session, `box edit --old/--new` once took 6 min.
 
-**Seen alongside, not proven as the cause:** during every hang a `codescout box merge-dev ... --gate uv sync ... pytest` of another project (MRV-poc) was running; after it ended, no such process was left. The last log line of the stuck edit was `derived index refreshed refresh_ms=30755`.
+**Seen alongside, not proven as the cause:** during every hang a `codescout box merge-dev ... --gate uv sync ... pytest` of another project (report-poc) was running; after it ended, no such process was left. The last log line of the stuck edit was `derived index refreshed refresh_ms=30755`.
 
 **Cost:** one status change had to be written by hand into the entry's frontmatter; a box write cannot be trusted to return inside a tool limit.
 

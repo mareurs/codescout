@@ -15,7 +15,7 @@ kind: bug
 `edit_code(action="insert", position="after")` targeting the **last** method of a
 Python class inserted the new sibling **before** that method's trailing statement,
 orphaning it. The call returned `status: "ok"` — silent file corruption, invisible to
-the error-rate metric. Observed in MRV-poc (`tests/lane_aware/test_contracts.py`,
+the error-rate metric. Observed in report-poc (`tests/lane_aware/test_contracts.py`,
 `test_anchor_chunk_citation`); reproduced deterministically in codescout.
 
 ## Symptom (Effect)
@@ -66,7 +66,7 @@ children and brace languages (Rust/Go/Java/Kotlin/TS) are unaffected.
 ## Environment
 - Date: 2026-06-05
 - Tool: `mcp__codescout__edit_code` (`action=insert`, `position=after`)
-- Project observed: MRV-poc (Python); root-caused + fixed in codescout
+- Project observed: report-poc (Python); root-caused + fixed in codescout
 - Branch: `experiments`
 
 ## Root cause
@@ -133,7 +133,7 @@ method before the trailing `assert` — see Symptom.
    Python with trailing assert after a blank line. Verdict: **rejected** — `end_line`
    correct (Evidence 1).
 2. **f-string `[{expr}]` / list literal confuses tree-sitter-python.** Test: probe exact
-   MRV-poc body. Verdict: **rejected** — `end_line` correct.
+   report-poc body. Verdict: **rejected** — `end_line` correct.
 3. **Error-recovery truncates the method node when a following method is broken.** Test:
    probe with unclosed paren / empty body / dangling token in a following method.
    Verdict: **rejected** — `end_line` stable at the correct value (Evidence 1).
@@ -201,7 +201,7 @@ fix is at the three call sites.
 - `src/tools/symbol/edit_code.rs::do_insert` — fix site.
 - `src/symbol/edit.rs::clamp_range_to_parent` — shared replace-path clamp (potential same off-by-one, untested).
 - `docs/issues/archive/2026-05-02-edit-code-insert-mid-function.md` — sibling bug, distinct mechanism (Rust, AST-fail → refusal).
-- MRV-poc usage analysis that surfaced this: `docs/usage-reports/2026-06-05-usage-analysis-mrv-poc.md`.
+- report-poc usage analysis that surfaced this: `docs/usage-reports/2026-06-05-usage-analysis-report-poc.md`.
 
 ## Fix provenance
 

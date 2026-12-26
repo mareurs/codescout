@@ -302,7 +302,7 @@ agent will believe.
 
 ## 11. Provenance
 
-Origin: a field report from a sibling repo (`mirela/backend-kotlin`) where an edit keyed on
+Origin: a field report from a sibling repo (`edproj/edproj-backend`) where an edit keyed on
 displayed text failed and only `run_command` + `od -c` could see why. Tracing it surfaced
 the deferred residual in
 `docs/issues/archive/2026-05-21-run-command-strips-project-root-from-path-literals.md`

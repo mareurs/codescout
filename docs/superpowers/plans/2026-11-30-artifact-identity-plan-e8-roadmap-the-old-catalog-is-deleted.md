@@ -78,28 +78,28 @@ Read with `mode=ro` from `~/.local/share/librarian/catalog.db` (557 MB) by a ses
 | state | aug | ev | lnk | cit | root | `derived.db` |
 |--:|--:|--:|--:|--:|---|:-:|
 | 122 | 40 | 59 | 10 | 13 | `claude/codescout` | Y |
-| 62 | 17 | 24 | 21 | 0 | `mirela/backend-kotlin` | - |
-| 38 | 18 | 7 | 13 | 0 | `stefanini/southpole/MRV-poc` | Y |
+| 62 | 17 | 24 | 21 | 0 | `edproj/edproj-backend` | - |
+| 38 | 18 | 7 | 13 | 0 | `acme/client/report-poc` | Y |
 | 28 | 14 | 2 | 12 | 0 | no git root (see below) | - |
 | 24 | 2 | 21 | 1 | 0 | `claude/claude-plugins` | Y |
 | 19 | 0 | 14 | 5 | 0 | `personal/6-origins/website` | - |
-| 15 | 0 | 15 | 0 | 0 | worktree `~/.codex/worktrees/e511/MRV-poc` | - |
+| 15 | 0 | 15 | 0 | 0 | worktree `~/.codex/worktrees/e511/report-poc` | - |
 | 13 | 2 | 11 | 0 | 0 | `personal/home/ha` | Y |
 | 11 | 0 | 11 | 0 | 0 | worktree `~/.codex/worktrees/51a5/ie-pal-engine` | - |
-| 8 | 6 | 2 | 0 | 0 | `stefanini/invest-europe/ie-pal-engine` | - |
-| 7 | 6 | 0 | 1 | 0 | `mirela/eduplanner-ui` | Y |
+| 8 | 6 | 2 | 0 | 0 | `acme/invest-europe/ie-pal-engine` | - |
+| 7 | 6 | 0 | 1 | 0 | `edproj/edproj-ui` | Y |
 | 7 | 1 | 6 | 0 | 0 | worktree `~/.codex/worktrees/ec87/claude-plugins` | - |
 | 6 | 2 | 3 | 1 | 0 | `claude/researcher` | - |
 | 6 | 0 | 6 | 0 | 0 | worktree `~/.codex/worktrees/b5be/ie-pal-engine` | - |
-| 3 | 2 | 0 | 1 | 0 | `stefanini/invest-europe/lang-pal-engine` | - |
+| 3 | 2 | 0 | 1 | 0 | `acme/invest-europe/lang-pal-engine` | - |
 | 2 | 2 | 0 | 0 | 0 | `claude/whatsapp` | - |
 | 2 | 2 | 0 | 0 | 0 | worktree `metrics-collector/.worktrees/dp-assess` | - |
-| 1 | 1 | 0 | 0 | 0 | `mirela/eduplanner-mobile` | Y |
-| 1 | 1 | 0 | 0 | 0 | `mirela/deployment` | - |
+| 1 | 1 | 0 | 0 | 0 | `edproj/edproj-mobile` | Y |
+| 1 | 1 | 0 | 0 | 0 | `edproj/deployment` | - |
 | 1 | 1 | 0 | 0 | 0 | `personal/home/garaj` | - |
 | 1 | 1 | 0 | 0 | 0 | `claude/pi` | - |
 
-All paths are under `/home/marius/work/` unless they start with `~`. The no-git-root group (grouped by hand, about 29 facts): about 24 in directories that exist but are not git repositories (`mirela/advertising` 14, `personal/home/terasa` 6, `personal/misc/avatar` 3, `~/Documents/PFA` 1), which `cutover` cannot export because it needs a git repository; about 5 in worktrees that no longer exist.
+All paths are under `/home/marius/work/` unless they start with `~`. The no-git-root group (grouped by hand, about 29 facts): about 24 in directories that exist but are not git repositories (`edproj/advertising` 14, `personal/home/terasa` 6, `personal/misc/avatar` 3, `~/Documents/PFA` 1), which `cutover` cannot export because it needs a git repository; about 5 in worktrees that no longer exist.
 
 **`cutover plan` on codescout (HEAD `627d67dc0200`, 2026-12-04):** `derived.db` does not mean nothing is left. The plan moves 1 event and rewrites 43 citations into `[[key]]` form in 23 files, among them 16-hex ids such as `bf167b83c0166a24`; the hex-to-key map exists only in the old catalog, so these rewrites are possible only before it goes. Unrecoverable rows are almost all of documents not in HEAD (345 `params_entry`, 34 events, 33 observations, 13 written citations). The one loss on a document still in HEAD: 106 `params_entry` rows of `docs/trackers/legibility-backlog.md` (legibility-scan candidates, 44 KB of params, including closed candidates and their before/after measures), which have no committed home.
 
@@ -107,24 +107,24 @@ All paths are under `/home/marius/work/` unless they start with `~`. The no-git-
 
 | repository | state moved (params entries / shapes / events / links) | renames | citation rewrites | files |
 |---|---|--:|--:|--:|
-| `mirela/backend-kotlin` | 212 / 16 / 23 / 8 | 47 | 1824 | 352 |
-| `stefanini/invest-europe/ie-pal-engine` | 41 / 6 / 2 / 0 | 52 | 693 | 114 |
-| `stefanini/southpole/MRV-poc` (has `derived.db`) | 0 / 0 / 0 / 0 | 0 | 231 | 102 |
+| `edproj/edproj-backend` | 212 / 16 / 23 / 8 | 47 | 1824 | 352 |
+| `acme/invest-europe/ie-pal-engine` | 41 / 6 / 2 / 0 | 52 | 693 | 114 |
+| `acme/client/report-poc` (has `derived.db`) | 0 / 0 / 0 / 0 | 0 | 231 | 102 |
 | `personal/6-origins/website` | 0 / 0 / 14 / 5 | 0 | 276 | 97 |
-| `mirela/eduplanner-ui` (has `derived.db`) | 31 / 6 / 0 / 0 | 12 | 280 | 82 |
-| `mirela/eduplanner-mobile` (has `derived.db`) | 0 / 1 / 0 / 0 | 21 | 20 | 26 |
-| `stefanini/invest-europe/lang-pal-engine` | 4 / 2 / 0 / 0 | 1 | 72 | 22 |
+| `edproj/edproj-ui` (has `derived.db`) | 31 / 6 / 0 / 0 | 12 | 280 | 82 |
+| `edproj/edproj-mobile` (has `derived.db`) | 0 / 1 / 0 / 0 | 21 | 20 | 26 |
+| `acme/invest-europe/lang-pal-engine` | 4 / 2 / 0 / 0 | 1 | 72 | 22 |
 | `personal/home/ha` (has `derived.db`) | 0 / 2 / 1 / 0 | 1 | 95 | 20 |
 | `claude/claude-plugins` (has `derived.db`) | 0 / 0 / 0 / 0 | 2 | 25 | 16 |
 | `claude/pi` | 0 / 0 / 0 / 0 | 0 | 160 | 14 |
 | `claude/whatsapp` | 8 / 1 / 0 / 0 | 1 | 19 | 13 |
 | `claude/researcher` | 2 / 1 / 3 / 0 | 1 | 2 | 8 |
-| `mirela/deployment` | 0 / 1 / 0 / 0 | 2 | 10 | 8 |
+| `edproj/deployment` | 0 / 1 / 0 / 0 | 2 | 10 | 8 |
 | `personal/home/garaj` | 26 / 1 / 0 / 0 | 0 | 10 | 4 |
 
-Unrecoverable rows that are not of a deleted document: `params_entry` "entry id is not a token" (MRV-poc 93, backend-kotlin 36, claude-plugins 18, ie-pal-engine 9) and `params_other` "params outside the entry collection have no committed home" (1 to 13 per repository). Renames refused for a key collision (MRV-poc 56, backend-kotlin 59, claude-plugins 90, ie-pal-engine 32) lose no state; those documents stay ambiguous to a key until renamed by hand.
+Unrecoverable rows that are not of a deleted document: `params_entry` "entry id is not a token" (report-poc 93, edproj-backend 36, claude-plugins 18, ie-pal-engine 9) and `params_other` "params outside the entry collection have no committed home" (1 to 13 per repository). Renames refused for a key collision (report-poc 56, edproj-backend 59, claude-plugins 90, ie-pal-engine 32) lose no state; those documents stay ambiguous to a key until renamed by hand.
 
-**Exported 2026-12-05 (operator's word):** `claude/researcher` (`5b8d73a`), `mirela/deployment` (`397b2ae`), `claude/whatsapp` (`0d9d3a4`), each one commit of exactly the files the export report lists; renames kept content (`cmp` against HEAD). `cutover build` ran in deployment and whatsapp (problems 9 and 22, all `duplicate_key` or `invalid_key` of file names already in HEAD); researcher has no build yet, because its `.gitignore` does not ignore `.codescout/derived.db`. The export rewrites no path in inline code or in a hidden directory, so a rename leaves such text behind (deployment `.claude-plugin/README.md:271` was an untracked link, fixed by hand). Blocked by uncommitted operator work in a file the export writes: `personal/home/garaj` (`docs/trackers/carport-corrections.md`), `stefanini/invest-europe/lang-pal-engine` (`CLAUDE.md`, `eval_results/README.md`). Later the same day the operator said to commit in every repository: researcher `.gitignore` (`6668f5b`, build 44 documents, 0 problems); garaj operator work `03eb57d`, export `c253544`, build 4 documents, 0 problems; lang-pal-engine operator work `3da2d8df`, export `8a0c4366`, build 150 documents, 5 problems (`invalid_key`, `duplicate_key`). **Export gap:** a Markdown link whose text is inline code (``[`docs/issues/_TEMPLATE.md`](docs/issues/_TEMPLATE.md)``) is not rewritten when its target is renamed, so the export leaves it broken in a file it writes; fixed by hand in lang-pal-engine `91c6f2e0`. Check each later export for links to a renamed path.
+**Exported 2026-12-05 (operator's word):** `claude/researcher` (`5b8d73a`), `edproj/deployment` (`397b2ae`), `claude/whatsapp` (`0d9d3a4`), each one commit of exactly the files the export report lists; renames kept content (`cmp` against HEAD). `cutover build` ran in deployment and whatsapp (problems 9 and 22, all `duplicate_key` or `invalid_key` of file names already in HEAD); researcher has no build yet, because its `.gitignore` does not ignore `.codescout/derived.db`. The export rewrites no path in inline code or in a hidden directory, so a rename leaves such text behind (deployment `.claude-plugin/README.md:271` was an untracked link, fixed by hand). Blocked by uncommitted operator work in a file the export writes: `personal/home/garaj` (`docs/trackers/carport-corrections.md`), `acme/invest-europe/lang-pal-engine` (`CLAUDE.md`, `eval_results/README.md`). Later the same day the operator said to commit in every repository: researcher `.gitignore` (`6668f5b`, build 44 documents, 0 problems); garaj operator work `03eb57d`, export `c253544`, build 4 documents, 0 problems; lang-pal-engine operator work `3da2d8df`, export `8a0c4366`, build 150 documents, 5 problems (`invalid_key`, `duplicate_key`). **Export gap:** a Markdown link whose text is inline code (``[`docs/issues/_TEMPLATE.md`](docs/issues/_TEMPLATE.md)``) is not rewritten when its target is renamed, so the export leaves it broken in a file it writes; fixed by hand in lang-pal-engine `91c6f2e0`. Check each later export for links to a renamed path.
 
 **Exported 2026-12-05, second wave (operator: "continua"; on the link question: "Commit as is").** Each repository: one commit of the export's files plus the Markdown links its renames broke (a link is fixed only when its target resolved to the renamed file at HEAD), then `cutover build`.
 
@@ -132,20 +132,20 @@ Unrecoverable rows that are not of a deleted document: `params_entry` "entry id 
 |---|---|--:|---|
 | `claude/pi` | `ef178980` (+ `.gitignore` `c9e33fea`) | 0 | 85 documents, 7 problems |
 | `claude/claude-plugins` | `174d8de0` | 0 | 776 documents, 20 problems |
-| `mirela/eduplanner-mobile` | `795f156` | 1 | 150 documents, 16 problems |
-| `mirela/eduplanner-ui` | `277729fe` | 0 | 324 documents, 20 problems |
+| `edproj/edproj-mobile` | `795f156` | 1 | 150 documents, 16 problems |
+| `edproj/edproj-ui` | `277729fe` | 0 | 324 documents, 20 problems |
 | `personal/6-origins/website` | `cc55904` | 0 | 363 documents, 24 problems |
-| `stefanini/invest-europe/ie-pal-engine` | `e410509` (ignore line in `.git/info/exclude`, a client repository) | 3 | 389 documents, 26 problems |
-| `mirela/backend-kotlin` | `5c33f0cbe` | 2 | 1111 documents, 45 problems |
+| `acme/invest-europe/ie-pal-engine` | `e410509` (ignore line in `.git/info/exclude`, a client repository) | 3 | 389 documents, 26 problems |
+| `edproj/edproj-backend` | `5c33f0cbe` | 2 | 1111 documents, 45 problems |
 | `personal/home/ha` | `3d47a76` (operator work first: `4e1142a`) | 0 | 57 documents, 3 problems |
 
-The export turns working Markdown links into `[[key]]`, which a forge does not render as a link (the spec's non-goal): converted links per repository 15 to 174; the operator accepted it. Mentions of an old name in prose or inline code are not rewritten (for example ha `operations/PROMPT_VALIDATION.md`, 7 mentions; backend-kotlin `ktor-server/docs/BUILD_GUIDE.md`, 8). Not exported: `stefanini/southpole/MRV-poc` and `claude/codescout` (live sessions with a running server on 2026-12-05), the five worktrees, and the directories with no git root.
+The export turns working Markdown links into `[[key]]`, which a forge does not render as a link (the spec's non-goal): converted links per repository 15 to 174; the operator accepted it. Mentions of an old name in prose or inline code are not rewritten (for example ha `operations/PROMPT_VALIDATION.md`, 7 mentions; edproj-backend `ktor-server/docs/BUILD_GUIDE.md`, 8). Not exported: `acme/client/report-poc` and `claude/codescout` (live sessions with a running server on 2026-12-05), the five worktrees, and the directories with no git root.
 
-**Third wave, 2026-12-05, after the operator stopped the sessions there:** `stefanini/southpole/MRV-poc` export `d8d571a9` (102 files, no renames, build 1832 documents, 47 problems); `claude/codescout` export `235485c9c` (23 files: 1 `note` event, 43 citation rewrites; another session's uncommitted `severity: high` line committed first as `91f6ed830`; build 4451 documents, 37 problems). Every git repository of the census that holds catalog-only state is now exported. Left for the operator: the five worktrees (about 41 events), the directories with no git root (about 24 facts; operator's ruling 2026-12-06: left as they are, their catalog-only state is accepted as lost), and the uncommitted audit shard rows (committed 2026-12-05 as `e472bd688`: 76,028 rows, append-only).
+**Third wave, 2026-12-05, after the operator stopped the sessions there:** `acme/client/report-poc` export `d8d571a9` (102 files, no renames, build 1832 documents, 47 problems); `claude/codescout` export `235485c9c` (23 files: 1 `note` event, 43 citation rewrites; another session's uncommitted `severity: high` line committed first as `91f6ed830`; build 4451 documents, 37 problems). Every git repository of the census that holds catalog-only state is now exported. Left for the operator: the five worktrees (about 41 events), the directories with no git root (about 24 facts; operator's ruling 2026-12-06: left as they are, their catalog-only state is accepted as lost), and the uncommitted audit shard rows (committed 2026-12-05 as `e472bd688`: 76,028 rows, append-only).
 
-**Worktrees audited 2026-12-05 (four read-only subagents, key claims re-checked).** dp-assess (metrics-collector) and ec87 (claude-plugins): nothing worth keeping, dropped. 51a5 (ie-pal-engine): its 11 events are in files of `origin/dev`, dropped; the worktree itself still holds 9 unmerged commits and finished uncommitted documents, so it must not be removed without an owner. b5be (ie-pal-engine): the production-promotion note with its UAT caveat was only in the catalog; recovered as an event of `docs/superpowers/specs/2026-11-16-ie-analyst-clarifications-design.md` (`6fb58a7`). e511 (MRV-poc): the main export missed its 15 notes, because the catalog row of `evidence-agent-session-log.md` held only the worktree path; the MRV-poc ledger's `F-66` and `F-67` resolution notes were recovered into that ledger (`d8177b2a`), statuses left open because the `F-66` follow-up `e86eaef4` is not merged. **Lesson:** a session that works in a worktree writes catalog state under the worktree path, and the main checkout's export does not see it.
+**Worktrees audited 2026-12-05 (four read-only subagents, key claims re-checked).** dp-assess (metrics-collector) and ec87 (claude-plugins): nothing worth keeping, dropped. 51a5 (ie-pal-engine): its 11 events are in files of `origin/dev`, dropped; the worktree itself still holds 9 unmerged commits and finished uncommitted documents, so it must not be removed without an owner. b5be (ie-pal-engine): the production-promotion note with its UAT caveat was only in the catalog; recovered as an event of `docs/superpowers/specs/2026-11-16-ie-analyst-clarifications-design.md` (`6fb58a7`). e511 (report-poc): the main export missed its 15 notes, because the catalog row of `evidence-agent-session-log.md` held only the worktree path; the report-poc ledger's `F-66` and `F-67` resolution notes were recovered into that ledger (`d8177b2a`), statuses left open because the `F-66` follow-up `e86eaef4` is not merged. **Lesson:** a session that works in a worktree writes catalog state under the worktree path, and the main checkout's export does not see it.
 
-**ie-pal-engine redone on a current `dev` (operator's word).** The first export `e410509` sat on a local `dev` 108 commits behind `origin/dev`. Saved as branch `backup/pre-cutover-redo-20261205`, removed with `git reset --keep`, the operator's four local commits rebased onto `origin/dev` (one conflict in the operator's uncommitted `ie-analyst-clarifications-session-log.md` resolved by keeping upstream's `mitigated` statuses and the new F-3 row), then exported again: `2142f98`, `.gitignore` `bd78c1a`, build 461 documents. **Lesson:** before an export, check that the branch is not behind its upstream, not only that the tree is clean; at export time MRV-poc had also moved to the branch `fix/approved-draft-guard`, which now carries its export `d8d571a9`.
+**ie-pal-engine redone on a current `dev` (operator's word).** The first export `e410509` sat on a local `dev` 108 commits behind `origin/dev`. Saved as branch `backup/pre-cutover-redo-20261205`, removed with `git reset --keep`, the operator's four local commits rebased onto `origin/dev` (one conflict in the operator's uncommitted `ie-analyst-clarifications-session-log.md` resolved by keeping upstream's `mitigated` statuses and the new F-3 row), then exported again: `2142f98`, `.gitignore` `bd78c1a`, build 461 documents. **Lesson:** before an export, check that the branch is not behind its upstream, not only that the tree is clean; at export time report-poc had also moved to the branch `fix/approved-draft-guard`, which now carries its export `d8d571a9`.
 
 ## Carried from E7e-5 (the E8 list)
 

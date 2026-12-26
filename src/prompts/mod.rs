@@ -2264,8 +2264,8 @@ mod tests {
     #[test]
     fn build_with_workspace_appends_project_table() {
         let status = ProjectStatus {
-            name: "backend-kotlin".into(),
-            path: "/workspace/backend-kotlin".into(),
+            name: "edproj-backend".into(),
+            path: "/workspace/edproj-backend".into(),
             languages: vec!["kotlin".into()],
             memories: vec![],
             has_index: false,
@@ -2273,7 +2273,7 @@ mod tests {
             system_prompt: None,
             workspace: Some(vec![
                 WorkspaceProjectSummary {
-                    id: "backend-kotlin".into(),
+                    id: "edproj-backend".into(),
                     root: ".".into(),
                     languages: vec!["kotlin".into()],
                     depends_on: vec![],
@@ -2508,7 +2508,7 @@ mod tests {
         // must surface a "Worktree: branch X of /main/repo" line so the agent
         // knows it's in a linked worktree, not the main checkout.
         let status = ProjectStatus {
-            name: "backend-kotlin".into(),
+            name: "edproj-backend".into(),
             path: "/home/user/repo/.worktrees/weekly-pattern".into(),
             languages: vec!["kotlin".into()],
             memories: vec![],
@@ -5362,10 +5362,28 @@ mod redesign_invariants {
                 "`{other}` is not written by onboarding: {prompt}"
             );
         }
+        // The memories go into the box; the topic store is named once, for a project with no box.
+        let finish = prompt.split("## Finish").nth(1).expect("a Finish section");
+        let steps: Vec<usize> = [
+            "`gitignore_commit`",
+            "codescout box new memory memories/core",
+            "codescout box memories/core add",
+        ]
+        .iter()
+        .map(|step| {
+            finish
+                .find(step)
+                .unwrap_or_else(|| panic!("`{step}`: {finish}"))
+        })
+        .collect();
+        assert!(
+            steps.is_sorted(),
+            "the box needs the committed `.gitignore` line first: {finish}"
+        );
         assert_eq!(
             prompt.matches("memory(action=\"write\"").count(),
             1,
-            "one write form, used for both topics: {prompt}"
+            "the topic store is the one fallback: {prompt}"
         );
     }
 

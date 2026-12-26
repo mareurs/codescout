@@ -29,7 +29,7 @@ dotted (or otherwise quote-needing) key is unaddressable — and the error hint
 never says so, listing only forms that structurally cannot express the key.
 Surfaced by usage analysis: one file (`benchmarks/section-audit/uat_criteria_by_section.json`,
 top-level keys `1.1`…`2.1.5`) drove **278 read_file errors across 461 calls
-(60% failure)** in the MRV-poc trace — ~23% of that project's total errors.
+(60% failure)** in the report-poc trace — ~23% of that project's total errors.
 
 ## Symptom (Effect)
 
@@ -60,11 +60,11 @@ echo '{"1.1":{"a":1},"2.1.5":{"b":2}}' > /tmp/dotkeys.json
 ```
 
 - Commit: `a751457b84040423efe5d3377592a53cea0efbf1` (branch `experiments`)
-- Evidence DB: `~/work/stefanini/southpole/MRV-poc/.codescout/usage.db`
+- Evidence DB: `~/work/acme/client/report-poc/.codescout/usage.db`
 
 ## Environment
 
-- codescout MCP; observed in project `stefanini/southpole/MRV-poc`.
+- codescout MCP; observed in project `acme/client/report-poc`.
 - Parser: `src/tools/file_summary/file_summary.rs`.
 
 ## Root cause
@@ -90,7 +90,7 @@ unreachable. The hint (`file_summary.rs:521`) compounds it by advertising
 
 ## Evidence
 
-### Usage-analysis blast radius (MRV-poc usage.db)
+### Usage-analysis blast radius (report-poc usage.db)
 
 ```
 errors tied to uat_criteria_by_section.json:  461 calls / 278 errors (60%)
@@ -148,7 +148,7 @@ Until fixed, dotted-key JSON can't be reached with json_path. Instead:
 Fix + regression tests landed and verified in the working tree. Next: commit on `experiments`, cherry-pick to `master` (Standard Ship Sequence, `docs/RELEASE.md`); record master SHA in § Fix after cherry-pick. `cargo rb` + `/mcp`, then live-verify `read_file(path, json_path="$[\"2.1.5\"]")` against a dotted-key fixture. Archive to `docs/issues/archive/` only after the fix is on `master` (`git branch --contains <sha>`).
 ## References
 
-- Surfaced by `/analyze-usage` on MRV-poc; see `docs/usage-reports/2026-07-01-usage-analysis.md`.
+- Surfaced by `/analyze-usage` on report-poc; see `docs/usage-reports/2026-07-01-usage-analysis.md`.
 - Prior json_path bugs (different facets): `docs/issues/2026-05-09-read-file-json-path-array-elements.md`, `docs/issues/2026-05-17-read-file-jsonpath-negative-slice.md`
 - Parser: `src/tools/file_summary/file_summary.rs:485` (`parse_json_path_segments`), `:520` (`parse_bracket`)
 

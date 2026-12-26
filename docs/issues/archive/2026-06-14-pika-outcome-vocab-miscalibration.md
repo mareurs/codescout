@@ -37,7 +37,7 @@ IL1/IL2 = 0 is false; the same predicate with `outcome='success'` returns 391 / 
 ## Reproduction
 
 ```
-# 2026-06-14, MRV-poc + codescout usage.db:
+# 2026-06-14, report-poc + codescout usage.db:
 sqlite3 .codescout/usage.db "SELECT COUNT(*) FROM tool_calls WHERE tool_name='read_file' AND outcome='ok'      AND input_json LIKE '%.py\"%'"  # → 0
 sqlite3 .codescout/usage.db "SELECT COUNT(*) FROM tool_calls WHERE tool_name='read_file' AND outcome='success' AND input_json LIKE '%.py\"%'"  # → 1211
 sqlite3 .codescout/usage.db "SELECT COUNT(*) FROM tool_calls WHERE outcome!='ok'"                              # → 28655 (entire table)
@@ -67,7 +67,7 @@ production never emits.
 ## Evidence
 
 Smoke before/after (codescout usage.db): IL1 0→391, IL2 0→21 (IL3 unchanged at 342; it has no outcome
-filter). Predicate demo (MRV-poc): IL1 as-written 0 vs corrected 1211; tool-bug as-written 28655 (the whole
+filter). Predicate demo (report-poc): IL1 as-written 0 vs corrected 1211; tool-bug as-written 28655 (the whole
 table) vs corrected 1787. Also: codescout's `pika_observations` table was empty (0 rows) — pika had never
 persisted a scan here.
 

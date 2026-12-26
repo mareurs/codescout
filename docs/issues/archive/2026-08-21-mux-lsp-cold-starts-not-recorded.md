@@ -24,8 +24,8 @@ aren't used" when actually they're used constantly — just unmeasured.
 
 ## Symptom (Effect)
 
-Across 4 independently-checked `.codescout/usage.db` files (codescout, backend-kotlin,
-MRV-poc, eduplanner-ui), every `rust`/`kotlin` row in `lsp_events` has a `started_at`
+Across 4 independently-checked `.codescout/usage.db` files (codescout, edproj-backend,
+report-poc, edproj-ui), every `rust`/`kotlin` row in `lsp_events` has a `started_at`
 no later than 2026-06-11, while every other language (java, python, javascript,
 typescript, tsx, html, css, bash) keeps generating fresh rows through 2026-08-21 in the
 same databases. Three of the four projects' *last-ever* rust/kotlin event lands within
@@ -34,10 +34,10 @@ an 11-hour window on the same calendar day:
 ```
 codescout        rust    last seen 2026-06-11 08:09:22
 codescout        kotlin  last seen 2026-06-11 12:01:34
-backend-kotlin   rust    last seen 2026-06-11 19:03:01
-backend-kotlin   kotlin  last seen 2026-06-11 15:39:57
-eduplanner-ui    rust    last seen 2026-06-11 10:54:34
-eduplanner-ui    kotlin  last seen 2026-06-11 10:54:19
+edproj-backend   rust    last seen 2026-06-11 19:03:01
+edproj-backend   kotlin  last seen 2026-06-11 15:39:57
+edproj-ui    rust    last seen 2026-06-11 10:54:34
+edproj-ui    kotlin  last seen 2026-06-11 10:54:19
 ```
 
 Meanwhile `symbols`/`edit_code` calls against rust-path inputs in codescout's own
@@ -62,7 +62,7 @@ pgrep -af 'kotlin-lsp|rust-analyzer'
 ## Environment
 
 codescout MCP server, Rust, `src/lsp/manager.rs`. Reproduced on this machine across 4
-separate project checkouts (codescout, backend-kotlin, MRV-poc, eduplanner-ui), so it's
+separate project checkouts (codescout, edproj-backend, report-poc, edproj-ui), so it's
 not project-specific — it's a property of the shared codescout binary.
 
 ## Root cause
@@ -128,15 +128,15 @@ every historical build in between is not reconstructed and isn't needed to fix t
 kotlin|11|2026-06-01 04:38:17|2026-06-11 12:01:34
 rust|18|2026-06-01 04:42:56|2026-06-11 08:09:22
 
-=== backend-kotlin ===
+=== edproj-backend ===
 kotlin|52|2026-05-02 06:12:11|2026-06-11 15:39:57
 rust|29|2026-05-02 06:12:08|2026-06-11 19:03:01
 
-=== MRV-poc ===
+=== report-poc ===
 rust|1|2026-05-16 10:27:14|2026-05-16 10:27:14
 (kotlin: 0 rows, ever)
 
-=== eduplanner-ui ===
+=== edproj-ui ===
 kotlin|6|2026-06-03 13:00:15|2026-06-11 10:54:19
 rust|5|2026-06-03 13:04:17|2026-06-11 10:54:34
 ```

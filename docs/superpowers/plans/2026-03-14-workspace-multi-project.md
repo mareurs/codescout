@@ -73,7 +73,7 @@ mod tests {
     fn deserialize_workspace_config() {
         let toml_str = r#"
 [workspace]
-name = "backend-kotlin"
+name = "edproj-backend"
 discovery_max_depth = 4
 
 [resources]
@@ -86,17 +86,17 @@ exclude_projects = ["node_modules", "build"]
 id = "mcp-server"
 root = "mcp-server"
 languages = ["typescript"]
-depends_on = ["backend-kotlin"]
+depends_on = ["edproj-backend"]
 "#;
         let config: WorkspaceConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(config.workspace.name, "backend-kotlin");
+        assert_eq!(config.workspace.name, "edproj-backend");
         assert_eq!(config.workspace.discovery_max_depth, 4);
         assert_eq!(config.resources.max_lsp_clients, 3);
         assert_eq!(config.resources.idle_timeout_secs, 300);
         assert_eq!(config.exclude_projects, vec!["node_modules", "build"]);
         assert_eq!(config.projects.len(), 1);
         assert_eq!(config.projects[0].id, "mcp-server");
-        assert_eq!(config.projects[0].depends_on, vec!["backend-kotlin"]);
+        assert_eq!(config.projects[0].depends_on, vec!["edproj-backend"]);
     }
 
     #[test]
@@ -1062,15 +1062,15 @@ Expected: PASS
 Run: `cargo build --release`
 Expected: PASS
 
-- [ ] **Step 4: Manual verification with backend-kotlin**
+- [ ] **Step 4: Manual verification with edproj-backend**
 
-Start the release binary against backend-kotlin and run onboarding:
+Start the release binary against edproj-backend and run onboarding:
 ```bash
-cargo run --release -- start --project /home/marius/work/mirela/backend-kotlin
+cargo run --release -- start --project /home/marius/work/edproj/edproj-backend
 ```
 
 Verify:
-1. `onboarding(force: true)` discovers 3 projects (backend-kotlin, mcp-server, python-services)
+1. `onboarding(force: true)` discovers 3 projects (edproj-backend, mcp-server, python-services)
 2. System prompt draft includes a "Workspace Projects" table
 3. `workspace.toml` is created at `.codescout/workspace.toml`
 4. `project_status` shows workspace section with all 3 projects
@@ -1290,7 +1290,7 @@ Run: `cargo build --release`
 
 - [ ] **Step 3: Manual verification**
 
-Index backend-kotlin and verify:
+Index edproj-backend and verify:
 1. `index_project` tags chunks with correct project IDs
 2. `semantic_search(query: "authentication", project: "mcp-server")` returns only TS results
 3. `semantic_search(query: "authentication")` returns results from all projects
@@ -1551,11 +1551,11 @@ Run: `cargo test -q && cargo clippy -- -D warnings`
 
 Run: `cargo build --release`
 
-- [ ] **Step 3: Manual verification with backend-kotlin**
+- [ ] **Step 3: Manual verification with edproj-backend**
 
 Via MCP (`/mcp` restart after release build):
 
-1. `activate_project("/home/marius/work/mirela/backend-kotlin")` → workspace with 3 projects
+1. `activate_project("/home/marius/work/edproj/edproj-backend")` → workspace with 3 projects
 2. `find_symbol("AuthService")` → searches in focused project (Kotlin)
 3. `activate_project("mcp-server")` → switches focus to TypeScript
 4. `find_symbol("handleRequest")` → uses TypeScript LSP rooted at `mcp-server/`
@@ -1575,4 +1575,4 @@ Via MCP (`/mcp` restart after release build):
 | 2 (Phase 2) | Tasks 7-10 | ~300 lines | Medium |
 | 3 (Phase 3+4) | Tasks 11-15 | ~1200 lines | High |
 
-Phase 1 alone solves the original pain point (onboarding awareness). Ship it first, validate with `backend-kotlin`, then proceed to Phase 2 and 3+4.
+Phase 1 alone solves the original pain point (onboarding awareness). Ship it first, validate with `edproj-backend`, then proceed to Phase 2 and 3+4.

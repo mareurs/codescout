@@ -11,7 +11,7 @@ time_scope: null
 # Session Log — Concurrency Fixes (multi-instance / multi-worktree)
 
 > Work stream: the codescout concurrency defects found 2026-05-30 while probing
-> multi-instance / multi-worktree usage on backend-kotlin. Two bug files own the
+> multi-instance / multi-worktree usage on edproj-backend. Two bug files own the
 > defect lifecycle:
 > - `docs/issues/2026-05-30-cross-worktree-kotlin-jvm-shared-system-path.md` (regime 2 — FIXED)
 > - `docs/issues/2026-05-30-shared-server-global-active-project-race.md` (regime 3 — open, design fork)

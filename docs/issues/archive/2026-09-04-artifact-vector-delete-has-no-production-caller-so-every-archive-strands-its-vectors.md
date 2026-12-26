@@ -252,7 +252,7 @@ minute of being written.
 > the fix.
 >
 > ⚠ **CORRECTION, 2026-09-04 06:1x — `/mcp` is NOT reliably the clearing action, and this
-> record said it was.** `backend-kotlin-bb` (session `add4873b`) ran `/mcp`, received
+> record said it was.** `edproj-backend-bb` (session `add4873b`) ran `/mcp`, received
 > `Reconnected to codescout`, and **reattached to the same pid** — still on the deleted inode,
 > still running the old build. It worked in this session (new pids appeared and the new code
 > string-probed present), so `/mcp` sometimes respawns and sometimes reattaches.

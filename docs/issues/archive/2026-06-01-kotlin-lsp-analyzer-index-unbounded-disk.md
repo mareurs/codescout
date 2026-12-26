@@ -49,7 +49,7 @@ immediately but the data is never reclaimed by codescout or kotlin-lsp itself.
 
 ## Reproduction
 1. Open a Kotlin/Gradle repo with multiple git worktrees in codescout (probe:
-   `/home/marius/work/mirela/backend-kotlin` + 4 worktrees, project ~2.2 GiB total).
+   `/home/marius/work/edproj/edproj-backend` + 4 worktrees, project ~2.2 GiB total).
 2. Let codescout activate the workspace(s) → it spawns kotlin-lsp per worktree path.
 3. Use Kotlin LSP features (symbols/edit_code) so kotlin-lsp builds/refreshes its analyzer index.
 4. `du -sh ~/.config/JetBrains/analyzer` → tens of GiB; grows per active worktree, never shrinks.
@@ -59,7 +59,7 @@ immediately but the data is never reclaimed by codescout or kotlin-lsp itself.
 ## Environment
 Arch Linux, 30 GiB RAM, Btrfs on NVMe (196 GiB `/`), codescout (peer-delegation worktree
 build, `src/lsp/servers/mod.rs` kotlin branch as of 2026-06-01), kotlin-lsp (JetBrains
-intellij-server). Probe: `/home/marius/work/mirela/backend-kotlin` + worktrees
+intellij-server). Probe: `/home/marius/work/edproj/edproj-backend` + worktrees
 `weekly-pattern`, `cc-exp-3`, `prompt-tdd-integration`, `solver-config-refactor`.
 
 ## Root cause
@@ -106,12 +106,12 @@ the flag does not govern slipped the net.
   `lsof -nP | grep -c 'JetBrains/analyzer.*deleted'` → 0. Orphaned-but-retained on disk.
 - `--system-path` temp dir stayed small while `~/.config/JetBrains/analyzer` held the bulk →
   confirms the flag does not redirect the analyzer index.
-- Project is only 2.2 GiB total (`du -xhd2 /home/marius/work/mirela/backend-kotlin`), of which
+- Project is only 2.2 GiB total (`du -xhd2 /home/marius/work/edproj/edproj-backend`), of which
   `.worktrees` 1.1 GiB and `build` dirs are the likely over-indexed inputs.
 
 ## Hypotheses tried
 1. **Hypothesis:** the bloat is codescout's own index (embeddings / tantivy / qdrant).
-   **Test:** `du -sh .../backend-kotlin/.codescout`.
+   **Test:** `du -sh .../edproj-backend/.codescout`.
    **Verdict:** rejected — codescout's per-project store is ~322 MiB. The 44 GiB is entirely
    `~/.config/JetBrains/analyzer` (kotlin-lsp's store).
 2. **Hypothesis:** `--system-path` already contains the analyzer index (so per-worktree keying
@@ -191,7 +191,7 @@ Net: per-session footprint is bounded (swept when the per-workspace mux idles ou
 
 **Committed on `experiments` 2026-06-03** (status flipped to `fixed`). **Pending:** ship to master via Standard Ship Sequence + frog audit. On master ship → `git mv` to `docs/issues/archive/` and cite the **master-side** SHA here. Watch upstream #215/#203 — drop the workaround if they land.
 
-**Operational note:** kotlin muxes spawned by the OLD binary (e.g. the live `backend-kotlin` mux observed this session) keep writing to `~/.config/JetBrains/analyzer` until a `/mcp` restart loads the new binary; that pre-existing index is swept manually once its mux exits.
+**Operational note:** kotlin muxes spawned by the OLD binary (e.g. the live `edproj-backend` mux observed this session) keep writing to `~/.config/JetBrains/analyzer` until a `/mcp` restart loads the new binary; that pre-existing index is swept manually once its mux exits.
 ## Workarounds
 - Periodically `rm -rf ~/.config/JetBrains/analyzer/workspaces/*` when no kotlin-lsp is running
   (`pgrep -af kotlin-lsp` empty; verify 0 open fds first). Regenerates on next activation.

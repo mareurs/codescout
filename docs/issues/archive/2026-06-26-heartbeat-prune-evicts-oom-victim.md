@@ -67,7 +67,7 @@ The policy optimizes for the wrong thing: it treats "least-recently-written" as
 ## Evidence
 ### Live directory state (2026-06-26 12:23)
 17 `*.log`; 16 with mtimes in a ~90s window (alive, ticking every 30s); one
-header-only dead file from 08:10 (`pid=3382007`, project `southpole/MRV-poc`).
+header-only dead file from 08:10 (`pid=3382007`, project `client/report-poc`).
 Peak RSS across all 16 data-bearing files was 0.68 GB (`2596197.log`), a healthy
 plateau (warmup 43 MB→660 MB in first 3.3h, then flat 645–681 MB band for 43h) —
 i.e. **no OOM recurrence and no leak signature** in this 2.5-day window. The fix

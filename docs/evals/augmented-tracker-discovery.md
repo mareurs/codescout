@@ -33,7 +33,7 @@ telemetry. codescout records every MCP tool call (`tool_calls` table in each
 project's `.codescout/usage.db`: `tool_name`, `input_json`, `outcome`,
 `cc_session_id`, `called_at`). Mining two independent codebases:
 
-| Signal | codescout (`code-explorer.old`, May 1–29) | MRV-poc (May 4 – Jun 3) |
+| Signal | codescout (`code-explorer.old`, May 1–29) | report-poc (May 4 – Jun 3) |
 |---|---|---|
 | Total tool calls | 30,556 | 26,065 |
 | `edit_markdown` on tracker files | 380 across 39 files | 659 across 59 files |
@@ -42,7 +42,7 @@ project's `.codescout/usage.db`: `tool_name`, `input_json`, `outcome`,
 | `state_at` + `workspace_state_at` + `entry_filter` | 26 | 1 |
 | `artifact_event` (create + list) | 12 | 1 |
 
-**Observed exemplars** (raw `input_json`, MRV-poc):
+**Observed exemplars** (raw `input_json`, report-poc):
 
 - `xlsx-lane-defects.md` (63 edits / 19 sessions) — agent hand-writes a
   `| # | Defect | Action | Estimate | Status |` table via

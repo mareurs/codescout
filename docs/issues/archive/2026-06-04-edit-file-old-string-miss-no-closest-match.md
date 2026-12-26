@@ -46,7 +46,7 @@ Deterministic. On any repo:
 
 ## Environment
 - codescout `experiments` @ `0930e3a6`; `src/tools/edit_file/mod.rs`.
-- Observed in production telemetry from `mirela/backend-kotlin` `weekly-pattern`
+- Observed in production telemetry from `edproj/edproj-backend` `weekly-pattern`
   worktree (`.codescout/usage.db`), 2026-05-27 → 2026-06-03, Kotlin source.
 - Tool-agnostic: the branch has no language dependence; Kotlin just surfaces it most
   (deep nesting + KDoc continuation markers).
@@ -166,6 +166,6 @@ exact-match and `match_count > 1` paths (`cargo test --lib edit_file`).
 - `docs/usage-reports/2026-05-29-usage-analysis.md` — prior cross-project analysis;
   ranked `edit_file` frictions #1 (structural redirect) but did not surface this
   closest-match gap. Corroborates recurrence.
-- Evidence corpus: `mirela/backend-kotlin/.worktrees/weekly-pattern/.codescout/usage.db`
+- Evidence corpus: `edproj/edproj-backend/.worktrees/weekly-pattern/.codescout/usage.db`
   (`tool_calls`), 2026-05-27 → 2026-06-04.
 - `docs/PROGRESSIVE_DISCOVERABILITY.md` — actionable-hint design philosophy this fix follows.

@@ -1,3 +1,3 @@
 ## Finish
 
-1. No yes, or no git repository: stop. Commit nothing, run no `codescout box`, and leave the files as they are.
+1. No yes, or the project is not the root of a git repository: a box cannot be made. Write each memory with `memory(action="write", topic=<name>, content=<text>)`, commit nothing, run no `codescout box`, and stop.

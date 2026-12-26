@@ -162,8 +162,8 @@ look, and the first look is the instructive part. 900+ flat dense-embed requests
 than indexing, on the stated grounds that "no index lock exists for it". That was
 wrong. A lock file *did* exist: `codescout-index-c2f5622c4ae66298.lock`, created
 09:25:06, i.e. at the start of the traffic window, and
-`sha256("MRV-poc")[..16] == c2f5622c4ae66298` identifies the project exactly. The
-load was a ~28-minute index of `/home/marius/work/stefanini/southpole/MRV-poc`.
+`sha256("report-poc")[..16] == c2f5622c4ae66298` identifies the project exactly. The
+load was a ~28-minute index of `/home/marius/work/acme/client/report-poc`.
 
 The observation failed, not the reasoning. The check enumerated only holders passing
 `kill -0`; the indexer PID had exited seconds earlier, so a real, informative file

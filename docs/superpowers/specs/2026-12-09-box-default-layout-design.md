@@ -21,7 +21,7 @@ Operator words, 2026-12-09: "a `knowledge` box for knowledge, bugs and the like 
 
 ## Evidence (measured 2026-12-09; every number was read from files or `usage.db`)
 
-- **Four projects, four shapes.** codescout: 9 boxes, 41 collections, grouped by role (`knowledge`, `quality`, `runtime`). MRV-poc: 21 boxes by subject or work stream, 10 of them one collection that repeats the box name (`bugs/bugs`, `adr/adr`). claude-plugins: 8 boxes by subject. external consumer: 7 boxes by subject.
+- **Four projects, four shapes.** codescout: 9 boxes, 41 collections, grouped by role (`knowledge`, `quality`, `runtime`). report-poc: 21 boxes by subject or work stream, 10 of them one collection that repeats the box name (`bugs/bugs`, `adr/adr`). claude-plugins: 8 boxes by subject. external consumer: 7 boxes by subject.
 - **Agents address a collection by its bare name.** 11,761 agent calls of `box` since 2026-11-26: the key `bugs` 1,382 times, `quality/bugs` 688 times. 282 calls failed (2.4%). 0 failed for an ambiguous name. The box level is not how an agent finds a record.
 - **The box level is for three other jobs:** the short root view, the owner of a write (skills file at fixed addresses), and the scope of an export to the maintainers.
 - **A fixed address is hard-coded in many places.** claude-plugins: about 60 address lines in four skills, 3 hook sites, about 110 lines of tests and fixtures. external consumer: `docs/boxes/runtime/work-streams` (`src/sources/projects.ts:36`) and `knowledge/mining/rulings` (`src/deviations/rulings.ts:17`); it reads the history of supervised projects through `box decisions --json` and `box timeline --json`, which do not depend on addresses.
@@ -106,7 +106,7 @@ Folds are not part of this layout. `windows` (37 entries, all kind `bug`) could 
 |---|---|---|
 | A | Roles only: `knowledge`, `runtime`, `log` | Tool-owned collections split over two boxes; the skills' addresses (`codescout/*`, already landed in claude-plugins and moved in this repository) change again; no clean scope for an export. |
 | **B** | **Owner and role: `codescout`, `quality`, `knowledge`, `runtime`, `knowledge-log`** | **Chosen by the operator.** It keeps the landed skill addresses; one rule per box; the same five names everywhere. |
-| C | Boxes by subject (today in MRV-poc, claude-plugins, external consumer) | No two projects agree; fixed addresses are impossible; MRV-poc has 21 boxes. |
+| C | Boxes by subject (today in report-poc, claude-plugins, external consumer) | No two projects agree; fixed addresses are impossible; report-poc has 21 boxes. |
 | D | One box with all collections | 41 collections in one box; passes the revisit line of the collections spec (about ten); the root view says nothing. |
 | E | A box of boxes (third level) | `place()` rejects a fourth segment; consumer's scan misses it; it adds a second grouping model (Iron Law 1). |
 
@@ -117,10 +117,10 @@ Folds are not part of this layout. `windows` (37 entries, all kind `bug`) could 
 **Alternatives considered:** A, C, D and E above, each with its reason.
 **Consequences:**
 - now easier: a skill, a hook or the external consumer writes one address that is right in every project; an agent learns the layout once; an export covers `codescout` and `quality` by box.
-- now harder: a migration of four repositories (about 60 address lines in claude-plugins skills, 3 hook sites, about 110 lines of tests and fixtures; 2 addresses in external consumer); five placements need a human judgement; a subject box of an existing project (MRV-poc's `retrieval-lanes`, `uat-feedback`) becomes a collection of `knowledge-log` or `quality` with a tag, and its area is carried by the collection name or the tag.
+- now harder: a migration of four repositories (about 60 address lines in claude-plugins skills, 3 hook sites, about 110 lines of tests and fixtures; 2 addresses in external consumer); five placements need a human judgement; a subject box of an existing project (report-poc's `retrieval-lanes`, `uat-feedback`) becomes a collection of `knowledge-log` or `quality` with a tag, and its area is carried by the collection name or the tag.
 **Change scenarios absorbed:** a new skill files into a fixed address in any project; the external consumer reads a new project without a mapping; a collection changes box with one `box mv`; a project adopts codescout and gets the layout from `box new`.
 **Revisit-when:** a box passes about ten collections in a real project (`knowledge-log` has 11 today); more than a tenth of entries need a `knowledge`/`runtime` move in a quarter; the agent files into the wrong box more than a few times in a month (call recorder: refused or re-filed writes).
-**Confidence:** medium. The two-level model and the fixed names are sound. The five border placements and the effect on MRV-poc's subject boxes are not measured.
+**Confidence:** medium. The two-level model and the fixed names are sound. The five border placements and the effect on report-poc's subject boxes are not measured.
 
 ## IRON LAW costs
 
@@ -134,7 +134,7 @@ Folds are not part of this layout. `windows` (37 entries, all kind `bug`) could 
 
 ## Left to the builder
 
-- The per-repository migration plans (codescout first, then claude-plugins, then MRV-poc, then external consumer), each with its `box mv` list and the text changes that `box mv` does not make.
+- The per-repository migration plans (codescout first, then claude-plugins, then report-poc, then external consumer), each with its `box mv` list and the text changes that `box mv` does not make.
 - The name `knowledge-log` (the peer chose it) against `log`.
 - Whether and when `windows` and the three client collections fold (optional, see above).
 - The home of the consumer's `knowledge/mining/rulings` and `project-notes` (a subject of the external consumer, a change in its repository).
@@ -144,5 +144,5 @@ Folds are not part of this layout. `windows` (37 entries, all kind `bug`) could 
 
 - The filing of the five border collections.
 - That `box mv` rewrites every citation shape (only its unit test was read).
-- What happens to MRV-poc's subject boxes: they were read by an analyst, not migrated in a trial.
+- What happens to report-poc's subject boxes: they were read by an analyst, not migrated in a trial.
 - The effect on `usage.db` rows, which key a call by the address as typed.

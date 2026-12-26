@@ -10,7 +10,7 @@ status: archived
 
 ## Summary
 
-Add a `ConfigValue` variant to `GatherSource` that reads a single typed value from a TOML, YAML, or JSON config file and annotates it with the last git commit that touched the file. Addresses the backend-kotlin flag-tracker use case: surface a feature flag's current value and when it last changed, without the LLM having to grep.
+Add a `ConfigValue` variant to `GatherSource` that reads a single typed value from a TOML, YAML, or JSON config file and annotates it with the last git commit that touched the file. Addresses the edproj-backend flag-tracker use case: surface a feature flag's current value and when it last changed, without the LLM having to grep.
 
 ## Scope
 

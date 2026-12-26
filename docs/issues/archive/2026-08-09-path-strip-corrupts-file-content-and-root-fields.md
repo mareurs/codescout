@@ -109,7 +109,7 @@ git rev-parse HEAD   # c5f434dfe7fe0af7e021db581f52ab1d046ad709 (experiments)
 ## Environment
 - Project codescout, branch `experiments`, HEAD `c5f434df`.
 - MCP transport: codescout MCP server (release binary); client: Claude Code.
-- Reported from a *different* repo (`mirela/backend-kotlin`), so this is not
+- Reported from a *different* repo (`edproj/edproj-backend`), so this is not
   codescout-specific — it is the transform, wherever it is active.
 
 ## Root cause

@@ -17,7 +17,7 @@ status_since: 2026-11-26
 
 **`legibility-backlog` (106 params entries) is dormant:** its writers `legibility_scan` and `audit_doc_refs` are refused (E7b-2 R5, bug `2026-11-25-legibility-scan-and-audit-doc-refs-keep-their-state-as-augmentation`). It needs its own decision (box, or retire the feature in E8).
 
-**Other repositories** hold the same ledgers (stefanini `claim-decay` with 29 entries, mirela, researcher, whatsapp, PFA and a personal home). They migrate with the E8 migration run, not here.
+**Other repositories** hold the same ledgers (acme `claim-decay` with 29 entries, edproj, researcher, whatsapp, PFA and a personal home). They migrate with the E8 migration run, not here.
 
 **Comments that cite the old paths** stay (E7b-2 policy: living documents only): `append_entry.rs` ledger-recipe tests, `adapter.rs`, `find.rs`, `format.rs`, `severity.rs`, `librarian_guard.rs` fixtures, and dated trackers and plans.
 

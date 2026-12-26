@@ -45,7 +45,7 @@ With [[2026-11-26-bl-9-server-instructions-arrives-truncated-mid-word-dropping:B
 ```
 ## Project Status
 
-- **Active project:** backend-kotlin at `/workspace/backend-kotlin`
+- **Active project:** edproj-backend at `/workspace/edproj-backend`
 - (status trimmed — it did not fit the MCP instructions channel)
 ```
 

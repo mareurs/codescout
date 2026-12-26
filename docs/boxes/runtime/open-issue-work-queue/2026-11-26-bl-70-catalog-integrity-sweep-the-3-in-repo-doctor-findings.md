@@ -20,7 +20,7 @@ status_since: 2026-11-26
 
 **Three, not six** — half of what `doctor` reports under these checks is in *other* repos
 and is not codescout's to fix: two `worktree_scoped_row` under
-`/home/marius/work/claude/whatsapp`, one `params_status_drift` in `eduplanner-ui`. Counting
+`/home/marius/work/claude/whatsapp`, one `params_status_drift` in `edproj-ui`. Counting
 before partitioning is the whole point of this row.
 
 - **`entry_without_definition`** — `docs/trackers/provenance-subsystem.md`, 38 of 68 `PV-N`
@@ -32,6 +32,6 @@ before partitioning is the whole point of this row.
   `check-shipped` while its body `Status:` says `fixed-once`.
 
 
-**done** 2026-09-01 — **three, not six**: the remaining findings are in the whatsapp / eduplanner-ui repos, not this one. One was a NO-ACTION by the finding's own instruction — `provenance-subsystem`'s missing headings are the compaction ladder's supported end state, and adding one would make the token ambiguous. `I-8`'s params row was written by whole-array rewrite (8/8 rows survive; catalog-only, so **it does not travel in git**). `claim-decay` `DC-2`'s body `Status:` corrected to `check-shipped`.
+**done** 2026-09-01 — **three, not six**: the remaining findings are in the whatsapp / edproj-ui repos, not this one. One was a NO-ACTION by the finding's own instruction — `provenance-subsystem`'s missing headings are the compaction ladder's supported end state, and adding one would make the token ambiguous. `I-8`'s params row was written by whole-array rewrite (8/8 rows survive; catalog-only, so **it does not travel in git**). `claim-decay` `DC-2`'s body `Status:` corrected to `check-shipped`.
 
 *(Moved out of the queue table 2026-09-13 when the Status column became a projection of `params`. The section above states the three findings; this is their disposition, which lived only in the table cell.)*

@@ -70,7 +70,7 @@ Git HEAD at time of report: run `git rev-parse HEAD` in
 
 - Tool: `mcp__codescout__read_file` via MCP stdio transport
 - Handle kinds affected: `@file_*`, `@cmd_*`, `@tool_*` (all buffer ref prefixes)
-- Observed: 2026-06-14 in an active backend-kotlin session
+- Observed: 2026-06-14 in an active edproj-backend session
 
 ## Root cause
 
@@ -186,7 +186,7 @@ Because normalization injects `start_line`/`end_line`, the real-file path routes
 
 ### Why "make it work" (option a) over a reject-on-buffer error (option b)
 
-Telemetry from `.codescout/usage.db` across backend-kotlin, eduplanner-ui, MRV-poc, and
+Telemetry from `.codescout/usage.db` across edproj-backend, edproj-ui, report-poc, and
 codescout (2026-05-15 → 2026-06-14):
 
 | metric | count |

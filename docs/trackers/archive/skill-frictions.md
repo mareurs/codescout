@@ -68,15 +68,15 @@ Running log of rough edges found while using project skills. Feed into refactor 
 ### SKF-7 — Session belongs to different project; cc.py stats/trace fails silently
 **When:** `cc.py stats 64618681-...` from codescout project  
 **Got:** `ERROR: session not found`  
-**Root cause:** cc.py scans only the current project's JSONL by default; session was in `/home/marius/work/mirela/backend/kotlin`  
+**Root cause:** cc.py scans only the current project's JSONL by default; session was in `/home/marius/work/edproj/backend/kotlin`  
 **No guidance** in skill on how to locate session → user must either know the project or run `--all`  
 **Fix idea:** On not-found, auto-suggest `cc.py sessions --all | grep <session_prefix>` as next step; or add `cc.py locate <session_id>` that scans all projects and returns the owning path
 
 
 ### SKF-8 — cc.py path decoding ambiguous: `-` in dir names decoded as `/`
-**When:** `cc.py sessions --all` shows `project: /home/marius/work/mirela/backend/kotlin`  
-**Reality:** Actual path is `/home/marius/work/mirela/backend-kotlin`  
-**Root cause:** JSONL encodes project paths as `~/.claude/projects/<path-with-slashes-as-dashes>/`. cc.py reverses this by replacing `-` with `/`, but directory names that contain `-` (e.g. `backend-kotlin`) are indistinguishable from path separators.  
+**When:** `cc.py sessions --all` shows `project: /home/marius/work/edproj/backend/kotlin`  
+**Reality:** Actual path is `/home/marius/work/edproj/edproj-backend`  
+**Root cause:** JSONL encodes project paths as `~/.claude/projects/<path-with-slashes-as-dashes>/`. cc.py reverses this by replacing `-` with `/`, but directory names that contain `-` (e.g. `edproj-backend`) are indistinguishable from path separators.  
 **Impact:** Any `--project` flag or `cc.py stats/trace` call built from `--all` output will have the wrong path and fail silently.  
 **Fix idea:** cc.py should verify the reconstructed path exists; if not, try heuristics (longest existing prefix). Also document the ambiguity in skill docs so users know to verify before using a `--project` path from `--all` output.  
 **Status: FIXED 2026-05-03** — `project_key_to_path` now uses filesystem-guided bitmask decode: tries all `-`-vs-`/` splits ordered by most separators first, picks first path that exists on disk

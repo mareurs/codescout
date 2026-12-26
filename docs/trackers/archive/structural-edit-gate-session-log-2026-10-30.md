@@ -157,7 +157,7 @@ Codified so the Index column means the same thing across sessions.
 
 ## F-1 — `debug_enforce_symbol_tools` flag is redundant with the always-on structural guard
 
-**Observed:** 2026-06-27, debugging the "can't add a `data` modifier without escaping to native Edit" friction in backend-kotlin; evolved into a DRY/SOLID review of `edit_file`'s structural-edit gate.
+**Observed:** 2026-06-27, debugging the "can't add a `data` modifier without escaping to native Edit" friction in edproj-backend; evolved into a DRY/SOLID review of `edit_file`'s structural-edit gate.
 
 **When:** Deciding whether to keep or retire `debug_enforce_symbol_tools` while consolidating `edit_file`'s structural-edit enforcement to a single chokepoint.
 

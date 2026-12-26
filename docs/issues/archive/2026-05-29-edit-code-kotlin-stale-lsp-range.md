@@ -20,7 +20,7 @@ kind: bug
 # BUG: edit_code unusable on a class of Kotlin symbols — stale/overshoot LSP ranges and AST-parse failures block legit edits (guard restores file, but edit can't complete)
 
 ## Summary
-On Kotlin source (observed in `backend-kotlin` and its `weekly-pattern` worktree),
+On Kotlin source (observed in `edproj-backend` and its `weekly-pattern` worktree),
 `edit_code` repeatedly fails to complete a structural edit because the symbol
 range it works from is wrong: the LSP returns a stale or selection-only range
 that overshoots into adjacent code, or tree-sitter cannot determine the symbol's
@@ -65,7 +65,7 @@ cannot determine end of 'convert in ROOM_PER_SG mode value-range must contain fa
 
 ## Reproduction
 Not yet reproduced in codescout's own test suite. Best lead: the `HomeRoomConstraintTest`
-file in `backend-kotlin` (Kotlin test class with many backtick-named sibling methods like
+file in `edproj-backend` (Kotlin test class with many backtick-named sibling methods like
 `` `no penalty when subject requires facilities` ``). Steps to attempt:
 1. Open a Kotlin file with a class containing ≥10 backtick-named test methods.
 2. `edit_code(symbol="ClassName/\`backtick method\`", action="replace", body=...)`.
@@ -78,7 +78,7 @@ likely path to a deterministic repro.
 ## Environment
 - OS: Linux (Arch, kernel 7.0.9)
 - Language: Kotlin (`kotlin-lsp`); one Python variant of failure #1
-- Projects: `mirela/backend-kotlin` and `…/backend-kotlin/.worktrees/weekly-pattern`
+- Projects: `edproj/edproj-backend` and `…/edproj-backend/.worktrees/weekly-pattern`
 - codescout: live release binary; window 2026-05-27→29
 - Related instability in-window: `Failed to start LSP server: kotlin-lsp` ×3 and `LSP server is not running` ×1 — kotlin-lsp cold-start/crash may be feeding stale ranges into the edit path (see archived `2026-04-24-find-symbol-kotlin-multi-session.md`).
 
@@ -131,15 +131,15 @@ Two matchers compare LSP name to AST name with plain `==`:
   worsened by kotlin-lsp cold-start/crash instability (3× "Failed to start LSP server:
   kotlin-lsp" in the same usage window, and it won't start at all in codescout's own dev env).
 ## Evidence
-### usage.db (backend-kotlin), 2026-05-27→29
+### usage.db (edproj-backend), 2026-05-27→29
 Error-breakdown query (last 2 days) surfaced failures (1) and (3) plus the kotlin-lsp
-start failures. Source: `/home/marius/work/mirela/backend-kotlin/.codescout/usage.db`,
+start failures. Source: `/home/marius/work/edproj/edproj-backend/.codescout/usage.db`,
 `tool_calls WHERE outcome='error' AND called_at >= date('now','-2 days')`.
 
 ### usage.db (weekly-pattern worktree), 2026-05-27→29
 Failure (2) — the `FeasibilityValidationService` suspicious-range (64-77 vs 958) — and 3×
 `Failed to start LSP server: kotlin-lsp`. Source:
-`/home/marius/work/mirela/backend-kotlin/.worktrees/weekly-pattern/.codescout/usage.db`.
+`/home/marius/work/edproj/edproj-backend/.worktrees/weekly-pattern/.codescout/usage.db`.
 
 Full cross-project breakdown: `docs/usage-reports/2026-05-29-usage-analysis.md` (friction #5).
 
@@ -147,7 +147,7 @@ Full cross-project breakdown: `docs/usage-reports/2026-05-29-usage-analysis.md` 
 - **AST side:** `kotlin_backtick_function_names` (`src/ast/parser.rs:2242`) is a **passing** test asserting backtick functions are indexed as `` `is carried as a constructor value` `` and name_path `` MyTest/`is carried as a constructor value` `` — comment: *"Backtick names must be indexed with backticks preserved (AST truth)"*.
 - **LSP side:** field error `cannot determine end of 'cancelOperation - cancels active solve and returns true' for insert-after` prints `sym.name` (from `fetch_validated_symbol`, LSP `documentSymbol`) with **no** backticks.
 - **Comparator:** `collect_ast_candidates` (`src/symbol/query.rs:401`) and `find_ast_name_path` (`src/symbol/edit.rs:248`) both use `==`. Mismatch ⇒ `None` ⇒ refuse/misreport.
-- **Env note:** `symbols` (LSP path) on a Kotlin fixture fails here with `Failed to start LSP server: kotlin-lsp` — codescout's dev env has no kotlin-lsp, so these only surface in `backend-kotlin`/`mirela`. The AST path (`extract_symbols_from_source`) needs no LSP and is unit-testable in CI.
+- **Env note:** `symbols` (LSP path) on a Kotlin fixture fails here with `Failed to start LSP server: kotlin-lsp` — codescout's dev env has no kotlin-lsp, so these only surface in `edproj-backend`/`edproj`. The AST path (`extract_symbols_from_source`) needs no LSP and is unit-testable in CI.
 
 ## Hypotheses tried
 1. **Hypothesis:** Same as the archived edit_code corruption bugs (strips-doc / misses-outer-attrs / mod-tests-eats-adjacent). **Test:** Compared error strings. **Verdict:** rejected — those were *corruption* bugs; these say "File restored", i.e. the guard those fixes installed now works. **Evidence:** archived files in `related:`.

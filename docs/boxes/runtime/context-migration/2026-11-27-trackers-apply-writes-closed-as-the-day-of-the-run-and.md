@@ -14,7 +14,7 @@ revisit_when: the operator decides whether trackers check prints each derived da
 status_since: 2026-12-17
 ---
 
-**What happened:** I migrated a 16-record tracker (`sp-opened-questions-registry`, MRV-poc, no index rows) with `codescout trackers apply`. It exited 0 and `check` said `clean: true`. When I read the frontmatter of the new entries, two date fields were wrong, and nothing in the output said so.
+**What happened:** I migrated a 16-record tracker (`sp-opened-questions-registry`, report-poc, no index rows) with `codescout trackers apply`. It exited 0 and `check` said `clean: true`. When I read the frontmatter of the new entries, two date fields were wrong, and nothing in the output said so.
 
 - `closed` is the day of the run, not the day the text states. Seven terminal entries got `closed: 2026-11-27` or `2026-11-28`. Their text states 2026-09-22 (answered), 2026-09-24 (answered), 2026-10-11 (withdrawn), 2026-10-14 (answered, three entries) and 2026-10-26 (withdrawn). The status label even carries the date: `answered 2026-09-24`, `⛔ withdrawn 2026-10-26`. `status_since` was right on all of them.
 - `created` is the earliest date in the record text, not the date the record was filed. `Q-11` states three dates: 2026-10-11 twice and 2026-08-05 once. The last one belongs to a record it cites. `apply` took 2026-08-05. The text says "the day it was filed" and `git blame` on its heading says 2026-10-11.

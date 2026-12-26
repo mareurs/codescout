@@ -145,10 +145,10 @@ the complementary direction. Stays `zombie`. Checked by sessionId
 
 | verb | n | disposition |
 |---|---|---|
-| `doc.move` | 96 | moves, excluded by the trigger's own definition (72 relative paths, i.e. this repo; 23 under `mirela/backend-kotlin/docs`; 1 under `stefanini/invest-europe/lang-pal-engine`) |
-| `librarian.reindex` | 6 | all under `stefanini/southpole/MRV-poc` worktrees and `mirela/backend-kotlin`, none in this repo |
-| `librarian.merge_worktree` | 6 | all under `MRV-poc/.worktrees/ma82-corpus` and `ma83-facts` shadow rows, none in this repo |
-| `doc.delete` | 1 | `MRV-poc/docs/reports/2026-10-05-sprint7-jira-tickets.md` |
+| `doc.move` | 96 | moves, excluded by the trigger's own definition (72 relative paths, i.e. this repo; 23 under `edproj/edproj-backend/docs`; 1 under `acme/invest-europe/lang-pal-engine`) |
+| `librarian.reindex` | 6 | all under `acme/client/report-poc` worktrees and `edproj/edproj-backend`, none in this repo |
+| `librarian.merge_worktree` | 6 | all under `report-poc/.worktrees/ma82-corpus` and `ma83-facts` shadow rows, none in this repo |
+| `doc.delete` | 1 | `report-poc/docs/reports/2026-10-05-sprint7-jira-tickets.md` |
 
 Every `payload.abs_path` was resolved (relative paths against this repo root) and tested with `-e`: **108
 are gone from disk, 1 exists.** For the 13 non-`doc.move` deletes (the ones the trigger counts), the deleted
@@ -156,7 +156,7 @@ row's path does not exist on disk, and none of them is in this repo, so **0** ro
 present in this repo.
 
 **The one that exists, examined rather than waved through:** a `doc.move` (seq 146771, 2026-10-05T05:59Z,
-row the value in the block below) of `/home/marius/work/stefanini/invest-europe/lang-pal-engine/docs/roadmap.md`, another
+row the value in the block below) of `/home/marius/work/acme/invest-europe/lang-pal-engine/docs/roadmap.md`, another
 
 ```
 a999e963840d488e

@@ -29,7 +29,7 @@ misleading.
 
 ## Symptom (Effect)
 Observed live 2026-07-12 on `experiments` @ `82d0183d`, three times in one
-session (codescout first-activation, codescout return-home, backend-kotlin
+session (codescout first-activation, codescout return-home, edproj-backend
 switch). Each `workspace(action="activate")` returned:
 
 ```json
@@ -68,7 +68,7 @@ does not manifest. `git rev-parse HEAD` at observation: `82d0183d`.
 ## Environment
 Linux, codescout MCP over stdio (Claude Code), branch `experiments`.
 Retrieval stack: Qdrant + dense embedder up (per `.env.amd` / codescout
-retrieval profile). Reproduced on both `codescout` and `backend-kotlin`
+retrieval profile). Reproduced on both `codescout` and `edproj-backend`
 projects (independent `project_id`s, independent first-probe caches).
 
 ## Root cause
@@ -124,7 +124,7 @@ with no 500 ms deadline and no negative caching**, so they report
 2. **Hypothesis:** name-vs-id key mismatch (`check_has_index_cached` is passed
    `project_name`, the param is named `project_id`). **Test:** compared to
    `index(status)` output. **Verdict:** deferred/unlikely — for the observed
-   projects `project_name == project_id` ("codescout", "backend-kotlin"), so a
+   projects `project_name == project_id` ("codescout", "edproj-backend"), so a
    mismatch cannot explain these cases, though it is worth hardening (projects
    whose name ≠ id would key the cache under the wrong string).
 3. **Hypothesis (accepted):** 500 ms first-probe timeout on a cold retrieval

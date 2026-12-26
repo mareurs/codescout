@@ -1581,14 +1581,14 @@ Walk through `src/services/auth.rs`, then see [the sample](src/foo.py).
     #[test]
     fn parser_module_path_requires_code_context() {
         // Prose — must NOT classify
-        let (cands, _) = parse("We import from mrv.chat_app in the runner.");
+        let (cands, _) = parse("We import from report.chat_app in the runner.");
         assert!(
             cands.iter().all(|c| c.ref_kind != RefKind::ModulePath),
             "prose dotted-ident must not emit ModulePath"
         );
 
         // Code span — must classify
-        let (cands, _) = parse("Use `mrv.chat_app` here.");
+        let (cands, _) = parse("Use `report.chat_app` here.");
         assert_eq!(cands.len(), 1);
         assert_eq!(cands[0].ref_kind, RefKind::ModulePath);
     }
@@ -1603,7 +1603,7 @@ Walk through `src/services/auth.rs`, then see [the sample](src/foo.py).
 
     #[test]
     fn parser_walks_fenced_code_blocks() {
-        let text = "```\nimport mrv.chat_app\n```\n";
+        let text = "```\nimport report.chat_app\n```\n";
         let (cands, _) = parse(text);
         // expect at least one module_path candidate from the fenced block
         assert!(cands.iter().any(|c| c.ref_kind == RefKind::ModulePath));

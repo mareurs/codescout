@@ -401,16 +401,16 @@ list into the phases that own them. What remains is genuinely open:
 > rebuilt server (`pid 903069`, `git_sha 3bf2f5f5`, `exe_deleted: false`), three checks:
 >
 > 1. **The pin resolves elsewhere without moving the default.** A `tree` call carrying
->    `workspace=/home/marius/work/mirela` returned mirela's subprojects and the
->    `paths are relative to /home/marius/work/mirela` banner, while `workspace(status)` in
+>    `workspace=/home/marius/work/edproj` returned edproj's subprojects and the
+>    `paths are relative to /home/marius/work/edproj` banner, while `workspace(status)` in
 >    the *same batch* still reported `project_root: .../claude/codescout`.
-> 2. **The refusal names the pin first.** With mirela activated `read_only=true`, a write
+> 2. **The refusal names the pin first.** With edproj activated `read_only=true`, a write
 >    was refused with the 5(a) text — `workspace='<absolute path...>'` offered before
 >    re-activation, and re-activation labelled process-wide.
 > 3. **The remedy the refusal offers actually works, taken from the refused state.** This
 >    very paragraph was written by an `artifact(update)` carrying
->    `workspace=/home/marius/work/claude/codescout` **while mirela was still the read-only
->    active project.** The write landed in codescout; mirela's activation was not disturbed;
+>    `workspace=/home/marius/work/claude/codescout` **while edproj was still the read-only
+>    active project.** The write landed in codescout; edproj's activation was not disturbed;
 >    no re-activation was needed. That is the bug's exact scenario, resolved by the
 >    parameter the refusal now names.
 >
@@ -770,7 +770,7 @@ behind the Arc).
 reusing the LSP pool's `idle_timeout_secs`; quiescence = every activated project
 has `write_lock.try_lock()` free AND `dirty_files` empty; `default_workspace_root`
 exempt. Without it, pinned-but-non-default workspaces stay resident until restart
-(observed live 2026-05-31 with `mirela`). Currently harmless — the registry
+(observed live 2026-05-31 with `edproj`). Currently harmless — the registry
 entries are lightweight and the LSP clients self-evict on their own TTL — but it
 grows unbounded over a long session that pins many distinct workspaces.
 

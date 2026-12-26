@@ -17,7 +17,7 @@ different cause; this spec addresses the throughput half, the chunk floor is def
 
 ## Problem
 
-A full re-index of `backend-kotlin` (43,582 chunks) has been running for over 2.5 hours at
+A full re-index of `edproj-backend` (43,582 chunks) has been running for over 2.5 hours at
 roughly **5.8 chunks/sec**. The Phase 5.5 benchmark synced 21,115 points in 185 s — about
 **114 chunks/sec**. Some of that gap is hardware (the benchmark ran on a faster AMD card,
 and its `Sync (s)` column may exclude the sparse pass), but not a 20× factor.
@@ -226,7 +226,7 @@ Stage 1 (the index lock) was the entire win.**
 
 ### What the sparse server actually does with real chunks
 
-`--force` re-index of `backend-kotlin` (55,815 chunks), single process, new binary. The log
+`--force` re-index of `edproj-backend` (55,815 chunks), single process, new binary. The log
 confirms discovery works — `embed batch size batch=32 source="info"` — and 180 s of steady state:
 
 ```
@@ -294,7 +294,7 @@ exercise. That property held — the only change is request framing.
 ## Addendum — Stage 1: per-project index lock
 
 Added 2026-07-27 after discovering **four** concurrent `codescout index` processes on
-`backend-kotlin` (3h24m / 2h02m / 1h08m / 1h05m), all orphaned to `systemd --user`. See
+`edproj-backend` (3h24m / 2h02m / 1h08m / 1h05m), all orphaned to `systemd --user`. See
 [[../../issues/2026-07-25-concurrent-index-no-project-lock]].
 
 This lands **before** the batching work for two reasons: duplication costs more than a 4x

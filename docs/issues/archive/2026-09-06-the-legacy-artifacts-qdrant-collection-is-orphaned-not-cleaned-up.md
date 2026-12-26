@@ -102,7 +102,7 @@ enumeration and no hard-coded `"artifacts"` remaining in the write or read paths
 ## Fix
 ### ⚠ DO NOT DELETE — re-verified 2026-09-24: the collection is growing, so something still writes it
 
-Open-bug sweep (`deep-agent-workflow-observations:DWF-7`). Verifier evidence from read-only Qdrant GETs and counts; nothing was deleted. **This file's premise has changed.** The `artifacts` collection's exact count is now **5394** points, against 2425 when this file was written on 2026-09-06. It is not orphaned: some writer is still adding to it. 993 points carry a non-empty `project_id` (e.g. `/home/marius/work/mirela`, `/home/marius/work/stefanini/southpole`), and 4401 carry an empty one, some with UUID-shaped `artifact_id`s.
+Open-bug sweep (`deep-agent-workflow-observations:DWF-7`). Verifier evidence from read-only Qdrant GETs and counts; nothing was deleted. **This file's premise has changed.** The `artifacts` collection's exact count is now **5394** points, against 2425 when this file was written on 2026-09-06. It is not orphaned: some writer is still adding to it. 993 points carry a non-empty `project_id` (e.g. `/home/marius/work/edproj`, `/home/marius/work/acme/client`), and 4401 carry an empty one, some with UUID-shaped `artifact_id`s.
 
 The current tree has **no** Qdrant write to `"artifacts"`. The only source hit is a stale July worktree, `codescout.worktrees/check-codescout-integration/src/librarian/mod.rs:123,398`, with no built binary. Every running `codescout` process started on 09-18 or later. There is no `doctor` Qdrant check.
 

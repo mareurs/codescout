@@ -8,11 +8,11 @@ Date range: 2026-05-01 → 2026-05-03
 
 ### Top Issues
 
-1. **[bk/python-services] 27.3% error rate** — 6/22 calls failed; all file-not-found errors from navigating backend-kotlin monorepo using sub-project-relative paths (e.g. `eduplanner-mcp/Cargo.toml`, `ktor-server/...`) — wrong root assumption
-2. **[MRV-poc] run_command max 786s (13 min)** — ML training scripts (`uv run python scripts/_train_lora_v5.py`, eval chunking) hitting default 600s timeout; avg 9.8s per call — heaviest compute load in the workspace
-3. **[backend-kotlin] grep overflows 24x** — highest overflow count of any project; broad patterns on large Kotlin/Java codebase
+1. **[bk/python-services] 27.3% error rate** — 6/22 calls failed; all file-not-found errors from navigating edproj-backend monorepo using sub-project-relative paths (e.g. `edproj-mcp/Cargo.toml`, `ktor-server/...`) — wrong root assumption
+2. **[report-poc] run_command max 786s (13 min)** — ML training scripts (`uv run python scripts/_train_lora_v5.py`, eval chunking) hitting default 600s timeout; avg 9.8s per call — heaviest compute load in the workspace
+3. **[edproj-backend] grep overflows 24x** — highest overflow count of any project; broad patterns on large Kotlin/Java codebase
 4. **[code-explorer] edit_file blocked 66x + run_command blocked 40x** — enforcement working; agent keeps retrying before getting redirected
-5. **[SYSTEMIC] memory topic-not-found across 3 projects** — deployment, eduplanner-site, optaplanner all missing architecture/conventions/development-commands memories; projects activated but not fully onboarded
+5. **[SYSTEMIC] memory topic-not-found across 3 projects** — deployment, edproj-site, optaplanner all missing architecture/conventions/development-commands memories; projects activated but not fully onboarded
 6. **[claude-plugins] 8.1% error rate (443 calls)** — highest meaningful error rate among active projects
 
 ### Worst by Category
@@ -21,9 +21,9 @@ Date range: 2026-05-01 → 2026-05-03
 |---|---|---|
 | Error rate (high volume) | claude-plugins | 8.1% (443 calls) |
 | Error rate (any volume) | bk/python-services | 27.3% (22 calls) |
-| Max latency | MRV-poc | 786,295ms (13 min) |
-| Avg latency | MRV-poc | 9,823ms |
-| Grep overflows | backend-kotlin | 24 |
+| Max latency | report-poc | 786,295ms (13 min) |
+| Avg latency | report-poc | 9,823ms |
+| Grep overflows | edproj-backend | 24 |
 | Total calls | code-explorer | 5,050 (52% of all) |
 
 ### Systemic Errors (appear in >1 project)
@@ -31,9 +31,9 @@ Date range: 2026-05-01 → 2026-05-03
 | Error | Projects |
 |---|---|
 | `shell access to source files is blocked` | code-explorer (40), playground (4), librarian-mcp (2) |
-| `Use edit_markdown for markdown files` | code-explorer, playground, eduplanner-mobile, workspace-mcp |
+| `Use edit_markdown for markdown files` | code-explorer, playground, edproj-mobile, workspace-mcp |
 | `edit_file is blocked for source code files` | code-explorer (46), librarian-mcp (1) |
-| `memory topic '...' not found` | deployment, eduplanner-site, optaplanner, eduplanner-mobile |
+| `memory topic '...' not found` | deployment, edproj-site, optaplanner, edproj-mobile |
 | `file not found: '...'` (monorepo path issues) | bk/python-services, librarian-mcp |
 
 ---
@@ -155,9 +155,9 @@ Date range: 2026-05-01 → 2026-05-03
 
 ---
 
-## Project: backend-kotlin
+## Project: edproj-backend
 
-**DB:** `/home/marius/work/mirela/backend-kotlin/.codescout/usage.db`
+**DB:** `/home/marius/work/edproj/edproj-backend/.codescout/usage.db`
 
 ### Overview
 
@@ -226,9 +226,9 @@ Date range: 2026-05-01 → 2026-05-03
 
 ---
 
-## Project: MRV-poc
+## Project: report-poc
 
-**DB:** `/home/marius/work/stefanini/southpole/MRV-poc/.codescout/usage.db`
+**DB:** `/home/marius/work/acme/client/report-poc/.codescout/usage.db`
 
 ### Overview
 
@@ -333,9 +333,9 @@ Date range: 2026-05-01 → 2026-05-03
 
 ---
 
-## Project: eduplanner-ui
+## Project: edproj-ui
 
-**DB:** `/home/marius/work/mirela/eduplanner-ui/.codescout/usage.db`
+**DB:** `/home/marius/work/edproj/edproj-ui/.codescout/usage.db`
 
 ### Overview
 
@@ -428,17 +428,17 @@ Projects with <100 calls. Abbreviated — overview + notable errors only.
 
 | Project | Calls | Error % | Sessions | Notable |
 |---|---|---|---|---|
-| optaplanner | 65 | 12.3% | 2 | `edit_markdown` write-denied to cross-project paths (backend-kotlin, eduplanner-mobile) |
-| eduplanner-site | 67 | 10.4% | 2 | memory topics missing — 5 architecture/conventions topics not found |
+| optaplanner | 65 | 12.3% | 2 | `edit_markdown` write-denied to cross-project paths (edproj-backend, edproj-mobile) |
+| edproj-site | 67 | 10.4% | 2 | memory topics missing — 5 architecture/conventions topics not found |
 | deployment | 86 | 3.5% | ~5 | memory topics missing (architecture, conventions) |
-| eduplanner-mobile | 23 | 8.7% | 2 | `edit_file` blocked ×2 |
-| verra-mrv-scraper | 34 | 0% | 1 | clean |
+| edproj-mobile | 23 | 8.7% | 2 | `edit_file` blocked ×2 |
+| verra-report-scraper | 34 | 0% | 1 | clean |
 | bk/python-services | 22 | 27.3% | 1 | all errors = file-not-found using monorepo paths from wrong root |
 | P-C AI Project | 19 | 0% | 1 | clean |
 | workspace-mcp | 14 | 7.1% | 1 | `edit_file` → edit_markdown redirect |
-| bk/eduplanner-mcp | 7 | 0% | 2 | clean |
+| bk/edproj-mcp | 7 | 0% | 2 | clean |
 | bk/ktor-server | 6 | 0% | 1 | clean |
 | ionut/hotel | 3 | 0% | 1 | clean |
 | rust-library fixture | 5 | 0% | 1 | clean |
 | claude (root) | 9 | 0% | 1 | clean |
-| mirela (root) | 1 | 0% | 1 | clean |
+| edproj (root) | 1 | 0% | 1 | clean |

@@ -25,7 +25,7 @@ Only inside code-spans (`` `…` ``), fenced blocks (` ``` `), and link targets
 | `file_path` | extension-bearing path, no `:` | `` `src/mrv/chat_app.py` `` |
 | `file_line` | path with `:NN` suffix | `` `scripts/eval.py:807` `` |
 | `file_symbol` | path with `:Class/method` or `:fn` | `` `src/cli.py:cmd_generate` `` |
-| `module_path` | dotted ident in code span only (≥1 dot, lowercase) | `` `mrv.chat_app` `` |
+| `module_path` | dotted ident in code span only (≥1 dot, lowercase) | `` `report.chat_app` `` |
 | `link` | URL position in `[…](…)` | `[foo](src/foo.py)` |
 
 ## Verdicts

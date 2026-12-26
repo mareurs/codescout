@@ -18,7 +18,7 @@ tags:
 > **Scope (2026-06-13):** Phase-1 survey of the codescout flight recorder;
 > ranked targets `edit_file/tests.rs` (un-mappable file), `LspManager::get_or_start`
 > (over-budget bodies + ambiguous address), the string-keyed action-dispatch
-> cluster. No moves yet. May expand to mirela + southpole flight recorders.
+> cluster. No moves yet. May expand to edproj + client flight recorders.
 > **Status vocabulary:** see `docs/templates/session-log.md` (canonical).
 
 ---
@@ -45,7 +45,7 @@ tags:
 
 | ID | Date | Impact | Pattern | Counterfactual | Status |
 |----|------|-------:|---------|----------------|--------|
-| W-1 | 2026-06-13 | med | Existence-check a flight-recorder target before ranking it | A mirela phantom (`CalendarService`, 3 truncated fetches) would have ranked ~#4 and opened a campaign against code not in the repo | validated |
+| W-1 | 2026-06-13 | med | Existence-check a flight-recorder target before ranking it | A edproj phantom (`CalendarService`, 3 truncated fetches) would have ranked ~#4 and opened a campaign against code not in the repo | validated |
 | W-2 | 2026-06-13 | med | Independent adversarial review after verbatim-spec subagent execution | Key-uniqueness + `collect_bodies` leaf-invariant assumptions would carry silently into Phase 2b's consumer as dedup/double-flag bugs | validated |
 | W-3 | 2026-06-13 | high | Whole-module review after verbatim-spec execution caught a Critical per-task tests missed (W-2 promote-when MET) | `limit`/reconcile data-corruption bug would have silently corrupted the backlog on first real limit+write scan | validated |
 | W-4 | 2026-06-13 | high | First full legibility loop closed; trait-forwarder collision cleared by relocating the impl ~~before the body refactor it blocks~~ | ~~un-refactorable until the forwarder moved out~~ | **CORRECTED by F-9** — the move was *sufficient but unnecessary*; `edit_code` resolves the qualified `impl Trait for Type/method` form, so the body was editable in place |
@@ -67,14 +67,14 @@ tags:
 **Expected:** `.codescout/usage.db` (in the codescout repo root) holds codescout's own tool calls.
 
 **Got:** `CalendarService` resolves to `project_sha=1e8b9eb1`, path
-`/home/marius/work/mirela/backend-kotlin/.worktrees/cs-stress-{1,2}/ktor-server/src/main/kotlin/edu/planner/service/scheduling/CalendarService.kt`
-— a **mirela** (Kotlin/ktor) stress-test session on 2026-06-11. `grep -rl CalendarService --include=*.rs` over the codescout repo returns nothing. The DB holds **40 distinct `project_sha` values**; it is keyed by commit-SHA-at-call-time and mixes every project the shared (process-global) server touched.
+`/home/marius/work/edproj/edproj-backend/.worktrees/cs-stress-{1,2}/ktor-server/src/main/kotlin/edu/planner/service/scheduling/CalendarService.kt`
+— a **edproj** (Kotlin/ktor) stress-test session on 2026-06-11. `grep -rl CalendarService --include=*.rs` over the codescout repo returns nothing. The DB holds **40 distinct `project_sha` values**; it is keyed by commit-SHA-at-call-time and mixes every project the shared (process-global) server touched.
 
-**Probable cause:** the codescout MCP server process is process-global; the stress-test harness pointed the active project at mirela worktrees while telemetry still wrote to this `.codescout/usage.db`. Telemetry is not partitioned per-repo on read.
+**Probable cause:** the codescout MCP server process is process-global; the stress-test harness pointed the active project at edproj worktrees while telemetry still wrote to this `.codescout/usage.db`. Telemetry is not partitioned per-repo on read.
 
 **Workaround:** existence-check each candidate before ranking (`grep -rl <symbol> --include=*.rs`, `wc -l <path>`, or a `symbols` resolution); exclude symbols absent from the repo. For a clean survey, filter `tool_calls` by the codescout `project_sha` set or by repo path prefix.
 
-**Severity:** med — would have ranked a phantom (mirela) symbol as a codescout target and opened a campaign against code not in the repo.
+**Severity:** med — would have ranked a phantom (edproj) symbol as a codescout target and opened a campaign against code not in the repo.
 
 **Status:** mitigated — phantom excluded this session via the existence check; the root-cause data hygiene of `usage.db` (no per-repo partition on read) is unaddressed.
 
@@ -90,7 +90,7 @@ tags:
 
 **Counterfactual:** `CalendarService` had 3 truncated fetches — tied with mid-tier codescout targets (`References/call`, `impl Tool for ReadMarkdown`, 2 each). Without the check it ranks ~#4; the Dzo then runs `symbols`/`semantic_search` readings that return empty, churns trying to "find" a phantom, and can open a tracker against code absent from the repo. The check cost one `grep -rl` and removed the phantom — and surfaced the broader contamination (F-1).
 
-**Confirming data points:** (1) F-1 this session — `CalendarService` traced to a mirela `project_sha` via the existence check + a `project_sha` query. (2) Pending: any future `usage.db` survey that harvests a path-less symbol.
+**Confirming data points:** (1) F-1 this session — `CalendarService` traced to a edproj `project_sha` via the existence check + a `project_sha` query. (2) Pending: any future `usage.db` survey that harvests a path-less symbol.
 
 **Impact:** med — saves a churn loop against phantom code and prevents a phantom tracker.
 

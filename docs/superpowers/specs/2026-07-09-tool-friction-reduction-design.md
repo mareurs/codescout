@@ -18,11 +18,11 @@ separator counted as line 1) and an exact-only heading matcher inconsistent with
 "success"` while doing something other than what the caller asked — invisible to any
 error-gated monitoring.
 
-Mining `.codescout/usage.db` across three repos (codescout, backend-kotlin,
+Mining `.codescout/usage.db` across three repos (codescout, edproj-backend,
 claude-plugins) to find more of this class surfaced a broader picture:
 
 1. **The `read_markdown` tool is the single largest untagged error source** — 191
-   errors in backend-kotlin alone sit in the `err_family IS NULL` bucket, already
+   errors in edproj-backend alone sit in the `err_family IS NULL` bucket, already
    flagged in a prior pika observation ("fix is observability, not deny/warn") but
    never implemented.
 2. **There is no standing, repeatable detector for the "success but hollow content"
@@ -32,7 +32,7 @@ claude-plugins) to find more of this class surfaced a broader picture:
 3. **The Iron Law gates work, but "prevented" isn't "frictionless."** `il1_read_overlaps_symbol`
    (reading source via a `read_file` line-range that overlaps a named symbol) is the
    single largest *tagged* error family in all three repos — 699 lifetime / 204 in
-   the last 7 days in backend-kotlin alone — despite the gate being deployed and
+   the last 7 days in edproj-backend alone — despite the gate being deployed and
    correctly firing every time. Whether the right fix is a smarter error message, a
    server-side auto-redirect, or a dispatch-briefing fix is genuinely unknown; no
    evidence exists yet to choose between them.

@@ -15,7 +15,7 @@ status_since: 2026-12-17
 
 **Where:** attached to this entry (`files/<entry-key>/`). The `EXPORTS` table holds the O2 run's 15 export commits; edit it for another run. A later step in the run added `backlinked` (the ledger names the citing file) inline; it is not in the attached file.
 
-**Measured precision:** `named` and `backlinked` held few errors in the samples; `suspect` held most of them (eduplanner-ui 71 of 79, backend-kotlin 198 of 545). A definition-shaped-line detector tried on top had low precision and was not used to repair.
+**Measured precision:** `named` and `backlinked` held few errors in the samples; `suspect` held most of them (edproj-ui 71 of 79, edproj-backend 198 of 545). A definition-shaped-line detector tried on top had low precision and was not used to repair.
 
 ## Closed
 

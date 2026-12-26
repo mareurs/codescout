@@ -890,7 +890,7 @@ authoritative instead of derived.
   Inverting that is likely a larger share of the work than any new code.
 - **CORRECTION 2026-08-19 (same day, hours later): that population is 4, and it is
   CONTAMINATED.** A live `doctor` run after an unrelated rebuild returned
-  `frontmatter_id_mismatch: 4`. The new row is a backend-kotlin plan in a *linked worktree*
+  `frontmatter_id_mismatch: 4`. The new row is a edproj-backend plan in a *linked worktree*
   whose frontmatter names its main twin — the overlay's fork-on-first-write copying the
   main file's frontmatter, which is correct. Its `worktree_scoped_row` detail reports
   `collision_with` equal to the very id the frontmatter declares. So the check conflates
@@ -946,7 +946,7 @@ authoritative instead of derived.
   2026-07-17 ↔ 2026-08-19 growth comparison is only sound if the inflation is roughly
   constant across both surveys, which is plausible but unchecked.
 - **Not a codescout pathology.** 7 repos with meaningful entry counts show 26–72% ambiguity;
-  `backend-kotlin` (different umbrella, different language, 722 entries) sits at 34%, and
+  `edproj-backend` (different umbrella, different language, 722 entries) sits at 34%, and
   codescout at 28% is among the healthiest. This is a property of the per-file `PREFIX-N`
   convention wherever it is used.
 
@@ -1470,9 +1470,9 @@ the reconnaissance skill's substrate rule.
 
 **Valid:** dated 2026-10-04
 
-**Ask.** In a multi-root workspace (a repo root plus the `[[project]]` sub-projects declared in `.codescout/workspace.toml`), `get_lsp_client` should start or reuse the language server rooted at the **declared sub-project that owns the file** (longest prefix), instead of always using the active project root. Example: a Kotlin file under `ktor-server/` should get a kotlin-lsp rooted at `ktor-server/`, where `settings.gradle.kts` lives, not at the repo root. Requested by the backend-kotlin owner, 2026-10-04.
+**Ask.** In a multi-root workspace (a repo root plus the `[[project]]` sub-projects declared in `.codescout/workspace.toml`), `get_lsp_client` should start or reuse the language server rooted at the **declared sub-project that owns the file** (longest prefix), instead of always using the active project root. Example: a Kotlin file under `ktor-server/` should get a kotlin-lsp rooted at `ktor-server/`, where `settings.gradle.kts` lives, not at the repo root. Requested by the edproj-backend owner, 2026-10-04.
 
-**Why it is worth building.** Measured 2026-10-04 in backend-kotlin with kotlin-lsp 263.6379.0; the evidence is not self-generated. It was surfaced by the owner's request to check the LSP.
+**Why it is worth building.** Measured 2026-10-04 in edproj-backend with kotlin-lsp 263.6379.0; the evidence is not self-generated. It was surfaced by the owner's request to check the LSP.
 - **What happens at the root.** The repo root has no Gradle settings. kotlin-lsp has four importers (`json, maven, gradle, jps`) and falls back to **JPS**, importing a stale, gitignored root `.idea/` whose only module is a Python facet with no Kotlin source roots. The server log shows "There are 0 libraries to load" and "Updated 8 files".
 - **The wrong answer it produces.** `references(PlacementVerdictPersister)` returned **only the definition**, although the class is used in 5+ files. codescout's own "0 references outside the definition file" warning was the only signal.
 - **The same call pinned.** With `workspace=…/ktor-server`, codescout started a second kotlin-lsp rooted there. It imported via **Gradle** (~80 s, "There are 245 libraries to load") and returned **24 references in 6 files**.
@@ -1498,7 +1498,7 @@ the reconnaissance skill's substrate rule.
 5. **Cross-sub-project references:** a symbol used from a sibling sub-project becomes invisible to a sub-project-rooted server. Is that acceptable, or should a definition-only result fall back to the workspace-root server?
 6. **Cost:** one more JVM server per routed sub-project (kotlin-lsp runs with `-Xmx2g`). The root-level instance goes idle and is evicted after 600 s.
 
-**Rests on:** `backend-kotlin:5ba687aae` — that repo's `.codescout/memories/gotchas.md` § "codescout: Kotlin LSP at the Repo Root Imports a Stale `.idea/`", which records the measurement and the per-call pin workaround.
+**Rests on:** `edproj-backend:5ba687aae` — that repo's `.codescout/memories/gotchas.md` § "codescout: Kotlin LSP at the Repo Root Imports a Stale `.idea/`", which records the measurement and the per-call pin workaround.
 
 ## CAP-14 — Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface
 

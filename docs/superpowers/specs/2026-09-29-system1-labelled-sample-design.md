@@ -227,7 +227,7 @@ text is committed.
 
 - **The judge.** Moving `judge.py` onto this packet rule, a new prompt and a new gate belong to a later
   spec, which uses these labels as its held-out gold. Bug `61f699816f5ee2fd` stays open until then.
-- **The contrast project,** MRV-poc. It was descriptive only in the parent spec.
+- **The contrast project,** report-poc. It was descriptive only in the parent spec.
 - **Analysis over `usage.db`.**
 
 ## Disclosures

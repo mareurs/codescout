@@ -872,7 +872,7 @@ read the server's response-processing code.
 **Confirming data:** single-session misread with concrete fallout:
 
 1. `librarian(action="doctor")` returned 153 violations. The first
-   ~75 had paths like `/home/marius/work/stefanini/...` (absolute) —
+   ~75 had paths like `/home/marius/work/acme/...` (absolute) —
    those are NOT under the active project root, so the strip layer
    did not rewrite them.
 2. The last ~78 had paths like `docs/issues/2026-05-19-...md`
@@ -1018,7 +1018,7 @@ reflects.
 ### U-25 — Path-disambiguation annotation fires per call; activation + worktree state invisible
 
 **When:** 2026-05-28 session, working inside a git worktree
-(`/home/marius/work/mirela/backend-kotlin/.worktrees/weekly-pattern`).
+(`/home/marius/work/edproj/edproj-backend/.worktrees/weekly-pattern`).
 User flagged the `[codescout] paths are relative to <root>` line as
 "useful but spammy" and asked for: (1) novelty-gated emission, (2)
 worktree validation, (3) explicit activation signal at session start.
@@ -1097,14 +1097,14 @@ post_process surface). Bug file:
 
 ### U-27 — "Never read_file source" whistle is a false positive for imports & lossy-extractor reads; criterion narrowed
 
-**When:** 2026-06-14 Pika session (summon-scope). I whistled this session's two `read_file`-on-`.rs` calls (`ids.rs`, `indexer.rs`) as Iron Law 1 violations. User pushed back: `symbols` cannot surface imports. Researched `usage.db` across 4 projects (codescout, backend-kotlin, eduplanner-ui, MRV-poc) + read the `read_file.rs` / `symbols` mechanism.
+**When:** 2026-06-14 Pika session (summon-scope). I whistled this session's two `read_file`-on-`.rs` calls (`ids.rs`, `indexer.rs`) as Iron Law 1 violations. User pushed back: `symbols` cannot surface imports. Researched `usage.db` across 4 projects (codescout, edproj-backend, edproj-ui, report-poc) + read the `read_file.rs` / `symbols` mechanism.
 
 **Iron Law / pattern:** Iron Law 1 ("NEVER read_file source code → symbols") is **too absolute**. `symbols` is a *definition projection* — it cannot return imports / `package` / `use`, module glue (`mod.rs`, barrel `index.ts`), macro output, annotations/decorators, exact bytes, or any construct the extractor drops.
 
 **Evidence:**
 - `symbols` returns **0 import lines** on `ids.rs` (Rust), `PreSolveDataValidation.kt` (Kotlin), `config.py` (Python — first symbol L14, imports L1–13 invisible). No `symbols` query surfaces imports in any language tested.
 - Source `read_file` is **82–94% sliced** (line-range), not full reads: Rust 403/427, Kotlin 628/701, Python 1136/1306, TS 149/181.
-- `read_file` already self-governs (`read_full_file`, `exceeds_inline_limit`): large source full-read → symbol outline (≈`symbols`, still importless); small → content + a "prefer symbols" hint; sliced → raw bytes. It never blocks source (backend-kotlin: 611 kotlin reads success vs 82 error).
+- `read_file` already self-governs (`read_full_file`, `exceeds_inline_limit`): large source full-read → symbol outline (≈`symbols`, still importless); small → content + a "prefer symbols" hint; sliced → raw bytes. It never blocks source (edproj-backend: 611 kotlin reads success vs 82 error).
 - Six open `2026-06-04` extractor-gap bugs (rust macros, kotlin nested classes, TS arrow-consts/namespace, Go generics) prove `symbols` is *silently* lossy — `read_file` is the ground truth there.
 
 **Tool called:** `read_file` on `.rs` source (the whistled calls).

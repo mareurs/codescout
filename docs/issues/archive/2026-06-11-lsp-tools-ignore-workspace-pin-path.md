@@ -32,7 +32,7 @@ Calling `references` pinned to a foreign workspace with a project-relative path:
 ```
 references(symbol="CalendarService",
            path="ktor-server/src/main/kotlin/edu/planner/service/scheduling/CalendarService.kt",
-           workspace="/home/marius/work/mirela/backend-kotlin")
+           workspace="/home/marius/work/edproj/edproj-backend")
 → { "ok": false,
     "error": "path not found: ktor-server/src/main/kotlin/edu/planner/service/scheduling/CalendarService.kt",
     "hint": "Use tree to explore the directory structure, or symbols(path) to list symbols in a file or directory." }
@@ -52,8 +52,8 @@ project-root join), which localizes the defect to root selection, not the path s
 3. `symbols(path=<same relative path>, workspace=<B>)` succeeds (control).
 4. Re-issue references with the **absolute** path under B → resolves.
 
-Observed 4×: three parallel subagents pinned to backend-kotlin worktrees + one direct
-controller call against the warm live backend-kotlin mux (`26a9e85d58931839`).
+Observed 4×: three parallel subagents pinned to edproj-backend worktrees + one direct
+controller call against the warm live edproj-backend mux (`26a9e85d58931839`).
 
 ## Environment
 Linux; codescout v0.15.0 (release, `experiments`); MCP stdio. Reproduced both warm
@@ -105,7 +105,7 @@ resolution → loud `path not found`), this is **SILENT** — plausible-but-wron
 results.
 
 **Confirmed empirically (2026-06-11):** kotlin calls pinned to fresh
-backend-kotlin worktrees (cs-probe, cs-fix4) touched codescout's kotlin home
+edproj-backend worktrees (cs-probe, cs-fix4) touched codescout's kotlin home
 `7e868829`, never the pinned worktree's home, and never spawned a worktree mux.
 This also explains the F-18 "no mux for a fresh worktree" behavior in
 `bug-fix-session-log.md` — it is this routing, not poisoning or cold-start
@@ -131,7 +131,7 @@ resolved (returned the definition site, with the kotlin-lsp reference-completene
 warning — a separate, already-handled concern).
 
 ### Parallel-subagent reproduction
-3/3 stress-test subagents pinned to backend-kotlin worktrees hit `path not found` on
+3/3 stress-test subagents pinned to edproj-backend worktrees hit `path not found` on
 the relative path; 2/3 worked around it with the absolute path.
 
 ### Code divergence
@@ -146,8 +146,8 @@ its root via `require_project_root_for(workspace_override)` and is unaffected.)
    **Verdict:** rejected — warm mux returns the same `path not found`.
 2. **Hypothesis:** the wrong-language LSP (rust-analyzer) was being selected for the
    Kotlin worktree.
-   **Test:** `ls` the worktree → found `eduplanner-mcp/Cargo.toml`.
-   **Verdict:** rejected — backend-kotlin is polyglot; the rust-analyzer muxes are
+   **Test:** `ls` the worktree → found `edproj-mcp/Cargo.toml`.
+   **Verdict:** rejected — edproj-backend is polyglot; the rust-analyzer muxes are
    correct detection of the Rust subproject, unrelated to this path bug.
 3. **Hypothesis:** path resolution ignores the pin (resolves against active project).
    **Test:** absolute path resolves; relative fails; code uses unpinned

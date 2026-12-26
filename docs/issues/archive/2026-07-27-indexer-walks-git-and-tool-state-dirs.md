@@ -28,14 +28,14 @@ source.
 
 ## Symptom (Effect)
 
-Measured against the live `code_chunks` collection for `project_id=backend-kotlin`
+Measured against the live `code_chunks` collection for `project_id=edproj-backend`
 (2026-07-27, mid-index):
 
 ```
 ── top-level dirs ────────────
    28815  ktor-server
    12984  docs
-     907  eduplanner-mcp
+     907  edproj-mcp
      377  .claude          ← agent commands/skills
      360  .codescout       ← codescout's OWN memories and plans
       79  .serena          ← another agent's state
@@ -64,7 +64,7 @@ project's searchable code corpus:
   30  .codescout/projects/ktor-server/memories/development-commands.md
   27  .codescout/memories/gotchas.md
   23  .codescout/tracker-backfill-plan.md
-  20  .codescout/projects/eduplanner-mcp/memories/architecture.md
+  20  .codescout/projects/edproj-mcp/memories/architecture.md
 ```
 
 No genuinely gitignored build output is affected — `build/`, `.gradle/`,
@@ -89,7 +89,7 @@ Aggregate `file_path` by first path segment; dot-directories appear.
 ## Environment
 
 - codescout binary built 2026-07-25 19:27 (`target/release/codescout`)
-- Project: `/home/marius/work/mirela/backend-kotlin`
+- Project: `/home/marius/work/edproj/edproj-backend`
 - Collection `code_chunks`, qdrant v1.17.0
 
 ## Root cause

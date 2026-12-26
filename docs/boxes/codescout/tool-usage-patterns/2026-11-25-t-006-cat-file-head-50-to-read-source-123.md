@@ -13,11 +13,11 @@ status_since: 2026-11-25
 **Old id:** T-006
 **Tool:** run_command
 **Verdict:** wrong-tool
-**Session:** c5daabbe (eduplanner-ui, 2026-05-03)
+**Session:** c5daabbe (edproj-ui, 2026-05-03)
 **Summary:** `cat file | head -50` to read source (call #123). Double violation: Iron Law 1 (reading source via shell) plus Iron Law 3 (piping). symbols(path=...) gives structured output in fewer tokens.
 
 ### T-006 — `cat file | head -50` to read source (#123)
-**Session:** c5daabbe (eduplanner-ui, 2026-05-03)
+**Session:** c5daabbe (edproj-ui, 2026-05-03)
 
 Double violation: Iron Law #1 (reading source via shell) + Iron Law #3 (piping). `symbols(path=...)` gives structured output in fewer tokens.  
 **Verdict:** wrong-tool.

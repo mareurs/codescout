@@ -10,7 +10,7 @@ archived: 2026-12-01
 ---
 
 ## W-6 — Diff a tool's report against the baseline a document recorded — the deltas are the findings
-<!-- audit-doc-refs:ignore-refs `aeece182252e710d` — an artifact in a LINKED WORKTREE (a backend-kotlin plan), quoted as the observed subject of a `worktree_scoped_row` finding. A record of what doctor reported, not a pointer to follow; the id is correct for the tree it was seen in. -->
+<!-- audit-doc-refs:ignore-refs `aeece182252e710d` — an artifact in a LINKED WORKTREE (a edproj-backend plan), quoted as the observed subject of a `worktree_scoped_row` finding. A record of what doctor reported, not a pointer to follow; the id is correct for the tree it was seen in. -->
 
 
 **Observed:** 2026-08-19, verifying that a newly-shipped `doctor` check (`f632e7ef`) was
@@ -33,7 +33,7 @@ appeared — differed in three entries:
 | `worktree_scoped_row` | 2 | **3** |
 
 Two of the three were one event. Artifact `aeece182252e710d` fired both new rows: a
-backend-kotlin plan created that day in a *linked worktree*, whose
+edproj-backend plan created that day in a *linked worktree*, whose
 `worktree_scoped_row` detail carried `collision_with: "8dcbd4fcb9fd5ffc"` — **the same
 value its frontmatter declared**. The shadow's id was correct; the check calling it *"a
 move re-keys the row and this file kept the id it was moved away from"* was wrong.

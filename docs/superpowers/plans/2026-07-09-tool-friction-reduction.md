@@ -441,11 +441,11 @@ Insert after line 221 of `buddy/skills/codescout-pika/SKILL.md` (right before
 
 - [ ] **Step 4: Verify the new query against real data**
 
-Run against backend-kotlin's usage.db (has 7 known historical hits from earlier
+Run against edproj-backend's usage.db (has 7 known historical hits from earlier
 mining this session):
 
 ```bash
-sqlite3 /home/marius/work/mirela/backend-kotlin/.codescout/usage.db "SELECT COUNT(*) FROM tool_calls WHERE outcome='success' AND (output_json LIKE '%\"0 lines\"%' OR output_json LIKE '%\"heading_missing\":true%' OR output_json LIKE '%\"line_count\":0%')"
+sqlite3 /home/marius/work/edproj/edproj-backend/.codescout/usage.db "SELECT COUNT(*) FROM tool_calls WHERE outcome='success' AND (output_json LIKE '%\"0 lines\"%' OR output_json LIKE '%\"heading_missing\":true%' OR output_json LIKE '%\"line_count\":0%')"
 ```
 
 Expected: a count ≥ 7 (the known historical hits from this session's investigation,
@@ -480,7 +480,7 @@ workspace(action="activate", path="/home/marius/work/claude/codescout")
 - Consumes: Task 2's new query pattern as a style reference (not a dependency —
   Task 3's four queries are one-off, not added to `queries.sql`).
 - Produces: four F-N entries in the new session-log tracker, each with a real number
-  from the three-repo corpus (codescout, backend-kotlin, claude-plugins).
+  from the three-repo corpus (codescout, edproj-backend, claude-plugins).
 
 - [ ] **Step 1: Create the session-log tracker from the template**
 
@@ -490,7 +490,7 @@ by this work stream's four rows (Category: `codescout-tool` for all four).
 
 - [ ] **Step 2: Measurement 1 — recovery-cost distribution**
 
-Run per repo (example for backend-kotlin — requires SQLite JSON1, already relied on
+Run per repo (example for edproj-backend — requires SQLite JSON1, already relied on
 by the pika query matrix's Iron Law 4 query):
 
 ```sql
@@ -525,7 +525,7 @@ F-1's **Got:** field.
 - [ ] **Step 3: Measurement 2 — ambiguity rate**
 
 Unlike Measurements 1/3/4 (pure SQL aggregates over the full historical population —
-205 errors in codescout, 705 in backend-kotlin, 22 in claude-plugins as of 2026-07-09),
+205 errors in codescout, 705 in edproj-backend, 22 in claude-plugins as of 2026-07-09),
 this measurement requires a live `symbols()` call per error, so it runs on a bounded
 sample: the 10 most-recent `il1_read_overlaps_symbol` errors per repo (30 total —
 `SELECT id, json_extract(input_json, '$.path') AS path, json_extract(input_json,
@@ -580,6 +580,6 @@ git commit -m "docs(trackers): IL1 evidence-gathering pass — 4 measurements
 
 Recovery-cost distribution, ambiguity rate, repeat-offender pattern, and
 subagent-dispatch correlation for il1_read_overlaps_symbol across codescout,
-backend-kotlin, and claude-plugins usage.db. Feeds a follow-up brainstorm on
+edproj-backend, and claude-plugins usage.db. Feeds a follow-up brainstorm on
 the fail-loud-vs-auto-redirect fork — does not decide it."
 ```

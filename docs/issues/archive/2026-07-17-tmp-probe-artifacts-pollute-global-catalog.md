@@ -19,7 +19,7 @@ The shared global catalog (`~/.local/share/librarian/catalog.db`) contains **28 
 Some probe/test/experiment flow ran against the **production** catalog instead of an isolated one — the write side had no guard against cataloging artifacts under temp roots. Consequences:
 
 - These rows are `active`, so they surface in `scope="all"` finds, semantic search (they have vec chunks if embedded), and augmentation staleness lists — ghost results with no file behind them.
-- They join a wider population of 179 `missing_file` rows (77 `stefanini/AI-enablement`, 52 `stefanini/IATA`, 11 `stefanini/southpole`, 5 `mirela/deployment`, 6 other) — but the /tmp subset is distinct: those never should have been written at all (the others are deleted/renamed repos, tracked separately in `2026-07-17-catalog-dead-rows-no-gc.md`).
+- They join a wider population of 179 `missing_file` rows (77 `acme/AI-enablement`, 52 `acme/IATA`, 11 `acme/client`, 5 `edproj/deployment`, 6 other) — but the /tmp subset is distinct: those never should have been written at all (the others are deleted/renamed repos, tracked separately in `2026-07-17-catalog-dead-rows-no-gc.md`).
 
 ## Discovered
 

@@ -94,12 +94,12 @@ is identified by absolute filesystem location. The `repo` and `rel_path`
 columns are dropped. Querying any scope tier is a path-prefix filter; the
 reference path varies by scope.
 
-**Multi-project repos.** Backend-kotlin (one `.git/`, many Gradle modules):
-host activates `/.../backend-kotlin/services/auth` →
+**Multi-project repos.** Edproj-backend (one `.git/`, many Gradle modules):
+host activates `/.../edproj-backend/services/auth` →
 `project` filter narrows to that module's subtree;
-`repo` filter widens to the whole `backend-kotlin` git checkout (since `.git`
+`repo` filter widens to the whole `edproj-backend` git checkout (since `.git`
 is at the repo root); `umbrella` widens further if the user grouped
-backend-kotlin under one. No special configuration; no module registry.
+edproj-backend under one. No special configuration; no module registry.
 
 **`commits` table.** `commits.repo TEXT` is renamed `commits.git_root TEXT`
 (absolute path of the `.git/` parent dir). Commits are attributed to the git
@@ -228,11 +228,11 @@ public API.
 ignore = [ "**/target/**", … ]   # unchanged
 
 [[umbrella]]
-name = "stefanini"
+name = "acme"
 members = [
-  "/home/marius/work/stefanini/southpole",
-  "/home/marius/work/stefanini/AI-enablement",
-  "/home/marius/work/stefanini/IATA",
+  "/home/marius/work/acme/client",
+  "/home/marius/work/acme/AI-enablement",
+  "/home/marius/work/acme/IATA",
 ]
 ```
 
@@ -242,8 +242,8 @@ boundaries.
 
 **Umbrella semantics.** A project belongs to umbrella X if its activation
 path matches an umbrella member exactly OR is a descendant of one. Example:
-`members = ["/home/marius/work/stefanini"]` auto-includes
-`southpole`, `AI-enablement`, and `IATA` without listing each.
+`members = ["/home/marius/work/acme"]` auto-includes
+`client`, `AI-enablement`, and `IATA` without listing each.
 
 **No project enumeration.** Librarian never asks "what projects exist?".
 Projects are whatever paths the host activates.
@@ -324,8 +324,8 @@ The OR covers both "the project root file itself" and "anything under it".
 ```json
 {
   "applied": "project",
-  "abs_path": "/home/marius/work/backend-kotlin/services/auth",
-  "git_root": "/home/marius/work/backend-kotlin",
+  "abs_path": "/home/marius/work/edproj-backend/services/auth",
+  "git_root": "/home/marius/work/edproj-backend",
   "umbrella": null
 }
 ```

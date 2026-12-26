@@ -20,7 +20,7 @@ merely *contains* a definition keyword (`fn`, `fun`, `class`, `struct`, `impl`,
 keyword line is **unchanged context** used only as an edit anchor, and the actual
 change is pure formatting.
 
-**Concrete repro (backend-kotlin, 2026-06-16).** Adding a single blank line before a
+**Concrete repro (edproj-backend, 2026-06-16).** Adding a single blank line before a
 local `fun coveredFlat` to satisfy a ktlint `Expected a blank line for this declaration`
 violation took **3 round-trips**:
 

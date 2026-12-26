@@ -288,7 +288,7 @@ vocabulary, so `grep -c 'Status:'` also counts sentences about the field.
 | R-25 | 2026-06-11 | hit | Scout the catalog's status source + id-keying before archiving a librarian tracker (status lives in the catalog row not the file; `id=sha256(abs_path)` so `git mv`+reindex orphans history) → `artifact(update)`+`artifact(move)` | this session; commit `b487a69c`; kin R-24/R-15 |
 | R-26 | 2026-06-11 | hit | A grep line-match locates a symbol; it doesn't confirm a mechanism — read the body before narrating "confirmed" (`kill_on_drop`→SIGKILL-orphan verified at `process.rs:66-135`, no reaper in the spawn path) | this session — mux-LSP-sharing brainstorm; kin R-19/R-5/R-23 |
 | R-28 | 2026-06-12 | hit + miss | Enumerate a prompt surface's full gate set before editing (byte-for-byte slice, snapshot fixture, cap, ONBOARDING_VERSION pin, content tests); targeted `cargo test --lib <module>` filters miss cross-cutting gates in `server::tests` (over-budget get_guide description shipped via a narrow filter) | bug-fix F-20 + W-15; kin R-1/R-7/R-27 |
-| R-29 | 2026-06-13 | hit | Verify a flight-recorder-harvested target exists in the active repo before ranking/acting on it — `.codescout/usage.db` is keyed by commit-SHA and mixes every project the process served (40 project_shas; a mirela `CalendarService` phantom surfaced in a codescout survey) | dzo-legibility F-1 + W-1; kin R-23 |
+| R-29 | 2026-06-13 | hit | Verify a flight-recorder-harvested target exists in the active repo before ranking/acting on it — `.codescout/usage.db` is keyed by commit-SHA and mixes every project the process served (40 project_shas; a edproj `CalendarService` phantom surfaced in a codescout survey) | dzo-legibility F-1 + W-1; kin R-23 |
 | R-33 | 2026-06-15 | hit | A reconciliation audit marked two adjacent legacy-era symbols (`fusion::rrf_fuse`, `schema::SearchResult`) both "graduated to live — keep"; `references()` showed OPPOSITE liveness (rrf_fuse test-only → deleted; SearchResult live → kept). Dead-vs-live is per-symbol call-graph, not file-proximity. | legacy-retrieval-removal L-08; this session; kin R-26/R-27/R-21 |
 | R-34 | 2026-06-15 | hit | On a cross-platform branch, the host `cargo check` is necessary-not-sufficient for a rebase — it never compiles the gated target. After rebasing `vdi-windows` onto `experiments` (conflict in the `#[cfg(unix)]` peer gate itself), cross-compiled `--target x86_64-pc-windows-gnu` to confirm the incoming commits added no ungated unix-only code (EXIT=0). Compile the target the branch exists for, not just the host. | `vdi-windows` rebase this session; `src/tools/mod.rs` peer-gate; WIN-23; kin [[reconnaissance-patterns-archived-entries:R-5]] |
 | R-35 | 2026-06-16 | hit | A tool's own error diagnostic is a hypothesis, not ground truth. `edit_code`'s "AST parse failed — likely syntax errors or duplicate siblings" was falsified by `symbols()` (clean parse, unique name_path); the archived backtick bug was already fixed. A throwaway dump of `extract_symbols_from_source`→`find_ast_end_line_in` on the real file pinned the real cause in one run: AST start 214 (annotation line) vs LSP 216 (`fun` line), matcher flips Some→None at the ±1 gate. Reproduce the failing internal call when a cheaper read disagrees with the error text. | bug-fix W-17/F-23; issues/2026-06-16-kotlin-edit-code-annotation-line-gap; kin R-5/R-32 (diagnostic/claim ≠ ground truth) |
@@ -610,7 +610,7 @@ second occurrence before SKILL.md promotion.
 **Date:** 2026-05-30
 
 **Scout:** Before running a multi-instance / multi-worktree concurrency experiment on
-backend-kotlin, scouted `docs/manual/src/concepts/{cross-process-write-serialization,
+edproj-backend, scouted `docs/manual/src/concepts/{cross-process-write-serialization,
 kotlin-lsp-multiplexer}.md` against the actual code (`src/lsp/mux/mod.rs`,
 `src/lsp/servers/mod.rs`). Two doc-vs-reality gaps surfaced *before* acting:
 
@@ -881,7 +881,7 @@ the datapoint.
 
 **Verdict:** hit, then miss — the diagnostic scout was load-bearing and correct; the *recovery-verification* scout was self-defeating and caused a real regression.
 
-**Observed:** 2026-06-11, debugging a foreign project (`~/work/mirela/backend-kotlin`) whose prior session concluded "`edit_code` crashes the Kotlin LSP." Asked to debug systematically.
+**Observed:** 2026-06-11, debugging a foreign project (`~/work/edproj/edproj-backend`) whose prior session concluded "`edit_code` crashes the Kotlin LSP." Asked to debug systematically.
 
 **Scout (reality):**
 - *Hit:* re-derived the inherited claim from `<project>/.codescout/usage.db` (`tool_calls.outcome`/`error_msg`) + `lsp_events.outcome` + `debug.log` `lsp_stderr` + live `fuser`/`ps`/`ss`. `symbols` disconnected identically to `edit_code`; the real cause was a kotlin-lsp **RocksDB index-lock deadlock** (a direct-fallback LSP grabbed the lock before any mux could establish), not a write-path defect. The transcript's `edit_code`-then-failure adjacency was correlation, not cause (the call had been user-*interrupted*).
@@ -916,9 +916,9 @@ the datapoint.
 
 **Status:** open — verdict `hit` (Index row), lifted 2026-08-20 by the verify-open sweep; this entry carried no `**Status:**` line and was invisible to every disposition query. Not back-cited in the served `SKILL.md`, so not promoted; datapoint count not re-assessed here.
 
-(hit) `/reconnaissance` invoked after I'd already written "the orphan-squatter mechanism, confirmed" into a mux-LSP-sharing brainstorm — but "confirmed" rested on a `grep` hit (`kill_on_drop` at `process.rs:93`, `Command::new` at `:86`), not a read of the function. Scouting the actual body (`run`, `src/lsp/mux/process.rs:66-135`) is what earned the word: the LSP child is spawned `.kill_on_drop(true)` with **no** `setsid` / `process_group` / `pre_exec` / signal handler anywhere in the spawn path, so `kill_on_drop` — which rides `Child::drop` and never runs under SIGKILL — is the *sole* teardown. The SIGKILL-mux → orphaned-JVM → immortal-RocksDB-lock-holder mechanism (the systemd-reparented kotlin-lsp we found on backend-kotlin) therefore holds. The grep proved *presence* of `kill_on_drop`; only the read ruled out the *falsifier* — a process-group or signal handler that would reap the child regardless. Lesson: a grep line-number is Phase-1 location, not Phase-2 confirmation — never narrate "confirmed" on a mechanism off a grep hit; read the body. Kin of R-19 (assert-a-checkable-fact only after reading) and [[reconnaissance-patterns-archived-entries:R-5]] (grep ≠ proof).
+(hit) `/reconnaissance` invoked after I'd already written "the orphan-squatter mechanism, confirmed" into a mux-LSP-sharing brainstorm — but "confirmed" rested on a `grep` hit (`kill_on_drop` at `process.rs:93`, `Command::new` at `:86`), not a read of the function. Scouting the actual body (`run`, `src/lsp/mux/process.rs:66-135`) is what earned the word: the LSP child is spawned `.kill_on_drop(true)` with **no** `setsid` / `process_group` / `pre_exec` / signal handler anywhere in the spawn path, so `kill_on_drop` — which rides `Child::drop` and never runs under SIGKILL — is the *sole* teardown. The SIGKILL-mux → orphaned-JVM → immortal-RocksDB-lock-holder mechanism (the systemd-reparented kotlin-lsp we found on edproj-backend) therefore holds. The grep proved *presence* of `kill_on_drop`; only the read ruled out the *falsifier* — a process-group or signal handler that would reap the child regardless. Lesson: a grep line-number is Phase-1 location, not Phase-2 confirmation — never narrate "confirmed" on a mechanism off a grep hit; read the body. Kin of R-19 (assert-a-checkable-fact only after reading) and [[reconnaissance-patterns-archived-entries:R-5]] (grep ≠ proof).
 
-**Evidence:** this session — backend-kotlin mux/RocksDB lock-contention brainstorm; claim verified read-only against `src/lsp/mux/process.rs:66-135` (no commit). Open edge (R-15 kin, still unscouted): the same brainstorm's *upgrade* recommendation rests on an upstream changelog line — kotlin-lsp v261.13587.0 "indices … properly shared between multiple projects and LS instances" — known only via a WebFetch fast-model paraphrase of `RELEASES.md`, not a raw read; explicitly flagged verify-before-acting and not yet acted on.
+**Evidence:** this session — edproj-backend mux/RocksDB lock-contention brainstorm; claim verified read-only against `src/lsp/mux/process.rs:66-135` (no commit). Open edge (R-15 kin, still unscouted): the same brainstorm's *upgrade* recommendation rests on an upstream changelog line — kotlin-lsp v261.13587.0 "indices … properly shared between multiple projects and LS instances" — known only via a WebFetch fast-model paraphrase of `RELEASES.md`, not a raw read; explicitly flagged verify-before-acting and not yet acted on.
 
 ## R-28 — Enumerate a prompt surface's full gate set before editing; targeted test filters miss cross-cutting gates
 
@@ -935,7 +935,7 @@ the datapoint.
 
 **Context:** Dzo Phase-1 legibility survey — ranking refactor targets by truncated-`symbols` recurrence harvested from `.codescout/usage.db`.
 
-**Scout:** Before ranking, existence-checked each harvested target against the repo (`grep -rl <symbol> --include=*.rs`, `wc -l <path>`, `symbols` resolution). `CalendarService` (3 truncated fetches) failed the check; a follow-up `project_sha` query traced it to `project_sha=1e8b9eb1`, path `/home/marius/work/mirela/backend-kotlin/.worktrees/cs-stress-*/.../CalendarService.kt` — a mirela Kotlin stress-test session.
+**Scout:** Before ranking, existence-checked each harvested target against the repo (`grep -rl <symbol> --include=*.rs`, `wc -l <path>`, `symbols` resolution). `CalendarService` (3 truncated fetches) failed the check; a follow-up `project_sha` query traced it to `project_sha=1e8b9eb1`, path `/home/marius/work/edproj/edproj-backend/.worktrees/cs-stress-*/.../CalendarService.kt` — a edproj Kotlin stress-test session.
 
 **Finding:** `.codescout/usage.db` is **not** single-project. It is keyed by commit-SHA-at-call-time and holds 40 distinct `project_sha` values, mixing every project the process-global server served. A symbol/path harvested from telemetry is a *candidate*, not a confirmed in-repo target.
 
@@ -979,7 +979,7 @@ the datapoint.
 **Status:** open — verdict `hit` (Index row), lifted 2026-08-20 by the verify-open sweep; this entry carried no `**Status:**` line. Cited by § *The seven laws* as the head of the error-message chain (R-35 → [[reconnaissance-patterns-archived-entries:R-71]] → [[reconnaissance-patterns-archived-entries:R-82]]), so the lesson is distilled in-file even though the entry itself is not back-cited in the served `SKILL.md`.
 
 (hit) Debugging a live `edit_code(insert, position="after")` refusal on
-`backend-kotlin/.../RoomConstraintsTest.kt`. The refusal text — *"cannot determine
+`edproj-backend/.../RoomConstraintsTest.kt`. The refusal text — *"cannot determine
 end of '…' — AST parse failed"* with hint *"the file likely has syntax errors … or
 duplicate-name siblings"* — named two causes, both falsified by a higher-level read:
 `symbols()` listed all 14 methods (clean parse), and the `name_path` was unique. A
@@ -1848,7 +1848,7 @@ The cheap check was a sweep of the population the claim generalises over. `~/.co
 
 **The trap that made "zero" misleading in the other direction:** two of the nine carried `projects/<id>/` directories that were **empty**, and git cannot see an empty directory — so a clean `git status` was not evidence about their contents either way; `find -type d` was needed to see them at all. That part of the lesson holds.
 
-**Corrected 2026-08-08 — those two were labelled "phantoms" on a bad test.** See [[reconnaissance-patterns-archived-entries:R-57]]. `claude-plugins/…/mcp-server` is a **legitimate** sub-project directory (`root: session-bridge/mcp-server`); `eduplanner-site/…/optaplanner` is undetermined. The rule above survives because it rests on empty-directory invisibility, not on those two being defects; the illustration was wrong, the rule was not.
+**Corrected 2026-08-08 — those two were labelled "phantoms" on a bad test.** See [[reconnaissance-patterns-archived-entries:R-57]]. `claude-plugins/…/mcp-server` is a **legitimate** sub-project directory (`root: session-bridge/mcp-server`); `edproj-site/…/optaplanner` is undetermined. The rule above survives because it rests on empty-directory invisibility, not on those two being defects; the illustration was wrong, the rule was not.
 
 **Rule:** when a report's evidence is `git status` on one machine, (a) sweep the other members of whatever population the claim generalises over before accepting the framing, and (b) do not read a clean `git status` as absence — an empty directory is invisible to git, so census the filesystem, not the index.
 
@@ -2939,7 +2939,7 @@ the rule was fitted to.
 catalog directly via sqlite and reported *"3 of 28 augmented trackers have
 drifted"* inside a codescout conversation. The catalog is machine-wide: the 28
 span **seven repos**, only 11 are codescout's, and one of the three drifted
-trackers belonged to `mirela/backend-kotlin`. The count was arithmetically
+trackers belonged to `edproj/edproj-backend`. The count was arithmetically
 correct and the population it described was never checked — an instrument
 validated on its output instead of on its input set.
 `get_guide("tracker-conventions")` and the tracker-hygiene skill both warn about
