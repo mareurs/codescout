@@ -490,6 +490,29 @@ pub fn load_all_decision_boxes(graph: &RepoGraph) -> anyhow::Result<DocSet> {
     load_for_box_in(graph, listed, &dirs)
 }
 
+/// Failure modes of [`load_for_entry_from_conn`]: SQLite errors let the caller fall back to the
+/// full `RepoGraph`, whereas an unreadable tracker file produces an empty `suspect` list matching
+/// `load_for_box`.
+#[derive(Debug)]
+pub enum EntryLoadError {
+    Sql(rusqlite::Error),
+    Io(anyhow::Error),
+}
+
+fn forward_foundation_targets(doc: &Doc) -> Vec<&Key> {
+    let empty_custom = BTreeSet::new();
+    doc.relations
+        .iter()
+        .filter_map(|r| {
+            let target = local_target(r).filter(|k| **k != doc.key)?;
+            let res = classify_relation_label(&r.label, &empty_custom)?;
+            (res.direction == RelationDirection::Forward
+                && matches!(res.canonical_rel.as_str(), "rests_on" | "implements"))
+            .then_some(target)
+        })
+        .collect()
+}
+
 /// Load ONLY the single entry `rel_path` and its transitive `rests_on` / `implements` foundation
 /// closure (including inverse `Supports` / `Implemented by` edges) using an open `derived.db`
 /// connection, without listing all repository markdown or parsing the rest of the entry's box.
@@ -498,16 +521,40 @@ pub fn load_for_entry_from_conn(
     root: &Path,
     conn: &rusqlite::Connection,
     rel_path: &str,
-) -> anyhow::Result<DocSet> {
+) -> Result<DocSet, EntryLoadError> {
     let mut loader = Loader::new(root);
-    loader.load([rel_path])?;
+    loader.load([rel_path]).map_err(EntryLoadError::Io)?;
 
-    // Every skipped markdown path in the checkout (typically 0 to a handful) so KeyIndex matches
-    // `repo_markdown` even for files outside key space or unreadable outside `docs/boxes`.
+    // Single scan of `document` keys + `skipped` paths so resolving cited keys never triggers
+    // per-key full table scans on `document`.
+    let mut paths_by_key: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    {
+        let mut stmt = conn
+            .prepare_cached("SELECT \"key\", rel_path FROM document WHERE \"key\" IS NOT NULL")
+            .map_err(EntryLoadError::Sql)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(EntryLoadError::Sql)?;
+        for row in rows {
+            let (key, path) = row.map_err(EntryLoadError::Sql)?;
+            paths_by_key.entry(key).or_default().push(path);
+        }
+    }
     let skipped_paths: Vec<String> = conn
-        .prepare_cached("SELECT rel_path FROM skipped")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+        .prepare_cached("SELECT rel_path FROM skipped")
+        .map_err(EntryLoadError::Sql)?
+        .query_map([], |r| r.get(0))
+        .map_err(EntryLoadError::Sql)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(EntryLoadError::Sql)?;
+    for sp in skipped_paths {
+        if let Ok(k) = key_of(&sp) {
+            paths_by_key
+                .entry(k.as_str().to_owned())
+                .or_default()
+                .push(sp);
+        }
+    }
 
     // Inverse foundation edges (`Supports`, `Implemented by`) across the checkout: small set,
     // queried once instead of loading the entire collection or scanning all markdown files.
@@ -519,54 +566,31 @@ pub fn load_for_entry_from_conn(
                AND (dst_key IS NOT NULL OR (target_key IS NOT NULL AND target_repo IS NULL)) \
                AND direction = 'inverse' \
                AND canonical_rel IN ('rests_on', 'implements')",
-        )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+        )
+        .map_err(EntryLoadError::Sql)?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(EntryLoadError::Sql)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(EntryLoadError::Sql)?;
 
     let mut index_paths: BTreeSet<String> = BTreeSet::new();
     index_paths.insert(rel_path.to_owned());
     let mut resolved_keys: BTreeSet<String> = BTreeSet::new();
-    let empty_custom = BTreeSet::new();
-
-    let resolve_key_into_index = |key_str: &str,
-                                  index_paths: &mut BTreeSet<String>,
-                                  resolved_keys: &mut BTreeSet<String>|
-     -> anyhow::Result<()> {
-        if !resolved_keys.insert(key_str.to_owned()) {
-            return Ok(());
-        }
-        let mut stmt = conn.prepare_cached("SELECT rel_path FROM document WHERE \"key\" = ?1")?;
-        for path in stmt.query_map([key_str], |r| r.get::<_, String>(0))? {
-            index_paths.insert(path?);
-        }
-        for sp in &skipped_paths {
-            if key_of(sp).is_ok_and(|k| k.as_str() == key_str) {
-                index_paths.insert(sp.clone());
-            }
-        }
-        Ok(())
-    };
 
     loop {
         let mut keys_to_resolve: BTreeSet<String> = BTreeSet::new();
         for doc in loader.docs.values() {
             keys_to_resolve.insert(doc.key.as_str().to_owned());
-            for r in &doc.relations {
-                let Some(target) = local_target(r).filter(|k| **k != doc.key) else {
-                    continue;
-                };
-                let Some(res) = classify_relation_label(&r.label, &empty_custom) else {
-                    continue;
-                };
-                if res.direction == RelationDirection::Forward
-                    && matches!(res.canonical_rel.as_str(), "rests_on" | "implements")
-                {
-                    keys_to_resolve.insert(target.as_str().to_owned());
-                }
+            for target in forward_foundation_targets(doc) {
+                keys_to_resolve.insert(target.as_str().to_owned());
             }
         }
-        for k in &keys_to_resolve {
-            resolve_key_into_index(k, &mut index_paths, &mut resolved_keys)?;
+        for k in keys_to_resolve {
+            if resolved_keys.insert(k.clone()) {
+                if let Some(paths) = paths_by_key.get(&k) {
+                    index_paths.extend(paths.iter().cloned());
+                }
+            }
         }
 
         let index = KeyIndex::from_paths(
@@ -579,20 +603,10 @@ pub fn load_for_entry_from_conn(
 
         let mut next: BTreeSet<String> = BTreeSet::new();
         for doc in loader.docs.values() {
-            for r in &doc.relations {
-                let Some(target) = local_target(r).filter(|k| **k != doc.key) else {
-                    continue;
-                };
-                let Some(res) = classify_relation_label(&r.label, &empty_custom) else {
-                    continue;
-                };
-                if res.direction == RelationDirection::Forward
-                    && matches!(res.canonical_rel.as_str(), "rests_on" | "implements")
-                {
-                    if let Resolution::One(p) = index.resolve(target) {
-                        if !loader.seen.contains(p) {
-                            next.insert(p.to_owned());
-                        }
+            for target in forward_foundation_targets(doc) {
+                if let Resolution::One(p) = index.resolve(target) {
+                    if !loader.seen.contains(p) {
+                        next.insert(p.to_owned());
                     }
                 }
             }
@@ -607,7 +621,9 @@ pub fn load_for_entry_from_conn(
         if next.is_empty() {
             break;
         }
-        loader.load(next.iter().map(String::as_str))?;
+        loader
+            .load(next.iter().map(String::as_str))
+            .map_err(EntryLoadError::Io)?;
     }
 
     let index = KeyIndex::from_paths(

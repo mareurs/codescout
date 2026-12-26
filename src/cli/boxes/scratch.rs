@@ -416,9 +416,16 @@ fn prepare_scratch_relations(
     adds: &[(String, String)],
     removes: &[(String, String)],
     notes: &mut Vec<String>,
-) -> Result<crate::librarian::kg::hydrate::PreparedRelationEdits, String> {
+) -> Result<
+    (
+        crate::librarian::kg::hydrate::PreparedRelationEdits,
+        Vec<(String, String)>,
+    ),
+    String,
+> {
     let empty_custom = std::collections::BTreeSet::new();
     let mut prep = crate::librarian::kg::hydrate::PreparedRelationEdits::default();
+    let mut removed_pairs = Vec::new();
     for (raw_rel, raw_target) in adds {
         let resolved = crate::librarian::kg::ontology::resolve_cli_relation(raw_rel, &empty_custom)
             .map_err(|valid| {
@@ -452,13 +459,14 @@ fn prepare_scratch_relations(
             ));
         }
         let bare = normalize_scratch_rel_target(raw_target, &resolved.target_rel, notes)?;
+        removed_pairs.push((resolved.target_rel.clone(), bare.clone()));
         let labels = crate::librarian::kg::hydrate::candidate_removal_labels(
             &resolved.target_rel,
             &resolved.target_label,
         );
         prep.removes.push((labels, format!("[[{bare}]]")));
     }
-    Ok(prep)
+    Ok((prep, removed_pairs))
 }
 
 fn apply_scratch_anchors_and_relations(
@@ -902,7 +910,7 @@ impl Scratch<'_> {
                 "add needs a title; codescout box scratch add --title <t>",
             ));
         };
-        let rel_edits = match prepare_scratch_relations(&rel_adds, &[], &mut notes) {
+        let (rel_edits, _) = match prepare_scratch_relations(&rel_adds, &[], &mut notes) {
             Ok(prep) => prep,
             Err(why) => return Ok(not_done(self.json, &why)),
         };
@@ -1202,7 +1210,7 @@ impl Scratch<'_> {
             return Ok(not_done(
                 self.json,
                 &format!(
-                    "edit needs an entry; codescout box {} edit <entry> [--old T --new T]... [--title T] [--text body -]",
+                    "edit needs an entry; codescout box {} edit <entry> [--old T --new T]... [--title T] [--anchor TARGET]... [--unanchor TARGET]... [--rel R=K]... [--unrel R=K]... [--text body -]",
                     self.named()
                 ),
             ));
@@ -1232,16 +1240,16 @@ impl Scratch<'_> {
         if !has_body_change && title.is_none() && !has_graph_change {
             return Ok(not_done(
                 self.json,
-                "no change was given; pass --old T --new T, --text body -, --title T, --anchor TARGET, or --rel R=K",
+                "no change was given; pass --old T --new T, --text body -, --title T, --anchor TARGET, --unanchor TARGET, --rel R=K, or --unrel R=K",
             ));
         }
-        let rel_edits = if has_graph_change {
+        let (rel_edits, removed_rel_pairs) = if has_graph_change {
             match prepare_scratch_relations(&rel_adds, &rel_removes, &mut notes) {
-                Ok(prep) => Some(prep),
+                Ok((prep, removed)) => (Some(prep), removed),
                 Err(why) => return Ok(not_done(self.json, &why)),
             }
         } else {
-            None
+            (None, Vec::new())
         };
         if let Some(t) = &title {
             if t.trim().is_empty() {
@@ -1299,6 +1307,8 @@ impl Scratch<'_> {
                 Err(e) => return Ok(not_done(self.json, &one_line(&e))),
             };
             let prefix = &base_after_title[..base_after_title.len() - old_body.len()];
+            let (before_anchors, before_rels) = extract_scratch_anchors_and_rels(old_body);
+            let replaced_whole_body = body.is_some();
             let mut new_body = if let Some(replacement) = body {
                 if replacement.ends_with('\n') {
                     replacement
@@ -1346,6 +1356,20 @@ impl Scratch<'_> {
                 old_body.to_string()
             };
             if let Some(ref rel_prep) = rel_edits {
+                let (pre_graph_anchors, pre_graph_rels) =
+                    extract_scratch_anchors_and_rels(&new_body);
+                for anc in &anchor_removes {
+                    if !pre_graph_anchors.contains(anc) {
+                        notes.push(format!("`--unanchor {anc}` matched no anchor on the entry"));
+                    }
+                }
+                for (rel, target) in &removed_rel_pairs {
+                    if !pre_graph_rels.iter().any(|(r, k)| r == rel && k == target) {
+                        notes.push(format!(
+                            "`--unrel {rel}={target}` matched no relation on the entry"
+                        ));
+                    }
+                }
                 new_body = match apply_scratch_anchors_and_relations(
                     &new_body,
                     &anchor_adds,
@@ -1355,6 +1379,26 @@ impl Scratch<'_> {
                     Ok(b) => b,
                     Err(why) => return Ok(not_done(self.json, &why)),
                 };
+            }
+            if replaced_whole_body {
+                let (after_anchors, after_rels) = extract_scratch_anchors_and_rels(&new_body);
+                let mut dropped: Vec<String> = Vec::new();
+                for anc in &before_anchors {
+                    if !after_anchors.contains(anc) && !anchor_removes.contains(anc) {
+                        dropped.push(format!("anchor `{anc}`"));
+                    }
+                }
+                for pair in &before_rels {
+                    if !after_rels.contains(pair) && !removed_rel_pairs.contains(pair) {
+                        dropped.push(format!("rel {}={}", pair.0, pair.1));
+                    }
+                }
+                if !dropped.is_empty() {
+                    notes.push(format!(
+                        "`--text body` replaced the body and dropped previous links: {}; pass --anchor/--rel to keep them",
+                        dropped.join(", ")
+                    ));
+                }
             }
             format!("{prefix}{new_body}")
         };
@@ -5453,6 +5497,12 @@ mod tests {
             )
             .await;
         assert_eq!(combo3.code, 0, "{combo3:?}");
+        assert!(
+            combo3.stdout.contains(
+                "note: `--text body` replaced the body and dropped previous links: anchor `src/cli/boxes/scratch.rs#edit`"
+            ),
+            "replacing body that carried an anchor must emit a note naming dropped links: {combo3:?}"
+        );
         let after_combo3 = std::fs::read_to_string(&path).unwrap();
         assert!(
             after_combo3.contains("Goal: track prerequisite"),
@@ -5641,6 +5691,35 @@ mod tests {
             &peer_ctx,
         );
         assert!(dropped_hits.is_empty(), "{dropped_hits:?}");
+
+        // Unmatched --unanchor and --unrel emit notes naming what matched nothing.
+        let unmatched = t
+            .call(
+                &author,
+                &[
+                    "edit",
+                    &key,
+                    "--unanchor",
+                    "src/does_not_exist.rs",
+                    "--unrel",
+                    "depends_on=2026-12-01-missing-rel",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(unmatched.code, 0, "{unmatched:?}");
+        assert!(
+            unmatched.stdout.contains(
+                "note: `--unanchor src/does_not_exist.rs` matched no anchor on the entry"
+            ),
+            "{unmatched:?}"
+        );
+        assert!(
+            unmatched.stdout.contains(
+                "note: `--unrel depends_on=2026-12-01-missing-rel` matched no relation on the entry"
+            ),
+            "{unmatched:?}"
+        );
 
         // Atomicity on 2-pair --old/--new where pair 1 matches and pair 2 misses:
         // neither the file nor overlay.db may change.

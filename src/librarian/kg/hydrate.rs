@@ -350,26 +350,44 @@ impl<'a> LazyCollections<'a> {
     }
 }
 
+enum KeySlot {
+    Unique(String),
+    Shared,
+}
+
 struct LocalDocCache<'a> {
     conn: &'a rusqlite::Connection,
     collections: LazyCollections<'a>,
+    /// Single scan of `SELECT "key", rel_path FROM document WHERE "key" IS NOT NULL` so
+    /// per-peer uniqueness and key-to-path resolution never re-scan `document`.
+    key_index: BTreeMap<String, KeySlot>,
     by_rel_path: BTreeMap<String, Option<DocFact>>,
-    by_unique_key: BTreeMap<String, Option<DocFact>>,
 }
 
 impl<'a> LocalDocCache<'a> {
-    fn new(root: &'a Path, conn: &'a rusqlite::Connection) -> Self {
-        Self {
+    fn new(root: &'a Path, conn: &'a rusqlite::Connection) -> rusqlite::Result<Self> {
+        let mut key_index: BTreeMap<String, KeySlot> = BTreeMap::new();
+        let mut stmt = conn
+            .prepare_cached("SELECT \"key\", rel_path FROM document WHERE \"key\" IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (key, rel_path) = row?;
+            key_index
+                .entry(key)
+                .and_modify(|slot| *slot = KeySlot::Shared)
+                .or_insert(KeySlot::Unique(rel_path));
+        }
+        Ok(Self {
             conn,
             collections: LazyCollections::new(root),
+            key_index,
             by_rel_path: BTreeMap::new(),
-            by_unique_key: BTreeMap::new(),
-        }
+        })
     }
 
-    fn by_rel_path(&mut self, rel_path: &str) -> Option<DocFact> {
+    fn by_rel_path(&mut self, rel_path: &str) -> rusqlite::Result<Option<DocFact>> {
         if let Some(cached) = self.by_rel_path.get(rel_path) {
-            return cached.clone();
+            return Ok(cached.clone());
         }
         type Row = (
             String,
@@ -379,42 +397,33 @@ impl<'a> LocalDocCache<'a> {
             Option<String>,
             Option<String>,
             Option<i64>,
-            i64,
         );
-        let row: Option<Row> = self
-            .conn
-            .prepare_cached(
-                "SELECT d.rel_path, d.\"key\", d.kind, d.status, d.title, ed.entry_kind, \
-                 (SELECT json_extract(pc.facts_json, '$.entry_archived') \
-                  FROM parse_cache pc \
-                  WHERE pc.sha256 = d.sha256 AND pc.rel_path = d.rel_path LIMIT 1), \
-                 CASE WHEN d.\"key\" IS NOT NULL \
-                      THEN (SELECT count(*) FROM document d2 WHERE d2.\"key\" = d.\"key\") \
-                      ELSE 0 END \
-                 FROM document d LEFT JOIN entry_doc ed ON ed.rel_path = d.rel_path \
-                 WHERE d.rel_path = ?1",
-            )
-            .ok()
-            .and_then(|mut stmt| {
-                stmt.query_map([rel_path], |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                        r.get(7)?,
-                    ))
-                })
-                .ok()
-                .and_then(|mut rows| rows.next())
-                .and_then(Result::ok)
-            });
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT d.rel_path, d.\"key\", d.kind, d.status, d.title, ed.entry_kind, \
+             (SELECT json_extract(pc.facts_json, '$.entry_archived') \
+              FROM parse_cache pc \
+              WHERE pc.sha256 = d.sha256 AND pc.rel_path = d.rel_path LIMIT 1) \
+             FROM document d LEFT JOIN entry_doc ed ON ed.rel_path = d.rel_path \
+             WHERE d.rel_path = ?1",
+        )?;
+        let row: Option<Row> = stmt
+            .query_map([rel_path], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })?
+            .next()
+            .transpose()?;
         let fact = row.map(
-            |(rp, key_opt, kind, status, title_opt, entry_kind, archived_opt, key_count)| {
-                let unique_key = key_opt.filter(|_| key_count == 1);
+            |(rp, key_opt, kind, status, title_opt, entry_kind, archived_opt)| {
+                let unique_key =
+                    key_opt.filter(|k| matches!(self.key_index.get(k), Some(KeySlot::Unique(_))));
                 let archived = archived_opt.is_some_and(|n| n != 0);
                 let coll = self.collections.get_for_rel_path(&rp);
                 build_doc_fact_with_coll(
@@ -429,85 +438,21 @@ impl<'a> LocalDocCache<'a> {
                 )
             },
         );
-        if let Some(ref f) = fact {
-            if f.has_key {
-                self.by_unique_key.insert(f.key.clone(), Some(f.clone()));
-            }
-        }
         self.by_rel_path.insert(rel_path.to_owned(), fact.clone());
-        fact
+        Ok(fact)
     }
 
-    fn by_unique_key(&mut self, key: &str) -> Option<DocFact> {
-        if let Some(cached) = self.by_unique_key.get(key) {
-            return cached.clone();
-        }
-        type Row = (
-            String,
-            Option<String>,
-            String,
-            String,
-            Option<String>,
-            Option<String>,
-            Option<i64>,
-        );
-        let rows: Vec<Row> = self
-            .conn
-            .prepare_cached(
-                "SELECT d.rel_path, d.\"key\", d.kind, d.status, d.title, ed.entry_kind, \
-                 (SELECT json_extract(pc.facts_json, '$.entry_archived') \
-                  FROM parse_cache pc \
-                  WHERE pc.sha256 = d.sha256 AND pc.rel_path = d.rel_path LIMIT 1) \
-                 FROM document d LEFT JOIN entry_doc ed ON ed.rel_path = d.rel_path \
-                 WHERE d.\"key\" = ?1",
-            )
-            .ok()
-            .and_then(|mut stmt| {
-                stmt.query_map([key], |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                    ))
-                })
-                .ok()
-                .and_then(|iter| iter.collect::<rusqlite::Result<Vec<_>>>().ok())
-            })
-            .unwrap_or_default();
-        let fact = if rows.len() == 1 {
-            let (rp, key_opt, kind, status, title_opt, entry_kind, archived_opt) =
-                rows.into_iter().next().expect("checked len == 1");
-            let archived = archived_opt.is_some_and(|n| n != 0);
-            let coll = self.collections.get_for_rel_path(&rp);
-            let f = build_doc_fact_with_coll(
-                rp.clone(),
-                key_opt,
-                title_opt.unwrap_or_default(),
-                kind,
-                status,
-                entry_kind,
-                archived,
-                coll,
-            );
-            self.by_rel_path.insert(rp, Some(f.clone()));
-            Some(f)
-        } else {
-            None
+    fn by_unique_key(&mut self, key: &str) -> rusqlite::Result<Option<DocFact>> {
+        let rel_path = match self.key_index.get(key) {
+            Some(KeySlot::Unique(rp)) => rp.clone(),
+            Some(KeySlot::Shared) | None => return Ok(None),
         };
-        self.by_unique_key.insert(key.to_owned(), fact.clone());
-        fact
+        self.by_rel_path(&rel_path)
     }
 
     fn into_docs_by_key(self) -> BTreeMap<String, DocFact> {
         let mut out = BTreeMap::new();
         for fact in self.by_rel_path.into_values().flatten() {
-            out.insert(fact.key.clone(), fact);
-        }
-        for fact in self.by_unique_key.into_values().flatten() {
             out.insert(fact.key.clone(), fact);
         }
         out
@@ -516,16 +461,18 @@ impl<'a> LocalDocCache<'a> {
 
 /// Query ONLY the local 1-hop typed edges, local reverse `depends_on` DAG (`in_cycle`/`unblocks`),
 /// and peer `DocFact`s needed by `box show` for a single entry `rel_path` from an open `derived.db`
-/// connection. Returns `None` if `rel_path` is not present in `document` or if a SQL query fails
-/// (caller falls back to full `RepoGraph`).
+/// connection. Returns `Ok(None)` if `rel_path` is not present in `document`, and `Err` on any
+/// SQLite error so the caller cleanly falls back to full `RepoGraph`.
 pub fn load_local_entry_snapshot_from_conn(
     root: &Path,
     conn: &rusqlite::Connection,
     rel_path: &str,
     stem_key: &str,
-) -> Option<LocalEntrySnapshot> {
-    let mut cache = LocalDocCache::new(root, conn);
-    let self_doc = cache.by_rel_path(rel_path)?;
+) -> rusqlite::Result<Option<LocalEntrySnapshot>> {
+    let mut cache = LocalDocCache::new(root, conn)?;
+    let Some(self_doc) = cache.by_rel_path(rel_path)? else {
+        return Ok(None);
+    };
     let entry_kg_key = self_doc.key.clone();
 
     type RawEdge = (
@@ -541,9 +488,8 @@ pub fn load_local_entry_snapshot_from_conn(
         Option<String>,
         Option<String>,
     );
-    let query_edges = |sql: &str, param: &str| -> Option<Vec<RawEdge>> {
-        conn.prepare_cached(sql)
-            .ok()?
+    let query_edges = |sql: &str, param: &str| -> rusqlite::Result<Vec<RawEdge>> {
+        conn.prepare_cached(sql)?
             .query_map([param], |r| {
                 Ok((
                     r.get(0)?,
@@ -558,10 +504,8 @@ pub fn load_local_entry_snapshot_from_conn(
                     r.get(9)?,
                     r.get(10)?,
                 ))
-            })
-            .ok()?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .ok()
+            })?
+            .collect()
     };
 
     let raw_own = query_edges(
@@ -605,10 +549,15 @@ pub fn load_local_entry_snapshot_from_conn(
             continue;
         };
         let direction = dir_str.as_deref().and_then(RelationDirection::parse);
+        // Cache every resolved `dst_key` regardless of `target_repo` (a citation qualified with
+        // this repo's own name has `target_repo = Some` and `dst_key = Some`, so `docs_by_key`
+        // must hold it just like the full graph path; apply `target_repo` only to normalization).
+        let cached_dst = match dst_key.as_deref() {
+            Some(dst) => cache.by_unique_key(dst)?.map(|_| dst.to_owned()),
+            None => None,
+        };
         let resolved_dst = if target_repo.is_none() && resolution_kind != "cross_repo" {
-            dst_key
-                .as_deref()
-                .and_then(|dst| cache.by_unique_key(dst).map(|_| dst.to_owned()))
+            cached_dst
         } else {
             None
         };
@@ -681,7 +630,7 @@ pub fn load_local_entry_snapshot_from_conn(
             continue;
         };
         let src_key = cache
-            .by_rel_path(&src_rel_path)
+            .by_rel_path(&src_rel_path)?
             .map_or(src_rel_path, |d| d.key);
         let direction = dir_str.as_deref().and_then(RelationDirection::parse);
         match direction.unwrap_or(RelationDirection::Forward) {
@@ -710,9 +659,10 @@ pub fn load_local_entry_snapshot_from_conn(
         let dst_doc = if dst_key == &entry_kg_key {
             Some(self_doc.clone())
         } else {
-            cache
-                .by_unique_key(dst_key)
-                .or_else(|| cache.by_rel_path(dst_key))
+            match cache.by_unique_key(dst_key)? {
+                Some(doc) => Some(doc),
+                None => cache.by_rel_path(dst_key)?,
+            }
         };
         match dst_doc {
             Some(doc) => {
@@ -741,10 +691,10 @@ pub fn load_local_entry_snapshot_from_conn(
         if e.canonical_rel.as_deref() != Some("depends_on") {
             continue;
         }
-        let resolved_ok = e
-            .dst_key
-            .as_deref()
-            .is_some_and(|dst| cache.by_unique_key(dst).is_some());
+        let resolved_ok = match e.dst_key.as_deref() {
+            Some(dst) => cache.by_unique_key(dst)?.is_some(),
+            None => false,
+        };
         if resolved_ok {
             continue;
         }
@@ -770,10 +720,11 @@ pub fn load_local_entry_snapshot_from_conn(
         if src_key == &entry_kg_key {
             dag_state.in_cycle = true;
         } else if visited_dependents.insert(src_key.clone()) {
-            if let Some(d) = cache
-                .by_unique_key(src_key)
-                .or_else(|| cache.by_rel_path(src_key))
-            {
+            let doc = match cache.by_unique_key(src_key)? {
+                Some(d) => Some(d),
+                None => cache.by_rel_path(src_key)?,
+            };
+            if let Some(d) = doc {
                 queue.push_back(d);
             }
         }
@@ -782,35 +733,37 @@ pub fn load_local_entry_snapshot_from_conn(
     while let Some(curr) = queue.pop_front() {
         let mut prev_docs: Vec<DocFact> = Vec::new();
         if curr.has_key {
-            if let Ok(mut stmt) = conn.prepare_cached(
+            let mut stmt = conn.prepare_cached(
                 "SELECT src_rel_path FROM edge \
                  WHERE dst_key = ?1 AND canonical_rel = 'depends_on' \
                    AND origin IN ('body_rel', 'frontmatter_ref') \
                    AND target_repo IS NULL AND kind != 'cross_repo' \
                    AND (direction IS NULL OR direction IN ('forward', 'symmetric'))",
-            ) {
-                if let Ok(rows) = stmt.query_map([curr.key.as_str()], |r| r.get::<_, String>(0)) {
-                    for src_rp in rows.flatten() {
-                        if let Some(d) = cache.by_rel_path(&src_rp) {
-                            prev_docs.push(d);
-                        }
-                    }
+            )?;
+            let src_paths: Vec<String> = stmt
+                .query_map([curr.key.as_str()], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for src_rp in src_paths {
+                if let Some(d) = cache.by_rel_path(&src_rp)? {
+                    prev_docs.push(d);
                 }
             }
         }
-        if let Ok(mut stmt) = conn.prepare_cached(
-            "SELECT dst_key FROM edge \
-             WHERE src_rel_path = ?1 AND canonical_rel = 'depends_on' \
-               AND origin IN ('body_rel', 'frontmatter_ref') \
-               AND target_repo IS NULL AND kind != 'cross_repo' \
-               AND dst_key IS NOT NULL \
-               AND direction IN ('inverse', 'symmetric')",
-        ) {
-            if let Ok(rows) = stmt.query_map([curr.rel_path.as_str()], |r| r.get::<_, String>(0)) {
-                for dst_k in rows.flatten() {
-                    if let Some(d) = cache.by_unique_key(&dst_k) {
-                        prev_docs.push(d);
-                    }
+        {
+            let mut stmt = conn.prepare_cached(
+                "SELECT dst_key FROM edge \
+                 WHERE src_rel_path = ?1 AND canonical_rel = 'depends_on' \
+                   AND origin IN ('body_rel', 'frontmatter_ref') \
+                   AND target_repo IS NULL AND kind != 'cross_repo' \
+                   AND dst_key IS NOT NULL \
+                   AND direction IN ('inverse', 'symmetric')",
+            )?;
+            let dst_keys: Vec<String> = stmt
+                .query_map([curr.rel_path.as_str()], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for dst_k in dst_keys {
+                if let Some(d) = cache.by_unique_key(&dst_k)? {
+                    prev_docs.push(d);
                 }
             }
         }
@@ -849,7 +802,8 @@ pub fn load_local_entry_snapshot_from_conn(
     dag_state.ready = open_unclaimed && dag_state.dependencies_satisfied();
 
     // Check whether any inverse `Supports` / `Implemented by` edge points to this entry's stem
-    // key (covers both resolved unique keys and ambiguous shared-stem entries).
+    // key (covers resolved unique keys, shared-stem entries, and unresolved token citations like
+    // `**Supports:** [[self:Z-9]]` where `dst_key IS NULL` even when `self_doc.has_key == true`).
     let has_resolved_inverse_foundation = local_norm_edges.iter().any(|(rel, src, dst)| {
         src == &entry_kg_key
             && dst != &entry_kg_key
@@ -857,7 +811,7 @@ pub fn load_local_entry_snapshot_from_conn(
     });
     let has_inverse_foundation_edge = if has_resolved_inverse_foundation {
         true
-    } else if !self_doc.has_key {
+    } else {
         conn.prepare_cached(
             "SELECT 1 FROM edge \
              WHERE origin IN ('body_rel', 'frontmatter_ref') AND kind != 'malformed' \
@@ -865,20 +819,14 @@ pub fn load_local_entry_snapshot_from_conn(
                AND direction = 'inverse' \
                AND canonical_rel IN ('rests_on', 'implements') \
              LIMIT 1",
-        )
-        .ok()
-        .and_then(|mut stmt| {
-            stmt.query_map([stem_key], |_| Ok(true))
-                .ok()
-                .and_then(|mut rows| rows.next())
-                .and_then(Result::ok)
-        })
+        )?
+        .query_map([stem_key], |_| Ok(true))?
+        .next()
+        .transpose()?
         .unwrap_or(false)
-    } else {
-        false
     };
 
-    Some(LocalEntrySnapshot {
+    Ok(Some(LocalEntrySnapshot {
         entry_kg_key,
         self_doc,
         docs_by_key,
@@ -886,7 +834,7 @@ pub fn load_local_entry_snapshot_from_conn(
         own_typed_edges,
         dag_state,
         has_inverse_foundation_edge,
-    })
+    }))
 }
 
 fn try_from_derived(

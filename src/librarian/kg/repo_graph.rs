@@ -68,6 +68,13 @@ impl RepoGraph {
             .get_or_init(|| evaluate_work_dag(self.input(), self.derived()))
     }
 
+    /// Execute a read-only closure against the derived SQLite index of this checkout, reusing the
+    /// same `IndexReads` handle that `input()` / `incoming_relations()` share so a fallback never
+    /// opens the index twice.
+    pub(crate) fn read_index<T>(&self, f: impl Fn(&Connection) -> Option<T>) -> Option<T> {
+        self.index.read(f)
+    }
+
     /// The inverse (`Supports`, `Implemented by`) and symmetric (`Conflicts with`, `Contradicts`,
     /// `Excludes`) typed relations of the repository, sorted: from the derived index, else from a
     /// lenient read of each file of `listed`, the repository's markdown (see

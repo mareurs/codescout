@@ -20,7 +20,6 @@ use super::not_done;
 use super::topics::{declares_topics, topic_counts};
 use crate::cli::hot_view::{not_shown, one_line, Outcome};
 use crate::error::RecoverableError;
-use crate::librarian::derived::index_reads::IndexReads;
 use crate::librarian::kg::datalog::{evaluate_kg, evaluate_work_dag, DagItemState, WorkDag};
 use crate::librarian::kg::find_rank::{
     contains_phrase_or_compound, phrase_variants, rank_lexical_hits, rerank_meaning_hits,
@@ -2079,120 +2078,54 @@ fn has_own_forward_foundation_rel(
     })
 }
 
-fn inspect_show_edges<'r>(
-    root: &'r Path,
-    loaded: &LoadedCollection,
-    row: &Row<'_>,
-    file_text: &str,
-    direct_anchor_reasons: &[timeline::Reason],
-    get_hasher: &dyn Fn() -> &'r timeline::load::WorktreeHasher<'r>,
-    path_base: Option<&Path>,
-) -> ShowEdges {
-    let schema = &loaded.node().schema;
-    let mut dummy_breakdown = NonReadyBreakdown::default();
-    if path_base.is_some() {
-        return ShowEdges {
-            ready: classify_row_readiness(schema, row, None, None, &mut dummy_breakdown),
-            ..ShowEdges::default()
-        };
-    }
-
-    let overlay_ctx = crate::librarian::kg::overlay::OverlayContext::from_env();
-    let overlay_claimed =
-        crate::librarian::kg::overlay::active_claimed_keys_readonly(root, &overlay_ctx);
-
-    if let Some(fast) = inspect_show_edges_from_index(
-        root,
-        loaded,
-        row,
-        file_text,
-        direct_anchor_reasons,
-        get_hasher,
-        &overlay_ctx,
-        &overlay_claimed,
-    ) {
-        return fast;
-    }
-
-    inspect_show_edges_full(
-        root,
-        loaded,
-        row,
-        get_hasher,
-        &overlay_ctx,
-        &overlay_claimed,
-    )
+struct ShowEdgeInputs<'a> {
+    entry_kg_key: &'a str,
+    docs_by_key: BTreeMap<&'a str, &'a crate::librarian::kg::datalog::DocFact>,
+    norm_edges: Vec<(&'a str, &'a str, &'a str)>,
+    own_typed_edges: Vec<&'a crate::librarian::kg::datalog::EdgeFact>,
+    dag_state: Option<&'a DagItemState>,
+    suspect: Vec<String>,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn inspect_show_edges_from_index<'r>(
-    root: &'r Path,
-    loaded: &LoadedCollection,
+fn doc_is_conflict_active(d: &crate::librarian::kg::datalog::DocFact) -> bool {
+    let active = d.live || (d.is_judged && !d.archived && timeline::is_in_force_status(&d.status));
+    active && !matches!(d.status.as_str(), "proposed" | "draft")
+}
+
+fn assemble_show_edges(
+    root: &Path,
+    schema: &crate::librarian::lifecycle::schema::CollectionSchema,
     row: &Row<'_>,
-    file_text: &str,
-    direct_anchor_reasons: &[timeline::Reason],
-    get_hasher: &dyn Fn() -> &'r timeline::load::WorktreeHasher<'r>,
+    inputs: ShowEdgeInputs<'_>,
     overlay_ctx: &crate::librarian::kg::overlay::OverlayContext,
     overlay_claimed: &BTreeSet<String>,
-) -> Option<ShowEdges> {
-    let index = IndexReads::new(root);
-    let schema = &loaded.node().schema;
-    let stem_key = row.node.key.as_str();
-    let own_has_forward_foundation = has_own_forward_foundation_rel(file_text, &row.node.key);
-
-    let (snap, suspect_doc_set): (LocalEntrySnapshot, Option<timeline::load::DocSet>) = index
-        .read(|conn| {
-            let snap =
-                load_local_entry_snapshot_from_conn(root, conn, &row.node.rel_path, stem_key)?;
-            let has_foundation_edge = snap.local_norm_edges.iter().any(|(rel, src, dst)| {
-                src == &snap.entry_kg_key
-                    && dst != &snap.entry_kg_key
-                    && matches!(rel.as_str(), "rests_on" | "implements")
-            });
-            let should_assess_suspect = !row.node.archived
-                && (row_is_settled_normative(schema, row)
-                    || (row.live && (!row.node.meta.anchors.is_empty() || has_foundation_edge)));
-            let needs_foundation_closure = should_assess_suspect
-                && (has_foundation_edge
-                    || own_has_forward_foundation
-                    || snap.has_inverse_foundation_edge);
-            let doc_set = if needs_foundation_closure {
-                timeline::load::load_for_entry_from_conn(root, conn, &row.node.rel_path).ok()
-            } else {
-                None
-            };
-            Some((snap, doc_set))
-        })?;
-
-    let entry_kg_key = snap.entry_kg_key.as_str();
-    let docs_by_key = &snap.docs_by_key;
-    let display_peer_key = |kg_key: &str| display_peer_key_of(docs_by_key.get(kg_key), kg_key);
+) -> ShowEdges {
+    let entry_kg_key = inputs.entry_kg_key;
+    let docs_by_key = &inputs.docs_by_key;
+    let display_peer_key =
+        |kg_key: &str| display_peer_key_of(docs_by_key.get(kg_key).copied(), kg_key);
 
     let mut outgoing = Vec::new();
     let mut incoming = Vec::new();
-    let mut has_foundation_edge = false;
 
-    for (rel, src, dst) in &snap.local_norm_edges {
+    for &(rel, src, dst) in &inputs.norm_edges {
         if rel == "cites" || src == dst {
             continue;
         }
         let sym = is_symmetric_show_rel(rel);
         if src == entry_kg_key {
-            if matches!(rel.as_str(), "rests_on" | "implements") {
-                has_foundation_edge = true;
-            }
-            let dst_doc = docs_by_key.get(dst.as_str());
+            let dst_doc = docs_by_key.get(dst).copied();
             outgoing.push(ShowEdgeLink {
-                rel: rel.clone(),
+                rel: rel.to_owned(),
                 peer: display_peer_key(dst),
                 status: dst_doc.map_or_else(|| "missing".to_owned(), |d| d.status.clone()),
                 collection: dst_doc.and_then(|d| d.collection.clone()),
                 symmetric: sym,
             });
         } else if dst == entry_kg_key && !sym {
-            let src_doc = docs_by_key.get(src.as_str());
+            let src_doc = docs_by_key.get(src).copied();
             incoming.push(ShowEdgeLink {
-                rel: rel.clone(),
+                rel: rel.to_owned(),
                 peer: display_peer_key(src),
                 status: src_doc.map_or_else(|| "missing".to_owned(), |d| d.status.clone()),
                 collection: src_doc.and_then(|d| d.collection.clone()),
@@ -2201,7 +2134,10 @@ fn inspect_show_edges_from_index<'r>(
         }
     }
 
-    for e in &snap.own_typed_edges {
+    // Also include unresolved/missing or cross-repo typed relations written on this entry,
+    // routing `RelationDirection::Inverse` (e.g. `**Blocks:** [[missing-task]]` -> `depends_on`
+    // inverse) into `incoming` rather than `outgoing`.
+    for e in inputs.own_typed_edges {
         if e.dst_key
             .as_deref()
             .is_some_and(|dst| docs_by_key.contains_key(dst))
@@ -2253,258 +2189,20 @@ fn inspect_show_edges_from_index<'r>(
     let ready = classify_row_readiness_with_state(
         schema,
         row,
-        Some(&snap.dag_state),
+        inputs.dag_state,
         Some(overlay_claimed),
         &mut dummy_breakdown,
     );
-    let has_dependencies = snap.dag_state.has_dependencies;
-    let in_cycle = snap.dag_state.in_cycle;
-    let unblocks = snap.dag_state.unblocks;
+    let has_dependencies = inputs.dag_state.is_some_and(|s| s.has_dependencies);
+    let in_cycle = inputs.dag_state.is_some_and(|s| s.in_cycle);
+    let unblocks = inputs.dag_state.map_or(0, |s| s.unblocks);
     let status_of = |k: &str| -> String {
         docs_by_key
             .get(k)
             .map_or_else(|| "missing".to_owned(), |d| d.status.clone())
     };
-    let mut waiting_on: Vec<(String, String)> = snap
+    let mut waiting_on: Vec<(String, String)> = inputs
         .dag_state
-        .waiting_on
-        .iter()
-        .map(|k| (display_peer_key(k), status_of(k)))
-        .chain(
-            snap.dag_state
-                .broken_dependencies
-                .iter()
-                .map(|k| (display_peer_key(k), "missing".to_owned())),
-        )
-        .collect();
-    waiting_on.sort();
-    waiting_on.dedup();
-
-    let dependency_abandoned: Vec<(String, String)> = snap
-        .dag_state
-        .dependency_abandoned
-        .iter()
-        .map(|k| (display_peer_key(k), status_of(k)))
-        .collect();
-
-    // Active conflicts matching `datalog::check_active_conflicts` directly from 1-hop
-    // `conflicts_with` edges.
-    let doc_is_conflict_active = |d: &crate::librarian::kg::datalog::DocFact| -> bool {
-        let active =
-            d.live || (d.is_judged && !d.archived && timeline::is_in_force_status(&d.status));
-        active && !matches!(d.status.as_str(), "proposed" | "draft")
-    };
-    let mut conflicts: Vec<(String, String)> = Vec::new();
-    if doc_is_conflict_active(&snap.self_doc) {
-        for (rel, src, dst) in &snap.local_norm_edges {
-            if rel != "conflicts_with" || src != entry_kg_key || dst == entry_kg_key {
-                continue;
-            }
-            if let Some(peer_doc) = docs_by_key.get(dst.as_str()) {
-                if doc_is_conflict_active(peer_doc) {
-                    let disp = display_peer_key(dst);
-                    if !conflicts.iter().any(|(k, _)| k == &disp) {
-                        conflicts.push((disp, peer_doc.status.clone()));
-                    }
-                }
-            }
-        }
-    }
-    conflicts.sort();
-
-    let should_assess_suspect = !row.node.archived
-        && (row_is_settled_normative(schema, row)
-            || (row.live && (!row.node.meta.anchors.is_empty() || has_foundation_edge)));
-    let suspect = if !should_assess_suspect {
-        Vec::new()
-    } else if let Some(set) = suspect_doc_set {
-        if let Some(doc) = set.docs.get(&row.node.rel_path) {
-            let hasher = get_hasher();
-            match timeline::assess(&set, doc, &|target| hasher.hash(target)) {
-                timeline::State::Suspect(reasons) => {
-                    reasons.into_iter().map(|r| r.to_string()).collect()
-                }
-                _ => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        }
-    } else if !has_foundation_edge
-        && !own_has_forward_foundation
-        && !snap.has_inverse_foundation_edge
-    {
-        // No foundation edges: `timeline::assess` depends only on this entry's own anchors,
-        // which were already hashed once for `metadata.anchors_changed`.
-        direct_anchor_reasons
-            .iter()
-            .map(ToString::to_string)
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let my_anchors: Vec<String> = row
-        .node
-        .meta
-        .anchors
-        .iter()
-        .map(|a| a.target.to_string())
-        .collect();
-    let empty_rel_targets = BTreeSet::new();
-    let peer_activity = crate::librarian::kg::overlay::query_peer_activity_readonly(
-        root,
-        &crate::librarian::kg::overlay::PeerActivityQuery {
-            self_key: row.node.key.as_str(),
-            anchors: &my_anchors,
-            rel_targets: &empty_rel_targets,
-        },
-        overlay_ctx,
-    );
-
-    Some(ShowEdges {
-        outgoing,
-        incoming,
-        has_dependencies,
-        ready,
-        in_cycle,
-        unblocks,
-        waiting_on,
-        dependency_abandoned,
-        conflicts,
-        suspect,
-        peer_activity,
-    })
-}
-
-fn inspect_show_edges_full<'r>(
-    root: &'r Path,
-    loaded: &LoadedCollection,
-    row: &Row<'_>,
-    get_hasher: &dyn Fn() -> &'r timeline::load::WorktreeHasher<'r>,
-    overlay_ctx: &crate::librarian::kg::overlay::OverlayContext,
-    overlay_claimed: &BTreeSet<String>,
-) -> ShowEdges {
-    let schema = &loaded.node().schema;
-    let mut dummy_breakdown = NonReadyBreakdown::default();
-
-    let graph = RepoGraph::new(root);
-    let (kg, derived, dag) = (graph.input(), graph.derived(), graph.work_dag());
-    let docs_by_key: BTreeMap<&str, &crate::librarian::kg::datalog::DocFact> =
-        kg.docs.iter().map(|d| (d.key.as_str(), d)).collect();
-    let entry_kg_key = kg
-        .docs
-        .iter()
-        .find(|d| d.rel_path == row.node.rel_path)
-        .map_or(row.node.key.as_str(), |d| d.key.as_str());
-    let display_peer_key =
-        |kg_key: &str| display_peer_key_of(docs_by_key.get(kg_key).copied(), kg_key);
-
-    let mut outgoing = Vec::new();
-    let mut incoming = Vec::new();
-    let mut has_foundation_edge = false;
-
-    for (rel, src, dst) in derived.norm_edges.iter() {
-        if rel == "cites" || src == dst {
-            continue;
-        }
-        let sym = is_symmetric_show_rel(rel);
-        if src == entry_kg_key {
-            if matches!(rel.as_str(), "rests_on" | "implements") {
-                has_foundation_edge = true;
-            }
-            let dst_doc = docs_by_key.get(dst.as_str()).copied();
-            outgoing.push(ShowEdgeLink {
-                rel: rel.clone(),
-                peer: display_peer_key(dst),
-                status: dst_doc.map_or_else(|| "missing".to_owned(), |d| d.status.clone()),
-                collection: dst_doc.and_then(|d| d.collection.clone()),
-                symmetric: sym,
-            });
-        } else if dst == entry_kg_key && !sym {
-            let src_doc = docs_by_key.get(src.as_str()).copied();
-            incoming.push(ShowEdgeLink {
-                rel: rel.clone(),
-                peer: display_peer_key(src),
-                status: src_doc.map_or_else(|| "missing".to_owned(), |d| d.status.clone()),
-                collection: src_doc.and_then(|d| d.collection.clone()),
-                symmetric: false,
-            });
-        }
-    }
-
-    // Also include unresolved/missing or cross-repo typed relations written on this entry,
-    // routing `RelationDirection::Inverse` (e.g. `**Blocks:** [[missing-task]]` -> `depends_on`
-    // inverse) into `incoming` rather than `outgoing`.
-    for e in &kg.edges {
-        if e.src_key != entry_kg_key
-            || !matches!(e.origin, EdgeOrigin::BodyRel | EdgeOrigin::FrontmatterRef)
-        {
-            continue;
-        }
-        if e.dst_key
-            .as_deref()
-            .is_some_and(|dst| docs_by_key.contains_key(dst))
-        {
-            continue;
-        }
-        let rel = e
-            .canonical_rel
-            .as_deref()
-            .or(e.written_rel.as_deref())
-            .unwrap_or("relation");
-        if rel == "cites" {
-            continue;
-        }
-        let Some(cited) = e.cited_target() else {
-            continue;
-        };
-        let status = if e.target_repo.is_some() || e.resolution_kind == "cross_repo" {
-            "cross-repo"
-        } else {
-            "missing"
-        };
-        let sym = is_symmetric_show_rel(rel);
-        let is_inverse = !sym && e.direction == Some(RelationDirection::Inverse);
-        if is_inverse {
-            if !incoming.iter().any(|i| i.rel == rel && i.peer == cited) {
-                incoming.push(ShowEdgeLink {
-                    rel: rel.to_owned(),
-                    peer: cited,
-                    status: status.to_owned(),
-                    collection: None,
-                    symmetric: false,
-                });
-            }
-        } else if !outgoing.iter().any(|o| o.rel == rel && o.peer == cited) {
-            outgoing.push(ShowEdgeLink {
-                rel: rel.to_owned(),
-                peer: cited,
-                status: status.to_owned(),
-                collection: None,
-                symmetric: sym,
-            });
-        }
-    }
-    outgoing.sort_by(|a, b| a.rel.cmp(&b.rel).then_with(|| a.peer.cmp(&b.peer)));
-    incoming.sort_by(|a, b| a.rel.cmp(&b.rel).then_with(|| a.peer.cmp(&b.peer)));
-
-    let dag_state = dag.get_for_path_or_key(&row.node.rel_path, row.node.key.as_str());
-    let ready = classify_row_readiness(
-        schema,
-        row,
-        Some(dag),
-        Some(overlay_claimed),
-        &mut dummy_breakdown,
-    );
-    let has_dependencies = dag_state.is_some_and(|s| s.has_dependencies);
-    let in_cycle = dag_state.is_some_and(|s| s.in_cycle);
-    let unblocks = dag_state.map_or(0, |s| s.unblocks);
-    let status_of = |k: &str| -> String {
-        docs_by_key
-            .get(k)
-            .map_or_else(|| "missing".to_owned(), |d| d.status.clone())
-    };
-    let mut waiting_on: Vec<(String, String)> = dag_state
         .map(|s| {
             s.waiting_on
                 .iter()
@@ -2520,7 +2218,8 @@ fn inspect_show_edges_full<'r>(
     waiting_on.sort();
     waiting_on.dedup();
 
-    let dependency_abandoned: Vec<(String, String)> = dag_state
+    let dependency_abandoned: Vec<(String, String)> = inputs
+        .dag_state
         .map(|s| {
             s.dependency_abandoned
                 .iter()
@@ -2529,40 +2228,33 @@ fn inspect_show_edges_full<'r>(
         })
         .unwrap_or_default();
 
+    // Active conflicts matching `datalog::check_active_conflicts` (`a <= b` guard included).
     let mut conflicts: Vec<(String, String)> = Vec::new();
-    for w in &derived.witnesses {
-        if w.rule == "conflict.active_conflict" && w.participants.iter().any(|p| p == entry_kg_key)
-        {
-            for p in &w.participants {
-                if p != entry_kg_key {
-                    let disp = display_peer_key(p);
-                    if !conflicts.iter().any(|(k, _)| k == &disp) {
-                        conflicts.push((disp, status_of(p)));
-                    }
-                }
+    for &(rel, a_key, b_key) in &inputs.norm_edges {
+        if rel != "conflicts_with" || a_key > b_key || a_key == b_key {
+            continue;
+        }
+        let peer_key = if a_key == entry_kg_key {
+            b_key
+        } else if b_key == entry_kg_key {
+            a_key
+        } else {
+            continue;
+        };
+        let (Some(a_doc), Some(b_doc)) = (
+            docs_by_key.get(a_key).copied(),
+            docs_by_key.get(b_key).copied(),
+        ) else {
+            continue;
+        };
+        if doc_is_conflict_active(a_doc) && doc_is_conflict_active(b_doc) {
+            let disp = display_peer_key(peer_key);
+            if !conflicts.iter().any(|(k, _)| k == &disp) {
+                conflicts.push((disp, status_of(peer_key)));
             }
         }
     }
     conflicts.sort();
-
-    // Direct or multi-hop `SUSPECT` reasons from `timeline::assess` when the entry is an in-force
-    // judged entry or a live anchored / foundation-citing entry.
-    let should_assess_suspect = !row.node.archived
-        && (row_is_settled_normative(schema, row)
-            || (row.live && (!row.node.meta.anchors.is_empty() || has_foundation_edge)));
-    let mut suspect: Vec<String> = Vec::new();
-    if should_assess_suspect {
-        if let Ok(set) = timeline::load::load_for_box(&graph, std::slice::from_ref(&loaded.dir)) {
-            if let Some(doc) = set.docs.get(&row.node.rel_path) {
-                let hasher = get_hasher();
-                if let timeline::State::Suspect(reasons) =
-                    timeline::assess(&set, doc, &|target| hasher.hash(target))
-                {
-                    suspect = reasons.into_iter().map(|r| r.to_string()).collect();
-                }
-            }
-        }
-    }
 
     let my_anchors: Vec<String> = row
         .node
@@ -2592,9 +2284,225 @@ fn inspect_show_edges_full<'r>(
         waiting_on,
         dependency_abandoned,
         conflicts,
-        suspect,
+        suspect: inputs.suspect,
         peer_activity,
     }
+}
+
+fn inspect_show_edges<'r>(
+    root: &'r Path,
+    loaded: &LoadedCollection,
+    row: &Row<'_>,
+    file_text: &str,
+    direct_anchor_reasons: &[timeline::Reason],
+    get_hasher: &dyn Fn() -> &'r timeline::load::WorktreeHasher<'r>,
+    path_base: Option<&Path>,
+) -> ShowEdges {
+    let schema = &loaded.node().schema;
+    let mut dummy_breakdown = NonReadyBreakdown::default();
+    if path_base.is_some() {
+        return ShowEdges {
+            ready: classify_row_readiness(schema, row, None, None, &mut dummy_breakdown),
+            ..ShowEdges::default()
+        };
+    }
+
+    let overlay_ctx = crate::librarian::kg::overlay::OverlayContext::from_env();
+    let overlay_claimed =
+        crate::librarian::kg::overlay::active_claimed_keys_readonly(root, &overlay_ctx);
+
+    let graph = RepoGraph::new(root);
+    if let Some(fast) = inspect_show_edges_from_index(
+        &graph,
+        loaded,
+        row,
+        file_text,
+        direct_anchor_reasons,
+        get_hasher,
+        &overlay_ctx,
+        &overlay_claimed,
+    ) {
+        return fast;
+    }
+
+    inspect_show_edges_full(
+        &graph,
+        loaded,
+        row,
+        get_hasher,
+        &overlay_ctx,
+        &overlay_claimed,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inspect_show_edges_from_index<'r>(
+    graph: &RepoGraph,
+    loaded: &LoadedCollection,
+    row: &Row<'_>,
+    file_text: &str,
+    direct_anchor_reasons: &[timeline::Reason],
+    get_hasher: &dyn Fn() -> &'r timeline::load::WorktreeHasher<'r>,
+    overlay_ctx: &crate::librarian::kg::overlay::OverlayContext,
+    overlay_claimed: &BTreeSet<String>,
+) -> Option<ShowEdges> {
+    let root = graph.root();
+    let schema = &loaded.node().schema;
+    let stem_key = row.node.key.as_str();
+    let own_has_forward_foundation = has_own_forward_foundation_rel(file_text, &row.node.key);
+
+    let (snap, should_assess_suspect, needs_foundation_closure, suspect_doc_set): (
+        LocalEntrySnapshot,
+        bool,
+        bool,
+        Option<timeline::load::DocSet>,
+    ) = graph.read_index(|conn| {
+        let snap = load_local_entry_snapshot_from_conn(root, conn, &row.node.rel_path, stem_key)
+            .ok()??;
+        let has_foundation_edge = snap.local_norm_edges.iter().any(|(rel, src, dst)| {
+            src == &snap.entry_kg_key
+                && dst != &snap.entry_kg_key
+                && matches!(rel.as_str(), "rests_on" | "implements")
+        });
+        let should_assess_suspect = !row.node.archived
+            && (row_is_settled_normative(schema, row)
+                || (row.live && (!row.node.meta.anchors.is_empty() || has_foundation_edge)));
+        let needs_foundation_closure = should_assess_suspect
+            && (has_foundation_edge
+                || own_has_forward_foundation
+                || snap.has_inverse_foundation_edge);
+        let doc_set = if needs_foundation_closure {
+            match timeline::load::load_for_entry_from_conn(root, conn, &row.node.rel_path) {
+                Ok(set) => Some(set),
+                Err(timeline::load::EntryLoadError::Sql(_)) => return None,
+                Err(timeline::load::EntryLoadError::Io(_)) => None,
+            }
+        } else {
+            None
+        };
+        Some((
+            snap,
+            should_assess_suspect,
+            needs_foundation_closure,
+            doc_set,
+        ))
+    })?;
+
+    let suspect = if !should_assess_suspect {
+        Vec::new()
+    } else if !needs_foundation_closure {
+        // No foundation edges: `timeline::assess` depends only on this entry's own anchors,
+        // which were already hashed once for `metadata.anchors_changed`.
+        direct_anchor_reasons
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    } else if let Some(set) = suspect_doc_set {
+        if let Some(doc) = set.docs.get(&row.node.rel_path) {
+            let hasher = get_hasher();
+            match timeline::assess(&set, doc, &|target| hasher.hash(target)) {
+                timeline::State::Suspect(reasons) => {
+                    reasons.into_iter().map(|r| r.to_string()).collect()
+                }
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+
+    let inputs = ShowEdgeInputs {
+        entry_kg_key: snap.entry_kg_key.as_str(),
+        docs_by_key: snap
+            .docs_by_key
+            .iter()
+            .map(|(k, v)| (k.as_str(), v))
+            .collect(),
+        norm_edges: snap
+            .local_norm_edges
+            .iter()
+            .map(|(r, s, d)| (r.as_str(), s.as_str(), d.as_str()))
+            .collect(),
+        own_typed_edges: snap.own_typed_edges.iter().collect(),
+        dag_state: Some(&snap.dag_state),
+        suspect,
+    };
+
+    Some(assemble_show_edges(
+        root,
+        schema,
+        row,
+        inputs,
+        overlay_ctx,
+        overlay_claimed,
+    ))
+}
+
+fn inspect_show_edges_full<'r>(
+    graph: &RepoGraph,
+    loaded: &LoadedCollection,
+    row: &Row<'_>,
+    get_hasher: &dyn Fn() -> &'r timeline::load::WorktreeHasher<'r>,
+    overlay_ctx: &crate::librarian::kg::overlay::OverlayContext,
+    overlay_claimed: &BTreeSet<String>,
+) -> ShowEdges {
+    let root = graph.root();
+    let schema = &loaded.node().schema;
+    let (kg, derived, dag) = (graph.input(), graph.derived(), graph.work_dag());
+    let docs_by_key: BTreeMap<&str, &crate::librarian::kg::datalog::DocFact> =
+        kg.docs.iter().map(|d| (d.key.as_str(), d)).collect();
+    let entry_kg_key = kg
+        .docs
+        .iter()
+        .find(|d| d.rel_path == row.node.rel_path)
+        .map_or(row.node.key.as_str(), |d| d.key.as_str());
+
+    let has_foundation_edge = derived.norm_edges.iter().any(|(rel, src, dst)| {
+        src == entry_kg_key
+            && dst != entry_kg_key
+            && matches!(rel.as_str(), "rests_on" | "implements")
+    });
+    let should_assess_suspect = !row.node.archived
+        && (row_is_settled_normative(schema, row)
+            || (row.live && (!row.node.meta.anchors.is_empty() || has_foundation_edge)));
+    let mut suspect: Vec<String> = Vec::new();
+    if should_assess_suspect {
+        if let Ok(set) = timeline::load::load_for_box(graph, std::slice::from_ref(&loaded.dir)) {
+            if let Some(doc) = set.docs.get(&row.node.rel_path) {
+                let hasher = get_hasher();
+                if let timeline::State::Suspect(reasons) =
+                    timeline::assess(&set, doc, &|target| hasher.hash(target))
+                {
+                    suspect = reasons.into_iter().map(|r| r.to_string()).collect();
+                }
+            }
+        }
+    }
+
+    let inputs = ShowEdgeInputs {
+        entry_kg_key,
+        docs_by_key,
+        norm_edges: derived
+            .norm_edges
+            .iter()
+            .filter(|(_, src, dst)| src == entry_kg_key || dst == entry_kg_key)
+            .map(|(r, s, d)| (r.as_str(), s.as_str(), d.as_str()))
+            .collect(),
+        own_typed_edges: kg
+            .edges
+            .iter()
+            .filter(|e| {
+                e.src_key == entry_kg_key
+                    && matches!(e.origin, EdgeOrigin::BodyRel | EdgeOrigin::FrontmatterRef)
+            })
+            .collect(),
+        dag_state: dag.get_for_path_or_key(&row.node.rel_path, row.node.key.as_str()),
+        suspect,
+    };
+
+    assemble_show_edges(root, schema, row, inputs, overlay_ctx, overlay_claimed)
 }
 
 /// What `show` was asked for.
@@ -10302,13 +10210,21 @@ mod tests {
              status_since: 2026-12-10\ncreated: 2026-12-10\n\
              anchors:\n- src/engine.rs#run sha256:{h_v1}\n---\nNo edges, anchored.\n"
         );
-        let support_doc = "---\nentry_kind: task\ntitle: Inverse Support\nstatus: open\n\
-             status_since: 2026-12-11\ncreated: 2026-12-11\n---\n\
-             **Supports:** [[2026-12-12-supported-adr]]\n";
+        let support_doc = format!(
+            "---\nentry_kind: task\ntitle: Inverse Support\nstatus: open\n\
+             status_since: 2026-12-11\ncreated: 2026-12-11\n\
+             anchors:\n- src/engine.rs#run sha256:{h_v1}\n---\n\
+             **Supports:** [[2026-12-12-supported-adr:Z-9]]\n"
+        );
         let supported_adr = "---\nentry_kind: decision\ntitle: Supported ADR\nstatus: accepted\n\
              status_since: 2026-12-12\ncreated: 2026-12-12\n---\nSupported via inverse.\n";
+        let self_repo_qualified =
+            "---\nentry_kind: decision\ntitle: Self Repo Cite\nstatus: accepted\n\
+             status_since: 2026-12-13\ncreated: 2026-12-13\n---\n\
+             **Rests on:** [[codescout/2026-12-01-adr-root]]\n";
 
         let files: Vec<(&str, &str)> = vec![
+            (".codescout/repo.toml", "name = \"codescout\"\n"),
             ("src/engine.rs", engine_v1),
             (
                 "docs/boxes/knowledge/adr/readme.md",
@@ -10331,6 +10247,10 @@ mod tests {
             (
                 "docs/boxes/knowledge/adr/2026-12-12-supported-adr.md",
                 supported_adr,
+            ),
+            (
+                "docs/boxes/knowledge/adr/2026-12-13-self-repo-cite.md",
+                self_repo_qualified,
             ),
             (
                 "docs/boxes/work/tasks/2026-12-03-task-prereq.md",
@@ -10358,13 +10278,14 @@ mod tests {
             ),
             (
                 "docs/boxes/work/tasks/2026-12-11-support-doc.md",
-                support_doc,
+                &support_doc,
             ),
         ];
 
         let (_tmp, root) = opted_in(&files);
-        // Mutate `src/engine.rs` so `adr-root` and `task-isolated` are directly SUSPECT and
-        // `adr-mid` / `task-mid` become transitively SUSPECT.
+        // Mutate `src/engine.rs` so `adr-root`, `task-isolated`, and `support-doc` are directly
+        // SUSPECT and `adr-mid`, `task-mid`, and `supported-adr` (via unresolved inverse token
+        // `[[2026-12-12-supported-adr:Z-9]]`) become transitively SUSPECT.
         std::fs::write(
             root.join("src/engine.rs"),
             "pub fn run() -> u32 {\n    99\n}\n",
@@ -10377,6 +10298,7 @@ mod tests {
             ("knowledge/adr", "2026-12-02-adr-rival"),
             ("knowledge/adr", "2026-12-02-adr-draft-rival"),
             ("knowledge/adr", "2026-12-12-supported-adr"),
+            ("knowledge/adr", "2026-12-13-self-repo-cite"),
             ("work/tasks", "2026-12-03-task-prereq"),
             ("work/tasks", "2026-12-04-task-mid"),
             ("work/tasks", "2026-12-05-task-leaf"),
@@ -10419,8 +10341,9 @@ mod tests {
                 let h = get_hasher();
                 anchor_reasons(&row.node.meta, &|t| h.hash(t))
             };
+            let graph = RepoGraph::new(&root);
             let fast = inspect_show_edges_from_index(
-                &root,
+                &graph,
                 &loaded,
                 row,
                 &file_text,
@@ -10431,7 +10354,7 @@ mod tests {
             )
             .unwrap_or_else(|| panic!("{coll}/{entry}: expected fast index hit"));
             let full = inspect_show_edges_full(
-                &root,
+                &graph,
                 &loaded,
                 row,
                 &get_hasher,
@@ -10456,7 +10379,31 @@ mod tests {
             );
         }
 
-        // Spot-check key multi-hop invariants on the fast path.
+        // Spot-check key multi-hop, B1, and B2 invariants on the fast path.
+        let supported_txt = show(
+            &root,
+            "knowledge/adr",
+            &["2026-12-12-supported-adr".into()],
+            false,
+        )
+        .unwrap()
+        .stdout;
+        assert!(
+            supported_txt.contains("SUSPECT: rests on [[2026-12-11-support-doc]], which is suspect"),
+            "unresolved inverse token [[self:Z-9]] must still propagate SUSPECT on fast path: {supported_txt}"
+        );
+        let self_repo_txt = show(
+            &root,
+            "knowledge/adr",
+            &["2026-12-13-self-repo-cite".into()],
+            false,
+        )
+        .unwrap()
+        .stdout;
+        assert!(
+            !self_repo_txt.contains("(cross-repo)"),
+            "own-repo qualified citation must not be reported as cross-repo: {self_repo_txt}"
+        );
         let prereq_txt = show(
             &root,
             "work/tasks",
@@ -10562,8 +10509,9 @@ mod tests {
         let overlay_claimed =
             crate::librarian::kg::overlay::active_claimed_keys_readonly(&root, &overlay_ctx);
 
+        let graph = RepoGraph::new(&root);
         let fast = inspect_show_edges_from_index(
-            &root,
+            &graph,
             &loaded,
             row,
             &file_text,
@@ -10574,7 +10522,7 @@ mod tests {
         )
         .expect("fast path must hit refreshed in-memory index");
         let full = inspect_show_edges_full(
-            &root,
+            &graph,
             &loaded,
             row,
             &get_hasher,
@@ -10604,6 +10552,73 @@ mod tests {
             snap_codescout(),
             before_db,
             "fast show read must not modify .codescout/ on disk"
+        );
+    }
+
+    #[test]
+    fn show_opens_derived_index_at_most_once_on_fast_path_and_on_fallback() {
+        use crate::librarian::derived::reader::{open_fresh, READONLY_OPENS};
+        use crate::librarian::derived::testkit::opted_in;
+
+        const README: &str = "---\ntitle: ADR\nlifetime: ledger\ntype: decision\n---\nADR.\n";
+        const ENTRY: &str = "---\nentry_kind: decision\ntitle: First\nstatus: accepted\n\
+            status_since: 2026-12-01\ncreated: 2026-12-01\n---\nBody.\n";
+        let (_tmp, root) = opted_in(&[
+            ("docs/boxes/knowledge/adr/readme.md", README),
+            ("docs/boxes/knowledge/adr/2026-12-01-first.md", ENTRY),
+        ]);
+
+        // 1. Fallback when no derived.db exists yet: one open probe, reused by fallback.
+        READONLY_OPENS.with(|n| n.set(0));
+        let out = show(&root, "knowledge/adr", &["2026-12-01-first".into()], true).unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            READONLY_OPENS.with(|n| n.get()),
+            1,
+            "show without derived.db must open the index once"
+        );
+
+        // 2. Fast path with fresh derived.db: one open.
+        drop(open_fresh(&root).unwrap());
+        READONLY_OPENS.with(|n| n.set(0));
+        let out = show(&root, "knowledge/adr", &["2026-12-01-first".into()], true).unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            READONLY_OPENS.with(|n| n.get()),
+            1,
+            "show fast path must open the index once"
+        );
+
+        // 3. Fallback when entry is unindexed in derived.db (gitignored file): fast path returns
+        //    None, fallback reuses the SAME RepoGraph IndexReads handle -> still only 1 open!
+        std::fs::write(
+            root.join(".gitignore"),
+            format!(
+                "{}\ndocs/boxes/knowledge/adr/2026-12-02-unindexed.md\n",
+                crate::librarian::derived::guard::IGNORE_LINE
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("docs/boxes/knowledge/adr/2026-12-02-unindexed.md"),
+            "---\nentry_kind: decision\ntitle: Unindexed\nstatus: accepted\n\
+             status_since: 2026-12-02\ncreated: 2026-12-02\n---\nIgnored.\n",
+        )
+        .unwrap();
+        drop(open_fresh(&root).unwrap());
+        READONLY_OPENS.with(|n| n.set(0));
+        let out = show(
+            &root,
+            "knowledge/adr",
+            &["2026-12-02-unindexed".into()],
+            true,
+        )
+        .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            READONLY_OPENS.with(|n| n.get()),
+            1,
+            "show falling back on an unindexed entry must NOT open the index twice"
         );
     }
 }
