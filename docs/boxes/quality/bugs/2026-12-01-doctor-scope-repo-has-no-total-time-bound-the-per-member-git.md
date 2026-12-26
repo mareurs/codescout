@@ -105,3 +105,7 @@ Checked 2026-12-13 at `76449a978`. The plan half is fixed: `e5272376f` (an ances
 The scan half is not: `src/librarian/tools/doctor.rs` runs the file-grain scans after `read_derived_checks` with no deadline (grep of `timeout`, `Instant::now`, `budget` finds none around them), and `doctor` is still not exempt from the 60 s server timeout.
 
 Measured now, release binary, this machine under other sessions' load: `codescout call librarian '{"action":"doctor","scope":"repo"}'` on 11 worktrees, 12 of 14 members served from a derived index, 2 not opted in, nothing in `not_run`: 15.4 s and 11.7 s, 4.16 MB of report. The 2026-12-01 figure was 39.3 s on 36 checkouts with 6 derived. That is about 1 s per derived member, so 36 derived members would be near 36 to 40 s, under the 60 s guard; this is an extrapolation, not a run. Left: the 15 scans have no bound of their own; a run with most of 36 checkouts opted in was not done. Keep this entry landed until one of those is settled.
+
+## Timing — 2026-12-26
+
+Build `9a374b623`, 10 members, 8 of them derived, `not_run` empty, load average 7 to 10: 45.5 s for the first run and 16.9 s for the second, 2.12 MB of report. The margin under the 60 s tool timeout was 14.5 s in the slow run, so the condition of the decision of 2026-12-08 (less than 10 s) is not met. The scans still have no bound, so the defect in the title is not removed and the entry stays landed.

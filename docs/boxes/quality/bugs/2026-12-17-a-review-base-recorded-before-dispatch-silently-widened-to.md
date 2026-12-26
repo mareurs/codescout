@@ -39,4 +39,6 @@ Three peer sessions committed into `experiments` while my Task 1 ran. `review-pa
 
 Re-checked 2026-12-17 in superpowers 7.1.0 (newest cached): `subagent-driven-development/SKILL.md` line 204 still says "Record BASE (`git rev-parse HEAD`) before dispatching", and lines 248 and 273 still pass that BASE to `scripts/review-package`. No text mentions a shared checkout. The condition of this entry is not met, so the entry stays valid. The skill belongs to the superpowers marketplace, not to this repository.
 
+Measured 2026-12-26 in the Claude Code transcripts since 2026-12-23 12:00: 39 `review-package` calls, 37 of them by one session. That session had loaded the reconnaissance skill with the rule 5 times, and no call used a `<first>^` base: 38 gave a recorded SHA and one a merge base. No range was seen to widen: the 16 ranges with two SHAs that could be read back hold only commits of their own work. So the rule is delivered and not followed, and nothing in this period tested it on a branch that other sessions commit to. The entry stays landed.
+
 **Promoted from:** [[2026-09-02-a-review-base-recorded-before-dispatch-silently-widened-to]]

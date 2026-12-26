@@ -39,9 +39,11 @@ Run `box add` end to end with Git for Windows and `commit: new-entries`.
 
 ## Fix provenance
 
-- **SHA:** `1668e3b278cd17ef3191b0e676c012a2b5b305cb` (`bug/copilot-cli-handshake-and-migration-frictions`)
+- **SHA:** `5887b38bc3a93587eb8cc92ccf1c6e308f9ab2a2` (`experiments`)
 - **patch-id:** `6bbc666500f316d98ecb86aa482bb9df30d65434`
 
 ## Now
 
 Checked 2026-12-11 at `285903ea5`: the fix's test `box_paths_strip_the_windows_verbatim_root_from_write_replies` is in `src/cli/boxes/write.rs`, but it is `#[cfg(windows)]` and was not run on this Linux host. The cited SHA `1668e3b27` is not an ancestor of HEAD, so the change reached HEAD as another commit. Only the end-to-end run on Windows is left.
+
+Checked 2026-12-26: the change is in HEAD as `5887b38bc` (the same patch-id as the SHA cited before; the provenance above is corrected). The end-to-end run on Windows is still not done, and this machine cannot do it, so the entry stays landed.
