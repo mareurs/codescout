@@ -93,15 +93,13 @@ gate_pool_watch() {
     [ -r "$GATE_POOL_LOG_PY" ] && command -v python3 >/dev/null 2>&1 || return 0
     [ -n "${SLOT_DIR:-}" ] && [ -n "${GATE_POOL:-}" ] && [ -n "${GATE_TIER:-}" ] || return 0
     ! command -v setsid >/dev/null 2>&1 || launcher=(setsid)
-    # The lock fd is closed in the child BEFORE python starts: a copy that lived through python's start-up (tens of
-    # milliseconds) showed the slot as held after a short command had ended (tests/gate-slot.sh case Y).
-    if [ -n "${SLOT_FD:-}" ]; then
-        ${launcher[@]+"${launcher[@]}"} python3 -I "$GATE_POOL_LOG_PY" watch --pid "$$" --pool "$GATE_POOL" \
-            --tier "$GATE_TIER" --slot-dir "$SLOT_DIR" --who "${1:-}" </dev/null >/dev/null 2>&1 {SLOT_FD}>&- &
-    else
-        ${launcher[@]+"${launcher[@]}"} python3 -I "$GATE_POOL_LOG_PY" watch --pid "$$" --pool "$GATE_POOL" \
-            --tier "$GATE_TIER" --slot-dir "$SLOT_DIR" --who "${1:-}" </dev/null >/dev/null 2>&1 &
-    fi
+    # The lock fds (the slot's, and the machine turn's) are closed in the child BEFORE python starts: a copy that
+    # lived through python's start-up (tens of milliseconds) showed the slot as held after a short command had
+    # ended (tests/gate-slot.sh case Y).
+    ( [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-
+      [ -z "${GATE_TURN_FD:-}" ] || exec {GATE_TURN_FD}>&-
+      exec ${launcher[@]+"${launcher[@]}"} python3 -I "$GATE_POOL_LOG_PY" watch --pid "$$" --pool "$GATE_POOL" \
+          --tier "$GATE_TIER" --slot-dir "$SLOT_DIR" --who "${1:-}" ) </dev/null >/dev/null 2>&1 &
     disown 2>/dev/null || true
     return 0
 }
@@ -906,6 +904,52 @@ pool_wait_load() {
     return 0
 }
 
+# gate_turn_take <who> — ONE BUILD AT A TIME ON THIS MACHINE, opt-in. With CODESCOUT_GATE_ONE_BUILD=1 (the
+# environment, else that line in ${XDG_CONFIG_HOME:-~/.config}/codescout/gate-pool.env) every unnamed lease, rb.sh and
+# mutation-probe.sh first take `<pool>/turn.lock`, held on GATE_TURN_FD until the run ends. It is not
+# CODESCOUT_GATE_POOL_MAX=1: that bound drops slot 1, the incremental one, and never saw a release build, which has a
+# target dir of its own. 2026-12-26, a laptop with 30 GB of RAM: one rustc of this crate takes up to 6 GB, two builds
+# overlapped in 4.8 of the 21.7 hours that held a lease in two days, and swap was full.
+# The wait is that of a full pool (CODESCOUT_GATE_POOL_WAIT_S, CODESCOUT_GATE_POOL_POLL_S). The holder writes a line
+# into the lock file, and a waiting run prints it. CODESCOUT_GATE_TURN, exported by the holder, lets a script that runs
+# inside the turn pass (a gate.sh under mutation-probe.sh) instead of waiting for its own parent. A NAMED slot is the
+# operator's and takes no turn. Returns 0 to go on, 2 with "nothing was run".
+gate_turn_take() {
+    local who="$1" on="${CODESCOUT_GATE_ONE_BUILD:-}" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}"
+    local pool="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}" lock holder waited=0 rc
+    if [ -z "$on" ] && [ -n "$cfgdir" ] && [ -r "$cfgdir/codescout/gate-pool.env" ]; then
+        on=$(sed -n 's/^CODESCOUT_GATE_ONE_BUILD=//p' "$cfgdir/codescout/gate-pool.env" | tail -n 1)
+    fi
+    case "${on:-0}" in 0) return 0 ;; 1) ;; *)
+        echo "$who: CODESCOUT_GATE_ONE_BUILD must be 1 or 0, got '$on'; nothing was run" >&2
+        return 2 ;;
+    esac
+    lock="$pool/turn.lock"
+    [ "${CODESCOUT_GATE_TURN:-}" != "$lock" ] || return 0
+    pool_wait_load "$who" || return 2
+    mkdir -p "$pool" || return 2
+    # Opened for append: a plain > would empty the holder's line.
+    exec {GATE_TURN_FD}>>"$lock" || return 2
+    while :; do
+        flock -n "$GATE_TURN_FD"; rc=$?
+        [ "$rc" -ne 0 ] || break
+        [ "$rc" -eq 1 ] || { echo "$who: flock failed with exit $rc; nothing was run" >&2; return 2; }
+        holder=$(head -n 1 "$lock" 2>/dev/null)
+        if [ "$waited" -ge "$POOL_WAIT_S" ]; then
+            echo "$who: another build still has this machine's turn after ${waited}s (${holder:-unknown holder}); nothing was run. Run again when it ends (CODESCOUT_GATE_ONE_BUILD)" >&2
+            gate_pool_event turn_refused who="$who" waited_s="$waited" holder="$holder"
+            exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+            return 2
+        fi
+        [ "$waited" -gt 0 ] || echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${POOL_WAIT_S}s for ${holder:-another build}, no slot held" >&2
+        sleep "$POOL_POLL_S"; waited=$((waited + POOL_POLL_S))
+    done
+    printf '%s pid %s in %s since %s\n' "$who" "$$" "$PWD" "$(date '+%H:%M:%S')" > "$lock"
+    export CODESCOUT_GATE_TURN="$lock"
+    [ "$waited" -eq 0 ] || gate_pool_event turn_waited who="$who" waited_s="$waited" holder="$holder"
+    return 0
+}
+
 # lease_gate_target <who> [slot] — lease a cargo target dir and export CARGO_TARGET_DIR. Sets
 # GATE_POOL and GATE_TIER (ram|disk). <slot> is:
 #   (none)   the lowest free RAM slot when the opt-in RAM tier is configured and admitted,
@@ -960,6 +1004,8 @@ lease_gate_target() {
     disk_pool="$GATE_POOL"
     GATE_TIER=disk
     RAM_SKIP=""
+    # The turn comes first: memory is measured when this run may start, not while another build still fills it.
+    [ -n "$slot" ] || gate_turn_take "$who" || return 2
     mem_floor_wait "$who" || return 2
     case "$slot" in
         ram-*)

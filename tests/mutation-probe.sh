@@ -61,6 +61,9 @@ BGPIDS=()
 # the suite can fill a shared tmpfs (bug-fix-session-log:F-175).
 trap 'for p in "${BGPIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done; rm -rf "$WORK"' EXIT
 SID="test-sid-0000"
+# The operator's gate-pool.env must not make a case wait for a real build on this machine; case 30 sets its own.
+export CODESCOUT_GATE_ONE_BUILD=0
+unset CODESCOUT_GATE_TURN
 
 # A throwaway git repo, because the probe resolves its root with `rev-parse` and
 # the isolated path needs a real HEAD to create a worktree from.
@@ -574,6 +577,20 @@ OUT=$(cd "$R" && CODESCOUT_PROBE_POOL_KEEP=two CLAUDE_CODE_SESSION_ID=sid-j time
     --file src/lib.rs --find 'guard();' --replace '' -- true 2>&1); RC=$?
 eq "29 a bad KEEP exits 2" "$RC" "2"
 eq "29 no probe worktree was created" "$(probe_trees "$R")" "0"
+
+# 30. On a machine that builds one thing at a time the probe waits for its turn BEFORE it mutates.
+R=$(newrepo); mkdir -p "$WORK/pool30"
+exec {HELD30}>"$WORK/pool30/turn.lock"; flock -n "$HELD30"
+for mode in "" --shared; do
+    OUT=$(cd "$R" && CODESCOUT_GATE_ONE_BUILD=1 CODESCOUT_GATE_POOL="$WORK/pool30" CODESCOUT_GATE_POOL_WAIT_S=0 \
+        CODESCOUT_GATE_POOL_LOG=off CLAUDE_CODE_SESSION_ID=sid-k timeout 20 "$PROBE" $mode \
+        --file src/lib.rs --find 'guard();' --replace '' -- touch "$WORK/ran30" 2>&1); RC=$?
+    eq "30 a held turn stops the probe ${mode:-isolated}" "$RC" "2"
+    has "30 and it says why ${mode:-isolated}" "$OUT" "CODESCOUT_GATE_ONE_BUILD"
+    eq "30 the command did not run ${mode:-isolated}" "$([ -e "$WORK/ran30" ] && echo ran || echo none)" "none"
+    eq "30 the source is not mutated ${mode:-isolated}" "$(git -C "$R" status --short -- src)" ""
+done
+exec {HELD30}>&-
 
 echo
 echo "mutation-probe: $PASS passed, $FAIL failed"

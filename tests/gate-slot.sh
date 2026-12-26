@@ -205,7 +205,7 @@ run_gate() {
 # so a real ~/.config/codescout/gate-pool.env, an exported knob or a stray tier name cannot move
 # cases A-R off the disk pool. Computed per call: case S exports one on purpose. Fills the array `SCRUB`.
 scrub_ram_env() {
-    SCRUB=(-u XDG_CONFIG_HOME -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT)
+    SCRUB=(-u XDG_CONFIG_HOME -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_GATE_ONE_BUILD -u CODESCOUT_GATE_TURN)
     local v
     while read -r v; do [ -n "$v" ] && SCRUB+=(-u "$v"); done < <(compgen -v CODESCOUT_GATE_RAM_)
 }
@@ -2921,6 +2921,54 @@ eq "AN6 and the message names the knob" "$(grep -c 'CODESCOUT_SLOT_INCR_LIMIT_MB
 # AN7: --slot 1 names the same tree, so it takes the same setting.
 POOL="$WORK/pool-an7"; mkdir -p "$POOL/slot-1"
 eq "AN7 --slot 1 leaves CARGO_INCREMENTAL unset too" "$(an_run an7 -- --slot 1 cargo clean)" "$AN_INC"
+
+echo "AO. CODESCOUT_GATE_ONE_BUILD=1 lets one build run at a time on the machine, and keeps both slots"
+ONE=CODESCOUT_GATE_ONE_BUILD=1; NOWAIT=CODESCOUT_GATE_POOL_WAIT_S=0
+POOL="$WORK/pool-ao1"; mkdir -p "$POOL"
+if hold_lock ao1 "$POOL/turn.lock"; then
+    ai_run ao1a; eq "AO1 off by default: a held turn stops nobody" "$?" "0"
+    ai_run ao1b $ONE $NOWAIT; eq "AO1 a held turn refuses the run" "$?" "2"
+    eq "AO1 and the command did not run" "$(ac_ran ao1b)" "none"
+    eq "AO1 and the refusal names the setting" "$(grep -c 'nothing was run.*CODESCOUT_GATE_ONE_BUILD' "$WORK/out-ao1b")" "1"
+    run_gate ao1c sid-ao1c $ONE $NOWAIT; eq "AO1 gate.sh takes the same turn" "$?" "2"
+    eq "AO1 and ran no lane" "$([ -e "$WORK/seen-ao1c" ] && echo ran || echo none)" "none"
+    ai_run ao1d $ONE $NOWAIT CARGO_TARGET_DIR="$WORK/mine-ao"; eq "AO1 a preset CARGO_TARGET_DIR does not go round it" "$?" "2"
+    run_gate ao1i sid-ao1i $ONE $NOWAIT CARGO_TARGET_DIR="$WORK/mine-ao"; eq "AO1 nor does it for gate.sh" "$?" "2"
+    ac_slot "$POOL/slot-0"
+    run_with ao1e $ONE $NOWAIT bash "$WITH" --slot 0 true; eq "AO1 a named slot takes no turn" "$?" "0"
+    ai_run ao1f $ONE $NOWAIT CODESCOUT_GATE_TURN="$POOL/turn.lock"; eq "AO1 a run inside the turn does not wait for its parent" "$?" "0"
+    ai_run ao1g $ONE $NOWAIT CODESCOUT_GATE_TURN="$WORK/other/turn.lock"; eq "AO1 the turn of another pool is not this one" "$?" "2"
+    mkdir -p "$WORK/home/.config/codescout"
+    printf '# one build\nCODESCOUT_GATE_ONE_BUILD=1\n' > "$WORK/home/.config/codescout/gate-pool.env"
+    ai_run ao1h $NOWAIT; eq "AO1 the line in gate-pool.env turns it on" "$?" "2"
+    ai_run ao1j $NOWAIT CODESCOUT_GATE_ONE_BUILD=0; eq "AO1 and the environment wins over the line" "$?" "0"
+    rm -f "$WORK/home/.config/codescout/gate-pool.env"
+else
+    no "the AO1 holder took the turn" "it never did"
+fi
+rm -f "$WORK/hold-ao1"
+# AO2: a real holder is named to the run that waits, and that run goes on when it ends. The slots differ, so the
+# second run waited for the turn and not for a slot.
+POOL="$WORK/pool-ao2"; : > "$WORK/hold-ao2"
+( run_with ao2a $ONE bash "$WITH" sh -c ': > "$1"; while [ -e "$2" ]; do sleep 0.1; done' _ "$WORK/in-ao2" "$WORK/hold-ao2" ) & PIDS+=("$!")
+if wait_for "$WORK/in-ao2"; then
+    ( run_with ao2b $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c ': > "$1"' _ "$WORK/ran-ao2b"; echo "$?" > "$WORK/rc-ao2b" ) & PIDS+=("$!")
+    for _ in $(seq 1 100); do grep -q 'one build at a time' "$WORK/out-ao2b" 2>/dev/null && break; sleep 0.1; done
+    eq "AO2 the waiting run names the holder" "$(grep -c 'one build at a time.*with-slot.sh pid [0-9]* in .*, no slot held' "$WORK/out-ao2b")" "1"
+    eq "AO2 and has not run" "$([ -e "$WORK/ran-ao2b" ] && echo ran || echo none)" "none"
+    eq "AO2 and opened no slot" "$([ -e "$POOL/slot-1.lock" ] && echo made || echo none)" "none"
+    rm -f "$WORK/hold-ao2"; wait_for "$WORK/rc-ao2b"
+    eq "AO2 it runs when the holder ends" "$(cat "$WORK/rc-ao2b" 2>/dev/null)" "0"
+else
+    no "the AO2 holder started" "it never did"; rm -f "$WORK/hold-ao2"
+fi
+# AO3: the pool log's watcher outlives nothing: right after a run the turn is free. With the log ON, unlike above.
+POOL="$WORK/pool-ao3"
+ai_run ao3a $ONE $NOWAIT CODESCOUT_GATE_POOL_LOG="$WORK/log-ao3"; ai_run ao3b $ONE $NOWAIT CODESCOUT_GATE_POOL_LOG="$WORK/log-ao3"
+eq "AO3 the turn is free as soon as the run ends" "$?" "0"
+eq "AO3 a --lib run still gets the incremental slot 1" "$(an_run ao3c $ONE -- cargo test --lib)" "$AN_INC"
+ai_run ao3d CODESCOUT_GATE_ONE_BUILD=yes; eq "AO3 any other value is refused" "$?" "2"
+eq "AO3 and the message names the knob" "$(grep -c 'CODESCOUT_GATE_ONE_BUILD must be 1 or 0' "$WORK/out-ao3d")" "1"
 
 echo
 echo "  $PASS passed, $FAIL failed"

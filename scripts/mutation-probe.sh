@@ -158,6 +158,10 @@ MARKER_DIR="$ROOT/.codescout/mutations"
 MARKER="$MARKER_DIR/$(publish_principal_root "$SID").json"
 mkdir -p "$MARKER_DIR"
 
+# Before the mutation is applied, so a run that waits for the machine's turn mutates nothing meanwhile.
+. "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
+gate_turn_take mutation-probe || exit 2
+
 if [ "$SHARED" -eq 1 ]; then
     TREE="$ROOT"; MODE="shared"
 else
@@ -166,7 +170,6 @@ else
     # docs/issues/archive/2026-09-24-mutation-probe-worktrees-are-never-reclaimed.md) and gave two
     # concurrent runs from one session the same tree. The lease is scripts/gate.sh's, shared
     # through scripts/slot-pool.sh, which says why it is held without `flock -o`.
-    . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
     POOL="${ROOT}.worktrees"
     slot_lease "$POOL" mutation-slot- mutation-probe || exit 2
     TREE="$SLOT_DIR"; MODE="isolated"
