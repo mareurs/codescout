@@ -785,6 +785,55 @@ mod tests {
         assert!(record_file(&t, "dead-1").exists(), "the records stay");
     }
 
+    // mutation: `pending::read` or `pending::sweep_at` passes a no-op readme checker to
+    // `verdict_of`; views then miss the stuck entries and `sweep_at` takes the write lock.
+    #[tokio::test]
+    async fn pending_read_and_sweep_treat_entries_with_untracked_readme_as_stuck() {
+        let t = repo();
+        short_lock_wait(&t);
+        let readme = "docs/boxes/l/l/readme.md";
+        let b = "docs/boxes/l/l/b.md";
+        t.g(&["rm", "-q", "--cached", readme]);
+        t.g(&["commit", "-q", "-m", "untrack collection readme"]);
+        write_as(&t, "dead-1", A, Some("a\n"), 1);
+        write_as(&t, "dead-1", b, Some("b\n"), 2);
+
+        let view = read(t.repo.path());
+        assert_eq!(view.stuck.len(), 2, "{view:?}");
+        assert_eq!(view.stuck[0].0, A);
+        assert_eq!(view.stuck[1].0, b);
+        for (_, why) in &view.stuck {
+            assert!(
+                why.contains(readme) && why.contains("is not committed; commit it first"),
+                "{why}"
+            );
+        }
+
+        // While the write lock is held, `sweep_at` sees only stuck chains and takes no lock.
+        let lock = crate::cli::write_lock::take_at(
+            t.repo.path(),
+            Duration::from_secs(1),
+            "the test holds the lock",
+        )
+        .await
+        .unwrap();
+        let before = commits(&t);
+        let lines = sweep_at(t.repo.path(), None, later()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(commits(&t), before);
+        assert!(record_file(&t, "dead-1").exists(), "the records stay");
+        drop(lock);
+
+        // Once the readme is committed, views clear and the dead-session sweep commits both.
+        t.g(&["add", "--", readme]);
+        t.g(&["commit", "-q", "-m", "commit readme", "--", readme]);
+        assert!(read(t.repo.path()).stuck.is_empty());
+        let after_readme = commits(&t);
+        let lines = sweep_at(t.repo.path(), None, later()).await;
+        assert_eq!(commits(&t), after_readme + 1, "{lines:?}");
+        assert!(!record_file(&t, "dead-1").exists());
+    }
+
     #[tokio::test]
     async fn a_dead_sessions_held_chain_takes_no_lock_and_keeps_its_records() {
         let t = repo();
