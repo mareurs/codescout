@@ -37,3 +37,22 @@ The lease keeps the two-slot limit and logs the duration in `~/.local/state/code
 - What does work: `systemd-run --user --scope --slice=background.slice` (CPUWeight 30) gave 3.04 s and 0.88 s, then 3.12 s and 0.84 s. Two costs: systemd-run dropped an inherited fd in a test, so it must wrap the script before the slot lease, or the lock is lost; and the build leaves the cgroup of its session, so stopping the session service (KillMode=control-group) no longer ends the build. Not built; the operator has not decided on it.
 - Test cap in the sibling project whose Node suites run beside these builds: merged there on 2026-12-26 (5ffb534e): its test script lets one whole suite run at a time on the machine.
 - `gate.sh` refusing a branch's own work in a linked worktree: merged on 2026-12-26 (baf5e6b62); `CODESCOUT_GATE_BRANCH=1` runs it anyway.
+
+## Pilot results (2026-12-26, `agy:9bb52739-139c-415c-b94d-93334dcc2d2c`, worktree `.worktrees/box-edit-show`, branch `fix/box-edit-show` merged at `34faeaa2c`)
+
+Command used for every run:
+`uptime && time scripts/with-slot.sh env -u CARGO_INCREMENTAL CARGO_TARGET_DIR=$HOME/.cache/codescout-incr-pilot cargo test --lib -- <filter>`
+
+| Run | Scope | `uptime` at start | Slot wait | Cargo `Finished` | Total `real` | `user` / `sys` | Outcome |
+|---|---|---|---|---|---|---|---|
+| Run 0 (Cold) | Cold tree after Fix 1 (`scratch.rs`) | `03:33:26 ... load: 23.29, 19.85, 20.44` | 140s | ~`15m 50s` | `18m13.974s` | `17m3.99s` / `3m1.40s` | 114 passed (`3.83s`) |
+| Run 1a (err) | Multi-file (`hydrate.rs`, `load.rs`, `read.rs`) | `03:59:04 ... load: 13.27, 11.04, 13.05` | 190s | *(test typo)* | `5m2.611s` | `1m26.00s` / `0m23.31s` | exit 101 |
+| Run 1 (Incr) | Multi-file (`hydrate.rs`, `load.rs`, `read.rs`) | `04:05:03 ... load: 7.70, 9.10, 11.61` | 190s | ~`3m 08s` | `6m23.342s` | `3m46.39s` / `0m51.11s` | 138 passed (`5.37s`) |
+| Run 2a (err) | Single-file leaf (`scratch.rs`) | `04:14:19 ... load: 3.94, 5.57, 8.68` | 570s | *(test assert)* | `10m50.475s` | `0m27.91s` / `0m34.00s` | exit 101 |
+| Run 2 (Incr) | Single-file leaf (`scratch.rs`) | `04:29:01 ... load: 2.15, 7.75, 10.20` | 0s | **`1m 43s`** | `1m47.974s` | `2m49.22s` / `0m34.32s` | 115 passed (`3.01s`) |
+| Run 3 (Incr) | Single-file leaf (`read.rs` + `read_door`) | `04:32:18 ... load: 6.58, 7.66, 9.73` | 180s | **`1m 48s`** | `5m3.436s` | `2m46.66s` / `0m39.99s` | 140 passed (`5.42s`) |
+| Run 4 (Incr) | 5-file Opus fixes (`repo_graph.rs`, `hydrate.rs`, `load.rs`, `read.rs`, `scratch.rs`) | `05:11:39 ... load: 6.15, 5.34, 5.82` | 1180s | **`2m 30s`** | `23m26.912s` | `4m14.37s` / `1m27.55s` | 257 passed (`6.59s`) |
+| Run 5 (Incr) | Single-file leaf (`scratch.rs` I5 fix) | `05:40:06 ... load: 14.16, 9.02, 6.37` | 250s | **`1m 26s`** | `6m1.943s` | `2m23.57s` / `0m47.02s` | 116 passed (`4.18s`) |
+
+- **Disk footprint (`du -sh ~/.cache/codescout-incr-pilot`):** `6.6G`–`6.8G` across 6 builds (removed after pilot).
+- **Verdict against decision rule:** All 3 single-file leaf rebuilds finished in **`1m 26s` – `1m 48s`** (well under the ~2 min threshold, vs 230 s–324 s non-incremental baseline); 3–5-file core edits took `2m 30s` – `3m 08s`. **Approach A clears the <2 min criterion for typical single-file iterations** and merits a short design for one incremental slot. Note that slot-queue waits (140 s–1180 s) dominated wall time on 6 of 8 runs.
