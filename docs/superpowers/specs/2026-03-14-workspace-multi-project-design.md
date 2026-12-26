@@ -10,7 +10,7 @@
 
 codescout assumes one project root per server instance. Every tool inherits this through
 `require_project_root()` → single `ActiveProject`. This breaks down for multilanguage
-repositories like `backend-kotlin` which contains:
+repositories like `edproj-backend` which contains:
 
 | Language | Files | Purpose | Root |
 |----------|-------|---------|------|
@@ -41,7 +41,7 @@ activated on first file touch.
 
 ```
 Workspace (repo root)
-├── Project "backend-kotlin" (kotlin)     ← activated (focused)
+├── Project "edproj-backend" (kotlin)     ← activated (focused)
 ├── Project "mcp-server" (typescript)     ← dormant
 ├── Project "python-services" (python)    ← dormant
 └── ... N more services                   ← dormant
@@ -132,9 +132,9 @@ requirements.txt    → Python (only if no pyproject.toml sibling)
 - Skip nested manifests within same-language parent projects (e.g., `node_modules/`)
 - Project ID derived from directory name; collisions resolved by appending relative path
 
-**Applied to `backend-kotlin`:**
+**Applied to `edproj-backend`:**
 ```
-./build.gradle.kts              → Project "backend-kotlin" (kotlin)
+./build.gradle.kts              → Project "edproj-backend" (kotlin)
 ./mcp-server/package.json       → Project "mcp-server" (typescript)
 ./python-services/requirements.txt → Project "python-services" (python)
 ```
@@ -144,7 +144,7 @@ project definitions, and declare `depends_on` relationships (informational, for 
 
 ```toml
 [workspace]
-name = "backend-kotlin"
+name = "edproj-backend"
 discovery_max_depth = 3          # configurable walk depth (default 3)
 
 [resources]
@@ -157,7 +157,7 @@ exclude_projects = ["node_modules", "build"]
 id = "mcp-server"
 root = "mcp-server"
 languages = ["typescript"]
-depends_on = ["backend-kotlin"]  # list of project IDs
+depends_on = ["edproj-backend"]  # list of project IDs
 ```
 
 **`depends_on` schema**: A list of project IDs. Purely informational — rendered in the system

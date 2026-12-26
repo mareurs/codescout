@@ -148,15 +148,15 @@ umbrellas, 15 paths — checked on the Linux host at `9cbe4002`:
 |---|---|---|---|---|
 | codescout | 9 fixtures | 53 | 0 | no ignore rule; nothing generated lands there |
 | `~/personal` | `personal` | 10 | 0 | structural allow-list (see Fix) |
-| mirela/backend-kotlin | 5 | 27 | 0 | all content tracked |
+| edproj/edproj-backend | 5 | 27 | 0 | all content tracked |
 | eudis | 13 | 0 | 0 | blanket `.codescout/` |
 | wingman | 8 | 0 | 0 | blanket `.codescout/` |
 | claude-plugins | `buddy`, `mcp-server` | 0 | 0 | blanket `.codescout/` |
-| mirela/eduplanner-site | `optaplanner` | 0 | 0 | the directory is **empty** |
+| edproj/edproj-site | `optaplanner` | 0 | 0 | the directory is **empty** |
 
 No `projects/` tree at all: `prompt-engineering`, `llm-proxy`, `RAG-reranker`,
-`smart-promoter`, `claude-code`, `mirela/deployment`, `eduplanner-mobile`,
-`eduplanner-ui`. Not git repos (container directories): `mirela`, `southpole`,
+`smart-promoter`, `claude-code`, `edproj/deployment`, `edproj-mobile`,
+`edproj-ui`. Not git repos (container directories): `edproj`, `client`,
 `invest-europe`. Dead registry entry: `code-explorer` points at a path that no longer
 exists.
 
@@ -172,8 +172,8 @@ the baseline.
 
 - `claude-plugins/.codescout/projects/mcp-server/` — no `mcp-server` directory exists in
   that repo. Empty.
-- `mirela/eduplanner-site/.codescout/projects/optaplanner/` — `optaplanner` is a
-  **sibling** at `mirela/optaplanner`, not a child. Empty.
+- `edproj/edproj-site/.codescout/projects/optaplanner/` — `optaplanner` is a
+  **sibling** at `edproj/optaplanner`, not a child. Empty.
 
 Git cannot see an empty directory. That, not the absence of the mechanism, is why this
 host looks clean.

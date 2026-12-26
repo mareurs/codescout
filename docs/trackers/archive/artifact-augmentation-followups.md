@@ -14,7 +14,7 @@ Tracks enhancements to the `artifact_augmentation` feature shipped on `feat/arti
 
 The v1 feature added: `prompt + params` per artifact, RFC 7396 merge, gather sources (`git_log`, `artifacts`, `observations`, `file`, `grep`), refresh cycle (`artifact_refresh` → synthesize → `artifact_update` → `artifact_refresh_commit`), `kind: tracker` priority sort + `[LIVE]` header in `librarian_context`.
 
-Followup work below comes from the 2026-05-01 cross-project tracker pattern research (codescout, MRV-poc, backend-kotlin) — see commit/research notes for the full matrix of manual-vs-AI tracker patterns.
+Followup work below comes from the 2026-05-01 cross-project tracker pattern research (codescout, report-poc, edproj-backend) — see commit/research notes for the full matrix of manual-vs-AI tracker patterns.
 
 ### 2026-05-01 — v1 augmentation merged to experiments
 Merge commit `3765e1b`: 18 files, +2092 lines. 267 lib tests passing.
@@ -338,7 +338,7 @@ Keep the **N most recent** sections (top of file = newest). Trim by scanning for
 ### Why
 `artifact_augment(merge=true, params={...})` is RFC 7396 merge-patch. When the augmentation has a `params_schema`, `merge_params()` validates and rejects violations (AA-3). But when **no `params_schema` is set** — the common case for hand-authored trackers — merge accepts **any** top-level key silently: an unknown or mistyped key is stored verbatim as a dead no-op the augmentation never applies. Arrays also replace wholesale (RFC 7396), so an agent intending an entry-grain array edit who passes a helper key gets neither an error nor an effect.
 
-**Observed 2026-07-05** in a downstream project (MRV-poc `retrieval-experiments` tracker; augmentation had no `params_schema`): prior sessions tried to prepend to the `recent_experiments[]` array by passing sibling keys `recent_experiments_prepend` / `recent_experiments_pending_prepend`, and to patch other collections via `open_blockers_add` / `ship_gate_3_supersedes`. **None applied** — the target arrays never changed; four dead keys accumulated holding 3 stranded experiment entries + a ship-gate note + a blocker. The failure is fully silent: no warning, no error, and the call returns `"ok"`. Recovery required manually spotting the stray keys, rescuing their contents into the real arrays, and nulling the dead keys.
+**Observed 2026-07-05** in a downstream project (report-poc `retrieval-experiments` tracker; augmentation had no `params_schema`): prior sessions tried to prepend to the `recent_experiments[]` array by passing sibling keys `recent_experiments_prepend` / `recent_experiments_pending_prepend`, and to patch other collections via `open_blockers_add` / `ship_gate_3_supersedes`. **None applied** — the target arrays never changed; four dead keys accumulated holding 3 stranded experiment entries + a ship-gate note + a blocker. The failure is fully silent: no warning, no error, and the call returns `"ok"`. Recovery required manually spotting the stray keys, rescuing their contents into the real arrays, and nulling the dead keys.
 
 ### Shape (proposal)
 On `artifact_augment(merge=true)` / `artifact_update_params`, when a top-level params key in the patch is **new** (absent from current params) AND not declared in `params_schema` (or no schema exists), emit a non-blocking `param_warnings: ["new top-level key 'X' — merge-patch stores it verbatim and never applies it; to change an array replace it wholesale under its exact key, use null to delete"]`. Opt-in strict mode (a `params_schema` with `additionalProperties:false`, or a `reject_unknown_params=true` flag) upgrades the warning to a hard `RecoverableError` naming the key. Merge semantics stay RFC-7396-correct; this only restores discoverability of the foot-gun.
@@ -353,7 +353,7 @@ On `artifact_augment(merge=true)` / `artifact_update_params`, when a top-level p
 
 ### 2026-05-01 — initiative kicked off
 - v1 feature complete on `feat/artifact-augmentation`
-- Cross-project tracker research done (codescout / MRV-poc / backend-kotlin)
+- Cross-project tracker research done (codescout / report-poc / edproj-backend)
 - Brainstorm produced 5-phase roadmap; this tracker created
 - Phase 1 (`render_template` + `params_schema`) selected as next pull
 

@@ -105,8 +105,8 @@ silent live-data leak where it did).
 ### Real-named projects, by point count
 
 ```
-    29  MRV-poc            17  eduplanner-ui       7  extended-crawler
-    21  backend-kotlin      10  advisory-proposal…  7  prompt-engineering
+    29  report-poc            17  edproj-ui       7  extended-crawler
+    21  edproj-backend      10  advisory-proposal…  7  prompt-engineering
     18  codescout            9  code-explorer       7  ie-pal-engine
                              8  workspace-mcp       7  manger-agent
 ```
@@ -214,7 +214,7 @@ so the set removed is exactly the set enumerated, with a size-band assertion gua
 against an empty or runaway selection.
 
 After: `tmp-keyed projects: 0`, and all **25** real-named projects retain byte-identical
-counts (MRV-poc 29, codescout 24, backend-kotlin 21, eduplanner-ui 17,
+counts (report-poc 29, codescout 24, edproj-backend 21, edproj-ui 17,
 prompt-engineering 11, …). A live `memory(action="recall")` returns results normally.
 
 ### CORRECTION — neither "debris" point was debris

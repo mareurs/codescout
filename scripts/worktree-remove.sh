@@ -62,6 +62,9 @@
 #   use (LspManager::get_or_start replaces a client that is not alive). The same process under a server
 #   that is not an ancestor (a peer's), or under a mux, stays `other`. Without `--stop` the occupancy
 #   warning gains two lines when a row is `lsp`.
+#   A server can run under a launcher: `codescout start`, and `codescout start --launched-by` as its
+#   child. Both are a `codescout` that is not a mux, so neither is ever stopped. For an `lsp` the
+#   server that counts is the child: an older one that the launcher still keeps is not an ancestor.
 #   A `child` is a process that would be `other` by its command line but descends from a
 #   holder of a stoppable kind: a cold build's C compiler chain (`make`, `cc`, `cc1`, `as`,
 #   `sh configure`) runs under the `cargo` that runs a build script, and ends with it. It is

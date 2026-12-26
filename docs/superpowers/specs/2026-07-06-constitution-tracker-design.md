@@ -24,7 +24,7 @@ The two designs are independent otherwise and can ship in either order.
 
 ## Motivation
 
-`backend-kotlin`'s `solver-invariants` tracker is a good reference for *data shape*: a
+`edproj-backend`'s `solver-invariants` tracker is a good reference for *data shape*: a
 librarian augmented artifact with tagged, filterable entries (`params.invariants`,
 `entry_collection: "invariants"`) plus full prose per entry in the body. But its
 context-conditional injection — "read this before touching solver constraint code" —
@@ -156,7 +156,7 @@ degrades to "no injection," never to "everything blocked."
 ## Non-goals for this round
 
 - No UI/dashboard for constitution rules.
-- No auto-migration of `backend-kotlin`'s existing `solver-invariants` tracker into the
+- No auto-migration of `edproj-backend`'s existing `solver-invariants` tracker into the
   new `constitution` archetype — a candidate follow-up once this proves out here.
 - No "should"-tier (advisory-only) constitution entries.
 

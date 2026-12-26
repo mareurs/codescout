@@ -16,7 +16,7 @@ kind: bug
 members, so codescout's tree-sitter symbol tree is missing every nested class and its methods.
 Any `edit_code` op that relies on AST-confirmed symbol boundaries (notably `action="insert"
 position="after"`, and `replace`) then fails for those symbols with a **misleading** "AST parse
-failed" error, even though the file is valid Kotlin. Surfaced in `backend-kotlin` adding a test
+failed" error, even though the file is valid Kotlin. Surfaced in `edproj-backend` adding a test
 inside a `@Nested inner class`.
 
 ## Symptom (Effect)
@@ -45,7 +45,7 @@ class Outer {
 3. A *flat* `@Test`/`fun` directly in a top-level class → **succeeds**.
 Trigger is **nested-class membership**, not backticks, `=` in names, or the `inner`/`@Nested`
 keywords (all ruled out by variants). Real-world repro:
-`…/backend-kotlin/.worktrees/weekly-pattern/ktor-server/src/test/kotlin/edu/planner/solver/services/stage1/PinnedLessonManagerImplTest.kt`
+`…/edproj-backend/.worktrees/weekly-pattern/ktor-server/src/test/kotlin/edu/planner/solver/services/stage1/PinnedLessonManagerImplTest.kt`
 (`@Nested inner class ConvertToPinnedStage1LessonsTests` + its `@Test` methods).
 
 ## Environment
@@ -118,4 +118,4 @@ The `do_insert` "AST parse failed" hint is unchanged — the [[todo-tool-misbeha
 - `src/ast/parser.rs` `extract_kotlin_symbols` (L874) + `extract_kotlin_class_members` (L1026, nested arm ~L1117).
 - `src/tools/symbol/edit_code.rs::do_insert` (L710, refusal at L743); `src/symbol/edit.rs::ast_confirmed_end_line` (L159); `src/symbol/query.rs::find_ast_end_line_in` (L364) + `collect_ast_candidates` (L409).
 - Related: `docs/issues/2026-05-29-edit-code-kotlin-stale-lsp-range.md` (same edit_code/AST-vs-LSP family).
-- Surfaced in `backend-kotlin` worktree session; usage.db rows 3893/3894.
+- Surfaced in `edproj-backend` worktree session; usage.db rows 3893/3894.

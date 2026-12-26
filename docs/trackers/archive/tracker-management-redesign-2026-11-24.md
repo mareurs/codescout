@@ -21,40 +21,40 @@ external service, render-from-registry, lifecycle automation. Requirements marke
 
 ## Survey evidence
 
-### 2026-07-17 — four-vantage survey (codescout, backend-kotlin, MRV-poc live + frozen clone, global catalog)
+### 2026-07-17 — four-vantage survey (codescout, edproj-backend, report-poc live + frozen clone, global catalog)
 
 **Scale.** ~20 repos hold trackers in the shared catalog (`~/.local/share/librarian/catalog.db`).
-Top holders: MRV-poc 100 trackers / 0 kind=bug (per-tracker-ledger regime), codescout 80 trackers +
-194 bugs, backend-kotlin 80 + 108, eduplanner-ui 16, long tail of ~15 more repos. Three distinct
+Top holders: report-poc 100 trackers / 0 kind=bug (per-tracker-ledger regime), codescout 80 trackers +
+194 bugs, edproj-backend 80 + 108, edproj-ui 16, long tail of ~15 more repos. Three distinct
 regimes coexist: per-file bugs + session logs (codescout), canonical-per-topic + hygiene sweeps
-(backend-kotlin), per-tracker ledgers + machine registries (MRV-poc).
+(edproj-backend), per-tracker ledgers + machine registries (report-poc).
 
 **Drift mechanisms (ranked by evidence strength):**
 
-1. **Params-vs-body divergence** — MRV `reviewer-ui-bugs`: params track 2 bugs, body has 74
+1. **Params-vs-body divergence** — report-poc `reviewer-ui-bugs`: params track 2 bugs, body has 74
    BUG entries; `ingestion-defects`: params fossilized as `.issues`/`.issues_extra`/`.issues_extra2`
    (merge foot-gun), synced 05-23 vs body 06-07. The "params win" rule masks the drift. Counter-cases
    `corpus-gaps` and `uat-acceptance-findings` were same-day synced and clean → drift correlates with
    sync discipline, not tooling.
 2. **Fix-then-forget on every pull-based surface** — refresh cycle has never run anywhere
    (`refresh_count=0` on 21/23 augmented trackers ecosystem-wide); 106 (codescout) + 26
-   (backend-kotlin) closed bugs unarchived; index files (README / CLAUDE.md tracker tables) lag disk
+   (edproj-backend) closed bugs unarchived; index files (README / CLAUDE.md tracker tables) lag disk
    everywhere; `librarian(doctor)` never scheduled → 181 violations accreted.
-3. **Vocabulary fragmentation** — bug `fixed` (codescout) vs `closed` (backend-kotlin); tracker
+3. **Vocabulary fragmentation** — bug `fixed` (codescout) vs `closed` (edproj-backend); tracker
    status `open` (off-vocab); 9 manual rel types where ~4 concepts exist; 52–66 `kind=unknown` rows
    per repo.
-4. **Path-based identity** (`id = sha256(abs_path)`) — MRV frozen clone = whole-repo uncataloged
+4. **Path-based identity** (`id = sha256(abs_path)`) — report-poc frozen clone = whole-repo uncataloged
    shadow; worktree rows leaked into catalog; 179 dead `missing_file` rows; every CLAUDE.md carries
    move-orphaning warnings as process compensation for a storage-layer decision.
-5. **Index-file drift recurs after repair** — MRV repaired its CLAUDE.md index 10→26 rows in six
+5. **Index-file drift recurs after repair** — report-poc repaired its CLAUDE.md index 10→26 rows in six
    weeks, already ~12 files behind again.
 
 **Connection tiers (consistent across repos):**
 
 - Dense **prose entry-citation webs** — the real knowledge structure (851 F-N mentions in
-  backend-kotlin trackers; MRV's RI/II/BUG/GFI lattice with 48–75 cross-mentions per file).
-- Thin **deliberate typed-edge layer** that works where used: backend-kotlin gantt cluster
-  (`tracks`/`implements`/`supersedes`, 15 edges), MRV July data-readiness family (12 edges) — both
+  edproj-backend trackers; report-poc's RI/II/BUG/GFI lattice with 48–75 cross-mentions per file).
+- Thin **deliberate typed-edge layer** that works where used: edproj-backend gantt cluster
+  (`tracks`/`implements`/`supersedes`, 15 edges), report-poc July data-readiness family (12 edges) — both
   created *during* focused work streams, not retroactively.
 - **Zero cross-repo edges anywhere** (umbrella link_scan: 1,072 artifacts, `cross_repo: 0`)
   despite two umbrellas and a documented `<repo>:<ID>` convention.
@@ -63,11 +63,11 @@ regimes coexist: per-file bugs + session logs (codescout), canonical-per-topic +
   params-buried entries invisible to prose scan) — ~29% loss.
 
 **Session-log decay (the dominant zombie class):** codescout 13 active-dir session logs, 6
-untouched 4–5 weeks; backend-kotlin's May zombies and README-missing trackers are mostly session
-logs; MRV's index-missing files likewise. Root cause: the terminal state ("work stream wrapped")
+untouched 4–5 weeks; edproj-backend's May zombies and README-missing trackers are mostly session
+logs; report-poc's index-missing files likewise. Root cause: the terminal state ("work stream wrapped")
 has no detectable event — streams fizzle, nobody fires the archive step. Existing but unused
 primitives: `append_mode + history_cap` (built-in history trimming, shrink-guard-exempt), the
-tracker-hygiene skill (never run in codescout), backend-kotlin [[codescout-hygiene:HY-2]] finding ("staleness keeps
+tracker-hygiene skill (never run in codescout), edproj-backend [[codescout-hygiene:HY-2]] finding ("staleness keeps
 re-deferring — model as distinct state").
 
 **Bugs filed from the survey (out-of-scope for this design):**
@@ -93,13 +93,13 @@ namespaces (every session log has an F-1) are the direct cause of the 248 ambigu
 Cheapest viable form: prefix-qualified IDs (`<tracker-slug>:F-1` or unique prefixes like TMR-N).
 
 ```params-entry
-{"decided":"2026-07-17","evidence_refs":"link_scan: 248 ambiguous (avg ~10 candidates, max 20 for F-1), 372 dangling; entry webs are entry-to-entry (851 F-N mentions in backend-kotlin)","status":"accepted","title":"Entries, not files, are the graph nodes — with globally unique entry IDs"}
+{"decided":"2026-07-17","evidence_refs":"link_scan: 248 ambiguous (avg ~10 candidates, max 20 for F-1), 372 dangling; entry webs are entry-to-entry (851 F-N mentions in edproj-backend)","status":"accepted","title":"Entries, not files, are the graph nodes — with globally unique entry IDs"}
 ```
 
 ### TMR-2 — single write path per fact
-The only zero-drift mechanism observed in the fleet is MRV's `registry.json → rendered RI-NNN.md`
+The only zero-drift mechanism observed in the fleet is report-poc's `registry.json → rendered RI-NNN.md`
 pipeline: markdown as view, not store. Where dual-write must remain, per-entry atomic appends
-(`append_entry`) beat whole-array merges — the synced-vs-drifted MRV pair is the controlled
+(`append_entry`) beat whole-array merges — the synced-vs-drifted report-poc pair is the controlled
 comparison.
 
 **Decision 2026-07-17 — accepted in the weak form:** per-entry atomic appends (`append_entry`)
@@ -108,7 +108,7 @@ and stays the target for registry-style ledgers, but is not mandated fleet-wide.
 if registries keep proving out, the strong form can be promoted later via a new TMR row.
 
 ```params-entry
-{"decided":"2026-07-17","evidence_refs":"MRV reviewer-ui-bugs 74-vs-2 params/body drift; ingestion-defects key proliferation; RI/SI registry.json render pipeline = zero observed drift","status":"accepted","title":"Single write path per fact — WEAK FORM accepted: per-entry atomic appends required; render-from-store encouraged per kind, not mandated"}
+{"decided":"2026-07-17","evidence_refs":"report-poc reviewer-ui-bugs 74-vs-2 params/body drift; ingestion-defects key proliferation; RI/SI registry.json render pipeline = zero observed drift","status":"accepted","title":"Single write path per fact — WEAK FORM accepted: per-entry atomic appends required; render-from-store encouraged per kind, not mandated"}
 ```
 
 ### TMR-3 — push-based maintenance
@@ -128,7 +128,7 @@ move-orphaning, dead rows. Stable IDs + path-as-mutable-attribute inverts the fa
 mandate for the current catalog.
 
 ```params-entry
-{"decided":"2026-07-17","evidence_refs":"id=sha256(abs_path): MRV shadow-clone whole-repo invisibility, worktree leakage rows, 179 dead catalog rows, move-orphaning","status":"accepted","title":"Artifact identity decoupled from filesystem path; dead references get a lifecycle (tombstone/missing_since) — binding on new design, not a retrofit mandate"}
+{"decided":"2026-07-17","evidence_refs":"id=sha256(abs_path): report-poc shadow-clone whole-repo invisibility, worktree leakage rows, 179 dead catalog rows, move-orphaning","status":"accepted","title":"Artifact identity decoupled from filesystem path; dead references get a lifecycle (tombstone/missing_since) — binding on new design, not a retrofit mandate"}
 ```
 
 ### TMR-5 — enforced vocabularies
@@ -149,7 +149,7 @@ topic-file commits) → hygiene-gated distill (promote validated W-N, rehome ope
 body to outcomes digest → archive. Ledgers: per-entry close events. Registries: render-sync check.
 
 ```params-entry
-{"decided":"2026-07-17","evidence_refs":"6/13 codescout session logs untouched 4-5 weeks yet active; backend-kotlin HY-2 'staleness keeps re-deferring'; session logs = dominant zombie class in all 3 repos","status":"accepted","title":"Per-kind lifecycle policies, not just statuses — session logs decay (TTL + distill-then-archive), ledgers close per-entry, registries render-sync"}
+{"decided":"2026-07-17","evidence_refs":"6/13 codescout session logs untouched 4-5 weeks yet active; edproj-backend HY-2 'staleness keeps re-deferring'; session logs = dominant zombie class in all 3 repos","status":"accepted","title":"Per-kind lifecycle policies, not just statuses — session logs decay (TTL + distill-then-archive), ledgers close per-entry, registries render-sync"}
 ```
 
 ### TMR-7 — write-time edge capture
@@ -157,7 +157,7 @@ Healthy graphs were built during work, by hand, with intent. Scanner derivation 
 should be the repair path, not the primary. E.g. `append_entry` accepting a `cites` field.
 
 ```params-entry
-{"decided":"2026-07-17","evidence_refs":"healthiest graphs (backend-kotlin gantt cluster, MRV July family) were created during work streams; retroactive scan loses 29% of citations","status":"accepted","title":"Edges captured at write time (e.g. append_entry accepts cites); scanner derivation demoted to repair/backfill only"}
+{"decided":"2026-07-17","evidence_refs":"healthiest graphs (edproj-backend gantt cluster, report-poc July family) were created during work streams; retroactive scan loses 29% of citations","status":"accepted","title":"Edges captured at write time (e.g. append_entry accepts cites); scanner derivation demoted to repair/backfill only"}
 ```
 
 ## Candidate directions
@@ -184,7 +184,7 @@ Stage-1 plan: `docs/plans/archive/2026-07-17-tracker-lifecycle-stage1-plan.md` (
 - Cross-repo edges: why did zero materialize despite conventions — missing tooling, or missing
   need? (Survey couldn't distinguish.)
 - ~~Who arbitrates vocabulary (TMR-5)?~~ Resolved 2026-07-17: fleet-wide core + declared per-repo extensions.
-- Live MRV checkout is outside every umbrella visible from codescout — should the redesign define
+- Live report-poc checkout is outside every umbrella visible from codescout — should the redesign define
   fleet-wide scope explicitly?
 
 ## History
@@ -206,8 +206,8 @@ All seven now constrain any candidate direction; next step is the direction deci
 (catalog-native entry graph vs external service vs minimal lifecycle path).
 
 ### 2026-07-17 — created from multi-repo survey
-Four-vantage survey (this session): codescout local audit, explore subagents at backend-kotlin,
-mrv-vertex-probe (frozen clone), and live MRV-poc; global catalog SQL audit. Seeded TMR-1..TMR-7
+Four-vantage survey (this session): codescout local audit, explore subagents at edproj-backend,
+report-vertex-probe (frozen clone), and live report-poc; global catalog SQL audit. Seeded TMR-1..TMR-7
 as `proposed`. Three codescout bugs filed as side-findings.
 
 ### 2026-07-17 — Stage-2 implemented (TMR-1 + TMR-7 landed)

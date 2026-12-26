@@ -19,7 +19,7 @@ that sits between the YAML frontmatter's closing `---` and the visible body cont
 is raised; the caller sees a normal-looking `success` envelope with an empty `body`.
 
 ## Symptom (Effect)
-`artifact(get, id="690f130645515497", start_line=1, end_line=1)` on backend-kotlin's
+`artifact(get, id="690f130645515497", start_line=1, end_line=1)` on edproj-backend's
 solver-invariants tracker returned:
 ```json
 { "body": "", "body_meta": { "line_count": 0, "source_line_count": 573, "start_line": 1, "end_line": 1 } }
@@ -36,14 +36,14 @@ Git commit: `a7b2f839ec86d71ef31921ed649ce08df8979fb6` (branch `experiments`).
 3. Pre-fix: `body: ""`, `body_meta.line_count: 0`. Expected: `body: "L1"`, `line_count: 1`.
 
 Confirmed independently against 6+ historical occurrences in
-`/home/marius/work/mirela/backend-kotlin/.codescout/usage.db` (`tool_calls` rows,
+`/home/marius/work/edproj/edproj-backend/.codescout/usage.db` (`tool_calls` rows,
 2026-07-01 → 2026-07-09) and 1 in codescout's own `usage.db`, all showing the same
 `read_file(json_path="$.body") → "0 lines"` signature downstream of an
 `artifact(get, start_line/end_line or heading)` call without `full=true`.
 
 ## Environment
 codescout MCP server, Rust, `src/librarian/tools/get.rs`. Reproduced against both
-backend-kotlin (`docs/trackers/solver-invariants.md`, artifact id `690f130645515497`)
+edproj-backend (`docs/trackers/solver-invariants.md`, artifact id `690f130645515497`)
 and a throwaway scratch artifact in codescout itself. Not transport- or OS-specific.
 
 ## Root cause
@@ -104,7 +104,7 @@ itself is untouched to avoid blast radius on `update.rs`/`create.rs`/`indexer.rs
 - Full existing suite re-run clean: `cargo test --lib` → 2959 passed, 0 failed, 6 ignored
   (unrelated). `cargo clippy --lib -- -D warnings` clean.
 - Live-verified post-`cargo rb` + `/mcp` reconnect against the original failing case
-  (backend-kotlin's `690f130645515497`, `start_line=1, end_line=1` on a live scratch
+  (edproj-backend's `690f130645515497`, `start_line=1, end_line=1` on a live scratch
   artifact) — now returns `body: "L1"`, `line_count: 1`.
 
 ## Workarounds
@@ -120,6 +120,6 @@ any refactor of `frontmatter::parse` call sites.
 - Sibling bug: `docs/issues/2026-07-09-artifact-get-heading-exact-match-only.md` (found
   in the same investigation, same file).
 - `docs/trackers/tool-usage-patterns.md` (T-N entry pending) — cross-repo usage.db
-  evidence (backend-kotlin + codescout `.codescout/usage.db`).
+  evidence (edproj-backend + codescout `.codescout/usage.db`).
 - Existing regression test that unknowingly worked around this bug:
   `librarian::tools::get::tests::line_slice_returns_requested_range`.

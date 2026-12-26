@@ -19,10 +19,10 @@ When a write is refused because the project was activated read-only, the refusal
 No roster class fits without forcing it. The defect is a refusal that discards the input it refused, so the remedy costs a full resend. That is a cost of recovery, not a wrong gate decision, and the roster has no class for it.
 
 ## Symptom (Effect)
-The agent in `backend-kotlin` wrote a large Gantt-recipe payload with `create_file`. The server answered:
+The agent in `edproj-backend` wrote a large Gantt-recipe payload with `create_file`. The server answered:
 
 ```
-Error: File writes are disabled: the active project is /home/marius/work/mirela/backend-kotlin and it was activated read-only. To write somewhere else without disturbing it, pass workspace='<absolute path of the project you meant>' on this call — every mutating tool takes it, and it resolves the project per-call. To lift the block here instead, call workspace(action='activate', path="/home/marius/work/mirela/backend-kotlin", read_only=false) — but that is process-wide: ...
+Error: File writes are disabled: the active project is /home/marius/work/edproj/edproj-backend and it was activated read-only. To write somewhere else without disturbing it, pass workspace='<absolute path of the project you meant>' on this call — every mutating tool takes it, and it resolves the project per-call. To lift the block here instead, call workspace(action='activate', path="/home/marius/work/edproj/edproj-backend", read_only=false) — but that is process-wide: ...
 ```
 
 Both remedies make the agent write the same payload again.

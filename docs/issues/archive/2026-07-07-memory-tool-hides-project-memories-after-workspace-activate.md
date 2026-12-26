@@ -14,7 +14,7 @@ related: []
 reopened: 2026-08-26
 severity: medium
 superseded_by: '020ea69a — reads union both layouts; fc1bbf21''s single-store reasoning generalised from one workspace and would have reported zero on a project-local one'
-unverified: 'CLEARED 2026-09-24 — its one open item, the by-path route (31c2ed41477b348d), is fixed and now live-verified — activating crates/codescout-embed by absolute path lists its 5 memory topics. Was — The DEFECT is fixed and verified live, but this file''s reasoning is superseded: fc1bbf21 moved the readers onto the write path, which is correct only for a workspace whose memories live in the workspace tree. Measured on mirela the same day, the opposite layout holds (49 project-local .md, 0 in the workspace tree) and fc1bbf21 would have made both surfaces agree at zero. 020ea69a supersedes it by unioning both layouts. Also still open: the by-path activation route, filed at docs/issues/2026-08-27-activate-by-path-bypasses-workspace-memory-resolution.md — and correctly NOT closed by the union, since that route builds a standalone workspace where no second layout is loaded to union.'
+unverified: 'CLEARED 2026-09-24 — its one open item, the by-path route (31c2ed41477b348d), is fixed and now live-verified — activating crates/codescout-embed by absolute path lists its 5 memory topics. Was — The DEFECT is fixed and verified live, but this file''s reasoning is superseded: fc1bbf21 moved the readers onto the write path, which is correct only for a workspace whose memories live in the workspace tree. Measured on edproj the same day, the opposite layout holds (49 project-local .md, 0 in the workspace tree) and fc1bbf21 would have made both surfaces agree at zero. 020ea69a supersedes it by unioning both layouts. Also still open: the by-path activation route, filed at docs/issues/2026-08-27-activate-by-path-bypasses-workspace-memory-resolution.md — and correctly NOT closed by the union, since that route builds a standalone workspace where no second layout is loaded to union.'
 ---
 
 # BUG: `memory(list/read)` only sees 2 topics for a project that `workspace(activate)` reports has 16
@@ -103,22 +103,22 @@ Meanwhile `workspace(action="activate", path="codescout", read_only=false)` retu
 
 ## Reproduction — 2026-08-26 (re-open, foreign multi-project workspace)
 
-Run against `/home/marius/work/mirela`, a 12-sub-project workspace — structurally the
+Run against `/home/marius/work/edproj`, a 12-sub-project workspace — structurally the
 shape the original report named and the two prior verify passes could not test, because
 both ran on the home project.
 
 | # | call | result |
 |---|---|---|
-| 1 | `workspace(activate, path="/home/marius/work/mirela", read_only=true)` | `memories: []` |
+| 1 | `workspace(activate, path="/home/marius/work/edproj", read_only=true)` | `memories: []` |
 | 2 | `memory(list, include_private=true)` | `0 shared, 0 private` — **correct**, root has none on disk |
-| 3 | `memory(list, project_id="eduplanner-ui")` | **0 topics** |
-| 4 | `memory(read, topic="architecture", project_id="eduplanner-ui")` | **not found**, `available_topics: []` |
-| 5 | `workspace(activate, path="eduplanner-ui")` — **bare id** | reports **12 memories** |
+| 3 | `memory(list, project_id="edproj-ui")` | **0 topics** |
+| 4 | `memory(read, topic="architecture", project_id="edproj-ui")` | **not found**, `available_topics: []` |
+| 5 | `workspace(activate, path="edproj-ui")` — **bare id** | reports **12 memories** |
 | 6 | `memory(list)` | **0 topics** |
-| 7 | `workspace(activate, path="/home/marius/work/mirela/eduplanner-ui")` — **absolute** | reports 12 |
+| 7 | `workspace(activate, path="/home/marius/work/edproj/edproj-ui")` — **absolute** | reports 12 |
 | 8 | `memory(list)` | **12 topics** — correct |
 
-On disk: `eduplanner-ui/.codescout/memories/` holds 22 files = **12 `.md` topics** plus 10
+On disk: `edproj-ui/.codescout/memories/` holds 22 files = **12 `.md` topics** plus 10
 `.anchors.toml` sidecars. Rows 5→6 are the original report's exact shape — one surface says
 12, the other says 0, same project, same instant.
 
@@ -406,7 +406,7 @@ workspace**. Codescout keeps them in the workspace tree — git-tracked, deliber
 un-gitignored — so here the write path and the data agree and "the readers move"
 costs nothing.
 
-Measured the same day on `mirela`, a second real workspace on this machine, the
+Measured the same day on `edproj`, a second real workspace on this machine, the
 layout is populated in the **opposite** direction: 49 `.md` files across 9
 project-local `.codescout/memories` trees, and **0** in `.codescout/projects/`.
 There, `fc1bbf21` would have made the two surfaces agree at **zero** — hiding every
@@ -418,7 +418,7 @@ So "no migration needed" was true of this repo and false as a general claim. Nei
 layout is debris; neither can be declared the loser without a migration that is
 unfree in both directions (moving codescout's down would untrack ~35 files under
 `.gitignore`'s `tests/fixtures/*/.codescout/` rule — which is *why* the workspace tree
-exists; moving mirela's up would land 49 files under a workspace with no
+exists; moving edproj's up would land 49 files under a workspace with no
 `workspace.toml`). `020ea69a` therefore unions the reads, leaves writes untouched, and
 leaves the ownership question open rather than settling it by whoever shipped last.
 

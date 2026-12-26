@@ -9,7 +9,7 @@ Companion to `2026-11-28-usage-analysis.md` (window 2026-11-09 .. 2026-11-28).
 
 - The cutoff is the literal `2026-11-27 12:19:37` UTC, not `now`, so the window edge does not move between runs.
   The probes ran on `sqlite3 .backup` copies of the DBs with older rows deleted; the originals were not touched.
-- 75 `usage.db` files exist. Five had calls in the window (codescout, extended-crawler, MRV-poc, claude-plugins, codex).
+- 75 `usage.db` files exist. Five had calls in the window (codescout, extended-crawler, report-poc, claude-plugins, codex).
   The probes ran on the first four. `codex` had 4 calls.
 - **Reconciliation.** SQL: 5,987 calls, 61 recoverable errors, 273 overflows (codescout). Probe: 6,016 calls, 61 errors, 274 overflows.
   The gap is the ~4 minutes between the two runs.
@@ -28,7 +28,7 @@ MCP calls 7,057 | door calls 1,722 | sessions 63 | `error` 8 | `recoverable_erro
 |---|---|---|---|---|---|---|---|
 | codescout | 5,987 | 1,302 | 0 | 61 | 273 | 8,825 | 49 |
 | extended-crawler | 485 | 201 | 8 | 5 | 21 | 2,889 | 4 |
-| MRV-poc | 379 | 99 | 0 | 8 | 11 | 1,273 | 7 |
+| report-poc | 379 | 99 | 0 | 8 | 11 | 1,273 | 7 |
 | claude-plugins | 202 | 120 | 0 | 6 | 7 | 963 | 11 |
 | codex | 4 | 0 | 0 | 0 | 0 | 278 | 2 |
 
@@ -62,7 +62,7 @@ Door rows: `call:doc` 996, `call:box` 723 (23 errors), `call:py` 3. `doc` throug
    |---|---|---|
    | codescout | 57 (2.3%) | 2,498 |
    | extended-crawler | 10 (3.2%) | 312 |
-   | MRV-poc | 7 (2.7%) | 255 |
+   | report-poc | 7 (2.7%) | 255 |
    | claude-plugins | 10 (9.2%) | 109 |
 
 2. **Client mix.** In claude-plugins, 197 of 202 calls come from `codex-mcp-client`. In codescout, 758 of 6,016 (12.6%) do.

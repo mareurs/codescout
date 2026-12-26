@@ -1217,8 +1217,8 @@ async fn probe_index_status(ctx: &ToolContext) -> Value {
     }
 }
 
-/// Write the `onboarding` and `language-patterns` programmatic memories for the
-/// root project, and — in workspace mode — for each discovered sub-project.
+/// Write the `onboarding` memory for the root project and, in workspace mode, `language-patterns`
+/// beside it and both for each discovered sub-project.
 async fn write_onboarding_memories(
     ctx: &ToolContext,
     root: &std::path::Path,
@@ -1245,8 +1245,11 @@ async fn write_onboarding_memories(
                 },
             );
             p.memory.write("onboarding", &summary)?;
-            if let Some(patterns) = build_language_patterns_memory(lang_list) {
-                p.memory.write("language-patterns", &patterns)?;
+            // Only the system prompt draft of a workspace names this topic.
+            if gathered.projects.len() > 1 {
+                if let Some(patterns) = build_language_patterns_memory(lang_list) {
+                    p.memory.write("language-patterns", &patterns)?;
+                }
             }
             Ok(())
         })
@@ -1662,7 +1665,7 @@ async fn perform_full_onboarding(
         Ok(Some(c)) => {
             let note = format!(
                 ".gitignore gained the derived-index and lock lines and is not committed: ask the \
-                 user, then run `{c}`, then run `codescout box` to make the root ledger."
+                 user, then run `{c}`. `codescout box` needs that commit to make a box."
             );
             (Some(c), Some(note))
         }

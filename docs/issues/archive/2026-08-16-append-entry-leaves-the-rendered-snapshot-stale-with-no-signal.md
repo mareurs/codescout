@@ -64,10 +64,10 @@ Four rows accepted, four rows absent from git, clean working tree.
 > scoping — the same property `get_guide("tracker-conventions")` and the
 > tracker-hygiene skill warn about for `librarian(action="doctor")`. Of the 28
 > augmented trackers, only **11 are codescout's**; the corpus spans 7 repos.
-> Per repo: codescout 11 (7 in-sync, 1 drifted, 3 prose-only), backend-kotlin 6
-> (1 drifted), MRV-poc 5, ie-pal-engine 2, researcher 2, claude-plugins 1,
+> Per repo: codescout 11 (7 in-sync, 1 drifted, 3 prose-only), edproj-backend 6
+> (1 drifted), report-poc 5, ie-pal-engine 2, researcher 2, claude-plugins 1,
 > lang-pal-engine 1. `innovaplan-export-tracker.md` is
-> `mirela/backend-kotlin`'s and is not codescout's to reconcile.
+> `edproj/edproj-backend`'s and is not codescout's to reconcile.
 
 Every augmented tracker with an `entry_collection`, comparing params ids against
 the ids its body line-anchors. Buckets partition the corpus, so they reconcile:
@@ -345,7 +345,7 @@ the two passes below **no tracker on this machine is currently drifted**.
   — first cells of UNRELATED tables and four `### PV-N` write-ups. Reconciling it
   would have duplicated into the file exactly what its author deliberately kept
   out.
-- `innovaplan-export-tracker.md` — belongs to `mirela/backend-kotlin`, listed
+- `innovaplan-export-tracker.md` — belongs to `edproj/edproj-backend`, listed
   only because the audit query was machine-wide. Also below the new gate.
 
 ### Remaining

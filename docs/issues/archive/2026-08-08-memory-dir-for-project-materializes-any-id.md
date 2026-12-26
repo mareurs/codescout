@@ -87,7 +87,7 @@ of it.
   `workspace(action="activate", path=claude-plugins)` lists it outright:
   `{id: "mcp-server", root: "session-bridge/mcp-server", languages: ["rust"]}`. Its
   per-project memory directory was correctly placed and merely empty.
-- **`mirela/eduplanner-site/.codescout/projects/optaplanner/` is undetermined.** That repo has
+- **`edproj/edproj-site/.codescout/projects/optaplanner/` is undetermined.** That repo has
   no `.codescout/workspace.toml`, and nothing matching `optaplanner*` exists within two levels
   of its root — so it may be a genuine phantom, or a formerly-discovered project whose
   directory has since been removed. There is no evidence either way and none was gathered.
@@ -341,7 +341,7 @@ Fix is in. Remaining, in order:
    after cherry-pick, since an `experiments` SHA orphans on rebase.
 2. Delete the two pre-existing phantoms, which the fix cannot retroactively remove:
    `claude-plugins/.codescout/projects/mcp-server/` and
-   `mirela/eduplanner-site/.codescout/projects/optaplanner/`. Both are empty, so
+   `edproj/edproj-site/.codescout/projects/optaplanner/`. Both are empty, so
    `rmdir` suffices. Nothing recreates them now.
 
 Do **not** re-run the reproduction to confirm the bug — the transcript is above and

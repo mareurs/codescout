@@ -27,7 +27,7 @@ severity: high
 `codescout index --project <same-path>` invocations both run the full
 `stream_index` pipeline against the same Qdrant collection and `project_id`,
 duplicating the entire embedding workload for zero added value. Observed today
-as two identical `backend-kotlin` index jobs pinning ~12 of 16 cores for 56
+as two identical `edproj-backend` index jobs pinning ~12 of 16 cores for 56
 minutes with no client-side progress.
 
 ## Symptom (Effect)
@@ -37,9 +37,9 @@ Three `codescout index` processes alive simultaneously, two of them on the
 
 ```
     PID     ELAPSED     TIME STAT WCHAN                  COMMAND
-  10661       56:36 00:00:00 Ssl  futex_do_wait          codescout index --project /home/marius/work/mirela/backend-kotlin
-  11819       56:27 00:00:00 Ssl  futex_do_wait          codescout index --project /home/marius/work/mirela/backend-kotlin
-  62748       39:39 00:00:00 Ssl  futex_do_wait          codescout index --project /home/marius/work/stefanini/southpole/MRV-poc
+  10661       56:36 00:00:00 Ssl  futex_do_wait          codescout index --project /home/marius/work/edproj/edproj-backend
+  11819       56:27 00:00:00 Ssl  futex_do_wait          codescout index --project /home/marius/work/edproj/edproj-backend
+  62748       39:39 00:00:00 Ssl  futex_do_wait          codescout index --project /home/marius/work/acme/client/report-poc
 ```
 
 Each holds ESTABLISHED sockets to both embedder endpoints with empty queues —
@@ -149,7 +149,7 @@ glob="src/**/*.rs")` → 40 matches in 7 files: `src/lsp/manager.rs` (21),
 
 ### Cost measurement
 
-See Symptom. Two identical jobs on `backend-kotlin` → the sparse embedder
+See Symptom. Two identical jobs on `edproj-backend` → the sparse embedder
 averaged 764% and peaked at 799% CPU. SPLADE at `--dtype float32` on CPU is the
 dominant cost, and it scales with client count because TEI runs
 `--max-concurrent-requests 32`.
@@ -158,7 +158,7 @@ dominant cost, and it scales with client count because TEI runs
 ### 2026-07-27 recurrence — four concurrent jobs, and the cost was mis-attributed
 
 Escalation of the original two-job observation. Four `codescout index` processes were
-running against `backend-kotlin` simultaneously, all reparented to `systemd --user`
+running against `edproj-backend` simultaneously, all reparented to `systemd --user`
 (PPID 2160) because their launching shells had exited:
 
 ```
@@ -270,7 +270,7 @@ below rather than silently marked done.
 **Live verification, 2026-07-28** — the original symptom was four concurrent runs on
 one project (3h24m / 2h02m / 1h08m / 1h05m, all orphaned to `systemd --user`).
 After the fix, two separate index runs were observed on this host, each holding
-exactly one lock and each completing alone: codescout at 18 minutes, MRV-poc at ~28
+exactly one lock and each completing alone: codescout at 18 minutes, report-poc at ~28
 minutes. Useful throughput went from ~1.45 chunks/s (5.8 split four ways) to 4.45
 — roughly 3x, entirely from eliminating the duplication.
 

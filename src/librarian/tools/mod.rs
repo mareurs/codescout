@@ -23,7 +23,7 @@ pub mod scope;
 ///
 /// - `archived` / `superseded`: terminal; the file is physically moved to an
 ///   `archive/` path.
-/// - `retired`: terminal but kept in place (MRV in-place redirect — the file
+/// - `retired`: terminal but kept in place (report-poc in-place redirect — the file
 ///   stays at its original path so incoming links still resolve, and its body
 ///   forwards to the canonical successor).
 pub(crate) const HIDDEN_STATUSES: &[&str] = &["archived", "superseded", "retired"];
@@ -421,9 +421,9 @@ fn trim_trailing_separators(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 /// The Windows half of [`comparable_path`], on a string: `\` becomes `/` and a leading `//?/`
-/// goes. A plain function so the rule can be tested on any host; [`rel_path_below`] reads a
-/// path below its root with it.
-fn windows_comparable(raw: &str) -> String {
+/// goes. A plain function so the rule can be tested on any host; [`rel_path_below`] and
+/// [`crate::librarian::util::door_root`]'s descent check read a path below its root with it.
+pub(crate) fn windows_comparable(raw: &str) -> String {
     let slashed = raw.replace('\\', "/");
     slashed.strip_prefix("//?/").unwrap_or(&slashed).to_string()
 }

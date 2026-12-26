@@ -581,7 +581,10 @@ impl Tool for RunCommand {
                 let stored = ctx.output_buffer.get_dangerous(command).ok_or_else(|| {
                     crate::error::RecoverableError::with_hint(
                         "ack handle expired or unknown",
-                        "Re-run the original command to get a fresh handle.",
+                        format!(
+                            "{}Re-run the original command to get a fresh handle.",
+                            ctx.output_buffer.before_swap(command).unwrap_or_default()
+                        ),
                     )
                 })?;
                 return run_command_inner(

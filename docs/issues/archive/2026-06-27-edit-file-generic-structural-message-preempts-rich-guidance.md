@@ -21,7 +21,7 @@ that single-line literal edits are allowed. The model over-generalized
 (`class X` → `data class X`), concluded `edit_code` had no add-modifier
 operation, and escaped to the native `Edit` tool. Affects any agent editing
 source under the flag (set `true` in codescout's own `.codescout/project.toml`;
-observed live in `backend-kotlin`).
+observed live in `edproj-backend`).
 
 ## Symptom (Effect)
 A batch `edit_file` (2 KDoc edits + 1 `class` → `data class`) returned:
@@ -45,7 +45,7 @@ early gate returns the generic message, preempting the batch pre-pass's rich
 ## Environment
 codescout MCP, `experiments` branch, any project with
 `debug_enforce_symbol_tools = true`. Observed in
-`/home/marius/work/mirela/backend-kotlin`.
+`/home/marius/work/edproj/edproj-backend`.
 
 ## Root cause
 Two overlapping enforcement layers in `src/tools/edit_file/mod.rs`: the

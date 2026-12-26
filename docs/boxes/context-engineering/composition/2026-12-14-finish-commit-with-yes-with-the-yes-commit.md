@@ -3,7 +3,7 @@ kind: entry
 status: current
 title: 'finish-commit-with-yes: with the yes, commit'
 anchors:
-- docs/boxes/context-engineering/composition/files/2026-12-14-finish-commit-with-yes-with-the-yes-commit/finish-commit-with-yes.md sha256:62a1c6a6fc626bb4524b133d43bea9a2acd8f813c0d9285f01645634e6750315
+- docs/boxes/context-engineering/composition/files/2026-12-14-finish-commit-with-yes-with-the-yes-commit/finish-commit-with-yes.md sha256:4e318da3b7958d9ac62dbf7a5182be5a504150ea13b1dd7b747ca520449a3d27
 created: 2026-12-14
 entry_kind: fragment
 log:
@@ -13,7 +13,7 @@ log:
 status_since: 2026-12-26
 ---
 
-**Holds:** With the yes run `gitignore_commit` when present, then commit `project.toml` and `.codescout/memories/`.
+**Holds:** With the yes run `gitignore_commit` when present, then commit the new files under `.codescout/`.
 
 **Part of:** [[2026-12-13-the-onboarding-agent-reads-onboarding-prompt-in-the-response]]
 

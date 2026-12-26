@@ -2,13 +2,13 @@
 title: Usage Analysis — 2026-04-02
 date: 2026-04-02
 topic: telemetry
-summary: "Cross-project analysis of `usage.db` from codescout (self, Rust) and backend-kotlin (client)."
+summary: "Cross-project analysis of `usage.db` from codescout (self, Rust) and edproj-backend (client)."
 status: complete
 ---
 
 # Usage Analysis — 2026-04-02
 
-Cross-project analysis of `usage.db` from **codescout** (self, Rust) and **backend-kotlin** (client, Kotlin/Python/TS).
+Cross-project analysis of `usage.db` from **codescout** (self, Rust) and **edproj-backend** (client, Kotlin/Python/TS).
 
 **Data window: 2026-03-26 → 2026-04-02 (7 days)**
 
@@ -17,7 +17,7 @@ Cross-project analysis of `usage.db` from **codescout** (self, Rust) and **backe
 | Project | Total Calls | Errors | Success Rate |
 |---------|-------------|--------|-------------|
 | codescout | 3,279 | 175 | 94.7% |
-| backend-kotlin | 3,064 | 159 | 94.8% |
+| edproj-backend | 3,064 | 159 | 94.8% |
 
 ## Tool Volume Distribution
 
@@ -47,7 +47,7 @@ Cross-project analysis of `usage.db` from **codescout** (self, Rust) and **backe
 | index_status | 1 | 45ms | 0.0% | 0 |
 | find_references | 1 | 913ms | 0.0% | 0 |
 
-### backend-kotlin (client project, Kotlin/Python/TS)
+### edproj-backend (client project, Kotlin/Python/TS)
 
 | Tool | Calls | Avg Latency | Error % | Overflows |
 |------|------:|------------:|--------:|----------:|
@@ -92,7 +92,7 @@ Cross-project analysis of `usage.db` from **codescout** (self, Rust) and **backe
 | list_symbols | 3 |
 | insert_code | 3 |
 
-### backend-kotlin
+### edproj-backend
 
 | Tool | Errors |
 |------|-------:|
@@ -109,7 +109,7 @@ Cross-project analysis of `usage.db` from **codescout** (self, Rust) and **backe
 
 ## LSP Latency (new_session handshake, last 7 days)
 
-| Language | codescout | backend-kotlin |
+| Language | codescout | edproj-backend |
 |----------|----------:|---------------:|
 | Rust | 15ms | 15ms |
 | Python | 376ms | 366ms |
@@ -124,27 +124,27 @@ No Kotlin LSP starts in either project in the last 7 days.
 ### LSP Eviction
 
 - codescout: 29 idle evictions (Java 6, JS 6, Python 6, TS 6, Rust 4) + 1 LRU
-- backend-kotlin: 5 idle + 2 LRU — much lower churn
+- edproj-backend: 5 idle + 2 LRU — much lower churn
 
 ## Investigation Items
 
 ### P0 — `edit_markdown` broken everywhere
 
 - codescout: **36.3%** error rate (37/102 calls)
-- backend-kotlin: **37.7%** error rate (20/53 calls)
+- edproj-backend: **37.7%** error rate (20/53 calls)
 - Consistent across projects → tool logic bug, not LSP-dependent
 - Investigate error messages to identify root cause
 
 ### P1 — `edit_file` error rate spiked
 
 - codescout: **35.2%** (37/105) — all-time was 9.3%, so this is a significant regression
-- backend-kotlin: **15.8%** (30/190)
-- Highest absolute error count in backend-kotlin (tied with read_file at 30)
+- edproj-backend: **15.8%** (30/190)
+- Highest absolute error count in edproj-backend (tied with read_file at 30)
 - Investigate: did recent changes regress? Or has usage shifted to harder edit patterns?
 
 ### P2 — Structural edit tools unreliable on non-Rust LSPs
 
-Error rates codescout → backend-kotlin:
+Error rates codescout → edproj-backend:
 - `replace_symbol`: 7.0% → **32.6%**
 - `remove_symbol`: 14.3% → **90.9%** (10 of 11 calls failed)
 - `find_references`: 0% (1 call) → **100%** (3/3 failed)
@@ -156,7 +156,7 @@ No Kotlin LSP was active this week, so these failures are from Python/TS/JS LSPs
 ### P3 — `read_file` error rate elevated
 
 - codescout: **9.8%** (43/437) — all-time was 2.2%
-- backend-kotlin: **6.0%** (30/496)
+- edproj-backend: **6.0%** (30/496)
 - Highest absolute error source in codescout (43 errors)
 - Need to check: how many are intentional source-file blocks vs genuine failures?
 
@@ -171,7 +171,7 @@ Last 7 days across both projects:
 
 ### P5 — `semantic_search` underused but reliable
 
-- codescout: 20 calls (0.6%), backend-kotlin: 79 calls (2.6%)
+- codescout: 20 calls (0.6%), edproj-backend: 79 calls (2.6%)
 - **0% error rate** in both projects — reliability is not the blocker
 - Agents prefer `grep`/`find_symbol` even when semantic would be more appropriate
 - Consider better prompt guidance for when to reach for semantic search

@@ -149,8 +149,10 @@ manifest:
 ## Workspace-Scope Memories
 
 Apply this set when synthesizing workspace-level memories from per-project
-data. Use `memory(action: "write", topic: "<topic>", content: "...")` —
-no `project_id` parameter.
+data. File each in the memories box:
+`codescout box memories/core add --title <topic> --text body -`. Where no box
+can be made, use `memory(action: "write", topic: "<topic>", content: "...")`
+with no `project_id` parameter.
 
 ### workspace-scope: architecture
 

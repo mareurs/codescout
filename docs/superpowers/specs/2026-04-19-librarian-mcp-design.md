@@ -10,7 +10,7 @@ status: superseded
 
 ## Problem
 
-A multi-repo workspace (`~/work/mirela/` — backend-kotlin, eduplanner-{ui,mobile,site}, deployment, research) accumulates typed documents that don't share a home: specs, plans, trackers, runbooks, ADRs, memories, audits, handoffs, roadmaps, user docs. Current state varies sharply by repo — backend-kotlin has a rich lifecycle (roadmap + specs + plans + trackers + codescout memories), eduplanner-mobile has a separate `memory/` tree, deployment has runbooks, eduplanner-site is mostly product content. The pattern that actually emerges across the workspace is not "folders per repo" but **artifact types surfacing independently** with no registry, no cross-repo linking, no lifecycle discipline, and no way to query across them.
+A multi-repo workspace (`~/work/edproj/` — edproj-backend, edproj-{ui,mobile,site}, deployment, research) accumulates typed documents that don't share a home: specs, plans, trackers, runbooks, ADRs, memories, audits, handoffs, roadmaps, user docs. Current state varies sharply by repo — edproj-backend has a rich lifecycle (roadmap + specs + plans + trackers + codescout memories), edproj-mobile has a separate `memory/` tree, deployment has runbooks, edproj-site is mostly product content. The pattern that actually emerges across the workspace is not "folders per repo" but **artifact types surfacing independently** with no registry, no cross-repo linking, no lifecycle discipline, and no way to query across them.
 
 codescout solves single-project code intelligence but is explicitly project-scoped. Cross-repo artifact queries ("show active trackers in all repos", "find stale plans with no linked spec", "show memories related to school switching") fall outside its boundary.
 

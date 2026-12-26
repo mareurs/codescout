@@ -301,6 +301,11 @@ async fn run_in(
             &format!("`{verb}` is not a verb of a scratch box; the verbs are {VERBS} (codescout box scratch --help)"),
         );
     }
+    if verb != "add" {
+        if let Some(why) = scratch.lost_readme() {
+            return not_done(json, &why);
+        }
+    }
     // `handoff` answers a missing box itself: there is nothing to move.
     if !matches!(verb, "add" | "handoff") && !scratch.exists() {
         return scratch.missing(verb == "list");
@@ -739,6 +744,49 @@ impl Scratch<'_> {
 
     fn exists(&self) -> bool {
         self.readme().is_file()
+    }
+
+    /// The refusal of a box whose folder cannot be read, or that lost its readme and still holds
+    /// entry files, with the step that brings it back: every verb but `add` needs the readme, and an answer that says "no scratch
+    /// box" would read as "no open work". `None` for a box with a readme and for one that is not
+    /// there.
+    fn lost_readme(&self) -> Option<String> {
+        if self.exists() {
+            return None;
+        }
+        let listed = match std::fs::read_dir(self.dir.join(COLLECTION_DIR)) {
+            Ok(listed) => listed,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                return Some(format!(
+                    "the scratch box of session {} is there and cannot be read: {e} ({})",
+                    self.id,
+                    self.dir.join(COLLECTION_DIR).display()
+                ))
+            }
+        };
+        let entries = listed
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.to_ascii_lowercase().ends_with(".md"))
+            })
+            .count();
+        if entries == 0 {
+            return None;
+        }
+        let files = if entries == 1 { "file" } else { "files" };
+        let next = if self.own {
+            "codescout box scratch add --title <t> writes the readme again, and the entries are back"
+        } else {
+            "the next `codescout box scratch add` of that session writes it again"
+        };
+        Some(format!(
+            "the scratch box of session {} holds {entries} entry {files} and no readme.md, so its \
+             entries cannot be read; {next}",
+            self.id
+        ))
     }
 
     /// The answer for a verb on a session that has no box: `list` is an empty list naming the
@@ -5609,6 +5657,63 @@ mod tests {
             "the printed path must name the file that holds the entry: {printed}"
         );
         assert_eq!(Path::new(printed), t.entry_path("s-1", &key));
+    }
+
+    #[tokio::test]
+    async fn a_box_that_lost_its_readme_is_refused_and_the_next_add_brings_it_back() {
+        let t = T::new();
+        let made = t
+            .call(
+                &session("s-1"),
+                &["add", "--kind", "plan", "--title", "P"],
+                "",
+            )
+            .await;
+        let key = made.stdout.lines().next().unwrap().to_string();
+        let folder = t.entry_path("s-1", &key).parent().unwrap().to_path_buf();
+        std::fs::remove_file(folder.join("readme.md")).unwrap();
+
+        for words in [
+            &["list"][..],
+            &["show", &key],
+            &["close", &key, "done"],
+            &["end"],
+            &["handoff", "--to", "s-9"],
+        ] {
+            let out = t.call(&session("s-1"), words, "").await;
+            assert_eq!(out.code, 2, "{words:?}: {out:?}");
+            assert!(
+                out.stdout.contains("1 entry file and no readme.md")
+                    && out.stdout.contains("codescout box scratch add --title"),
+                "{words:?}: {out:?}"
+            );
+        }
+        let other = t
+            .call_json(&session("s-2"), &["list", "--session", "s-1"])
+            .await;
+        assert_eq!(other.code, 2, "{other:?}");
+        assert!(
+            other.stdout.contains("no readme.md") && !other.stdout.contains("has no scratch box"),
+            "{other:?}"
+        );
+
+        let added = t.call(&session("s-1"), &["add", "--title", "Q"], "").await;
+        assert_eq!(added.code, 0, "{added:?}");
+        let listed = t.call_json(&session("s-1"), &["list"]).await;
+        let v: Value = serde_json::from_str(&listed.stdout).unwrap();
+        assert_eq!(v["entries"].as_array().unwrap().len(), 2, "{v}");
+    }
+
+    /// A plain file in the place of the folder fails the listing for every user, root included.
+    #[tokio::test]
+    async fn a_box_whose_folder_cannot_be_read_is_refused() {
+        let t = T::new();
+        let folder = t.dir("s-1").join(COLLECTION_DIR);
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        std::fs::write(&folder, "x").unwrap();
+        let out = t.call_json(&session("s-1"), &["list"]).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("cannot be read"), "{out:?}");
     }
 
     #[tokio::test]

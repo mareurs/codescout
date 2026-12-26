@@ -104,7 +104,7 @@ Change lives at `codescout-companion/hooks/pre-tool-guard.sh` (Bash branch, ~13 
 | Case | Command | Expected |
 |---|---|---|
 | cd-sibling-abs | `cd /home/marius/work/claude/claude-plugins && git status` | allow |
-| cd-sibling-quoted | `cd "/home/marius/work/mirela/backend-kotlin" && git status` | allow |
+| cd-sibling-quoted | `cd "/home/marius/work/edproj/edproj-backend" && git status` | allow |
 | cd-sibling-tilde | `cd ~/work/claude/claude-plugins && git log -1` | allow |
 | cd-sibling-relative | `cd ../claude-plugins && git status` | allow |
 | cd-tmp | `cd /tmp && ls` | allow |

@@ -20,7 +20,7 @@ kind: bug
 The [[codescout-usage-frictions-2026-q2:U-23]] fix (2026-05-25) made the path-disambiguation annotation fire on
 every stripped tool response — ~50 bytes per call, multiplied by every
 non-`run_command` tool. In real sessions inside a git worktree
-(`/home/marius/work/mirela/backend-kotlin/.worktrees/weekly-pattern`) the
+(`/home/marius/work/edproj/edproj-backend/.worktrees/weekly-pattern`) the
 repetition is loud, while the actual signals the user wants — "project was
 activated" and "you are in a worktree" — were nowhere in the visible
 session state. This file documents the brainstormed redesign that
@@ -33,7 +33,7 @@ After every non-`run_command` tool call whose output contained the
 project root prefix:
 
 ```
-[codescout] paths are relative to /home/marius/work/mirela/backend-kotlin/.worktrees/weekly-pattern
+[codescout] paths are relative to /home/marius/work/edproj/edproj-backend/.worktrees/weekly-pattern
 ```
 
 Same string, every call. Useful the first time; noise the next twenty.
@@ -56,7 +56,7 @@ relative to …")`.
 - codescout `experiments` branch, this session (2026-05-28)
 - stdio MCP transport (Claude Code launch)
 - Project: any git worktree; observed in
-  `/home/marius/work/mirela/backend-kotlin/.worktrees/weekly-pattern`
+  `/home/marius/work/edproj/edproj-backend/.worktrees/weekly-pattern`
 
 ## Root cause
 Three independent gaps surfaced together:

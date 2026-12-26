@@ -19,12 +19,12 @@ entry-grain write), and any tool *result* ≥ `INLINE_BYTE_BUDGET` is buffered
 server-side and never returned inline — so the array can be neither read back
 into context nor re-emitted as an argument. A working escape hatch exists (the
 CLI `artifact-augment --params @file`) but is not surfaced anywhere near the
-point of failure. Observed in MRV-poc; the agent burned 6 tool calls and gave
+point of failure. Observed in report-poc; the agent burned 6 tool calls and gave
 up.
 
 ## Symptom (Effect)
 Updating a 29-entry, ~9.6 KB findings array on tracker `35991f2994e603ea`
-("MRV UAT Acceptance Findings") to sync 7 drifted `dev_status` values. Every
+("report-poc UAT Acceptance Findings") to sync 7 drifted `dev_status` values. Every
 attempt to bring the patched array back into context to pass as `params`
 buffered:
 
@@ -54,7 +54,7 @@ disproportionate. Let me conclude honestly rather than keep fighting it.
 ## Environment
 codescout MCP server (same binary as the `codescout` CLI), `experiments`
 @ `fb2809f6`. Triggered from Claude Code working in
-`/home/marius/work/stefanini/southpole/MRV-poc` with codescout as MCP server.
+`/home/marius/work/acme/client/report-poc` with codescout as MCP server.
 
 ## Root cause
 Three compounding mechanisms, none individually a bug:
@@ -102,14 +102,14 @@ point (Layer 3 / discoverability gap).
 Wrapped `/tmp/uf_patched.json` as `{"findings": [...]}` and ran:
 ```
 codescout artifact-augment 35991f2994e603ea --merge --params @/tmp/uf_full.json \
-  --project /home/marius/work/stefanini/southpole/MRV-poc --json   → "ok"
+  --project /home/marius/work/acme/client/report-poc --json   → "ok"
 ```
 Re-read of live params: `live == intended target: True`, 7 entries flipped to
 `fixed-verified`, 29-entry set intact. One `run_command`, zero round-trip.
 
 ### Adjacent foot-gun noticed
 `artifact(find/get)` does not declare a `workspace` param; passing
-`workspace=<MRV-poc>` was silently dropped and the call hit the active project
+`workspace=<report-poc>` was silently dropped and the call hit the active project
 (codescout). Only `scope.applied.git_root` in the response revealed the swap.
 Use the CLI `--project` (cannot be silently ignored) for cross-project reads.
 
@@ -136,7 +136,7 @@ Use the CLI `--project` (cannot be silently ignored) for cross-project reads.
 The round-trip gap (the bug's core complaint) is closed: read current params via the CLI / a file, edit, write back via `params_path`. **SHA:** experiments-side `d43fb24c` (also on `vdi-windows`); NOT yet on `master` — file stays in `docs/issues/` until it ships there.
 ## Tests added
 
-Four tests in `src/librarian/tools/augment.rs` (shipped in `d43fb24c`): `params_path_reads_params_from_file`, `params_path_works_with_merge` (mirrors the MRV-poc large-array-via-merge scenario), `params_and_params_path_conflict_errors`, `params_path_invalid_json_errors`. **Verified 2026-06-15:** `cargo test --lib params_path` → 4/4 pass on current HEAD.
+Four tests in `src/librarian/tools/augment.rs` (shipped in `d43fb24c`): `params_path_reads_params_from_file`, `params_path_works_with_merge` (mirrors the report-poc large-array-via-merge scenario), `params_and_params_path_conflict_errors`, `params_path_invalid_json_errors`. **Verified 2026-06-15:** `cargo test --lib params_path` → 4/4 pass on current HEAD.
 ## Workarounds
 **Use the codescout CLI via `run_command` — it reads params server-side, no
 round-trip:**
@@ -160,4 +160,4 @@ N/A — A+B fixed + verified (4/4 tests). C (entry-grain array writes) is a sepa
 - `src/tools/core/types.rs:18-27`, `src/tools/output_buffer.rs:222`
 - `src/cli/artifact_augment.rs`, `src/cli/mod.rs:81`
 - `docs/prompts/guides/progressive-disclosure.md`, `get_guide("librarian")`
-- Triggering session: Claude Code in `/home/marius/work/stefanini/southpole/MRV-poc` (2026-06-14)
+- Triggering session: Claude Code in `/home/marius/work/acme/client/report-poc` (2026-06-14)

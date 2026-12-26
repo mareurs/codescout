@@ -38,7 +38,7 @@ severity: high
 >
 > **What did ship, and stands on its own** — the zero-code half, already committed:
 > `docs/templates/session-log.md` now carries the `Promotion status` audit section ported
-> from `eduplanner-ui`, and a `promotion-due` win status. Those reach all nine session logs
+> from `edproj-ui`, and a `promotion-due` win status. Those reach all nine session logs
 > and every future one without any check existing.
 >
 > Re-open if a second promotion lands incompletely, or if an unharvested `Promote-when` is
@@ -165,7 +165,7 @@ healthy, and the lesson stays where only its own work stream can see it.
 > notice, it is described below, and it works.
 
 **The remedy already exists as a practice, in another repo.**
-`eduplanner-ui`'s `docs/trackers/archive/calendar-insight-panel-session-log-2026-08-18.md`
+`edproj-ui`'s `docs/trackers/archive/calendar-insight-panel-session-log-2026-08-18.md`
 carries a **`Promotion status`** section: at archive time each `W-N` is checked *against the
 target surface itself*, and recorded as *already promoted* (with the promoted text quoted
 verbatim), *UNFIRED, carried forward*, or *FIRED but not yet applied*. Its own `W-4` is
@@ -242,7 +242,7 @@ code, and it is the generator fix that reaches all nine logs and every future on
 2026-08-19** — plus a `promotion-due` win status, so the fired state is representable at all.
 The three below are what remains after it.
 
-1. **The audit is manual and archive-time-only.** eduplanner-ui's ran when the work stream
+1. **The audit is manual and archive-time-only.** edproj-ui's ran when the work stream
    wrapped, which is after the point where the lesson was needed — its `W-4` fired at 6
    datapoints well before archive. The template now says to run it whenever a criterion
    fires mid-stream, but nothing enforces that.

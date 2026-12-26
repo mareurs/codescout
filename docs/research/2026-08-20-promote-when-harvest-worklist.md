@@ -81,13 +81,13 @@ without reading each entry would promote unfired criteria.
 
 | repo | open candidates | notes |
 |---|---:|---|
-| `mirela/backend-kotlin` | 14 | hand-read: **8 fired**. 5 of the 8 sit in `reconnaissance-patterns.md` with a **blank `Status:`** |
-| `stefanini/southpole/MRV-poc` | 14 | shares tracker content with `mrv-chat-rewrite` — entries are **double-counted** across the two |
-| `stefanini/southpole/advisory-proposal-generator` | 6 | 5 in `reconnaissance-patterns.md`, all blank `Status:` |
-| `stefanini/invest-europe/ie-pal-engine` | 3 | all future-tense on inspection |
-| `mirela/eduplanner-ui` | 2 | `tracker-hygiene-log` |
+| `edproj/edproj-backend` | 14 | hand-read: **8 fired**. 5 of the 8 sit in `reconnaissance-patterns.md` with a **blank `Status:`** |
+| `acme/client/report-poc` | 14 | shares tracker content with `report-chat-rewrite` — entries are **double-counted** across the two |
+| `acme/client/advisory-proposal-generator` | 6 | 5 in `reconnaissance-patterns.md`, all blank `Status:` |
+| `acme/invest-europe/ie-pal-engine` | 3 | all future-tense on inspection |
+| `edproj/edproj-ui` | 2 | `tracker-hygiene-log` |
 | `claude/code-explorer.old` | 2 | one duplicates codescout's archived `i1-session-friction` |
-| `mrv-chat-rewrite`, `extended-crawler`, `manger-agent`, `prompt-engineering` | 1 each | |
+| `report-chat-rewrite`, `extended-crawler`, `manger-agent`, `prompt-engineering` | 1 each | |
 
 ### Two structural findings that change how the list reads
 
@@ -95,7 +95,7 @@ without reading each entry would promote unfired criteria.
   promoted → `R-N` there. An `R-N` whose Promote-when says *"met — 3 datapoints, at the default
   bar"* is describing **why it exists**, not an unpaid debt; its *onward* promotion (to
   `SKILL.md` or memory) is the open question. Counting every one as a miss inflates the list.
-- **Blank `Status:` clusters in exactly those files** — 5 of backend-kotlin's 8 fired, and all
+- **Blank `Status:` clusters in exactly those files** — 5 of edproj-backend's 8 fired, and all
   of advisory's. `get_guide("tracker-conventions")` calls `Status:` the field that makes a
   fired criterion harvestable, and it is absent precisely where criteria fire most.
 
@@ -123,88 +123,88 @@ claude/code-explorer.old/docs/trackers/prompt-guide-refactor-session-log.md:274
     recon-before-build prevents another duplicate-mechanism build in a future refactor (≥1 more dat
 claude/prompt-engineering/docs/trackers/harness-backlog-session-log.md:73
     econd pre-change scout that averts a broad test-call-site break → promote to codescout memory `
-mirela/backend-kotlin/docs/trackers/archive/architecture-review-session-log.md:286
+edproj/edproj-backend/docs/trackers/archive/architecture-review-session-log.md:286
     te an ADR documenting the manual-DI per-domain composition-root pattern (`api/di/<Domain>Wiring
-mirela/backend-kotlin/docs/trackers/archive/day-start-latency-session-log.md:69
+edproj/edproj-backend/docs/trackers/archive/day-start-latency-session-log.md:69
     econd design-time scout catches a metric-vs-agency
-mirela/backend-kotlin/docs/trackers/archive/optaplanner-removal-session-log.md:643
+edproj/edproj-backend/docs/trackers/archive/optaplanner-removal-session-log.md:643
     eady twice in one session. If a third effort hits it, this belongs in the reconnaissance skill 
-mirela/backend-kotlin/docs/trackers/branch-cleanup-audit-session-log.md:264
+edproj/edproj-backend/docs/trackers/branch-cleanup-audit-session-log.md:264
     's promote-when threshold was already met at 3 datapoints (R-1/R-2/R-3);
-mirela/backend-kotlin/docs/trackers/iel-prevalidation-support-session-log.md:188
+edproj/edproj-backend/docs/trackers/iel-prevalidation-support-session-log.md:188
     econd instance of a prod-diagnostic SQL query diverging from the Kotlin predicate it reimplemen
-mirela/backend-kotlin/docs/trackers/innovaplan-reconciliation-session-log.md:705
+edproj/edproj-backend/docs/trackers/innovaplan-reconciliation-session-log.md:705
     econd data/fixture move turns up a presence-guarded consumer. Craft-shaped by the routing test 
-mirela/backend-kotlin/docs/trackers/issue-triage-session-log.md:121
+edproj/edproj-backend/docs/trackers/issue-triage-session-log.md:121
     eshold reached at 3 datapoints. Route to the project's `reconnaissance` codescout memory as: *"
-mirela/backend-kotlin/docs/trackers/its-integration-session-log.md:1178
+edproj/edproj-backend/docs/trackers/its-integration-session-log.md:1178
     eady earned. Promote to the `reconnaissance` codescout memory as: *brief every
-mirela/backend-kotlin/docs/trackers/its-integration-session-log.md:2198
+edproj/edproj-backend/docs/trackers/its-integration-session-log.md:2198
     econd counterparty-supplied sample set where measuring the claims changes the plan. At 2 datapo
-mirela/backend-kotlin/docs/trackers/reconnaissance-patterns.md:342
+edproj/edproj-backend/docs/trackers/reconnaissance-patterns.md:342
     eshold met (R-1, R-2, R-3 all "read reality not the lagging signal"). Promote to
-mirela/backend-kotlin/docs/trackers/reconnaissance-patterns.md:479
+edproj/edproj-backend/docs/trackers/reconnaissance-patterns.md:479
      project-shaped rule has met its threshold at 2 datapoints (F-8, F-13) — argued down from the d
-mirela/backend-kotlin/docs/trackers/reconnaissance-patterns.md:505
+edproj/edproj-backend/docs/trackers/reconnaissance-patterns.md:505
     et (3 datapoints).** Two destinations — (a) project memory, for the outbound-to-Kedos specialis
-mirela/backend-kotlin/docs/trackers/reconnaissance-patterns.md:575
+edproj/edproj-backend/docs/trackers/reconnaissance-patterns.md:575
     eady at threshold as a fourth datapoint on the family (R-20, R-21, R-23). The
-mirela/backend-kotlin/docs/trackers/reconnaissance-patterns.md:709
+edproj/edproj-backend/docs/trackers/reconnaissance-patterns.md:709
     eady at three datapoints in one phase. Craft-shaped, not project-shaped — route to the skill's 
-mirela/eduplanner-ui/docs/trackers/tracker-hygiene-log.md:185
+edproj/edproj-ui/docs/trackers/tracker-hygiene-log.md:185
     e shape confirmed across 2+ sweeps (already at 1, this sweep, 3 datapoints within it).
-mirela/eduplanner-ui/docs/trackers/tracker-hygiene-log.md:197
+edproj/edproj-ui/docs/trackers/tracker-hygiene-log.md:197
     e shape confirmed across 2+ sweeps, OR immediately if `memory(write)` gains no merge/lock seman
-stefanini/AI/albert/manger-agent/docs/trackers/manager-agent-session-log.md:654
+acme/AI/albert/manger-agent/docs/trackers/manager-agent-session-log.md:654
     eady at three datapoints within one project. Promote to
-stefanini/invest-europe/extended-crawler/docs/trackers/team-scoped-extraction-session-log.md:255
+acme/invest-europe/extended-crawler/docs/trackers/team-scoped-extraction-session-log.md:255
     econd IECRM-26-style investigation independently re-derives ground truth (a live fetch/diff) ra
-stefanini/invest-europe/ie-pal-engine/docs/trackers/eval-calibration-session-log.md:138
+acme/invest-europe/ie-pal-engine/docs/trackers/eval-calibration-session-log.md:138
     econd “guard on count/len before asserting on an aggregate that has an empty-sentinel” scout. A
-stefanini/invest-europe/ie-pal-engine/docs/trackers/eval-calibration-session-log.md:77
+acme/invest-europe/ie-pal-engine/docs/trackers/eval-calibration-session-log.md:77
     econd "spec named the low-level API; a higher-level method already
-stefanini/invest-europe/ie-pal-engine/docs/trackers/refactor-recon-session-log.md:76
+acme/invest-europe/ie-pal-engine/docs/trackers/refactor-recon-session-log.md:76
     econd instance where controller call-site verification overturns a subagent reachability verdic
-stefanini/southpole/advisory-proposal-generator/docs/trackers/custom-instructions-session-log.md:178
+acme/client/advisory-proposal-generator/docs/trackers/custom-instructions-session-log.md:178
     h the W-4 datapoint above this is already at 2 occurrences across two
-stefanini/southpole/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:107
+acme/client/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:107
      — 2 datapoints (the original 2026-07-18 miss, and this session's catch),
-stefanini/southpole/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:170
+acme/client/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:170
      more instance where a new discriminator value met a non-exhaustive dispatch.
-stefanini/southpole/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:41
+acme/client/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:41
      — 3 datapoints in a single session, at the default bar.
-stefanini/southpole/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:57
+acme/client/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:57
      — 2 datapoints per the source log's own stated bar, plus a 3rd independent confirming instance
-stefanini/southpole/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:73
+acme/client/advisory-proposal-generator/docs/trackers/reconnaissance-patterns.md:73
      — 3 datapoints in a single session, at the default bar.
-stefanini/southpole/mrv-chat-rewrite/docs/trackers/xlsx-figure-hints-session-log.md:46
+acme/client/mrv-chat-rewrite/docs/trackers/xlsx-figure-hints-session-log.md:46
     econd pre-spec scout of a store/loader interface prevents a fictional-spec component → promote 
-stefanini/southpole/MRV-poc/docs/trackers/data-readiness-detached-app-session-log.md:1529
+acme/client/report-poc/docs/trackers/data-readiness-detached-app-session-log.md:1529
     . Two datapoints; the rule is craft-shaped, not project-shaped. Propose to
-stefanini/southpole/MRV-poc/docs/trackers/data-readiness-detached-app-session-log.md:1661
+acme/client/report-poc/docs/trackers/data-readiness-detached-app-session-log.md:1661
     . Promote to the project's standing execution rule: a multi-task branch is
-stefanini/southpole/MRV-poc/docs/trackers/reconnaissance-patterns.md:1101
+acme/client/report-poc/docs/trackers/reconnaissance-patterns.md:1101
      at three data points, but the two priors are retrieval-mechanism cases rather
-stefanini/southpole/MRV-poc/docs/trackers/reconnaissance-patterns.md:1148
+acme/client/report-poc/docs/trackers/reconnaissance-patterns.md:1148
     ft-shaped and already at 3 datapoints in one session — propose for SKILL.md
-stefanini/southpole/MRV-poc/docs/trackers/reconnaissance-patterns.md:1347
+acme/client/report-poc/docs/trackers/reconnaissance-patterns.md:1347
     hird instance of a tracker-recorded metric being re-derived at a different
-stefanini/southpole/MRV-poc/docs/trackers/reconnaissance-patterns.md:1596
+acme/client/report-poc/docs/trackers/reconnaissance-patterns.md:1596
      third instance~~ **MET, same day — promote.** See the third instance below. Related: R-24 (the
-stefanini/southpole/MRV-poc/docs/trackers/reconnaissance-patterns.md:216
+acme/client/report-poc/docs/trackers/reconnaissance-patterns.md:216
     atapoints (this is the first). Need ≥2 more instances of a buffer-grep silent-negative before p
-stefanini/southpole/MRV-poc/docs/trackers/reconnaissance-patterns.md:370
+acme/client/report-poc/docs/trackers/reconnaissance-patterns.md:370
     econd work stream produces a set-valued check (C1 duplicate clustering and C2 figure reconcilia
-stefanini/southpole/MRV-poc/docs/trackers/reconnaissance-patterns.md:394
+acme/client/report-poc/docs/trackers/reconnaissance-patterns.md:394
     econd worktree session hits this same write-target drift. At two datapoints, promote as a manda
-stefanini/southpole/MRV-poc/docs/trackers/sections-3-5-data-doc-session-log.md:380
+acme/client/report-poc/docs/trackers/sections-3-5-data-doc-session-log.md:380
     econd UR/requirements-doc section-structure claim is checked against `parse_template` and found
-stefanini/southpole/MRV-poc/docs/trackers/shared/session-log.md:2008
+acme/client/report-poc/docs/trackers/shared/session-log.md:2008
     hird case where a cheap direct measurement of the *hypothesis* (not the symptom) overturns a we
-stefanini/southpole/MRV-poc/docs/trackers/tracker-hygiene-log.md:845
+acme/client/report-poc/docs/trackers/tracker-hygiene-log.md:845
     s is the third instance of the HY-7 class (HY-7 → HY-11 → here) — HY-11's promote-when already 
-stefanini/southpole/MRV-poc/docs/trackers/tracker-hygiene-log.md:871
+acme/client/report-poc/docs/trackers/tracker-hygiene-log.md:871
     eady fired once (this sweep). Recommend excluding `docs/trackers/retrieval-issues/**` from D3's
-stefanini/southpole/MRV-poc/docs/trackers/xlsx-figure-hints-session-log.md:73
+acme/client/report-poc/docs/trackers/xlsx-figure-hints-session-log.md:73
     econd pre-spec scout of a store/loader interface prevents a fictional-spec component → promote 
 ```

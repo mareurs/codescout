@@ -23,12 +23,12 @@ invisible unless you inspect `project_root`. Concurrent activation also churns t
 layer, producing a disconnect storm.
 
 ## Symptom (Effect)
-5 subagents, each assigned a distinct backend-kotlin worktree, sharing one codescout
+5 subagents, each assigned a distinct edproj-backend worktree, sharing one codescout
 server. Each: `activate(own path, read_only=true)` → its response echoed its own path →
 then 4× `workspace(status)`. Observed active `project_root` per agent:
 
 ```
-agent assigned=backend-kotlin (root)      status: own, own, own, cc-exp-1   symbols: 1 ✓
+agent assigned=edproj-backend (root)      status: own, own, own, cc-exp-1   symbols: 1 ✓
 agent assigned=weekly-pattern             status: cc-exp-1 ×3, cc-exp-3     symbols: LSP server disconnected
 agent assigned=cc-exp-1                   status: cc-exp-3 ×4               symbols: LSP server disconnected
 agent assigned=cc-exp-2                   status: cc-exp-3 ×4               symbols: LSP server disconnected
@@ -36,7 +36,7 @@ agent assigned=cc-exp-3                   status: cc-exp-3 ×4 (won race)    sym
 ```
 
 3 of 5 agents read a `project_root` they never activated. `workspace.name` stayed
-`backend-kotlin` for all five (same repo) — the contamination is path-only, name-invisible.
+`edproj-backend` for all five (same repo) — the contamination is path-only, name-invisible.
 4 of 5 `symbols` calls failed with the verbatim error `LSP server disconnected`.
 
 ## Reproduction
@@ -51,7 +51,7 @@ Commit: `5436d06e` (experiments). Invoke: live `/mcp` server, parallel Agent dis
 
 ## Environment
 Linux, codescout 0.14.0, MCP stdio transport, server run with `--debug`.
-Probe repo: `/home/marius/work/mirela/backend-kotlin` (Kotlin) + 4 worktrees.
+Probe repo: `/home/marius/work/edproj/edproj-backend` (Kotlin) + 4 worktrees.
 Controller: Claude Code (Opus), branch `experiments`.
 
 ## Root cause
@@ -83,7 +83,7 @@ WARN ... tool=symbols ... codescout::fs: LSP mux disconnect, retrying once: Mux 
 INFO ... tool=symbols ... mux already running for kotlin, connecting to ".../codescout-kotlin-mux-2a70f388bd6f77fa.sock"
 WARN ... tool=symbols ... Mux startup failed for kotlin, falling back to direct LSP: Failed to connect to mux socket: ".../codescout-kotlin-mux-2a70f388bd6f77fa.sock"
 ```
-Two distinct kotlin mux socket hashes (`26a9e85d…` = backend-kotlin root, `2a70f388…` = cc-exp-1)
+Two distinct kotlin mux socket hashes (`26a9e85d…` = edproj-backend root, `2a70f388…` = cc-exp-1)
 appear in one interleaved burst — the active root moved between worktrees mid-sequence.
 
 ### Subagent status reports

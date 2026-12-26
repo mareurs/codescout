@@ -17,6 +17,7 @@ mod stamp_key;
 
 use std::path::PathBuf;
 
+pub(crate) use env::find_on_path;
 pub use run::RUNNER_FAILURE_EXIT;
 
 /// The text of `codescout.py`.

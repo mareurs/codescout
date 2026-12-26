@@ -5,6 +5,7 @@
 //! go through this module rather than using `#[cfg]` blocks elsewhere.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[cfg(unix)]
 mod unix;
@@ -87,10 +88,27 @@ pub fn process_alive(pid: u32) -> bool {
     imp::process_alive(pid)
 }
 
-/// Parent process ID of the current process (`getppid` on Unix; ToolHelp snapshot on Windows,
-/// returning `0` when the snapshot fails).
+/// See [`set_client_pid`]. `0`: not set.
+static CLIENT_PID: AtomicU32 = AtomicU32::new(0);
+
+/// The process ID of the client that this server serves: the one [`set_client_pid`] named, else
+/// the parent process (`getppid` on Unix; ToolHelp snapshot on Windows, returning `0` when the
+/// snapshot fails).
 pub fn parent_pid() -> u32 {
-    imp::parent_pid()
+    match CLIENT_PID.load(Ordering::Relaxed) {
+        0 => imp::parent_pid(),
+        client => client,
+    }
+}
+
+/// Names the client of a server whose parent is the launcher and not the client.
+pub fn set_client_pid(pid: u32) {
+    CLIENT_PID.store(pid, Ordering::Relaxed);
+}
+
+/// The launcher this server runs under: its parent, once [`set_client_pid`] was called.
+pub fn launcher_pid() -> Option<u32> {
+    (CLIENT_PID.load(Ordering::Relaxed) != 0).then(imp::parent_pid)
 }
 
 /// The files that processes on this machine hold open, as the targets of the readable

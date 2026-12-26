@@ -35,10 +35,10 @@ session — running it is precisely the destructive act being flagged.
 *Not reproduced live (deliberately — execution is the harm).* Mechanism is
 clear from code + observed catalog state:
 1. Global catalog holds rows for ≥2 workspaces (this session: `codescout`
-   1313 artifacts, `stefanini/PMO` 832 artifacts, others — 3620 total).
+   1313 artifacts, `acme/PMO` 832 artifacts, others — 3620 total).
 2. Activate the `claude` workspace; run `librarian(action="reindex", scope="all")`.
 3. `delete_orphan_repos` receives only the claude workspace roots as `active`;
-   the 832 `stefanini/PMO` rows are "not under any active root" → deleted.
+   the 832 `acme/PMO` rows are "not under any active root" → deleted.
 
 ## Environment
 codescout MCP server, `experiments`/`master` as of 2026-06-13. Single global
@@ -68,7 +68,7 @@ pub fn delete_orphan_repos(cat: &Catalog, active_roots: &[&std::path::Path]) -> 
 
 ## Evidence
 - Catalog spans workspaces: this session's `doctor scope=all` listed
-  `missing_file` rows under `/home/marius/work/stefanini/AI-enablement/PMO/...`
+  `missing_file` rows under `/home/marius/work/acme/AI-enablement/PMO/...`
   alongside codescout rows — one global DB.
 - `delete_orphan_repos_empty_active_wipes_all` (`src/librarian/catalog/artifact.rs:259`)
   is an existing test that *asserts* the wipe-everything behavior — it encodes

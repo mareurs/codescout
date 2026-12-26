@@ -19,7 +19,7 @@ symbol returned a bare `kind/range/name` line with no way to see the code withou
 a second `include_body=true` round-trip.
 
 ## Symptom (Effect)
-Observed against `backend-kotlin`:
+Observed against `edproj-backend`:
 
 ```
 symbols(symbol: "LegalLimitConstraints", path: ".../LegalLimitConstraints.kt", depth: 1, include_docs: true)

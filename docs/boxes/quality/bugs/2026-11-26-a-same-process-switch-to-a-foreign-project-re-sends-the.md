@@ -14,7 +14,7 @@ severity: low
 status_since: 2026-11-26
 ---
 
-**What happens:** `workspace(activate)` to another project, with a companion rendezvous active, re-arms `project-activation-bootstrap` (`src/tools/config/mod.rs`, `re_arm(PROJECT_SCOPED, ProjectSwitch)`), so the next call ships the whole guide (1,662 bytes). Observed live 2026-11-26 with `activate /home/marius/work/mirela` from the home root, after a restart that had already shipped the 407-byte reminder.
+**What happens:** `workspace(activate)` to another project, with a companion rendezvous active, re-arms `project-activation-bootstrap` (`src/tools/config/mod.rs`, `re_arm(PROJECT_SCOPED, ProjectSwitch)`), so the next call ships the whole guide (1,662 bytes). Observed live 2026-11-26 with `activate /home/marius/work/edproj` from the home root, after a restart that had already shipped the 407-byte reminder.
 
 **Why it is waste:** the guide text is static and project-agnostic (recon friction `2026-11-26-guide-resend-my-plan-stored-the-last-root-the-guide-text-is`), and the model still holds it. Measured over 48 h in `.codescout/usage.db` (engine `session-opener`, field `rearm`): 53 of 59 re-sends were `project_switch`; 26 were same-process `workspace(activate)`, 14 of them back to the home root and 12 to a foreign root. The 14 home returns and the restarts are fixed by commits 6e9cb0790 and 37b2be5d4. The 12 foreign switches remain.
 

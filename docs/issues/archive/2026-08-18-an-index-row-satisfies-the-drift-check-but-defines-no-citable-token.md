@@ -291,9 +291,9 @@ above:
 |---|---|---|
 | `entry_without_definition` | `docs/trackers/provenance-subsystem.md` | **64 of 68** `PV-N` |
 | `entry_without_definition` | `docs/trackers/prompt-hamsa-audit-log.md` | 10 of 25 `A-N` |
-| `entry_without_definition` | `mirela:docs/trackers/or-tools-knowledge.md` | 1 of 35 `OTK-N` |
+| `entry_without_definition` | `edproj:docs/trackers/or-tools-knowledge.md` | 1 of 35 `OTK-N` |
 | `ledger_defines_nothing` | `docs/trackers/open-issue-work-queue.md` | all `BL-N` |
-| `ledger_defines_nothing` | 5 more in codescout, 4 in researcher / mirela / stefanini | all |
+| `ledger_defines_nothing` | 5 more in codescout, 4 in researcher / edproj / acme | all |
 
 Two things worth carrying forward.
 
@@ -601,7 +601,7 @@ A gap between those two counts is this bug. Repo-wide, `librarian(action="link_s
 idempotent.
 
 **Both remaining `doctor` rows are outside codescout.** The two `ledger_defines_nothing` are
-`researcher`'s `T`×2 and `stefanini`'s `CR`×8; the one `entry_without_definition` is
+`researcher`'s `T`×2 and `acme`'s `CR`×8; the one `entry_without_definition` is
 `provenance-subsystem`'s 42 uncited `PV`, left undefined on purpose because only 22 of 64 entries
 are cited and that ledger's own convention is narrative only where a row is insufficient. The
 cross-repo remainder was **handed off** 2026-08-18 by explicit decision, not left pending here.

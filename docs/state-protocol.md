@@ -259,7 +259,7 @@ Two consequences worth stating, because neither is visible from the code that mo
 
 **Whether it is gitignored is per-repo, and you must check before deleting.** codescout
 gitignores `.codescout/`; not every project does. Measured 2026-08-18 across 13 checkouts
-on one machine: 12 untracked, and **one — `mirela/backend-kotlin` — had 75 of these files
+on one machine: 12 untracked, and **one — `edproj/edproj-backend` — had 75 of these files
 committed**, so a blanket `rm -rf` sweep deleted tracked content there. It was fully
 recoverable (`git checkout -- .codescout/guide_hints`, all 75 restored from HEAD), but
 only because git had them; in a repo that tracks them, this is a real deletion.

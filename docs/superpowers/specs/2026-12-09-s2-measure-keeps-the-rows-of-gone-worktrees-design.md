@@ -9,9 +9,9 @@ Date: 2026-12-09. Size: a small change (one script, one recipe entry, one record
 when the row's `project_root` is the checkout or a linked worktree that exists at the time of the run. It
 drops every other row as "another or gone project root", and the line it prints names no deliveries.
 
-Verified on 2026-12-09 against MRV-poc: in the Gate 2 window, 10,414 of 29,283 rows come from roots that
+Verified on 2026-12-09 against report-poc: in the Gate 2 window, 10,414 of 29,283 rows come from roots that
 are gone, and they hold 566 of the 1,360 rows that carry `deliveries_json` (42%). A reading of the same data
-therefore changes when MRV-poc removes a worktree. A sensitivity run (gone worktrees judged as the checkout,
+therefore changes when report-poc removes a worktree. A sensitivity run (gone worktrees judged as the checkout,
 not the rule) moved (a) from 4 combinations at 100% to 22 combinations at 72.7%. Gate 2 cannot be ruled while
 its reading depends on which worktrees exist.
 
@@ -35,7 +35,7 @@ Record of the reading: `runtime/residuals`, entry `2026-12-08-validation-backlog
 - The script does not decide. It prints classes and counts. It does not print "no ruling" on a threshold of its own.
 - No new read surface for the external consumer (a `--json` for probes). Machine-readable gate fields wait for the Box v2
   entry types, and are defined once there (see Approaches).
-- No change of the Gate 2 rule in `carbon-migration/2026-12-07-gate-2-on-mrv-poc-the-rule-is-fixed-before-its-data-is-read`.
+- No change of the Gate 2 rule in `carbon-migration/2026-12-07-gate-2-on-report-poc-the-rule-is-fixed-before-its-data-is-read`.
 
 ## Anti-goals
 
@@ -50,7 +50,7 @@ Record of the reading: `runtime/residuals`, entry `2026-12-08-validation-backlog
 - A worktree that went before the first snapshot has no snapshot. Its rows stay unjudged. The snapshot protects
   only the roots that live at some later run.
 - `usage.db` of the measured repository is read-only. The snapshot goes in that repository's `.codescout/`, which
-  its own `.gitignore` already treats as local state (checked for MRV-poc: `.gitignore:17` `.codescout/*`).
+  its own `.gitignore` already treats as local state (checked for report-poc: `.gitignore:17` `.codescout/*`).
 
 ## Approaches
 

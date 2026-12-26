@@ -71,12 +71,12 @@ librarian-written corpora from hand-authored ones cleanly:
 | repo | files | diff | lines/file |
 |---|---:|---|---:|
 | codescout | 91 | 122+/199− | 3.5 |
-| MRV-poc | 10 | 11+/21− | 3.2 |
-| backend-kotlin | 53 | 142+/106− | 4.7 |
+| report-poc | 10 | 11+/21− | 3.2 |
+| edproj-backend | 53 | 142+/106− | 4.7 |
 | advisory-proposal-generator | 23 | 23+/89− | 4.9 |
-| **eduplanner-ui** | **26** | **402+/370−** | **30** |
+| **edproj-ui** | **26** | **402+/370−** | **30** |
 
-`eduplanner-ui`'s ADRs were written by hand, so nearly every line of every frontmatter block
+`edproj-ui`'s ADRs were written by hand, so nearly every line of every frontmatter block
 moved. That repo's changes were reverted; the other four were kept and committed.
 
 ## Environment
@@ -119,7 +119,7 @@ frontmatter keys, no body line touched.*
 
 `advisory-proposal-generator` — 23 files, 23 insertions, 89 deletions. Exactly one insertion
 per file (the id) and the rest pure removals of null/empty keys. Those files were close to
-canonical already. `eduplanner-ui` — same tool, same call, 30 lines per file. The tool did
+canonical already. `edproj-ui` — same tool, same call, 30 lines per file. The tool did
 not behave differently; the corpora differ.
 
 ### No data was lost, which is what made it easy to miss
@@ -200,10 +200,10 @@ approaching 30 means the frontmatter is being rewritten and the repair is not wo
 None — verified end to end.
 
 **Live verification, 2026-08-16** against the named regression corpus
-(`/home/marius/work/mirela/eduplanner-ui`, clean tree at `34799b14`):
+(`/home/marius/work/edproj/edproj-ui`, clean tree at `34799b14`):
 
 ```
-librarian(doctor, fix="repair_frontmatter_id", root=".../eduplanner-ui")  -> 26 files
+librarian(doctor, fix="repair_frontmatter_id", root=".../edproj-ui")  -> 26 files
   … confirm=true                                                          -> 26 repaired, 0 failed
 git diff --shortstat  ->  26 files changed, 26 insertions(+), 26 deletions(-)
 ```

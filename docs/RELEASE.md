@@ -8,7 +8,7 @@ in `knowledge/laws` ([[cherry-pick-sha-discipline]], [[cross-repo-commit-referen
 
 - **`master` is protected.** Only cherry-picked, thoroughly tested commits land here.
 - **All experimental work goes on the `experiments` branch** (or a dedicated feature branch). Iterate freely there.
-- **Cherry-pick to `master`** only after: all tests pass, clippy clean, manually verified via MCP (`cargo build --release` + `/mcp` restart).
+- **Cherry-pick to `master`** only after: all tests pass, clippy clean, manually verified via MCP (`./scripts/rb.sh`; a session with a launcher takes the build by itself, without one type `/mcp` once).
 - **`experiments` is never deleted.** After any merge to `master`, `experiments` continues from the same commit — no recreation, no force-reset.
 - **Before any merge or cherry-pick to `master`**, invoke the Docs Lotus Frog (`/buddy:summon frog`) to: (1) audit experimental features eligible for graduation, and (2) identify documentation gaps in the commits being merged.
 - Never commit directly to `master` for in-progress or exploratory work.
@@ -165,11 +165,19 @@ is an extractor regression wearing the costume of a docs improvement.
 
 ### Before cherry-pick: read the live output of any tool-facing change (required)
 
-`cargo rb` + `/mcp` establishes that the new code is *running* **in this session**. It does
-not establish that what the code *says* is useful — and it does nothing for any other
-session. Every Claude Code window already holding a codescout server keeps executing the
-binary it started from, serving that build's guides, prompt surfaces and guide routing,
-until it is reconnected. Measured 2026-08-21: **21–22 of 26 codescout PROCESSES on this
+`./scripts/rb.sh` puts the new code in place: a Claude Code session with a launcher takes the
+release by itself; without one, type `/mcp` once. It is held back while another project is active
+or a job runs (`workspace(action="status")` shows `blocked_by`), and given up after the build
+failed twice: if it stays, type `/mcp`.
+
+**Rollback.** To an older build that has the launcher too: put it in place and run
+`./scripts/rb.sh --mark`. To a build without one: type `/mcp` in every open session, because a
+launcher cannot start that build after a crash (it does not know `--launched-by`).
+
+Running code does not establish that what
+the code *says* is useful. A session without a launcher, and every other client, keeps
+executing the binary it started from, serving that build's guides, prompt surfaces and guide
+routing, until it is reconnected. Measured 2026-08-21: **21–22 of 26 codescout PROCESSES on this
 machine were running a deleted binary, the oldest 17 days old** — the range and the unit
 are both deliberate. That run predates the server/mux split, so it counted LSP muxes
 alongside MCP servers, and the two surfaces that recorded it disagree by one with the
@@ -178,13 +186,13 @@ branch, the binary on disk is current, the suite is green, and only `/proc` disa
 Count it with [`scripts/stale-servers.sh`](../scripts/stale-servers.sh), which now reports
 servers and muxes separately and prints no combined total; **only the server count is what
 this section is about**, because a mux has no session to reconnect and exits on its own.
-The reconnect is
-not hygiene, it is the difference between one session and all of them. For any change to tool-facing **output** — warnings, hints,
+Where there is no launcher, the
+reconnect is not hygiene, it is the difference between one session and all of them. For any change to tool-facing **output** — warnings, hints,
 completeness notes, summaries, rendered text — invoke the tool once against this repository
 and read the bytes before the cherry-pick.
 
 ```bash
-cargo rb          # then /mcp to reconnect
+./scripts/rb.sh   # a session with a launcher takes it after this call; else type /mcp once
 # then call the changed tool on the REAL tree, not a fixture, and read what it emits:
 #   grep(pattern="…", glob="…")   → is the warning it prints actually actionable?
 ```

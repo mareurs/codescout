@@ -45,7 +45,7 @@ artifact fires **both** checks:
 ```
 check: frontmatter_id_mismatch
 artifact_id: aeece182252e710d
-path: /home/marius/work/mirela/backend-kotlin/.claude/worktrees/
+path: /home/marius/work/edproj/edproj-backend/.claude/worktrees/
       feat+academic-year-scoping-phase2/docs/superpowers/plans/
       2026-08-19-academic-year-scoping-phase2-resolution-write-barrier.md
 detail: "frontmatter declares id '8dcbd4fcb9fd5ffc' but the catalog row is
@@ -72,7 +72,7 @@ mechanism working, reported as the mechanism failing.
 3. `librarian(action="doctor", fix="repair_frontmatter_id", root="<main repo root>")` →
    the dry-run lists the worktree file. `confirm=true` rewrites it.
 
-Step 3's dry-run was not executed against the live backend-kotlin worktree, deliberately:
+Step 3's dry-run was not executed against the live edproj-backend worktree, deliberately:
 it belongs to a concurrent session. The containment is read from the code, below.
 
 ## Root cause

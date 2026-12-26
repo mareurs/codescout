@@ -6,7 +6,7 @@ created: 2026-12-01
 entry_kind: idea
 log:
 - '2026-12-01 open created codescout:46818b49-32a9-4f9e-bb0f-b1836ac08020'
-source: MRV-poc box reorganization, 2026-12-01 (tested in a throwaway clone)
+source: report-poc box reorganization, 2026-12-01 (tested in a throwaway clone)
 status_since: 2026-12-01
 when: next
 ---
@@ -27,7 +27,7 @@ The answer lists entries from every box, each with its box, kind, status and, fo
 
 A box is then a question an agent can name (`adr`: what did we decide; `bugs`: what is wrong; `research`: what did we measure), not the log of a past work stream.
 
-## What exists today (tested 2026-12-01, throwaway clone of MRV-poc, 22 boxes)
+## What exists today (tested 2026-12-01, throwaway clone of report-poc, 22 boxes)
 
 - `box find [text] --tag T` with no key spans every live box. Good.
 - `box list --tag T` with no key reads the root ledger only: "no entry carries a tag" while two entries carry it.
@@ -59,4 +59,4 @@ Items 1 and 2 are small: they extend verbs that exist. Item 3 reuses the rewrite
 
 ## First user
 
-MRV-poc: 23 collections, about 274 live entries, 254 session-log findings typed only `finding`. Its reorganization (type-first boxes, harvest by `promote`, one `codescout` box) is designed in `docs/superpowers/specs/2026-12-01-box-reorganization-design.md` of that repository and is limited by items 2, 3 and 5.
+report-poc: 23 collections, about 274 live entries, 254 session-log findings typed only `finding`. Its reorganization (type-first boxes, harvest by `promote`, one `codescout` box) is designed in `docs/superpowers/specs/2026-12-01-box-reorganization-design.md` of that repository and is limited by items 2, 3 and 5.

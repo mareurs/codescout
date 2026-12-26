@@ -22,9 +22,9 @@ Projects with activity: **6** of 79 discovered DBs.
 |---|---:|---:|---:|---:|---:|
 | codescout | 8,749 | 8,251 | 496 | 3 | 5.7% |
 | whitelabel-crawler | 5,909 | 5,674 | 236 | 0 | 4.0% |
-| MRV-poc | 1,939 | 1,837 | 102 | 0 | 5.3% |
+| report-poc | 1,939 | 1,837 | 102 | 0 | 5.3% |
 | prompt-engineering | 317 | 304 | 13 | 0 | 4.1% |
-| backend-kotlin | 189 | 181 | 8 | 0 | 4.2% |
+| edproj-backend | 189 | 181 | 8 | 0 | 4.2% |
 | claude-plugins | 17 | — | — | — | (<20 calls) |
 | **total** | **17,120** | **16,247** | **855** | **3** | **5.0%** |
 
@@ -73,7 +73,7 @@ WHERE called_at >= datetime('now','-3 days')
 
 Across the three busiest projects, same 3-day window:
 
-| parameter | codescout | crawler | MRV-poc | **total** |
+| parameter | codescout | crawler | report-poc | **total** |
 |---|---:|---:|---:|---:|
 | `path` (canonical) | 4,347 | 3,007 | 1,127 | **8,481** |
 | `output_id` | 119 | 11 | 22 | **152** |

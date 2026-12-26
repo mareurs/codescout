@@ -87,7 +87,7 @@ Container `ie-milvus-sandbox` (image `milvusdb/milvus:v2.4.0`, up 3 days):
 | Local Volumes | 246 | 20 | 105.4 GB | 35.6 GB (226 dangling) |
 | Build Cache | 75 | 0 | 250.6 GB | 51.63 GB |
 
-Real on-disk sizes (`du -xsh`): `/var/lib/containerd` **630G** (overlayfs snapshots 526G, content blobs 105G) and `/var/lib/docker` 163G (logs 81G, volumes 82G). Docker uses the containerd snapshotter (`Storage Driver: overlayfs`, `driver-type: io.containerd.snapshotter.v1`), so image layers are in `/var/lib/containerd`, not in `/var/lib/docker`. Largest volumes: `marius-fixes_phoenix_data` 24G, `buildx_buildkit_eduplanner-builder0_state` 9.4G, `codescout-retrieval_qdrant_storage` 5.3G, `avatar_hf-cache` 3.3G.
+Real on-disk sizes (`du -xsh`): `/var/lib/containerd` **630G** (overlayfs snapshots 526G, content blobs 105G) and `/var/lib/docker` 163G (logs 81G, volumes 82G). Docker uses the containerd snapshotter (`Storage Driver: overlayfs`, `driver-type: io.containerd.snapshotter.v1`), so image layers are in `/var/lib/containerd`, not in `/var/lib/docker`. Largest volumes: `marius-fixes_phoenix_data` 24G, `buildx_buildkit_edproj-builder0_state` 9.4G, `codescout-retrieval_qdrant_storage` 5.3G, `avatar_hf-cache` 3.3G.
 
 Experiment images: 27 tags on 21 image IDs match `*feedback*` (`ep-feedback-*`, `effort-feedback-*`). All were created on 2026-11-12 between 00:11 and 16:35 (+02:00). Largest apparent sizes: 123 GB (`77aecd5d793b`), 88 GB (`e8a3c129742b`), 57.6 GB (`bb989260a839`), 57.2 GB (`b7cfc6b2bddd`), 53.8 GB (`a31828e798ff`, `fe010055c558`), 39.4 GB (`08a11ce65408`), 38.3 GB (`5248bed949d8`).
 
@@ -196,10 +196,10 @@ This section was added after the first pass. The operator asked to "measure unti
 - `/home/marius` (`@home`): 1,977,862,901,760 B. Top level: `work` 1,375,596,007,424 B (an earlier scan gave 1,360,227,905,536 B; files changed between scans), `.cache` 390,737,649,664 B, `.config` 31.9 GB, `.codex` 20.8 GB, `.gradle` 20.3 GB, `models` 17.6 GB, `.thunderbird` 11.7 GB, `agents` 10.3 GB (`llm-proxy` 6.6 GB), `.android` 10.0 GB, `.claude` 8.9 GB, `backups` 8.7 GB, `Android` 7.8 GB, `.local` 7.5 GB, `.rustup` 6.8 GB, `.claude-kat` 6.1 GB, `.claude-sdd` 5.1 GB, `.sync-backups` 4.9 GB, `.cargo` 4.7 GB.
   - `work/claude` 744,583,196,672 B: `hce-data` 181.3 GB, `claude-plugins` 87.7 GB, `s5-work` 71.7 GB, `codescout` 66.7 GB, `s5-work-v2` 56.4 GB, `setup-ab-data` 49.4 GB, `s5-work-r1` 43.9 GB, `codescout.worktrees` 41.4 GB, `codex` 38.2 GB, `researcher` 25.4 GB, `rule-tell-rocm` 15.8 GB, `es-stage0` 9.2 GB, `g10-wr-T` 9.1 GB, `s5-work-v2d` 8.8 GB, `g1-wr` 7.1 GB, `jevk5` 6.0 GB, `s5-work-v2p` 5.7 GB.
   - `work/personal` 349.0 GB (operator's own data, not codescout artifacts): `home/ha` 210.5 GB (includes the Home Assistant recovery dump named in the host notes), `ai/me-clone` 54.2 GB, `misc/avatar` 45.4 GB, `phone/media` 23.5 GB, `media/video` 8.3 GB.
-  - `work/stefanini` 171.3 GB: `southpole` 94.0 GB (`MRV-poc` 49.2 GB, `tools` 34.1 GB), `utils/stefanini-mcp` 38.1 GB, `invest-europe` 21.4 GB, `old` 11.5 GB.
-  - `work/mirela` 96.4 GB: `backend-kotlin` 81.5 GB (`python-services` 61.8 GB, `.local-iel` 10.5 GB), `eduplanner-mobile-expo58` 8.8 GB (`node_modules` 8.2 GB). `work/prosus` 8.5 GB. `work/interviews` 3.6 GB.
+  - `work/acme` 171.3 GB: `client` 94.0 GB (`report-poc` 49.2 GB, `tools` 34.1 GB), `utils/acme-mcp` 38.1 GB, `invest-europe` 21.4 GB, `old` 11.5 GB.
+  - `work/edproj` 96.4 GB: `edproj-backend` 81.5 GB (`python-services` 61.8 GB, `.local-iel` 10.5 GB), `edproj-mobile-expo58` 8.8 GB (`node_modules` 8.2 GB). `work/prosus` 8.5 GB. `work/interviews` 3.6 GB.
   - `.cache` 390.7 GB: `codescout-resident` 338.4 GB, `sccache` 21.6 GB, `uv` 5.3 GB, `yay` 2.8 GB, `cs-review` 2.6 GB, `huggingface` 2.5 GB, `codescout` 2.3 GB, `BraveSoftware` 2.2 GB, `codescout-hardening-review-lsp-20261014` 2.0 GB.
-- Not counted (permission denied for the non-root `du`): `work/personal/home/ha/recovery/bose-voice-test-20261026/.esphome/**` and `work/mirela/deployment/prod/volumes/postgres/pgdata`.
+- Not counted (permission denied for the non-root `du`): `work/personal/home/ha/recovery/bose-voice-test-20261026/.esphome/**` and `work/edproj/deployment/prod/volumes/postgres/pgdata`.
 
 ### P3. `/var/tmp` holds 97.5 GB of experiment trees (missing from the first pass)
 
@@ -222,7 +222,7 @@ Total: 97,482,629,120 B logical. `/var/tmp` is on the root filesystem. Only `/tm
 - `docker system df`: images 55 (24 active) 480.4 GB, reclaimable 149 GB; containers 31 (26 active) 892.2 MB; volumes 246 (20 active) 105.5 GB, reclaimable 35.6 GB; build cache 75 (0 active) 250.6 GB, reclaimable 51.63 GB. Docker 29.9.3, containerd image store, `live-restore=false` (a daemon restart stops all containers).
 - 31 images are unused (149.0 GB unique size). Of the 29 images whose build date is older than 72 h, 24 are used by containers. Five are unused: `home-assistant:2026.11.0` (3.49 GB) and four `starryzhang/sweb.eval.*` base images (22.0, 11.5, 55.8 and 23.9 GB logical). All five arrived locally between 2026-11-11 22:00Z and 2026-11-12 06:58Z (`Metadata.LastTagTime`).
 - All 75 build cache entries were created and last used less than 3 days ago (last used 46 to 47 hours ago or "2 days ago" at 14:56 EET).
-- Volumes: 226 are unused (35.6 GB), among them 19 `sab-tpl-*` volumes (29.3 GB) and `avatar_hf-cache` (3.5 GB). `marius-fixes_phoenix_data` (25.4 GB) is **in use** by the running container `ie-phoenix`. Treat it as live data, not as an orphan. The six `marius-fixes_*` volumes total 27.8 GB (compose project `marius-fixes`, working dir `/home/marius/work/stefanini/invest-europe/ie-pal-engine`).
+- Volumes: 226 are unused (35.6 GB), among them 19 `sab-tpl-*` volumes (29.3 GB) and `avatar_hf-cache` (3.5 GB). `marius-fixes_phoenix_data` (25.4 GB) is **in use** by the running container `ie-phoenix`. Treat it as live data, not as an orphan. The six `marius-fixes_*` volumes total 27.8 GB (compose project `marius-fixes`, working dir `/home/marius/work/acme/invest-europe/ie-pal-engine`).
 - Container logs (all `json-file`): `codescout-dense-amd` 6,196,666,068 B and `tor` 2,228,124,080 B, both logical and unrotated. The compose container `ie-milvus` has `max-size=500m, max-file=7` and a 56,265,735 B log.
 
 ### P6. milvus log: observed cause and fix (action taken)
@@ -271,7 +271,7 @@ Ranking by physical size (bytes physical / bytes referenced):
 | 1 | `/var/lib/containerd` (images and build cache) | 323,236,312,730 | 702,904,080,575 |
 | 2 | `~/.cache/codescout-resident` | 180,790,871,381 | 357,396,083,322 |
 | 3 | `~/work/personal` (operator data) | 169,845,155,637 | 368,885,010,705 |
-| 4 | `~/work/stefanini` (operator data) | 105,864,050,291 | 177,088,412,051 |
+| 4 | `~/work/acme` (operator data) | 105,864,050,291 | 177,088,412,051 |
 | 5 | `work/claude/hce-data` | 99,218,294,934 | 227,302,868,984 |
 | 6 | `~/.cache/codescout-gate` (gate pool) | 97,345,727,021 | 417,444,729,991 |
 | 7 | `~/.local/share/langfuse` | 84,716,450,111 | 121,582,728,254 |
@@ -279,7 +279,7 @@ Ranking by physical size (bytes physical / bytes referenced):
 | 9 | `/var/lib/docker/volumes` | 64,716,985,627 | 87,761,537,980 |
 | 10 | `work/claude/claude-plugins` | 61,546,730,742 | 114,299,375,301 |
 
-Further rows, physical bytes: `work/claude/codescout` 50,514,373,322 (referenced 71,276,629,979); `work/mirela` 42,505,441,285; `work/claude/s5-work` 40,762,839,712; `~/.cache/cc-tmp` 36,227,970,766; `/swap` 34,359,738,368; `/var/tmp` 32,936,288,018 (referenced 107,013,662,890); `codescout.worktrees` 31,663,592,699; `work/claude/codex` 30,844,922,164; `s5-work-v2` 26,461,082,951; `setup-ab-data` 26,356,273,112; `s5-work-r1` 26,192,881,318; `~/.config` 24,118,154,600; `~/.cache/sccache` 21,311,264,042; `/opt` 17,753,260,853; `~/models` 17,641,656,320; `/usr` 15,182,823,466; `work/claude/researcher` 12,441,723,954; `~/.codex` 12,388,256,839; `~/.gradle` 11,402,431,653; `/var/log` 8,092,559,243; `rule-tell-rocm` 7,685,312,423; `~/backups` 6,120,736,439; `g10-wr-T` 6,206,602,706; `g1-wr` 4,963,808,453; `s5-work-v2d` 4,873,120,954; `~/.thunderbird` 4,794,240,794; `~/agents` 4,646,819,836; `es-stage0` 4,492,240,806; `jevk5` 3,851,159,743; `rule-tell-runs` 3,543,041,561; `s5-work-v2p` 2,955,256,483; `/var/cache/pacman/pkg` 2,969,867,276; `measurement-corpora` 1,184,971,669.
+Further rows, physical bytes: `work/claude/codescout` 50,514,373,322 (referenced 71,276,629,979); `work/edproj` 42,505,441,285; `work/claude/s5-work` 40,762,839,712; `~/.cache/cc-tmp` 36,227,970,766; `/swap` 34,359,738,368; `/var/tmp` 32,936,288,018 (referenced 107,013,662,890); `codescout.worktrees` 31,663,592,699; `work/claude/codex` 30,844,922,164; `s5-work-v2` 26,461,082,951; `setup-ab-data` 26,356,273,112; `s5-work-r1` 26,192,881,318; `~/.config` 24,118,154,600; `~/.cache/sccache` 21,311,264,042; `/opt` 17,753,260,853; `~/models` 17,641,656,320; `/usr` 15,182,823,466; `work/claude/researcher` 12,441,723,954; `~/.codex` 12,388,256,839; `~/.gradle` 11,402,431,653; `/var/log` 8,092,559,243; `rule-tell-rocm` 7,685,312,423; `~/backups` 6,120,736,439; `g10-wr-T` 6,206,602,706; `g1-wr` 4,963,808,453; `s5-work-v2d` 4,873,120,954; `~/.thunderbird` 4,794,240,794; `~/agents` 4,646,819,836; `es-stage0` 4,492,240,806; `jevk5` 3,851,159,743; `rule-tell-runs` 3,543,041,561; `s5-work-v2p` 2,955,256,483; `/var/cache/pacman/pkg` 2,969,867,276; `measurement-corpora` 1,184,971,669.
 
 Breakdown of the two largest items:
 
@@ -293,7 +293,7 @@ Reconciliation: the measured physical regions sum to about 1,877 GB, against 1,8
 What the physical data changes:
 
 - Three Nov 11 to Nov 13 campaign artifacts are identified at physical size: `native-feedback-preparation-20261112` 155.4 GB, `evidence-cohort-20261110` 12.5 GB and the `/var/tmp` trees 32.9 GB. That is 200.8 GB. The Docker images and build cache from the same dates are inside the 323.2 GB of `/var/lib/containerd`, but their share was not measured.
-- Operator data (`work/personal`, `work/stefanini`, `work/mirela`) is 318 GB physical and is not a codescout artifact.
+- Operator data (`work/personal`, `work/acme`, `work/edproj`) is 318 GB physical and is not a codescout artifact.
 - Logs are no longer a concern: all container logs together are 1.5 GB physical.
 - Nothing in this section was deleted or changed.
 

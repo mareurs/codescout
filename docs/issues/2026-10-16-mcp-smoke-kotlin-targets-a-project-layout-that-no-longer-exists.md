@@ -18,7 +18,7 @@ severity: low
 
 ## Summary
 
-`tests/mcp-smoke-kotlin.sh` hardcodes `KOTLIN_PROJECT=/home/marius/work/mirela/backend-kotlin` and asserts on `src/main/kotlin/edu/planner/service/AuthService.kt`, `CalendarService.kt`, `NotificationService.kt`, `build.gradle.kts` and `gradle.properties` at that project's root. Found while running the smoke scripts for `docs/issues/archive/2026-09-24-residual-mcp-smoke-scripts-run.md`, 2026-10-16.
+`tests/mcp-smoke-kotlin.sh` hardcodes `KOTLIN_PROJECT=/home/marius/work/edproj/edproj-backend` and asserts on `src/main/kotlin/edu/planner/service/AuthService.kt`, `CalendarService.kt`, `NotificationService.kt`, `build.gradle.kts` and `gradle.properties` at that project's root. Found while running the smoke scripts for `docs/issues/archive/2026-09-24-residual-mcp-smoke-scripts-run.md`, 2026-10-16.
 
 ## Class fit
 
@@ -31,17 +31,17 @@ Checked 2026-10-16 with `wc -l` on the five paths the script reads: `README.md` 
 ## Reproduction
 
 ```
-ls /home/marius/work/mirela/backend-kotlin/src
-find /home/marius/work/mirela/backend-kotlin -maxdepth 4 -name AuthService.kt -not -path '*/.git/*'
+ls /home/marius/work/edproj/edproj-backend/src
+find /home/marius/work/edproj/edproj-backend -maxdepth 4 -name AuthService.kt -not -path '*/.git/*'
 ```
 
 ## Environment
 
-This machine, 2026-10-16. The script also would start `codescout` against the live mirela project, which writes `.codescout/` state there, so it was not run.
+This machine, 2026-10-16. The script also would start `codescout` against the live edproj project, which writes `.codescout/` state there, so it was not run.
 
 ## Root cause
 
-The script's target was a project on one developer's disk (`/home/marius/work/mirela/backend-kotlin`), outside this repository, so nothing in the repo could keep its layout true. It also would have written `.codescout/` state into that live project. The checked-in `tests/fixtures/kotlin-library` was the available project the repo owns.
+The script's target was a project on one developer's disk (`/home/marius/work/edproj/edproj-backend`), outside this repository, so nothing in the repo could keep its layout true. It also would have written `.codescout/` state into that live project. The checked-in `tests/fixtures/kotlin-library` was the available project the repo owns.
 
 ## Evidence
 
@@ -92,7 +92,7 @@ Changed: `tests/mcp-smoke-kotlin.sh`.
 
 `the_kotlin_smoke_script_targets_a_checked_in_fixture_and_every_path_it_reads_exists` in `tests/mcp_smoke_scripts_reference_real_tools.rs`. It reads the script statically, with comment lines never counting as evidence, and requires: no `/home/<user>/` path anywhere; a `KOTLIN_FIXTURE` that exists; `KOTLIN_WORK` from `mktemp -d` and every `KOTLIN_PROJECT` assignment under it; `TMPDIR` exported inside it; `trap cleanup EXIT` armed after the directory exists and before `cargo build` and `mcp alias add`; a `cleanup()` that removes the alias, stops the processes and then removes the directory; the `git archive` copy (strip depth equal to the fixture's depth) and the `cp -R` fallback; and every `"path"` literal inside the fixture (no `..`, no leading `/`) or written by the script with `> "$KOTLIN_PROJECT/<path>"` on a code line. The same test runs the checker over mutants of the script, each of which must be reported, and a mutant whose anchor text has vanished panics.
 
-Red against the old script (the two `/home/marius/work/mirela` lines). Green against the new one (5/5 in the target). Mutants run against the real file, each observed RED with the offending requirement: target the fixture itself; `cp`/`git archive` lines deleted; README write commented out; target under `$HOME`; `rm -rf` dropped; `pkill` dropped; `rm -rf` before `pkill`; alias removal dropped; `"path": "../../../Cargo.toml"`; trap removed; trap armed late; `TMPDIR` export removed; the README write present only in a comment. Ceiling: `"glob"` and `"pattern"` values and assertion strings are not resolved against the fixture, and a path that exists only as an untracked file passes the static check; only a live run reads those.
+Red against the old script (the two `/home/marius/work/edproj` lines). Green against the new one (5/5 in the target). Mutants run against the real file, each observed RED with the offending requirement: target the fixture itself; `cp`/`git archive` lines deleted; README write commented out; target under `$HOME`; `rm -rf` dropped; `pkill` dropped; `rm -rf` before `pkill`; alias removal dropped; `"path": "../../../Cargo.toml"`; trap removed; trap armed late; `TMPDIR` export removed; the README write present only in a comment. Ceiling: `"glob"` and `"pattern"` values and assertion strings are not resolved against the fixture, and a path that exists only as an untracked file passes the static check; only a live run reads those.
 
 ## Workarounds
 

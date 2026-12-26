@@ -3,9 +3,9 @@ kind: entry
 status: in-force
 title: Development commands
 anchors:
-- CLAUDE.md#Development Commands sha256:a39f1c2620df43f2a39b87ffdf2c7808b167b62a56cb0ab53a47c48457113042
+- CLAUDE.md#Development Commands sha256:744167139972a66c5febd60d0a9f47cbaf3a9d19485862aa876a7fdd4866cc8a
 - docs/RELEASE.md#The gate runs once per release sha256:c895f8e2b78ea6fd573769ee2fd2e82df095f0b44500c9bd4f534a50192e7222
-- scripts/rb.sh sha256:f0b8fb586e084c87d7754354973fb59811806f3d87a03b207fca1e2216134f3c
+- scripts/rb.sh sha256:8fea85aa06574ffa20431a492733d0fd45243d280299ffb431570931c8327ef5
 - '.cargo/config.toml sha256:6cb5e9afd3a7d0c88f7ae1b7e010095583a1c8e852325bf59be7bf94974bb4d3'
 - crates/codescout-embed/Cargo.toml sha256:81ba15c0c15a2bafba8b60b27b7763c01b98a8868b88ae812bed88b3a8d3b711
 created: 2026-12-21
@@ -15,6 +15,7 @@ log:
 - '2026-12-21 in-force confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-26 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
+- '2026-12-26 in-force confirmed codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
 revisit_by: 2027-03-21
 status_since: 2026-12-26
 ---
@@ -27,7 +28,8 @@ Before completing a task, run the targeted tests (`scripts/with-slot.sh cargo te
 
 ```bash
 ./scripts/rb.sh              # THE release build: runs `cargo rb` only after checking HEAD contains origin
-                             # (see below), then prints which sessions still serve the replaced binary
+                             # (see below), marks the release and tells this session to take it, then
+                             # prints which sessions still serve the replaced binary
 cargo rb                     # ALIAS (.cargo/config.toml) = build --release --features server-stack
                              # OUR STACK's live-MCP release build: with server-stack on, VectorBackend::resolve()
                              # defaults to Qdrant — the full hybrid retrieval path against the running
@@ -37,9 +39,11 @@ cargo rb                     # ALIAS (.cargo/config.toml) = build --release --fe
 cargo build --release        # sqlite-vec lite, no Qdrant — the daemon-free default repo
                              # cloners get; NOT what we run locally. Used as the crates.io publish-verification build.
 
-# After `./scripts/rb.sh` (or `cargo rb`), run /mcp to reconnect. Both emit the same
-# target/release/codescout (the feature flag doesn't change the output path), and the symlink
-# auto-updates: ~/.cargo/bin/codescout → target/release/codescout
+# A Claude Code session with a launcher takes the release by itself; without one, type /mcp once.
+# Only rb.sh marks the release: after `cargo rb`, or after you copied a build from a linked worktree
+# over the installed one, run `./scripts/rb.sh --mark`. `cargo rb` and `cargo build --release` emit
+# the same target/release/codescout, and the symlink follows it: ~/.cargo/bin/codescout →
+# target/release/codescout
 
 # Edit eval harness (ignored by default; the test target is `e2e_tests`, there is no `e2e` target):
 cargo test --test e2e_tests -- edit_eval_harness --ignored
@@ -124,3 +128,5 @@ tsc    # compile src/ → dist/ (no test runner configured)
 ## Reaffirmed
 
 2026-12-26: Checked against 8b8bec805. Changed: the crate's test commands, what `rb.sh` checks, the linked-worktree refusal of `gate.sh`. Anchored at `scripts/rb.sh`, whose changes no anchor saw.
+
+2026-12-26: Checked for the release launcher: `rb.sh` marks the release and tells the session's launcher, `rb.sh --mark` only marks, and CLAUDE.md now says `/mcp` only without a launcher. The builds section already says all three. Nothing else changed.

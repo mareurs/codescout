@@ -13,7 +13,7 @@ severity: med
 status_since: 2026-12-11
 ---
 
-**Observed (MRV-poc, 2026-12-01):** `codescout box` lists 17 top-level boxes. Several exist only because a codescout skill or tool owns them: `recon` (skill `codescout-companion:reconnaissance`, template `recon-box`), `hygiene` (skill `tracker-hygiene`, template `hygiene-box`), `codescout/frictions` and `frictions/frictions` (friction with codescout tools). They sit beside the project's own boxes (`adr`, `bugs`, `retrieval-lanes`, `uat-feedback`), and `recon` alone holds 96 of about 274 live entries. The same layout is visible in this repository: `docs/boxes/hygiene` is top-level and `recon` sits under `runtime/`.
+**Observed (report-poc, 2026-12-01):** `codescout box` lists 17 top-level boxes. Several exist only because a codescout skill or tool owns them: `recon` (skill `codescout-companion:reconnaissance`, template `recon-box`), `hygiene` (skill `tracker-hygiene`, template `hygiene-box`), `codescout/frictions` and `frictions/frictions` (friction with codescout tools). They sit beside the project's own boxes (`adr`, `bugs`, `retrieval-lanes`, `uat-feedback`), and `recon` alone holds 96 of about 274 live entries. The same layout is visible in this repository: `docs/boxes/hygiene` is top-level and `recon` sits under `runtime/`.
 
 **Why it is a defect:**
 - A reader cannot tell project knowledge (decisions, research, bugs) from tool meta-work (recon, hygiene, friction) in the box list.
@@ -36,6 +36,6 @@ status_since: 2026-12-11
 
 ## Closed
 
-Verified 2026-12-11. A fresh repository that runs `codescout box new <skill dir>/<template> --title T` for the four skill templates (hygiene-box, recon-box, pika-box, prompt-hamsa/box, from claude-plugins main 7981291e) gets one top-level box, `codescout`, with the collections hygiene, recon, pika and prompt-hamsa. The templates carry `box: codescout` and `collection:`; an explicit address still overrides them. `codescout box check` now prints a layout note for a skill collection outside `codescout` (seen on external consumer: "recon/recon is a skill's collection; move it"). The repositories codescout, claude-plugins, MRV-poc and external consumer hold their skill collections under `codescout`.
+Verified 2026-12-11. A fresh repository that runs `codescout box new <skill dir>/<template> --title T` for the four skill templates (hygiene-box, recon-box, pika-box, prompt-hamsa/box, from claude-plugins main 7981291e) gets one top-level box, `codescout`, with the collections hygiene, recon, pika and prompt-hamsa. The templates carry `box: codescout` and `collection:`; an explicit address still overrides them. `codescout box check` now prints a layout note for a skill collection outside `codescout` (seen on external consumer: "recon/recon is a skill's collection; move it"). The repositories codescout, claude-plugins, report-poc and external consumer hold their skill collections under `codescout`.
 
 Not part of this fix, kept as written above: (1) the friction boxes `quality/frictions` and `quality/copilot` stay in `quality`, because the default layout of five boxes puts frictions there; (2) `box mv` prints a commit line that does not stage the deletions of the old folder (see the friction entry of 2026-12-09); (3) the plugin version is not bumped, because only `release.sh` bumps it, and it pushes.

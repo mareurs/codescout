@@ -25,6 +25,7 @@ pub mod index;
 pub mod key_gate;
 pub mod onboard;
 pub mod py;
+pub mod release;
 pub mod symbols;
 pub mod tee;
 mod text_fields;

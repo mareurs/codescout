@@ -1,6 +1,6 @@
-# Usage Analysis — 2026-06-05 — MRV-poc
+# Usage Analysis — 2026-06-05 — report-poc
 
-**Scope:** single project (requested). DB: `/home/marius/work/stefanini/southpole/MRV-poc/.codescout/usage.db` (74 MB)
+**Scope:** single project (requested). DB: `/home/marius/work/acme/client/report-poc/.codescout/usage.db` (74 MB)
 **Window:** 2026-05-06 → 2026-06-05 · **26,146 calls** · **5.6% error rate** · **143 sessions**
 **Recent week (≥2026-05-29):** ~5,950 calls
 
@@ -144,7 +144,7 @@ instead of running bare + querying the buffer), not a tooling defect.
 ## Latency / overflow (not frictions — project nature)
 
 - **`run_command` max 983,311 ms (~16.4 min); 980 calls > 10 s.** All legitimate ML/data work:
-  `uv run mrv ingest [--reset]`, `scripts/_build_figure_index.py`, `_classify_topics_flash.py`,
+  `uv run report ingest [--reset]`, `scripts/_build_figure_index.py`, `_classify_topics_flash.py`,
   `_measure_variance_floor.py`, `gcloud logging read`, and `sleep`/`pgrep` poll-loops. Several hit
   600 s / 900 s ceilings. This is an ML pipeline repo — long commands are expected. The only
   friction adjacency: the `| tail -N` trimming pattern that trips IL3 (above).

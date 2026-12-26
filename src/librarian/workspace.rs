@@ -294,12 +294,12 @@ mod tests {
             f,
             r#"
 [[roots]]
-name = "backend-kotlin"
-path = "/home/x/work/backend-kotlin"
+name = "edproj-backend"
+path = "/home/x/work/edproj-backend"
 
 [[roots]]
-name = "eduplanner-ui"
-path = "/home/x/work/eduplanner-ui"
+name = "edproj-ui"
+path = "/home/x/work/edproj-ui"
 
 [[rule]]
 glob = "**/docs/specs/*.md"

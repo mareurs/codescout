@@ -37,8 +37,8 @@
 # Usage:
 #   tests/peer-sessions.sh          # non-zero exit on any failure
 #
-# Runs entirely under $TMPDIR against copies of bash. It never touches this
-# checkout, which matters because several sessions share it.
+# Runs entirely under $TMPDIR against copies of bash, and needs python3 to make a session's
+# socket. It never touches this checkout, which matters because several sessions share it.
 
 set -uo pipefail
 
@@ -58,6 +58,9 @@ cleanup() {
     [ -n "${PID:-}" ] && kill -KILL "$PID" 2>/dev/null
     [ -n "${SPID:-}" ] && kill -KILL "$SPID" 2>/dev/null
     for _k in "${OLD:-}" "${NEW:-}" "${FAKE:-}"; do [ -n "$_k" ] && kill -KILL "$_k" 2>/dev/null; done
+    for _f in "$T"/*/launcher "$T"/*/old "$T"/*/new "$T"/*/session; do
+        [ -s "$_f" ] && kill -KILL "$(cat "$_f")" 2>/dev/null
+    done
     rm -rf "$T"
 }
 trap cleanup EXIT
@@ -188,6 +191,71 @@ eq "the report prints the superseded count" "yes" \
    "$(grep -q ' superseded"' "$SRC" && echo yes || echo no)"
 kill -KILL "$OLD" "$NEW" "$FAKE" 2>/dev/null
 OLD=""; NEW=""; FAKE=""
+
+echo
+echo "== a session whose server runs under a launcher =="
+# docs/superpowers/specs/2026-12-25-server-swaps-itself-design.md: the session's codescout child is
+# then a launcher, and the server is the launcher's newest child with `--launched-by`; an older one
+# is kept for a while after a swap. The whole script runs, over a socket in a temp folder.
+# fleet DIR: a stand-in session (a subshell), its launcher and two servers, copies of bash under
+# DIR: l/ for the launcher, o/ for the older server, s/ for the newer. Waits until they run, and
+# gives the session a socket in DIR/socks.
+fleet() {
+    local d="$1"
+    mkdir -p "$d/l" "$d/o" "$d/s" "$d/socks"
+    cp "$BASH_BIN" "$d/l/codescout"
+    cp "$BASH_BIN" "$d/o/codescout"
+    cp "$BASH_BIN" "$d/s/codescout"
+    printf 'read -t 300 <>"%s"\n' "$T/hold" > "$d/server.sh"
+    # The flag comes from the environment, so that the launcher's own command line does not hold it.
+    cat > "$d/launcher.sh" <<EOF
+"$d/o/codescout" "$d/server.sh" "\$FLAG" "\$\$" & echo \$! > "$d/old"
+sleep 0.05
+"$d/s/codescout" "$d/server.sh" "\$FLAG" "\$\$" & echo \$! > "$d/new"
+wait
+EOF
+    ( FLAG=--launched-by "$d/l/codescout" "$d/launcher.sh" start & echo $! > "$d/launcher"; wait ) >/dev/null 2>&1 &
+    echo $! > "$d/session"
+    for _ in $(seq 1 500); do
+        [ -s "$d/new" ] && [[ "$(tr '\0' ' ' < "/proc/$(cat "$d/new")/cmdline" 2>/dev/null)" == *launched-by* ]] && break
+        sleep 0.01
+    done
+    (cd "$d/socks" && python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$(cat "$d/session").sock")
+}
+# cs DIR: the codescout part of that session's row.
+cs() {
+    CODESCOUT_CC_SOCKS_DIR="$1/socks" bash "$SRC" 2>/dev/null |
+        awk -v p="$(cat "$1/session")" '$1 == p' | sed -n 's|^.* / \(cs .*\)$|\1|p'
+}
+fleet "$T/current"
+eq "a current launcher and server read current" "cs current" "$(cs "$T/current")"
+rm "$T/current/s/codescout"
+eq "a stale server under a launcher takes the release by itself" \
+   "cs REPLACED, takes the release by itself" "$(cs "$T/current")"
+eq "and the report says what to do when it does not come" "1" \
+   "$(CODESCOUT_CC_SOCKS_DIR="$T/current/socks" bash "$SRC" 2>/dev/null | grep -c 'shows blocked_by; if it stays, type /mcp')"
+
+fleet "$T/launch"
+rm "$T/launch/l/codescout"
+eq "the row reads the server, and names a replaced launcher as needing nothing" \
+   "cs current (launcher, no action)" "$(cs "$T/launch")"
+
+# The older server runs a replaced binary and the newer one does not, so the row tells which of
+# the two it read. A newest server older than the limit has not taken over.
+fleet "$T/wait"
+rm "$T/wait/o/codescout"
+eq "under the limit the newest server is the one talked to" "cs current" "$(cs "$T/wait")"
+sleep 2
+eq "past the limit the older server is the one talked to" \
+   "cs REPLACED, takes the release by itself" "$(CODESCOUT_LAUNCHER_CHANGE_SECS=0 cs "$T/wait")"
+
+echo
+echo "== called through a link from another folder =="
+mkdir "$T/elsewhere"
+ln -s "$SRC" "$T/elsewhere/peer-sessions"
+eq "the script finds the file that it sources" \
+   "no socket directory at $T/no-socks — no Claude Code sessions registered" \
+   "$(CODESCOUT_CC_SOCKS_DIR="$T/no-socks" bash "$T/elsewhere/peer-sessions" 2>&1)"
 
 echo
 echo "passed=$PASS failed=$FAIL"

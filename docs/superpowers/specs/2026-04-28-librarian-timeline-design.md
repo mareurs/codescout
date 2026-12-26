@@ -116,7 +116,7 @@ CREATE TABLE commits (
 CREATE INDEX commits_repo_topo_idx ON commits(repo, topo_order);
 
 CREATE TABLE sources (
-  id           TEXT PRIMARY KEY,      -- e.g. 'chat:southpole:msg:12345', 'jira:AUC-78'
+  id           TEXT PRIMARY KEY,      -- e.g. 'chat:client:msg:12345', 'jira:AUC-78'
   uri          TEXT NOT NULL,
   kind         TEXT NOT NULL CHECK (kind IN (
                   'chat','jira','gmail','confluence','drive','calendar','manual'

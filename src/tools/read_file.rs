@@ -313,7 +313,7 @@ fn read_from_buffer(path: &str, input: &Value, ctx: &ToolContext) -> Result<Valu
         .ok_or_else(|| {
             RecoverableError::with_hint(
                 format!("buffer reference not found: '{}'", path),
-                crate::tools::output_buffer::ref_gone_hint(path),
+                ctx.output_buffer.gone_hint(path),
             )
         })?;
 

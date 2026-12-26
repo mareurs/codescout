@@ -3158,7 +3158,7 @@ class Outer {
         assert_eq!(inner.name_path, "Outer/Inner");
 
         // Its backtick `@Test` method (with `=` in the name) is extracted one level
-        // deeper — this is the exact shape that broke edit_code in backend-kotlin.
+        // deeper — this is the exact shape that broke edit_code in edproj-backend.
         let method = inner
             .children
             .iter()

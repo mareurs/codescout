@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use super::load::{AnchorState, DocSet};
 use super::*;
 use crate::librarian::kg::repo_graph::RepoGraph;
+use crate::librarian::lifecycle::address::CollectionPath;
 use crate::librarian::lifecycle::anchor::AnchorTarget;
 use crate::librarian::lifecycle::testkit::{d, k};
 
@@ -1142,7 +1143,10 @@ fn item(date: &str, key: &str, collection: &str, kind: ItemKind) -> Item {
     Item {
         date: d(date),
         key: k(key),
-        collection: CollectionPath::single(k(collection)),
+        address: Address {
+            box_key: k(collection),
+            collection: CollectionPath::single(k(collection)),
+        },
         kind,
     }
 }

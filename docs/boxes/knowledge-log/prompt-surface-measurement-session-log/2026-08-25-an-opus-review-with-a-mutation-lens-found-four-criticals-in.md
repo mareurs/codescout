@@ -52,7 +52,7 @@ is silently absent.
 
 **Confirming data points:**
 
-1. 2026-07-07, EDU-Planner SI-29 — a Sonnet review approved a new module with zero
+1. 2026-07-07, EdProj SI-29 — a Sonnet review approved a new module with zero
    Important findings; a blind Opus re-review with a mutation lens found a
    `(owner, date)` key-discrimination path with zero coverage. Recorded in CLAUDE.md.
 2. This session — 4 Critical / 5 Important / 6 Minor on 34 green tests, one of them

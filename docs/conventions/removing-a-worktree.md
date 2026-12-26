@@ -53,7 +53,7 @@ Bug `d291b97d9e69edef`: once the active project's worktree directory was gone,
 path, the main checkout included. The fix is in `scope_root`
 (`src/tools/provenance_fence_context.rs`): an activation whose active root no longer exists runs
 without the provenance fence. A server binary built before that fix still shows the symptom until
-it is rebuilt and reconnected (`./scripts/rb.sh`, then `/mcp`). On such a server, `mkdir` the
+a newer build serves the session (`./scripts/rb.sh`; without a launcher, then `/mcp`). On such a server, `mkdir` the
 removed path, activate the main checkout, then delete the stub with `rmdir <path>`, which refuses a
 non-empty directory. If `rmdir` reports "Directory not empty", list it and remove only
 `<path>/.codescout` (a server built before the fix may create fence files there when the stub is

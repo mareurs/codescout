@@ -53,11 +53,11 @@ leak. **Excluding it: 56 of 116 findings (48%) are unactionable from this sessio
 The foreign rows span twelve repos:
 
 ```
-     13 /home/marius/work/stefanini/southpole
+     13 /home/marius/work/acme/client
      11 /home/marius/work/claude/claude-plugins
-      9 /home/marius/work/mirela/backend-kotlin
-      7 /home/marius/work/mirela/eduplanner-ui
-      7 /home/marius/work/stefanini/invest-europe
+      9 /home/marius/work/edproj/edproj-backend
+      7 /home/marius/work/edproj/edproj-ui
+      7 /home/marius/work/acme/invest-europe
       4 /home/marius/work/claude/whatsapp
       4 /home/marius/work/interviews/hackatons
       3 /home/marius/work/personal/home

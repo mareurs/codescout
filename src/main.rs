@@ -75,6 +75,15 @@ enum Commands {
         /// Deprecated alias for --debug.
         #[arg(long, hide = true)]
         diagnostic: bool,
+
+        /// Given by the launcher to the server that it runs: the pid of the client.
+        #[arg(long, value_name = "PID", hide = true)]
+        launched_by: Option<u32>,
+
+        /// Given by the launcher to a server that takes the place of another one: the time, in
+        /// Unix seconds.
+        #[arg(long, value_name = "SECONDS", hide = true)]
+        swapped_at: Option<i64>,
     },
 
     /// Print the tree-sitter symbol outline of a source file
@@ -487,6 +496,9 @@ enum Commands {
     /// when it cannot run (no git repository, a source that is not in `HEAD`).
     Trackers(codescout::cli::trackers::TrackersArgs),
 
+    /// Record which build is the installed release, or tell this session's server to take it.
+    Release(codescout::cli::release::ReleaseArgs),
+
     /// Read-only query: which active constitution rules apply to a given
     /// path. Used by codescout-companion's PreToolUse hook — not meant for
     /// interactive use. Always exits 0; prints `[]` on any internal error.
@@ -537,6 +549,11 @@ fn main() -> Result<()> {
     // 2 or 101) would tell it that the merge ended in a conflict.
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if let Some(code) = codescout::cli::boxes::merge_driver(&args) {
+        std::process::exit(code);
+    }
+    // Before the runtime: the launcher has one thread and starts children.
+    #[cfg(unix)]
+    if let Some(code) = codescout::launcher::run_if_needed(&args) {
         std::process::exit(code);
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -618,8 +635,10 @@ async fn run_main() -> Result<()> {
             locked_project,
             read_only,
             diagnostic,
+            launched_by,
+            swapped_at,
         } => {
-            use codescout::server::{McpToolSelection, StartSecurityOptions};
+            use codescout::server::{swap::Launched, McpToolSelection, StartSecurityOptions};
 
             if locked_project && project.is_none() {
                 anyhow::bail!("--locked-project requires -p / --project <root>");
@@ -654,6 +673,10 @@ async fn run_main() -> Result<()> {
                     locked_project,
                     read_only,
                 },
+                launched_by.map(|client_pid| Launched {
+                    client_pid,
+                    swapped_at,
+                }),
             )
             .await?;
         }
@@ -923,6 +946,9 @@ async fn run_main() -> Result<()> {
         }
         Commands::Trackers(args) => {
             codescout::cli::trackers::run(args).await?;
+        }
+        Commands::Release(args) => {
+            codescout::cli::release::run(args)?;
         }
         Commands::ConstitutionCheck(args) => {
             codescout::cli::constitution_check::run(args).await;

@@ -182,7 +182,7 @@ Fixed / superseded entries: `docs/archive/bug-reports/`.
 **Status:** Fixed (2026-04-22)
 
 **What happened:**
-The codescout server for the `mirela/deployment` project hit a busy-loop on stdin
+The codescout server for the `edproj/deployment` project hit a busy-loop on stdin
 `EAGAIN` and logged every iteration at `WARN` level with no rate-limiting or size
 cap. Two log files (`.codescout/debug.log` and `.codescout/diagnostic-*.log`)
 grew to **268 GB each** before the disk was exhausted.
@@ -235,7 +235,7 @@ Observed in practice: Claude Code's Node.js runtime briefly sets the stdin pipe
 `O_NONBLOCK` under I/O pressure. If that state persists past a single poll cycle,
 the spin begins.
 
-**Observed at:** `mirela/deployment` project, 2026-04-22.
+**Observed at:** `edproj/deployment` project, 2026-04-22.
 ### BUG-054 — `edit_code action="replace"` on trait-method body appended stray `}`
 
 - **Observed:** 2026-05-15

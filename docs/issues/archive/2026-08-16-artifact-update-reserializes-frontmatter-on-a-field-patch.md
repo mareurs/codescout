@@ -67,7 +67,7 @@ Seven lines changed. Six of them unrequested:
 ```
 
 The `created:` line is the same destruction [[2026-11-26-bl-34-repairing-a-frontmatter-id-re-serializes-the-whole:BL-34]] documented in
-`eduplanner-ui`'s `docs/adr/templates/adr-template.md`.
+`edproj-ui`'s `docs/adr/templates/adr-template.md`.
 
 ## Reproduction
 

@@ -51,7 +51,7 @@ Result: live `23/23 passed (0 failed)`. Mutation (server binary replaced by `/bi
 
 One environmental flake seen once: a cold `symbols name="impl Tool for Symbols/call"` returned `0 matches` with the server's own warning `Mux connection lost — so this 0 is not evidence the symbol is absent`; three further runs found it. Each `mcp call` is a cold LSP start, so that step can flake.
 
-Kotlin: the target project no longer has `src/main/kotlin/.../AuthService.kt`, `build.gradle.kts` or `gradle.properties` at its root, and running it would write `.codescout/` state into the live mirela project. Tracked in `5697348ca3d72700`.
+Kotlin: the target project no longer has `src/main/kotlin/.../AuthService.kt`, `build.gradle.kts` or `gradle.properties` at its root, and running it would write `.codescout/` state into the live edproj project. Tracked in `5697348ca3d72700`.
 
 ## References
 

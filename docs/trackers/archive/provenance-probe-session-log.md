@@ -1002,7 +1002,7 @@ surfaced.
    over-weight by count. Every pooled figure in rounds 8–14 inherits it.
 
 **The correction that matters.** At full population the trigger population is not
-empty: it is **2 calls** — one `mcp__edu-planner-db__execute_sql` at 36 KB and one
+empty: it is **2 calls** — one `mcp__edproj-db__execute_sql` at 36 KB and one
 `mcp__researcher__research` at 34 KB — totalling **0.07 MB of 62.5 MB = 0.11%**.
 The recommendation is unchanged and better supported. The absolute claim was
 false.
