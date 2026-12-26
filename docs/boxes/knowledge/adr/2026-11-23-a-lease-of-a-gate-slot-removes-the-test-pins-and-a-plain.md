@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: A lease of a gate slot removes the test pins, and a plain slot loses its incremental state when its lessee changes
 anchors:
-- scripts/slot-pool.sh#slot_drop_incremental sha256:87bf2f98f41d1a39334718b8b4906d372a826b61470c2ee94812f29599ef556d
+- scripts/slot-pool.sh#slot_drop_incremental sha256:aa961f9281eacf5b149c8f1e485198e3a432bdaa2cd5208ef8b6b281f608476b
 - scripts/slot-pool.sh#slot_drop_pins sha256:81b88fe244511bcf105e20cc05ed1a1fde107f14ef515c6c2e628d28d2803e5a
 - scripts/in-canon-ns.sh sha256:81d22f8fc80d942be69fc4d6ce9fa10c06f0a79bcb846977895279f97dffbfec
 confidence: med
@@ -11,7 +11,8 @@ created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
-status_since: 2026-11-23
+- '2026-12-26 accepted confirmed codescout:d7bb952c-854e-4a61-8f9d-89bcca1a06b1'
+status_since: 2026-12-26
 ---
 
 **Decision:** A lease of a gate slot removes what the slot no longer needs, in two steps: (1) `slot_drop_pins` removes the `.cli_doc-pin-*` links of the slot at every lease, and (2) `slot_drop_incremental` removes the `incremental/` directories of a plain slot when the lease changes its lessee, in the same pass as the eviction of the foreign units. A slot made by `scripts/in-canon-ns.sh` carries the marker `.codescout-canon-path` and keeps its incremental state. `CODESCOUT_SLOT_GC=off` turns both steps off.
@@ -36,3 +37,11 @@ status_since: 2026-11-23
 - The rebase onto 8 newer commits before the merge was not gated again.
 
 **Revisit when:** a measurement shows a new lessee slower without the old `incremental/`; a lessee comes back to a path and builds slower than before; the plain mode is no longer used; the live-set removal is proposed.
+
+## Reaffirmed
+
+2026-12-26: Checked at 285fd4a7e. `slot_drop_incremental` still removes the state of a plain slot when its lessee changes; the function now takes a reason, for a second caller. What this entry left open, the size of `incremental/` in a slot whose lessee never changes, is now bounded for disk slot 1 only, the slot that keeps incremental state: over 16384 MiB (CODESCOUT_SLOT_INCR_LIMIT_MB) the state goes at the next lease.
+
+## Relations
+
+**Relates to:** [[2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces]]
