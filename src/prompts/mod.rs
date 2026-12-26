@@ -1369,7 +1369,7 @@ mod tests {
             "### project-scope: gotchas",
             "### workspace-scope: system-prompt",
             "## Workspace-Scope Memories",
-            "### workspace-scope: architecture",
+            "### workspace-scope: repo-architecture",
             "### workspace-scope: gotchas",
         ] {
             assert!(
@@ -3473,8 +3473,8 @@ mod tests {
     fn memory_templates_have_all_workspace_scope_sections() {
         let templates = include_str!("memory-templates.md");
         for topic in [
-            "architecture",
-            "conventions",
+            "repo-architecture",
+            "repo-conventions",
             "development-commands",
             "domain-glossary",
             "gotchas",

@@ -55,14 +55,16 @@ pub use crate::util::shrink_guard::{ShrinkReport, SHRINK_GUARD_MIN_BYTES};
 /// residual `2026-11-26-a-document-write-on-an-opted-in-checkout-leaves-codescout`), the
 /// index freshness sidecar (`.codescout/index-state.json`, written by `codescout index` and
 /// copied into `.codescout/` by prebuilt index setups), and the call-edges cache database with
-/// its SQLite WAL sidecars (`.codescout/call_edges.db*`, left by an earlier codescout version). Spelled
+/// its SQLite WAL sidecars (`.codescout/call_edges.db*`, left by an earlier codescout version), the
+/// counter and lock of native provenance, and `.codescout/tmp/` (the prompt files of a workspace
+/// onboarding; a commit of `.codescout/` in a sample repository on 2026-12-26 took all of them). Spelled
 /// like `private-memories/` (no leading slash): each entry holds a slash, so git anchors it
 /// to the repository root either way.
 ///
 /// Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so
 /// starting the server in a repository that never adopted codescout leaves tracked files and
 /// `git status` clean. Explicit project adoption (`onboarding`) writes shared rules to `.gitignore`.
-const IGNORED_AT_ACTIVATION: [&str; 12] = [
+const IGNORED_AT_ACTIVATION: [&str; 15] = [
     ".codescout/private-memories/",
     ".codescout/usage.db",
     ".codescout/usage.db-wal",
@@ -75,6 +77,9 @@ const IGNORED_AT_ACTIVATION: [&str; 12] = [
     ".codescout/call_edges.db",
     ".codescout/call_edges.db-wal",
     ".codescout/call_edges.db-shm",
+    ".codescout/native-provenance-v1.counter",
+    ".codescout/native-provenance-v1.lock",
+    ".codescout/tmp/",
 ];
 
 /// The write lock and the checkout lock, each with its holder record: the files every
@@ -857,7 +862,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let _repo = init_git_repo(dir.path());
         let exclude = git_exclude_path(dir.path());
-        let own = "/.codescout/private-memories/\n/.codescout/usage.db\n/.codescout/usage.db-wal\n/.codescout/usage.db-shm\n/.codescout/write.lock\n/.codescout/write.lock.holder\n/.codescout/checkout.lock\n/.codescout/checkout.lock.holder\n/.codescout/index-state.json\n/.codescout/call_edges.db\n/.codescout/call_edges.db-wal\n/.codescout/call_edges.db-shm\n";
+        let own = "/.codescout/private-memories/\n/.codescout/usage.db\n/.codescout/usage.db-wal\n/.codescout/usage.db-shm\n/.codescout/write.lock\n/.codescout/write.lock.holder\n/.codescout/checkout.lock\n/.codescout/checkout.lock.holder\n/.codescout/index-state.json\n/.codescout/call_edges.db\n/.codescout/call_edges.db-wal\n/.codescout/call_edges.db-shm\n/.codescout/native-provenance-v1.counter\n/.codescout/native-provenance-v1.lock\n/.codescout/tmp/\n";
         std::fs::write(&exclude, own).unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
         assert_eq!(std::fs::read_to_string(&exclude).unwrap(), own);
@@ -909,7 +914,7 @@ mod tests {
         MemoryStore::open_private(dir.path()).unwrap();
         assert_eq!(
             std::fs::read_to_string(&exclude).unwrap(),
-            "target/\n.codescout/private-memories/\n.codescout/usage.db\n.codescout/usage.db-wal\n.codescout/usage.db-shm\n.codescout/write.lock\n.codescout/write.lock.holder\n.codescout/checkout.lock\n.codescout/checkout.lock.holder\n.codescout/index-state.json\n.codescout/call_edges.db\n.codescout/call_edges.db-wal\n.codescout/call_edges.db-shm\n"
+            "target/\n.codescout/private-memories/\n.codescout/usage.db\n.codescout/usage.db-wal\n.codescout/usage.db-shm\n.codescout/write.lock\n.codescout/write.lock.holder\n.codescout/checkout.lock\n.codescout/checkout.lock.holder\n.codescout/index-state.json\n.codescout/call_edges.db\n.codescout/call_edges.db-wal\n.codescout/call_edges.db-shm\n.codescout/native-provenance-v1.counter\n.codescout/native-provenance-v1.lock\n.codescout/tmp/\n"
         );
     }
 

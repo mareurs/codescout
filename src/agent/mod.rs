@@ -5126,6 +5126,9 @@ mod tests {
             ".codescout/call_edges.db",
             ".codescout/call_edges.db-wal",
             ".codescout/call_edges.db-shm",
+            ".codescout/native-provenance-v1.counter",
+            ".codescout/native-provenance-v1.lock",
+            ".codescout/tmp/",
         ] {
             assert!(
                 content.lines().any(|l| l.trim() == name),

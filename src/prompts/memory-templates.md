@@ -154,7 +154,7 @@ data. File each in the memories box:
 can be made, use `memory(action: "write", topic: "<topic>", content: "...")`
 with no `project_id` parameter.
 
-### workspace-scope: architecture
+### workspace-scope: repo-architecture
 
 Purpose: top-level map of the multi-project workspace. Absorbs root-layer
 content (dev scripts, docker-compose, generic navigation).
@@ -171,12 +171,12 @@ Required subsections:
 ```
 ---
 manifest:
-  topic: architecture
+  topic: repo-architecture
   scope: workspace
   required_subsections: [Project Map, Cross-Project Dependencies, Shared Infrastructure, Top-Level Code Map, Generic Navigation]
 ```
 
-### workspace-scope: conventions
+### workspace-scope: repo-conventions
 
 Purpose: monorepo-wide conventions; per-project specifics live in each
 project's `conventions` memory.
@@ -190,7 +190,7 @@ Required subsections:
 ```
 ---
 manifest:
-  topic: conventions
+  topic: repo-conventions
   scope: workspace
   required_subsections: [Shared, Per-Project]
 ```

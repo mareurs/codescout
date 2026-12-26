@@ -332,6 +332,63 @@ fn build_synthesis_prompt_files_the_workspace_memories_in_the_box() {
     }
 }
 
+/// The names a prompt gives its memories, from its `### <n>. `<name>`` headings.
+fn memory_names(prompt: &str) -> Vec<&str> {
+    prompt
+        .lines()
+        .filter(|l| l.starts_with("### "))
+        .filter_map(|l| l.split('`').nth(1))
+        .collect()
+}
+
+/// Entry keys are repository-wide and a member's topic file holds one, so `codescout box add`
+/// refuses a workspace memory that has the name of a member's memory. A first run on a sample
+/// workspace got exactly that refusal for two of the five.
+#[test]
+fn no_workspace_memory_has_the_name_of_a_member_memory() {
+    let project = crate::workspace::DiscoveredProject {
+        id: "backend".to_string(),
+        relative_root: std::path::PathBuf::from("backend"),
+        languages: vec!["rust".to_string()],
+        manifest: None,
+    };
+    let member = build_per_project_prompt(&project, &[]);
+    let member = memory_names(&member);
+    let synthesis = build_synthesis_prompt(&[("backend".to_string(), vec!["rust".to_string()])]);
+    let shared = memory_names(&synthesis);
+    assert_eq!(member.len(), 3, "{member:?}");
+    assert_eq!(shared.len(), 5, "{shared:?}");
+    for name in &shared {
+        assert!(!member.contains(name), "`{name}` is a member memory too");
+    }
+    // The other places that name the five say the same names.
+    let main = crate::prompts::load_prompt("workspace_onboarding_prompt.md");
+    let phase = main.split("## Phase 5").nth(1).expect("Phase 5");
+    let phase = phase.split("\n## ").next().unwrap();
+    for name in &shared {
+        assert!(phase.contains(&format!("- `{name}`")), "`{name}`: {phase}");
+        assert!(
+            main.contains(&format!("### workspace-scope: {name}\n")),
+            "no template for `{name}`"
+        );
+    }
+}
+
+/// The synthesis prompt ends the run: the box index, the one commit no call makes by itself, and a
+/// repository with no CLAUDE.md, where an edit of a section fails.
+#[test]
+fn build_synthesis_prompt_finishes_the_run() {
+    let prompt = build_synthesis_prompt(&[("backend".to_string(), vec!["rust".to_string()])]);
+    let finish = prompt.split("## Finish").nth(1).expect("a Finish section");
+    let finish = finish.split("\n## ").next().unwrap();
+    assert!(finish.contains("`codescout box`"), "{finish}");
+    assert!(
+        finish.contains("commit the new files under `.codescout/`"),
+        "{finish}"
+    );
+    assert!(prompt.contains("no `CLAUDE.md`"), "{prompt}");
+}
+
 #[test]
 fn build_workspace_instructions_generic_is_sequential() {
     let project_prompts = vec![(

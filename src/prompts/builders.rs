@@ -238,7 +238,7 @@ pub(crate) fn build_system_prompt_draft(
     // Navigation strategy — per-project subsections for multi-project workspaces
     if projects_slice.len() > 1 {
         draft.push_str("## Navigation Strategy\n\n");
-        draft.push_str("1. The memory `architecture` — orient yourself to the workspace; the project map says where the memories are\n");
+        draft.push_str("1. The memory `repo-architecture` — orient yourself to the workspace; the project map says where the memories are\n");
         draft.push_str(
             "2. `search_by_description(\"your concept\")` — find relevant code across projects\n",
         );
@@ -721,19 +721,19 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
         "These 5 memories are about the whole workspace. File them in the memories box, with `run_command`:\n\n\
          - `codescout box new memory memories/core --title \"Core repository memories\"` once; skip it when the box exists\n\
          - `codescout box memories/core add --title <name> --text body -` for each, the memory on stdin\n\
-         - then the commit lines these calls print\n\n\
+         - then any commit line a call prints (an entry commits itself once its box is committed)\n\n\
          Without the user's yes, or when the first call is refused because no box can be made here, write each with \
          `memory(action=\"write\", topic=<name>, content=<text>)` instead. One that already exists holds \
          someone's content: merge into it where it is.\n\n",
     );
     prompt.push_str(
-        "### 1. `architecture`\n\
+        "### 1. `repo-architecture`\n\
          Workspace-level architecture:\n\
          - Project map: each project's purpose (1 sentence each)\n\
          - Cross-project dependencies (which imports from which)\n\
          - Shared infrastructure (CI, deployment, tooling)\n\
          15-30 lines.\n\n\
-         ### 2. `conventions`\n\
+         ### 2. `repo-conventions`\n\
          Shared patterns across projects: commit style, PR process, CI rules.\n\
          Per-project: reference `memory(action=\"read\", project_id=\"<id>\", topic=\"conventions\")`.\n\
          15-30 lines.\n\n\
@@ -759,15 +759,25 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
     // Step 4: CLAUDE.md refresh
     prompt.push_str("---\n\n## Refresh CLAUDE.md\n\n");
     prompt.push_str(
-        "Read `read_file(\"CLAUDE.md\")` to see its heading structure.\n\n\
+        "In a repository with no `CLAUDE.md`, offer to make a short one with `create_file` that says \
+         where the memories are, and skip the rest of this section.\n\n\
+         Read `read_file(\"CLAUDE.md\")` to see its heading structure.\n\n\
          Compare each section with the memories you just wrote. For sections that\n\
          overlap with memory content, offer to replace the body with a memory reference:\n\
-         `See codescout memory 'architecture' (Key Patterns section).`\n\n\
+         `See codescout memory 'repo-architecture' (Key Patterns section).`\n\n\
          **preserve user-specific content:** personal preferences, code style rules,\n\
          iron rules, git workflow specifics, private notes — anything not derivable\n\
          from the codebase. Do NOT touch sections the user wrote for their own use.\n\n\
          **Add memory discovery hints** if CLAUDE.md doesn't already list available memories.\n\n\
          Present a summary of proposed changes and ask for approval before modifying.\n\n",
+    );
+
+    // The end of the run: what no call before it makes or commits.
+    prompt.push_str("---\n\n## Finish\n\n");
+    prompt.push_str(
+        "With the user's yes:\n\n\
+         - run `codescout box` once: it makes the index and the root ledger; run the commit line it prints\n\
+         - commit the new files under `.codescout/`, and `CLAUDE.md` when you changed it\n\n",
     );
 
     // Return contract
@@ -801,7 +811,8 @@ Onboarding required — this is a workspace with {} projects.
 Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
   `.gitignore` when it changed, `.codescout/`, and the memories box.
   With the yes, run the `gitignore_commit` of this response when present: the box needs it.
-  The templates of the memories are in read_file(\"{p}\").
+  These steps are the flow. read_file(\"{p}\") is reference: a draft of the system prompt and the
+  gathered data are at its end. Where it differs from these steps, follow these steps.
 
 Step 2: Spawn {} subagents IN PARALLEL — one per project:",
             project_prompts.len(),
@@ -836,7 +847,8 @@ Onboarding required — this is a workspace with {} projects.
 Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
   `.gitignore` when it changed, `.codescout/`, and the memories box.
   With the yes, run the `gitignore_commit` of this response when present: the box needs it.
-  The templates of the memories are in read_file(\"{p}\").
+  These steps are the flow. read_file(\"{p}\") is reference: a draft of the system prompt and the
+  gathered data are at its end. Where it differs from these steps, follow these steps.
 
 Step 2: Explore each project one at a time:",
             project_prompts.len(),
