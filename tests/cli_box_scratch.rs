@@ -817,6 +817,72 @@ fn a_dead_friction_with_no_frictions_collection_stays_open_and_the_view_answers(
     assert!(list.contains(&key), "the entry stays open: {list}");
 }
 
+// The root view makes the root ledger, and nobody has committed it yet: an entry filed there would
+// stay outside git, where no clone finds it.
+// mutation: file the entries in the ledger this call made, or print a command that does not work.
+#[test]
+fn the_open_entries_of_a_gone_session_wait_until_the_new_root_ledger_is_committed() {
+    let fx = fx();
+    dead_entry(&fx, "s-0", "question", "Keep X?", DAY * 2);
+    dead_entry(&fx, "s-0", "ruling", "Use one lock", DAY * 2);
+    let ledger = fx.root.join("docs/boxes/runtime/runtime");
+    let line_of = |o: &Output| {
+        out(o)
+            .lines()
+            .find(|l| l.starts_with("scratch: s-0: "))
+            .unwrap_or_else(|| panic!("a promote line is in the root view: {}", all(o)))
+            .to_string()
+    };
+    let first = line_of(ok(&boxed(&fx, claude("s-1"), &[])));
+    assert!(ledger.join("readme.md").is_file(), "{first}");
+    // The call made the readme of the box too; one command commits both.
+    let files = "docs/boxes/runtime/runtime/readme.md docs/boxes/runtime/readme.md";
+    let command = format!("git add {files} && git commit -m \"docs: box files\" -- {files}");
+    assert_eq!(
+        first,
+        format!("scratch: s-0: promoted 0, left open 2 (target not in git; run: {command})")
+    );
+    assert_eq!(line_of(ok(&boxed(&fx, claude("s-1"), &[]))), first);
+    assert!(entries_in(&ledger).is_empty());
+    // From a folder below the root the command names the root.
+    let below = run_in(&fx, &fx.root.join("docs"), claude("s-1"), &[]);
+    let root = fx.root.canonicalize().unwrap();
+    assert!(
+        line_of(ok(&below)).contains(&format!("run: git -C {} add {files} && ", root.display())),
+        "{}",
+        all(&below)
+    );
+
+    let mut sh = Command::new("sh");
+    sh.arg("-c").arg(&command).current_dir(&fx.root);
+    for (var, _) in std::env::vars_os() {
+        if var.to_string_lossy().starts_with("GIT_") {
+            sh.env_remove(var);
+        }
+    }
+    let ran = sh.output().unwrap();
+    assert!(ran.status.success(), "{}", all(&ran));
+    let o = boxed(&fx, claude("s-1"), &[]);
+    assert_eq!(
+        line_of(ok(&o)),
+        "scratch: s-0: promoted 2, left open 0",
+        "{}",
+        all(&o)
+    );
+    let held = git(
+        &fx.root,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "HEAD",
+            "--",
+            "docs/boxes/runtime/runtime",
+        ],
+    );
+    assert_eq!(held.lines().count(), 3, "the readme and both: {held}");
+}
+
 /// Every file below `dir` with its bytes, sorted.
 fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     files_under(dir)

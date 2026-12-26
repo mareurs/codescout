@@ -11,6 +11,7 @@
 //! The session is [`Session::id`]; `--session <id>` on any verb but `add` addresses the box of another
 //! session (to close or promote what a finished session left).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -19,8 +20,9 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
 
+use super::commit;
 use super::liveness::Liveness;
-use super::new::ROOT_LEDGER;
+use super::new::{commit_commands, is_at_root, ROOT_LEDGER};
 use super::read::{self, resolve, rows};
 use super::record::Recorder;
 use super::templates;
@@ -38,6 +40,7 @@ use crate::librarian::lifecycle::resident::{self, EXPIRED_LOG};
 use crate::librarian::lifecycle::schema::{
     FieldType, StatusClass, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
 };
+use crate::librarian::lifecycle::tree::EntryNode;
 use crate::librarian::lifecycle::write::{
     change_status, new_entry, update_entry, EntryFile, NewEntry, UpdateSpec,
 };
@@ -2453,15 +2456,15 @@ fn with_hint(mut out: Outcome, hint: &str, json: bool) -> Outcome {
     out
 }
 
-/// The key of the entry of `targets` that holds the `**Promoted from:**` line of the scratch entry
+/// The entry of `targets` that holds the `**Promoted from:**` line of the scratch entry
 /// `found` of session `id`: the entry a run filed before it stopped. Only the entries with the title
 /// of `found` are read.
-fn filed_before(
+fn filed_before<'a>(
     root: &Path,
-    targets: &[LoadedCollection],
+    targets: &'a [LoadedCollection],
     found: &Found,
     id: &str,
-) -> Option<String> {
+) -> Option<&'a EntryNode> {
     targets
         .iter()
         .flat_map(|loaded| loaded.node().entries.iter())
@@ -2470,7 +2473,37 @@ fn filed_before(
             std::fs::read_to_string(root.join(&entry.rel_path))
                 .is_ok_and(|text| carries_promoted_from(&text, id, &found.key))
         })
-        .map(|entry| entry.key.to_string())
+}
+
+/// Why an entry of `kind` waits in scratch, with the command that ends the wait: a collection of
+/// `targets` that takes it commits a new entry at once, and git does not hold the readmes that the
+/// commit asks for ([`commit::missing_from_head`]). The entry would stay an uncommitted file while its
+/// source is closed. With `filed`, the entry a run filed there before, that file is asked for too.
+fn not_in_git(
+    place: &Place<'_>,
+    targets: &[LoadedCollection],
+    kind: &str,
+    filed: Option<&EntryNode>,
+) -> Option<String> {
+    let mut files: Vec<String> = Vec::new();
+    for target in targets {
+        let dir = &target.node().dir;
+        let takes = match filed {
+            Some(entry) => entry.rel_path.starts_with(&format!("{dir}/")),
+            None => target.schema().entry_kinds.iter().any(|k| k == kind),
+        };
+        if takes && place.rec.commits_at_once(target.schema().commit) {
+            let file = filed.map(|entry| entry.rel_path.as_str());
+            files.extend(commit::missing_from_head(place.root, dir, file).unwrap_or_default());
+        }
+    }
+    if files.is_empty() {
+        return None;
+    }
+    let paths: Vec<&str> = files.iter().map(String::as_str).collect();
+    let from_root = is_at_root(place.root, place.cwd);
+    let (add, commit) = commit_commands(place.root, from_root, &paths, "docs: box files");
+    Some(format!("target not in git; run: {add} && {commit}"))
 }
 
 /// The line for a promote whose target answered with exit 1 and a key: the entry is filed, and a
@@ -2634,6 +2667,7 @@ pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) 
     let rec = Recorder::of(session);
     let all = promote_dead_in(
         &root,
+        cwd,
         &boxes_dir,
         session.id.as_deref(),
         &*liveness,
@@ -2724,9 +2758,11 @@ pub(super) fn promote_lines(all: &[Promoted], json: bool) -> Vec<String> {
 }
 
 /// [`promote_dead`] for the checkout `root` and the scratch boxes under `boxes_dir`, at `now`,
-/// within `budget`.
+/// within `budget`. `cwd` is the folder the call runs in: a command it prints works from there.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn promote_dead_in(
     root: &Path,
+    cwd: &Path,
     boxes_dir: &Path,
     own: Option<&str>,
     liveness: &dyn Fn(&str) -> Liveness,
@@ -2738,7 +2774,7 @@ pub(super) async fn promote_dead_in(
     let dir_in = |_: &Path, id: &str| Ok(boxes_dir.join(id));
     let place = Place {
         root,
-        cwd: root,
+        cwd,
         dir_in: &dir_in,
         rec,
         today,
@@ -2750,6 +2786,7 @@ pub(super) async fn promote_dead_in(
         mover: Mover::RootView { caller: own },
         halt: None,
         branch_asked: false,
+        waits: BTreeMap::new(),
         checkout: resident::checkout_id(root).ok(),
     };
     let mut all = Vec::new();
@@ -2773,6 +2810,8 @@ struct PromoteStep<'a> {
     halt: Option<&'static str>,
     /// The drift guard lets this checkout commit: asked once, before the first filing.
     branch_asked: bool,
+    /// [`not_in_git`] of each target and kind asked for so far.
+    waits: BTreeMap<(String, String), Option<String>>,
     checkout: Option<String>,
 }
 
@@ -2849,7 +2888,8 @@ impl PromoteStep<'_> {
     /// `**Promoted from:**` line (a run that stopped between the target's `add` and the mark of the
     /// source) is marked, and filed no second time. The step never waits on the project write lock:
     /// a lock held by another writer, a spent budget, or a checkout where the drift guard refuses a
-    /// commit, stops it, and every entry after that stays open. `Err` is the short cause the entry stays open.
+    /// commit, stops it, and every entry after that stays open. A target that is not in git yet takes
+    /// nothing ([`not_in_git`]). `Err` is the short cause the entry stays open.
     async fn promote_one(
         &mut self,
         scratch: &Scratch<'_>,
@@ -2873,9 +2913,22 @@ impl PromoteStep<'_> {
         let no_target = || format!("no target for kind {}", found.kind);
         let to = target_of(root, &found.kind, None).map_err(|_| no_target())?;
         let targets = target_collections(root, &to).ok_or_else(no_target)?;
-        if let Some(target_key) = filed_before(root, &targets, &found, scratch.id) {
+        let kind = filed_kind(root, &to, &found.kind);
+        let filed = filed_before(root, &targets, &found, scratch.id);
+        let waits = match filed {
+            Some(entry) => not_in_git(self.place, &targets, kind, Some(entry)),
+            None => self
+                .waits
+                .entry((to.clone(), kind.to_string()))
+                .or_insert_with(|| not_in_git(self.place, &targets, kind, None))
+                .clone(),
+        };
+        if let Some(cause) = waits {
+            return Err(cause);
+        }
+        if let Some(entry) = filed {
             return scratch
-                .mark_promoted(loaded, &found, &to, &target_key)
+                .mark_promoted(loaded, &found, &to, entry.key.as_str())
                 .map_err(|_| "cannot mark the scratch entry".to_string());
         }
         // A cold derived index is built by the add below, on a thread that a spent budget cannot
@@ -2914,7 +2967,6 @@ impl PromoteStep<'_> {
             Ok(guard) => drop(guard),
             Err(_) => return Err(self.stop(LOCK_BUSY)),
         }
-        let kind = filed_kind(root, &to, &found.kind);
         let out = match scratch
             .promote_entry(&found, &to, kind, &[], self.place, self.mover)
             .await
@@ -2950,11 +3002,10 @@ fn settled(
     {
         Ok(())
     } else if out.stdout.contains("a live entry already has this title") {
-        match target_collections(root, to)
-            .and_then(|targets| filed_before(root, &targets, found, scratch.id))
-        {
-            Some(target_key) => scratch
-                .mark_promoted(loaded, found, to, &target_key)
+        let targets = target_collections(root, to).unwrap_or_default();
+        match filed_before(root, &targets, found, scratch.id) {
+            Some(entry) => scratch
+                .mark_promoted(loaded, found, to, entry.key.as_str())
                 .map_err(|_| "cannot mark the scratch entry".to_string()),
             None => Err(format!("{to} holds a live entry with this title")),
         }
@@ -4534,6 +4585,20 @@ mod tests {
             "{out:?}"
         );
         assert_eq!(status_of(&u, "s-1", &key), "open");
+    }
+
+    // mutation: hold back an explicit `promote` as the root view does: its agent reads the commit line.
+    #[tokio::test]
+    async fn an_explicit_promote_files_in_a_target_whose_readme_is_not_committed() {
+        let t = T::new();
+        t.commit_all();
+        collection_at(&t, ROOT_LEDGER, "note, question", "commit: new-entries\n");
+        let key = add_kind(&t, "question", "Keep X?").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
     }
 
     // mutation: name the default target when the call gave a `--kind`: the kind stays when `--to` is
@@ -7577,6 +7642,7 @@ mod promote_dead_tests {
         ) -> Vec<Promoted> {
             promote_dead_in(
                 self.checkout.path(),
+                self.checkout.path(),
                 &self.boxes(),
                 own,
                 liveness,
@@ -7747,6 +7813,144 @@ mod promote_dead_tests {
         assert!(filed[0].contains("\nentry_kind: ruling\n"), "{}", filed[0]);
     }
 
+    /// The line of the box `gone-1` with `left` entries open because `files` are not in `HEAD`.
+    fn not_in_git_line(left: usize, files: &str) -> String {
+        format!(
+            "scratch: gone-1: promoted 0, left open {left} (target not in git; run: git add {files} && git commit -m \"docs: box files\" -- {files})"
+        )
+    }
+
+    /// The paths below `docs/boxes/<address>` that `HEAD` holds.
+    fn in_head(p: &P, address: &str) -> Vec<String> {
+        let dir = format!("docs/boxes/{address}");
+        p.git(&["ls-tree", "-r", "--name-only", "HEAD", "--", &dir])
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    // mutation: drop the check (the entry is filed outside git and its source is terminal), or check
+    // some of the kinds only.
+    #[tokio::test]
+    async fn an_entry_waits_in_scratch_until_the_readme_of_its_target_is_committed() {
+        for (kind, address, kinds, extra) in [
+            ("question", ROOT_LEDGER, "note, question", ""),
+            ("ruling", ROOT_LEDGER, "note, decision", ""),
+            ("friction", "quality/frictions", "friction", SEVERITY),
+            ("residual", "runtime/residuals", "residual", ""),
+        ] {
+            let p = P::new();
+            p.commit_all();
+            p.collection(address, kinds, &format!("commit: new-entries\n{extra}"));
+            let key = p.add("gone-1", kind, "Left over").await;
+            let before = std::fs::read(p.entry_path("gone-1", &key)).unwrap();
+            let readme = format!("docs/boxes/{address}/readme.md");
+            // The second view says the same and adds nothing.
+            for _ in 0..2 {
+                let lines = p.promote(Some("caller-1"), &dead, &Recorder::none()).await;
+                assert_eq!(lines, [not_in_git_line(1, &readme)], "{kind}");
+                assert!(p.filed(address).is_empty(), "{kind}: nothing is filed");
+                assert_eq!(
+                    std::fs::read(p.entry_path("gone-1", &key)).unwrap(),
+                    before,
+                    "{kind}"
+                );
+            }
+            p.git(&["add", &readme]);
+            p.git(&["commit", "-q", "-m", "readme", "--", &readme]);
+            let lines = p.promote(Some("caller-1"), &dead, &Recorder::none()).await;
+            assert_eq!(
+                lines,
+                ["scratch: gone-1: promoted 1, left open 0"],
+                "{kind}"
+            );
+            assert_eq!(p.status("gone-1", &key), "promoted", "{kind}");
+            assert_eq!(p.filed(address).len(), 1, "{kind}");
+            assert_eq!(in_head(&p, address).len(), 2, "{kind}: the readme and it");
+        }
+    }
+
+    // mutation: look at the readme of the collection only, or name one readme when two are missing.
+    #[tokio::test]
+    async fn an_entry_waits_for_the_readme_of_the_box_too() {
+        let p = P::new();
+        let (own, of_box) = (
+            "docs/boxes/runtime/residuals/readme.md",
+            "docs/boxes/runtime/readme.md",
+        );
+        p.commit_all();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.checkout
+            .write(of_box, "---\ntitle: Runtime\n---\nThe box.\n");
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, [not_in_git_line(1, &format!("{own} {of_box}"))]);
+        p.git(&["add", own]);
+        p.git(&["commit", "-q", "-m", "readme", "--", own]);
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, [not_in_git_line(1, of_box)]);
+        assert_eq!(p.status("gone-1", &key), "open");
+        assert!(p.filed("runtime/residuals").is_empty());
+    }
+
+    // mutation: hold an entry back whose filing the verb does not commit, or let one through that a
+    // batched target commits at once because the caller has no session.
+    #[tokio::test]
+    async fn only_a_target_whose_entries_are_committed_at_once_waits_for_its_readme() {
+        let caller = || Recorder::new(Some("caller-1".to_string()), None);
+        for (commit, rec, veto, promoted) in [
+            ("", Recorder::none(), false, true),
+            ("commit: batched\n", caller(), false, true),
+            ("commit: batched\n", Recorder::none(), false, false),
+            ("commit: new-entries\n", Recorder::none(), true, true),
+        ] {
+            let p = P::new();
+            p.commit_all();
+            if veto {
+                p.git(&["config", "codescout.boxCommit", "false"]);
+            }
+            p.collection("runtime/residuals", "residual", commit);
+            let key = p.add("gone-1", "residual", "Left over").await;
+            p.promote(None, &dead, &rec).await;
+            let status = if promoted { "promoted" } else { "open" };
+            assert_eq!(p.status("gone-1", &key), status, "{commit:?} veto {veto}");
+            assert_eq!(
+                p.filed("runtime/residuals").len(),
+                usize::from(promoted),
+                "{commit:?} veto {veto}"
+            );
+        }
+    }
+
+    // mutation: mark the source of an entry that a run filed and nobody committed.
+    #[tokio::test]
+    async fn an_entry_filed_before_and_not_committed_does_not_close_its_source() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Left over").await;
+        p.git(&["config", "codescout.boxCommit", "false"]);
+        let name = file_residual(
+            &p,
+            "Left over",
+            &format!(
+                "What happened.\n\n**Promoted from:** scratch box of session gone-1, entry {key}\n"
+            ),
+        )
+        .await;
+        p.git(&["config", "--unset", "codescout.boxCommit"]);
+        let filed = format!("docs/boxes/runtime/residuals/{name}");
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, [not_in_git_line(1, &filed)]);
+        assert_eq!(p.status("gone-1", &key), "open");
+        p.git(&["add", &filed]);
+        p.git(&["commit", "-q", "-m", "entry", "--", &filed]);
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        assert_eq!(p.filed_names("runtime/residuals"), [name]);
+    }
+
     // mutation: promote every open entry whatever its kind, skip the residual, leave the source open,
     // or count the promoted entries wrong.
     #[tokio::test]
@@ -7907,6 +8111,7 @@ mod promote_dead_tests {
         y.commit_all();
         let rec = Recorder::new(Some("caller-1".to_string()), None);
         let seen_by_y = promote_dead_in(
+            y.checkout.path(),
             y.checkout.path(),
             &x.boxes(),
             Some("caller-1"),
@@ -8342,6 +8547,7 @@ mod promote_dead_tests {
             mover: Mover::RootView { caller: None },
             halt: None,
             branch_asked: true,
+            waits: BTreeMap::new(),
             checkout,
         };
         let first_res = step.promote_one(&scratch, &loaded, &first).await;

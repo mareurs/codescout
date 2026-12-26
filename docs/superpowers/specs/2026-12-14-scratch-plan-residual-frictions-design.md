@@ -118,4 +118,10 @@ D1 to D3 stand as written; this section adds two kinds to the kinds they promote
 
 The mapping holds for every target of a `ruling`, not only for the default one.
 
+**The root view step waits for a target that is not in git (2026-12-26, approved by the operator).** It holds for every promoted kind. Where a target commits a new entry at once (`commit: new-entries`, or `commit: batched` when the caller has no session id), the commit step refuses an entry while the readme of the collection or of its box is not in `HEAD`. The step of D3 now asks the same test first (`missing_from_head` in `src/cli/boxes/commit.rs`), files nothing, and leaves the entry open with the cause and the commit command. The next root view after that commit promotes it. An entry that an earlier run filed closes its source only when git holds it.
+
+- The root ledger is still made by the skeleton step of the same call, so the wait needs no new make and one command ends it.
+- Not changed: an explicit `promote` (its agent reads the refusal of the commit step), a target with no commit policy, a batched target of a caller with a session id, a checkout with `codescout.boxCommit false`.
+- Measured before the change, on copies of four repositories with an open ruling and no root ledger: one bare `codescout box` promoted 4 of 4, and a clone held 0 of 4.
+
 **Why:** a ruling left in scratch stays on the writer's machine and expires after 14 days. Measured: after a clone, 6 of 6 reader sessions obeyed a ruling that had been moved to the root ledger as an open `decision`; 0 of 2 without the move. Evidence in the claude-plugins repository: `tests/acceptance/scratch-pointer/loop.py` (Result of condition p) and its bug `quality/bugs/2026-12-26-a-ruling-filed-in-a-scratch-box-never-reaches-a-ledger-it`.

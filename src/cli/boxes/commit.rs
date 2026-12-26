@@ -595,7 +595,10 @@ fn commit_with(
         }
     }
     // An entry never lands before the readmes that define its collection and its box.
-    if let Some(readme) = uncommitted_readme(git, dir, &base)? {
+    if let Some(readme) = uncommitted_readmes(git, dir, Some(&base))?
+        .into_iter()
+        .next()
+    {
         // One line commits the readme with the entries it blocks: an agent that wrote the readme by
         // hand has no commit line of `codescout box new` to run.
         let files = std::iter::once(readme.as_str())
@@ -682,25 +685,53 @@ fn commit_with(
     Ok(CommitOutcome::Committed { sha, paths })
 }
 
-/// The readme of the collection folder `dir`, or of its box, that `base` lacks: the collection
+/// What git must hold and does not before an entry of the collection folder `dir` is safe in it: the
+/// readmes ([`uncommitted_readmes`]), then `file`, an entry already filed there. Empty where
+/// [`box_commit_vetoed`] forbids every box commit.
+pub(super) fn missing_from_head(root: &Path, dir: &str, file: Option<&str>) -> Result<Vec<String>> {
+    let git = Git::new(root);
+    if box_commit_vetoed(&git)? {
+        return Ok(Vec::new());
+    }
+    let base = resolve_head(&git)?;
+    let mut missing = uncommitted_readmes(&git, dir, base.as_deref())?;
+    if let Some(file) = file {
+        if !holds(&git, base.as_deref(), file)? {
+            missing.push(file.to_string());
+        }
+    }
+    Ok(missing)
+}
+
+/// Whether the commit `base` holds `path`; no commit holds nothing.
+fn holds(git: &Git, base: Option<&str>, path: &str) -> Result<bool> {
+    match base {
+        Some(base) => git.succeeds(&["cat-file", "-e", &format!("{base}:./{path}")], None),
+        None => Ok(false),
+    }
+}
+
+/// The readmes of the collection folder `dir` and of its box that `base` lacks: the collection
 /// readme always; the box readme (`dir`'s parent) only when the file exists in the working tree.
-fn uncommitted_readme(git: &Git, dir: &str, base: &str) -> Result<Option<String>> {
+fn uncommitted_readmes(git: &Git, dir: &str, base: Option<&str>) -> Result<Vec<String>> {
     let collection = format!("{dir}/readme.md");
     let box_readme = Path::new(dir)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(|p| format!("{}/readme.md", p.display()));
     let candidates = std::iter::once((collection, true)).chain(box_readme.map(|b| (b, false)));
+    let mut missing = Vec::new();
     for (readme, required) in candidates {
         if !required && !git.root.join(&readme).is_file() {
             continue;
         }
-        if !git.succeeds(&["cat-file", "-e", &format!("{base}:./{readme}")], None)? {
-            return Ok(Some(readme));
+        if !holds(git, base, &readme)? {
+            missing.push(readme);
         }
     }
-    Ok(None)
+    Ok(missing)
 }
+
 /// One path of a batched commit and the blob it takes in the commit, by id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedBlob {
