@@ -15,4 +15,6 @@ status_since: 2026-12-25
 
 **Evidence so far:** 13 targeted tests and 1405 of the wide run (`run_command prompts server guide`) passed before the last touch-ups (rustfmt, one comment, one manual line). On the installed binary, a 40 s command with no `timeout_secs` finished, and the schema gives 60.
 
+**Gate of 2026-12-26 (started 01:07 on 72c08e146, before the merge 09f7b5b26):** red, exit 1. fmt, both clippy runs and the light Python lane (3461 tests) passed; 15253 of 15258 Rust tests passed. The five red ones are `lsp::client::tests` that start rust-analyzer (three `follows_a_write_made_outside_codescout`, `prepare_call_hierarchy_follows_…` and `workspace_symbols_returns_project_symbols`). The four write tests failed at their baseline poll, before the step they test. All five passed in one targeted rerun at 02:48 (8 of 8 with their siblings; `src/lsp` unchanged between the two trees). See [[runtime/open-issue-work-queue/2026-12-18-bl-86-oversubscribed-core-test-failures-close-the-fixed]].
+
 **Next:** run `./scripts/gate.sh` on `experiments` at the next release, or sooner if the operator asks; close this when it is green.
