@@ -2862,6 +2862,12 @@ mod tests {
             |d: &tempfile::TempDir| open_root_in(d.path(), Err("none"), today, true, None).unwrap();
         let d = checkout(&[("docs/x.md", b"x")]);
         assert_eq!(open(&d).code, 0, "a repository with no boxes");
+        let file = checkout(&[("docs", b"not a folder")]);
+        assert_eq!(
+            open(&file).code,
+            0,
+            "`docs` is a file, so there are no boxes"
+        );
         // A link to nothing and a plain file fail the listing for every user, root included.
         let boxes = d.path().join("docs/boxes");
         std::os::unix::fs::symlink("nowhere", &boxes).unwrap();
