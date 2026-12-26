@@ -13486,6 +13486,7 @@ pub(crate) mod test_support {
         ServerEnv {
             guide_hints_dir: Some(dir.join("guide_hints")),
             servers_dir: Some(dir.join("servers")),
+            guide_rearm_dir: Some(dir.join("guide_rearm")),
             agent_records_dir: Some(dir.join("state")),
             ..Default::default()
         }

@@ -18,9 +18,14 @@ async fn read_only_omits_write_tools_and_refuses_direct_write_calls() {
     std::fs::write(dir.path().join("hello.txt"), "hello world\n").unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
 
+    let state_dir = tempfile::tempdir().unwrap();
     let agent = Agent::new(Some(root.clone())).await.unwrap();
     let lsp = crate::lsp::LspManager::new_arc_with_root(root.clone());
-    let server = CodeScoutServer::from_parts(agent, lsp, false)
+    let env = ServerEnv {
+        librarian: test_support::librarian_env(state_dir.path()),
+        ..test_support::test_env(state_dir.path())
+    };
+    let server = CodeScoutServer::from_parts_with_env(agent, lsp, false, env)
         .await
         .with_read_only(true);
 
@@ -106,9 +111,14 @@ async fn locked_project_refuses_foreign_activate_and_pins_workspace_args() {
     let locked_root = std::fs::canonicalize(locked_dir.path()).unwrap();
     let other_root = std::fs::canonicalize(other_dir.path()).unwrap();
 
+    let state_dir = tempfile::tempdir().unwrap();
     let agent = Agent::new(Some(locked_root.clone())).await.unwrap();
     let lsp = crate::lsp::LspManager::new_arc_with_root(locked_root.clone());
-    let server = CodeScoutServer::from_parts(agent, lsp, false)
+    let env = ServerEnv {
+        librarian: test_support::librarian_env(state_dir.path()),
+        ..test_support::test_env(state_dir.path())
+    };
+    let server = CodeScoutServer::from_parts_with_env(agent, lsp, false, env)
         .await
         .with_locked_project(locked_root.clone());
 
