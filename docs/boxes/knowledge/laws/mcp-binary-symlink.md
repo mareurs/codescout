@@ -17,7 +17,7 @@ status_since: 2026-12-21
 
 `~/.cargo/bin/codescout` is a symlink to `target/release/codescout`.
 - `cargo build` (dev profile) does NOT update the live binary. Build with `./scripts/rb.sh` (wraps `cargo rb` = `build --release --features server-stack`; refuses a HEAD behind origin).
-- After a release build, run `/mcp` to reconnect.
+- After a release build, a Claude Code session with a launcher takes the release by itself; without one, type `/mcp` once. Only `rb.sh` marks the release for the launchers; after another build run `./scripts/rb.sh --mark`.
 - If the symlink is missing after `cargo clean`: `ln -sf "$(pwd)/target/release/codescout" ~/.cargo/bin/codescout`.
 
 Stale processes after a rebuild:
@@ -25,11 +25,12 @@ Stale processes after a rebuild:
 - Binary mtime, the symlink, a clean `git status` and the reconnect all report fresh while stale images run. The only signal is `readlink /proc/<pid>/exe` over `pgrep -x codescout`: the kernel appends ` (deleted)` when the running image was replaced.
 - Run `scripts/stale-servers.sh`. It reports servers and muxes as separate populations, never a combined total.
 - A stale mux self-heals once idle past its `--idle-timeout` (180s Rust, 300s Kotlin).
-- A stale server never self-heals: `codescout start` has no idle-timeout option, so it lives as long as the `claude` process that spawned it. Only `/mcp` or that session exiting clears it.
+- A stale server with no launcher never self-heals: `codescout start` has no idle-timeout option, so it lives as long as the `claude` process that spawned it. Only `/mcp` or that session exiting clears it.
+- A launcher is the `codescout start` process above a `--launched-by` server. On a replaced binary it needs no action, and neither does the old server that it keeps for a while after a swap.
 - Tell server from mux by the process's own cmdline (`mux --socket` = mux), not the parent's. `readlink /proc/<ppid>/cwd` names the window to reconnect.
-- Do NOT `pkill`. Every stale process had a live parent. The remedy is `/mcp` in the owning session.
+- Do NOT `pkill`. Every stale process had a live parent. The remedy is `/mcp` in the owning session, where it has no launcher.
 - Stale servers accumulate once per rebuild per live session. Measured 2026-09-02: 17 servers (11 stale), 3 muxes (0 stale). Treat any count as an instant and a floor.
-- The fix's author is in the stale population by default: a rebuild does not move a session out, only its own `/mcp` does.
+- The fix's author is in the stale population by default: without a launcher a rebuild does not move a session out, only its own `/mcp` does.
 - Freshness is per-TRANSPORT. A session can be fresh on the CLI (`./target/debug/codescout doctor`) and stale on MCP, so reads look fine while writes are stale.
 - A stale server's refusal text (e.g. "do not read or edit it directly") reads as the guard working and hides the staleness.
 - Probe a code path the fix CHANGED, with a fixture that can fail: a file with `id: <16-hex>` and no `entry_prefix` (pre-fix refuses, post-fix reads). A file with no `id:` succeeds in both worlds.

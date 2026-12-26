@@ -33,8 +33,9 @@
 # Usage:
 #   tests/stale-servers.sh          # non-zero exit on any failure
 #
-# Needs only bash and coreutils. Reads no /proc it does not own, spawns nothing, and never
-# writes to this checkout, which matters because several sessions share it.
+# Needs bash, coreutils and python3 (to make a session's socket). The last section spawns its own
+# processes, under $TMPDIR, and ends only those. Never writes to this checkout, which matters
+# because several sessions share it.
 
 set -uo pipefail
 
@@ -187,6 +188,109 @@ eq "a session with two live stale servers is listed once" "yes" \
    "$(has 'FLEET: 1 Claude Code session(s)' "$(fleet '40|900|server|STALE|live|/w/g|-' '41|900|server|STALE|live|/w/g|-')")"
 
 eq "the live mode prints a FLEET line on any machine" "yes" "$(has 'FLEET:' "$(bash "$SRC" --sessions)")"
+
+echo
+echo "== the third kind: a launcher and the servers under it =="
+# docs/superpowers/specs/2026-12-25-server-swaps-itself-design.md: `codescout start` is a small
+# launcher that runs the server as its child, with `--launched-by`, and swaps it at a release.
+# Lines are `pid|ppid|start|kind|parent`; kind `launched` is a server with `--launched-by`.
+eq "a --launched-by cmdline is still a server"  "server" \
+   "$(classify '/home/dev/.cargo/bin/codescout start --launched-by 500 --debug')"
+eq "the parent of a launched server is the launcher, and the server is the one talked to" \
+   "80|launcher 81|launched" \
+   "$(conn '80|500|100|server|session' '81|80|110|launched|other')"
+# For a while after a swap the old server is still a child of its launcher. It ends by itself.
+eq "the older server under a launcher is kept, not superseded" \
+   "80|launcher 81|kept 82|launched" \
+   "$(conn '80|500|100|server|session' '81|80|110|launched|other' '82|80|900|launched|other')"
+eq "under a parent that is no session no server is said to swap" \
+   "80|launcher 81|kept 82|-" \
+   "$(conn '80|500|100|server|other' '81|80|110|launched|other' '82|80|900|launched|other')"
+eq "a mux under a server makes no launcher"     "83|live 84|-" \
+   "$(conn '83|500|100|server|session' '84|83|110|mux|other')"
+eq "a server with no --launched-by child is no launcher" "85|live" \
+   "$(conn '85|500|100|server|session')"
+# A /mcp starts a second launcher beside the first. The first is replaced, like a server.
+eq "an older launcher of the session is SUPERSEDED, the newer one is not" \
+   "90|SUPERSEDED 91|kept 92|launcher 93|launched" \
+   "$(conn '90|500|100|server|session' '91|90|110|launched|other' '92|500|300|server|session' '93|92|310|launched|other')"
+eq "and a plain server beside a newer launcher is SUPERSEDED" \
+   "94|SUPERSEDED 95|launcher 96|launched" \
+   "$(conn '94|500|100|server|session' '95|500|300|server|session' '96|95|310|launched|other')"
+eq "a launched server whose launcher is gone is NO-PARENT" "97|NO-PARENT" \
+   "$(conn '97|999999|100|launched|gone')"
+
+BY_ITSELF="$(bash "$SRC" --remedy 0 0 0 2)"
+eq "stale servers under a launcher take the release by itself" "yes" "$(has 'takes the release by itself' "$BY_ITSELF")"
+eq "and are not sent to reconnect"              "no"  "$(has 'Reconnect those sessions' "$BY_ITSELF")"
+eq "and the plain branch does not claim it"     "no"  "$(has 'takes the release by itself' "$SERVERS_ONLY")"
+
+F5="$(fleet '50|500|server|STALE|launched|/w/a|-' '51|501|server|STALE|live|/w/b|-' '52|502|server|current|launched|/w/c|-')"
+eq "only the session without a launcher is told to type /mcp" "yes" \
+   "$(has 'FLEET: 1 Claude Code session(s) still talk' "$F5")"
+eq "the other stale one takes the release by itself" "yes" \
+   "$(has 'FLEET: 1 Claude Code session(s) on a replaced binary, each takes the release by itself' "$F5")"
+eq "and is listed under that line, not under /mcp" "cc-socks/501.sock cc-socks/500.sock" \
+   "$(printf '%s\n' "$F5" | grep -o 'cc-socks/50[0-9].sock' | tr '\n' ' ' | sed 's/ $//')"
+eq "a current server under a launcher is not listed" "no" "$(has '502.sock' "$F5")"
+F6="$(fleet '53|503|server|STALE|launched|/w/d|self' '54|503|server|STALE|kept|/w/d|self')"
+eq "with only launchers nobody is told to type /mcp" "no" "$(has '/mcp in each' "$F6")"
+eq "nor is the fleet said to be without stale servers" "no" "$(has 'FLEET: no Claude Code session' "$F6")"
+eq "the caller's own row is marked there too"  "yes" "$(has '503.sock  launched in /w/d   <-- you' "$F6")"
+eq "a kept old server alone lists nothing and counts nowhere" \
+   "FLEET: no Claude Code session talks to a server on a replaced binary." \
+   "$(fleet '55|504|server|STALE|kept|/w/e|-')"
+
+echo
+echo "== the live loop, over a session with a launcher =="
+# Real processes: a stand-in session (a subshell with a socket in a temp folder), its launcher (a
+# copy of bash named codescout) and two servers under it, the older one kept from a swap. The
+# copies are then removed, so all three run a replaced binary.
+T="$(mktemp -d)"
+cleanup() {
+    for _f in launcher old new; do [ -s "$T/$_f" ] && kill -KILL "$(cat "$T/$_f")" 2>/dev/null; done
+    [ -n "${SESSION:-}" ] && kill -KILL "$SESSION" 2>/dev/null
+    rm -rf "$T"
+}
+trap cleanup EXIT
+mkfifo "$T/hold"
+mkdir "$T/l" "$T/s" "$T/socks"
+cp "$(command -v bash)" "$T/l/codescout"
+cp "$(command -v bash)" "$T/s/codescout"
+printf 'read -t 300 <>"%s"\n' "$T/hold" > "$T/server.sh"
+# The flag comes from the environment, so that the launcher's own command line does not hold it.
+cat > "$T/launcher.sh" <<EOF
+"$T/s/codescout" "$T/server.sh" "\$FLAG" "\$\$" & echo \$! > "$T/old"
+sleep 0.05
+"$T/s/codescout" "$T/server.sh" "\$FLAG" "\$\$" & echo \$! > "$T/new"
+wait
+EOF
+( FLAG=--launched-by "$T/l/codescout" "$T/launcher.sh" start & echo $! > "$T/launcher"; wait ) >/dev/null 2>&1 &
+SESSION=$!
+for _ in $(seq 1 500); do
+    [ -s "$T/new" ] && [[ "$(tr '\0' ' ' < "/proc/$(cat "$T/new")/cmdline" 2>/dev/null)" == *launched-by* ]] && break
+    sleep 0.01
+done
+(cd "$T/socks" && python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$SESSION.sock")
+rm "$T/l/codescout" "$T/s/codescout"
+LAUNCHER=$(cat "$T/launcher"); OLD=$(cat "$T/old"); NEW=$(cat "$T/new")
+
+TABLE="$(CODESCOUT_CC_SOCKS_DIR="$T/socks" bash "$SRC")"
+# row PID: that process's row as `KIND STATUS CONN`, and what follows the start time.
+row()  { printf '%s\n' "$TABLE" | awk -v p="$1" '$2 == p { print $4, $5, $6 }'; }
+note() { printf '%s\n' "$TABLE" | awk -v p="$1" '$2 == p' | sed -n 's/^.*  <- //p'; }
+eq "the launcher is its own kind"               "launcher STALE launcher" "$(row "$LAUNCHER")"
+eq "and needs no action"                        "launcher, no action"     "$(note "$LAUNCHER")"
+eq "its newest server is the one talked to"     "server STALE launched"   "$(row "$NEW")"
+eq "and takes the release by itself"            "takes the release by itself" "$(note "$NEW")"
+eq "the older one is not stale, superseded or to be killed" "server - kept" "$(row "$OLD")"
+eq "and needs no action either"                 "old server, no action"   "$(note "$OLD")"
+eq "launchers are counted under their own name" "yes" "$(has 'launchers=' "$TABLE")"
+
+SESSIONS="$(CODESCOUT_CC_SOCKS_DIR="$T/socks" bash "$SRC" --sessions)"
+eq "the fleet names the session, not the launcher, as taking it" "yes" \
+   "$([ "$(has 'takes the release by itself' "$SESSIONS")" = yes ] && [ "$(has "$T/socks/$SESSION.sock" "$SESSIONS")" = yes ] && echo yes || echo no)"
+eq "and tells no operator to type /mcp"         "no" "$(has '/mcp in each' "$SESSIONS")"
 
 echo
 echo "== the summary names its population =="

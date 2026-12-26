@@ -184,7 +184,7 @@ What applies instead: when a change to the `onboarding_prompt` slice, `build_sys
 
 Practical consequence: **never claim a `server_instructions`/`onboarding_prompt` edit is live from inside the session that authored it — that session is structurally the one observer that cannot see it.** Two ways to verify instead:
 
-- Tool code and schemas: `cargo rb` + `/mcp` in the same session, then re-probe.
+- Tool code and schemas: `./scripts/rb.sh` in the same session (without a launcher, then `/mcp`), then re-probe.
 - Prompt surfaces: check the fixture (`grep -c '<the new text>' tests/fixtures/prompt_surfaces/server_instructions.md` + `cargo test --lib prompt_surfaces`) — the authoritative check, and the one CI runs. To eyeball the live-injected text itself, start a genuinely **new** conversation against the rebuilt binary.
 
 | Surface | How delivered |

@@ -26,7 +26,7 @@ A line stays only if a session that opens no other doc would act wrongly without
 
 ## Development Commands
 
-**Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace` (then `cargo test --doc`) in a leased `target/`, before completing any task.** A `cfg(not(feature…))` diff also tests with `--no-default-features`. Use `--check` without identity; [[harness-neutral-session-context|context/modes]]. Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once per release ([[release]]). [[gate-ordering|Order and limits]]. Release: `./scripts/rb.sh`, then `/mcp` ([[development-commands]] in `memories/core`).
+**Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace` (then `cargo test --doc`) in a leased `target/`, before completing any task.** A `cfg(not(feature…))` diff also tests with `--no-default-features`. Use `--check` without identity; [[harness-neutral-session-context|context/modes]]. Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once per release ([[release]]). [[gate-ordering|Order and limits]]. Release: `./scripts/rb.sh`; `/mcp` if no launcher ([[development-commands]] in `memories/core`).
 
 ## Testing Discipline — what a green suite is evidence for
 

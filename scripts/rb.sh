@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run `cargo rb` only when this checkout actually contains what origin has — and refuse
-# to guess when it cannot find out.
+# to guess when it cannot find out. After a build of the installed file it marks the release
+# and tells this session's launcher to take it. `rb.sh --mark` only marks: use it after you
+# copied a build from another target folder over the installed one.
 #
 # WHY THIS EXISTS
 # `docs/trackers/embedder-stack-ops-session-log.md` § F-6.
@@ -53,7 +55,7 @@ set -u
 : "${CODESCOUT_RB_BUILD_CMD:=cargo rb}"
 
 # WARN WHEN THE TREE HOLDS UNCOMMITTED RUST. `cargo rb` builds the WORKING TREE, so a peer's
-# uncommitted edit lands in the binary every session loads after /mcp. Level with origin says
+# uncommitted edit lands in the binary that every session takes. Level with origin says
 # nothing about it (docs/boxes/runtime/residuals/2026-11-19-door-rows-exist-only-in-builds-that-contain-the-door-and-the.md).
 # A warning and not a refusal: on a shared checkout the tree is rarely clean, and refusing would
 # make a rebuild impossible. Silent outside a git checkout, and when git cannot answer.
@@ -69,9 +71,9 @@ rb.sh: WARNING — the working tree holds uncommitted changes to Rust sources or
 
 $(printf '%s\n' "$dirty" | head -10 | sed 's/^/      /')
 
-  \`cargo rb\` builds the WORKING TREE, so the binary will carry them, and EVERY session that
-  types /mcp afterwards runs them. They may be a peer's, not yours. Not refused: on a shared
-  checkout the tree is rarely clean. To build only what is committed, use a clean worktree of
+  \`cargo rb\` builds the WORKING TREE, so the binary will carry them, and EVERY session will
+  run them: by itself with a launcher, else after /mcp. They may be a peer's, not yours. Not
+  refused: on a shared checkout the tree is rarely clean. To build only what is committed, use a clean worktree of
   the branch (\`git worktree add\`), build there and copy the binary to the installed path.
   After the build, ASK THE BINARY WHAT IT DOES, not what it was built from.
 
@@ -116,8 +118,8 @@ EOF
 }
 
 # AFTER A SUCCESSFUL BUILD, SAY WHO DOES NOT HAVE IT. A rebuild replaces the binary every
-# session's codescout server runs, and each of them keeps the OLD inode until its own
-# operator types /mcp. Nothing reported that split, so a fix was "shipped" from the
+# session's codescout server runs, and each of them keeps the OLD inode until its launcher
+# swaps it, or without one until its operator types /mcp. Nothing reported that split, so a fix was "shipped" from the
 # builder's side and absent everywhere else
 # (docs/boxes/quality/bugs/2026-12-01-a-rebuild-reaches-the-rebuilding-session-only-every-other.md).
 # This is the one place that knows a rebuild just happened, so it prints the per-session
@@ -146,6 +148,44 @@ check_plugin_texts() {
     fi
 }
 
+# THE RELEASE STEP. The release marker names the installed build; the launcher of each session
+# swaps its server to it, and `release take` tells this session's launcher to do that after the
+# call that runs now. Overridable like the build: both write to this user's real state folder or
+# signal a live process.
+_rb_installed="${HOME:-}/.cargo/bin/codescout"
+
+# release_step mark|take: runs it and says what came of it in one line. `release mark` refuses a
+# binary that `codescout` on the PATH does not lead to, and inside a session that name is a link
+# to the server's own binary, so the folder of the installed one goes first.
+release_step() {
+    local out
+    local -a cmd=("$_rb_installed" release)
+    [ -z "${CODESCOUT_RB_RELEASE_CMD:-}" ] || read -r -a cmd <<<"$CODESCOUT_RB_RELEASE_CMD"
+    if out=$(PATH="${_rb_installed%/*}:$PATH" "${cmd[@]}" "$1" 2>&1); then
+        printf 'rb.sh: %s\n' "$out" >&2
+        return 0
+    fi
+    out=${out//$'\n'/ }
+    printf 'rb.sh: WARNING — release %s failed: %s\n' "$1" "${out#Error: }" >&2
+    return 1
+}
+
+# Marks the build when it is the installed file, and takes it for this session. The built file is
+# not the installed one in a linked worktree or with another CARGO_TARGET_DIR.
+release_built() {
+    local top built
+    top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
+    built="${CARGO_TARGET_DIR:-$top/target}/release/codescout"
+    [ -f "$built" ] || return 0
+    echo >&2
+    if [ ! "$built" -ef "$_rb_installed" ]; then
+        echo "rb.sh: not marked: $built is not the installed codescout. After you copy it to $_rb_installed, run: $_rb_here/rb.sh --mark" >&2
+        return 0
+    fi
+    release_step mark || return 0
+    [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || release_step take || true
+}
+
 build_and_exit() {
     warn_uncommitted_rust
     warn_ungated_rust
@@ -153,6 +193,8 @@ build_and_exit() {
     $CODESCOUT_RB_BUILD_CMD "$@"
     local rc=$?
     if [ "$rc" -eq 0 ]; then
+        # Before the fleet report, so that the report can say who takes it by itself.
+        release_built
         if [ -n "${CODESCOUT_RB_FLEET_CMD:-}" ]; then
             # shellcheck disable=SC2086
             $CODESCOUT_RB_FLEET_CMD >&2 || true
@@ -164,6 +206,11 @@ build_and_exit() {
     fi
     exit "$rc"
 }
+
+if [ "${1:-}" = "--mark" ]; then
+    release_step mark
+    exit
+fi
 
 # Not a git checkout: nothing to be behind. Build and get out of the way — a guard that
 # refuses where its question is meaningless is just an outage.

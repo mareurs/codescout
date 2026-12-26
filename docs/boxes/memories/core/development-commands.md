@@ -24,7 +24,8 @@ Before completing a task, run the targeted tests (`scripts/with-slot.sh cargo te
 
 ```bash
 ./scripts/rb.sh              # THE release build: runs `cargo rb` only after checking HEAD contains origin
-                             # (see below), then prints which sessions still serve the replaced binary
+                             # (see below), marks the release and tells this session to take it, then
+                             # prints which sessions still serve the replaced binary
 cargo rb                     # ALIAS (.cargo/config.toml) = build --release --features server-stack
                              # OUR STACK's live-MCP release build: with server-stack on, VectorBackend::resolve()
                              # defaults to Qdrant — the full hybrid retrieval path against the running
@@ -34,9 +35,11 @@ cargo rb                     # ALIAS (.cargo/config.toml) = build --release --fe
 cargo build --release        # sqlite-vec lite, no Qdrant — the daemon-free default repo
                              # cloners get; NOT what we run locally. Used as the crates.io publish-verification build.
 
-# After `./scripts/rb.sh` (or `cargo rb`), run /mcp to reconnect. Both emit the same
-# target/release/codescout (the feature flag doesn't change the output path), and the symlink
-# auto-updates: ~/.cargo/bin/codescout → target/release/codescout
+# A Claude Code session with a launcher takes the release by itself; without one, type /mcp once.
+# Only rb.sh marks the release: after `cargo rb`, or after you copied a build from a linked worktree
+# over the installed one, run `./scripts/rb.sh --mark`. `cargo rb` and `cargo build --release` emit
+# the same target/release/codescout, and the symlink follows it: ~/.cargo/bin/codescout →
+# target/release/codescout
 
 # Edit eval harness (ignored by default; the test target is `e2e_tests`, there is no `e2e` target):
 cargo test --test e2e_tests -- edit_eval_harness --ignored

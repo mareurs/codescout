@@ -3,6 +3,13 @@
 # Which running codescout processes are executing a binary that no longer exists on disk,
 # and which of them is a thing you can actually do something about?
 #
+# THE THIRD KIND: A LAUNCHER (docs/superpowers/specs/2026-12-25-server-swaps-itself-design.md)
+#   `codescout start` over stdio is then a small launcher that holds the client's pipes and
+#   runs the server as its child, with `--launched-by`. The launcher swaps that child at a
+#   release, so a stale server under it needs no /mcp. A launcher is told by its child, not by
+#   its own command line. A launcher on a replaced binary needs no action: it only passes
+#   lines on. For a while after a swap the old server is still its child and ends by itself.
+#
 # WHY THIS EXISTS
 #   `cargo rb` + `/mcp` makes the new code run in THIS session. It does nothing for every
 #   other Claude Code session already holding a codescout server: those keep executing the
@@ -60,12 +67,14 @@
 #
 # TEST SEAMS
 #   --classify        read one cmdline per line on stdin, print `server` or `mux` per line
-#   --conn            read `pid|ppid|start|kind|parent` lines on stdin, print `pid|CONN`
-#   --remedy N M [K]  print the remedy for N reconnectable stale servers, M stale muxes
-#                     and K superseded servers
+#   --conn            read `pid|ppid|start|kind|parent` lines on stdin, print `pid|CONN`;
+#                     kind is `server`, `launched` (a server with --launched-by) or `mux`
+#   --remedy N M [K [L]]  print the remedy for N reconnectable stale servers, M stale muxes,
+#                     K superseded servers and L stale servers under a launcher
 #   --sessions-report read `pid|ppid|kind|flag|conn|cwd|self` lines on stdin, print the
 #                     per-session fleet report that `--sessions` prints live
-#   All four exist so `tests/stale-servers.sh` can drive the real classifiers and the real
+#   CODESCOUT_CC_SOCKS_DIR  the folder of the session sockets, for the suite's live rows
+#   The flags exist so `tests/stale-servers.sh` can drive the real classifiers and the real
 #   remedy text without live processes of any kind: a mux exists only while a language
 #   server is warm, which is exactly why the mux defect was absent from most runs, and a
 #   superseded server exists only after a /mcp the harness failed to close.
@@ -86,9 +95,12 @@
 #   close the old one's stdin, so the old process lives on with nobody to send it a request
 #   (docs/issues/archive/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md). On a
 #   live binary it read `current` here, the one label guaranteed to stop a reader looking.
-#   CONN marks a server:
+#   CONN marks a server or a launcher:
 #     live        the NEWEST server under a Claude Code session: the one it talks to
-#     SUPERSEDED  an older server under the same session. A newer one replaced it.
+#     launcher    a launcher; under a session, the newest one
+#     launched    the newest server of a session's launcher: the one the session talks to
+#     kept        an older server under a launcher. It ends by itself.
+#     SUPERSEDED  an older server or launcher under the same session. A newer one replaced it.
 #     NO-PARENT   its parent process no longer exists
 #     -           a mux, or a parent that is not a Claude Code session
 #   "Newest is the one it talks to" holds by construction of /mcp, which spawns the
@@ -126,7 +138,15 @@ cmdline_of() {
     tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null
 }
 
-SOCK_DIR="/run/user/$(id -u)/cc-socks"
+# A server that a launcher started.
+is_launched() {
+    case "$1" in
+        *" --launched-by "* | *" --launched-by="*) return 0 ;;
+    esac
+    return 1
+}
+
+SOCK_DIR="${CODESCOUT_CC_SOCKS_DIR:-/run/user/$(id -u)/cc-socks}"
 
 # `session` / `other` / `gone`. /proc first: a dead session can leave its socket file behind,
 # and a socket with no process is not a session anyone is in.
@@ -154,46 +174,70 @@ start_ticks() {
 # `pid|ppid|start|kind|parent` lines; prints `pid|CONN` in input order.
 mark_superseded() {
     awk -F'|' '
-        {
-            pid[NR] = $1; pp[NR] = $2; st[NR] = $3 + 0; kd[NR] = $4; par[NR] = $5
-            if ($4 == "server" && $5 == "session" && (!($2 in newest) || $3 + 0 > newest[$2]))
-                newest[$2] = $3 + 0
-        }
+        { pid[NR] = $1; pp[NR] = $2; st[NR] = $3 + 0; kd[NR] = $4; par[NR] = $5 }
+        $4 != "mux" { row[$1] = NR }
         END {
+            # A launcher is the codescout process above a launched server.
+            for (i = 1; i <= NR; i++)
+                if (kd[i] == "launched" && pp[i] in row) launcher[pp[i]] = 1
+            # A session talks to its newest server or launcher, a launcher to its newest server.
             for (i = 1; i <= NR; i++) {
-                if (kd[i] != "server")          c = "-"
-                else if (par[i] == "gone")      c = "NO-PARENT"
-                else if (par[i] != "session")   c = "-"
-                else if (st[i] < newest[pp[i]]) c = "SUPERSEDED"
-                else                            c = "live"
+                if (kd[i] != "mux" && par[i] == "session" && (!(pp[i] in newest) || st[i] > newest[pp[i]]))
+                    newest[pp[i]] = st[i]
+                if (kd[i] == "launched" && pp[i] in launcher && (!(pp[i] in young) || st[i] > young[pp[i]]))
+                    young[pp[i]] = st[i]
+            }
+            for (i = 1; i <= NR; i++) {
+                c = "-"
+                if (kd[i] == "launched" && pp[i] in launcher) {
+                    up = row[pp[i]]
+                    if (st[i] < young[pp[i]]) c = "kept"
+                    else if (par[up] == "session") c = st[up] < newest[pp[up]] ? "kept" : "launched"
+                } else if (kd[i] != "mux") {
+                    if (par[i] == "gone") c = "NO-PARENT"
+                    else if (par[i] == "session" && st[i] < newest[pp[i]]) c = "SUPERSEDED"
+                    else if (pid[i] in launcher) c = "launcher"
+                    else if (par[i] == "session") c = "live"
+                }
                 print pid[i] "|" c
             }
         }'
 }
 
 # The per-session fleet report. Reads `pid|ppid|kind|flag|conn|cwd|self` lines: CONN is
-# already computed (mark_superseded), cwd is the session's LAUNCH directory, and self is
-# `self` on the caller's own session. A session is listed once, when its LIVE server is on
-# the replaced binary. A superseded server does not list its session: /mcp cannot help it,
+# already computed (mark_superseded), ppid is the session (for a server under a launcher,
+# the launcher's parent), cwd is the session's LAUNCH directory, and self is `self` on the
+# caller's own session. A session is listed once, when the server it talks to is on the
+# replaced binary: under /mcp, or as taking the release by itself. A superseded server does not list its session: /mcp cannot help it,
 # and the session's own live server may be current.
 sessions_report() {
     awk -F'|' -v sockdir="$SOCK_DIR" '
         $3 == "server" && $5 == "live" && $4 == "STALE" && !($2 in seen) {
             seen[$2] = 1; n++; sess[n] = $2; cwd[n] = $6; me[n] = $7
         }
+        $3 == "server" && $5 == "launched" && $4 == "STALE" && !($2 in auto) {
+            auto[$2] = 1; m++; asess[m] = $2; acwd[m] = $6; ame[m] = $7
+        }
         $5 == "SUPERSEDED"                             { sup++ }
         $3 == "server" && $5 == "-" && $4 == "STALE"   { other++ }
         $3 == "server" && $5 == "NO-PARENT"            { orphan++ }
         END {
-            if (n == 0) {
+            if (n == 0 && m == 0) {
                 print "FLEET: no Claude Code session talks to a server on a replaced binary."
-            } else {
+            }
+            if (n > 0) {
                 printf "FLEET: %d Claude Code session(s) still talk to a server on the REPLACED binary,\n", n
                 print "so they do not have this build yet. /mcp in each one picks it up, and only the"
                 print "operator of that session can type it:"
                 for (i = 1; i <= n; i++)
                     printf "    %-9s %s/%s.sock  launched in %s%s\n", sess[i], sockdir, sess[i], cwd[i],
                         (me[i] == "self" ? "   <-- you: /mcp here too" : "")
+            }
+            if (m > 0) {
+                printf "FLEET: %d Claude Code session(s) on a replaced binary, each takes the release by itself, no /mcp:\n", m
+                for (i = 1; i <= m; i++)
+                    printf "    %-9s %s/%s.sock  launched in %s%s\n", asess[i], sockdir, asess[i], acwd[i],
+                        (ame[i] == "self" ? "   <-- you" : "")
             }
             if (sup)    printf "%d superseded server(s) will not be reaped by /mcp: scripts/stale-servers.sh lists them.\n", sup
             if (other)  printf "%d stale server(s) under a non-Claude parent (e.g. codex) are beyond /mcp.\n", other
@@ -217,13 +261,18 @@ self_session() {
 # own population is non-empty, so the message never names an action with nobody to perform
 # it — the failure CLAUDE.md § Testing Discipline names as the untested half of a guard.
 remedy() {
-    local stale_servers="$1" stale_muxes="$2" superseded="${3:-0}"
-    [ "$stale_servers" -eq 0 ] && [ "$stale_muxes" -eq 0 ] && [ "$superseded" -eq 0 ] && return 0
+    local stale_servers="$1" stale_muxes="$2" superseded="${3:-0}" by_itself="${4:-0}"
+    [ "$stale_servers" -eq 0 ] && [ "$stale_muxes" -eq 0 ] && [ "$superseded" -eq 0 ] &&
+        [ "$by_itself" -eq 0 ] && return 0
     echo
     if [ "$stale_servers" -gt 0 ]; then
-        echo "SERVERS: a stale server serves the guides, prompt surfaces and guide routing of"
-        echo "the build it started from, and never recycles: 'codescout start' takes no"
+        echo "SERVERS: a stale server with no launcher serves the guides, prompt surfaces and guide"
+        echo "routing of the build it started from, and never recycles: 'codescout start' takes no"
         echo "idle-timeout. Reconnect those sessions (/mcp) to pick up the current binary."
+    fi
+    if [ "$by_itself" -gt 0 ]; then
+        echo "LAUNCHERS: a stale server under a launcher takes the release by itself, with no /mcp, once"
+        echo "the build is marked (scripts/rb.sh marks it; after another build: scripts/rb.sh --mark)."
     fi
     if [ "$superseded" -gt 0 ]; then
         # Its own branch because the SERVERS remedy is wrong for it: /mcp is what left it.
@@ -253,7 +302,7 @@ case "${1-}" in
         exit 0
         ;;
     --remedy)
-        remedy "${2-0}" "${3-0}" "${4-0}"
+        remedy "${2-0}" "${3-0}" "${4-0}" "${5-0}"
         exit 0
         ;;
     --sessions-report)
@@ -267,25 +316,16 @@ mode=table
 
 rows=""
 conn_in=""
-n_server=0
-n_mux=0
-stale_server=0
-stale_mux=0
+declare -A PPID_OF LAUNCHED_UNDER IS_LAUNCHER
 
 for p in $(pgrep -x codescout 2>/dev/null); do
     exe=$(readlink "/proc/$p/exe" 2>/dev/null) || continue
-    kind=$(kind_of_cmdline "$(cmdline_of "$p")")
+    cmdline=$(cmdline_of "$p")
+    kind=$(kind_of_cmdline "$cmdline")
     case "$exe" in
         *" (deleted)") flag=STALE ;;
         *)             flag=current ;;
     esac
-    if [ "$kind" = mux ]; then
-        n_mux=$((n_mux + 1))
-        [ "$flag" = STALE ] && stale_mux=$((stale_mux + 1))
-    else
-        n_server=$((n_server + 1))
-        [ "$flag" = STALE ] && stale_server=$((stale_server + 1))
-    fi
     # Sort key is etimes (elapsed SECONDS, numeric). Deliberately NOT `ps lstart`: that is
     # a "Wed Aug 20 …" string, and sorting it lexically orders by WEEKDAY NAME — which on
     # 2026-08-21 reported two-day-old processes as the newest on a machine whose newest
@@ -294,7 +334,18 @@ for p in $(pgrep -x codescout 2>/dev/null); do
     ppid=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
     started=$(ps -o lstart= -p "$p" 2>/dev/null)
     rows="${rows}${etimes:-999999999}|${p}|${ppid}|${kind}|${flag}|${started}"$'\n'
-    conn_in="${conn_in}${p}|${ppid}|$(start_ticks "$p")|${kind}|$(parent_kind "${ppid:-0}")"$'\n'
+    PPID_OF[$p]=${ppid:-0}
+    conn_kind=$kind
+    if [ "$kind" = server ] && is_launched "$cmdline"; then
+        conn_kind=launched
+        LAUNCHED_UNDER[${ppid:-0}]=1
+    fi
+    conn_in="${conn_in}${p}|${ppid}|$(start_ticks "$p")|${conn_kind}|$(parent_kind "${ppid:-0}")"$'\n'
+done
+
+# A launcher is the codescout process above a launched server.
+for p in "${!LAUNCHED_UNDER[@]}"; do
+    [ -n "${PPID_OF[$p]:-}" ] && IS_LAUNCHER[$p]=1
 done
 
 declare -A CONN
@@ -306,6 +357,9 @@ if [ "$mode" = sessions ]; then
     me=$(self_session)
     while IFS='|' read -r _e pid pp kd fl _st; do
         [ -n "${pid:-}" ] || continue
+        [ -z "${IS_LAUNCHER[$pid]:-}" ] || kd=launcher
+        # A server under a launcher belongs to the session above the launcher.
+        [ "${CONN[$pid]:-}" != launched ] || pp=${PPID_OF[$pp]}
         printf '%s|%s|%s|%s|%s|%s|%s\n' "$pid" "$pp" "$kd" "$fl" "${CONN[$pid]:-?}" \
             "$(readlink "/proc/$pp/cwd" 2>/dev/null || echo '?')" \
             "$([ -n "$me" ] && [ "$pp" = "$me" ] && echo self || echo -)"
@@ -314,23 +368,39 @@ if [ "$mode" = sessions ]; then
 fi
 
 # A superseded server is counted out of the SERVERS remedy even when it is stale: telling
-# its session to /mcp is the one instruction that cannot help it.
-superseded=0
-stale_live=0
-for cp in "${!CONN[@]}"; do
-    [ "${CONN[$cp]}" = SUPERSEDED ] && superseded=$((superseded + 1))
-done
-while IFS='|' read -r _e pid _pp kd fl _st; do
-    [ -n "${pid:-}" ] || continue
-    [ "$kd" = server ] && [ "$fl" = STALE ] && [ "${CONN[$pid]:-}" != SUPERSEDED ] &&
-        stale_live=$((stale_live + 1))
-done <<< "$rows"
+# its session to /mcp is the one instruction that cannot help it. A server under a launcher
+# is counted out too, and one kept by a launcher is counted apart: it ends by itself.
+superseded=0 stale_live=0 by_itself=0 kept=0
+n_server=0 stale_server=0 n_mux=0 stale_mux=0 n_launcher=0 stale_launcher=0
 
-printf '%-10s %-9s %-9s %-7s %-8s %-11s %s\n' AGE_SEC PID PPID KIND STATUS CONN STARTED
-printf '%s' "$rows" | sort -n -t'|' -k1 | while IFS='|' read -r e pid pp kd fl st; do
+printf '%-10s %-9s %-9s %-8s %-8s %-11s %s\n' AGE_SEC PID PPID KIND STATUS CONN STARTED
+while IFS='|' read -r e pid pp kd fl st; do
     [ -n "${pid:-}" ] || continue
-    printf '%-10s %-9s %-9s %-7s %-8s %-11s %s\n' "$e" "$pid" "$pp" "$kd" "$fl" "${CONN[$pid]:-?}" "$st"
-done
+    conn=${CONN[$pid]:-?}
+    stale=0
+    [ "$fl" = STALE ] && stale=1
+    note=""
+    [ "$conn" = SUPERSEDED ] && superseded=$((superseded + 1))
+    if [ "$kd" = mux ]; then
+        n_mux=$((n_mux + 1)) stale_mux=$((stale_mux + stale))
+    elif [ -n "${IS_LAUNCHER[$pid]:-}" ]; then
+        kd=launcher
+        n_launcher=$((n_launcher + 1)) stale_launcher=$((stale_launcher + stale))
+        [ "$stale" -eq 0 ] || [ "$conn" = SUPERSEDED ] || note="launcher, no action"
+    elif [ "$conn" = kept ]; then
+        kept=$((kept + 1))
+        fl=- note="old server, no action"
+    else
+        n_server=$((n_server + 1)) stale_server=$((stale_server + stale))
+        if [ "$stale" -eq 1 ] && [ "$conn" = launched ]; then
+            by_itself=$((by_itself + 1))
+            note="takes the release by itself"
+        elif [ "$conn" != SUPERSEDED ]; then
+            stale_live=$((stale_live + stale))
+        fi
+    fi
+    printf '%-10s %-9s %-9s %-8s %-8s %-11s %s%s\n' "$e" "$pid" "$pp" "$kd" "$fl" "$conn" "$st" "${note:+  <- $note}"
+done < <(printf '%s' "$rows" | sort -n -t'|' -k1)
 
 echo
 # One line per population, and no combined figure. A `total=` here would be the exact
@@ -338,6 +408,8 @@ echo
 printf 'servers=%-4s stale=%-4s current=%-4s superseded=%s\n' \
     "$n_server" "$stale_server" "$((n_server - stale_server))" "$superseded"
 printf 'muxes=%-6s stale=%-4s current=%s\n'   "$n_mux"    "$stale_mux"    "$((n_mux - stale_mux))"
+printf 'launchers=%-2s stale=%-4s current=%-4s old_servers_kept=%s\n' \
+    "$n_launcher" "$stale_launcher" "$((n_launcher - stale_launcher))" "$kept"
 
-remedy "$stale_live" "$stale_mux" "$superseded"
+remedy "$stale_live" "$stale_mux" "$superseded" "$by_itself"
 exit 0

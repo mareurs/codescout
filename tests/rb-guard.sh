@@ -15,7 +15,9 @@
 # `scripts/stale-servers.sh --sessions`, which reads this machine's live /proc, so
 # `CODESCOUT_RB_FLEET_CMD` substitutes a SILENT marker for the same reason. Without it no
 # allow row here could be hermetic, and the "completely silent" row below would fail on
-# every workstation.
+# every workstation. The release step writes to this user's state folder and signals a live
+# process, so `CODESCOUT_RB_RELEASE_CMD` substitutes a marker too, and `HOME` is a temp
+# folder: no row reaches the installed codescout or the real state folder.
 
 set -u
 
@@ -31,6 +33,10 @@ GUARD="$(cd "$(dirname "$0")/.." && pwd)/scripts/rb.sh"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/rb-guard-XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/home"
+export HOME="$WORK/home"
+# The first changes which file the build writes, the second whether a session takes it.
+unset CARGO_TARGET_DIR CLAUDE_CODE_SESSION_ID
 
 # The marker: records that the build path was reached, and its argv. Its EXISTENCE is
 # what the allow rows assert -- "no refusal printed" is monotone under the script dying
@@ -53,6 +59,16 @@ printf '#!/usr/bin/env bash\nexit 7\n' > "$WORK/failbuild"
 chmod +x "$WORK/failbuild"
 printf '#!/usr/bin/env bash\necho ran >> "%s"\nexit 5\n' "$FLEETMARK" > "$WORK/failfleet"
 chmod +x "$WORK/failfleet"
+# The release marker: its argument per call. `RELEASE_FAILS=mark|take` makes that call fail with two lines.
+RELEASEMARK="$WORK/release"
+cat > "$WORK/fakerelease" <<EOF
+#!/usr/bin/env bash
+echo "\$1" >> "$RELEASEMARK"
+if [ "\${RELEASE_FAILS:-}" = "\$1" ]; then printf 'Error: %s went wrong\\nsecond line\\n' "\$1" >&2; exit 1; fi
+echo "did \$1"
+EOF
+chmod +x "$WORK/fakerelease"
+export CODESCOUT_RB_RELEASE_CMD="$WORK/fakerelease"
 
 # origin is a real bare repo; a clone gives a genuine upstream, so `@{upstream}` and
 # `git fetch` exercise the real plumbing rather than a stub of it.
@@ -332,6 +348,98 @@ run "$WORK/clone"
 has "a green run on a commit this repository lacks: says so" "$OUT" "does not have"
 run "$WORK/clone" CODESCOUT_RB_BUILD_CMD="$WORK/failbuild"
 eq  "the warning does not hide the build's exit code (ungated)" "$EC" 7
+
+echo
+echo "== a build of the installed file is marked, and this session takes it =="
+# docs/superpowers/specs/2026-12-25-server-swaps-itself-design.md: the launcher of a session swaps its
+# server to the build that the release marker names. The built file is this checkout's
+# target/release/codescout; the installed one is what ~/.cargo/bin/codescout resolves to.
+released() { tr '\n' ' ' < "$RELEASEMARK" 2>/dev/null | sed 's/ $//'; }
+release_run() { : > "$RELEASEMARK"; : > "$FLEETMARK"; run "$WORK/clone" "$@"; }
+new_pair
+mkdir -p "$WORK/clone/target/release" "$HOME/.cargo/bin"
+printf '#!/bin/sh\n' > "$WORK/clone/target/release/codescout"
+chmod +x "$WORK/clone/target/release/codescout"
+ln -sfn "$WORK/clone/target/release/codescout" "$HOME/.cargo/bin/codescout"
+
+release_run
+eq  "no session id: allowed"                 "$EC" 0
+eq  "no session id: marked, nothing taken"   "$(released)" "mark"
+has "no session id: the answer of the mark is shown" "$OUT" "rb.sh: did mark"
+release_run CLAUDE_CODE_SESSION_ID=s1
+eq  "with a session: marked, then taken"     "$(released)" "mark take"
+has "with a session: the answer of the take is shown" "$OUT" "rb.sh: did take"
+printf '#!/usr/bin/env bash\necho fleet >> "%s"\n' "$RELEASEMARK" > "$WORK/orderfleet"
+chmod +x "$WORK/orderfleet"
+release_run CLAUDE_CODE_SESSION_ID=s1 CODESCOUT_RB_FLEET_CMD="$WORK/orderfleet"
+eq  "both come before the fleet report"      "$(released)" "mark take fleet"
+release_run CLAUDE_CODE_SESSION_ID=s1 CODESCOUT_RB_BUILD_CMD="$WORK/failbuild"
+eq  "a failed build: its own exit code"      "$EC" 7
+eq  "a failed build: nothing marked"         "$(released)" ""
+
+release_run CLAUDE_CODE_SESSION_ID=s1 RELEASE_FAILS=mark
+eq  "a failed mark: the exit code of the build" "$EC" 0
+eq  "a failed mark: nothing is taken"        "$(released)" "mark"
+eq  "a failed mark: one warning line with both lines of the error" \
+    "$(printf '%s\n' "$OUT" | grep -F 'release mark')" \
+    "rb.sh: WARNING — release mark failed: mark went wrong second line"
+eq  "a failed mark: the fleet is still reported" "$(fleet)" yes
+release_run CLAUDE_CODE_SESSION_ID=s1 RELEASE_FAILS=take
+eq  "a failed take: the exit code of the build" "$EC" 0
+eq  "a failed take: one warning line" "$(printf '%s\n' "$OUT" | grep -F 'release take')" \
+    "rb.sh: WARNING — release take failed: take went wrong second line"
+
+echo
+echo "== a build that is not the installed file is not marked =="
+new_pair
+mkdir -p "$WORK/clone/target/release" "$WORK/elsewhere"
+printf '#!/bin/sh\n' > "$WORK/clone/target/release/codescout"
+printf '#!/bin/sh\n' > "$WORK/elsewhere/codescout"
+ln -sfn "$WORK/elsewhere/codescout" "$HOME/.cargo/bin/codescout"
+release_run CLAUDE_CODE_SESSION_ID=s1
+eq  "allowed"                                "$EC" 0
+eq  "nothing marked, nothing taken"          "$(released)" ""
+has "names the built file"                   "$OUT" "$WORK/clone/target/release/codescout is not the installed codescout"
+has "names the command for after the copy"   "$OUT" "$(dirname "$GUARD")/rb.sh --mark"
+# CARGO_TARGET_DIR moves the built file, so that one counts.
+ln -sfn "$WORK/clone/target/release/codescout" "$HOME/.cargo/bin/codescout"
+mkdir -p "$WORK/td/release"; printf '#!/bin/sh\n' > "$WORK/td/release/codescout"
+release_run CARGO_TARGET_DIR="$WORK/td"
+eq  "a build in another target folder is not marked" "$(released)" ""
+rm "$WORK/clone/target/release/codescout"
+release_run
+eq  "no built file: nothing marked"          "$(released)" ""
+hasnt "and nothing said about a mark"        "$OUT" "mark"
+
+echo
+echo "== --mark only marks =="
+new_pair
+: > "$RELEASEMARK"
+OUT="$( cd "$WORK/clone" && env CLAUDE_CODE_SESSION_ID=s1 CODESCOUT_RB_BUILD_CMD="$WORK/fakebuild" CODESCOUT_RB_FLEET_CMD="$WORK/fakefleet" bash "$GUARD" --mark 2>&1 )"; EC=$?
+eq  "exit 0"                                 "$EC" 0
+eq  "marked, nothing taken"                  "$(released)" "mark"
+eq  "no build"                               "$(built)" no
+eq  "no fleet report"                        "$(fleet)" no
+OUT="$( cd "$WORK/clone" && env RELEASE_FAILS=mark CODESCOUT_RB_BUILD_CMD="$WORK/fakebuild" CODESCOUT_RB_FLEET_CMD="$WORK/fakefleet" bash "$GUARD" --mark 2>&1 )"; EC=$?
+eq  "a failed mark has no build whose code to keep: exit 1" "$EC" 1
+has "and warns"                              "$OUT" "WARNING — release mark failed"
+
+echo
+echo "== the server runs from another binary: the installed one marks, and finds itself on the PATH =="
+# Inside a session, `codescout` on the PATH is a link to the server's own binary, and `release mark`
+# refuses a binary that the PATH does not lead to. No seam here: this is the real command line.
+new_pair
+mkdir -p "$WORK/clone/target/release" "$WORK/selfbin"
+printf '#!/bin/sh\necho "installed: $* path=$(readlink -f "$(command -v codescout)")" >> "%s"\n' "$RELEASEMARK" \
+    > "$WORK/clone/target/release/codescout"
+printf '#!/bin/sh\necho "other: $*" >> "%s"\n' "$RELEASEMARK" > "$WORK/selfbin/codescout"
+chmod +x "$WORK/clone/target/release/codescout" "$WORK/selfbin/codescout"
+ln -sfn "$WORK/clone/target/release/codescout" "$HOME/.cargo/bin/codescout"
+release_run CODESCOUT_RB_RELEASE_CMD= CLAUDE_CODE_SESSION_ID=s1 PATH="$WORK/selfbin:$PATH"
+B="$(readlink -f "$WORK/clone/target/release/codescout")"
+eq  "the installed binary marks and takes, with itself on the PATH" "$(cat "$RELEASEMARK")" \
+    "$(printf 'installed: release mark path=%s\ninstalled: release take path=%s' "$B" "$B")"
+rm -f "$HOME/.cargo/bin/codescout"
 
 echo
 echo "-------------------------------------------"

@@ -1364,6 +1364,54 @@ case_a_language_server_of_the_sessions_own_server_is_an_lsp() {
     eq "a language server under a mux stays other" "other" "$(kinds)"
 }
 
+# A launcher stands between a client and its server: `claude` -> `codescout start` -> `codescout start
+# --launched-by`. The server's parent holds nothing for itself; the client above it is the session.
+case_a_server_under_a_launcher_is_never_stoppable_while_its_client_lives_in_the_worktree() {
+    echo "a_server_under_a_launcher_is_never_stoppable_while_its_client_lives_in_the_worktree"
+    new_case launcher_client
+    fake 5110001 "$WT" claude
+    FAKE_PPID=5110001 fake 5110002 "$WT" codescout start --debug
+    FAKE_PPID=5110002 fake 5110003 "$WT" codescout start --launched-by 5110001 --debug
+    run --stop "$WT"
+    eq "--stop refuses: exit 4" 4 "$RC"
+    eq "client, launcher and server are blockers" "other,other,other" "$(kinds)"
+    lacks "nothing was signalled" "worktree-remove: signalled " "$ERR"
+    eq "the worktree stays" present "$(present "$WT")"
+
+    new_case launcher_client_only
+    # The client went into the worktree after it started; its launcher and server did not.
+    fake 5110011 "$WT" claude
+    FAKE_PPID=5110011 fake 5110012 "$C" codescout start
+    FAKE_PPID=5110012 fake 5110013 "$C" codescout start --launched-by 5110011
+    run --stop "$WT"
+    eq "the client alone holds it: exit 4" 4 "$RC"
+    eq "the worktree stays then too" present "$(present "$WT")"
+
+    new_case launcher_elsewhere
+    fake 5110021 "$C" claude
+    FAKE_PPID=5110021 fake 5110022 "$C" codescout start
+    FAKE_PPID=5110022 fake 5110023 "$C" codescout start --launched-by 5110021
+    run --stop "$WT"
+    eq "a session elsewhere holds nothing: exit 0" 0 "$RC"
+    eq "and the worktree is removed" absent "$(present "$WT")"
+}
+
+case_under_a_launcher_only_the_own_servers_language_server_is_an_lsp() {
+    echo "under_a_launcher_only_the_own_servers_language_server_is_an_lsp"
+    new_case launcher_lsp
+    # The script's parent is a child of the own server 5110032. 5110034 is the older server that the
+    # same launcher keeps for a while after a swap: not an ancestor, so what it started stays other.
+    fake 5110030 "$C" claude
+    FAKE_PPID=5110030 fake 5110031 "$C" codescout start
+    FAKE_PPID=5110031 fake 5110032 "$C" codescout start --launched-by 5110030
+    FAKE_PPID=5110032 fake 5110033 "$WT" node /home/u/.local/bin/bash-language-server start
+    FAKE_PPID=5110031 fake 5110034 "$C" codescout start --launched-by 5110030
+    FAKE_PPID=5110034 fake 5110035 "$WT" node /home/u/.local/bin/bash-language-server start
+    PARENT_PPID=5110032 run_with_fake_parent "$C" x
+    eq "own server: lsp; kept server: other" "lsp,other" "$(kinds)"
+    eq "in that order" "5110033,5110035" "$(pids)"
+}
+
 case_a_parent_whose_cwd_is_inside_is_a_holder
 case_a_scan_that_blocks_is_bounded
 case_a_failed_final_scan_names_its_outcome
@@ -1403,6 +1451,8 @@ case_a_codescout_server_under_a_stoppable_holder_stays_a_blocker
 case_the_ancestor_walk_cap_is_exactly_64
 case_stop_ends_a_c_compile_child_and_removes
 case_a_language_server_of_the_sessions_own_server_is_an_lsp
+case_a_server_under_a_launcher_is_never_stoppable_while_its_client_lives_in_the_worktree
+case_under_a_launcher_only_the_own_servers_language_server_is_an_lsp
 
 echo
 echo "passed=$PASS failed=$FAIL"

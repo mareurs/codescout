@@ -102,6 +102,64 @@ fn find_program(name: &OsStr, path_var: Option<&OsStr>) -> Option<PathBuf> {
     (found.canonicalize().ok()? == running).then_some(found)
 }
 
+/// Whether `launcher` is a launcher of this user that runs the process `server`: a `codescout`
+/// over stdio that no launcher started, whose child `server` was started by a launcher. Only such
+/// a process may get `SIGUSR1`, which ends a process that does not catch it, and a pid can be used
+/// again.
+#[cfg(unix)]
+pub(crate) fn runs_server(launcher: u32, server: u32) -> bool {
+    let (Some(parent), Some(child)) = (process(launcher), process(server)) else {
+        return false;
+    };
+    let launched = |arg: &OsString| {
+        arg.to_str()
+            .is_some_and(|arg| arg == "--launched-by" || arg.starts_with("--launched-by="))
+    };
+    // SAFETY: `geteuid` takes nothing and cannot fail.
+    parent.uid == unsafe { libc::geteuid() }
+        && child.ppid == launcher
+        && child.args.iter().any(launched)
+        && parent.args.split_first().is_some_and(|(program, args)| {
+            Path::new(program).file_name() == Some(OsStr::new("codescout"))
+                && start_over_stdio(args).is_some()
+        })
+}
+
+/// Tells the launcher at `pid` to take the marked release at its next moment. `false`: the signal
+/// did not reach it.
+#[cfg(unix)]
+pub(crate) fn tell_to_take(pid: u32) -> bool {
+    libc::pid_t::try_from(pid).is_ok_and(|pid| {
+        // SAFETY: `kill` takes no pointer; a pid above 1 names one process.
+        pid > 1 && unsafe { libc::kill(pid, libc::SIGUSR1) } == 0
+    })
+}
+
+#[cfg(unix)]
+struct Process {
+    ppid: u32,
+    uid: u32,
+    args: Vec<OsString>,
+}
+
+/// What `ps` says of the process `pid`. `None`: there is none. An argument with a space comes
+/// apart, so a program under such a path is not taken for a launcher.
+#[cfg(unix)]
+fn process(pid: u32) -> Option<Process> {
+    let out = std::process::Command::new("ps")
+        .args(["-ww", "-o", "ppid=", "-o", "uid=", "-o", "args=", "-p"])
+        .arg(pid.to_string())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    let mut words = std::str::from_utf8(&out.stdout).ok()?.split_whitespace();
+    Some(Process {
+        ppid: words.next()?.parse().ok()?,
+        uid: words.next()?.parse().ok()?,
+        args: words.map(OsString::from).collect(),
+    })
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

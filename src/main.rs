@@ -496,7 +496,7 @@ enum Commands {
     /// when it cannot run (no git repository, a source that is not in `HEAD`).
     Trackers(codescout::cli::trackers::TrackersArgs),
 
-    /// Record which build is the installed release, in a per-user marker file.
+    /// Record which build is the installed release, or tell this session's server to take it.
     Release(codescout::cli::release::ReleaseArgs),
 
     /// Read-only query: which active constitution rules apply to a given
