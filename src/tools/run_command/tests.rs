@@ -266,10 +266,70 @@ fn build_workspace_instructions_claude_contains_parallel_dispatch() {
     assert!(instructions.contains("onboarding-project-mcp.md"));
     // Must reference synthesis prompt
     assert!(instructions.contains("onboarding-workspace-synthesis.md"));
-    // Must reference Phase 0-1 from main prompt
-    assert!(instructions.contains("Phase 0") || instructions.contains("Phase 1"));
     // Must mention subagent
     assert!(instructions.contains("subagent"));
+}
+
+/// The memories box needs the committed `.gitignore` line, and only the agent that reads these
+/// instructions can ask the user, so the yes and the commit come before any memory is written.
+/// A heading the instructions name is one the prompt file has.
+#[test]
+fn build_workspace_instructions_ask_and_commit_before_the_first_memory() {
+    let project_prompts = vec![("backend".to_string(), "PROJECT-PROMPT.md".to_string())];
+    let main_prompt = crate::prompts::load_prompt("workspace_onboarding_prompt.md");
+    for subagent_capable in [true, false] {
+        let text = build_workspace_instructions(
+            "MAIN-PROMPT.md",
+            &project_prompts,
+            "SYNTHESIS.md",
+            subagent_capable,
+        );
+        let at = |needle: &str| {
+            text.find(needle)
+                .unwrap_or_else(|| panic!("`{needle}` is missing: {text}"))
+        };
+        assert!(at("Ask the user") < at("`gitignore_commit`"), "{text}");
+        assert!(at("`gitignore_commit`") < at("PROJECT-PROMPT.md"), "{text}");
+        assert!(at("PROJECT-PROMPT.md") < at("SYNTHESIS.md"), "{text}");
+        for heading in text.split('"').filter(|s| s.starts_with("## ")) {
+            assert!(
+                main_prompt.contains(heading),
+                "no `{heading}` in the prompt"
+            );
+        }
+    }
+}
+
+/// The workspace memories go into the memories box; the topic store is named once, for a
+/// repository where no box can be made. The memories of a member stay in its topic store.
+#[test]
+fn build_synthesis_prompt_files_the_workspace_memories_in_the_box() {
+    let prompt = build_synthesis_prompt(&[("backend".to_string(), vec!["rust".to_string()])]);
+    let at = |needle: &str| {
+        prompt
+            .find(needle)
+            .unwrap_or_else(|| panic!("`{needle}` is missing: {prompt}"))
+    };
+    assert!(
+        at("codescout box new memory memories/core") < at("codescout box memories/core add"),
+        "{prompt}"
+    );
+    assert_eq!(
+        prompt
+            .matches("memory(action=\"write\", topic=<name>")
+            .count(),
+        1,
+        "{prompt}"
+    );
+    for phase in ["## Phase 5", "## Workspace-Scope Memories"] {
+        let main = crate::prompts::load_prompt("workspace_onboarding_prompt.md");
+        let section = main.split(phase).nth(1).expect(phase);
+        let section = section.split("\n## ").next().unwrap();
+        assert!(
+            section.contains("codescout box memories/core add"),
+            "{phase}: {section}"
+        );
+    }
 }
 
 #[test]
@@ -1252,9 +1312,13 @@ async fn onboarding_returns_gathered_context_fields() {
 }
 
 #[tokio::test]
-async fn onboarding_writes_language_patterns_memory() {
-    let (_dir, ctx) = project_ctx().await;
-    // project_ctx creates main.rs (rust) and lib.py (python)
+async fn onboarding_a_workspace_writes_language_patterns_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup_workspace_dirs(root);
+    std::fs::write(root.join("main.rs"), "fn main() {}").unwrap();
+    std::fs::write(root.join("lib.py"), "def hello(): pass").unwrap();
+    let ctx = project_ctx_at(root).await;
     let _result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
     // Verify the language-patterns memory was written
@@ -1276,6 +1340,16 @@ async fn onboarding_writes_language_patterns_memory() {
         memory_content.contains("Anti-patterns"),
         "should contain anti-patterns section"
     );
+}
+
+/// Only the system prompt draft of a workspace names the topic `language-patterns`. In a
+/// repository of one project no text leads to it, so it is not written.
+#[tokio::test]
+async fn onboarding_one_project_writes_no_topic_that_nothing_names() {
+    let (_dir, ctx) = project_ctx().await;
+    Onboarding.call(json!({}), &ctx).await.unwrap();
+    let topics = ctx.agent.with_project(|p| p.memory.list()).await.unwrap();
+    assert_eq!(topics, vec!["onboarding".to_string()]);
 }
 
 #[cfg(unix)]
