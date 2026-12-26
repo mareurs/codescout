@@ -56,3 +56,9 @@ Command used for every run:
 
 - **Disk footprint (`du -sh ~/.cache/codescout-incr-pilot`):** `6.6G`–`6.8G` across 6 builds (removed after pilot).
 - **Verdict against decision rule:** All 3 single-file leaf rebuilds finished in **`1m 26s` – `1m 48s`** (well under the ~2 min threshold, vs 230 s–324 s non-incremental baseline); 3–5-file core edits took `2m 30s` – `3m 08s`. **Approach A clears the <2 min criterion for typical single-file iterations** and merits a short design for one incremental slot. Note that slot-queue waits (140 s–1180 s) dominated wall time on 6 of 8 runs.
+
+## Reading of the results (2026-12-26, `codescout:d7bb952c`)
+
+- The durations agree with the pool log: single-file runs held the lease 91, 107 and 113 s, runs over 3 to 5 files 157 and 177 s. In the same night another checkout with incremental off took 203 to 242 s in 6 runs. Different edits, so this is an estimate of about half, not a controlled result.
+- Most waits of the pilot were not a full pool: from 03:35 on, all but one had the reason "the disk pool is over its budget". The pilot tree itself took 6.8 GB of the free space, so a third tree is the wrong shape.
+- Next step: the design in `docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md` (slot 1 of the two becomes incremental) waits for the operator. Nothing is built.
