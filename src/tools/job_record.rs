@@ -194,16 +194,16 @@ pub fn orphaned_running_jobs(
     handle: &str,
     is_alive: impl Fn(u32) -> bool,
 ) -> Vec<JobRecord> {
-    let mut found = running_records_of_dead_servers(dir, handle, &is_alive);
-    found.retain(|r| r.job_pid.is_some_and(&is_alive));
+    let mut found = records_of_dead_servers(dir, handle, &is_alive);
+    found.retain(|r| r.state == RecordState::Running && r.job_pid.is_some_and(&is_alive));
     found
 }
 
-/// The `running` records of `handle` whose server is gone, newest first, read only from an
-/// owner-only `dir` ([`is_private_dir`]). A record whose server is alive belongs to another session
-/// that issued the same handle number, so it is not listed. The two lookups above and below filter
-/// this on the job.
-fn running_records_of_dead_servers(
+/// The records of `handle` whose server is gone, newest first, read only from an owner-only `dir`
+/// ([`is_private_dir`]). A record whose server is alive belongs to another session that issued the
+/// same handle number, so it is not listed. The lookups above and below filter this on the state
+/// and the job.
+fn records_of_dead_servers(
     dir: &Path,
     handle: &str,
     is_alive: &impl Fn(u32) -> bool,
@@ -219,9 +219,7 @@ fn running_records_of_dead_servers(
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
         .filter_map(|p| read_record(&p))
-        .filter(|r| {
-            r.handle == handle && r.state == RecordState::Running && !is_alive(r.server_pid)
-        })
+        .filter(|r| r.handle == handle && !is_alive(r.server_pid))
         .collect();
     found.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     found
@@ -241,8 +239,18 @@ pub fn ended_unrecorded_jobs(
     handle: &str,
     is_alive: impl Fn(u32) -> bool,
 ) -> Vec<JobRecord> {
-    let mut found = running_records_of_dead_servers(dir, handle, &is_alive);
-    found.retain(|r| r.job_pid.is_some_and(|pid| !is_alive(pid)));
+    let mut found = records_of_dead_servers(dir, handle, &is_alive);
+    found
+        .retain(|r| r.state == RecordState::Running && r.job_pid.is_some_and(|pid| !is_alive(pid)));
+    found
+}
+
+/// The background jobs of `handle` whose end the server that ran them recorded, `exited` or
+/// `failed`, before it went, newest first. Such a job is done: its record gives the exit and names
+/// the log, so nobody has to run it again.
+pub fn finished_jobs(dir: &Path, handle: &str, is_alive: impl Fn(u32) -> bool) -> Vec<JobRecord> {
+    let mut found = records_of_dead_servers(dir, handle, &is_alive);
+    found.retain(|r| r.state != RecordState::Running);
     found
 }
 
@@ -1016,6 +1024,27 @@ mod tests {
         let running = orphaned_running_jobs(dir.path(), h, alive);
         assert_eq!(running.len(), 1);
         assert!(got.iter().all(|r| r.job_pid != running[0].job_pid));
+    }
+
+    /// What a server that is gone did record: the handle asked and an end, `exited` or `failed`.
+    /// Not listed: a record that says `running`, a live server's record and another handle.
+    #[test]
+    fn finished_jobs_lists_only_an_ended_record_of_a_dead_server() {
+        let dir = private_tempdir();
+        let h = "@bg_00000053";
+        let (t0, t1) = ("2026-11-21T10:00:00+00:00", "2026-11-21T11:00:00+00:00");
+        let seed = |token, handle, state, server, pid, at| {
+            seed_job(dir.path(), token, handle, state, server, pid, at)
+        };
+        seed("a", h, RecordState::Exited, 900, Some(998), t0);
+        seed("b", h, RecordState::Failed, 901, None, t1);
+        seed("c", h, RecordState::Running, 900, Some(999), t1);
+        seed("d", h, RecordState::Exited, 222, Some(997), t1);
+        seed("e", "@bg_00000054", RecordState::Exited, 900, Some(996), t1);
+
+        let got = finished_jobs(dir.path(), h, |pid| pid == 222);
+        let pids: Vec<Option<u32>> = got.iter().map(|r| r.job_pid).collect();
+        assert_eq!(pids, vec![None, Some(998)], "newest first");
     }
 
     /// The directory is read only when others cannot reach it, as for `orphaned_running_jobs`.

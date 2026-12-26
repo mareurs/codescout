@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::CodeScoutServer;
 use crate::agent::{Agent, IndexingState, LibraryIndexState};
-use crate::launcher::marker;
+use crate::launcher::{marker, swaps_under};
 use crate::tools::guide_emit::trailing_block;
 use crate::tools::output_buffer::OutputBuffer;
 
@@ -95,7 +95,7 @@ pub struct ReleaseWatch {
     /// The project that the server started with.
     start_root: Option<PathBuf>,
     /// SHA-256 of `program`, once it was read.
-    build: OnceLock<Option<String>>,
+    build: OnceLock<String>,
 }
 
 impl ReleaseWatch {
@@ -113,11 +113,19 @@ impl ReleaseWatch {
         Some(Self::new(marker::default_path()?, running_program()?))
     }
 
-    /// Reads the whole program the first time: not for an async thread.
+    /// Reads the whole program until one read succeeds: not for an async thread.
     fn running_build(&self) -> Option<String> {
-        self.build
-            .get_or_init(|| marker::sha256_of(&self.program).ok())
-            .clone()
+        if let Some(build) = self.build.get() {
+            return Some(build.clone());
+        }
+        match marker::sha256_of(&self.program) {
+            Ok(build) => Some(self.build.get_or_init(|| build).clone()),
+            Err(error) => {
+                let program = self.program.display();
+                tracing::warn!("cannot read the running program {program}: {error}");
+                None
+            }
+        }
     }
 }
 
@@ -177,9 +185,17 @@ fn swap_line(since: &str) -> String {
     )
 }
 
-/// The release that waits to replace this server, for `workspace(action="status")`. `None`: no
-/// launcher, no marker, or the marker names the running build.
-pub(crate) async fn release_waiting(agent: &Agent, output_buffer: &OutputBuffer) -> Option<Value> {
+/// The release that waits to replace this server, for `workspace(action="status")`. `None`: a
+/// client under which no release is put in place, no launcher, no marker, or the marker names the
+/// running build.
+pub(crate) async fn release_waiting(
+    agent: &Agent,
+    output_buffer: &OutputBuffer,
+    client_name: Option<&str>,
+) -> Option<Value> {
+    if !swaps_under(client_name) {
+        return None;
+    }
     let watch = agent.release_watch()?;
     let named = marker::read(&watch.marker)?;
     let hashing = watch.clone();
@@ -210,7 +226,7 @@ mod tests {
     use crate::agent::build_check::BuildCheckState;
     use crate::tools::config::Workspace;
     use crate::tools::output_buffer::{ref_gone_hint, BackgroundJob, JobState};
-    use crate::tools::Tool;
+    use crate::tools::{Tool, ToolContext};
 
     const JOB: &str = "a background job is running";
     const INDEX: &str = "an index build is running";
@@ -534,6 +550,12 @@ mod tests {
         ];
         for (tool, input) in calls {
             let hint = hint_of(&server, tool, input.clone()).await;
+            // A file handle came from a read, so the way back is a read.
+            let note = if input.to_string().contains("@file_") {
+                note.replace("run the command", "read the file")
+            } else {
+                note.clone()
+            };
             assert!(hint.starts_with(&note), "{tool} {input}: {hint}");
         }
 
@@ -571,10 +593,62 @@ mod tests {
         (dir, server.with_launched(how, Some(watch)))
     }
 
-    async fn release_in_status(server: &CodeScoutServer) -> Option<Value> {
+    /// A tool context as a client of this name gets one: after the handshake that names it.
+    async fn ctx_of(server: &CodeScoutServer, client: &str) -> ToolContext {
+        use rmcp::ServiceExt;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (near, far) = tokio::io::duplex(65536);
+        let serving = server.clone();
+        let serving =
+            tokio::spawn(async move { serving.serve(tokio::io::split(far)).await.unwrap() });
+        let (read, mut write) = tokio::io::split(near);
+        let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": client, "version": "1"}}});
+        write
+            .write_all(format!("{hello}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        BufReader::new(read).read_line(&mut answer).await.unwrap();
+        let done = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        write
+            .write_all(format!("{done}\n").as_bytes())
+            .await
+            .unwrap();
+        let running = serving.await.unwrap();
+        let mut ctx = shared_ctx(server);
+        ctx.peer = Some(running.peer().clone());
+        ctx
+    }
+
+    async fn release_for(server: &CodeScoutServer, client: &str) -> Option<Value> {
         let input = json!({"action": "status"});
-        let status = Workspace.call(input, &shared_ctx(server)).await.unwrap();
+        let ctx = ctx_of(server, client).await;
+        let status = Workspace.call(input, &ctx).await.unwrap();
         status["server"].get("release_waiting").cloned()
+    }
+
+    async fn release_in_status(server: &CodeScoutServer) -> Option<Value> {
+        release_for(server, "claude-code").await
+    }
+
+    /// The launcher swaps under Claude Code only: to another client the release never comes.
+    #[tokio::test]
+    async fn status_names_no_release_to_a_client_that_is_not_swapped() {
+        let (_dir, server) = watched_server("the next build").await;
+        assert_eq!(release_for(&server, "codex-mcp-client").await, None);
+        assert!(release_in_status(&server).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_program_that_could_not_be_read_is_read_at_the_next_status() {
+        let (dir, server) = watched_server("the next build").await;
+        let program = dir.path().join("running");
+        std::fs::remove_file(&program).unwrap();
+        assert_eq!(release_in_status(&server).await, None);
+        std::fs::write(&program, "this build").unwrap();
+        assert!(release_in_status(&server).await.is_some());
     }
 
     #[tokio::test]

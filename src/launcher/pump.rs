@@ -817,7 +817,7 @@ impl Pump {
     fn wants_a_swap(&self, now: Instant) -> bool {
         self.at(Role::Current).is_some()
             && !self.refused
-            && self.router.client_name() == Some("claude-code")
+            && super::swaps_under(self.router.client_name())
             && self.router.initialized()
             && self.at(Role::Next).is_none()
             && (self.at(Role::Proven).is_some() || self.release_waits(now))

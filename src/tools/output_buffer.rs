@@ -771,27 +771,47 @@ impl OutputBuffer {
     /// What the hint about a handle from before the swap starts with, see [`Self::swap_fact`].
     pub(crate) fn before_swap(&self, handle: &str) -> Option<String> {
         let fact = self.swap_fact(handle)?;
-        Some(format!("{fact}; run the command again. "))
+        // A file handle came from a read, so the way back is a read (see [`ref_gone_hint`]).
+        let way = if handle.starts_with("@file_") {
+            "read the file again"
+        } else {
+            "run the command again"
+        };
+        Some(format!("{fact}; {way}. "))
     }
 
     /// The hint of a "buffer reference not found" refusal of `handle`.
     pub(crate) fn gone_hint(&self, handle: &str) -> String {
         if handle.starts_with("@bg_") {
-            if let Some(fact) = self.swap_fact(handle) {
-                let running = crate::tools::job_record::orphaned_running_jobs(
-                    &self.record_dir,
-                    handle,
-                    pid_alive,
-                );
-                if !running.is_empty() {
-                    return format!("{fact}. {}", expired_background_hint(&running, &[]));
-                }
-            }
+            return self.gone_job_hint(handle);
         }
         format!(
             "{}{}",
             self.before_swap(handle).unwrap_or_default(),
             ref_gone_hint(handle)
+        )
+    }
+
+    /// The hint about a `@bg_` handle that this server does not hold, for each path that refuses
+    /// one: the jobs that a server which is gone left under it, after a swap the fact of the swap.
+    fn gone_job_hint(&self, handle: &str) -> String {
+        use crate::tools::job_record::{
+            ended_unrecorded_jobs, finished_jobs, orphaned_running_jobs,
+        };
+        let handle = handle.strip_suffix(".err").unwrap_or(handle);
+        let running = orphaned_running_jobs(&self.record_dir, handle, pid_alive);
+        let ended = ended_unrecorded_jobs(&self.record_dir, handle, pid_alive);
+        let finished = finished_jobs(&self.record_dir, handle, pid_alive);
+        let lead = if running.is_empty() && ended.is_empty() && finished.is_empty() {
+            self.before_swap(handle).unwrap_or_default()
+        } else {
+            // A job that runs or is done: the lead asks for no second run.
+            self.swap_fact(handle)
+                .map_or_else(String::new, |fact| format!("{fact}. "))
+        };
+        format!(
+            "{lead}{}",
+            expired_background_hint(&running, &ended, &finished)
         )
     }
 
@@ -2305,22 +2325,7 @@ impl OutputBuffer {
                 }
                 let log_path = self.get_background_log(base_id).ok_or_else(|| {
                     // Jobs of a server that is gone: the handle is dead, the job may not be.
-                    let orphans = crate::tools::job_record::orphaned_running_jobs(
-                        &self.record_dir,
-                        base_id,
-                        pid_alive,
-                    );
-                    let ended = crate::tools::job_record::ended_unrecorded_jobs(
-                        &self.record_dir,
-                        base_id,
-                        pid_alive,
-                    );
-                    let lead = match self.swap_fact(base_id) {
-                        // A second run beside a job that still runs does harm.
-                        Some(fact) if !orphans.is_empty() => format!("{fact}. "),
-                        _ => self.before_swap(base_id).unwrap_or_default(),
-                    };
-                    let hint = format!("{lead}{}", expired_background_hint(&orphans, &ended));
+                    let hint = self.gone_job_hint(base_id);
                     RecoverableError::with_hint(
                         format!("background job ref not found: {}", token),
                         mention_escape_hint(token, &hint),
@@ -2500,56 +2505,93 @@ impl OutputBuffer {
 /// (`job_record::orphaned_running_jobs`), the hint lists it, so a caller does not start a second
 /// copy of a long job beside the first. A job of this handle that ended while no server ran
 /// (`job_record::ended_unrecorded_jobs`) is listed in a sentence of its own: it is over, its exit
-/// code was never recorded, and its log is the answer, so re-running would only repeat it. With no
-/// such job it is the plain re-run advice. At most three jobs are listed per sentence. A record's text reaches the caller, so a command is cut to 100
-/// characters, with its newlines and backticks replaced, and a log path is shown as one line.
+/// code was never recorded, and its log is the answer, so re-running would only repeat it. A job
+/// whose end was recorded (`job_record::finished_jobs`) is listed with its exit and its log, and
+/// nothing asks to run it again. With no such job it is the plain re-run advice. At most three jobs
+/// are listed per sentence. A record's text reaches the caller, so a command and an error are cut to
+/// 100 characters, with their newlines and backticks replaced, and a log path is shown as one line.
 fn expired_background_hint(
     running: &[crate::tools::job_record::JobRecord],
     ended: &[crate::tools::job_record::JobRecord],
+    finished: &[crate::tools::job_record::JobRecord],
 ) -> String {
+    use crate::tools::job_record::{JobRecord, RecordState};
     const PLAIN: &str = "Buffer refs expire when the session resets. Re-run the original command to get a fresh handle.";
-    if running.is_empty() && ended.is_empty() {
+    if running.is_empty() && ended.is_empty() && finished.is_empty() {
         return PLAIN.to_string();
     }
     let one_line = |s: &str| s.replace(['\n', '\r', '`'], " ");
-    let list = |hint: &mut String, records: &[crate::tools::job_record::JobRecord]| {
+    let short = |s: &str| one_line(s).chars().take(100).collect::<String>();
+    let on_disk = |r: &JobRecord| {
+        r.log_path
+            .as_deref()
+            .is_some_and(|p| std::path::Path::new(p).exists())
+    };
+    let list = |hint: &mut String, records: &[JobRecord]| {
         for r in records.iter().take(3) {
-            let command: String = one_line(&r.command).chars().take(100).collect();
-            let log = r.log_path.as_deref().map_or_else(
-                || "no log recorded".to_string(),
-                |p| format!("log {}", one_line(p)),
-            );
+            let outcome = match r.state {
+                RecordState::Running => String::new(),
+                RecordState::Exited => r.exit_code.map_or_else(
+                    || "killed by a signal · ".to_string(),
+                    |code| format!("exit {code} · "),
+                ),
+                RecordState::Failed => {
+                    format!("failed: {} · ", short(r.error.as_deref().unwrap_or("")))
+                }
+            };
+            let log = match r.log_path.as_deref() {
+                None => "no log recorded".to_string(),
+                Some(_) if r.state != RecordState::Running && !on_disk(r) => {
+                    "its log was removed".to_string()
+                }
+                Some(p) => format!("log {}", one_line(p)),
+            };
             hint.push_str(&format!(
-                "\n- pid {} · started {} · {} · command `{}`",
+                "\n- pid {} · started {} · {outcome}{log} · command `{}`",
                 r.job_pid.unwrap_or_default(),
                 one_line(&r.started_at),
-                log,
-                command
+                short(&r.command)
             ));
         }
     };
     let mut hint = String::from("Buffer refs expire when the session resets");
+    // What joins the next sentence: the first one is still open.
+    let mut join = ". ";
     if !running.is_empty() {
         hint.push_str(
             ", but a background job does not stop with it. \
              A job under this handle may still run:",
         );
         list(&mut hint, running);
+        join = "\n";
     }
-    if !ended.is_empty() {
-        hint.push_str(if running.is_empty() {
-            ". A job under this handle ended while no server ran, so its exit code was not recorded:"
-        } else {
-            "\nA job under this handle ended while no server ran, so its exit code was not recorded:"
-        });
-        list(&mut hint, ended);
+    let over = [
+        (
+            ended,
+            "A job under this handle ended while no server ran, so its exit code was not recorded:",
+        ),
+        (finished, "A job under this handle has ended:"),
+    ];
+    for (records, said) in over {
+        if !records.is_empty() {
+            hint.push_str(join);
+            hint.push_str(said);
+            list(&mut hint, records);
+            join = "\n";
+        }
     }
-    hint.push_str(if running.is_empty() {
-        "\nRead its log for the output; re-run the command only if the job did not finish."
-    } else {
-        "\nWait for the job (its log holds the output) or stop it before you re-run the command, \
-         or a second copy starts beside it."
-    });
+    if !running.is_empty() {
+        hint.push_str(
+            "\nWait for the job (its log holds the output) or stop it before you re-run the command, \
+             or a second copy starts beside it.",
+        );
+    } else if !ended.is_empty() {
+        hint.push_str(
+            "\nRead its log for the output; re-run the command only if the job did not finish.",
+        );
+    } else if finished.iter().take(3).any(on_disk) {
+        hint.push_str("\nRead its log for the output.");
+    }
     hint
 }
 
@@ -3089,6 +3131,9 @@ mod tests {
     const RUN_AGAIN: &str =
         "from before the swap to a new codescout at 14:05; run the command again. ";
 
+    const READ_AGAIN: &str =
+        "from before the swap to a new codescout at 14:05; read the file again. ";
+
     fn refusal_hint(buf: &OutputBuffer, command: &str) -> String {
         let err = buf.resolve_refs(command).unwrap_err();
         let refusal = err.downcast_ref::<RecoverableError>().unwrap();
@@ -3103,7 +3148,12 @@ mod tests {
         for ago in [50, 60_000, 86_400_000] {
             for kind in ["cmd", "file", "tool", "ack", "bg"] {
                 let old = made_ago(kind, ago);
-                assert_eq!(buf.before_swap(&old).as_deref(), Some(RUN_AGAIN), "{old}");
+                let lead = if kind == "file" {
+                    READ_AGAIN
+                } else {
+                    RUN_AGAIN
+                };
+                assert_eq!(buf.before_swap(&old).as_deref(), Some(lead), "{old}");
             }
         }
         assert_eq!(
@@ -3213,6 +3263,99 @@ mod tests {
             buf.gone_hint(&gone),
         ] {
             assert!(hint.starts_with(RUN_AGAIN), "{hint}");
+        }
+    }
+
+    /// The usual case after a swap, since a running job holds one back: the job ended, its end
+    /// is on record, and a second run would repeat a build or a deploy that is done.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_job_handle_whose_job_is_over_does_not_ask_for_a_second_run() {
+        use crate::tools::job_record::{record_path, write_record, JobRecord};
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = swapped(record_buffer(&tmp));
+        let gone = i32::MAX as u32;
+        let log = tmp.path().join("codescout-bg-done.log");
+        std::fs::write(&log, "ok").unwrap();
+        let log_text = log.display().to_string();
+        let lost = tmp.path().join("codescout-bg-lost.log");
+
+        let cases: [(u64, Option<JobState>, &Path, &[&str]); 5] = [
+            (
+                60_000,
+                Some(JobState::Exited { code: Some(3) }),
+                &log,
+                &["has ended", " · exit 3 · ", &log_text],
+            ),
+            (
+                61_000,
+                Some(JobState::Exited { code: None }),
+                &log,
+                &["has ended", " · killed by a signal · "],
+            ),
+            (
+                62_000,
+                Some(JobState::Failed {
+                    error: "no\nshell".into(),
+                }),
+                &log,
+                &["has ended", " · failed: no shell · "],
+            ),
+            (
+                63_000,
+                Some(JobState::Exited { code: Some(0) }),
+                &lost,
+                &["has ended", " · exit 0 · its log was removed · "],
+            ),
+            // No record of the end: the job died after its server.
+            (
+                64_000,
+                None,
+                &log,
+                &["ended while no server ran", &log_text],
+            ),
+        ];
+        for (ago, end, log_path, says) in cases {
+            let handle = made_ago("bg", ago);
+            let mut record =
+                JobRecord::running(&handle, "cargo build", Some(gone - 1)).with_log_path(log_path);
+            record.server_pid = gone;
+            if let Some(end) = &end {
+                record.finish(end);
+            }
+            write_record(&record_path(buf.record_dir(), "aaaaaaaa", &handle), &record).unwrap();
+
+            let by_read_file = buf.gone_hint(&handle);
+            let by_the_shell = refusal_hint(&buf, &format!("tail {handle}"));
+            assert!(
+                by_the_shell.starts_with(&by_read_file),
+                "one text for both paths:\n{by_the_shell}\n{by_read_file}"
+            );
+            assert_eq!(buf.gone_hint(&format!("{handle}.err")), by_read_file);
+            assert!(
+                by_read_file.starts_with(&format!("{FACT}. ")),
+                "{by_read_file}"
+            );
+            assert!(
+                !by_read_file.contains("run the command again"),
+                "{by_read_file}"
+            );
+            assert!(!by_read_file.contains("Re-run"), "{by_read_file}");
+            for said in says {
+                assert!(by_read_file.contains(said), "{said}: {by_read_file}");
+            }
+        }
+
+        // With no record left, and with one that a live server holds (another session's), the
+        // whole advice stays.
+        let others = made_ago("bg", 70_000);
+        let mut record = JobRecord::running(&others, "cargo build", None);
+        record.finish(&JobState::Exited { code: Some(0) });
+        write_record(&record_path(buf.record_dir(), "bbbbbbbb", &others), &record).unwrap();
+        for handle in [others, made_ago("bg", 80_000)] {
+            let hint = buf.gone_hint(&handle);
+            assert!(hint.starts_with(RUN_AGAIN), "{hint}");
+            assert!(hint.contains("Re-run the original command"), "{hint}");
         }
     }
 
@@ -4719,7 +4862,7 @@ mod tests {
         use crate::tools::job_record::JobRecord;
         let running = [JobRecord::running("@bg_00000053", "sleep 999", Some(111))];
         let ended = [JobRecord::running("@bg_00000053", "cargo test", Some(222))];
-        let hint = expired_background_hint(&running, &ended);
+        let hint = expired_background_hint(&running, &ended, &[]);
         let (still, over) = hint
             .split_once("ended while no server ran")
             .expect("the ended sentence");
@@ -4764,7 +4907,7 @@ mod tests {
                 r
             })
             .collect();
-        let hint = expired_background_hint(&records, &[]);
+        let hint = expired_background_hint(&records, &[], &[]);
         assert_eq!(hint.matches("\n- pid ").count(), 3, "{hint}");
         for line in hint.lines().filter(|l| l.starts_with("- pid ")) {
             // The command sits between one pair of backticks and holds none of its own.

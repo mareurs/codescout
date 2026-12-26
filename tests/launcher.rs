@@ -128,21 +128,25 @@ impl Place {
         self.install_script(&format!("{text}# {tag}\n"));
     }
 
-    /// Replaces the program in one step. `cp` writes the file, so that this process never holds
+    fn install_script(&self, script: &str) {
+        self.install_script_as(script, &self.program());
+    }
+
+    /// Replaces `target` in one step. `cp` writes the file, so that this process never holds
     /// it open for writing: a child of another test, forked at that moment, would hold it too and
     /// the start would fail.
-    fn install_script(&self, script: &str) {
+    fn install_script_as(&self, script: &str, target: &Path) {
         let source = self.dir.path().join("source");
         std::fs::write(&source, script).unwrap();
         std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let staged = self.dir.path().join("staged");
+        let staged = target.with_file_name("staged");
         let copied = Command::new("cp")
             .arg("-p")
             .args([&source, &staged])
             .status()
             .unwrap();
         assert!(copied.success());
-        std::fs::rename(&staged, self.program()).unwrap();
+        std::fs::rename(&staged, target).unwrap();
     }
 
     /// Installs a build and names it in the marker.
@@ -1345,7 +1349,12 @@ impl Real {
 
     /// `codescout start` as a client runs it.
     fn start(&self) -> Command {
-        let mut command = Command::new(BINARY);
+        self.start_of(Path::new(BINARY))
+    }
+
+    /// [`Real::start`], with `program` as the codescout that the client runs.
+    fn start_of(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
         command
             .args(["start", "--project"])
             .arg(self.path("project"))
@@ -1581,6 +1590,53 @@ fn after_a_new_session_id_the_swapped_server_keeps_it() {
     assert_eq!(new["launcher"], std::process::id());
     let answer = client.call("workspace", json!({"action": "status"}));
     assert!(answer.contains("project"), "{answer}");
+    client.to = None;
+    assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
+}
+
+/// A release writes over the program that a server runs: that server still knows its own build and
+/// names the release that waits, and the server that takes its place says so once.
+#[test]
+fn a_release_over_the_running_program_is_named_in_status_and_the_swap_is_told_once() {
+    let real = Real::new();
+    // The binary under a name of its own, which a release may replace: a hard link beside the
+    // build, so that nothing copies its hundreds of megabytes.
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let program = bin.path().join("codescout");
+    std::fs::hard_link(BINARY, &program).unwrap();
+    marker::write(&real.marker(), &program, "at-the-start").unwrap();
+    let (mut client, launcher) = Client::spawn(real.start_of(&program));
+    client.greet("claude-code");
+    assert_eq!(real.slot()["launcher"], launcher);
+
+    // A release that cannot start, so the first server stays.
+    real.place
+        .install_script_as("#!/bin/sh\nexit 1\n", &program);
+    marker::write(&real.marker(), &program, "broken").unwrap();
+    let status = client.call("workspace", json!({"action": "status"}));
+    let status: Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(
+        status["server"]["release_waiting"]["git_sha"], "broken",
+        "{status}"
+    );
+
+    // One that starts takes its place.
+    let script = format!("#!/bin/sh\nexec '{BINARY}' \"$@\"\n");
+    real.place.install_script_as(&script, &program);
+    marker::write(&real.marker(), &program, "next").unwrap();
+    signal(launcher, libc::SIGUSR1);
+    client.expect_list_changed();
+    let mut told = Vec::new();
+    for _ in 0..2 {
+        let id = client.ask("workspace", json!({"action": "status"}));
+        let answer = client.answer(id);
+        let blocks = answer["result"]["content"].as_array().unwrap();
+        told.push(blocks.iter().any(|block| {
+            let text = block["text"].as_str().unwrap();
+            text.trim_start().starts_with("codescout now runs ")
+        }));
+    }
+    assert_eq!(told, [true, false]);
     client.to = None;
     assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
 }

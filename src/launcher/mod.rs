@@ -15,6 +15,12 @@ use std::os::fd::AsFd;
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
 
+/// Whether the launcher puts a new release in place under a client of this name, the name in its
+/// `initialize`.
+pub(crate) fn swaps_under(client_name: Option<&str>) -> bool {
+    client_name == Some("claude-code")
+}
+
 /// Runs the launcher when `args`, all the arguments of this process, start a stdio server on a
 /// machine that has a release marker, and gives the exit code. `None`: go on in this process.
 ///

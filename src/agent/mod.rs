@@ -3215,7 +3215,8 @@ impl Agent {
         }
     }
 
-    /// `None`: no launcher started this server, so no release comes to it by itself.
+    /// `None`: no launcher started this server. A launcher puts a new release in place only under
+    /// a client that `crate::launcher::swaps_under` names, so a reader checks the client too.
     pub(crate) fn release_watch(&self) -> Option<Arc<crate::server::swap::ReleaseWatch>> {
         self.release_watch.get().cloned()
     }
