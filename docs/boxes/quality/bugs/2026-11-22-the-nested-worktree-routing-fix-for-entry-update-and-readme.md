@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The nested-worktree routing fix for entry update and readme get probably does not apply on Windows path spellings
+closed: 2026-12-26
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-26 open -> landed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-26 landed -> fixed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-12-26
 unverified: Windows behaviour not tested. The mismatch is read from std's path parsing by one reviewer; no run on Windows, no test.
 ---
 
@@ -60,3 +63,18 @@ Open. Parked in the memory `tracker-lifecycle-parked-items` (§ Parked from tool
 
 - docs/trackers/tracker-organization-session-log.md (F-5)
 - docs/superpowers/plans/2026-11-14-tracker-lifecycle-tools-part-1.md (Tasks 9 and 10)
+
+## Now
+
+Fixed in `5791e66e0` and `356b86892` (merged into `experiments` at `691e3e639`; passed full Linux gate `15,329/15,329` at `32b1d3af8`).
+
+- Exposed `crate::librarian::tools::windows_comparable` as `pub(crate)` and updated `src/librarian/util.rs::descends_without_link` (`descends_without_link_with` / `windows_descent`) so Windows mixed verbatim spellings (`\\?\C:\...`, `//?/C:/...`, plain `C:\...`) normalize through the same rule as `containing_root` and `rel_path_below`, while keeping bare drives (`C:`) distinct from drive-rooted (`C:/...`), probing `candidate`'s own prefixes, and failing closed on `symlink_metadata` errors.
+- Verified on Linux: `133/133` targeted tests (`librarian::util`, `containing_root_tests`, `link_dir_tests`, `read_door_tests`, `lifecycle_update_tests`, `get_table_tests`), `cargo clippy --lib --tests -- -D warnings`, `cargo clippy --lib --no-default-features -- -D warnings`, and full gate.
+- Added `#[cfg(windows)] fn door_root_narrows_nested_worktree_across_windows_verbatim_spellings` to pin production `cfg!(windows)` wiring (not yet executed on a Windows host; awaits Windows CI).
+
+## Fix provenance
+
+- **SHA:** `5791e66e04a025c2bf0b6b45d8de21826778abc1` (`experiments`)
+- **patch-id:** `9ac40058fa06fef4e6853b084483d36cc7e8d9ba`
+- **SHA:** `356b868929256aaffafc65245d2ce6b8363616d4` (`experiments`)
+- **patch-id:** `e4c3f5a23867f3f8d151ac7dcd71acdaf3bf04e8`

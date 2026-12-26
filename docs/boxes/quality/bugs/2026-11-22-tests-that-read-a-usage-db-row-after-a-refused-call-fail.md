@@ -107,3 +107,12 @@ Update 2026-12-18: not reproduced on HEAD bb40a5ffc under load. The five tests p
 ## Re-check 2026-12-20: the refusal path is not awaited to completion
 
 The `row written before the response returns` claim holds for `record_content` (`src/usage/mod.rs:152-254`, which awaits `write_content`). It does not hold for the refusal path: `record_refusal_row` (`src/server.rs:1241-1317`) writes on `spawn_blocking` and waits at most `REFUSAL_RECORD_BUDGET` = 500 ms (:3671, used at :1316 as `let _ = tokio::time::timeout(...)`), then answers anyway; the job keeps running. `native_codex_root_is_recorded_for_a_refused_pin` goes through `refuse_pin` (:1363) into it and then reads the row with one `query_row` and no wait (`native_recorded_session`, `native_context_tests.rs:406-420`), so a budget miss under load can fail it. The four `exit_rows_tests.rs` tests poll up to 5 s plus 300 ms in `rows_for` (:31-70), which a 500 ms miss alone would not fail. Not shown: that a budget miss caused either observed failure (stderr gone). All five tests still exist.
+
+## Now
+
+Mitigated the verified `native_recorded_session` refusal-budget race (`292adb910`, `0d3133f11`, merged into `experiments` at `d9c09ca3d`); keeping the bug `open` because the original 2026-11-12 stderr was lost and the four `exit_rows_tests` failures (whose `rows_for` window is ~5.3 s, shorter than `open_db`'s 5 s busy timeout + `write_content`'s 25 ms retry) are not yet proved fixed.
+
+What changed in `src/server/native_context_tests.rs`:
+- Replaced the single unpolled read-write `query_row` in `native_recorded_session` with an async bounded poll (`NATIVE_USAGE_POLL_TIMEOUT = 15 s`, `50 ms` interval, `SQLITE_OPEN_READ_ONLY`, `conn.busy_timeout(50 ms)`), returning on attempt 1 with 0 ms sleep when already committed.
+- Distinguishes 0 rows, 1 row, >1 duplicate rows (fails immediately), NULL `cc_session_id` (fails immediately), and transient SQLite errors; timeout diagnostic now reports elapsed time, requested budget, attempt count, final read outcome, last read error with attempt number, and `usage-dropped-rows.log`.
+- Verified: `26/26` targeted tests (`server::guide_hint_tests::native_`, `server::exit_rows_tests`), including deterministic paused-clock and post-first-miss delayed-row tests, plus `cargo clippy --lib --tests` and `--no-default-features --lib` (0 warnings).
