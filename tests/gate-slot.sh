@@ -2654,17 +2654,26 @@ ai_run ai8; eq "AI8 a run on a pool with free slots 1 and 2 succeeds" "$?" "0"
 eq "AI8 slot-1, below the default KEEP, is kept" "$(state "$POOL/slot-1/f1")" "kept"
 eq "AI8 slot-2, at the default KEEP, is reclaimed" "$(state "$POOL/slot-2")" "gone"
 
-echo "AJ. the default COLD figure of a disk slot is 16384 MiB, the size a full build was measured to need"
-# 2026-12-20, pool log since the reboot: 66 finished disk runs peaked at 13112 MiB (median 11516; the one gate.sh run
-# 12140), because CARGO_PROFILE_DEV_DEBUG=line-tables-only and CARGO_INCREMENTAL=0 (2026-12-15) halved a slot. The old
-# default of 32768 (2026-11-25, slots of 26 to 99 GiB) made two held slots and a third run owe 65536 MiB, and the
-# gate was refused on a disk with 38 GiB free. With no COLD set and a budget no cold lease can meet, the refusal
+echo "AJ. the default COLD figure of a disk slot is 12288 MiB, and the default ceiling of a slot 15360"
+# 2026-12-26, pool log: 613 finished disk runs, median peak about 10200 MiB, largest 13935. The default of 16384 made 57
+# runs wait 6.1 h for disk that no run used; 54 of them fit at 12288. With no COLD set and a budget no cold lease can meet, the refusal
 # prints the figure it used.
 POOL="$WORK/pool-aj"
 rm -f "$WORK/tdir-aj1"
 run_with aj1 CODESCOUT_GATE_DISK_BUDGET_MB=20 CODESCOUT_GATE_POOL_MAX=0 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aj1"
 eq "AJ1 an empty pool under a 20 MiB budget is refused" "$?" "2"
-eq "AJ1 and the refusal says a cold build owes 16384M" "$(grep -c 'owe at 16384M per cold build' "$WORK/out-aj1")" "1"
+eq "AJ1 and the refusal says a cold build owes 12288M" "$(grep -c 'owe at 12288M per cold build' "$WORK/out-aj1")" "1"
+# AJ2: a `du` that reports a size of our choice for the slot, because a real tree of 15 GiB is too slow to write.
+AJ_DU="$(command -v du)"; mkdir -p "$WORK/ajbin"
+printf '#!/bin/sh\ncase "$1 $2" in "-sm "*/slot-[0-9]) printf "%%s\\t%%s\\n" "$AJ_MB" "$2" ;; *) exec %s "$@" ;; esac\n' "$AJ_DU" > "$WORK/ajbin/du"
+chmod +x "$WORK/ajbin/du"
+aj_big() { # aj_big <tag> <slot size in MiB>: lease a slot-0 of that size with every default, print whether its file is left
+    POOL="$WORK/pool-$1"; fill "$POOL/slot-0/stale"
+    run_with "$1" AJ_MB="$2" CODESCOUT_GATE_DISK_BUDGET_MB=0 PATH="$WORK/ajbin:$PATH" bash "$WITH" true
+    state "$POOL/slot-0/stale"
+}
+eq "AJ2 a slot of 15360 MiB is kept" "$(aj_big aj2a 15360)" "kept"
+eq "AJ2 a slot of 15361 MiB is emptied" "$(aj_big aj2b 15361)" "gone"
 
 echo "AK. a machine that names a disk TMPDIR in .cargo/config.local.toml runs the command with it, as cargo's [env] does"
 # On 2026-12-21 /tmp and /dev/shm of the operator's machine were RAM, and the OOM killer ended a merge gate. The
@@ -2905,19 +2914,18 @@ an_run an5a -- cargo test --lib >/dev/null; an_run an5b -- cargo clippy >/dev/nu
 fill "$POOL/slot-1/debug/deps/warm"; fill "$POOL/slot-0/debug/deps/warm"
 an_run an5c -- cargo test --lib >/dev/null; an_run an5d -- cargo clippy >/dev/null
 eq "AN5 both slots stay warm" "$(state "$POOL/slot-0/debug/deps/warm")$(state "$POOL/slot-1/debug/deps/warm")" "keptkept"
-# AN6: over its limit slot 1 loses its incremental state, not its compiled units.
+# AN6: over the ceiling a slot loses its incremental state first, and its compiled units only when it is still over.
 an6_fill() { fixture_p "$1"; mk_inc "$1"; fill "$1/debug/incremental/codescout-abc/s-1/big"; echo "$REPO" > "$1/.codescout-lessee"; }
 POOL="$WORK/pool-an6"; an6_fill "$POOL/slot-1"; an6_fill "$POOL/slot-0"
-an_run an6a CODESCOUT_SLOT_INCR_LIMIT_MB=64 -- cargo test --lib >/dev/null
-eq "AN6 under the limit the state stays" "$(state "$POOL/slot-1/debug/incremental")" "kept"
-an_run an6b CODESCOUT_SLOT_INCR_LIMIT_MB=1 -- cargo test --lib >/dev/null
-eq "AN6 over the limit the state goes" "$(state "$POOL/slot-1/debug/incremental")" "gone"
+an_run an6a CODESCOUT_SLOT_CEILING_MB=64 -- cargo test --lib >/dev/null
+eq "AN6 under the ceiling the state stays" "$(state "$POOL/slot-1/debug/incremental")" "kept"
+an_run an6b CODESCOUT_SLOT_CEILING_MB=1 -- cargo test --lib >/dev/null
+eq "AN6 over the ceiling the state goes" "$(state "$POOL/slot-1/debug/incremental")" "gone"
 eq "AN6 and the dependency units stay" "$(state "$POOL/slot-1/debug/deps/serde-cccc111122223333.d")" "kept"
-eq "AN6 and one line names the limit" "$(grep -c 'removed the incremental state of .*CODESCOUT_SLOT_INCR_LIMIT_MB' "$WORK/out-an6b")" "1"
-an_run an6c CODESCOUT_SLOT_INCR_LIMIT_MB=1 -- cargo clippy >/dev/null
-eq "AN6 the limit is a rule of slot 1 only" "$(state "$POOL/slot-0/debug/incremental")" "kept"
-eq "AN6 a limit that is not a whole number is refused" "$(an_run an6d CODESCOUT_SLOT_INCR_LIMIT_MB=16G -- cargo test --lib)" "none"
-eq "AN6 and the message names the knob" "$(grep -c 'CODESCOUT_SLOT_INCR_LIMIT_MB' "$WORK/out-an6d")" "1"
+eq "AN6 and one line names the ceiling" "$(grep -c 'removed the incremental state of .*CODESCOUT_SLOT_CEILING_MB' "$WORK/out-an6b")" "1"
+fill "$POOL/slot-1/debug/deps/big"; mk_inc "$POOL/slot-1"
+an_run an6c CODESCOUT_SLOT_CEILING_MB=1 -- cargo test --lib >/dev/null
+eq "AN6 a slot whose units alone are over the ceiling is emptied" "$(state "$POOL/slot-1/debug/deps/big")" "gone"
 # AN7: --slot 1 names the same tree, so it takes the same setting.
 POOL="$WORK/pool-an7"; mkdir -p "$POOL/slot-1"
 eq "AN7 --slot 1 leaves CARGO_INCREMENTAL unset too" "$(an_run an7 -- --slot 1 cargo clean)" "$AN_INC"
