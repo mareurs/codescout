@@ -167,6 +167,9 @@ else
     # concurrent runs from one session the same tree. The lease is scripts/gate.sh's, shared
     # through scripts/slot-pool.sh, which says why it is held without `flock -o`.
     . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
+    # This tree is built with the full debug info and the incremental state, which made a slot of 29 to 31 GB, so the
+    # default of the gate slots would empty it at every run.
+    SLOT_CEILING_MB_DEFAULT=49152
     POOL="${ROOT}.worktrees"
     slot_lease "$POOL" mutation-slot- mutation-probe || exit 2
     TREE="$SLOT_DIR"; MODE="isolated"

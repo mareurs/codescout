@@ -13,8 +13,8 @@
 # A pool of long-lived trees needs two more bounds, and `slot_tend` applies both on every
 # lease (bug 503fa887ab0ec144). Cargo never garbage-collects a target dir, so one slot
 # grows toward the longest-lived tree on the machine: 104G measured beside a 17G slot on
-# 2026-09-24. A slot over CODESCOUT_SLOT_CEILING_MB is therefore emptied, and that one
-# run builds cold. And the high-water mark never fell, so free slots numbered KEEP or
+# 2026-09-24. A slot over CODESCOUT_SLOT_CEILING_MB therefore loses its incremental state, and
+# is emptied when it is still over: that one run builds cold. And the high-water mark never fell, so free slots numbered KEEP or
 # higher are removed by the next run to come along.
 #
 # A third bound is by cause, not by size or count: `slot_evict_foreign_build_scripts` removes
@@ -45,10 +45,10 @@
 
 [ "${BASH_SOURCE[0]}" = "$0" ] && { echo "slot-pool.sh: source this file, do not run it" >&2; exit 2; }
 
-# Chosen above the largest per-session tree measured (33G), which lived a whole session
-# of ordinary use, and below the 104G a long-lived tree reached. Two slots (CODESCOUT_GATE_POOL_MAX,
-# and KEEP to match) then cap the gate pool near 96G.
-SLOT_CEILING_MB_DEFAULT=49152
+# The most a slot may hold between runs. 613 finished disk runs (pool log, 2026-12-19 to 26) peaked at 13935 MiB, with
+# the build settings of lease_gate_target. Two slots (CODESCOUT_GATE_POOL_MAX, and KEEP to match) then hold at most 30G.
+# A caller that builds without those settings makes a larger tree and sets its own default (mutation-probe.sh).
+SLOT_CEILING_MB_DEFAULT=15360
 
 # A free slot whose lessee stamp is older than this many minutes is removed (bug e7442516ad9fa057:
 # 22G sat idle for three days, because a size ceiling and a count never expire a small,
@@ -63,10 +63,9 @@ SLOT_IDLE_MIN_DEFAULT=360
 # (slot_reset_on_settings_change), and a caller that sets SLOT_PREFER_INCR=1 (with-slot.sh, for `cargo test --lib`)
 # is offered slot 1 first; it takes the other one when slot 1 is held. 2026-12-26, pool log: a rebuild after an edit of
 # one file took 91 to 113 s with incremental state and 203 to 242 s without. CODESCOUT_GATE_INCR_SLOT=off turns it off.
-# A slot 1 over CODESCOUT_SLOT_INCR_LIMIT_MB (0 = no limit) loses its `incremental` directories at the next lease and
-# keeps its compiled units. Design: docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md
+# Its incremental state has no limit of its own: it is the first thing slot_tend removes from a slot over the ceiling.
+# Design: docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md
 SLOT_INCR_N=1
-SLOT_INCR_LIMIT_MB_DEFAULT=16384
 
 # The pool log (scripts/gate_pool_log.py, bug 1a6ad4aa9d098477): what each lease decided and how its slot grew, so a
 # full pool can be explained afterwards. The path is fixed when this file is sourced, because a caller may `cd`.
@@ -163,7 +162,8 @@ slot_stamp_older_than() {
 }
 
 # slot_tend <who> <pool> <prefix> <keep-var> <keep-default> <tree> <remove-fn>
-# Call it holding a lease. Empties <tree> when it has outgrown CODESCOUT_SLOT_CEILING_MB,
+# Call it holding a lease. When <tree> has outgrown CODESCOUT_SLOT_CEILING_MB, removes its incremental
+# state, and empties it when it is still over,
 # then hands every FREE slot numbered KEEP or higher to <remove-fn>, under that slot's
 # lock. KEEP is read from the variable named <keep-var>. Then removes a FREE slot whose
 # lessee stamp is older than CODESCOUT_SLOT_IDLE_MIN minutes (default 360, 0 = off; the older
@@ -199,6 +199,10 @@ slot_tend() {
     fi
 
     size=$(du -sm "$tree" 2>/dev/null | cut -f1)
+    if [ "${size:-0}" -gt "$ceiling" ]; then
+        slot_drop_incremental "$who" "$tree" "the slot is ${size}M, over the ${ceiling}M ceiling (CODESCOUT_SLOT_CEILING_MB)"
+        size=$(du -sm "$tree" 2>/dev/null | cut -f1)
+    fi
     if [ "${size:-0}" -gt "$ceiling" ]; then
         echo "$who: $tree is ${size}M, over the ${ceiling}M ceiling (CODESCOUT_SLOT_CEILING_MB); emptying it, so this run builds cold" >&2
         rm -rf -- "$tree"
@@ -781,8 +785,10 @@ gate_rustflags_apply() {
 # disk_budget_admit <who> <pool> — admit the disk lease that is held now (SLOT, SLOT_FD) against the pool
 # budget. In MiB: committed = the size of every slot of the pool + for each HELD slot (the new lease
 # included) max(0, COLD - its size), the growth a cold build still owes. It fits when committed <=
-# CODESCOUT_GATE_DISK_BUDGET_MB (default 131072); COLD is CODESCOUT_GATE_DISK_COLD_MB (default 16384: 66 finished disk runs peaked at 13112 MiB, the gate run at 12140, once the
-# build settings of lease_gate_target halved a slot; pool log, 2026-12-20).
+# CODESCOUT_GATE_DISK_BUDGET_MB (default 131072); COLD is CODESCOUT_GATE_DISK_COLD_MB (default 12288). It is what a slot is expected to reach, not the most it
+# may reach: since 2026-12-24 95 of 100 runs peaked under 10400 MiB and the largest run in the log at 13935, and MIN_FREE
+# below holds the difference. At 16384 it was the figure that made runs wait: 57 waits for this budget (6.1 h, pool log
+# to 2026-12-26), of which 54 fit at 12288.
 # It must also fit the disk: committed <= the size of every slot + the free space of the pool's filesystem
 # (df) - CODESCOUT_GATE_DISK_MIN_FREE_MB (default 20480; 0 turns this rule off, and a df that fails leaves it off).
 # 15 Dec 2026: the pool reached 67 GB on a disk that was 91% full, and the budget looked at the pool only.
@@ -793,7 +799,7 @@ gate_rustflags_apply() {
 # nothing: it sets DISK_REFUSAL_MSG (the text), DISK_REFUSAL_EVT (the pool-log fields) and DISK_PEERS (the held slots
 # other than the new one), and lease_gate_target decides whether to wait (a peer that ends frees budget) or to refuse.
 disk_budget_admit() {
-    local who="$1" pool="$2" budget="${CODESCOUT_GATE_DISK_BUDGET_MB:-131072}" cold="${CODESCOUT_GATE_DISK_COLD_MB:-16384}"
+    local who="$1" pool="$2" budget="${CODESCOUT_GATE_DISK_BUDGET_MB:-131072}" cold="${CODESCOUT_GATE_DISK_COLD_MB:-12288}"
     local min_free="${CODESCOUT_GATE_DISK_MIN_FREE_MB:-20480}" sizes=0 disk_free limit
     local pair name val lock n fd dir size committed=0 held=0 free=""
     for pair in "CODESCOUT_GATE_DISK_BUDGET_MB:$budget" "CODESCOUT_GATE_DISK_COLD_MB:$cold" "CODESCOUT_GATE_DISK_MIN_FREE_MB:$min_free"; do
@@ -946,13 +952,9 @@ slot_reset_on_settings_change() {
 
 lease_gate_target() {
     local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0 max waited refused first_refused
-    local incr="$SLOT_INCR_N" incr_limit="${CODESCOUT_SLOT_INCR_LIMIT_MB:-$SLOT_INCR_LIMIT_MB_DEFAULT}" first=""
+    local incr="$SLOT_INCR_N" first=""
     case "${CODESCOUT_GATE_INCR_SLOT:-on}" in on) ;; off) incr="" ;; *)
         echo "$who: CODESCOUT_GATE_INCR_SLOT must be on or off, got '$CODESCOUT_GATE_INCR_SLOT'; nothing was run" >&2
-        return 2 ;;
-    esac
-    case "$incr_limit" in ''|*[!0-9]*)
-        echo "$who: CODESCOUT_SLOT_INCR_LIMIT_MB must be a whole number of MiB (0 turns the limit off), got '$incr_limit'; nothing was run" >&2
         return 2 ;;
     esac
     [ "${SLOT_PREFER_INCR:-0}" != 1 ] || first="$incr"
@@ -1042,11 +1044,6 @@ lease_gate_target() {
                 # KEEP follows the bound: a free slot numbered 2 or higher is a burst's leftover.
                 slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP 2 "$SLOT_DIR" slot_remove_dir || return 2
                 lease_evict_lessee "$who"
-                if [ -z "$slot" ] && [ "$SLOT" = "$incr" ] && [ "$incr_limit" -gt 0 ]; then
-                    n=$(du -sm "$SLOT_DIR" 2>/dev/null | cut -f1)
-                    [ "${n:-0}" -le "$incr_limit" ] || slot_drop_incremental "$who" "$SLOT_DIR" \
-                        "the slot is ${n}M, over the ${incr_limit}M limit (CODESCOUT_SLOT_INCR_LIMIT_MB)"
-                fi
                 # A NAMED slot is the operator's choice and is never budgeted, as a named ram-N slot is not.
                 if [ -z "$slot" ]; then
                     rc=0; disk_budget_admit "$who" "$GATE_POOL" || rc=$?
@@ -1128,7 +1125,7 @@ ram_tier_report() {
 }
 
 # slot_drop_incremental <who> <tree> [why] — call it where the lessee of <tree> has just changed, before the
-# new stamp is written, or with a <why> for another cause (the limit of the incremental slot). It removes every `incremental` directory that sits next to a `.fingerprint`
+# new stamp is written, or with a <why> for another cause (slot_tend, over the ceiling). It removes every `incremental` directory that sits next to a `.fingerprint`
 # (`<profile>` and `<triple>/<profile>`, depth 3, as in the eviction above). It leaves `deps`, `build`
 # and `.fingerprint`: a registry crate is meant to be shared.
 #
