@@ -234,6 +234,22 @@ eq  "allowed"                          "$EC" 0
 has "the real report printed its FLEET line" "$OUT" "FLEET:"
 
 echo
+echo "== the sibling claude-plugins checkout is checked against the built binary, and cannot fail the build =="
+new_pair
+mkdir -p "$WORK/claude-plugins/scripts" "$WORK/clone/target/release"
+printf 'import sys\nprint("FINDINGS for", *sys.argv[1:])\nsys.exit(1)\n' > "$WORK/claude-plugins/scripts/check-codescout-surface.py"
+run "$WORK/clone"
+eq  "no binary: still exits 0"         "$EC" 0
+has "no binary: says it did not check" "$OUT" "NOT CHECKED"
+printf '#!/bin/sh\n' > "$WORK/clone/target/release/codescout"; chmod +x "$WORK/clone/target/release/codescout"
+run "$WORK/clone"
+eq  "findings: still exits 0"          "$EC" 0
+has "findings: printed, for the built binary" "$OUT" "FINDINGS for --bin $WORK/clone/target/release/codescout"
+run "$WORK/clone" CODESCOUT_RB_BUILD_CMD="$WORK/failbuild"
+hasnt "a failed build checks nothing"  "$OUT" "FINDINGS"
+rm -rf "$WORK/claude-plugins"
+
+echo
 echo "== uncommitted Rust or manifests in the tree: BUILDS, and says so =="
 # docs/boxes/runtime/residuals/2026-11-19-door-rows-exist-only-in-builds-that-contain-the-door-and-the.md:
 # `cargo rb` builds the WORKING TREE of the shared checkout, so a peer's uncommitted edit ships in the

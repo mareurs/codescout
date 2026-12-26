@@ -128,6 +128,24 @@ EOF
 # assertion there could be hermetic. It runs ONLY when the build succeeds: a failed build
 # replaced nothing. Its own failure never changes the exit status, which stays the build's.
 _rb_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The plugins of the sibling claude-plugins checkout name codescout's tools, parameters and subcommands. Their own checker reads them
+# against the binary just built, so the author of a rename sees the texts it broke. It reports and never fails a build: the texts are
+# corrected in claude-plugins, whose release the same check blocks.
+check_plugin_texts() {
+    local top common checker binary
+    top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+    common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+    checker="$(dirname "$(dirname "$common")")/claude-plugins/scripts/check-codescout-surface.py"
+    [ -f "$checker" ] || return 0
+    binary="${CARGO_TARGET_DIR:-$top/target}/release/codescout"
+    printf '\nrb.sh: do the texts of claude-plugins name what this binary serves?\n' >&2
+    if [ -x "$binary" ]; then
+        timeout 120 python3 "$checker" --bin "$binary" >&2 || true
+    else
+        printf 'NOT CHECKED: no binary at %s\n' "$binary" >&2
+    fi
+}
+
 build_and_exit() {
     warn_uncommitted_rust
     warn_ungated_rust
@@ -142,6 +160,7 @@ build_and_exit() {
             echo >&2
             bash "$_rb_here/stale-servers.sh" --sessions >&2 || true
         fi
+        check_plugin_texts
     fi
     exit "$rc"
 }

@@ -4635,9 +4635,8 @@ mod tests {
     /// **This is the surface the other gates cannot reach, and it is the one an agent reads
     /// most often.** `reader_docs_contain_no_retired_call_forms`,
     /// `claude_md_contains_no_deprecated_tool_names`,
-    /// `guide_bodies_contain_no_deprecated_tool_names`,
-    /// `prompt_surfaces_reference_only_real_tools` and
-    /// `companion_surfaces_reference_only_real_tools` all walk PROSE. Not one walks a `hint`,
+    /// `guide_bodies_contain_no_deprecated_tool_names` and
+    /// `prompt_surfaces_reference_only_real_tools` all walk PROSE. Not one walks a `hint`,
     /// an error message, or a `next_step` literal, and a stale call form there has the binary
     /// tell agents to call a tool it does not register.
     ///
