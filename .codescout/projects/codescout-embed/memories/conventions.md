@@ -1,62 +1,41 @@
 # codescout-embed — Conventions
 
+Checked against the code on 2026-12-26.
+
 ## Error Handling
 
-- Uses `anyhow::bail!` throughout (no `RecoverableError` — this is a library crate).
-- Empty/whitespace-only batch → `bail!` immediately (do not pass to server; old sentinel
-  `vec![vec![0.0; 1]]` approach was removed — it silently corrupted the dim-check downstream).
-- `custom:` model prefix → hard error with migration hint to use `url` field.
-- Missing `OPENAI_API_KEY` → descriptive error naming the env var.
-- Ollama unreachable → descriptive error with fallback options listed.
-- Unknown local model → `bail!` listing all 7 supported `local:` model IDs.
-
-## Async Patterns
-
-- `LocalEmbedder::new()` is async; heavy ONNX work is on `tokio::task::spawn_blocking`.
-- `LocalEmbedder::embed()` also uses `spawn_blocking` (fastembed 5 `embed()` is `&mut self`).
-- Mutex (std, blocking) wraps the fastembed model — serialises concurrent embed calls.
-- `RemoteEmbedder` is fully async (`reqwest` + tokio).
+- `anyhow` throughout; there is no `RecoverableError` in this crate. An error that a consumer classifies is an `EmbedError`.
+- An error names the way out: the missing env var, the supported `local:` models, the replacement for `custom:`.
+- Refuse a wrong shape (no data, too few vectors, only empty texts). Never return a placeholder vector: a 1-element
+  sentinel once corrupted the store.
 
 ## Feature Gating
 
-- All `local.rs` code is `#[cfg(feature = "local-embed")]`.
-- All `remote.rs` code is `#[cfg(feature = "remote-embed")]`.
-- `lib.rs` has fine-grained `cfg` blocks per resolver step in `create_embedder_with_config`.
-- `chunk_size_for_model` is feature-free — knows about local model token counts but
-  avoids importing local.rs to keep it unconditionally available.
+- `local.rs` is `#[cfg(any(feature = "local-embed", feature = "local-embed-dynamic"))]`; the two together are a
+  `compile_error!`. `remote.rs` is `#[cfg(feature = "remote-embed")]`.
+- `chunk_size_for_model`, `ceiling.rs`, `embedder.rs`, `bare_model_name` and `normalize_embeddings_base` are not gated:
+  the root crate uses them in a build with no transport.
 
-## Naming Conventions
+## The crate is published
 
-- `model_spec` — full spec string including prefix (e.g. `"local:AllMiniLML6V2Q"`)
-- `model_id` / `bare_model` / `bare` — model name after stripping prefix
-- `chunk_size` — in characters
-- `chunk_overlap` — in characters
-- `max_tokens` — token budget; `chunk_markdown` converts to chars via `× 4`
-- `RawChunk` — pre-embedding chunk with line provenance; used by indexing pipeline
-- `Embedding` = `Vec<f32>`; `Vec<Embedding>` = one vector per input text
+- Removing a `pub fn` is a breaking change (`RemoteEmbedder::custom` stays for that reason alone).
+- A rule that the root crate also needs lives here once and is imported there.
 
-## Testing Approach
+## HTTP clients
 
-- Pure logic tests (chunker): `#[test]` in `mod tests` at bottom of `chunker.rs`.
-  No `#[ignore]` needed — no I/O.
-- Remote embedder tests: `#[tokio::test] #[ignore = "requires running Ollama"]` for live
-  HTTP tests; only `probe_ollama_errors_when_unreachable` runs in CI (uses port 1).
-- Local model tests: `#[test] #[ignore = "requires fastembed model download"]`.
-- Smoke test in `lib.rs::smoke::crate_builds` — `#[test] fn crate_builds()` — trivially
-  passes; exists to confirm the crate compiles with no features.
-- No integration test directory — all tests are in-module.
-- Test constants: `const MODEL: &str = "nomic-embed-text"` for Ollama tests.
+- `reqwest` has `rustls-no-provider`: call `install_default_crypto_provider()` before you build any client, for plain
+  `http://` too, or `build()` panics.
+- Build a client with `build_client`; only the short probes set their own timeout.
 
-## HTTP Client Configuration
+## Tests
 
-- Per-request timeout: 300 seconds (handles slow GPU-discovery Ollama startups).
-- `probe_ollama` uses a separate 2-second client for fast connectivity check.
-- `rustls-no-provider` feature on reqwest — caller must install ring provider via `Once`.
-- Response body capped at 32 MiB before JSON decode.
+- Read the environment once, in the constructor, and give it an injection seam (`custom_with`, `with_read_timeout`,
+  `model_cache_dir`). `docs/conventions/test-env-isolation.md` has the rule.
+- The 4 `ollama_*` tests are `#[ignore]`d and need a running Ollama. The other remote tests use in-process servers.
+- `local.rs` tests run only with a local feature on; the ONNX weight tests fail when the weights are not on disk.
+- `tests/ollama_probe_installs_its_own_crypto_provider.rs` is its own binary because the provider is process-global.
 
-## Batch Processing Constants (`remote.rs`)
+## Names
 
-- `BATCH_SIZE = 32` texts per HTTP request
-- `MAX_RETRIES = 3` (0, 500ms, 1000ms backoff; doubles each retry)
-- `INITIAL_BACKOFF_MS = 500`
-- 4xx errors are NOT retried; 5xx and network errors are.
+- `model_spec`: with its prefix (`local:AllMiniLML6V2Q`). `bare_model` / `model_id`: without it.
+- `chunk_size`, `chunk_overlap`: characters. `max_tokens`: tokens.
