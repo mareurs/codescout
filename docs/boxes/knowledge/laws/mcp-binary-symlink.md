@@ -3,8 +3,8 @@ kind: entry
 status: in-force
 title: MCP Binary Symlink
 anchors:
-- scripts/rb.sh sha256:8ae746fbdf2c75ad0ec97d17acddc304299e6ba60e9e4ef5b23546c63267c5ad
-- scripts/stale-servers.sh sha256:7152859e233f7b59890315037863be17b5924d5d4dcaa3eca3f6436f639a52a3
+- scripts/rb.sh sha256:d5ac19a2fb471908ca7a6e09ad88d2bf32dd1a77df39955c5efcf443bb8fc148
+- scripts/stale-servers.sh sha256:163c921ff9c0f4c240d3f10f0ab0527a9a960fb2a6058e8d7a144bd5d9572be0
 created: 2026-11-23
 entry_kind: gotcha
 log:
