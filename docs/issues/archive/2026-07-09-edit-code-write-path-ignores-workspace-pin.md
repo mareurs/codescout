@@ -30,7 +30,7 @@ pinned workspace's. No error is raised; the LSP symbol lookup succeeds
 (against whichever file `full_path` happens to point at), so the tool call
 reports `"status": "ok"`.
 
-Reported symptom (external, from an SDD execution against backend-kotlin):
+Reported symptom (external, from an SDD execution against edproj-backend):
 four implementer-subagent dispatches, each pinned via `workspace=<worktree
 abs path>`, had their `edit_code` structural inserts land in the main repo
 instead of the worktree. Each was self-caught via `git status` and reverted;
@@ -79,7 +79,7 @@ Rust/tokio async; codescout MCP server; any transport. Affected
 `edit_code`'s `insert`/`replace`/`remove`/`rename` actions uniformly — same
 defective call at the top of each `do_*` method. Not language-specific;
 reproduced here with Rust + rust-analyzer, originally observed with Kotlin
-(backend-kotlin, `~/work/mirela/backend-kotlin`, multi-worktree SDD
+(edproj-backend, `~/work/edproj/edproj-backend`, multi-worktree SDD
 execution).
 
 ## Root cause
@@ -305,8 +305,8 @@ Not yet cherry-picked to `master`.
   `85dc92f9`.
 - `docs/plans/2026-05-30-per-request-workspace-pinning.md` — the original
   per-request pinning design (`ToolContext.workspace_override`).
-- Original report: external SDD-execution review comment (backend-kotlin,
-  `~/work/mirela/backend-kotlin`), 2026-07-09 — "edit_code with a workspace
+- Original report: external SDD-execution review comment (edproj-backend,
+  `~/work/edproj/edproj-backend`), 2026-07-09 — "edit_code with a workspace
   pin mis-routed structural inserts to the main repo instead of the worktree
   on all four implementer dispatches... each self-caught via git status and
   reverted cleanly."

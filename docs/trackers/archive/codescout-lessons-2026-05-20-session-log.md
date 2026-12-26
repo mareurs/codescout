@@ -53,8 +53,8 @@ tags:
 | F-7 | 2026-05-20 | med | adoption | open | Frontmatter `topic` (1/36) and `time_scope` (0/36) are zombie columns in codescout trackers — fields exist as catalog columns, nobody fills them |
 | F-8 | 2026-05-20 | med | schema | open | Tags semantically overloaded — topic + shape + lifecycle all stuffed into `tags:` because dedicated fields don't exist |
 | F-9 | 2026-05-20 | med | schema | open | Tracker-level frontmatter `status:` drifts from entry-level prose `**Status:**` — multiple incompatible enums coexist with no documented authority |
-| F-10 | 2026-05-20 | low | docs | open | `[[wiki-link]]` slug convention is half-introduced — does not exist in this repo or MRV or kotlin outside one foreign-imported session log |
-| F-11 | 2026-05-20 | low | librarian | fixed-verified | `retired` status missing from `HIDDEN_STATUSES` → in-place redirect trackers (MRV `2-lane-strategy.md`) show in default queries. Fix shipped `2003e91a` |
+| F-10 | 2026-05-20 | low | docs | open | `[[wiki-link]]` slug convention is half-introduced — does not exist in this repo or report-poc or kotlin outside one foreign-imported session log |
+| F-11 | 2026-05-20 | low | librarian | fixed-verified | `retired` status missing from `HIDDEN_STATUSES` → in-place redirect trackers (report-poc `2-lane-strategy.md`) show in default queries. Fix shipped `2003e91a` |
 | F-12 | 2026-05-20 | high | adoption | open | `kind: unknown` is the #1 row in the librarian catalog (550 of ~2k, >25%); discipline gap is at the FIRST axis, not at missing axes |
 
 ## Wins Index
@@ -406,19 +406,19 @@ Fix-1 alone closes the agentic-surface gap. Fix-2 is the optimization. Next step
 
 **Expected (proposal):** 10 surfaces in pc-kb-assistant collapse cleanly into 3 buckets that generalize to other projects.
 
-**Got (scouted):** 12 distinct shapes in production across codescout (29 active trackers + 8 archive), MRV-poc (38), backend-kotlin (35) — ~110 trackers total. Shapes observed with concrete examples:
+**Got (scouted):** 12 distinct shapes in production across codescout (29 active trackers + 8 archive), report-poc (38), edproj-backend (35) — ~110 trackers total. Shapes observed with concrete examples:
 
-- **session-log**: codescout `bug-fix-session-log.md`, MRV `bge-m3-migration-session-log.md`, kotlin `architecture-review-session-log.md`
+- **session-log**: codescout `bug-fix-session-log.md`, report-poc `bge-m3-migration-session-log.md`, kotlin `architecture-review-session-log.md`
 - **bug-catalog**: kotlin `bug-tracker.md` (BUG-IEL-01..06 with stable IDs)
-- **augmented-state**: codescout `tool-usage-patterns.md`, MRV `active-plan.md`, MRV `retrieval-roadmap.md` (librarian artifact-IDs, params+body)
-- **dated-audit**: MRV `chunking-pipeline-audit-2026-04-30.md`, MRV `eval-ground-truth-audit-2026-04-25.md`
+- **augmented-state**: codescout `tool-usage-patterns.md`, report-poc `active-plan.md`, report-poc `retrieval-roadmap.md` (librarian artifact-IDs, params+body)
+- **dated-audit**: report-poc `chunking-pipeline-audit-2026-04-30.md`, report-poc `eval-ground-truth-audit-2026-04-25.md`
 - **phase-defect**: kotlin `openapi-phase5b-defects-2026-05-07.md` (burn-down)
-- **roadmap**: MRV `retrieval-roadmap.md`, kotlin `refactoring-tracker.md`
-- **followup**: kotlin `knowledge-injection-future-improvements.md`, MRV `demo-followups.md`
+- **roadmap**: report-poc `retrieval-roadmap.md`, kotlin `refactoring-tracker.md`
+- **followup**: kotlin `knowledge-injection-future-improvements.md`, report-poc `demo-followups.md`
 - **goal**: codescout `goal-tracker-cross-pollination.md` (acceptance criteria + closing signals)
 - **skill-meta**: codescout `reconnaissance-patterns.md` (R-N ledger for the recon skill)
-- **redirect**: MRV `2-lane-strategy.md` (`status: retired`, body forwards to canonical)
-- **generated**: MRV `retrieval-issues/RI-NNN.md` (rendered from `registry.json` via `_update_retrieval_issues.py`; manual edit forbidden)
+- **redirect**: report-poc `2-lane-strategy.md` (`status: retired`, body forwards to canonical)
+- **generated**: report-poc `retrieval-issues/RI-NNN.md` (rendered from `registry.json` via `_update_retrieval_issues.py`; manual edit forbidden)
 - **design-spike**: codescout `augmentation-prompt-template-resolution.md`, `multi-agent-concurrent-coordination.md`, `plan-lifecycle-tracking.md`, `run-command-pipeline.md` ("Status: Scoping — N options, no decision")
 
 Cross those 12 with `authoring` (hand / augmented / generated) and `time_scope` (open-ended / dated) and the 3-bucket model forces category collapse: a dated audit goes either to "session log" (stretching), "current state" (ignoring the date), or "decision" (only if a fix shipped). Author has to pick. Next reader has to re-derive.
@@ -547,7 +547,7 @@ MRV/docs/trackers/         : 0 files
 kotlin/docs/trackers/      : 0 files
 ```
 
-The convention does not exist in this codebase outside the one foreign import. MRV-poc's CLAUDE.md cites trackers by 16-hex librarian artifact-ID (`5327b18f00b6f82d`, `d41216646b5922f9`) and relative-path. `[[slug]]` doesn't render on GitHub or in VS Code preview.
+The convention does not exist in this codebase outside the one foreign import. report-poc's CLAUDE.md cites trackers by 16-hex librarian artifact-ID (`5327b18f00b6f82d`, `d41216646b5922f9`) and relative-path. `[[slug]]` doesn't render on GitHub or in VS Code preview.
 
 **Probable cause:** Foreign-session author introduced it in `codescout-lessons.md`; echoed into this session log via copy-paste during W-1's recon.
 
@@ -581,9 +581,9 @@ sqlite3 ... "SELECT status, COUNT(*) FROM artifact WHERE kind='tracker' GROUP BY
   retired                      :  1   ← NOT hidden ✗
 ```
 
-The `retired` row is MRV-poc's `2-lane-strategy.md`. It uses the in-place redirect pattern (file stays at its original path so incoming links keep resolving; `status: retired`; body forwards to canonical successor). Without `retired` in `HIDDEN_STATUSES`, this tracker surfaces in default `find kind=tracker` listings as if it were live work.
+The `retired` row is report-poc's `2-lane-strategy.md`. It uses the in-place redirect pattern (file stays at its original path so incoming links keep resolving; `status: retired`; body forwards to canonical successor). Without `retired` in `HIDDEN_STATUSES`, this tracker surfaces in default `find kind=tracker` listings as if it were live work.
 
-**Probable cause:** Status enum drifted with MRV-poc convention; librarian `find.rs:13` not updated. Two valid archival policies in production (codescout's `git mv` to `archive/` + `status: archived`; MRV's keep-in-place + `status: retired`) and the librarian only knew about the first.
+**Probable cause:** Status enum drifted with report-poc convention; librarian `find.rs:13` not updated. Two valid archival policies in production (codescout's `git mv` to `archive/` + `status: archived`; report-poc's keep-in-place + `status: retired`) and the librarian only knew about the first.
 
 **Workaround:** Add `retired` to `HIDDEN_STATUSES`. Comment update documents the in-place-vs-physical-move distinction. Regression test for the new hidden value was DEFERRED because `edit_code` repeatedly failed with `LSP server disconnected` on this branch (see F-5 for the LSP-stability root cause).
 

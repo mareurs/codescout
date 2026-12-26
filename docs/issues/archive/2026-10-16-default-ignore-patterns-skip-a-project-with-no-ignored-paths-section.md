@@ -24,7 +24,7 @@ severity: medium
 `default_ignored_patterns()` (`.git`, `.codescout`, `node_modules`, `target`, `__pycache__`, `.venv`, `dist`, `build`, …) reaches a project only when its `project.toml` has an `[ignored_paths]` section without a `patterns` key. When the section is absent, the derived `Default` gives `patterns = []`, and every indexer caller passes that list through with no fallback. The 2026-06-30 design's goal, "dependency/artifact trees are excluded by default", does not hold for such projects.
 
 ## Symptom (Effect)
-The code index walk for such a project is filtered only by `.gitignore` and the `lang_for_ext` allowlist, so un-gitignored dependency or build trees are embedded. Observed on this machine (2026-10-16): 5 of 7 real `.codescout/project.toml` files carry an explicit `patterns = []` (claude-plugins, and four under `~/work/mirela/`), so they ignore nothing either; one of them, backend-kotlin, is the deliberate case the design names.
+The code index walk for such a project is filtered only by `.gitignore` and the `lang_for_ext` allowlist, so un-gitignored dependency or build trees are embedded. Observed on this machine (2026-10-16): 5 of 7 real `.codescout/project.toml` files carry an explicit `patterns = []` (claude-plugins, and four under `~/work/edproj/`), so they ignore nothing either; one of them, edproj-backend, is the deliberate case the design names.
 
 ## Reproduction
 At experiments `a16f7d42`:

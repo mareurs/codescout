@@ -98,12 +98,12 @@ The "identical retry" column of my recovery script is **not reported**. One run 
 
 ### 6. Latency
 
-`run_command` p50 97 ms, p90 29 s, p99 290 s, max 3,000 s; it is 322 of the ~327 hours of summed latency, which is mostly the commands themselves (cargo, tests). Slow non-shell calls: `librarian(reindex)` up to 187 s (the worst on `mirela/backend-kotlin`), `grep` up to 387 s (two scans of `/home/marius/work/claude` and `/home/marius`), `symbols` up to 82 s on Kotlin worktrees.
+`run_command` p50 97 ms, p90 29 s, p99 290 s, max 3,000 s; it is 322 of the ~327 hours of summed latency, which is mostly the commands themselves (cargo, tests). Slow non-shell calls: `librarian(reindex)` up to 187 s (the worst on `edproj/edproj-backend`), `grep` up to 387 s (two scans of `/home/marius/work/claude` and `/home/marius`), `symbols` up to 82 s on Kotlin worktrees.
 
 ### 7. LSP
 
 - **Java:** 235 starts, **235 failed**, avg 16.6 s each, all in the codescout project (bug filed).
-- **Kotlin:** 455 failed starts across projects, mostly "mux holds its lock but its socket is unreachable" (132 in `backend-kotlin`) and "another mux instance holds the lock" (rust, 66+). 268 Kotlin starts succeeded, max handshake 11 s.
+- **Kotlin:** 455 failed starts across projects, mostly "mux holds its lock but its socket is unreachable" (132 in `edproj-backend`) and "another mux instance holds the lock" (rust, 66+). 268 Kotlin starts succeeded, max handshake 11 s.
 - A `edit_code` failure with `KaNotUnderContentRootModuleImpl` (Kotlin, 2 calls) is a worktree layout problem, not a model error.
 
 ### 8. Wrong implementations (git, 302 code-touching fix commits)

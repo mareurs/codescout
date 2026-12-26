@@ -107,7 +107,7 @@ way since.
 
 **Observed.** No eviction sweep exists. A pinned, non-default workspace stays in
 the registry for the life of the process — observed live 2026-05-31 with the
-`mirela` workspace.
+`edproj` workspace.
 
 **Currently harmless**: registry entries are lightweight and LSP clients
 self-evict on their own TTL. But it grows unbounded over a long session that pins

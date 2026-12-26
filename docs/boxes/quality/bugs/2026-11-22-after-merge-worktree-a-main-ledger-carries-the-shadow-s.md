@@ -49,7 +49,7 @@ Measured 2026-11-20: the main row `01291679a5ee4707` has a `worktree_fork` event
 
 ## Evidence
 
-Main rows whose own `worktree_fork` event names them as `main_id` (2026-11-20, `SELECT ... FROM artifact a JOIN events e ON e.artifact_id=a.id AND e.kind='worktree_fork' WHERE json_extract(e.payload,'$.main_id')=a.id`): 55 rows. 46 in this repository (among them `docs/trackers/capability-proposals.md`, `docs/trackers/issue-clusters.md`, three `docs/trackers/issue-clusters/IC-*.md` files, the albert-feedback readme and eight of its entries, specs, plans, ADRs and bug files), 1 in `mirela/backend-kotlin` (`docs/trackers/solver-probes.md`), 4 in `personal/6-origins/website`, 5 in `stefanini/southpole/MRV-poc` (among them `docs/trackers/eval-hub.md`). Which of them are prose ledgers that take `append_entry` was not counted.
+Main rows whose own `worktree_fork` event names them as `main_id` (2026-11-20, `SELECT ... FROM artifact a JOIN events e ON e.artifact_id=a.id AND e.kind='worktree_fork' WHERE json_extract(e.payload,'$.main_id')=a.id`): 55 rows. 46 in this repository (among them `docs/trackers/capability-proposals.md`, `docs/trackers/issue-clusters.md`, three `docs/trackers/issue-clusters/IC-*.md` files, the albert-feedback readme and eight of its entries, specs, plans, ADRs and bug files), 1 in `edproj/edproj-backend` (`docs/trackers/solver-probes.md`), 4 in `personal/6-origins/website`, 5 in `acme/client/report-poc` (among them `docs/trackers/eval-hub.md`). Which of them are prose ledgers that take `append_entry` was not counted.
 
 ## Hypotheses tried
 

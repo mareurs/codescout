@@ -762,7 +762,7 @@ full count table: `cluster-promotion-session-log:F-3`.
 > question is about a *number*.
 
 **The confirmation of that correction is itself subject to this entry's substrate rule.** Two
-sessions' `ListAgents` outputs agreed on the composition of the four — three `backend-kotlin`,
+sessions' `ListAgents` outputs agreed on the composition of the four — three `edproj-backend`,
 one codescout peer — from opposite vantage points, each listing naming the other. That is
 genuinely useful and it is **one instrument**, per the blockquote above: same mechanism, two
 callers. The independent substrate is `/proc/<pid>/cwd`, which is what supplies the *denominator*

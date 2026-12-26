@@ -6424,7 +6424,7 @@ async fn ctx_with_provider(
 
 /// Branch A of `symbols` had no wall-clock budget: it sent one `documentSymbol` per file until the
 /// directory ran out, so a directory search ran 104.6 s on 2026-11-03 and 61.9 s on
-/// 2026-11-07 (usage.db, backend-kotlin). A spent budget must stop the search AND say so, because a
+/// 2026-11-07 (usage.db, edproj-backend). A spent budget must stop the search AND say so, because a
 /// partial result that reads as complete is the failure. Budget 0 is the deterministic stand-in for
 /// a directory too slow to finish: the first file is always searched, the clock starts once it is
 /// done, so a cold server's first answer is never charged to the budget.

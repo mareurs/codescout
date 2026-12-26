@@ -263,7 +263,7 @@ Codified so the Index column means the same thing across sessions.
 
 **Confirming data points:**
 1. C-1 / F-4 (this session) — Critical found only at the whole-branch pass, verified real by controller trace.
-2. Prior project precedent: the CLAUDE.md rule "budget an Opus pass on shared/parity-bearing infrastructure" (2026-07-07 EDU-Planner datapoint) — same lesson, different codebase.
+2. Prior project precedent: the CLAUDE.md rule "budget an Opus pass on shared/parity-bearing infrastructure" (2026-07-07 EdProj datapoint) — same lesson, different codebase.
 
 **Impact:** high — prevented shipping order-dependent corruption in the exact feature meant to eliminate order-dependence.
 

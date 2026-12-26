@@ -14,7 +14,7 @@ tags:
 
 `artifact(action="find", workspace=<foreign abs path>)` does not scope the query to the pinned workspace. Two independent subagents (2026-07-17 tracker-situation survey, session on branch `experiments`) hit it against two different foreign repos:
 
-- `workspace="/home/marius/work/mirela/backend-kotlin"` → scope resolved to the **active project** (`/home/marius/work/claude/codescout`); returned codescout's trackers/bugs. Additionally `scope="all"` was silently downgraded to `applied: "umbrella"` and the response's `hints.expand` suggested `scope="all"` — the very parameter that was passed (self-referential hint).
+- `workspace="/home/marius/work/edproj/edproj-backend"` → scope resolved to the **active project** (`/home/marius/work/claude/codescout`); returned codescout's trackers/bugs. Additionally `scope="all"` was silently downgraded to `applied: "umbrella"` and the response's `hints.expand` suggested `scope="all"` — the very parameter that was passed (self-referential hint).
 - `workspace="/home/marius/work/mrv-vertex-probe"` (a repo with no librarian catalog rows of its own) → silent fallback to the active project's rows: 58 codescout trackers returned for a query pinned elsewhere. **Fails silent-wrong, not loud.**
 
 Other tools honored the same pin in the same sessions: `run_command`, `read_markdown`, `memory`, `grep`, `tree`.
@@ -30,10 +30,10 @@ Residual of the workspace-pin class: `2026-07-09-edit-code-write-path-ignores-wo
 ## Repro
 
 1. `workspace(action="activate", path="/home/marius/work/claude/codescout")`
-2. `artifact(action="find", kind="tracker", workspace="/home/marius/work/mirela/backend-kotlin")`
+2. `artifact(action="find", kind="tracker", workspace="/home/marius/work/edproj/edproj-backend")`
 3. Observe `scope.abs_path` / returned `abs_path`s point at codescout, not the pin.
 
-Separate facet to decide: when the pinned repo has **no catalog rows at all** (mrv-vertex-probe case), should the call return an empty set + hint rather than falling back? Current behavior is indistinguishable from "the pin worked and the repo is empty" — except it returns the wrong repo's rows.
+Separate facet to decide: when the pinned repo has **no catalog rows at all** (report-vertex-probe case), should the call return an empty set + hint rather than falling back? Current behavior is indistinguishable from "the pin worked and the repo is empty" — except it returns the wrong repo's rows.
 
 ## Sub-findings
 

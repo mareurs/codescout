@@ -184,8 +184,8 @@ Up from 69,429 / 23 GB to **75,489 / 25 GB** in one day. ~6,000 of those are fro
 unrelated bugs. The leak is active, not historical.
 
 The nine real stores are `api.db`, `mcp-server.db`, `test.db`, `oom-verify-bk.db`,
-`code-explorer.db`, `prompt-test-mcp-cli-iyok5akq.db`, `backend-kotlin.db`,
-`MRV-poc.db`, `codescout.db`. So the two filename patterns partition the directory
+`code-explorer.db`, `prompt-test-mcp-cli-iyok5akq.db`, `edproj-backend.db`,
+`report-poc.db`, `codescout.db`. So the two filename patterns partition the directory
 cleanly at 99.99%, which makes a targeted cleanup safe — see *Workarounds*.
 
 ### The writer chain, without instrumentation
@@ -404,9 +404,9 @@ per-project store, not leakage).
 
 ### The survivor check that mattered
 
-A shallow existence check across three parent directories reported `backend-kotlin` and
-`MRV-poc` as orphaned. **Both exist** — `/home/marius/work/mirela/backend-kotlin` and
-`/home/marius/work/stefanini/southpole/MRV-poc`, found only by widening to
+A shallow existence check across three parent directories reported `edproj-backend` and
+`report-poc` as orphaned. **Both exist** — `/home/marius/work/edproj/edproj-backend` and
+`/home/marius/work/acme/client/report-poc`, found only by widening to
 `find -maxdepth 4` over `work/`. Deleting on the shallow result would have destroyed
 118 MB of live index for the very project that task #46 tracks 13 pending
 `worktree_scoped_row` merges against.

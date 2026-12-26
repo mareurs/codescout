@@ -264,7 +264,7 @@ The differing guide is mechanism, not noise. Closed-gate wiped the ledger, so th
 `!contains(SESSION_OPENING_GUIDE)` fired and pre-empted the tool's own topic. Open-gate left the
 bootstrap in place, the opener was satisfied, and the tool's own *novel* topic surfaced instead.
 
-**Cell 4 — gate open, genuine switch → surgical re-arm.** Activated `/home/marius/work/mirela`
+**Cell 4 — gate open, genuine switch → surgical re-arm.** Activated `/home/marius/work/edproj`
 (read-only), then restored home. Both directions are genuine switches, so `re_arm(PROJECT_SCOPED)`
 ran twice. Survivor timestamps were **byte-identical** across both:
 

@@ -26,7 +26,7 @@ fine; the real cause is a start-line disagreement between the AST and kotlin-lsp
 is larger than the matcher's ±1 line tolerance.
 
 ## Symptom (Effect)
-On `backend-kotlin/.../RoomConstraintsTest.kt`, inserting a sibling test after
+On `edproj-backend/.../RoomConstraintsTest.kt`, inserting a sibling test after
 `RoomConstraintsTest/room conflict fires when two lessons share same room date and timeslot`:
 
 ```
@@ -61,7 +61,7 @@ find_ast_end_line_in(&ast, "room conflict fires", 3, Some("MyTest/room conflict 
 
 ## Environment
 - codescout 0.15.0, branch `experiments`.
-- Target project: backend-kotlin, kotlin-lsp running (it supplied backtick-stripped names + `fun`-line starts).
+- Target project: edproj-backend, kotlin-lsp running (it supplied backtick-stripped names + `fun`-line starts).
 - MCP transport: stdio (Claude Code).
 
 ## Root cause
@@ -158,13 +158,13 @@ Remaining: ship to master via the Standard Ship Sequence and record the master-s
 in the Fix section.
 ### 2026-06-23 follow-up — convention now obsolete; regression pinned
 
-A backend-kotlin session (2026-06-23) again created a *separate* `RoomAvailableSpanOverlapTest.kt`
+A edproj-backend session (2026-06-23) again created a *separate* `RoomAvailableSpanOverlapTest.kt`
 rather than splice a method into `RoomAvailableConstraintTest`, citing that "the in-place edit
 tooling could not splice a method into that class's backtick-named test block" as the codebase's
 "established convention for SI-5-class span regressions (also `SchedulingPolicyConstraintsSpanTest`)".
 
 Investigated: this is a **stale belief**, not a live limitation. Evidence (all from
-`mirela/backend-kotlin/.codescout/usage.db`):
+`edproj/edproj-backend/.codescout/usage.db`):
 
 - The running MCP binary upgraded from the **pre-fix** `eca9902e` (all the 06-15…06-21
   "AST parse failed" / "symbol not found" rows) to `46f48231` (06-22 onward).
@@ -184,7 +184,7 @@ no-backtick query forms — the "symbol not found" gate, previously untested at 
 `find_ast_end_line_in` (the "AST parse failed" end-line gate).
 
 Action item is **downstream**, not in codescout: retire the separate-`*SpanTest.kt` convention from
-the backend-kotlin project docs so sessions stop creating one-off files for a bug that no longer
+the edproj-backend project docs so sessions stop creating one-off files for a bug that no longer
 bites. (The still-open contributor noted in the 2026-06-04 file — softening `do_insert`'s misleading
 "AST parse failed / syntax errors" hint — is what seeded this self-perpetuating convention in the
 first place.)

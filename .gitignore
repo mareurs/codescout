@@ -199,7 +199,7 @@ __pycache__/
 
 # Local codescout search index (regenerated on activate).
 #
-# Deliberately NOT `/.codescout/projects/`: that tree holds 53 tracked,
+# Deliberately NOT `/.codescout/projects/`: that tree holds tracked,
 # hand-authored per-project memory files (`*/memories/*.md`, `*.anchors.toml`)
 # maintained by explicit `chore(memories):` commits. Ignoring it would not
 # untrack those, but it would hide every future one from `git status` with no

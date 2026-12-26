@@ -64,7 +64,7 @@ instructed the reader to confirm rows no call could return.
 
 Incidental, worth carrying elsewhere: `worktree_scoped_row` is now **2**, both
 under `/home/marius/work/claude/whatsapp/.claude/worktrees/whatsapp-cli`. The 13
-`backend-kotlin` rows that task #46 was opened to protect are gone from the
+`edproj-backend` rows that task #46 was opened to protect are gone from the
 catalog.
 ## Reproduction
 

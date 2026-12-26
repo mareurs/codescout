@@ -45,7 +45,7 @@ range and slightly conservative against the pooled 38.1%** — the bucket is wel
 not an authoring artifact.
 
 **Kotlin — the same mechanism barely exists.** `import a.b.C as D` over two real repos
-(EDU-Planner `backend-kotlin`, JetBrains `kotlin-lsp`): **16 aliased of 16,703 imports =
+(EdProj `edproj-backend`, JetBrains `kotlin-lsp`): **16 aliased of 16,703 imports =
 0.10%** (15/14,199 and 1/2,504). A 33% chase bucket would be wildly unrepresentative of
 JVM code. **Conclusions from a Python-shaped fixture do not transfer to Kotlin without
 re-deriving the mix.**

@@ -26,8 +26,8 @@ The shared global librarian catalog (`~/.local/share/librarian/catalog.db`) has 
 dead rows with no lifecycle:
 
 - **179 `missing_file` rows** — catalog rows whose `abs_path` no longer exists on disk
-  (deleted/renamed repos: `stefanini/AI-enablement` 77, `stefanini/IATA` 52,
-  `stefanini/southpole` 11, `mirela/deployment` 5, other `/home` 6), plus
+  (deleted/renamed repos: `acme/AI-enablement` 77, `acme/IATA` 52,
+  `acme/client` 11, `edproj/deployment` 5, other `/home` 6), plus
 - **28 `/tmp` rows** — probe/test runs that wrote artifacts into the real global catalog
   (3 still `kind=tracker, status=active` **with augmentation rows**), from `mktemp`-style
   dirs that are long gone.
@@ -148,9 +148,9 @@ Worked against the current catalog:
 
 - `/tmp/tmp.XYZ/probe.md` → parent `/tmp/tmp.XYZ` gone, `/tmp` exists → dead root
   `/tmp/tmp.XYZ`. ✅ pruned.
-- `…/stefanini/AI-enablement/docs/x.md` → whole repo gone, `…/stefanini` exists → dead root
-  `…/stefanini/AI-enablement`. ✅ pruned.
-- `mirela/deployment/…` "file deletions" under a *live* repo → parent exists → **excluded**,
+- `…/acme/AI-enablement/docs/x.md` → whole repo gone, `…/acme` exists → dead root
+  `…/acme/AI-enablement`. ✅ pruned.
+- `edproj/deployment/…` "file deletions" under a *live* repo → parent exists → **excluded**,
   left for reindex. ✅ correctly not touched.
 
 **Modes.**

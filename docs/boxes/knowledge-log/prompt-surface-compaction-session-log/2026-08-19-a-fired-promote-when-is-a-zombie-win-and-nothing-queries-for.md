@@ -58,7 +58,7 @@ general gap is unfixed: nothing stops the next fired criterion going the same wa
 
 **Correction, same evening — the title overstates it, and the truth is worse.** Tracing where
 the Mutation-apply rule came from turned up
-`eduplanner-ui docs/trackers/archive/calendar-insight-panel-session-log-2026-08-18.md`, which
+`edproj-ui docs/trackers/archive/calendar-insight-panel-session-log-2026-08-18.md`, which
 carries a **`Promotion status`** section: every `W-N` checked at archive time against the
 target surface itself and marked *already promoted* (text quoted verbatim), *UNFIRED*, or
 *FIRED but not yet applied*. Its `W-4` is logged as fired-and-unapplied with the exact text

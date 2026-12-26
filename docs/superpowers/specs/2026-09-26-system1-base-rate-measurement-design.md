@@ -61,7 +61,7 @@ This measures a **ceiling**: the misses a *perfect* System 1 with a *perfect* in
 |---|---|---|
 | Transcripts: 3 profiles, read with the claude-traces reader | Agent prose, every tool call and result with its `tool_use_id`, operator messages, `entrypoint`, `isSidechain` | Whether hook-injected text is recorded is not yet verified (§ *Verifications owed*) |
 | `usage.db`, per project | Every codescout MCP call: args, result (95% of rows since 09-19 carry `output_json`), outcome, `agent_id`, `started_at`, buffer handles, `effect_class`. Engine injections are recoverable from `output_json`: the recorder wraps `tool.call_content` (`src/server.rs`), which runs the engine coordinator before returning (`src/tools/core/types.rs`) | Native `Bash`/`Read`/`Edit`, prose, operator messages. **No `tool_use_id` column** |
-| git | `Session-Id` trailers (codescout from September; none in MRV-poc or backend-kotlin), correction diffs | Uncommitted work; claims made only in chat |
+| git | `Session-Id` trailers (codescout from September; none in report-poc or edproj-backend), correction diffs | Uncommitted work; claims made only in chat |
 | llm-proxy → Langfuse | Every API request passes through the proxy (all three profiles route through `:8082`) | **Excluded.** Whether ingestion is complete is unverified; it enters the pipeline only after a completeness check |
 
 At census, the codescout project dirs held 131 top-level transcripts across three profiles (124 open with `entrypoint: cli`, 7 with `sdk-cli`). All projects together held 3.2 GB.
@@ -69,7 +69,7 @@ At census, the codescout project dirs held 131 top-level transcripts across thre
 ## Scope
 
 - **Primary:** codescout. The go/no-go is decided on it.
-- **Contrast:** MRV-poc, which had more transcripts at census (35 against backend-kotlin's 17). If MRV-poc yields fewer than 15 sessions after exclusions, backend-kotlin replaces it.
+- **Contrast:** report-poc, which had more transcripts at census (35 against edproj-backend's 17). If report-poc yields fewer than 15 sessions after exclusions, edproj-backend replaces it.
 - Neither project has `Session-Id` trailers, so the contrast is compared **only on corrections from operator messages and reviews**. It is reported beside codescout, never pooled. If the two rates differ by more than 2×, the readout says the decision may not generalise.
 - **Session:** one top-level transcript with at least one decision point. Its subagent entries (`isSidechain`) count inside it. Excluded, each listed in the manifest with its reason:
   - `entrypoint == sdk-cli`;
@@ -286,7 +286,7 @@ No correction was counted, no correction content was read, and no rate that ente
   - **Why:** the operator's standing guidance that recent fixes make older aggregate rates misleading, and the Codex doc's *"older incidents supply precedents rather than current frequency estimates"*.
   - **Cost:** about 30 codescout transcripts were written in the 7 days before 2026-09-26, before exclusions, so INCONCLUSIVE is the expected outcome unless the true rate is far from 0.3/session.
   - **INCONCLUSIVE:** the prospective read covers `[T − 7 days, T_live + 21 days)`, where T_live is the day after Part A is verified live. It is read under the same rule.
-  - **The contrast project** is too thin for 7 days (MRV-poc: 9 transcripts), so it is compared on its own retained window, descriptive only, and labelled as such.
+  - **The contrast project** is too thin for 7 days (report-poc: 9 transcripts), so it is compared on its own retained window, descriptive only, and labelled as such.
 - **A1.3 Outcome 2, context at the right moment.** For each qualifying audit decision point, the judge also returns:
   - `evidence_present_before`: yes / no / unknown. Was the evidence this decision needed present in the trace before it?
   - `evidence_used`: yes / no / unknown.

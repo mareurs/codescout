@@ -139,7 +139,7 @@ Qualify every id in `docs/templates/session-log.md` so it survives a copy elsewh
 
 **Correction made during implementation, 2026-08-26:** this table originally prescribed
 `codescout:statement-validity-session-log:F-2` and
-`eduplanner-ui:calendar-insight-panel-session-log-2026-08-18:W-4` — a three-part
+`edproj-ui:calendar-insight-panel-session-log-2026-08-18:W-4` — a three-part
 `<repo>:<file-stem>:<ID>` form for lines 29–30 and 116. That form does not work: the
 resolver silently drops the leading `<repo>:` segment (a regex-slide, same class as the
 already-fixed `long_file_stem_qualifier_is_captured_whole_not_truncated_to_a_suffix`

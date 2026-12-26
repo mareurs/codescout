@@ -87,7 +87,7 @@ passes the entry's absolute path + `is_dir`, which `Gitignore` resolves relative
 
 - Reuse `default_ignored_patterns()` **as-is** (no expansion).
 - Existing serde semantics, unchanged: **key absent → defaults apply; explicit
-  `patterns = []` → ignore nothing** (index everything). backend-kotlin's `[]` keeps
+  `patterns = []` → ignore nothing** (index everything). edproj-backend's `[]` keeps
   indexing everything, now memory-safe via the streaming fix. This is the documented
   per-project override path.
 

@@ -83,7 +83,7 @@ Task 6: implemented (eac71c6c9), DONE_WITH_CONCERNS.
 Ruling R21: core bug type gets `shared_anchor_kinds: [bug, friction]` — two live bugs at one file are normal, the old issues template refused none, quality/bugs sets it, IRON LAW 6 — delete two lines. Sent to the Task 6 implementer before review.
 Ruling R22: an existing readme that names `template: adr|laws|residuals` with no repository template now inherits the preset's body sections (claude-plugins docs/boxes/patterns/patterns: its proposal line differs from that box's `proposal` kind) — this is how template composition works and the spec fixes the names; an empty heading in the box drops a section — rename the preset or edit that box. TELL OPERATOR.
 Task 6: minor (deferred): `box new residuals` files kind `task`, not `residual`, by default; a title-only add in laws prints `bytes: 0 of 8192` although the body holds the skeleton; a path bundle named adr/laws/residuals now clashes with a built-in; new issues collections also take kind `friction` (R4).
-R22 verified on this machine: only claude-plugins patterns/patterns lacks a local template; external consumer, extended-crawler and MRV-poc boxes have local ones. R21 sent to a1f7a9e84b243ccb1; review BASE e527c75be.
+R22 verified on this machine: only claude-plugins patterns/patterns lacks a local template; external consumer, extended-crawler and report-poc boxes have local ones. R21 sent to a1f7a9e84b243ccb1; review BASE e527c75be.
 Task 6: R21 applied (324882cce). Review dispatched, range e527c75be..324882cce.
 Task 6: minor (deferred): in a mixed ledger the kind of the NEW entry decides whether an overlapping anchor is refused (predates branch, memory/intent/boxes.rs:411).
   Carried into Task 7: spec bug row names shared anchors (R21).

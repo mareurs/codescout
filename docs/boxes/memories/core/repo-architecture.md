@@ -3,28 +3,21 @@ kind: entry
 status: in-force
 title: Repo architecture
 anchors:
+- src/server.rs#CodeScoutServer/from_parts_with_env sha256:22a5a793231a2cc0fb21ac3343cbd4c5abfdfc762d15eaae56c695c7b1019cde
+- src/server.rs#CodeScoutServer/call_tool_inner sha256:185890f1d3b1a8b1c975ac54a05575e585cb4395577549f6a1f7af3cb91ca311
+- src/server.rs#CodeScoutServer/dispatch_tool_call sha256:d57f22268c6d2feee87818bc89aad400483784e8a7bf86da171a7b8121716937
+- src/server.rs#route_tool_error sha256:0e900d9fb7ae96067ba2a595cb74b0eb094bf18a67c666fe48610437b8b6ddd9
 - src/tools/mod.rs sha256:7f6adf0140aeb3cf7e9298d661b190c545eba961be19b28c38500ba592fb7313
-- src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
-- src/server.rs sha256:0f9156cc33f8d6d73bf42afdbf6ed6331688110bf41a9c3127181aae3c461a1a
-- src/prompts/mod.rs sha256:95e9a43bfe0da88df771361bf68060032bc93863969d70d4fe39d0e6443db239
+- src/tools/core/types.rs#Tool sha256:c8dc3910a286c2d9326cabbf5cfb85b06e99eaf8d6938546bf870e517a0fc866
+- src/tools/core/types.rs#ToolContext sha256:026193785d01fc0b32afa2e32778b7caeb3484b119980064b4e7c0a41419df97
 - src/tools/core/path_strip.rs sha256:ad4f20f617a046afb998298ac8948d7c796a4a4d5e187776397e438d5dba9a5d
-- src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
-- '.codescout/system-prompt.md sha256:a92da99702f248dd76e62f4390e44958d6c39f7159487f19aeb9788081dfea9b'
-- src/prompts/workspace_onboarding_prompt.md sha256:58345da0fe64c497b08e98389e055a80daa673d790305686175eb8878440aef7
-- Cargo.toml sha256:e0510ff99b0d15ff975c64570a6c0831cb2df6fcc3f910be2bd96c0729a00858
-- src/tools/core/types.rs sha256:e4d1140f67bbc83d811b5b0f629f8db533bf8850be55bd09408f2b18e26966f5
 - src/tools/output.rs sha256:6630f22cab5214e5dd95d9a7e23eb6c13af3525b3ff9f7f3db49e7fd62cadf67
-- src/agent/mod.rs sha256:c18dab824cdaa4f08648a3f87b9e348419589c363776c12e35fb6bae4ba83778
-- src/lsp/ops.rs sha256:1eaae78f9a2ccb41ac95763bb6d4c08ebbe62ee9bc3a66a460c5790f831dcef4
-- src/tools/output_buffer.rs sha256:35967c134d3b8a19ef7892debb95996ed943b49df785f936361b01ce6f281de9
+- src/agent/mod.rs#ActiveProject sha256:59bd54a5ca0f476b15d04edd17ece8656dc86579baf38b975508c3b83af7c464
 - src/agent/write_guard.rs sha256:2f72f4e468c61d9c5fabb7e081e14f656ba8aa638e2c44f69c4185613c12a5a2
-- src/util/path_security.rs sha256:0ff6c1f768bb8b174871192af846560ad6c403f8cea38c9f79bcc225f2a9f206
-- CLAUDE.md sha256:e6cc951cd4d3d397f4017611fee0e68d66b390b5f1dde71cda0711b722947dc4
-- src/tools/section_coverage.rs sha256:bed7385025dae418150bdd82a8e4bc1a71345e5e9a32dc3fefaae6f36bc598ab
-- src/library/auto_register.rs sha256:9a9818a2c91ce9a16f175b9e9b667252da184bb8ae978b7c9c0e8a4a9ad29c56
-- src/lsp/manager.rs sha256:b6f8676a9e3693b3c837ef8e778cf6041498c2fa9b84684f0df5f538888d2571
-- src/memory/classify.rs sha256:d187d8a8cf382397b616ab8470b69bd2764f1d0700b4aece700edf7a109ecb9c
-- src/tools/library.rs sha256:28fb04761b0a18bd7c266b7512b4fb62546ca54e31396b32f0fa9cccdfc9b9ac
+- src/librarian/derived/build_lock.rs#VectorsLock sha256:34a19bd819086237b6853ba2a92433499b22ea51d35988e63262eaa94e6fbc80
+- src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
+- src/prompts/retired_names.rs sha256:3e56cad8f6c2a7a0b695456b75a1fa9a567287abbdde0441cc33b26a05a11e1b
+- src/prompts/workspace_onboarding_prompt.md sha256:58345da0fe64c497b08e98389e055a80daa673d790305686175eb8878440aef7
 created: 2026-12-21
 entry_kind: memory
 log:
@@ -33,8 +26,9 @@ log:
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-24 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-25 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-26 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
 revisit_by: 2027-03-21
-status_since: 2026-12-25
+status_since: 2026-12-26
 ---
 
 ## Module Structure (src/)
@@ -56,7 +50,7 @@ root); the structs still exist. **`doc` and `librarian` are in no project's MCP 
 `memory` box route. Two more are
 runtime-conditional and NOT part of the baseline count: `peer` (Unix-only, opt-in via
 `CODESCOUT_PEER_ENABLED` or `[peer] enabled = true` in `project.toml`) and the debug-only
-`__probe_description_cap__` (`CODESCOUT_PROBE=1`). Re-verified 2026-12-14 against
+`__probe_description_cap__` (`CODESCOUT_PROBE=1`). Re-verified 2026-12-26 against
 `from_parts_with_env` in `src/server.rs` (`Library` is no longer in the core `vec!`, and E8-4 removed
 `ToolContext.catalog` and the startup open of `catalog.db`).
 
@@ -88,7 +82,9 @@ form exactly is what trips it — writing it without the paren is the documented
 - **`RecoverableError`** — maps to `isError: false`; prevents sibling parallel tool call abort;
   all other errors map to `isError: true`
 - **`WriteGuard`** (`agent/write_guard.rs`) — cross-process file lock for writes; names the
-  current holder (path, elapsed hold time) on contention rather than a bare "someone holds it"
+  current holder (path, elapsed hold time) on contention rather than a bare "someone holds it".
+  `librarian(action="reindex")` does not take it: it holds the single-flight `VectorsLock`
+  (`librarian/derived/build_lock.rs`), so an embed run never blocks a write
 
 ## Data Flow: MCP Tool Call
 
@@ -136,12 +132,4 @@ A reader of the raw prompt files sees only markers for a moved segment: read the
 
 ## Reaffirmed
 
-2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.
-
-2026-12-23: Audited `src/server.rs` (`from_parts_with_env` 14 core tools + `PeerTool`/`ProbeTool`, `8249fff13`, `de6f615ee`, `ec3fc013c`), `src/prompts/mod.rs` (`2b196ea73`, `24c33dd32`), `src/tools/core/types.rs` (`1f18709ee`), `CLAUDE.md` and `.codescout/system-prompt.md` (`24c33dd32`): tool registry, dispatch flow, and prompt surfaces hold.
-
-2026-12-24: Audited `b37058167` (`src/lsp/manager.rs`: direct fallback refusal prints full cause and scopes Kotlin lock advice to Kotlin only): `LspManager` abstraction and data flow in `repo-architecture` hold.
-
-2026-12-24: Re-read after strengthening `the_openers_prefer_the_memories_box_and_keep_the_box_line_under_withholding` in `src/prompts/mod.rs` (93195b018); architecture invariants hold.
-
-2026-12-25: Audited `src/prompts/mod.rs` (`421b16bee`), `src/tools/core/types.rs` (`849ee2ee7`, `3661a76ef`), and `src/util/path_security.rs` (`57d8ee798`: added `opening_dir` and `is_assignment` for half-made worktree `run_command` refusal). Tool registry, MCP call data flow, and prompt surface invariants hold unchanged.
+2026-12-26: Checked against 8b8bec805: 14 core tools, call flow, four prompt surfaces. Added: `VectorsLock`. Anchors name symbols, not whole files.

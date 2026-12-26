@@ -221,7 +221,7 @@ neither instance vacuous:
 - `docs/trackers/windows-platform-support.md` — `WIN-30, WIN-32..WIN-36`, 6 of 35. The
   near-miss this bug was filed for, now reported mechanically instead of being caught by
   luck.
-- `mirela/backend-kotlin/docs/trackers/solver-invariants.md` — `SI-59..SI-68`, 10 of 68. **A
+- `edproj/edproj-backend/docs/trackers/solver-invariants.md` — `SI-59..SI-68`, 10 of 68. **A
   different repo, never reported by any surface.** Ten entries whose ids were never allocated,
   so per this check's own message a later `append_entry` there can reissue `SI-59`. The sample
   cap fired on real data here (`… (+2 more)`).

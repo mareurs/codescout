@@ -80,7 +80,7 @@ returns **484** non-null rows across 4087 artifacts:
 | `dated_snapshot` | 55 | classifier (`src/librarian/classify.rs:115,193` — two path globs) |
 | `2026-Q2`, `point-in-time`, `2026-07`, four bare dates | 7 | hand-written strays |
 
-By repo root: `work/stefanini` 160 `dated:` + 36 `open-ended`; `work/mirela` 123
+By repo root: `work/acme` 160 `dated:` + 36 `open-ended`; `work/edproj` 123
 `open-ended` + 99 `dated:`; `work/claude` (which contains codescout) 30
 `dated_snapshot` + 2 `dated:` + 2 `open-ended` + 5 strays.
 

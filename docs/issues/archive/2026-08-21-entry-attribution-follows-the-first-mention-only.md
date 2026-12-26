@@ -68,10 +68,10 @@ table's mention always precedes the entry's own:
 | shadowed | ledger |
 |---:|---|
 | 107 | `codescout docs/trackers/reconnaissance-patterns.md` |
-| 94 | `southpole/MRV-poc docs/trackers/reconnaissance-patterns.md` |
-| 89 | `backend-kotlin docs/trackers/gantt-rebalance-session-log.md` |
+| 94 | `client/report-poc docs/trackers/reconnaissance-patterns.md` |
+| 89 | `edproj-backend docs/trackers/gantt-rebalance-session-log.md` |
 | 74 | `codescout docs/trackers/bug-fix-session-log.md` |
-| 74 | `backend-kotlin docs/trackers/solver-invariants.md` |
+| 74 | `edproj-backend docs/trackers/solver-invariants.md` |
 
 **1461 is an upper bound on recoverable edges, not an estimate of them.** Two reasons it
 overstates, both worth stating rather than quietly correcting for:

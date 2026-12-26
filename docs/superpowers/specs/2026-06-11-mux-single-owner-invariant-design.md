@@ -26,7 +26,7 @@ invariant —
 > live mux
 
 — is currently *hoped for*, not *enforced*, and leaks at three seams (all
-observed on `backend-kotlin`, 2026-06-11):
+observed on `edproj-backend`, 2026-06-11):
 
 - **S1** mux-ownership lock and RocksDB index lock never check each other.
 - **S2** `kill_on_drop(true)` (`process.rs:93`) skips under SIGKILL → orphaned

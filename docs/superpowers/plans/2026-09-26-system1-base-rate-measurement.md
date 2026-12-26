@@ -464,7 +464,7 @@ All code goes in scripts/measure. Every module is importable by path and exposes
 
 ### Task 12: Run it and publish (operator-gated)
 
-- [ ] **Step 1: Freeze the real corpora.** codescout plus the contrast project: MRV-poc, or backend-kotlin if MRV-poc has fewer than 15 sessions after exclusions. The contrast is compared on its retained window, descriptive only (spec A1.2). `bounds` carries the retained window (oldest surviving transcript to the freeze instant T) and the decision window (the last 7 days before T). Commit only the manifests under `docs/evals/data/<date>-system1-base-rates/`.
+- [ ] **Step 1: Freeze the real corpora.** codescout plus the contrast project: report-poc, or edproj-backend if report-poc has fewer than 15 sessions after exclusions. The contrast is compared on its retained window, descriptive only (spec A1.2). `bounds` carries the retained window (oldest surviving transcript to the freeze instant T) and the decision window (the last 7 days before T). Commit only the manifests under `docs/evals/data/<date>-system1-base-rates/`.
 - [ ] **Step 2: Run** `join`, then `mine`, then `sample`, then `judge`, all under the registered seeds.
 - [ ] **Step 3: Generate the spot-check packet** and hand it to the operator. **Wait for their 25 labels;** no readout is final before them.
 - [ ] **Step 4: Run `readout`.** Commit the readout doc under `docs/evals/` citing the corpus id, plus the gate, pilot and agreement files. Report to the operator in one line: the go/no-go decision with its interval, and the three descriptive baselines (context support, transfer rate, delegable-work share), each with its unit and window.

@@ -17,11 +17,11 @@ closed: 2026-07-20
 
 | Root | Rows | Likely cause |
 |---|---|---|
-| `stefanini/AI-enablement` | 77 | repo deleted/moved |
-| `stefanini/IATA` | 52 | repo deleted/moved |
+| `acme/AI-enablement` | 77 | repo deleted/moved |
+| `acme/IATA` | 52 | repo deleted/moved |
 | `/tmp/…` | 28 | probe/test pollution — separate bug `2026-07-17-tmp-probe-artifacts-pollute-global-catalog.md` |
-| `stefanini/southpole` | 11 | partial deletions/moves |
-| `mirela/deployment` | 5 | file deletions |
+| `acme/client` | 11 | partial deletions/moves |
+| `edproj/deployment` | 5 | file deletions |
 | other `/home` | 6 | — |
 
 ## Why it's a bug
@@ -43,4 +43,4 @@ Related prior art: `2026-06-13-delete-orphan-repos-cross-workspace-wipe.md` (fix
 
 - 2026-07-17 — opened. Read-only survey; no prune performed (deletion decisions belong to the user — AI-enablement/IATA may be intentionally offline).
 - 2026-07-18 — **CLEANUP capability shipped** on `experiments` (not yet master): `librarian(action="doctor", fix="prune_missing")` with NO `root=` now runs BATCH mode — derives dead roots via the "parent-also-gone" rule (highest nonexistent ancestor whose parent exists; single missing files under a live repo are left to reindex), dry-run by default (lists roots + row counts, marks worktree-covered roots `would_skip`), `confirm=true` prunes each via the existing guarded `prune_dead_root` (skips active worktree registrations; `is_absolute` guard prevents an empty-root catalog-wipe). Reviewed (Opus) + full suite green (3323/0). NOT yet executed — the 179 dead rows need a gated dry-run→confirm→apply against the real catalog (needs `cargo rb` + /mcp reconnect). **Ongoing-GC lifecycle** (`missing_since` / hide-from-find / time-based auto-prune / status surfacing) explicitly **DEFERRED** to a follow-up spec. Spec/plan: docs/superpowers/specs/2026-07-17-catalog-hygiene-prevention-cleanup-design.md, docs/superpowers/plans/2026-07-18-catalog-hygiene-prevention-cleanup.md. Kept `open`.
-- 2026-07-18 (cont.) — **`/tmp` portion of the dead rows CLEANED** (28+ ephemeral test/probe roots, see [[2026-07-17-tmp-probe-artifacts-pollute-global-catalog]]). The **142 real deleted-repo rows REMAIN, intact and preserved**: AI-enablement (77), IATA (52), southpole/MRV-poc/docs/meetings (10) + southpole/docs/trackers/archive (1), agents/system/emag (2) — all 2026-04-20/06 project work. Pending USER decision on whether those repos are permanently gone (prune) vs. possibly returning (keep the catalog history). `derive_dead_roots` correctly leaves southpole's hundreds of LIVE rows untouched. Ongoing-GC lifecycle still deferred to a follow-up spec. Kept `open`.
+- 2026-07-18 (cont.) — **`/tmp` portion of the dead rows CLEANED** (28+ ephemeral test/probe roots, see [[2026-07-17-tmp-probe-artifacts-pollute-global-catalog]]). The **142 real deleted-repo rows REMAIN, intact and preserved**: AI-enablement (77), IATA (52), client/report-poc/docs/meetings (10) + client/docs/trackers/archive (1), agents/system/emag (2) — all 2026-04-20/06 project work. Pending USER decision on whether those repos are permanently gone (prune) vs. possibly returning (keep the catalog history). `derive_dead_roots` correctly leaves client's hundreds of LIVE rows untouched. Ongoing-GC lifecycle still deferred to a follow-up spec. Kept `open`.

@@ -214,7 +214,7 @@ No action taken this session — flagging for whoever next touches the
 
 **Observed:** 2026-07-09, pre-dispatch reconnaissance for Task 3, after confirming real
 `il1_read_overlaps_symbol` counts across the three repos (codescout 205/37 sessions,
-backend-kotlin 705/49, claude-plugins 22/9 — 932 total errors, not 30).
+edproj-backend 705/49, claude-plugins 22/9 — 932 total errors, not 30).
 
 **When:** Reading Task 3 Step 3 (Measurement 2 — ambiguity rate) before dispatching its
 implementer.

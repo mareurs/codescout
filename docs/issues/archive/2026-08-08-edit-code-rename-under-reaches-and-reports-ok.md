@@ -82,7 +82,7 @@ references(symbol="SchedulingDateUtils",
 
 - codescout **0.15.0** (binary), repo `aaebe4cf4f846cab270593de957c518e30b83ed1`, branch `experiments`
 - Kotlin language server: `/usr/bin/kotlin-lsp`, server home `~/.cache/codescout/kotlin-lsp-home`
-- Project: EDU-Planner `backend-kotlin`, Kotlin/Gradle, in a linked git worktree (`workspace` param pinned explicitly on the call)
+- Project: EdProj `edproj-backend`, Kotlin/Gradle, in a linked git worktree (`workspace` param pinned explicitly on the call)
 - Linux, MCP over stdio
 - Tree fully built (`./gradlew test` green) before and after — this is not a cold-project artifact
 
@@ -233,6 +233,6 @@ at all. That is a pre-existing cap on the sweep, not part of this defect, and na
 needs its own noise/benefit measurement.
 ## References
 
-- Encountered in EDU-Planner `backend-kotlin`, branch `optaplanner-removal`, commit `5279e8eb` ("refactor(p5d): rename Stage1DateUtils -> SchedulingDateUtils") — that commit message records the same finding from the caller's side.
+- Encountered in EdProj `edproj-backend`, branch `optaplanner-removal`, commit `5279e8eb` ("refactor(p5d): rename Stage1DateUtils -> SchedulingDateUtils") — that commit message records the same finding from the caller's side.
 - The project's own P2 surface survey had pre-flagged the hazard class: *"8 dependencies are FQN-only (no import line) — `references()` pass per symbol before final deletes."* The trap was known to the humans and invisible to the tool.
 - Adjacent open issues on the same tool: `docs/issues/2026-07-28-edit-code-target-base-from-stale-lsp-range.md`, `docs/issues/2026-07-27-edit-code-replace-drops-doc-comment-after-range-repair.md`, `docs/issues/2026-08-07-edit-code-remove-ast-repair-over-deletes.md`.

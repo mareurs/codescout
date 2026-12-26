@@ -11,7 +11,7 @@
 ### Observed Failure — Real Session Trace
 
 The following trace was captured from a Claude agent working in a TypeScript React Native project
-(`eduplanner-mobile`) while brainstorming a new UX feature. Three tool calls failed or produced
+(`edproj-mobile`) while brainstorming a new UX feature. Three tool calls failed or produced
 excessive output:
 
 ```

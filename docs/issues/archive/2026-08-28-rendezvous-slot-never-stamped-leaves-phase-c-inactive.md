@@ -110,7 +110,7 @@ already has three datapoints for.
 Still true, still unexplained: pid 3708928 served MCP calls for roughly **eight hours** with
 a null slot, so Phase C's surgical re-arm was inactive for that session across that window,
 silently. The population also improved on its own — 3 of 8 unstamped at 05:25Z, 1 of 6 at
-06:23Z, and the survivor is `MRV-poc`, a project where the companion is not active and
+06:23Z, and the survivor is `report-poc`, a project where the companion is not active and
 gate-closed is correct.
 
 Severity accordingly drops from `low` to **informational**: the failure direction is the
@@ -134,7 +134,7 @@ instance. **3 of 8 live slots** matched on 2026-08-28 05:25Z.
 
 Two of the three are expected and correct — `prompt-test-3im8exhg` runs the prompt-tdd
 eval harness on a pinned `eval-bins/codescout-base` with no companion plugin at all, and
-`MRV-poc` is a project where the companion is not active. Those *should* be gate-closed.
+`report-poc` is a project where the companion is not active. Those *should* be gate-closed.
 The codescout one is the finding.
 
 ## Environment
@@ -178,7 +178,7 @@ of a session that has since moved to a healthy server:
 |---|---|---|---|---|
 | 3708928 | 22:19:29 | **NULL** | `6896e62b…` | codescout |
 | 289807 | 05:25:43 | NULL | `8ab84c66…` | prompt-test (eval bin) |
-| 2537187 | 18:56:54 | NULL | `a34e50d3…` | MRV-poc |
+| 2537187 | 18:56:54 | NULL | `a34e50d3…` | report-poc |
 | 226958 | 05:17:36 | yes | `1e9a6122…` | codescout |
 | 225825 | 05:17:25 | yes | `43b48888…` | codescout |
 | 2081534 | 18:12:46 | yes | `b02898c3…` | codescout |

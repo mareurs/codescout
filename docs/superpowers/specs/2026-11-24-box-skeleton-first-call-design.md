@@ -14,7 +14,7 @@ Bug: `docs/boxes/quality/bugs/2026-11-24-release-gap-a-repository-that-adopts-bo
 
 A repository that starts to use boxes has no root index (`.codescout/harness.md`) and no root ledger (`runtime`).
 `codescout box` then prints `The root index .codescout/harness.md is missing.` and `runtime: none`, and `codescout box check` answers NOT DONE.
-Nothing in codescout creates either part. It was seen in claude-plugins and in mirela/backend-kotlin.
+Nothing in codescout creates either part. It was seen in claude-plugins and in edproj/edproj-backend.
 
 The first `codescout box` call of a repository checks the skeleton and makes what is missing. A new repository is complete after one call.
 

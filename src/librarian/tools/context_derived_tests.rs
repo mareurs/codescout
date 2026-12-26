@@ -1801,3 +1801,276 @@ async fn a_neighbourhood_that_does_not_fit_whole_is_excerpted_rather_than_droppe
         assert!(md.contains(&format!("## other:F-{i} ·")), "F-{i}: {md}");
     }
 }
+
+/// Every non-anchor single-checkout path of `context` (goal trackers, lexical topic, and semantic
+/// topic) opens the derived index once and reads both candidates and augmentation shapes from that
+/// single snapshot, never opening a second `read_fresh` just for `augmentation_shapes`.
+// mutation: re-add the second `read_fresh(project, |fresh| query::augmentation_shapes(&fresh.conn))`
+// in `context_derived::call`.
+#[tokio::test]
+async fn context_opens_the_derived_index_once_for_documents_and_shapes() {
+    use crate::librarian::tools::get_derived::opens_of;
+
+    let goal = md(
+        "tracker",
+        "active",
+        "Goal Live",
+        "tags: [goal]\nexpects_augmentation: docs/augmentations/g.yaml\n",
+    );
+    let aug = md(
+        "spec",
+        "active",
+        "Doc Z",
+        "expects_augmentation: docs/augmentations/z.yaml\n",
+    );
+    let plain_doc = md("spec", "active", "Doc A", "");
+    let files = [
+        ("docs/goal.md", goal.as_str()),
+        ("docs/a-plain.md", plain_doc.as_str()),
+        ("docs/z-aug.md", aug.as_str()),
+        ("docs/augmentations/g.yaml", "prompt: GOAL-STANDING\n"),
+        ("docs/augmentations/z.yaml", "prompt: DOC-STANDING\n"),
+    ];
+
+    // 1. Goal trackers & 2. lexical topic (no vector store).
+    let (_tmp, root, plain_ctx) = plain_fx(&files);
+
+    let before = opens_of(&root);
+    let goals = call(&plain_ctx, json!({"max_tokens": 5000})).await.unwrap();
+    assert_eq!(
+        opens_of(&root) - before,
+        1,
+        "goal trackers open the derived index once"
+    );
+    assert!(
+        markdown_of(&goals).contains("> Standing instruction: GOAL-STANDING"),
+        "{goals}"
+    );
+
+    let before = opens_of(&root);
+    let lexical = call(&plain_ctx, json!({"topic": "Doc ", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert_eq!(
+        opens_of(&root) - before,
+        1,
+        "lexical topic opens the derived index once"
+    );
+    assert!(
+        markdown_of(&lexical).contains("> Standing instruction: DOC-STANDING"),
+        "{lexical}"
+    );
+    assert_eq!(
+        included(&lexical),
+        [
+            id_at(&root, "docs/z-aug.md"),
+            id_at(&root, "docs/a-plain.md")
+        ],
+        "augmented document leads: {lexical}"
+    );
+
+    // 3. Semantic topic (with vector store).
+    let sem_fx = fx(&files, &[("docs/a-plain.md", 0.1), ("docs/z-aug.md", 0.2)]).await;
+    let before = opens_of(&sem_fx.root);
+    let semantic = call(&sem_fx.ctx, json!({"topic": TOPIC, "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert_eq!(
+        opens_of(&sem_fx.root) - before,
+        1,
+        "semantic topic opens the derived index once"
+    );
+    assert!(
+        markdown_of(&semantic).contains("> Standing instruction: DOC-STANDING"),
+        "{semantic}"
+    );
+    assert_eq!(
+        included(&semantic),
+        [
+            id_at(&sem_fx.root, "docs/z-aug.md"),
+            id_at(&sem_fx.root, "docs/a-plain.md")
+        ],
+        "augmented document leads semantic pack too: {semantic}"
+    );
+}
+
+/// At scope `umbrella`, `context_derived::call_members` takes each member's augmentation shapes
+/// from the same snapshot opened during discovery — never opening a second `read_fresh` per member.
+/// Committing a sidecar update immediately after the discovery open must not bleed the newer
+/// standing instruction into a pack built from the discovery snapshot's documents.
+// mutation: re-add the per-member `read_fresh(&project, |fresh| query::augmentation_shapes(&fresh.conn))`
+// loop in `context_derived::call_members`.
+#[tokio::test]
+async fn context_members_reads_documents_and_shapes_from_one_snapshot_per_member() {
+    use crate::librarian::derived::reader::Fresh;
+    use crate::librarian::derived::testkit::git;
+    use crate::librarian::tools::find_derived::MEMBER_OPENER;
+    use crate::librarian::tools::get_derived::opens_of;
+
+    fn open_then_advance_sidecar(root: &Path) -> anyhow::Result<Fresh> {
+        let fresh = open_fresh(root)?;
+        let sidecar = root.join("docs/augmentations/a.yaml");
+        if sidecar.exists()
+            && std::fs::read_to_string(&sidecar)
+                .unwrap_or_default()
+                .contains("PROMPT-BEFORE")
+        {
+            std::fs::write(
+                root.join("docs/a-aug.md"),
+                md(
+                    "spec",
+                    "active",
+                    "Alpha After",
+                    "expects_augmentation: docs/augmentations/a.yaml\n",
+                ),
+            )
+            .unwrap();
+            std::fs::write(&sidecar, "prompt: PROMPT-AFTER\n").unwrap();
+            git(root, &["add", "-A"]);
+            git(
+                root,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@example.invalid",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    "update sidecar after discovery open",
+                ],
+            );
+        }
+        Ok(fresh)
+    }
+
+    // 1. Lexical umbrella: sidecar changes after the discovery open must not skew the pack.
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha_doc = md(
+        "spec",
+        "active",
+        "Alpha Before",
+        "expects_augmentation: docs/augmentations/a.yaml\n",
+    );
+    let beta_plain = md("spec", "active", "Beta Plain", "");
+    let beta_aug = md(
+        "spec",
+        "active",
+        "Beta Aug",
+        "expects_augmentation: docs/augmentations/b.yaml\n",
+    );
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[
+            ("docs/a-aug.md", alpha_doc.as_str()),
+            ("docs/augmentations/a.yaml", "prompt: PROMPT-BEFORE\n"),
+        ],
+    );
+    let beta = member(
+        &base,
+        "beta",
+        "beta",
+        &[
+            ("docs/b-plain.md", beta_plain.as_str()),
+            ("docs/b-aug.md", beta_aug.as_str()),
+            ("docs/augmentations/b.yaml", "prompt: BETA-STANDING\n"),
+        ],
+    );
+    let ctx = members_only_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
+
+    let (before_alpha, before_beta) = (opens_of(&alpha), opens_of(&beta));
+    let v = MEMBER_OPENER
+        .scope(
+            open_then_advance_sidecar,
+            call(
+                &ctx,
+                json!({"scope": "umbrella", "topic": "a", "max_tokens": 5000}),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            opens_of(&alpha) - before_alpha,
+            opens_of(&beta) - before_beta
+        ),
+        (0, 0),
+        "call_members must not open a second read_fresh after derived_page_scoped"
+    );
+    let text = markdown_of(&v);
+    assert!(text.contains("## Alpha Before"), "{text}");
+    assert!(
+        text.contains("> Standing instruction: PROMPT-BEFORE"),
+        "must carry the shape from the discovery snapshot: {text}"
+    );
+    assert!(
+        !text.contains("PROMPT-AFTER"),
+        "a sidecar commit after discovery must not bleed into the pack: {text}"
+    );
+    assert!(
+        text.contains("> Standing instruction: BETA-STANDING"),
+        "{text}"
+    );
+
+    // 2. Semantic umbrella: one read_fresh per member (not two), and standing instruction intact.
+    let tmp2 = tempfile::tempdir().unwrap();
+    let base2 = base_of(&tmp2);
+    let a_sem_doc = md(
+        "spec",
+        "active",
+        "Alpha Semantic",
+        "expects_augmentation: docs/augmentations/s.yaml\n",
+    );
+    let b_sem_doc = md("spec", "active", "Beta Semantic", "");
+    let alpha2 = member(
+        &base2,
+        "alpha",
+        "alpha",
+        &[
+            ("docs/a.md", a_sem_doc.as_str()),
+            ("docs/augmentations/s.yaml", "prompt: ALPHA-SEMANTIC\n"),
+        ],
+    );
+    let beta2 = member(&base2, "beta", "beta", &[("docs/b.md", b_sem_doc.as_str())]);
+    let store = Arc::new(InMemoryDerivedStore::new());
+    for (root, rel, d) in [(&alpha2, "docs/a.md", 0.2), (&beta2, "docs/b.md", 0.1)] {
+        let ids = chunk_ids(root, rel);
+        let v = near(d);
+        let items: Vec<DerivedVector<'_>> = ids
+            .iter()
+            .map(|id| DerivedVector {
+                chunk_id: id,
+                rel_path: rel,
+                vector: &v,
+            })
+            .collect();
+        store.upsert(&items).await.unwrap();
+    }
+    let dyn_store: Arc<dyn DerivedVectorStore> = store;
+    let mut sem_ctx = members_only_ctx(in_umbrella(&alpha2), &[&alpha2, &beta2]);
+    sem_ctx.embedding = Some(embedding());
+    sem_ctx.derived_vectors = Some(Arc::new(InMemoryDerivedFactory::new(dyn_store)));
+
+    let (before_a2, before_b2) = (opens_of(&alpha2), opens_of(&beta2));
+    let sv = call(
+        &sem_ctx,
+        json!({"scope": "umbrella", "topic": TOPIC, "max_tokens": 5000}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (opens_of(&alpha2) - before_a2, opens_of(&beta2) - before_b2),
+        (1, 1),
+        "semantic umbrella context opens each member index once"
+    );
+    let stext = markdown_of(&sv);
+    assert!(
+        stext.contains("<!-- [LIVE]: Alpha Semantic -->")
+            && stext.contains("> Standing instruction: ALPHA-SEMANTIC"),
+        "{stext}"
+    );
+    assert!(stext.contains("## Beta Semantic"), "{stext}");
+}

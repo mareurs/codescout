@@ -9736,7 +9736,7 @@ fn classify_slow_command_tags_builds() {
 #[test]
 fn classify_slow_command_tags_etl() {
     assert_eq!(
-        classify_slow_command("uv run mrv ingest --reset"),
+        classify_slow_command("uv run report ingest --reset"),
         Some("ETL/eval/training")
     );
     assert_eq!(

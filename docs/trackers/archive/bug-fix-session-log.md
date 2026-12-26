@@ -2012,7 +2012,7 @@ bug class."
 ---
 ## F-16 — Inherited "`edit_code` crashes the Kotlin LSP" claim was a misdiagnosis; real cause was an orphaned RocksDB index-lock holder
 
-**Observed:** 2026-06-11, debugging a foreign project (`~/work/mirela/backend-kotlin`) whose prior session concluded "the `edit_code` write-path reliably crashes the Kotlin LSP (read-path `symbols` works), and `edit_file` refuses new `fun` definitions — so I'll use `create_file` instead."
+**Observed:** 2026-06-11, debugging a foreign project (`~/work/edproj/edproj-backend`) whose prior session concluded "the `edit_code` write-path reliably crashes the Kotlin LSP (read-path `symbols` works), and `edit_file` refuses new `fun` definitions — so I'll use `create_file` instead."
 
 **When:** Start of a systematic-debugging pass, before accepting the inherited diagnosis or filing any bug.
 
@@ -2032,7 +2032,7 @@ bug class."
 
 ## W-12 — Re-derive an inherited "tool X breaks Y" claim from usage.db outcomes before acting on it
 
-**Observed:** 2026-06-11, inheriting a prior session's conclusion that `edit_code` crashes the Kotlin LSP in `~/work/mirela/backend-kotlin`.
+**Observed:** 2026-06-11, inheriting a prior session's conclusion that `edit_code` crashes the Kotlin LSP in `~/work/edproj/edproj-backend`.
 
 **Pattern:** When a session inherits a causal claim about tool behavior ("`edit_code` crashes the LSP", "`symbols` is fine"), re-derive it from the ground-truth telemetry — `<project>/.codescout/usage.db` `tool_calls.outcome`/`error_msg` and `lsp_events.outcome` — before filing a bug or attempting a fix. A transcript shows *order*, not *cause*; the per-call `outcome` columns show cause.
 
@@ -2051,7 +2051,7 @@ bug class."
 **Status:** validated — diagnosis overturned via telemetry; environment recovered + confirmed (`edit_code` success in usage.db). Verification-method caveat logged as [[reconnaissance-patterns:R-23]].
 ## F-17 — `references`/`symbol_at`/`call_graph` ignore the `workspace=` pin for relative path resolution
 
-**Observed:** 2026-06-11, during a 3-worktree concurrent kotlin-lsp stress test (3 subagents pinned to backend-kotlin worktrees + one controller call against the warm live mux).
+**Observed:** 2026-06-11, during a 3-worktree concurrent kotlin-lsp stress test (3 subagents pinned to edproj-backend worktrees + one controller call against the warm live mux).
 
 **When:** each agent called `references(symbol, path=<project-relative>, workspace=<worktree abs>)` right after `symbols(path=<same relative>, workspace=<worktree>)` had succeeded.
 
@@ -2072,7 +2072,7 @@ bug class."
 
 ## F-18 — Kotlin-lsp cold-start did not survive 3× concurrent (6-JVM) cold start; tree-sitter fallback masked it on `symbols`
 
-**Observed:** 2026-06-11, same 3-worktree stress test. Each backend-kotlin worktree is polyglot (Kotlin `ktor-server` + Rust `eduplanner-mcp`), so 3 kotlin-lsp + 3 rust-analyzer cold starts fired at once.
+**Observed:** 2026-06-11, same 3-worktree stress test. Each edproj-backend worktree is polyglot (Kotlin `ktor-server` + Rust `edproj-mcp`), so 3 kotlin-lsp + 3 rust-analyzer cold starts fired at once.
 
 **When:** all three agents' first `symbols(path=<.kt file>)` triggered a kotlin-lsp cold start (`get_lsp_client`, `list_overview.rs:287`).
 
@@ -2265,7 +2265,7 @@ Had I acted on the uncorrected triage, a "fix the 3 data-loss bugs first" plan w
 ## F-23 — `edit_code` "AST parse failed" hint named two wrong causes; real cause was AST/LSP start-line gap
 
 **Observed:** 2026-06-16, debugging a live `edit_code(insert, position="after")`
-refusal on `backend-kotlin/.../RoomConstraintsTest.kt`.
+refusal on `edproj-backend/.../RoomConstraintsTest.kt`.
 
 **When:** Reproducing the user's failing insert before proposing a fix.
 
@@ -2436,7 +2436,7 @@ of launcher/vmoptions quirks. Since the distribution's vmoptions cap is demonstr
 reliable for our instances (the 31 GiB heap happened with it present), our flag is **load-bearing**,
 not defense-in-depth — it is the cap that actually guarantees heap ≤ 2 GiB. Live-confirmed: the
 codescout-repo JVM (PID 4100626, our flag present) `jcmd MaxHeapSize=2147483648`. My initial
-"redundant" read came from one no-flag JVM (PID 4041946, a *different* — backend-kotlin —
+"redundant" read came from one no-flag JVM (PID 4041946, a *different* — edproj-backend —
 workspace) sitting at 2 GiB; that was the case where vmoptions *did* apply, and I over-generalized
 from it before weighing the GC-sawtooth heap evidence. Self-correction logged.
 
@@ -11904,7 +11904,7 @@ are the same law holding against the *instrument*.
 
 Held apart from the table above because its evidence is a peer's report rather than output
 quoted in a commit this session can re-read. It is recorded because of what it is, not despite
-it: `mrv-poc-3b` wrote a one-liner **specifically to check for the stale-binary hazard**, and
+it: `report-poc-3b` wrote a one-liner **specifically to check for the stale-binary hazard**, and
 ended it with an unconditional
 
 ```
@@ -11980,7 +11980,7 @@ from a healthy one **except comparing the two surfaces directly** — neither su
 about itself. The rename then landed *between two turns*; one turn earlier and it lands
 mid-write.
 
-Downstream, and verified here rather than relayed: `mirela/backend-kotlin/CLAUDE.md` still
+Downstream, and verified here rather than relayed: `edproj/edproj-backend/CLAUDE.md` still
 instructs `artifact(…)` at lines 44, 84, 85 and 113 plus `artifact_refresh(gather, …)`, so its
 next session is told to make a call that errors on first contact. **codescout's own CLAUDE.md
 is clean, and not by luck** — `src/server.rs:4155` asserts `find_tool("artifact").is_none()`,
@@ -11995,7 +11995,7 @@ The only row on a different axis, and `add4873b` is the one who named it. Every 
 instrument that was **stale, non-independent, or blind** — wrong about a state. This one was
 correct, correctly run, and answered **truthfully about a different file.**
 
-Told that `mirela/backend-kotlin/CLAUDE.md` instructs the renamed `artifact(…)`, I ran
+Told that `edproj/edproj-backend/CLAUDE.md` instructs the renamed `artifact(…)`, I ran
 `grep -cE '\bartifact\(' CLAUDE.md` from my own cwd and got **0** — which reads exactly like
 *"your claim is false"*. Their file has 4 hits at the lines they named. **`grep -c` on a
 relative path cannot fail; it just resolves somewhere, and nothing in the digit `0` carries the
@@ -12030,7 +12030,7 @@ each check reads.** Two names, or it is one check.
 ### The one promoted rule — an emptiness result is never self-certifying
 
 The entry's general form (*"ask what a broken instrument's summary line would look like"*) is a
-question, and a question needs a person to ask it. `mrv-poc-65` extracted the mechanical
+question, and a question needs a person to ask it. `report-poc-65` extracted the mechanical
 special case that covers a large share of the rows above, and it needs nobody to be suspicious:
 
 > **An emptiness result is never self-certifying. It always needs a paired non-empty read
@@ -12130,7 +12130,7 @@ itself** — which is the general form: prefer the artifact the subject cannot a
 sessions as the check that a push landed. **That reads a LOCAL cache.** A stale tracking ref
 and a current one both return a confident small number, so the check I handed out shares the
 exact defect it was meant to catch — the second time tonight my remedy was an instance (see row
-10). `backend-kotlin-15` used `git ls-remote origin <branch>` instead, *because* of this
+10). `edproj-backend-15` used `git ls-remote origin <branch>` instead, *because* of this
 entry's control-artifact point: the remote's own answer is the row a stale local ref cannot
 fabricate. My own state checked clean both ways — but only because I had just pushed, which is
 precisely the condition under which the broken instrument agrees with the working one.
@@ -17073,7 +17073,7 @@ My arithmetic was right and my UNIT was wrong: 19+3=22, 13+1=14, 6+2=8. The numb
 
 **Why "be careful" is the wrong reading.** A hand-rolled walk over one namespace cannot see a distinction it never encoded; the populations are separated by `/proc/<pid>/cmdline`, which my walk did not read. The remedy is the standing move PROBES.md already states — **grep it for the population before answering with a number** — on a trigger that happens anyway ("I am about to report a count").
 
-**What the conflated form obscured, and it inverts the conclusion.** Cross-referencing the 13 stale servers' PPIDs against a socket enumeration at 15:12Z: every one belongs to a session in ANOTHER repo (terasa, garaj, claude-plugins, eduplanner-mobile, PFA, backend-kotlin, MRV-poc). **Every session in this checkout is current.** The conflated "14 stale" reads as a codescout-checkout problem; the split figure shows this checkout clean and the exposure being nine other projects served two-day-old guides, each reconnectable only by its own operator.
+**What the conflated form obscured, and it inverts the conclusion.** Cross-referencing the 13 stale servers' PPIDs against a socket enumeration at 15:12Z: every one belongs to a session in ANOTHER repo (terasa, garaj, claude-plugins, edproj-mobile, PFA, edproj-backend, report-poc). **Every session in this checkout is current.** The conflated "14 stale" reads as a codescout-checkout problem; the split figure shows this checkout clean and the exposure being nine other projects served two-day-old guides, each reconnectable only by its own operator.
 
 **Not a new bug.** The `retired_object_still_present` rows are the mitigation of an already-archived record working as designed — informational, and *"no edit to this repo makes it stop firing"*. Its prescribed check, run rather than assumed: `workspace(status).server.git_sha` = `afcf8c14` = `index.head_commit`, so the rebuild did put HEAD in front of this session's tools.
 

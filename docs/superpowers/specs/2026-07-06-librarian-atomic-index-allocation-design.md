@@ -21,7 +21,7 @@ constitution tracker's own append path assumes this one exists.
 
 ## Motivation
 
-Cross-repo exploration of `backend-kotlin` (session logs around its `solver-invariants`
+Cross-repo exploration of `edproj-backend` (session logs around its `solver-invariants`
 tracker) surfaced a recurring bug: an agent appending a new monotonic-ID entry (`SI-N`)
 computes "next free index" from a stale source — a plan written earlier, or a
 hand-maintained memory snapshot that lagged the live tracker — causing ID collisions.

@@ -37,7 +37,7 @@ self-concealing: a reused entry number reads as "correctly numbered", not
 
 ## Symptom (Effect)
 
-Real incident (external repo, EDU-Planner `backend-kotlin` monorepo, tracker
+Real incident (external repo, EdProj `edproj-backend` monorepo, tracker
 `docs/trackers/its-integration-session-log.md`, artifact id
 `051682efd7186dad`). To append a second win to a `## Wins` section that
 already contained one entry (`### W-1 — <original content>`), this call was
@@ -202,7 +202,7 @@ overwrite happens to drop something the caller meant to keep.
 ### The real incident
 
 `docs/trackers/its-integration-session-log.md` (external repo
-`backend-kotlin`, artifact id `051682efd7186dad`) lost its original `### W-1`
+`edproj-backend`, artifact id `051682efd7186dad`) lost its original `### W-1`
 entry to a `body_edits` `replace` + `include_subsections:true` call whose
 `content` reconstructed both `W-1` and a new `W-2` from scratch, not
 verbatim-preserving the prior `W-1` text. No error surfaced at call time;
@@ -423,7 +423,7 @@ signal being present in the response.
 - Related/origin bug: `docs/issues/archive/2026-05-25-augmented-artifact-body-overwrite.md`
   (id `6b6e71ede6fff4c2`) — introduced the shrink guard, `body_edits[]`
   surface, and `field_patch` events this bug finds a gap in.
-- Real incident: EDU-Planner `backend-kotlin` monorepo (external repo,
+- Real incident: EdProj `edproj-backend` monorepo (external repo,
   session dated 2026-08-04/05), tracker
   `docs/trackers/its-integration-session-log.md`, artifact id
   `051682efd7186dad`. Not in this repo's git history.

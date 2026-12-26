@@ -182,9 +182,8 @@ A practical sequence for exploring an unfamiliar codebase:
 6. From there, use `references` to trace callers and `symbols` to
    navigate deeper into subsystems.
 
-After the first session, onboarding memories persist in `.codescout/memories/` and the
-embedding index stays in `.codescout/embeddings.db`. Both are checked into `.gitignore`
-by default so team members build their own local copies.
+After the first session, the memories onboarding asked for persist in the memories box,
+`docs/boxes/memories/core/`, which is committed, so team members share them.
 
 ## Next Steps
 

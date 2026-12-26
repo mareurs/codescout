@@ -14,7 +14,7 @@ anchors:
 
 ## Motivation
 
-`grep` is heavily used and healthy (MRV-poc usage.db: 1429 calls, 5 errors, avg 25 ms)
+`grep` is heavily used and healthy (report-poc usage.db: 1429 calls, 5 errors, avg 25 ms)
 but 19 calls overflowed the 50-line cap, and the tool lacks common ergonomics
 (case-insensitivity, whole-word, file-type/glob filter, hidden-file opt-in). It also
 leaves value on the table: grep owns its match loop (a reimplementation over the `ignore`

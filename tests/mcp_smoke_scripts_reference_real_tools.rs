@@ -490,7 +490,7 @@ fn kotlin_smoke_script_offenders(content: &str, root: &std::path::Path) -> Vec<S
 }
 
 /// `tests/mcp-smoke-kotlin.sh` hardcoded a project on one developer's disk
-/// (`/home/marius/work/mirela/backend-kotlin`) and asserted on files inside it. The project
+/// (`/home/marius/work/edproj/edproj-backend`) and asserted on files inside it. The project
 /// was reorganised, every path went stale, and nothing re-read the script against it:
 /// `docs/issues/2026-10-16-mcp-smoke-kotlin-targets-a-project-layout-that-no-longer-exists.md`.
 ///
@@ -536,7 +536,7 @@ fn the_kotlin_smoke_script_targets_a_checked_in_fixture_and_every_path_it_reads_
             mutate(
                 &content,
                 r#"KOTLIN_PROJECT="$KOTLIN_WORK/project""#,
-                r#"KOTLIN_PROJECT="$HOME/work/mirela/backend-kotlin""#,
+                r#"KOTLIN_PROJECT="$HOME/work/edproj/edproj-backend""#,
             ),
         ),
         (

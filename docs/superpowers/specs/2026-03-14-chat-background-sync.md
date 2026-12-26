@@ -120,7 +120,7 @@ lock) and returns:
   "spaces": [
     {
       "space_name": "spaces/AAQAo8UE3io",
-      "display_name": "MRV AI Use Case.",
+      "display_name": "report-poc AI Use Case.",
       "state": "skipped",
       "last_synced_at": "2026-03-14T09:58:00Z"
     },
@@ -138,7 +138,7 @@ lock) and returns:
     },
     {
       "space_name": "spaces/AAQAody1OP0",
-      "display_name": "Certificates MRV",
+      "display_name": "Certificates report-poc",
       "state": "done",
       "synced_count": 187,
       "last_synced_at": "2026-03-14T10:01:30Z"

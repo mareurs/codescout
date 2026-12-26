@@ -4,12 +4,11 @@ status: in-force
 title: Project overview
 anchors:
 - Cargo.toml sha256:e0510ff99b0d15ff975c64570a6c0831cb2df6fcc3f910be2bd96c0729a00858
-- src/server.rs sha256:0f9156cc33f8d6d73bf42afdbf6ed6331688110bf41a9c3127181aae3c461a1a
-- src/librarian/tools/mod.rs sha256:cd53094e4a3a94181991c70bb5c9e835896db87ada51d560de712ecc0e997a6e
-- src/tools/guide.rs sha256:350a23d99c9d3b9a8a17915d52b17b51710b14bbd8053e6b845653ffa2e0c2aa
-- src/lib.rs sha256:706183fae65ec7c347262dc8b64a91ad3629910ff7719ab89f47d86a68dd3c44
-- src/main.rs sha256:ee7777768d969f32af1a1a624281c508b2eb619eace03f38f95ccf6edb32a7d7
-- src/cli/call.rs sha256:310f5f302dfbbdf9fc2992c36046ad69cee9bb83a77e21cc85076058a1ce47d9
+- src/server.rs#CodeScoutServer/from_parts_with_env sha256:22a5a793231a2cc0fb21ac3343cbd4c5abfdfc762d15eaae56c695c7b1019cde
+- src/cli/call.rs#CALLABLE_TOOLS sha256:6db9d6680b0d2e758efd5e3789932b1dfe023a8192b0a0bb0c0d4405f7468340
+- src/cli/call.rs#SERVER_CALLABLE sha256:6102d1065da9e8ec8e1b25bfa5b3b4db56a776e0545716b6e789bbc877535abd
+- src/lsp/servers/mod.rs#default_config sha256:a3fb2b93a8925a8fab6457a2e7b1e248d1e1f3da3e41f2b13387f8ea3c8bc099
+- src/retrieval/code_store.rs#VectorBackend/resolve sha256:ecacd2d9d811069b28e2c1fb58d755e081fcab2a045750743908936f8cf8b642
 created: 2026-12-21
 entry_kind: memory
 log:
@@ -18,15 +17,20 @@ log:
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-24 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-24 in-force confirmed codescout:cb384926-e0ac-4483-bc59-6cb4d7e05c58'
+- '2026-12-26 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
 revisit_by: 2027-03-21
-status_since: 2026-12-24
+status_since: 2026-12-26
 ---
 
 ## Purpose
 
 codescout is a Rust MCP server (v0.15.0) that gives AI coding agents IDE-grade code intelligence.
-It exposes tools for: symbol navigation (LSP + tree-sitter), semantic search (embedder-backed; in-process sqlite-vec by default, Qdrant only with `--features server-stack`), persistent per-project memory (markdown on disk), and an
-embedded workspace artifact registry ("librarian") that indexes markdown docs into SQLite.
+It exposes tools for: symbol navigation (LSP + tree-sitter), semantic search (embedder-backed; in-process sqlite-vec by default, Qdrant only with `--features server-stack`), and the box: git-tracked markdown entries with a type and a lifecycle
+(bugs, decisions, laws, tasks, memories) under `docs/boxes/`, read and written with `codescout box`. The
+librarian behind it indexes the markdown into SQLite; `codescout index` and writes keep its vectors in sync.
+Repository memories are entries of `docs/boxes/memories/`. The topic store of the `memory` tool
+(`.codescout/memories/`) is deprecated here and stays for repositories that have not migrated and for
+workspace members ([[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]]).
 
 ## Tech Stack
 
@@ -40,7 +44,7 @@ embedded workspace artifact registry ("librarian") that indexes markdown docs in
 ## Package
 
 - Binary + lib crate: `codescout`
-- Version: 0.15.0  (verified against Cargo.toml 2026-10-19)
+- Version: 0.15.0  (verified against Cargo.toml 2026-12-26)
 - Workspace member: codescout (also includes codescout-embed)
 
 ## Key MCP Tool Categories
@@ -59,10 +63,4 @@ The user plans to decrease codescout's MCP tool surface and make the harness lig
 
 ## Reaffirmed
 
-2026-12-21: Checked src/main.rs diff (ea381c757, SIGPIPE default for print-and-exit subcommands); no claim in project-overview changed. Updated architecture topic pointer to [[repo-architecture]].
-
-2026-12-23: Audited `Cargo.toml` (`0.15.0`), `src/server.rs` (`8249fff13`, `de6f615ee`, `ec3fc013c`), `src/librarian/tools/mod.rs` (`1f18709ee` `.gitignore` exact-line remedy wording), `src/main.rs` (`e8299856c` `operator-rules compile --force`, `c9f6f6b16`/`4ce530caa` box `target`/`relayout`/`merge-entry`), and `src/cli/call.rs` (`de6f615ee`, `CALLABLE_TOOLS`/`SERVER_CALLABLE` unchanged): all claims hold.
-
-2026-12-24: Audited `6d6b06ddd` and review follow-up (`src/main.rs` scoped `--client` door label option via `lift_door_client` and `src/cli/call.rs` `CallRecord` `client_name` / Codex `usage_session_id` forwarding): `CALLABLE_TOOLS`, `SERVER_CALLABLE`, and all CLI/server overview claims hold.
-
-2026-12-24: Knowledge Graph Slices 1-4 added the core box graph verb and KG flags in src/main.rs while keeping the box CLI, versioned JSON read contract, and stack intact. Overview holds; anchors re-hashed.
+2026-12-26: Checked against 8b8bec805. Changed: the purpose names the box and the deprecated topic store. Anchors name symbols, not whole files.

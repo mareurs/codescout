@@ -1,124 +1,59 @@
 # codescout-embed — Architecture
 
+Checked against the code on 2026-12-26. `symbols(path="crates/codescout-embed/src")` is the live index.
+
 ## Module Structure
 
 ```
 src/
-  lib.rs       — public API, re-exports, create_embedder_with_config, chunk_size_for_model
-  embedder.rs  — Embedder trait + Embedding type alias
-  chunker.rs   — RawChunk struct, split(), split_markdown(), chunk_markdown()
-  local.rs     — LocalEmbedder (fastembed; cfg feature = "local-embed")
-  remote.rs    — RemoteEmbedder (reqwest/HTTP; cfg feature = "remote-embed"), probe_ollama()
+  lib.rs       — re-exports, create_embedder_with_config, chunk_size_for_model, bare_model_name,
+                 normalize_embeddings_base (the last two are shared with the root crate)
+  embedder.rs  — Embedder trait, Embedding, EmbedError and its two marker constants
+  chunker.rs   — RawChunk, split, split_markdown, split_markdown_with_depth, chunk_markdown
+  ceiling.rs   — EmbedCeiling, judge, budget_chars_for_tokens: does a chunk budget fit the server's context?
+  local.rs     — LocalEmbedder (fastembed/ONNX; `local-embed` or `local-embed-dynamic`)
+  remote.rs    — RemoteEmbedder, QueryPrefix, probe_ollama, probe_embed_ceiling (`remote-embed`)
 ```
 
-## Key Abstractions
+## Embedder contract
 
-### `Embedder` trait (`embedder.rs`)
+- `dimensions()` of `RemoteEmbedder` is 0 until the first successful `embed()`. Embed a sample first when you need the value.
+- `embed()` never adds a prefix; `embed_query()` applies the `QueryPrefix`. Swapping them puts stored vectors in query space.
+- `EmbedError::{Connect, Status}` is the typed error contract. A consumer matches `CONNECT_FAILED_MARKER` and
+  `STATUS_FAILED_MARKER`, never a literal of its own, and matches the marker before it looks at the server's body.
 
-```rust
-pub type Embedding = Vec<f32>;
-#[async_trait]
-pub trait Embedder: Send + Sync {
-    fn dimensions(&self) -> usize;
-    async fn embed(&self, texts: &[&str]) -> Result<Vec<Embedding>>;
-    async fn embed_query(&self, text: &str) -> Result<Embedding>; // default: delegates to embed
-}
-```
+## `create_embedder_with_config(model, url, api_key)` — resolution order
 
-`dimensions()` on `RemoteEmbedder` returns 0 until after the first successful `embed()` call;
-callers that need a guaranteed non-zero value must embed a sample text first.
+1. `url` set: `RemoteEmbedder::from_url` with the bare model name. `url` with `local-dir:` is an error.
+2. `local-dir:<path>`: `LocalEmbedder::from_dir`, no network. It assumes AllMiniLM-L6-v2-Q weights and cannot detect
+   another model in that directory: the vectors are then silently wrong.
+3. `local:<Variant>`: `LocalEmbedder::new`, which downloads on first use.
+4. `ollama:<name>`: `probe_ollama` (2 s), then `RemoteEmbedder::ollama`; an unreachable daemon is an error, with no fallback.
+5. `openai:<name>`: `RemoteEmbedder::openai`. `custom:` is removed and errors with a migration hint.
+6. No prefix: tried as a local model name, else an error that lists the options.
 
-### `RawChunk` struct (`chunker.rs`)
+## RemoteEmbedder
 
-```rust
-pub struct RawChunk {
-    pub content: String,
-    pub start_line: usize,   // 1-indexed
-    pub end_line: usize,     // 1-indexed, inclusive
-    pub metadata: Option<String>, // searchable header prepended before embedding; None for markdown
-}
-```
+- `QueryPrefix` has three states: `Derive` (from the model name, the constructor default), `Explicit`, `Suppressed`. The root
+  crate maps an unset `CODESCOUT_EMBEDDING_QUERY_PREFIX` to `Suppressed`, because the quantized CodeRankEmbed scores worse with a prefix.
+- Batches of 32. `DEFAULT_MAX_ATTEMPTS` is 3 sends in all, the first included, with 500 ms and then 1 s between them;
+  `with_max_attempts(1)` is fail-fast. A 4xx is never retried; a 5xx or a network error is.
+- Two time bounds: 120 s between bytes (`CODESCOUT_HTTP_READ_TIMEOUT_SECS`) and 300 s for the whole request.
+- A batch with only empty texts is an error. An empty text in a mixed batch gets a zero vector. A response with fewer
+  vectors than inputs is an error. The body cap is 32 MiB.
+- An API key over plain HTTP is refused, except to a loopback host (`is_https_or_loopback`). `RemoteEmbedder::custom` has no loopback exception.
 
-### `LocalEmbedder` (`local.rs`, `local-embed` feature)
+## LocalEmbedder
 
-Wraps `fastembed::TextEmbedding` behind `Arc<Mutex<...>>` (fastembed 5 changed `embed()` to
-`&mut self`). ONNX session creation is on `spawn_blocking`. Dimensions derived by embedding
-a "probe" string at construction time.
+- `Arc<Mutex<TextEmbedding>>`, all work on `spawn_blocking`. Dimensions come from a probe embedding.
+- Texts go to ONNX in micro-batches sorted by length: 1 for dynamically quantized models, 8 for the others. One large
+  batch pads every text to the longest and drove memory to 5–15 GiB.
 
-### `RemoteEmbedder` (`remote.rs`, `remote-embed` feature)
+## Chunking
 
-Fields: `client` (reqwest), `endpoint` (URL), `model`, `api_key`, `cached_dims: Arc<AtomicUsize>`,
-`query_prefix: Option<String>`.
-
-Constructors:
-- `RemoteEmbedder::openai(model, api_key)` → `https://api.openai.com/v1/embeddings`
-- `RemoteEmbedder::ollama(model)` → `$OLLAMA_HOST/v1/embeddings` (default localhost:11434)
-- `RemoteEmbedder::from_url(url, model, api_key)` — normalises URL to end in `/v1/embeddings`
-- `RemoteEmbedder::custom(base_url, model)` — internal; reads `EMBED_API_KEY` from env
-
-## Data Flow: Creating an Embedder
-
-1. Caller calls `create_embedder_with_config(model, url, api_key)` from `lib.rs`.
-2. Resolution order:
-   a. `url` supplied → `RemoteEmbedder::from_url(url, bare_model, api_key)`
-   b. `model` has `local:` prefix → `LocalEmbedder::new(model_id).await` (spawn_blocking)
-   c. `model` has `ollama:` prefix → `probe_ollama(host)` (2s timeout) then `RemoteEmbedder::ollama`
-   d. `model` has `openai:` prefix → `RemoteEmbedder::openai(model_id, api_key)`
-   e. `model` has `custom:` prefix → hard error with migration hint
-   f. No prefix → try as local model name; error with options if no feature or unknown model
-3. Returns `Box<dyn Embedder>`.
-
-## Data Flow: Embedding Texts (RemoteEmbedder)
-
-1. Filter empty/whitespace inputs — bail! if all inputs are empty (avoids dim-mismatch bug).
-2. Chunk filtered texts into batches of 32.
-3. For each batch: retry up to 3 times with 500 ms / 1000 ms / 2000 ms exponential backoff.
-   - 4xx responses: no retry (bad request, wrong model).
-   - 5xx responses: retry.
-   - Network errors: retry.
-4. Response body capped at 32 MiB before JSON decode (prevents hostile server memory exhaustion).
-5. Results sorted by `index` field (server may reorder).
-6. `cached_dims` set on first success via `AtomicUsize` (Relaxed ordering).
-7. Reconstruct full-length result with zero vectors for filtered-out empty inputs.
-
-## Data Flow: Chunking
-
-### Code / plaintext — `split(source, chunk_size, chunk_overlap)`
-
-Line-based sliding window. Accumulates lines until `chunk_size` chars reached, then backs
-up by `estimate_overlap_lines` lines for overlap. Uses 1-indexed line numbers in `RawChunk`.
-
-### Markdown — `split_markdown(source, chunk_size, chunk_overlap)`
-
-Splits on `#`, `##`, `###` headings first into sections, then calls `split()` on sections
-that exceed `chunk_size`.
-
-### Markdown (token budget) — `chunk_markdown(text, max_tokens)`
-
-Two-pass: (1) split on headings + blank lines into sections; (2) subdivide on word boundaries
-(`max_chars = max_tokens × 4`). Returns `Vec<String>` (no line tracking). Used by librarian
-for documentation indexing.
-
-## Chunk Size Derivation — `chunk_size_for_model(model_spec)`
-
-Formula: `floor(max_tokens × 0.85 × 3)` where:
-- 0.85 = 15% headroom for tokenisation variance and BOS/EOS control tokens
-- 3 chars/token = conservative lower bound for code (actual is 3–4)
-
-Fallback for unknown models: 512 tokens → 1305 chars.
-
-## Security Design
-
-- HTTPS enforced when `api_key` is set; loopback addresses exempted (Ollama/local dev).
-- `is_https_or_loopback()` helper in `remote.rs` centralises the check.
-- `rustls` with ring provider, installed once via `std::sync::Once`.
-
-## Semantic Search Queries (no index built yet — use grep)
-
-```
-grep("BATCH_SIZE|MAX_RETRIES", "crates/codescout-embed/src/remote.rs")
-grep("chunk_size_for_model", ...)
-grep("cached_dims", ...)
-grep("spawn_blocking", ...)
-grep("query_prefix|CodeRankEmbed", ...)
-```
+- `split`: a line window with overlap; line numbers are 1-indexed.
+- `split_markdown`: a new section at heading levels 1 to 3. Keep the 3: the code index's `chunk_id` holds `start_line`,
+  so another depth invalidates every stored chunk. The librarian calls `split_markdown_with_depth(…, 6)`.
+- `chunk_markdown`: by a token budget (4 chars per token), no line numbers.
+- `chunk_size_for_model`: `max_tokens × 0.85 × 3` characters; an unknown model counts as 512 tokens (1305 chars). A `local:`
+  model is clamped to 512 tokens, because fastembed truncates there whatever the model advertises.
