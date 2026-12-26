@@ -3,7 +3,7 @@ kind: entry
 status: current
 title: 'ask-user-questions: the one message to the user'
 anchors:
-- docs/boxes/context-engineering/composition/files/2026-12-14-ask-user-questions-the-one-message-to-the-user/ask-user-questions.md sha256:4b1472b5d90bfab26ff593cd596da947f9420bef37548a36386646e37abdd005
+- docs/boxes/context-engineering/composition/files/2026-12-14-ask-user-questions-the-one-message-to-the-user/ask-user-questions.md sha256:5f908c33034092481b1778a65d912a9085e181cd340f0fbf8151614e90c9ebd3
 created: 2026-12-14
 entry_kind: fragment
 log:

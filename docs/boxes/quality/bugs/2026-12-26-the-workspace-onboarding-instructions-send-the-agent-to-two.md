@@ -1,11 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The workspace onboarding instructions send the agent to two headings that the prompt file does not have
+closed: 2026-12-26
 created: 2026-12-26
 entry_kind: bug
 log:
 - '2026-12-26 open created codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
+- '2026-12-26 open -> landed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
+- '2026-12-26 landed -> fixed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
 severity: med
 status_since: 2026-12-26
 ---
@@ -17,3 +20,12 @@ status_since: 2026-12-26
 **Found:** 2026-12-26, by reading the workspace flow; confirmed with `git grep`: the two headings occur only in `builders.rs`.
 
 **Fix:** on `feat/onboard-workspace-box`: step 1 asks the user for the yes and commits `.gitignore`, and a test checks that each heading the instructions name is in the prompt.
+
+## Fix provenance
+
+- **SHA:** `f3c55d7e838c3b468ca7fbb9acd0eaa849e85684` (`feat/onboard-workspace-box`)
+- **patch-id:** `e89b67dddcf021400e434de6e0ca67b41d0ac083`
+
+## Closed
+
+Step 1 asks for the yes and commits `.gitignore`; it names no heading. The new test failed on the old code.
