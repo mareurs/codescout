@@ -33,7 +33,14 @@ After a release build, each open Claude Code session keeps the old server until 
 - After the load the launcher held 10 MB of memory of its own (`RssAnon`); its `VmRSS`, which counts the pages of the program too, was 45 to 57 MB.
 - A guide of the session that was delivered before a swap was not sent again.
 
-**Not shown:** the launcher in an interactive session; whether new server `instructions` reach a running session (assume not); the memory of a release build.
+**Shown for B by hand, in interactive Claude Code 2.1.358 sessions** (debug build, private program path and state folder, 2026-12-26):
+
+- One session, with `codescout release take`: the new server was up 1 s later and answered the next call, with the line of section 5. The call after that did not have the line.
+- The same session, a second release with no `take`: it changed by itself after the 120 s of quiet, and the line came once.
+- Two sessions at once, with no `take`: each changed by itself, under its own launcher, and got the line once.
+- The old server was gone a minute after the change, and no process was left after the sessions ended. Each launcher held 1 to 7 MB of its own memory and had one thread.
+
+**Not shown:** whether new server `instructions` reach a running session (assume not); the memory of a release build; macOS.
 
 ## Design
 
