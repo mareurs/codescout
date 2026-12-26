@@ -30,6 +30,7 @@ use super::anchor_cache::{
 };
 
 use crate::librarian::identity::key::{key_of, Key};
+use crate::librarian::kg::ontology::{classify_relation_label, RelationDirection};
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::anchor::document::read_doc_anchors;
 use crate::librarian::lifecycle::anchor::{hash_text, Anchor, AnchorTarget, Source};
@@ -487,6 +488,155 @@ pub fn load_all_decision_boxes(graph: &RepoGraph) -> anyhow::Result<DocSet> {
         .collect();
     let dirs: Vec<String> = dirs.into_iter().collect();
     load_for_box_in(graph, listed, &dirs)
+}
+
+/// Failure modes of [`load_for_entry_from_conn`]: SQLite errors let the caller fall back to the
+/// full `RepoGraph`, whereas an unreadable tracker file produces an empty `suspect` list matching
+/// `load_for_box`.
+#[derive(Debug)]
+pub enum EntryLoadError {
+    Sql(rusqlite::Error),
+    Io(anyhow::Error),
+}
+
+fn forward_foundation_targets(doc: &Doc) -> Vec<&Key> {
+    let empty_custom = BTreeSet::new();
+    doc.relations
+        .iter()
+        .filter_map(|r| {
+            let target = local_target(r).filter(|k| **k != doc.key)?;
+            let res = classify_relation_label(&r.label, &empty_custom)?;
+            (res.direction == RelationDirection::Forward
+                && matches!(res.canonical_rel.as_str(), "rests_on" | "implements"))
+            .then_some(target)
+        })
+        .collect()
+}
+
+/// Load ONLY the single entry `rel_path` and its transitive `rests_on` / `implements` foundation
+/// closure (including inverse `Supports` / `Implemented by` edges) using an open `derived.db`
+/// connection, without listing all repository markdown or parsing the rest of the entry's box.
+/// Every file read still goes through [`Loader`] (`read_door`).
+pub fn load_for_entry_from_conn(
+    root: &Path,
+    conn: &rusqlite::Connection,
+    rel_path: &str,
+) -> Result<DocSet, EntryLoadError> {
+    let mut loader = Loader::new(root);
+    loader.load([rel_path]).map_err(EntryLoadError::Io)?;
+
+    // Single scan of `document` keys + `skipped` paths so resolving cited keys never triggers
+    // per-key full table scans on `document`.
+    let mut paths_by_key: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    {
+        let mut stmt = conn
+            .prepare_cached("SELECT \"key\", rel_path FROM document WHERE \"key\" IS NOT NULL")
+            .map_err(EntryLoadError::Sql)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(EntryLoadError::Sql)?;
+        for row in rows {
+            let (key, path) = row.map_err(EntryLoadError::Sql)?;
+            paths_by_key.entry(key).or_default().push(path);
+        }
+    }
+    let skipped_paths: Vec<String> = conn
+        .prepare_cached("SELECT rel_path FROM skipped")
+        .map_err(EntryLoadError::Sql)?
+        .query_map([], |r| r.get(0))
+        .map_err(EntryLoadError::Sql)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(EntryLoadError::Sql)?;
+    for sp in skipped_paths {
+        if let Ok(k) = key_of(&sp) {
+            paths_by_key
+                .entry(k.as_str().to_owned())
+                .or_default()
+                .push(sp);
+        }
+    }
+
+    // Inverse foundation edges (`Supports`, `Implemented by`) across the checkout: small set,
+    // queried once instead of loading the entire collection or scanning all markdown files.
+    let inverse_foundation: Vec<(String, String)> = conn
+        .prepare_cached(
+            "SELECT DISTINCT src_rel_path, COALESCE(dst_key, target_key) AS target \
+             FROM edge \
+             WHERE origin IN ('body_rel', 'frontmatter_ref') AND kind != 'malformed' \
+               AND (dst_key IS NOT NULL OR (target_key IS NOT NULL AND target_repo IS NULL)) \
+               AND direction = 'inverse' \
+               AND canonical_rel IN ('rests_on', 'implements')",
+        )
+        .map_err(EntryLoadError::Sql)?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(EntryLoadError::Sql)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(EntryLoadError::Sql)?;
+
+    let mut index_paths: BTreeSet<String> = BTreeSet::new();
+    index_paths.insert(rel_path.to_owned());
+    let mut resolved_keys: BTreeSet<String> = BTreeSet::new();
+
+    loop {
+        let mut keys_to_resolve: BTreeSet<String> = BTreeSet::new();
+        for doc in loader.docs.values() {
+            keys_to_resolve.insert(doc.key.as_str().to_owned());
+            for target in forward_foundation_targets(doc) {
+                keys_to_resolve.insert(target.as_str().to_owned());
+            }
+        }
+        for k in keys_to_resolve {
+            if resolved_keys.insert(k.clone()) {
+                if let Some(paths) = paths_by_key.get(&k) {
+                    index_paths.extend(paths.iter().cloned());
+                }
+            }
+        }
+
+        let index = KeyIndex::from_paths(
+            index_paths
+                .iter()
+                .filter(|p| !loader.missing.contains(*p))
+                .cloned(),
+        );
+        let loaded_keys: BTreeSet<&str> = loader.docs.values().map(|d| d.key.as_str()).collect();
+
+        let mut next: BTreeSet<String> = BTreeSet::new();
+        for doc in loader.docs.values() {
+            for target in forward_foundation_targets(doc) {
+                if let Resolution::One(p) = index.resolve(target) {
+                    if !loader.seen.contains(p) {
+                        next.insert(p.to_owned());
+                    }
+                }
+            }
+        }
+        for (src, target) in &inverse_foundation {
+            if loaded_keys.contains(target.as_str()) && !loader.seen.contains(src.as_str()) {
+                next.insert(src.clone());
+                index_paths.insert(src.clone());
+            }
+        }
+
+        if next.is_empty() {
+            break;
+        }
+        loader
+            .load(next.iter().map(String::as_str))
+            .map_err(EntryLoadError::Io)?;
+    }
+
+    let index = KeyIndex::from_paths(
+        index_paths
+            .iter()
+            .filter(|p| !loader.missing.contains(*p))
+            .cloned(),
+    );
+    Ok(DocSet {
+        docs: loader.docs,
+        index,
+        unreadable: loader.unreadable,
+    })
 }
 
 /// What an anchor's target hashes to in the working tree.
