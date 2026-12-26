@@ -1,16 +1,17 @@
 ---
 kind: entry
-status: open
+status: taken
 title: Box JSON answers leave out unparsed or unreadable entries and collections without saying so
+anchors:
+- src/cli/boxes/timeline.rs#decisions_json sha256:febe3bba6f08f62bf85b25ed8f7bd247c4c3ba575ae700fb444017d12fbf81a6
+- src/cli/boxes/timeline.rs#timeline_json sha256:d8fdd0cc2fdecd5675cea5c4953076a56b54a34d385daeb605d729b2844ac64f
 created: 2026-12-26
 entry_kind: bug
 log:
 - '2026-12-26 open created codescout:7c91c80f-2c6d-4ad2-9539-6483942a3c02'
+- '2026-12-26 open -> taken codescout:d232d37f-fb13-4d7f-9929-f42d7324dd25'
 severity: med
 status_since: 2026-12-26
-anchors:
-- src/cli/boxes/timeline.rs#decisions_json sha256:febe3bba6f08f62bf85b25ed8f7bd247c4c3ba575ae700fb444017d12fbf81a6
-- src/cli/boxes/timeline.rs#timeline_json sha256:d8fdd0cc2fdecd5675cea5c4953076a56b54a34d385daeb605d729b2844ac64f
 ---
 
 **Summary:** Three JSON read answers leave out what codescout could not load, and nothing in the answer says so. A consumer cannot tell "nothing is there" from "something was not read". `box <address> list --json` does say it, in `unparsed` and `unread`.
