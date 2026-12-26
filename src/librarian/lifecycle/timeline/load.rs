@@ -17,14 +17,20 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use anyhow::{anyhow, bail};
 use chrono::NaiveDate;
 
+use super::anchor_cache::{
+    default_cache_path, target_cache_key, AnchorHashCache, CachedCut, FileStamp, StampLookup,
+};
+
 use crate::librarian::identity::key::{key_of, Key};
+use crate::librarian::kg::ontology::{classify_relation_label, RelationDirection};
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::anchor::document::read_doc_anchors;
 use crate::librarian::lifecycle::anchor::{hash_text, Anchor, AnchorTarget, Source};
@@ -484,6 +490,155 @@ pub fn load_all_decision_boxes(graph: &RepoGraph) -> anyhow::Result<DocSet> {
     load_for_box_in(graph, listed, &dirs)
 }
 
+/// Failure modes of [`load_for_entry_from_conn`]: SQLite errors let the caller fall back to the
+/// full `RepoGraph`, whereas an unreadable tracker file produces an empty `suspect` list matching
+/// `load_for_box`.
+#[derive(Debug)]
+pub enum EntryLoadError {
+    Sql(rusqlite::Error),
+    Io(anyhow::Error),
+}
+
+fn forward_foundation_targets(doc: &Doc) -> Vec<&Key> {
+    let empty_custom = BTreeSet::new();
+    doc.relations
+        .iter()
+        .filter_map(|r| {
+            let target = local_target(r).filter(|k| **k != doc.key)?;
+            let res = classify_relation_label(&r.label, &empty_custom)?;
+            (res.direction == RelationDirection::Forward
+                && matches!(res.canonical_rel.as_str(), "rests_on" | "implements"))
+            .then_some(target)
+        })
+        .collect()
+}
+
+/// Load ONLY the single entry `rel_path` and its transitive `rests_on` / `implements` foundation
+/// closure (including inverse `Supports` / `Implemented by` edges) using an open `derived.db`
+/// connection, without listing all repository markdown or parsing the rest of the entry's box.
+/// Every file read still goes through [`Loader`] (`read_door`).
+pub fn load_for_entry_from_conn(
+    root: &Path,
+    conn: &rusqlite::Connection,
+    rel_path: &str,
+) -> Result<DocSet, EntryLoadError> {
+    let mut loader = Loader::new(root);
+    loader.load([rel_path]).map_err(EntryLoadError::Io)?;
+
+    // Single scan of `document` keys + `skipped` paths so resolving cited keys never triggers
+    // per-key full table scans on `document`.
+    let mut paths_by_key: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    {
+        let mut stmt = conn
+            .prepare_cached("SELECT \"key\", rel_path FROM document WHERE \"key\" IS NOT NULL")
+            .map_err(EntryLoadError::Sql)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(EntryLoadError::Sql)?;
+        for row in rows {
+            let (key, path) = row.map_err(EntryLoadError::Sql)?;
+            paths_by_key.entry(key).or_default().push(path);
+        }
+    }
+    let skipped_paths: Vec<String> = conn
+        .prepare_cached("SELECT rel_path FROM skipped")
+        .map_err(EntryLoadError::Sql)?
+        .query_map([], |r| r.get(0))
+        .map_err(EntryLoadError::Sql)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(EntryLoadError::Sql)?;
+    for sp in skipped_paths {
+        if let Ok(k) = key_of(&sp) {
+            paths_by_key
+                .entry(k.as_str().to_owned())
+                .or_default()
+                .push(sp);
+        }
+    }
+
+    // Inverse foundation edges (`Supports`, `Implemented by`) across the checkout: small set,
+    // queried once instead of loading the entire collection or scanning all markdown files.
+    let inverse_foundation: Vec<(String, String)> = conn
+        .prepare_cached(
+            "SELECT DISTINCT src_rel_path, COALESCE(dst_key, target_key) AS target \
+             FROM edge \
+             WHERE origin IN ('body_rel', 'frontmatter_ref') AND kind != 'malformed' \
+               AND (dst_key IS NOT NULL OR (target_key IS NOT NULL AND target_repo IS NULL)) \
+               AND direction = 'inverse' \
+               AND canonical_rel IN ('rests_on', 'implements')",
+        )
+        .map_err(EntryLoadError::Sql)?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(EntryLoadError::Sql)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(EntryLoadError::Sql)?;
+
+    let mut index_paths: BTreeSet<String> = BTreeSet::new();
+    index_paths.insert(rel_path.to_owned());
+    let mut resolved_keys: BTreeSet<String> = BTreeSet::new();
+
+    loop {
+        let mut keys_to_resolve: BTreeSet<String> = BTreeSet::new();
+        for doc in loader.docs.values() {
+            keys_to_resolve.insert(doc.key.as_str().to_owned());
+            for target in forward_foundation_targets(doc) {
+                keys_to_resolve.insert(target.as_str().to_owned());
+            }
+        }
+        for k in keys_to_resolve {
+            if resolved_keys.insert(k.clone()) {
+                if let Some(paths) = paths_by_key.get(&k) {
+                    index_paths.extend(paths.iter().cloned());
+                }
+            }
+        }
+
+        let index = KeyIndex::from_paths(
+            index_paths
+                .iter()
+                .filter(|p| !loader.missing.contains(*p))
+                .cloned(),
+        );
+        let loaded_keys: BTreeSet<&str> = loader.docs.values().map(|d| d.key.as_str()).collect();
+
+        let mut next: BTreeSet<String> = BTreeSet::new();
+        for doc in loader.docs.values() {
+            for target in forward_foundation_targets(doc) {
+                if let Resolution::One(p) = index.resolve(target) {
+                    if !loader.seen.contains(p) {
+                        next.insert(p.to_owned());
+                    }
+                }
+            }
+        }
+        for (src, target) in &inverse_foundation {
+            if loaded_keys.contains(target.as_str()) && !loader.seen.contains(src.as_str()) {
+                next.insert(src.clone());
+                index_paths.insert(src.clone());
+            }
+        }
+
+        if next.is_empty() {
+            break;
+        }
+        loader
+            .load(next.iter().map(String::as_str))
+            .map_err(EntryLoadError::Io)?;
+    }
+
+    let index = KeyIndex::from_paths(
+        index_paths
+            .iter()
+            .filter(|p| !loader.missing.contains(*p))
+            .cloned(),
+    );
+    Ok(DocSet {
+        docs: loader.docs,
+        index,
+        unreadable: loader.unreadable,
+    })
+}
+
 /// What an anchor's target hashes to in the working tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnchorState {
@@ -518,15 +673,28 @@ fn uncommitted_files(root: &Path) -> BTreeSet<String> {
     }
 }
 
+#[derive(Clone)]
+struct LoadedFile {
+    source: Rc<Source>,
+    stamp: Option<FileStamp>,
+}
+
 /// [`hash_in_worktree`] for many targets of one judgement: the read door is opened once, and each
 /// file is read and parsed once however many targets cut text out of it. The files are read as
 /// they are on disk when first asked for; a hasher is for one judgement, not a long-lived cache.
+///
+/// Unchanged regular files may reuse cut hashes from the per-checkout resident anchor cache after
+/// passing `stat`, the racy-file guard, and `ReadDoor::refusal`.
 pub struct WorktreeHasher<'r> {
     root: &'r Path,
     loader: Loader<'r>,
-    files: RefCell<BTreeMap<String, Result<Rc<Source>, AnchorState>>>,
+    files: RefCell<BTreeMap<String, Result<LoadedFile, AnchorState>>>,
     /// The files that differ from `HEAD`, asked of git once, at the first hash.
     uncommitted: OnceCell<BTreeSet<String>>,
+    /// Files already cleared by `ReadDoor::refusal` for this hasher's cache hits.
+    door_ok: RefCell<BTreeSet<String>>,
+    cache_path: Option<PathBuf>,
+    cache: RefCell<Option<AnchorHashCache>>,
 }
 
 impl<'r> WorktreeHasher<'r> {
@@ -536,23 +704,115 @@ impl<'r> WorktreeHasher<'r> {
             loader: Loader::new(root),
             files: RefCell::new(BTreeMap::new()),
             uncommitted: OnceCell::new(),
+            door_ok: RefCell::new(BTreeSet::new()),
+            cache_path: default_cache_path(root),
+            cache: RefCell::new(None),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_cache_path(root: &'r Path, cache_path: PathBuf) -> WorktreeHasher<'r> {
+        WorktreeHasher {
+            root,
+            loader: Loader::new(root),
+            files: RefCell::new(BTreeMap::new()),
+            uncommitted: OnceCell::new(),
+            door_ok: RefCell::new(BTreeSet::new()),
+            cache_path: Some(cache_path),
+            cache: RefCell::new(None),
         }
     }
 
     pub fn hash(&self, t: &AnchorTarget) -> AnchorState {
-        let file = self
-            .files
+        let path = t.path();
+        if let Some(file) = self.files.borrow().get(path).cloned() {
+            return self.hash_loaded(path, t, file);
+        }
+
+        let target_key = target_cache_key(t);
+        let stamp = if self.cache_path.is_some() {
+            match FileStamp::of_regular(&self.root.join(path)) {
+                StampLookup::Missing => {
+                    let gone = AnchorState::Gone("file is missing".to_string());
+                    self.files
+                        .borrow_mut()
+                        .insert(path.to_string(), Err(gone.clone()));
+                    return gone;
+                }
+                StampLookup::Regular(stamp) => Some(stamp),
+                StampLookup::Bypass => None,
+            }
+        } else {
+            None
+        };
+
+        if let Some(ref stamp) = stamp {
+            let cached = {
+                let mut slot = self.cache.borrow_mut();
+                let cache = slot.get_or_insert_with(|| {
+                    AnchorHashCache::load(self.cache_path.clone(), SystemTime::now())
+                });
+                cache.get(path, stamp, &target_key)
+            };
+            if let Some(cut) = cached {
+                if self.door_admits(path) {
+                    return self.state_of_cut(path, cut);
+                }
+            }
+        }
+
+        let file = self.read(path, stamp);
+        self.files
             .borrow_mut()
-            .entry(t.path().to_string())
-            .or_insert_with(|| self.read(t.path()))
-            .clone();
+            .insert(path.to_string(), file.clone());
+        self.hash_loaded(path, t, file)
+    }
+
+    fn hash_loaded(
+        &self,
+        path: &str,
+        t: &AnchorTarget,
+        file: Result<LoadedFile, AnchorState>,
+    ) -> AnchorState {
         match file {
-            Ok(source) => match source.cut(t) {
-                Ok(cut) if self.differs_from_head(t.path()) => AnchorState::Edited(hash_text(&cut)),
-                Ok(cut) => AnchorState::Hash(hash_text(&cut)),
-                Err(e) => AnchorState::Gone(e.to_string()),
-            },
+            Ok(loaded) => {
+                let cut = match loaded.source.cut(t) {
+                    Ok(text) => CachedCut::Hash(hash_text(&text)),
+                    Err(e) => CachedCut::Gone(e.to_string()),
+                };
+                if let Some(stamp) = loaded.stamp {
+                    let mut slot = self.cache.borrow_mut();
+                    let cache = slot.get_or_insert_with(|| {
+                        AnchorHashCache::load(self.cache_path.clone(), SystemTime::now())
+                    });
+                    cache.insert(path, stamp, target_cache_key(t), cut.clone());
+                }
+                self.state_of_cut(path, cut)
+            }
             Err(gone) => gone,
+        }
+    }
+
+    fn state_of_cut(&self, path: &str, cut: CachedCut) -> AnchorState {
+        match cut {
+            CachedCut::Hash(h) if self.differs_from_head(path) => AnchorState::Edited(h),
+            CachedCut::Hash(h) => AnchorState::Hash(h),
+            CachedCut::Gone(why) => AnchorState::Gone(why),
+        }
+    }
+
+    /// Whether `ReadDoor` admits `path` without reading its bytes. Memoized per file for this
+    /// hasher; a refusal returns `false` so the caller falls through to [`Self::read`] and emits
+    /// the exact door refusal message.
+    fn door_admits(&self, path: &str) -> bool {
+        if self.door_ok.borrow().contains(path) {
+            return true;
+        }
+        if self.loader.door.refusal(&self.root.join(path)).is_none() {
+            self.door_ok.borrow_mut().insert(path.to_string());
+            true
+        } else {
+            false
         }
     }
 
@@ -564,9 +824,12 @@ impl<'r> WorktreeHasher<'r> {
             .contains(path)
     }
 
-    fn read(&self, path: &str) -> Result<Rc<Source>, AnchorState> {
+    fn read(&self, path: &str, stamp: Option<FileStamp>) -> Result<LoadedFile, AnchorState> {
         match self.loader.door.text(&self.root.join(path)) {
-            Ok(text) => Ok(Rc::new(Source::new(&text))),
+            Ok(text) => Ok(LoadedFile {
+                source: Rc::new(Source::new(&text)),
+                stamp,
+            }),
             Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 Err(AnchorState::Gone("file is missing".to_string()))
             }
@@ -574,6 +837,14 @@ impl<'r> WorktreeHasher<'r> {
                 "file cannot be read: {}",
                 self.loader.reason(&e, path)
             ))),
+        }
+    }
+}
+
+impl Drop for WorktreeHasher<'_> {
+    fn drop(&mut self) {
+        if let Some(cache) = self.cache.get_mut().as_mut() {
+            cache.flush();
         }
     }
 }
@@ -1196,6 +1467,100 @@ mod tests {
             hash_in_worktree(r.root(), &bad),
             AnchorState::Gone(expected)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worktree_hasher_reuses_cached_hashes_and_invalidates_on_edit_delete_or_symlink() {
+        let r = Repo::new();
+        let src = "fn alpha() {\n    1\n}\n\nfn beta() {\n    2\n}\n";
+        r.track("src/x.rs", src);
+        r.git(&["commit", "-q", "-m", "init"]);
+
+        // Backdate mtime past the racy-file guard so the cache entry is eligible for hits.
+        let file_path = r.root().join("src/x.rs");
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&file_path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        let cache_dir = tempfile::tempdir().unwrap();
+        let cache_path = cache_dir.path().join("anchors.json");
+        let alpha = AnchorTarget::Symbol {
+            path: "src/x.rs".to_string(),
+            name_path: "alpha".to_string(),
+            scope: crate::librarian::lifecycle::anchor::AnchorScope::Full,
+        };
+        let expected_hash = hash_text(&target_text(src, &alpha).unwrap());
+
+        // Cold run: reads disk, populates cache on Drop.
+        {
+            let cold = WorktreeHasher::with_cache_path(r.root(), cache_path.clone());
+            assert_eq!(cold.hash(&alpha), AnchorState::Hash(expected_hash.clone()));
+            assert!(
+                cold.files.borrow().contains_key("src/x.rs"),
+                "cold run must read the file from disk"
+            );
+        }
+        assert!(
+            cache_path.exists(),
+            "cold run must persist the anchor cache"
+        );
+
+        // Warm run: serves from cache without reading src/x.rs into `self.files`.
+        {
+            let warm = WorktreeHasher::with_cache_path(r.root(), cache_path.clone());
+            assert_eq!(warm.hash(&alpha), AnchorState::Hash(expected_hash.clone()));
+            assert!(
+                warm.files.borrow().is_empty(),
+                "warm cache hit must not read or parse the source file"
+            );
+        }
+
+        // Editing the file invalidates the stamp and returns AnchorState::Edited(new_hash).
+        let edited_src = "fn alpha() {\n    999\n}\n\nfn beta() {\n    2\n}\n";
+        r.write("src/x.rs", edited_src);
+        let edited_hash = hash_text(&target_text(edited_src, &alpha).unwrap());
+        {
+            let after_edit = WorktreeHasher::with_cache_path(r.root(), cache_path.clone());
+            assert_eq!(
+                after_edit.hash(&alpha),
+                AnchorState::Edited(edited_hash.clone())
+            );
+        }
+
+        // Deleting the file reports Gone("file is missing") immediately.
+        std::fs::remove_file(&file_path).unwrap();
+        {
+            let after_delete = WorktreeHasher::with_cache_path(r.root(), cache_path.clone());
+            assert_eq!(
+                after_delete.hash(&alpha),
+                AnchorState::Gone("file is missing".to_string())
+            );
+        }
+
+        // Replacing the file with an escaping symlink must be refused by ReadDoor, never hit cache.
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.rs");
+        std::fs::write(&secret, src).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&secret)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        std::os::unix::fs::symlink(&secret, &file_path).unwrap();
+        {
+            let after_link = WorktreeHasher::with_cache_path(r.root(), cache_path);
+            let state = after_link.hash(&alpha);
+            assert!(
+                matches!(state, AnchorState::Gone(ref msg) if msg.starts_with("file cannot be read:")),
+                "escaping symlink must be refused by ReadDoor, got {state:?}"
+            );
+        }
     }
 
     /// An instrument, not a check: what the reader costs on this repository (run it in release).

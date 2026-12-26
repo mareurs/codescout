@@ -534,6 +534,117 @@ if { ((joint)) || ((all_contested)); } && [ -n "$index_ack" ]; then
     fi
 fi
 
+# What the recorder logged about the `-` rows, one bullet per distinct cause.
+explain_unrecorded() {
+    for _r in "${unrecorded_routes[@]-}"; do
+        case "$_r" in
+            unnamed)
+                echo "            • blanket add — the staging command did not NAME"
+                echo "              these paths: \`git add\` with -A, -u, \`.\`, a"
+                echo "              directory, \`--pathspec-from-file=-\`, or a patch"
+                echo "              carrying no default prefix."
+                echo "              THIS IS PROBABLY YOUR OWN STAGING, but it can also"
+                echo "              hold a peer's file that lay in that directory."
+                ;;
+            pre-staged)
+                echo "            • already staged when a later command ran — that"
+                echo "              command named other paths, so this pair's row was"
+                echo "              lost or never written and the recorder cannot"
+                echo "              attribute it. DO NOT read this one as yours: an"
+                echo "              unclaimed pre-existing pair is frequently a peer's."
+                echo "              Ask, and commit by pathspec meanwhile."
+                ;;
+            not-staging)
+                echo "            • not a staging command — the index write came from"
+                echo "              an unreadable or unrecognised parent, so nothing"
+                echo "              could be claimed. Ask before assuming it is yours."
+                ;;
+            id-unset)
+                echo "            • no session id — whoever staged these had no"
+                echo "              usable session identity (no Claude or Codex id,"
+                echo "              or the two conflicted), so there was none to"
+                echo "              record. A terminal commit is the usual cause."
+                ;;
+            pre-route)
+                echo "            • route not recorded — these rows predate route"
+                echo "              logging, so the branch is genuinely unknown here."
+                echo "              Find the owner by asking, not by assuming."
+                ;;
+            *)
+                echo "            • $_r"
+                ;;
+        esac
+    done
+    echo "          IF YOU STAGED THIS HUNK YOURSELF with \`git update-index --cacheinfo\`"
+    echo "          or \`git add -p\` (a split of a file a peer is also editing), the"
+    echo "          recorder does not see those as staging and stamps the row \`-\`, so"
+    echo "          none of the causes above is the fix, and re-adding the same content"
+    echo "          does not claim the row. Stage the snapshot with a real \`git add\`"
+    echo "          from a scratch work tree: docs/conventions/shared-checkout-commit-sequence.md"
+    echo "          § A hunk the recorder can attribute."
+    echo "          Unknown ownership stays deliberate: it over-refuses, where"
+    echo "          claiming would have gone silent."
+}
+
+# How to put an unattributed path on the record, and what to do with one that is not yours.
+# The file is never filled in: a pathspec can be a directory, and an unattributed path below it
+# can be a peer's, so a filled-in command would claim that peer's work.
+explain_restage() {
+    echo "For each UNATTRIBUTED path YOU wrote, record it under your session, from the repository root:"
+    echo
+    echo "    git reset -q -- <file> && git add -- <file>"
+    echo
+    echo "The reset comes first: a repeat add of identical content records nothing. The add stages the"
+    echo "whole file, so read \`git diff HEAD -- <file>\` first. To untrack a file, use"
+    echo "\`git rm --cached -- <file>\` in place of the add."
+    echo
+    echo "Do NOT record a path you did not write: that files a peer's work as yours. Leave it out and"
+    echo "ask its writer (bundled/file-provenance.py <path>, scripts/peer-sessions.sh). Do NOT"
+    echo "\`git checkout\` or \`git stash\` it: uncommitted work is nowhere else, and that destroys it."
+}
+
+# UNATTRIBUTED ONLY: every contested path has owner `-`. The refusal stands (an unknown owner can
+# be a peer), but no other session is named, so the capture text below would be false here: it
+# said "another session wrote" and prefilled `CODESCOUT_INDEX_ACK="-"`, which the ack loop above
+# rejects. 97 of the 187 refusals in the transcripts of 2026-10-31 to 2026-12-25 were this shape.
+# The repair stands before the causes, because callers cut a refusal with `head`.
+has_dash=0
+case " ${foreign_owners[*]-} " in *" - "*) has_dash=1 ;; esac
+if ((has_dash)) && ((${#foreign_owners[@]} == 1)); then
+    {
+        echo
+        echo "Refusing this commit: no session is recorded for the content at these paths."
+        echo
+        echo "  UNATTRIBUTED:"
+        printf '      %s\n' "${theirs[@]}"
+        echo
+        explain_restage
+        echo
+        if ((joint)); then
+            echo "These paths are halves of renames. Commit both halves of a rename in one commit, or the"
+            echo "old path stays in HEAD beside the new one. The halves that are already yours:"
+            printf '      %s\n' "${mine[@]}"
+        elif ((${#mine[@]})); then
+            echo "Then commit your own paths by file name. These are already yours:"
+            echo
+            echo "    git commit -- ${mine[*]}"
+        else
+            echo "Then commit your own paths by file name: git commit -- <your files>"
+        fi
+        echo
+        echo "If a file also holds a peer's UNSTAGED edit, commit only what you staged:"
+        echo "scripts/commit-mine.sh -m \"...\""
+        echo "CODESCOUT_INDEX_ACK cannot clear this: it must name a session, and none is recorded."
+        echo "\`--no-verify\` also works and is the wrong habit."
+        echo
+        echo "Why no session is recorded:"
+        explain_unrecorded
+        _tail="$(dirname "$0")/commit-sequence-tail.txt"
+        [ -r "$_tail" ] && { echo; cat "$_tail"; }
+    } >&2
+    exit 1
+fi
+
 {
     echo
     if ((joint)); then
@@ -572,29 +683,34 @@ fi
         else
             echo "Every path you named is contested, so there is nothing to narrow to."
             echo
-            echo "THAT IS NOT A DEAD END, and until 2026-09-16 this is where the text stopped."
-            echo "You named only their paths, so there is no smaller commit to make -- which is"
-            echo "exactly the state the ack exists for. Two steps, both yours, neither waiting"
-            echo "on them:"
-            echo
-            echo "  1. TELL them you are committing it. They cannot see this refusal."
-            echo "     Addresses: /codescout-companion:reaching-peer-sessions"
-            echo
-            echo "  2. Re-run with their session id named:"
-            echo
-            printf '    CODESCOUT_INDEX_ACK="%s" git commit -- <the same paths>\n' "$(IFS=,; echo "${foreign_owners[*]}")"
-            echo
-            echo "     and put these in the FINAL PARAGRAPH of the message, beside any other"
-            echo "     trailers. git parses ONLY the last paragraph as trailers, so one placed"
-            echo "     above an existing block is readable prose and invisible to every query:"
-            echo
-            for _o in "${foreign_owners[@]}"; do
-                echo "         Co-Authored-Session-Id: $_o"
-            done
-            echo
-            echo "The ack does not make the attribution correct -- it makes it RECORDED, which"
-            echo "\`--no-verify\` does not. It carries YOUR operator's decision about their"
-            echo "content and says nothing for their operator, who has not been asked."
+            if ((has_dash)); then
+                echo "Some of them have no recorded session, and an ack cannot name those. Their repair"
+                echo "is under \"Staged by\" below."
+            else
+                echo "THAT IS NOT A DEAD END, and until 2026-09-16 this is where the text stopped."
+                echo "You named only their paths, so there is no smaller commit to make -- which is"
+                echo "exactly the state the ack exists for. Two steps, both yours, neither waiting"
+                echo "on them:"
+                echo
+                echo "  1. TELL them you are committing it. They cannot see this refusal."
+                echo "     Addresses: /codescout-companion:reaching-peer-sessions"
+                echo
+                echo "  2. Re-run with their session id named:"
+                echo
+                printf '    CODESCOUT_INDEX_ACK="%s" git commit -- <the same paths>\n' "$(IFS=,; echo "${foreign_owners[*]}")"
+                echo
+                echo "     and put these in the FINAL PARAGRAPH of the message, beside any other"
+                echo "     trailers. git parses ONLY the last paragraph as trailers, so one placed"
+                echo "     above an existing block is readable prose and invisible to every query:"
+                echo
+                for _o in "${foreign_owners[@]}"; do
+                    echo "         Co-Authored-Session-Id: $_o"
+                done
+                echo
+                echo "The ack does not make the attribution correct -- it makes it RECORDED, which"
+                echo "\`--no-verify\` does not. It carries YOUR operator's decision about their"
+                echo "content and says nothing for their operator, who has not been asked."
+            fi
         fi
         echo
         if ((joint)); then
@@ -643,7 +759,7 @@ fi
         echo "would take their work out of the index seconds before they commit it."
     fi
     echo
-    if ((joint)); then
+    if ((joint)) && ((!has_dash)); then
         echo
         echo "WHAT TO DO INSTEAD, and both steps are yours — neither waits on them:"
         echo
@@ -692,63 +808,10 @@ fi
         if [ "$owner" = "-" ]; then
             echo "      (unrecorded) — no session id is on these rows. What the recorder"
             echo "          logged about why, one line per distinct cause:"
-            for _r in "${unrecorded_routes[@]-}"; do
-                case "$_r" in
-                    unnamed)
-                        echo "            • blanket add — the staging command did not NAME"
-                        echo "              these paths: \`git add\` with -A, -u, \`.\`, a"
-                        echo "              directory, \`--pathspec-from-file=-\`, or a patch"
-                        echo "              carrying no default prefix."
-                        echo "              THIS IS PROBABLY YOUR OWN STAGING, and it is the"
-                        echo "              case this guard exists for — a blanket add followed"
-                        echo "              by a bare commit is exactly how a peer's work gets"
-                        echo "              filed under your message. To make a path yours on"
-                        echo "              the record: a plain re-add of content already staged"
-                        echo "              records nothing, so unstage it first"
-                        echo "              (\`git reset -q -- <path>\`: index only, the file stays),"
-                        echo "              then \`git add -- <path>\`. Only for paths YOU wrote:"
-                        echo "              re-staging a peer's path makes it yours by the"
-                        echo "              recorder's rule, which is attribution by stager, not"
-                        echo "              approval. If unsure whose it is, commit by pathspec."
-                        ;;
-                    pre-staged)
-                        echo "            • already staged when a later command ran — that"
-                        echo "              command named other paths, so this pair's row was"
-                        echo "              lost or never written and the recorder cannot"
-                        echo "              attribute it. DO NOT read this one as yours: an"
-                        echo "              unclaimed pre-existing pair is frequently a peer's."
-                        echo "              Ask, and commit by pathspec meanwhile."
-                        ;;
-                    not-staging)
-                        echo "            • not a staging command — the index write came from"
-                        echo "              an unreadable or unrecognised parent, so nothing"
-                        echo "              could be claimed. Ask before assuming it is yours."
-                        ;;
-                    id-unset)
-                        echo "            • no session id — whoever staged these had no"
-                        echo "              usable session identity (no Claude or Codex id,"
-                        echo "              or the two conflicted), so there was none to"
-                        echo "              record. A terminal commit is the usual cause."
-                        ;;
-                    pre-route)
-                        echo "            • route not recorded — these rows predate route"
-                        echo "              logging, so the branch is genuinely unknown here."
-                        echo "              Find the owner by asking, not by assuming."
-                        ;;
-                    *)
-                        echo "            • $_r"
-                        ;;
-                esac
-            done
-            echo "          IF YOU STAGED THIS HUNK YOURSELF with \`git update-index --cacheinfo\`"
-            echo "          or \`git add -p\` (a split of a file a peer is also editing), the"
-            echo "          recorder does not see those as staging and stamps the row \`-\`, so"
-            echo "          none of the causes above is the fix, and re-adding the same content"
-            echo "          does not claim the row. Stage the snapshot with a real \`git add\`"
-            echo "          from a scratch work tree: docs/conventions/shared-checkout-commit-sequence.md"
-            echo "          § A hunk the recorder can attribute."
-            echo "          Unknown ownership stays deliberate: it over-refuses, where"
-            echo "          claiming would have gone silent."
+            explain_unrecorded
+            echo
+            explain_restage
+            echo
             continue
         fi
         info="$(resolve_session "$owner")"

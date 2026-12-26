@@ -26,10 +26,14 @@ anchors:
 
 **Consequences:** Now easier: a branch merges without the disk and CPU of a full gate. Now harder: a red gate points at every branch merged since the last green run, not at one, and the remedy is a fix on `experiments` or a revert of the branch that caused it; a branch's commits in `experiments` may carry no gate run until the next release; the record of green runs is per machine, so a green run on another machine, with the log off, or killed before its summary leaves no line.
 
-**What watches it:** `rb.sh` reads the last green gate run from the pool log (`python3 -I scripts/gate_runs.py --last-green`: a full run, every lane at exit 0, a clean tracked tree) and compares that commit with `HEAD` on `src`, `crates`, `Cargo.toml` and `Cargo.lock` (`warn_ungated_rust`). If Rust changed, or no green run is on record, it warns and names the files. It never refuses, because a refusal would block a rebuild on a machine that cannot run the gate. Not watched: a change to scripts, tests or documents only, which a Rust test can still read (`b63b83109`).
+**What watches it:** `rb.sh` reads the last green gate run from the pool log (`python3 -I scripts/gate_runs.py --last-green`: a full run, every lane at exit 0, a clean tracked tree) and compares that commit with `HEAD` on `src`, `crates`, `Cargo.toml` and `Cargo.lock` (`warn_ungated_rust`). If Rust changed, or no green run is on record, it warns and names the files. It never refuses, because a refusal would block a rebuild on a machine that cannot run the gate. **Amended 2026-12-26 (operator):** `gate.sh` refuses, before any lane, in a linked worktree that has a commit outside `experiments` or a changed tracked file; `CODESCOUT_GATE_BRANCH=1` runs it anyway. A clean worktree with no commit of its own may gate. Reason: 10 of the 13 gates that ran in linked worktrees from 2026-12-20 to 2026-12-25 were on a branch's own work. Not watched: gates in the main checkout (13 of 26 in those days), and a change to scripts, tests or documents only, which a Rust test can still read (`b63b83109`).
 
 **Change scenarios absorbed:** none recorded.
 
 **Revisit-when:** the host has the disk and CPU headroom for per-branch gates again, or release gates catch regressions that cost more to bisect across merged branches than per-branch gating.
 
 **What ends with the replaced entry:** it counted the reds of integration gates, to decide after ten integrations or 30 days (2026-12-21) whether to keep one gate per branch. No gate runs per branch now, so that count has nothing more to count. Its measurements up to 2026-11-23 stay in the entry.
+
+## Relations
+
+**Relates to:** [[mcp-binary-symlink]]

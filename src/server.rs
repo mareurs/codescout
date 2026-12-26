@@ -7943,25 +7943,11 @@ mod tests {
         );
     }
 
-    /// Every tool name this project has retired, with why — the single source of
-    /// truth for both tests that care about dead names.
-    ///
-    /// **Why it is shared rather than restated.** Two hand-maintained copies of
-    /// this list already existed and had drifted apart:
-    /// `the_registry_is_exactly_the_post_collapse_surface` held the six names the
-    /// 2026-09-02 collapse retired, while `companion_surfaces_reference_only_real_tools`
-    /// held five *older* ones and none of the six. So the companion gate would pass
-    /// a hook that told the model to call `read_markdown`, which is exactly what it
-    /// existed to prevent and exactly what shipped
-    /// (docs/issues/2026-09-04-companion-tool-name-gate-skips-every-mjs-hook.md).
-    /// Retiring a tool is now one edit here, and both directions — "must not be
-    /// registered" and "must not be named in companion text" — follow from it.
-    ///
-    /// The two lists were *both* correct for their own author's moment, which is
-    /// the tell for this class: neither is stale in isolation, and only their
-    /// union is the real population.
-    /// `(name, note, how the name is matched)`: see [`RetiredMatch`].
-    const RETIRED_TOOL_NAMES: &[(&str, &str, RetiredMatch)] = &[
+    /// `(name, note)` of every tool name this project has retired: the one table that the tests
+    /// about dead names read. Retiring a tool is one edit here. The texts of the companion
+    /// plugins are checked in their own repository: `scripts/check-codescout-surface.py` of
+    /// claude-plugins, which `scripts/rb.sh` runs on the binary it has built.
+    const RETIRED_TOOL_NAMES: &[(&str, &str)] = &[
         // Pre-collapse consolidations. `edit_lines` and `create_or_update_file`
         // have no individually-documented successor in-tree — recorded in
         // `codescout-usage-frictions` only as nonexistent handles still being
@@ -7969,27 +7955,22 @@ mod tests {
         (
             "replace_symbol",
             "consolidated into `edit_code`",
-            RetiredMatch::Word,
         ),
         (
             "insert_code",
             "consolidated into `edit_code`",
-            RetiredMatch::Word,
         ),
         (
             "remove_symbol",
             "consolidated into `edit_code`",
-            RetiredMatch::Word,
         ),
         (
             "edit_lines",
             "retired; use the live write-tool surface",
-            RetiredMatch::Word,
         ),
         (
             "create_or_update_file",
             "retired; use `create_file` / `edit_file`",
-            RetiredMatch::Word,
         ),
         // The 2026-09-02 tool-surface collapse: five folded into `doc`, two
         // markdown tools folded into `read_file`/`edit_file`. No alias shim by
@@ -7998,38 +7979,31 @@ mod tests {
         (
             "artifact",
             "renamed to `doc` (2026-09-02 collapse)",
-            RetiredMatch::Delimited,
         ),
         (
             "artifact_event",
             "folded into `doc(action=event_create|event_list)` (2026-09-02)",
-            RetiredMatch::Word,
         ),
         (
             "artifact_augment",
             "folded into `doc(action=augment)` (2026-09-02)",
-            RetiredMatch::Word,
         ),
         (
             "artifact_refresh",
             "folded into `doc` (2026-09-02)",
-            RetiredMatch::Word,
         ),
         (
             "read_markdown",
             "folded into `read_file` (2026-09-02)",
-            RetiredMatch::Word,
         ),
         (
             "edit_markdown",
             "folded into `edit_file` (2026-09-02)",
-            RetiredMatch::Word,
         ),
         // No alias shim by design: a call returns the MCP unknown-tool error.
         (
             "approve_write",
             "replaced by the `@ack_*` handle a write tool answers with",
-            RetiredMatch::Word,
         ),
         // Both are words that hook code also uses as identifiers, file names, an argv entry
         // (`codescout index` is the live shell command) and an observed-name list, so only
@@ -8037,485 +8011,18 @@ mod tests {
         (
             "index",
             "replaced by the shell command `codescout index`",
-            RetiredMatch::CallForm,
         ),
         (
             "onboarding",
             "replaced by the shell command `codescout onboard`",
-            RetiredMatch::CallForm,
         ),
         // observation-contract.mjs keeps the name in its observed-name list: that list validates
         // events recorded before the removal, so only a call form or a matcher alternation counts.
         (
             "call_graph",
             "removed; `references` lists the call sites and `grep(pattern, whole_word=true)` confirms them",
-            RetiredMatch::CallForm,
         ),
     ];
-
-    /// How [`retired_name_regex`] matches one [`RETIRED_TOOL_NAMES`] entry.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum RetiredMatch {
-        /// A bare word (`\bname\b`). It catches un-delimited drift such as
-        /// `read_markdown/edit_markdown` in a bullet list.
-        Word,
-        /// A name that is also an ordinary noun in prose (`artifact`, "a librarian-managed
-        /// artifact"): it matches only next to a backtick, quote, `|`, `_` or `(`, or after
-        /// `codescout `. Prose that uses the noun with no delimiter, or as a verb-object, is
-        /// not caught; that is the price of not redding the build on the word, and it holds
-        /// because every mechanical reference (an argv entry, a matcher alternation, a call
-        /// form, a backticked mention) carries a delimiter by construction.
-        Delimited,
-        /// A name that hook code also uses as an identifier part (`auto_index`), in a file
-        /// name (`'index-state.json'`), as a live argv entry (`['index', …]`) or in an
-        /// observed-name list (`"onboarding",`): only a tool reference counts — the call
-        /// form `name(`, a backticked `` `name` ``, a member of a regex alternation
-        /// (`(a|name)`), and `codescout name` unless `name` is the live command `index`.
-        /// `mcp__codescout__name` is the positive check's job.
-        CallForm,
-    }
-
-    /// The pattern `companion_surfaces_reference_only_real_tools` reads a codescout tool
-    /// name with: `mcp__codescout__<name>` or `mcp__codescout__(<a>|<b>)`. The group starts
-    /// with a letter, so a prefix alternation such as `^(mcp__codescout__|codescout[-/_])`
-    /// captures nothing: `|codescout` there names a second prefix, not a tool. Shared with
-    /// the test that pins it, for the reason given on [`retired_name_regex`].
-    fn companion_tool_token_regex() -> regex::Regex {
-        regex::Regex::new(r"mcp__codescout__\(?([a-z][a-z_|]*)\)?").unwrap()
-    }
-
-    #[test]
-    fn companion_tool_token_regex_reads_tools_and_skips_a_prefix_alternation() {
-        let re = companion_tool_token_regex();
-        let names = |s: &str| -> Vec<String> {
-            re.captures_iter(s)
-                .flat_map(|c| {
-                    c[1].split('|')
-                        .filter(|n| !n.is_empty())
-                        .map(str::to_string)
-                        .collect::<Vec<_>>()
-                })
-                .collect()
-        };
-        assert_eq!(names("mcp__codescout__edit_code"), ["edit_code"]);
-        assert_eq!(
-            names("\"mcp__codescout__(edit_file|create_file)\""),
-            ["edit_file", "create_file"]
-        );
-        // The prefix alternations of observation-contract.mjs and scribe-nudge.mjs.
-        assert!(names("replace(/^(mcp__codescout__|codescout[-/_])/,'')").is_empty());
-        assert!(names("/^(mcp__codescout__|codescout[-/_])run_command$/").is_empty());
-    }
-
-    /// Build the match pattern for one [`RETIRED_TOOL_NAMES`] entry.
-    ///
-    /// Extracted so `companion_surfaces_reference_only_real_tools` and the test
-    /// that pins this behaviour share **one** implementation. A test asserting
-    /// about its own copy of this regex would be green whatever the gate does.
-    fn retired_name_regex(name: &str, how: RetiredMatch) -> regex::Regex {
-        let esc = regex::escape(name);
-        let cli = if name == "index" {
-            String::new()
-        } else {
-            format!(r"|codescout\s+{esc}\b")
-        };
-        let pattern = match how {
-            RetiredMatch::Word => format!(r"\b{esc}\b"),
-            // The trailing set omits `'`, which the leading set has. An apostrophe after
-            // the word is the English possessive ("this artifact's vectors"), not a
-            // delimiter — and nothing is lost, because every quoted form (`'artifact'`,
-            // `"artifact"`) carries a LEADING quote that the first branch already catches.
-            // Caught by `retired_name_matching_discriminates_tool_references_from_prose` on
-            // its first run, against a sentence taken from this repo's own ledger.
-            RetiredMatch::Delimited => format!(r#"(?:[`'"|_(]{esc}\b|\b{esc}[`"|_(]{cli})"#),
-            RetiredMatch::CallForm => format!(r"(?:\b{esc}\(|`{esc}`|[|(]{esc}[|)]{cli})"),
-        };
-        regex::Regex::new(&pattern).unwrap()
-    }
-
-    /// Pins the discrimination that [`retired_name_regex`] exists for, because the
-    /// gate going green after `artifact` was made ambiguous is exactly what a
-    /// *broken* loosening also looks like.
-    ///
-    /// The three positives below are the real defects the broad `\bartifact\b`
-    /// caught on 2026-09-04 and that the narrowed form must keep catching: an argv
-    /// entry in `goal-stop-hook.mjs`, a call form in `subagent-guidance.mjs`, and a
-    /// matcher alternation in `hooks.json`. The negatives are the prose that made
-    /// narrowing necessary — including a string this repo's own hook messages now
-    /// contain, so a regression here reds immediately rather than at the next
-    /// unrelated edit.
-    #[test]
-    fn retired_name_matching_discriminates_tool_references_from_prose() {
-        let amb = retired_name_regex("artifact", RetiredMatch::Delimited);
-        for fires in [
-            r#"run(['artifact', 'find', '--kind', 'tracker'])"#,
-            r#"artifact(action="find", kind="bug")"#,
-            "use `artifact` with `action=get`",
-            r#""matcher": "mcp__.*__(symbols|artifact|memory)""#,
-            "codescout artifact find failed or returned empty",
-            "artifact_event with action=create",
-        ] {
-            assert!(
-                amb.is_match(fires),
-                "narrowed `artifact` pattern stopped catching a real tool reference: {fires}"
-            );
-        }
-        for quiet in [
-            "For a librarian-managed artifact (docs/trackers), prefer doc(action=\"get\")",
-            "the artifact catalog is machine-local and gitignored",
-            "every archive-move strands its artifact's vectors",
-        ] {
-            assert!(
-                !amb.is_match(quiet),
-                "narrowed `artifact` pattern still reds on ordinary prose: {quiet}"
-            );
-        }
-
-        // A call-form name fires on a tool reference only. The quiet cases are the hook
-        // lines that made the call form necessary: session-start.mjs's config key, its
-        // state file and its live `codescout index` argv, and observation-contract.mjs's
-        // observed-name list.
-        let idx = retired_name_regex("index", RetiredMatch::CallForm);
-        for fires in [
-            r#"call index(action="build") in the worktree"#,
-            "call `index` with action=build",
-            r#""matcher": "mcp__.*__(symbols|index)""#,
-        ] {
-            assert!(idx.is_match(fires), "`index` call form missed: {fires}");
-        }
-        for quiet in [
-            "run `codescout index --status` first",
-            "rebuild the index when it is stale",
-            "if (rc.auto_index === false) autoIndex = false;",
-            "const indexState = join(csProjectDir, 'index-state.json');",
-            "spawn(d.CS_BINARY, ['index', '--project', cwd], { detached: true })",
-            r#"export const TOOLS=["grep","index","onboarding","memory"]"#,
-        ] {
-            assert!(
-                !idx.is_match(quiet),
-                "`index` call form reds correct code: {quiet}"
-            );
-        }
-        let onb = retired_name_regex("onboarding", RetiredMatch::CallForm);
-        for fires in [
-            r#"onboarding(repo_name="x")"#,
-            "run codescout onboarding",
-            r#""matcher": "mcp__.*__(symbols|onboarding)""#,
-        ] {
-            assert!(
-                onb.is_match(fires),
-                "`onboarding` call form missed: {fires}"
-            );
-        }
-        for quiet in [
-            "the onboarding of a new project",
-            "run `codescout onboard` once",
-            r#"export const TOOLS=["grep","index","onboarding","memory"]"#,
-        ] {
-            assert!(
-                !onb.is_match(quiet),
-                "`onboarding` call form reds correct code: {quiet}"
-            );
-        }
-
-        let cg = retired_name_regex("call_graph", RetiredMatch::CallForm);
-        for fires in [
-            r#"call_graph(symbol="Name", direction="callers")"#,
-            "call `call_graph` for the blast radius",
-            r#""matcher": "mcp__.*__(symbols|call_graph)""#,
-        ] {
-            assert!(cg.is_match(fires), "`call_graph` call form missed: {fires}");
-        }
-        for quiet in [
-            "the call graph of a program",
-            r#"export const TOOLS=["grep","call_graph","memory"]"#,
-        ] {
-            assert!(
-                !cg.is_match(quiet),
-                "`call_graph` call form reds correct code: {quiet}"
-            );
-        }
-
-        // An unambiguous name must keep matching bare, un-delimited words — that is
-        // what caught `read_markdown/edit_markdown` in a slash-separated bullet.
-        let plain = retired_name_regex("read_markdown", RetiredMatch::Word);
-        assert!(plain.is_match("• Markdown: read_markdown/edit_markdown, NOT read_file"));
-        assert!(!plain.is_match("read_markdownish is not the tool"));
-
-        // And the table must stay honest about which entries match narrowly: every
-        // narrowed entry is named here, and silently adding another would widen the
-        // blind spot this test exists to bound.
-        let narrowed: Vec<(&str, RetiredMatch)> = RETIRED_TOOL_NAMES
-            .iter()
-            .filter(|(_, _, how)| *how != RetiredMatch::Word)
-            .map(|(n, _, how)| (*n, *how))
-            .collect();
-        assert_eq!(
-            narrowed,
-            vec![
-                ("artifact", RetiredMatch::Delimited),
-                ("index", RetiredMatch::CallForm),
-                ("onboarding", RetiredMatch::CallForm),
-                ("call_graph", RetiredMatch::CallForm),
-            ],
-            "a retired name was given a narrower match; that weakens matching for it, \
-         so it needs its own entry in this test's positive/negative cases first"
-        );
-    }
-
-    /// The `.mjs` twin of the test-local `scrub_shell_comments`, and it is not
-    /// optional once `.mjs` is walked.
-    ///
-    /// The companion hooks cross-reference codescout's *Rust* symbols in comments
-    /// (`guide_ledger.rs`'s `read_entries`, `src/util/fs.rs`'s `state_dir_from()`),
-    /// which is exactly the "document the history without tripping the lint" case
-    /// the shell scrub already exists for. Measured 2026-09-04: scrubbing removes
-    /// **7 of the 8** non-tool snake_case identifiers in those files, and all seven
-    /// are such cross-references.
-    ///
-    /// Deliberately crude — it does not track string literals, so a `//` inside a
-    /// string truncates that line. That fails toward **silence** (scrubbing too
-    /// much), never toward a false accusation, which is the safe direction for a
-    /// gate that reaches into another repo and reds this one.
-    fn scrub_js_comments(content: &str) -> String {
-        let mut out = String::with_capacity(content.len());
-        let mut rest = content;
-        while let Some(start) = rest.find("/*") {
-            out.push_str(&rest[..start]);
-            match rest[start + 2..].find("*/") {
-                Some(end) => rest = &rest[start + 2 + end + 2..],
-                None => {
-                    rest = "";
-                    break;
-                }
-            }
-        }
-        out.push_str(rest);
-        out.lines()
-            .map(|l| match l.find("//") {
-                Some(i) => &l[..i],
-                None => l,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-    /// `(file, captured name)` pairs of `mcp__codescout__<name>` that are deliberate negative
-    /// inputs in a companion test, not references to a codescout tool. See
-    /// `negative_fixture_exemption_is_exactly_the_four_relocate_tokens` for why each is here.
-    /// There is no check that an entry is still needed: if the fixture is removed from the
-    /// plugin, the entry stays inert until the same token reappears in that file.
-    const NEGATIVE_FIXTURE_TOKENS: &[(&str, &str)] = &[
-        ("cs-verified-relocate.test.mjs", "y"),
-        ("cs-verified-relocate.test.mjs", "evil__"),
-        ("cs-verified-relocate.test.mjs", "evil__edit_code"),
-        ("cs-verified-relocate.test.mjs", "_edit_code"),
-    ];
-
-    fn is_negative_fixture_token(fname: &str, name: &str) -> bool {
-        NEGATIVE_FIXTURE_TOKENS.contains(&(fname, name))
-    }
-
-    /// Bug `ecf86374143251f0`: `cs-verified-relocate.test.mjs` feeds the hook tool names of OTHER
-    /// servers (`mcp__codescout__evil__edit_code` is a tool of a server named `codescout__evil`)
-    /// to prove it stays silent. The companion-surface scan reads those as stale references to
-    /// codescout tools. Only these exact `(file, token)` pairs are exempt; every other token in
-    /// every other file, and any new token in this file, is still checked.
-    #[test]
-    fn negative_fixture_exemption_is_exactly_the_four_relocate_tokens() {
-        let relocate = "cs-verified-relocate.test.mjs";
-        for name in ["y", "evil__", "evil__edit_code", "_edit_code"] {
-            assert!(
-                is_negative_fixture_token(relocate, name),
-                "`{name}` in {relocate} is a deliberate negative input"
-            );
-        }
-        // A new nonexistent token in the same file is real drift, not a fixture.
-        assert!(!is_negative_fixture_token(relocate, "replace_symbol"));
-        // The same names in a live hook are real drift: the exemption is per file.
-        assert!(!is_negative_fixture_token(
-            "cs-verified-relocate.mjs",
-            "evil__"
-        ));
-        assert!(!is_negative_fixture_token(
-            "host-normalization.test.mjs",
-            "y"
-        ));
-    }
-
-    /// Companion plugin surfaces (`../claude-plugins/codescout-companion/hooks/*`)
-    /// reference codescout tool names as plain text in matcher regexes, case
-    /// statements, and message bodies. They drift independently of the codescout
-    /// repo — the existing `prompt_surfaces_reference_only_real_tools` test does
-    /// not cover them. This catches two kinds of drift:
-    ///
-    /// 1. **Positive match (matcher shape):** every `mcp__codescout__<name>` token
-    ///    in companion hook scripts or `hooks.json` must name a real tool. Catches
-    ///    PreToolUse matchers and case-statement filters.
-    /// 2. **Stale-name sentinel:** known-removed names (`replace_symbol`,
-    ///    `insert_code`, `remove_symbol`, `edit_lines`, `create_or_update_file`)
-    ///    must not appear in live (non-comment) code in companion hook files.
-    ///    Catches the wider text drift — message bodies that list nonexistent
-    ///    tools to the model on SessionStart, BLOCKED notices, etc.
-    ///
-    /// Filters:
-    /// - `*.test.sh` files: skip entirely — those exercise stale names on purpose
-    ///   as regression sentinels for matcher coverage.
-    /// - `NEGATIVE_FIXTURE_TOKENS`: exact `(file, token)` pairs that are deliberate negative
-    ///   inputs in a companion test (another server's tool name, fed to a hook to prove it
-    ///   stays silent). Per token, not per file, so the rest of that file stays checked.
-    /// - Shell comments (`#`-prefixed lines): scrub before stale-name check so
-    ///   header comments can document consolidation history ("replace_symbol/
-    ///   insert_code/remove_symbol were consolidated into edit_code") without
-    ///   tripping the lint. Matcher-shape positive checks still run on full text.
-    /// - `non_codescout_tools` allowlist: host-harness tools the companion
-    ///   legitimately matches alongside codescout's own (e.g. `activate_project`
-    ///   is the host equivalent of codescout's `workspace`).
-    ///
-    /// Skips gracefully when the sibling repo isn't present (e.g. sandbox builds
-    /// of just codescout). Originating evidence: U-6 (text drift) and U-14
-    /// (matcher drift causing silent worktree-write-guard failure). H-3 in the
-    /// hookify ledger covers the lint extension itself.
-    #[tokio::test]
-    async fn companion_surfaces_reference_only_real_tools() {
-        use std::collections::HashSet;
-        use std::path::PathBuf;
-
-        let hooks_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .map(|p| p.join("claude-plugins/codescout-companion/hooks"));
-        let hooks_dir = match hooks_dir {
-            Some(p) if p.is_dir() => p,
-            _ => {
-                eprintln!(
-                    "companion_surfaces_reference_only_real_tools: skipping — \
-                 ../claude-plugins/codescout-companion/hooks not present"
-                );
-                return;
-            }
-        };
-
-        let (_dir, server) = make_server().await;
-        let real_tools: HashSet<&str> = server.tools.iter().map(|t| t.name()).collect();
-
-        let non_codescout_tools: HashSet<&str> = ["activate_project"].into_iter().collect();
-
-        // Read from the shared list rather than restated here — see
-        // RETIRED_TOOL_NAMES for why this test previously held five names that
-        // did not include any of the six the 2026-09-02 collapse retired.
-        let stale_names = RETIRED_TOOL_NAMES;
-
-        let positive_re = companion_tool_token_regex();
-        let case_re = regex::Regex::new(r"\*__([a-z_]+)").unwrap();
-
-        let mut stale_regexes: Vec<(&str, &str, regex::Regex)> = Vec::new();
-        for (name, note, how) in stale_names {
-            stale_regexes.push((name, note, retired_name_regex(name, *how)));
-        }
-
-        fn scrub_shell_comments(content: &str) -> String {
-            content
-                .lines()
-                .map(|l| {
-                    let trimmed = l.trim_start();
-                    if trimmed.starts_with('#') {
-                        ""
-                    } else {
-                        l
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-
-        let mut drift = Vec::<String>::new();
-        let entries: Vec<_> = std::fs::read_dir(&hooks_dir)
-            .unwrap()
-            .filter_map(Result::ok)
-            .collect();
-
-        for entry in entries {
-            let path = entry.path();
-            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            // `mjs` is the load-bearing addition. Every hook in the companion
-            // plugin is `.mjs`; with only sh|json this walked 3 of 41 files and
-            // 0 of the 20 that carry the message bodies this gate exists to
-            // police. Measured 2026-09-04.
-            if !matches!(ext, "sh" | "json" | "mjs") {
-                continue;
-            }
-            let fname = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("?")
-                .to_string();
-            if fname.ends_with(".test.sh") {
-                continue;
-            }
-            let content = match std::fs::read_to_string(&path) {
-                Ok(s) => s,
-                Err(_) => continue,
-            };
-
-            // Positive matcher-shape check runs on full text (matchers in shebang
-            // lines and JSON keys don't live inside shell `#` comments).
-            for cap in positive_re.captures_iter(&content) {
-                let group = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-                for name in group.split('|') {
-                    if name.is_empty()
-                        || real_tools.contains(name)
-                        || is_negative_fixture_token(&fname, name)
-                    {
-                        continue;
-                    }
-                    drift.push(format!(
-                        "{fname}: matcher references nonexistent tool \
-                     `mcp__codescout__{name}` — update to a registered \
-                     tool name or remove the alternation branch"
-                    ));
-                }
-            }
-
-            if ext == "sh" {
-                for cap in case_re.captures_iter(&content) {
-                    let name = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-                    if name.is_empty()
-                        || real_tools.contains(name)
-                        || non_codescout_tools.contains(name)
-                    {
-                        continue;
-                    }
-                    drift.push(format!(
-                        "{fname}: case-statement branch `*__{name}` cannot \
-                     fire — no codescout tool named `{name}` is registered \
-                     (add to non_codescout_tools allowlist if it is a \
-                     host-harness tool)"
-                    ));
-                }
-            }
-
-            // Stale-name sentinel runs on comment-scrubbed text so header
-            // documentation explaining consolidation history doesn't false-trip.
-            let scrubbed = match ext {
-                "sh" => scrub_shell_comments(&content),
-                "mjs" => scrub_js_comments(&content),
-                _ => content.clone(),
-            };
-            for (stale, note, re) in &stale_regexes {
-                if re.is_match(&scrubbed) {
-                    drift.push(format!(
-                        "{fname}: contains retired tool name `{stale}` in live \
-                         (non-comment) code — {note}"
-                    ));
-                }
-            }
-        }
-
-        assert!(
-            drift.is_empty(),
-            "companion-surface drift detected:\n  {}",
-            drift.join("\n  ")
-        );
-    }
 
     /// URIs of the `sources` whose text holds a `@seg` marker or a `@box` line: lines for the
     /// author, which no text a model reads may hold.
@@ -8652,7 +8159,7 @@ mod tests {
         // tool is one edit and both directions follow — "must not be
         // registered" here, "must not be named in companion hook text" there.
         // They had drifted into two disjoint lists; see RETIRED_TOOL_NAMES.
-        for (dead, note, _how) in RETIRED_TOOL_NAMES {
+        for (dead, note) in RETIRED_TOOL_NAMES {
             assert!(
                 server.find_tool(dead).is_none(),
                 "`{dead}` was retired ({note}) and must not be registered again. There is no \
@@ -9232,8 +8739,8 @@ mod tests {
         }
         RETIRED_TOOL_NAMES
             .iter()
-            .find(|(name, _, _)| *name == tool)
-            .map(|(_, note, _)| *note)
+            .find(|(name, _)| *name == tool)
+            .map(|(_, note)| *note)
     }
 
     /// Resolve one census row against the registered tool names. Never skips: a row is
@@ -9406,7 +8913,7 @@ mod tests {
                 "CENSUS_STRAY_TOOLS `{tool}` is a registered tool again; drop the entry"
             );
             assert!(
-                !RETIRED_TOOL_NAMES.iter().any(|(name, _, _)| name == tool),
+                !RETIRED_TOOL_NAMES.iter().any(|(name, _)| name == tool),
                 "CENSUS_STRAY_TOOLS `{tool}` is already in RETIRED_TOOL_NAMES; one table per fact"
             );
             assert!(
@@ -9453,8 +8960,8 @@ mod tests {
         // The markdown retirements come from RETIRED_TOOL_NAMES, not from a second copy.
         let from_table = RETIRED_TOOL_NAMES
             .iter()
-            .find(|(name, _, _)| *name == "read_markdown")
-            .map(|(_, note, _)| *note)
+            .find(|(name, _)| *name == "read_markdown")
+            .map(|(_, note)| *note)
             .expect("RETIRED_TOOL_NAMES records read_markdown");
         assert_eq!(
             resolve_census_row("read_markdown", &fixed),
@@ -14006,6 +13513,7 @@ pub(crate) mod test_support {
         ServerEnv {
             guide_hints_dir: Some(dir.join("guide_hints")),
             servers_dir: Some(dir.join("servers")),
+            guide_rearm_dir: Some(dir.join("guide_rearm")),
             agent_records_dir: Some(dir.join("state")),
             ..Default::default()
         }
@@ -16434,14 +15942,12 @@ mod guide_hint_tests {
             ServerEnv {
                 session_id_explicit: Some(session_id.to_string()),
                 guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
-                servers_dir: Some(ledger_dir.path().join("servers")),
-                agent_records_dir: Some(ledger_dir.path().join("state")),
                 librarian: crate::librarian::LibrarianEnv {
                     workspace: Some(ws_path),
                     db: Some(project_dir.join("librarian.db")),
                     ..Default::default()
                 },
-                ..Default::default()
+                ..super::test_support::test_env(ledger_dir.path())
             }
         };
         let build = |project_dir: std::path::PathBuf, env: ServerEnv| async move {
@@ -16529,14 +16035,12 @@ mod guide_hint_tests {
         let env = ServerEnv {
             session_id_explicit: Some(session_id.to_string()),
             guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
-            servers_dir: Some(ledger_dir.path().join("servers")),
-            agent_records_dir: Some(ledger_dir.path().join("state")),
             librarian: crate::librarian::LibrarianEnv {
                 workspace: Some(ws_path),
                 db: Some(dir_a.path().join("librarian.db")),
                 ..Default::default()
             },
-            ..Default::default()
+            ..super::test_support::test_env(ledger_dir.path())
         };
         let build = || {
             let project_dir = dir_a.path().to_path_buf();
@@ -16620,14 +16124,12 @@ mod guide_hint_tests {
         let env = ServerEnv {
             session_id_explicit: Some("two-restarts-session".to_string()),
             guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
-            servers_dir: Some(ledger_dir.path().join("servers")),
-            agent_records_dir: Some(ledger_dir.path().join("state")),
             librarian: crate::librarian::LibrarianEnv {
                 workspace: Some(ws_path),
                 db: Some(dir_a.path().join("librarian.db")),
                 ..Default::default()
             },
-            ..Default::default()
+            ..super::test_support::test_env(ledger_dir.path())
         };
         let build = || {
             let project_dir = dir_a.path().to_path_buf();

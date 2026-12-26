@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(blockers(&server).await, [""; 0]);
     }
 
-    /// An automatic build goes on after `IndexingState` says that it is done.
+    /// The timer of the automatic build says itself that it builds, whatever `IndexingState` says.
     #[tokio::test]
     async fn an_automatic_index_build_blocks_to_its_end() {
         let (_dir, server) = make_server().await;

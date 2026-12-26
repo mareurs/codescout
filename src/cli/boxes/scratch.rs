@@ -416,9 +416,16 @@ fn prepare_scratch_relations(
     adds: &[(String, String)],
     removes: &[(String, String)],
     notes: &mut Vec<String>,
-) -> Result<crate::librarian::kg::hydrate::PreparedRelationEdits, String> {
+) -> Result<
+    (
+        crate::librarian::kg::hydrate::PreparedRelationEdits,
+        Vec<(String, String)>,
+    ),
+    String,
+> {
     let empty_custom = std::collections::BTreeSet::new();
     let mut prep = crate::librarian::kg::hydrate::PreparedRelationEdits::default();
+    let mut removed_pairs = Vec::new();
     for (raw_rel, raw_target) in adds {
         let resolved = crate::librarian::kg::ontology::resolve_cli_relation(raw_rel, &empty_custom)
             .map_err(|valid| {
@@ -452,13 +459,14 @@ fn prepare_scratch_relations(
             ));
         }
         let bare = normalize_scratch_rel_target(raw_target, &resolved.target_rel, notes)?;
+        removed_pairs.push((resolved.target_rel.clone(), bare.clone()));
         let labels = crate::librarian::kg::hydrate::candidate_removal_labels(
             &resolved.target_rel,
             &resolved.target_label,
         );
         prep.removes.push((labels, format!("[[{bare}]]")));
     }
-    Ok(prep)
+    Ok((prep, removed_pairs))
 }
 
 fn apply_scratch_anchors_and_relations(
@@ -569,6 +577,38 @@ pub(super) fn extract_scratch_anchors_and_rels(body: &str) -> (Vec<String>, Vec<
         }
     }
     (anchors, rels)
+}
+
+/// Extract `(target_rel, full_target)` pairs (preserving direction such as `blocks` vs
+/// `depends_on` and `:TOKEN` suffixes such as `K:T-1`) from a scratch entry's Markdown body,
+/// for `--unrel` matching and dropped-link notes.
+fn extract_scratch_written_rels(body: &str) -> Vec<(String, String)> {
+    let empty_custom = std::collections::BTreeSet::new();
+    let full_doc = format!("---\ntitle: t\n---\n\n{body}");
+    let mut rels = Vec::new();
+    for r in crate::librarian::lifecycle::relations::relations_outside_events(&full_doc) {
+        let Some(res) =
+            crate::librarian::kg::ontology::classify_relation_label(&r.label, &empty_custom)
+        else {
+            continue;
+        };
+        let target = match r.reference {
+            crate::librarian::identity::grammar::Reference::File { repo: None, key } => {
+                key.as_str().to_owned()
+            }
+            crate::librarian::identity::grammar::Reference::Entry {
+                repo: None,
+                key,
+                token,
+            } => format!("{}:{token}", key.as_str()),
+            _ => continue,
+        };
+        let pair = (res.target_rel, target);
+        if !rels.contains(&pair) {
+            rels.push(pair);
+        }
+    }
+    rels
 }
 
 /// The box and collection `promote` files an entry of `kind` in. With `to`, a name with no `/` that a
@@ -902,7 +942,7 @@ impl Scratch<'_> {
                 "add needs a title; codescout box scratch add --title <t>",
             ));
         };
-        let rel_edits = match prepare_scratch_relations(&rel_adds, &[], &mut notes) {
+        let (rel_edits, _) = match prepare_scratch_relations(&rel_adds, &[], &mut notes) {
             Ok(prep) => prep,
             Err(why) => return Ok(not_done(self.json, &why)),
         };
@@ -1192,7 +1232,7 @@ impl Scratch<'_> {
                 }
                 word => {
                     notes.push(format!(
-                        "ignored {word:?}: edit takes one entry, --old/--new, --title, or --text body"
+                        "ignored {word:?}: edit takes one entry, --old/--new, --title, --anchor/--unanchor, --rel/--unrel, or --text body"
                     ));
                     i += 1;
                 }
@@ -1202,7 +1242,7 @@ impl Scratch<'_> {
             return Ok(not_done(
                 self.json,
                 &format!(
-                    "edit needs an entry; codescout box {} edit <entry> [--old T --new T]... [--title T] [--text body -]",
+                    "edit needs an entry; codescout box {} edit <entry> [--old T --new T]... [--title T] [--anchor TARGET]... [--unanchor TARGET]... [--rel R=K]... [--unrel R=K]... [--text body -]",
                     self.named()
                 ),
             ));
@@ -1229,31 +1269,19 @@ impl Scratch<'_> {
             || !anchor_removes.is_empty()
             || !rel_adds.is_empty()
             || !rel_removes.is_empty();
-        if has_body_change && title.is_some() {
-            return Ok(not_done(
-                self.json,
-                "`--title` changes the frontmatter and `--old`/`--new`/`--text body` change the body; give one kind of change per call",
-            ));
-        }
-        if has_body_change && has_graph_change {
-            return Ok(not_done(
-                self.json,
-                "`--old`/`--new`/`--text body` change raw body text and `--anchor`/`--rel` change structured links; give one kind of change per call",
-            ));
-        }
         if !has_body_change && title.is_none() && !has_graph_change {
             return Ok(not_done(
                 self.json,
-                "no change was given; pass --old T --new T, --text body -, --title T, --anchor TARGET, or --rel R=K",
+                "no change was given; pass --old T --new T, --text body -, --title T, --anchor TARGET, --unanchor TARGET, --rel R=K, or --unrel R=K",
             ));
         }
-        let rel_edits = if has_graph_change {
+        let (rel_edits, removed_rel_pairs) = if has_graph_change {
             match prepare_scratch_relations(&rel_adds, &rel_removes, &mut notes) {
-                Ok(prep) => Some(prep),
+                Ok((prep, removed)) => (Some(prep), removed),
                 Err(why) => return Ok(not_done(self.json, &why)),
             }
         } else {
-            None
+            (None, Vec::new())
         };
         if let Some(t) = &title {
             if t.trim().is_empty() {
@@ -1303,37 +1331,24 @@ impl Scratch<'_> {
         } else {
             found.text.clone()
         };
-        let updated = if let Some(ref rel_prep) = rel_edits {
+        let updated = if !has_body_change && rel_edits.is_none() {
+            base_after_title
+        } else {
             let (_, old_body) = match frontmatter::parse(&base_after_title) {
                 Ok(parsed) => parsed,
                 Err(e) => return Ok(not_done(self.json, &one_line(&e))),
             };
             let prefix = &base_after_title[..base_after_title.len() - old_body.len()];
-            let new_body = match apply_scratch_anchors_and_relations(
-                old_body,
-                &anchor_adds,
-                &anchor_removes,
-                rel_prep,
-            ) {
-                Ok(b) => b,
-                Err(why) => return Ok(not_done(self.json, &why)),
-            };
-            format!("{prefix}{new_body}")
-        } else if title.is_some() {
-            base_after_title
-        } else {
-            let (_, old_body) = match frontmatter::parse(&found.text) {
-                Ok(parsed) => parsed,
-                Err(e) => return Ok(not_done(self.json, &one_line(&e))),
-            };
-            let prefix = &found.text[..found.text.len() - old_body.len()];
-            let new_body = if let Some(replacement) = body {
+            let (before_anchors, _) = extract_scratch_anchors_and_rels(old_body);
+            let before_written_rels = extract_scratch_written_rels(old_body);
+            let replaced_whole_body = body.is_some();
+            let mut new_body = if let Some(replacement) = body {
                 if replacement.ends_with('\n') {
                     replacement
                 } else {
                     format!("{replacement}\n")
                 }
-            } else {
+            } else if has_pairs {
                 let mut current = old_body.to_string();
                 let pairs: Vec<(String, String)> = olds.into_iter().zip(news).collect();
                 let total = pairs.len();
@@ -1370,7 +1385,64 @@ impl Scratch<'_> {
                     ));
                 }
                 current
+            } else {
+                old_body.to_string()
             };
+            if let Some(ref rel_prep) = rel_edits {
+                let (pre_graph_anchors, _) = extract_scratch_anchors_and_rels(&new_body);
+                let pre_graph_written_rels = extract_scratch_written_rels(&new_body);
+                for anc in &anchor_removes {
+                    let matched = pre_graph_anchors.contains(anc)
+                        || (replaced_whole_body && before_anchors.contains(anc));
+                    if !matched {
+                        notes.push(format!("`--unanchor {anc}` matched no anchor on the entry"));
+                    }
+                }
+                for (rel, target) in &removed_rel_pairs {
+                    let matched = pre_graph_written_rels
+                        .iter()
+                        .any(|(r, k)| r == rel && k == target)
+                        || (replaced_whole_body
+                            && before_written_rels
+                                .iter()
+                                .any(|(r, k)| r == rel && k == target));
+                    if !matched {
+                        notes.push(format!(
+                            "`--unrel {rel}={target}` matched no relation on the entry"
+                        ));
+                    }
+                }
+                new_body = match apply_scratch_anchors_and_relations(
+                    &new_body,
+                    &anchor_adds,
+                    &anchor_removes,
+                    rel_prep,
+                ) {
+                    Ok(b) => b,
+                    Err(why) => return Ok(not_done(self.json, &why)),
+                };
+            }
+            if replaced_whole_body {
+                let (after_anchors, _) = extract_scratch_anchors_and_rels(&new_body);
+                let after_written_rels = extract_scratch_written_rels(&new_body);
+                let mut dropped: Vec<String> = Vec::new();
+                for anc in &before_anchors {
+                    if !after_anchors.contains(anc) && !anchor_removes.contains(anc) {
+                        dropped.push(format!("anchor `{anc}`"));
+                    }
+                }
+                for pair in &before_written_rels {
+                    if !after_written_rels.contains(pair) && !removed_rel_pairs.contains(pair) {
+                        dropped.push(format!("rel {}={}", pair.0, pair.1));
+                    }
+                }
+                if !dropped.is_empty() {
+                    notes.push(format!(
+                        "`--text body` replaced the body and dropped previous links: {}; pass --anchor/--rel to keep them",
+                        dropped.join(", ")
+                    ));
+                }
+            }
             format!("{prefix}{new_body}")
         };
         atomic_write(&found.path, &updated)?;
@@ -2520,9 +2592,10 @@ pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) 
     promote_lines(&all, super::wants_json(args))
 }
 
-/// How long the promote step of the root view may take. The companion's SessionStart hook runs
-/// `codescout box --json` and kills it after 3000 ms, and the view itself needs part of that. An
-/// entry the step has no time left for stays open for the next root view.
+/// How long the promote step of the text root view may spend starting new promotions (read-only
+/// `--json` skips the promote step). Before each entry starts, the remaining budget is checked; an
+/// in-flight filing finishes its write, commit, and scratch mark so it never leaves an untracked
+/// orphan file behind, and any remaining entries wait for the next root view.
 // cap-class: NOT_A_CAP — a time bound on the promote step; no listing or result is shortened, and an entry left open is counted and named with its cause in the root view
 const SCRATCH_PROMOTE_BUDGET: Duration = Duration::from_millis(1500);
 
@@ -2766,16 +2839,18 @@ impl PromoteStep<'_> {
                 Ok(Some(cause)) => return Err(self.stop(cause)),
                 Err(()) => return Err(self.stop(BUDGET_SPENT)),
             }
+            if self
+                .deadline
+                .checked_duration_since(Instant::now())
+                .is_none_or(|r| r.is_zero())
+            {
+                return Err(self.stop(BUDGET_SPENT));
+            }
         }
-        let Some(remaining) = self
-            .deadline
-            .checked_duration_since(Instant::now())
-            .filter(|r| !r.is_zero())
-        else {
-            return Err(self.stop(BUDGET_SPENT));
-        };
-        // Try the lock once: a free one is taken and dropped, a held one stops the step. The `add`
-        // below takes it again, with its own wait, bounded by what is left of the budget.
+        // Try the lock once: a free one is taken and dropped, a held one stops the step. Once the
+        // filing starts, let it complete rather than dropping it mid-flight on timeout: dropping
+        // between file creation and commit/mark leaves an untracked target file and an unmarked
+        // scratch entry that loops forever on every subsequent root view.
         match crate::cli::write_lock::take_at(
             &self.lock_root,
             Duration::ZERO,
@@ -2786,11 +2861,12 @@ impl PromoteStep<'_> {
             Ok(guard) => drop(guard),
             Err(_) => return Err(self.stop(LOCK_BUSY)),
         }
-        let filing = scratch.promote_entry(&found, &to, None, &[], self.place, self.mover);
-        let out = match tokio::time::timeout(remaining, filing).await {
-            Err(_) => return Err(self.stop(BUDGET_SPENT)),
-            Ok(Err(_)) => return Err(format!("error writing {to}")),
-            Ok(Ok(out)) => out,
+        let out = match scratch
+            .promote_entry(&found, &to, None, &[], self.place, self.mover)
+            .await
+        {
+            Err(_) => return Err(format!("error writing {to}")),
+            Ok(out) => out,
         };
         settled(root, scratch, loaded, &found, &to, &out)
     }
@@ -5266,17 +5342,23 @@ mod tests {
             "{after_pairs}"
         );
 
-        // Mixing --title and --old/--new is refused.
-        let mix = t
+        // Mixing --text body with --old/--new is a genuine conflict and stays refused.
+        let conflict = t
             .call(
                 &session("s-1"),
                 &[
-                    "edit", &key, "--title", "Other", "--old", "done", "--new", "x",
+                    "edit", &key, "--text", "body", "-", "--old", "done", "--new", "x",
                 ],
-                "",
+                "whole replacement\n",
             )
             .await;
-        assert_eq!(mix.code, 2, "{mix:?}");
+        assert_eq!(conflict.code, 2, "{conflict:?}");
+        assert!(
+            conflict
+                .stdout
+                .contains("cannot be combined with `--old` or `--new`"),
+            "{conflict:?}"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), after_pairs);
 
         // --text body - replaces the full body and preserves frontmatter.
@@ -5345,6 +5427,516 @@ mod tests {
             .await;
         assert_eq!(refused_edit.code, 2, "{refused_edit:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), after_close);
+    }
+
+    #[tokio::test]
+    async fn scratch_edit_combines_title_anchors_relations_and_body_atomically() {
+        let t = T::new();
+        let added = t
+            .call(
+                &session("s-1"),
+                &[
+                    "add",
+                    "--kind",
+                    "plan",
+                    "--title",
+                    "Initial Plan",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Goal: old goal\nDone when: old check\n",
+            )
+            .await;
+        assert_eq!(added.code, 0, "{added:?}");
+        let key = added.stdout.lines().next().unwrap().to_string();
+        let path = t.dir("s-1").join(COLLECTION_DIR).join(format!("{key}.md"));
+
+        // 1. Combined --title + --anchor + --text body - in one call.
+        let combo1 = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Updated Plan",
+                    "--anchor",
+                    "src/cli/boxes/scratch.rs#edit",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Goal: combined update\nDone when: tests pass\n",
+            )
+            .await;
+        assert_eq!(combo1.code, 0, "{combo1:?}");
+        let after_combo1 = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after_combo1.contains("title: Updated Plan"),
+            "{after_combo1}"
+        );
+        assert!(
+            after_combo1.contains("edited:title codescout:s-1"),
+            "{after_combo1}"
+        );
+        assert!(
+            after_combo1.contains("Goal: combined update\nDone when: tests pass\n"),
+            "{after_combo1}"
+        );
+        assert!(
+            after_combo1.contains("**Anchor:** `src/cli/boxes/scratch.rs#edit`"),
+            "{after_combo1}"
+        );
+
+        // 2. Combined --title + --old/--new in one call.
+        let combo2 = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Refined Plan",
+                    "--old",
+                    "tests pass",
+                    "--new",
+                    "all unit tests pass",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(combo2.code, 0, "{combo2:?}");
+        let after_combo2 = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after_combo2.contains("title: Refined Plan"),
+            "{after_combo2}"
+        );
+        assert!(
+            after_combo2.contains("Done when: all unit tests pass"),
+            "{after_combo2}"
+        );
+        assert!(
+            after_combo2.contains("**Anchor:** `src/cli/boxes/scratch.rs#edit`"),
+            "{after_combo2}"
+        );
+
+        // 3. Combined --rel + --text body - in one call.
+        let combo3 = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--rel",
+                    "depends_on=2026-12-01-prereq",
+                    "--anchor",
+                    "src/cli/boxes/read.rs",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Goal: track prerequisite\nDone when: merged\n",
+            )
+            .await;
+        assert_eq!(combo3.code, 0, "{combo3:?}");
+        assert!(
+            combo3.stdout.contains(
+                "note: `--text body` replaced the body and dropped previous links: anchor `src/cli/boxes/scratch.rs#edit`"
+            ),
+            "replacing body that carried an anchor must emit a note naming dropped links: {combo3:?}"
+        );
+        let after_combo3 = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after_combo3.contains("Goal: track prerequisite"),
+            "{after_combo3}"
+        );
+        assert!(
+            after_combo3.contains("**Depends on:** [[2026-12-01-prereq]]"),
+            "{after_combo3}"
+        );
+        assert!(
+            after_combo3.contains("**Anchor:** `src/cli/boxes/read.rs`"),
+            "{after_combo3}"
+        );
+
+        // 4. Atomicity: missing --old combined with --title, --anchor, and --rel must refuse
+        //    without partially applying any frontmatter or link change.
+        let fail_old = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Should Not Apply",
+                    "--anchor",
+                    "src/lib.rs",
+                    "--rel",
+                    "relates_to=2026-12-01-other",
+                    "--old",
+                    "text that does not exist",
+                    "--new",
+                    "replacement",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(fail_old.code, 2, "{fail_old:?}");
+        assert!(fail_old.stdout.contains("not found"), "{fail_old:?}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            after_combo3,
+            "failed --old must not partially write --title, --anchor, or --rel"
+        );
+
+        // 5. Atomicity: unknown --rel combined with --title and --text body must refuse cleanly.
+        let fail_rel = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Should Not Apply Either",
+                    "--rel",
+                    "not_a_real_rel=2026-12-01-other",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "should not overwrite\n",
+            )
+            .await;
+        assert_eq!(fail_rel.code, 2, "{fail_rel:?}");
+        assert!(fail_rel.stdout.contains("unknown relation"), "{fail_rel:?}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            after_combo3,
+            "failed --rel must not partially write --title or body"
+        );
+    }
+
+    #[tokio::test]
+    async fn scratch_edit_combined_unanchor_unrel_multi_pair_and_overlay_sync() {
+        use crate::librarian::kg::overlay::{
+            query_peer_activity_readonly, OverlayContext, OverlayLiveness, PeerActivityQuery,
+        };
+        use std::collections::BTreeSet;
+        use std::sync::Arc;
+
+        let t = T::new();
+        let author = session("s-combo-plan");
+        let added = t
+            .call(
+                &author,
+                &[
+                    "add",
+                    "--kind",
+                    "plan",
+                    "--title",
+                    "Alpha Plan",
+                    "--anchor",
+                    "src/old.rs#keep",
+                    "--anchor",
+                    "src/drop.rs",
+                    "--rel",
+                    "depends_on=2026-12-01-old-dep",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Goal: part one\nDone when: part two\n",
+            )
+            .await;
+        assert_eq!(added.code, 0, "{added:?}");
+        let key = added.stdout.lines().next().unwrap().to_owned();
+        let path = t
+            .dir("s-combo-plan")
+            .join(COLLECTION_DIR)
+            .join(format!("{key}.md"));
+
+        // Combined --title + --unanchor + --anchor + --unrel + --rel + two --old/--new pairs.
+        let edited = t
+            .call(
+                &author,
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Beta Plan",
+                    "--unanchor",
+                    "src/drop.rs",
+                    "--anchor",
+                    "src/new.rs#run",
+                    "--unrel",
+                    "depends_on=2026-12-01-old-dep",
+                    "--rel",
+                    "implements=2026-12-02-adr-new",
+                    "--old",
+                    "part one",
+                    "--new",
+                    "step one",
+                    "--old",
+                    "part two",
+                    "--new",
+                    "step two",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(edited.code, 0, "{edited:?}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("title: Beta Plan"), "{text}");
+        assert!(
+            text.contains("Goal: step one\nDone when: step two"),
+            "{text}"
+        );
+        assert!(text.contains("**Anchor:** `src/old.rs#keep`"), "{text}");
+        assert!(text.contains("**Anchor:** `src/new.rs#run`"), "{text}");
+        assert!(!text.contains("src/drop.rs"), "{text}");
+        assert!(
+            text.contains("**Implements:** [[2026-12-02-adr-new]]"),
+            "{text}"
+        );
+        assert!(!text.contains("2026-12-01-old-dep"), "{text}");
+
+        // Verify overlay.db synced the new title, new anchor, and dropped old anchor!
+        let peer_ctx = OverlayContext::new(
+            Some(t.resident.path().to_path_buf()),
+            Some("s-peer-check".to_owned()),
+            Arc::new(|_| OverlayLiveness::Live),
+            Utc::now().timestamp(),
+        );
+        let new_hits = query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "other",
+                anchors: &["src/new.rs#run".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert_eq!(new_hits.len(), 1, "{new_hits:?}");
+        assert_eq!(
+            new_hits[0].title.as_deref(),
+            Some("Beta Plan"),
+            "{new_hits:?}"
+        );
+
+        let dropped_hits = query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "other",
+                anchors: &["src/drop.rs".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert!(dropped_hits.is_empty(), "{dropped_hits:?}");
+
+        // Unmatched --unanchor and --unrel emit notes naming what matched nothing.
+        let unmatched = t
+            .call(
+                &author,
+                &[
+                    "edit",
+                    &key,
+                    "--unanchor",
+                    "src/does_not_exist.rs",
+                    "--unrel",
+                    "depends_on=2026-12-01-missing-rel",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(unmatched.code, 0, "{unmatched:?}");
+        assert!(
+            unmatched.stdout.contains(
+                "note: `--unanchor src/does_not_exist.rs` matched no anchor on the entry"
+            ),
+            "{unmatched:?}"
+        );
+        assert!(
+            unmatched.stdout.contains(
+                "note: `--unrel depends_on=2026-12-01-missing-rel` matched no relation on the entry"
+            ),
+            "{unmatched:?}"
+        );
+
+        // Atomicity on 2-pair --old/--new where pair 1 matches and pair 2 misses:
+        // neither the file nor overlay.db may change.
+        let before = std::fs::read_to_string(&path).unwrap();
+        let failed = t
+            .call(
+                &author,
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Gamma Plan",
+                    "--anchor",
+                    "src/never.rs",
+                    "--old",
+                    "step one",
+                    "--new",
+                    "should not land",
+                    "--old",
+                    "missing second pair",
+                    "--new",
+                    "x",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(failed.code, 2, "{failed:?}");
+        assert!(failed.stdout.contains("pair 2 of 2"), "{failed:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let never_hits = query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "other",
+                anchors: &["src/never.rs".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert!(never_hits.is_empty(), "{never_hits:?}");
+    }
+
+    #[tokio::test]
+    async fn scratch_edit_notes_preserve_relation_direction_tokens_and_old_body_unanchors() {
+        let t = T::new();
+        let author = session("s-rel-notes");
+        let added = t
+            .call(
+                &author,
+                &[
+                    "add",
+                    "--title",
+                    "Direction And Token Notes",
+                    "--anchor",
+                    "src/kept.rs",
+                    "--rel",
+                    "blocks=2026-12-01-downstream",
+                    "--rel",
+                    "depends_on=2026-12-02-spec:T-1",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Initial body.\n",
+            )
+            .await;
+        assert_eq!(added.code, 0, "{added:?}");
+        let key = added.stdout.lines().next().unwrap().to_owned();
+        let path = t
+            .dir("s-rel-notes")
+            .join(COLLECTION_DIR)
+            .join(format!("{key}.md"));
+
+        // 1. `--unrel depends_on=2026-12-01-downstream` on a `**Blocks:**` entry removes nothing
+        //    and emits a "matched no relation" note.
+        let wrong_dir = t
+            .call(
+                &author,
+                &["edit", &key, "--unrel", "depends_on=2026-12-01-downstream"],
+                "",
+            )
+            .await;
+        assert_eq!(wrong_dir.code, 0, "{wrong_dir:?}");
+        assert!(
+            wrong_dir.stdout.contains(
+                "note: `--unrel depends_on=2026-12-01-downstream` matched no relation on the entry"
+            ),
+            "{wrong_dir:?}"
+        );
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("**Blocks:** [[2026-12-01-downstream]]"));
+
+        // 2. `--unrel blocks=2026-12-01-downstream` removes the line and emits NO unmatched note.
+        let right_dir = t
+            .call(
+                &author,
+                &["edit", &key, "--unrel", "blocks=2026-12-01-downstream"],
+                "",
+            )
+            .await;
+        assert_eq!(right_dir.code, 0, "{right_dir:?}");
+        assert!(
+            !right_dir.stdout.contains("matched no relation"),
+            "valid --unrel blocks=K must not emit unmatched note: {right_dir:?}"
+        );
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("2026-12-01-downstream"));
+
+        // 3. `--unrel depends_on=2026-12-02-spec:T-1` removes the tokenized relation and emits NO
+        //    unmatched note.
+        let tok_unrel = t
+            .call(
+                &author,
+                &["edit", &key, "--unrel", "depends_on=2026-12-02-spec:T-1"],
+                "",
+            )
+            .await;
+        assert_eq!(tok_unrel.code, 0, "{tok_unrel:?}");
+        assert!(
+            !tok_unrel.stdout.contains("matched no relation"),
+            "valid --unrel with :TOKEN must not emit unmatched note: {tok_unrel:?}"
+        );
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("2026-12-02-spec:T-1"));
+
+        // 4. Re-add `**Blocks:** [[2026-12-03-other]]`, then replace body with `--text body -`
+        //    combined with `--unanchor src/kept.rs` (from old body):
+        //    - note reports dropped `rel blocks=2026-12-03-other` (NEVER `depends_on=...`),
+        //    - NO false "matched no anchor" note for `src/kept.rs`,
+        //    - `src/kept.rs` is NOT listed as accidentally dropped since `--unanchor` removed it.
+        let readded = t
+            .call(
+                &author,
+                &["edit", &key, "--rel", "blocks=2026-12-03-other"],
+                "",
+            )
+            .await;
+        assert_eq!(readded.code, 0, "{readded:?}");
+        let replaced = t
+            .call(
+                &author,
+                &[
+                    "edit",
+                    &key,
+                    "--unanchor",
+                    "src/kept.rs",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Fresh body without old links.\n",
+            )
+            .await;
+        assert_eq!(replaced.code, 0, "{replaced:?}");
+        assert!(
+            replaced.stdout.contains(
+                "note: `--text body` replaced the body and dropped previous links: rel blocks=2026-12-03-other"
+            ),
+            "dropped inverse relation must name `blocks=...`, not `depends_on=...`: {replaced:?}"
+        );
+        assert!(
+            !replaced.stdout.contains("depends_on=2026-12-03-other"),
+            "{replaced:?}"
+        );
+        assert!(
+            !replaced.stdout.contains("matched no anchor"),
+            "--unanchor for an anchor present in the old body must not emit unmatched note: {replaced:?}"
+        );
+        assert!(
+            !replaced.stdout.contains("anchor `src/kept.rs`"),
+            "explicitly unanchored link must not be listed as dropped: {replaced:?}"
+        );
     }
 
     // mutation: list a scratch box with the hint `codescout box scratch check`, which is no verb.
@@ -7361,6 +7953,66 @@ mod promote_dead_tests {
         );
         assert_eq!(std::fs::read(p.entry_path("gone-1", &key)).unwrap(), before);
         assert!(p.filed_names("runtime/residuals").is_empty());
+    }
+
+    // mutation: re-wrap `promote_entry` in `tokio::time::timeout(remaining, ...)` so an in-flight
+    // filing is dropped mid-write when a short budget expires during the first entry.
+    #[tokio::test]
+    async fn an_in_flight_promotion_finishes_atomically_then_stops_before_the_next_entry() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let first = p.add("gone-1", "residual", "First residual").await;
+        let second = p.add("gone-1", "residual", "Second residual").await;
+
+        let boxes_dir = p.boxes();
+        let rec = Recorder::none();
+        let dir_in = |_: &Path, id: &str| Ok(boxes_dir.join(id));
+        let place = Place {
+            root: p.checkout.path(),
+            cwd: p.checkout.path(),
+            dir_in: &dir_in,
+            rec: &rec,
+            today: DateTime::<Utc>::from(p.now).date_naive(),
+        };
+        let scratch = Scratch {
+            dir: &boxes_dir.join("gone-1"),
+            id: "gone-1",
+            own: false,
+            json: false,
+            today: place.today,
+        };
+        let loaded = scratch.load().unwrap();
+        let lock_root = crate::cli::write_lock::lock_root_for(p.checkout.path(), p.checkout.path());
+        let checkout = resident::checkout_id(p.checkout.path()).ok();
+        // `branch_asked: true` skips the git branch check and `lock_root`/`checkout` are resolved
+        // before `deadline` is sampled, so no subprocess runs before the entry-start budget check;
+        // the short deadline is guaranteed non-zero at entry 1 start and expired after its commit.
+        let mut step = PromoteStep {
+            place: &place,
+            deadline: Instant::now() + Duration::from_millis(50),
+            lock_root,
+            mover: Mover::RootView { caller: None },
+            halt: None,
+            branch_asked: true,
+            checkout,
+        };
+        let first_res = step.promote_one(&scratch, &loaded, &first).await;
+        let second_res = step.promote_one(&scratch, &loaded, &second).await;
+        assert_eq!(
+            first_res,
+            Ok(()),
+            "started promotion must finish atomically"
+        );
+        assert_eq!(second_res, Err(BUDGET_SPENT.to_string()));
+        assert_eq!(p.status("gone-1", &first), "promoted");
+        assert_eq!(p.status("gone-1", &second), "open");
+        assert_eq!(p.filed_names("runtime/residuals").len(), 1);
+        assert_eq!(
+            p.git(&["status", "--porcelain", "--", "docs/boxes"]).trim(),
+            "",
+            "promoted entry must be committed cleanly with no untracked orphan left behind"
+        );
     }
 
     // mutation: drop the cap of the lines of boxes left open, cap the JSON too, or cap the boxes

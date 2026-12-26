@@ -1,0 +1,22 @@
+---
+kind: entry
+status: open
+title: On 2027-01-02, check in the pool log whether the incremental slot 1 of the gate pool pays off, else turn it off
+created: 2026-12-26
+entry_kind: residual
+log:
+- '2026-12-26 open created codescout:d7bb952c-854e-4a61-8f9d-89bcca1a06b1'
+status_since: 2026-12-26
+---
+
+Disk slot 1 is incremental since 91cca1e6d (2026-12-26). Design and numbers before: `docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md`.
+
+**Check, one week after the merge,** in `~/.local/state/codescout/gate-pool.log`: take the `lease` lines of `with-slot.sh` with `slot=1` and no `CARGO_INCREMENTAL`, their `end` lines (`duration_s`, `peak_own_mb`), and keep the commands with `cargo test --lib`.
+
+- Same checkout as the previous lease of slot 1: median under 180 s.
+- Another checkout: not more than 10% over the median before, 467 s.
+- `peak_own_mb` of slot 1: not measured before the merge; the limit is 16384.
+
+**If one of the first two fails:** make `off` the default of `CODESCOUT_GATE_INCR_SLOT` (`scripts/slot-pool.sh`) and show the operator the numbers.
+
+**Not verified at the merge:** no real cargo build ran through the new code, because the operator wants no build made only for a test. `tests/gate-slot.sh` (case AN) covers slot choice, settings, fallback, switch and limit with a stub cargo. The first real `cargo test --lib` empties the old slot 1 and builds cold.

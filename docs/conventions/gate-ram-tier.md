@@ -152,7 +152,7 @@ A slot that no run holds is not counted. When a budget is short, the lease empti
 
 ### The disk pool, when the RAM tier gives a lease up
 
-A lease that ends on the disk pool takes the same two build settings as a RAM lease: `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0`. The caller's own value of either one wins. `CODESCOUT_GATE_DISK_CARGO_ENV=0` turns them off for disk leases. Without them a disk slot held 29 to 31 GB, and a RAM slot 11 to 13 GB for the same code (pool log, 2026-12-14 to 15).
+A lease that ends on the disk pool takes the same two build settings as a RAM lease: `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0`. The caller's own value of either one wins. Disk slot 1 is the exception: it is the incremental slot, so it leaves `CARGO_INCREMENTAL` unset, and `with-slot.sh cargo test --lib` tries it first (`CODESCOUT_GATE_INCR_SLOT=off` makes it a plain slot; over `CODESCOUT_SLOT_INCR_LIMIT_MB`, default 16384, it loses its incremental state). `CODESCOUT_GATE_DISK_CARGO_ENV=0` turns them off for disk leases. Without them a disk slot held 29 to 31 GB, and a RAM slot 11 to 13 GB for the same code (pool log, 2026-12-14 to 15).
 
 An unnamed disk lease must also leave the disk free space. The pool may hold at most its own size, plus the free space that `df -Pm` reports for it, less `CODESCOUT_GATE_DISK_MIN_FREE_MB` (default 20480). The lease empties free slots, largest first, to meet this and the older `CODESCOUT_GATE_DISK_BUDGET_MB`. If it still does not fit, the lease exits 2 and runs nothing. `CODESCOUT_GATE_DISK_MIN_FREE_MB=0` turns this rule off, and so does a `df` that fails.
 

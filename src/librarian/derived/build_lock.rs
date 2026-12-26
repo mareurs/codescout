@@ -21,6 +21,7 @@ use fs4::fs_std::FileExt;
 use super::guard::{
     refuse_unsafe_build_lock_path, refuse_unsafe_vectors_lock_path,
     refuse_vectors_lock_unless_ignored, BUILD_LOCK_NAME, VECTORS_LOCK_NAME,
+    VECTORS_QUEUE_LOCK_NAME,
 };
 
 /// How long a process waits for another one's build: the tool timeout, after which a call is
@@ -143,9 +144,9 @@ pub(crate) enum VectorsLockAttempt {
 /// Take the derived-vectors lock of the checkout at `root` (canonical; `repo` is its repository),
 /// waiting up to `wait` for another holder to finish.
 ///
-/// Pass `Duration::ZERO` to probe without waiting (for background/opportunistic callers that skip
-/// silently when busy), or a short timeout for explicit `reindex` calls that fail with a clear
-/// contention error when another vector reindex is already running.
+/// Pass `Duration::ZERO` to probe without waiting, or a short timeout for explicit `reindex` calls
+/// that fail with a clear contention error when another vector reindex is already running. A
+/// background sync takes [`queue_for_vectors_lock`] instead.
 pub(crate) fn try_acquire_vectors_lock(
     repo: &git2::Repository,
     root: &Path,
@@ -166,13 +167,60 @@ pub(crate) fn try_acquire_vectors_lock(
     try_acquire_vectors_lock_at(&root.join(VECTORS_LOCK_NAME), wait)
 }
 
-fn try_acquire_vectors_lock_at(path: &Path, wait: Duration) -> VectorsLockAttempt {
-    let file = match std::fs::OpenOptions::new()
+/// Take the vectors lock for a background sync, and wait for its holder without a limit when no
+/// other sync waits already.
+///
+/// `Contended` means that another sync waits. That one has not read the checkout yet: it gives up
+/// its place in the queue only once it holds the vectors lock, and the caller reads the checkout
+/// after this returns. So it covers every write made before this call, and the caller can exit.
+/// One holder and one waiter are therefore enough for any number of writes, and none is lost.
+///
+/// The kernel frees both locks when a process dies, so a crash leaves nothing behind.
+pub(crate) fn queue_for_vectors_lock(repo: &git2::Repository, root: &Path) -> VectorsLockAttempt {
+    match try_acquire_vectors_lock(repo, root, Duration::ZERO) {
+        VectorsLockAttempt::Contended => {}
+        settled => return settled,
+    }
+    let place =
+        match try_acquire_vectors_lock_at(&root.join(VECTORS_QUEUE_LOCK_NAME), Duration::ZERO) {
+            VectorsLockAttempt::Acquired(place) => place,
+            settled => return settled,
+        };
+    let attempt = wait_for_vectors_lock_at(&root.join(VECTORS_LOCK_NAME));
+    drop(place);
+    attempt
+}
+
+/// Open the lock file at `path`, made when missing and never truncated.
+fn open_vectors_lock_at(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)
         .open(path)
-    {
+}
+
+/// Take the lock file at `path` and block until its holder lets go: a sync can hold it for many
+/// minutes, so the waiter sleeps in the kernel instead of polling.
+fn wait_for_vectors_lock_at(path: &Path) -> VectorsLockAttempt {
+    let unavailable = |e: &std::io::Error| {
+        VectorsLockAttempt::Unavailable(format!("the vectors lock failed: {}", e.kind()))
+    };
+    let file = match open_vectors_lock_at(path) {
+        Ok(file) => file,
+        Err(e) => return unavailable(&e),
+    };
+    loop {
+        match FileExt::lock_exclusive(&file) {
+            Ok(()) => return VectorsLockAttempt::Acquired(VectorsLock { file }),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return unavailable(&e),
+        }
+    }
+}
+
+fn try_acquire_vectors_lock_at(path: &Path, wait: Duration) -> VectorsLockAttempt {
+    let file = match open_vectors_lock_at(path) {
         Ok(file) => file,
         Err(e) => {
             return VectorsLockAttempt::Unavailable(format!(

@@ -218,13 +218,21 @@ pub(crate) fn refuse_unsafe_build_lock_path(
 /// [`IGNORE_LINE`]'s glob, so git ignores it with the index.
 pub(crate) const VECTORS_LOCK_NAME: &str = ".codescout/derived.db.vectors.lock";
 
-/// [`refuse_unsafe_catalog_path`] for the vectors lock file ([`VECTORS_LOCK_NAME`]): a link there
+/// The file that the one background sync locks while it waits for [`VECTORS_LOCK_NAME`]
+/// ([`queue_for_vectors_lock`](super::build_lock::queue_for_vectors_lock)). Under
+/// [`IGNORE_LINE`]'s glob.
+pub(crate) const VECTORS_QUEUE_LOCK_NAME: &str = ".codescout/derived.db.vectors.queue.lock";
+
+/// The two lock files of the derived vectors phase.
+const VECTORS_LOCK_NAMES: [&str; 2] = [VECTORS_LOCK_NAME, VECTORS_QUEUE_LOCK_NAME];
+
+/// [`refuse_unsafe_catalog_path`] for the vectors lock files ([`VECTORS_LOCK_NAMES`]): a link there
 /// would make the reindex create and lock a file outside the checkout.
 pub(crate) fn refuse_unsafe_vectors_lock_path(
     repo: &git2::Repository,
     git_root: &Path,
 ) -> Result<()> {
-    refuse_unsafe_paths(repo, git_root, &[VECTORS_LOCK_NAME], "the vectors lock")
+    refuse_unsafe_paths(repo, git_root, &VECTORS_LOCK_NAMES, "the vectors lock")
 }
 
 /// [`refuse_unsafe_catalog_path`] for the vectors sidecar and its side files ([`VECTORS_NAMES`]).
@@ -260,9 +268,9 @@ pub(crate) fn refuse_vectors_unless_ignored(repo: &git2::Repository) -> Result<(
     refuse_names_unless_ignored(repo, &VECTORS_NAMES)
 }
 
-/// [`refuse_unless_ignored`] for [`VECTORS_LOCK_NAME`]; the same [`IGNORE_LINE`] covers it.
+/// [`refuse_unless_ignored`] for [`VECTORS_LOCK_NAMES`]; the same [`IGNORE_LINE`] covers them.
 pub(crate) fn refuse_vectors_lock_unless_ignored(repo: &git2::Repository) -> Result<()> {
-    refuse_names_unless_ignored(repo, &[VECTORS_LOCK_NAME])
+    refuse_names_unless_ignored(repo, &VECTORS_LOCK_NAMES)
 }
 
 fn refuse_names_unless_ignored(repo: &git2::Repository, names: &[&str]) -> Result<()> {
@@ -611,24 +619,26 @@ mod tests {
         );
     }
 
-    // mutation: rename `VECTORS_LOCK_NAME` out of `IGNORE_LINE`'s glob.
+    // mutation: rename a name of `VECTORS_LOCK_NAMES` out of `IGNORE_LINE`'s glob.
     #[test]
-    fn the_vectors_lock_name_is_under_the_ignore_line_and_ignored_by_git() {
+    fn the_vectors_lock_names_are_under_the_ignore_line_and_ignored_by_git() {
         let glob_prefix = IGNORE_LINE.trim_start_matches('/').trim_end_matches('*');
-        assert!(
-            VECTORS_LOCK_NAME.starts_with(glob_prefix),
-            "{VECTORS_LOCK_NAME} must match {IGNORE_LINE}"
-        );
 
         let (_dir, root, _repo) = checkout();
         let exclude = root.join(".git/info/exclude");
         std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
         std::fs::write(&exclude, format!("{IGNORE_LINE}\n")).unwrap();
         let repo = git2::Repository::open(&root).unwrap();
-        assert!(
-            repo.is_path_ignored(VECTORS_LOCK_NAME).unwrap(),
-            "{VECTORS_LOCK_NAME} must be ignored by {IGNORE_LINE}"
-        );
+        for name in VECTORS_LOCK_NAMES {
+            assert!(
+                name.starts_with(glob_prefix),
+                "{name} must match {IGNORE_LINE}"
+            );
+            assert!(
+                repo.is_path_ignored(name).unwrap(),
+                "{name} must be ignored by {IGNORE_LINE}"
+            );
+        }
     }
 
     #[test]

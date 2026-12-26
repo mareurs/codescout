@@ -935,8 +935,8 @@ async fn run_main() -> Result<()> {
             codescout::cli::concept_replay::run(args).await?;
         }
         Commands::SyncDerivedVectors { project } => {
-            let _ = codescout::librarian::tools::reindex_derived::sync_checkout_from_env(&project)
-                .await;
+            use codescout::librarian::tools::reindex_derived::{sync_checkout_from_env, WhenBusy};
+            let _ = sync_checkout_from_env(&project, WhenBusy::Queue).await;
         }
         Commands::Py(args) => {
             codescout::cli::py::run(args).await?;

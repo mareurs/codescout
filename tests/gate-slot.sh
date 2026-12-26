@@ -177,6 +177,8 @@ prestamp_slots() {
         [ -n "$p" ] || continue
         for d in "$p"/slot-[0-9]*/; do
             [ -d "$d" ] && [ ! -e "${d}.codescout-build-env" ] || continue
+            # Slot 1 of the disk pool is the incremental slot (case AN).
+            [ "$d" != "${POOL:-}/slot-1/" ] || { printf '%s\n' 'debug=line-tables-only incremental=<unset>' > "${d}.codescout-build-env"; continue; }
             printf '%s\n' 'debug=line-tables-only incremental=0' > "${d}.codescout-build-env"
         done
     done
@@ -2098,22 +2100,41 @@ eq "Z20b and the run is a --check run" "$(z_field "$zf" check_only)" "1"
 # tip, commits ahead) from a run before the rebase. z-branch starts level with `experiments`.
 z_pos() { z_field "$1" base; z_field "$1" behind; z_field "$1" ahead; }
 z_at()  { grep '^result ' "$ZE" | sed -n "${1}p"; }
+ZD="$ZW"
 z_linked_gate() {
-    ( cd "$ZW" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \
+    ( cd "$ZD" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \
         HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/z-target" CODESCOUT_GATE_TMP_PREFLIGHT=off \
-        GATE_TEST_TAG="$1" GATE_TEST_WORK="$WORK" bash scripts/gate.sh --check ) > "$WORK/out-$1" 2>&1
+        GATE_TEST_TAG="$1" GATE_TEST_WORK="$WORK" CODESCOUT_GATE_BRANCH="${2:-}" bash scripts/gate.sh --check ) > "$WORK/out-$1" 2>&1
 }
 eq "Z21 a branch level with experiments is behind 0 ahead 0" "$(z_pos "$zf" | tr '\n' ' ')" "experiments 0 0 "
 git -C "$ZW" -c user.name=t -c user.email=t@t commit -q --allow-empty -m own
-z_linked_gate z6; rc=$?
+# The full gate runs once per release, on `experiments`: a branch run is refused before any lane, and names both ways out.
+z_linked_gate zr1; rc=$?
+eq "Z21b a linked worktree with a commit of its own is refused with exit 2, and no result line" "$rc$(grep -c '^result ' "$ZE")" "21"
+eq "Z21c no lane started" "$(state "$WORK/seen-zr1")" "gone"
+eq "Z21d the refusal names the targeted tests and the variable" \
+    "$(grep -c -E 'scripts/with-slot.sh cargo test <filter>.*CODESCOUT_GATE_BRANCH=1 ./scripts/gate.sh' "$WORK/out-zr1")" "1"
+z_linked_gate z6 1; rc=$?
 eq "Z22 a commit of its own makes it ahead 1, behind 0: the integration position" "$rc$(z_pos "$(z_at 2)" | tr '\n' ' ')" "0experiments 0 1 "
 git -C "$ZR" -c user.name=t -c user.email=t@t update-ref refs/heads/experiments \
     "$(git -C "$ZR" -c user.name=t -c user.email=t@t commit-tree -m tip -p experiments 'experiments^{tree}')"
-z_linked_gate z7; rc=$?
+z_linked_gate z7 1; rc=$?
 eq "Z23 a commit that experiments gained makes it behind 1, ahead 1: a run before the rebase" "$rc$(z_pos "$(z_at 3)" | tr '\n' ' ')" "0experiments 1 1 "
+# Level and behind with a clean tree is a release gate pinned to a commit: it runs. A changed tracked file is refused.
+git -C "$ZW" reset -q --hard "$(git -C "$ZR" rev-parse 'experiments^')"
+z_linked_gate zr2; rc=$?
+eq "Z23b a clean worktree with no commit outside experiments runs, also behind the tip" "$rc$(z_pos "$(z_at 4)" | tr '\n' ' ')" "0experiments 1 0 "
+git -C "$ZW" add scripts/python-tests.py
+z_linked_gate zr3; rc=$?
+eq "Z23c the same worktree with a changed tracked file is refused" "$rc$(grep -c '^result ' "$ZE")" "24"
+# The rule is for linked worktrees: the main checkout gates with work of its own.
+git -C "$ZR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m main-work
+cp -r "$ZW/scripts" "$ZW/bundled" "$ZR/"
+ZD="$ZR"; z_linked_gate zr4; rc=$?; ZD="$ZW"
+eq "Z23d the main checkout with a commit outside experiments runs" "$rc$(z_field "$(z_at 5)" kind)$(z_field "$(z_at 5)" ahead)" "0main1"
 git -C "$ZR" branch -q -D experiments
 z_linked_gate z8; rc=$?
-eq "Z24 with no experiments branch both are none, so the reader cannot call it an integration" "$rc$(z_pos "$(z_at 4)" | tr '\n' ' ')" "0experiments none none "
+eq "Z24 with no experiments branch both are none, so the reader cannot call it an integration" "$rc$(z_pos "$(z_at 6)" | tr '\n' ' ')" "0experiments none none "
 rm -rf "$POOL" "$ZLOG" "$ZR" "$ZW" "$ZE" "$WORK/z-target"
 
 echo "AA. a kept RAM slot over the ceiling is emptied before it is admitted, so one slot cannot grow until the pool is full (bug 1a6ad4aa9d098477)"
@@ -2818,6 +2839,88 @@ else
     no "the AM8 holders took their locks" "they never did"
 fi
 rm -f "$WORK/hold-am8a" "$WORK/hold-am8b"
+
+echo "AN. disk slot 1 is the incremental slot: it leaves CARGO_INCREMENTAL unset, and a cargo test --lib prefers it"
+# 2026-12-26, pool log: a rebuild after an edit of one file held its lease 91 to 113 s with incremental state and 203 to
+# 242 s without. The setting belongs to the slot NUMBER, so a slot never changes its settings and is never emptied for
+# them. The preference is no reservation: a run takes the other slot when its own is held. sccache refuses an explicit
+# CARGO_INCREMENTAL, so slot 1 leaves it unset. CODESCOUT_GATE_INCR_SLOT=off gives every slot CARGO_INCREMENTAL=0.
+mkdir -p "$WORK/bin-an"
+printf '#!/usr/bin/env bash\necho "${CARGO_TARGET_DIR##*/} ${CARGO_INCREMENTAL-<unset>} ${CARGO_PROFILE_DEV_DEBUG-<unset>}" > "$AN_OUT"\n' > "$WORK/bin-an/cargo"
+chmod +x "$WORK/bin-an/cargo"
+an_run() { # an_run <tag> [VAR=value ...] -- <with-slot.sh arguments>: prints "<slot> <incremental> <debug>" of the command
+    local tag="$1" vars=(); shift
+    while [ "$1" != -- ]; do vars+=("$1"); shift; done; shift
+    rm -f "$WORK/an-$tag"
+    run_with "$tag" PATH="$WORK/bin-an:$WORK/bin:$PATH" AN_OUT="$WORK/an-$tag" CODESCOUT_SCCACHE_PREFLIGHT=off \
+        CODESCOUT_GATE_DISK_BUDGET_MB=0 "${vars[@]}" bash "$WITH" "$@"
+    cat "$WORK/an-$tag" 2>/dev/null || echo none
+}
+unset CARGO_PROFILE_DEV_DEBUG CARGO_INCREMENTAL
+AN_INC="slot-1 <unset> line-tables-only"; AN_PLAIN="slot-0 0 line-tables-only"
+POOL="$WORK/pool-an1"
+eq "AN1 cargo test --lib takes slot 1, with CARGO_INCREMENTAL unset" "$(an_run an1a -- cargo test --lib -- some::filter)" "$AN_INC"
+eq "AN1 and so does cargo +toolchain nextest run --lib" "$(an_run an1b -- cargo +stable nextest run --lib)" "$AN_INC"
+eq "AN1 clippy takes slot 0, with CARGO_INCREMENTAL=0" "$(an_run an1c -- cargo clippy --lib)" "$AN_PLAIN"
+eq "AN1 cargo test without --lib takes slot 0" "$(an_run an1d -- cargo test --test some_file)" "$AN_PLAIN"
+eq "AN1 a --lib after the -- is a filter, not a target" "$(an_run an1e -- cargo test -- --lib)" "$AN_PLAIN"
+run_gate an1f sid-an1f
+eq "AN1 gate.sh takes slot 0" "$(first_seen an1f)" "$POOL/slot-0"
+POOL="$WORK/pool-an2"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock an2a "$POOL/slot-1.lock"; then
+    eq "AN2 slot 1 held: the --lib run takes slot 0 and its setting" "$(an_run an2a -- cargo test --lib)" "$AN_PLAIN"
+else
+    no "the AN2 holder of slot 1 took its lock" "it never did"
+fi
+rm -f "$WORK/hold-an2a"; wait_free "$POOL/slot-1.lock"
+if hold_lock an2b "$POOL/slot-0.lock"; then
+    eq "AN2 slot 0 held: clippy takes slot 1 and its setting" "$(an_run an2b -- cargo clippy)" "$AN_INC"
+    if hold_lock an2c "$POOL/slot-1.lock"; then
+        eq "AN2 both held: the --lib run is refused as any other" "$(an_run an2c CODESCOUT_GATE_POOL_WAIT_S=0 -- cargo test --lib)" "none"
+        eq "AN2 and no third slot was made" "$([ -e "$POOL/slot-2.lock" ] && echo made || echo none)" "none"
+    else
+        no "the AN2 holder of slot 1 took its lock again" "it never did"
+    fi
+else
+    no "the AN2 holder of slot 0 took its lock" "it never did"
+fi
+rm -f "$WORK/hold-an2b" "$WORK/hold-an2c"
+POOL="$WORK/pool-an3"
+eq "AN3 INCR_SLOT=off: a --lib run takes slot 0, with CARGO_INCREMENTAL=0" "$(an_run an3a CODESCOUT_GATE_INCR_SLOT=off -- cargo test --lib)" "$AN_PLAIN"
+if hold_lock an3 "$POOL/slot-0.lock"; then
+    eq "AN3 and slot 1 is a plain slot" "$(an_run an3b CODESCOUT_GATE_INCR_SLOT=off -- cargo test --lib)" "slot-1 0 line-tables-only"
+else
+    no "the AN3 holder took its lock" "it never did"
+fi
+rm -f "$WORK/hold-an3"
+eq "AN3 any other value is refused, running nothing" "$(an_run an3c CODESCOUT_GATE_INCR_SLOT=2 -- cargo test --lib)" "none"
+eq "AN3 and the message names the knob" "$(grep -c 'CODESCOUT_GATE_INCR_SLOT' "$WORK/out-an3c")" "1"
+POOL="$WORK/pool-an4"
+eq "AN4 a bound of one slot has no slot 1 to prefer" "$(an_run an4a CODESCOUT_GATE_POOL_MAX=1 -- cargo test --lib)" "$AN_PLAIN"
+eq "AN4 and opens no lock for it" "$([ -e "$POOL/slot-1.lock" ] && echo made || echo none)" "none"
+eq "AN4 a CARGO_INCREMENTAL that the caller set wins in slot 1" "$(an_run an4b CARGO_INCREMENTAL=0 -- cargo test --lib)" "slot-1 0 line-tables-only"
+# AN5: the two kinds of run take turns, and neither empties the tree of the other.
+POOL="$WORK/pool-an5"
+an_run an5a -- cargo test --lib >/dev/null; an_run an5b -- cargo clippy >/dev/null
+fill "$POOL/slot-1/debug/deps/warm"; fill "$POOL/slot-0/debug/deps/warm"
+an_run an5c -- cargo test --lib >/dev/null; an_run an5d -- cargo clippy >/dev/null
+eq "AN5 both slots stay warm" "$(state "$POOL/slot-0/debug/deps/warm")$(state "$POOL/slot-1/debug/deps/warm")" "keptkept"
+# AN6: over its limit slot 1 loses its incremental state, not its compiled units.
+an6_fill() { fixture_p "$1"; mk_inc "$1"; fill "$1/debug/incremental/codescout-abc/s-1/big"; echo "$REPO" > "$1/.codescout-lessee"; }
+POOL="$WORK/pool-an6"; an6_fill "$POOL/slot-1"; an6_fill "$POOL/slot-0"
+an_run an6a CODESCOUT_SLOT_INCR_LIMIT_MB=64 -- cargo test --lib >/dev/null
+eq "AN6 under the limit the state stays" "$(state "$POOL/slot-1/debug/incremental")" "kept"
+an_run an6b CODESCOUT_SLOT_INCR_LIMIT_MB=1 -- cargo test --lib >/dev/null
+eq "AN6 over the limit the state goes" "$(state "$POOL/slot-1/debug/incremental")" "gone"
+eq "AN6 and the dependency units stay" "$(state "$POOL/slot-1/debug/deps/serde-cccc111122223333.d")" "kept"
+eq "AN6 and one line names the limit" "$(grep -c 'removed the incremental state of .*CODESCOUT_SLOT_INCR_LIMIT_MB' "$WORK/out-an6b")" "1"
+an_run an6c CODESCOUT_SLOT_INCR_LIMIT_MB=1 -- cargo clippy >/dev/null
+eq "AN6 the limit is a rule of slot 1 only" "$(state "$POOL/slot-0/debug/incremental")" "kept"
+eq "AN6 a limit that is not a whole number is refused" "$(an_run an6d CODESCOUT_SLOT_INCR_LIMIT_MB=16G -- cargo test --lib)" "none"
+eq "AN6 and the message names the knob" "$(grep -c 'CODESCOUT_SLOT_INCR_LIMIT_MB' "$WORK/out-an6d")" "1"
+# AN7: --slot 1 names the same tree, so it takes the same setting.
+POOL="$WORK/pool-an7"; mkdir -p "$POOL/slot-1"
+eq "AN7 --slot 1 leaves CARGO_INCREMENTAL unset too" "$(an_run an7 -- --slot 1 cargo clean)" "$AN_INC"
 
 echo
 echo "  $PASS passed, $FAIL failed"

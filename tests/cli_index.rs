@@ -197,6 +197,8 @@ fn opted_in_repo(extra_files: &[(&str, &str)]) -> (tempfile::TempDir, std::path:
 fn isolated_codescout(sandbox: &Path, embed_url: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
     cmd.env("HOME", sandbox.join("home"))
+        // The lock of an index run lies here, under the project's name: two tests share that name.
+        .env("XDG_RUNTIME_DIR", sandbox.join("home"))
         .env("CODESCOUT_ENV_FILE", sandbox.join("empty.env"))
         .env("LIBRARIAN_WORKSPACE", sandbox.join("workspace.toml"))
         .env("LIBRARIAN_DB", sandbox.join("librarian/catalog.db"))
@@ -294,18 +296,10 @@ fn cli_sync_derived_vectors_is_silent_nonfatal_and_detached_spawn_does_not_hold_
     assert_eq!(parsed["rel_path"], "docs/hello.md");
 }
 
-// mutation: break detached spawn from `codescout box add`, break `sync-derived-vectors --project .`
-// from a subdirectory, or fail to persist chunk markers into `.codescout/derived.db.vectors`.
+/// An embedder that answers every text with one vector.
 #[cfg(feature = "remote-embed")]
-#[test]
-fn cli_box_write_spawns_detached_sync_that_persists_markers_and_handles_relative_project() {
-    use rusqlite::{Connection, OpenFlags};
-    use std::io::Write;
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
-
-    let mut server = mockito::Server::new();
-    let embeddings = server
+fn embeddings_mock(server: &mut mockito::ServerGuard) -> mockito::Mock {
+    server
         .mock("POST", "/v1/embeddings")
         .with_status(200)
         .with_body_from_request(|request| {
@@ -319,8 +313,232 @@ fn cli_box_write_spawns_detached_sync_that_persists_markers_and_handles_relative
                 .collect();
             serde_json::json!({"data": data}).to_string().into_bytes()
         })
-        .expect_at_least(2)
-        .create();
+}
+
+/// The chunks of the checkout at `root` that have a vector; 0 when it has no vectors sidecar.
+#[cfg(feature = "remote-embed")]
+fn marker_count(root: &Path) -> i64 {
+    use rusqlite::{Connection, OpenFlags};
+    let Ok(conn) = Connection::open_with_flags(
+        codescout::librarian::derived::vectors::vectors_in(root),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return 0;
+    };
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(250));
+    conn.query_row("SELECT count(*) FROM marker", [], |r| r.get(0))
+        .unwrap_or(0)
+}
+
+/// Wait until `done`, at most 30 s; whether it came true.
+#[cfg(feature = "remote-embed")]
+fn wait_until(done: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    done()
+}
+
+#[cfg(feature = "remote-embed")]
+const SEED: (&str, &str) = (
+    "docs/seed.md",
+    "---\nkind: note\nstatus: active\ntitle: Seed\n---\n\n# Seed\n\nseed text\n",
+);
+
+// mutation: drop the `spawn_background_sync` call of `codescout call`.
+#[cfg(feature = "remote-embed")]
+#[test]
+fn cli_call_doc_write_gets_its_vectors_from_a_background_sync() {
+    let mut server = mockito::Server::new();
+    let _embeddings = embeddings_mock(&mut server).create();
+    let (sandbox, root) = opted_in_repo(&[SEED]);
+    drop(codescout::librarian::derived::vectors::open_in(&root).unwrap());
+
+    let out = isolated_codescout(sandbox.path(), &format!("{}/v1", server.url()))
+        .args(["call", "--project", root.to_str().unwrap(), "doc"])
+        .arg(r#"{"action":"create","rel_path":"docs/hello.md","kind":"note","title":"Hello","body":"hi"}"#)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        wait_until(|| marker_count(&root) > 0),
+        "the write started no sync"
+    );
+}
+
+/// `codescout index` does not wait for a running sync: it says so, and a worker waits instead.
+// mutation: drop the `spawn_background_sync` call of `index_project_on_with`.
+#[cfg(feature = "remote-embed")]
+#[test]
+fn an_index_run_beside_a_running_sync_queues_the_next_one() {
+    let mut server = mockito::Server::new();
+    let _embeddings = embeddings_mock(&mut server).create();
+    let url = format!("{}/v1", server.url());
+    let (sandbox, root) = opted_in_repo(&[SEED, ("src/a.rs", "fn a() {}\n")]);
+    drop(codescout::librarian::derived::vectors::open_in(&root).unwrap());
+    let running = std::fs::File::create(root.join(".codescout/derived.db.vectors.lock")).unwrap();
+    running.lock().unwrap();
+
+    let out = isolated_codescout(sandbox.path(), &url)
+        .env("CODESCOUT_EMBED_URL", &url)
+        .env("CODESCOUT_EMBEDDING_MODEL", "fixture-model")
+        .args(["index", "--yes", "--project"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("another sync is running; the next one is queued"),
+        "{stdout}"
+    );
+    assert_eq!(marker_count(&root), 0, "the lock is held");
+
+    drop(running);
+    assert!(
+        wait_until(|| marker_count(&root) > 0),
+        "the queued sync never ran"
+    );
+}
+
+/// One server session: an index run makes the vectors; a write through the MCP tools refreshes
+/// them; and with no vectors sidecar the same write embeds nothing, as after a CLI write.
+// mutation: drop the derived sync of `codescout index`, or that of the auto re-index
+// (`note_dirty_for_reindex`); or sync there without `spawn_background_sync`'s sidecar gate.
+#[cfg(feature = "remote-embed")]
+#[test]
+fn an_index_run_makes_the_vectors_and_an_mcp_write_only_refreshes_them() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let mut server = mockito::Server::new();
+    let _embeddings = embeddings_mock(&mut server).create();
+    let url = format!("{}/v1", server.url());
+    let (sandbox, root) = opted_in_repo(&[SEED, ("src/a.rs", "fn a() {}\n")]);
+    let codescout = || {
+        let mut cmd = isolated_codescout(sandbox.path(), &url);
+        cmd.env("CODESCOUT_EMBED_URL", &url)
+            .env("CODESCOUT_EMBEDDING_MODEL", "fixture-model")
+            .env("XDG_STATE_HOME", sandbox.path().join("state"));
+        cmd
+    };
+
+    let out = codescout()
+        .args(["index", "--yes", "--project"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let indexed = marker_count(&root);
+    assert!(
+        indexed > 0,
+        "`codescout index` makes the vectors: {} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let mut mcp = codescout()
+        .args(["start", "--project"])
+        .arg(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = mcp.stdin.take().unwrap();
+    let mut stdout = BufReader::new(mcp.stdout.take().unwrap());
+    let mut call = |id: u64, method: &str, params: serde_json::Value| {
+        let request =
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        writeln!(stdin, "{request}").unwrap();
+        if id == 1 {
+            let ready =
+                serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+            writeln!(stdin, "{ready}").unwrap();
+        }
+        loop {
+            let mut line = String::new();
+            assert!(
+                stdout.read_line(&mut line).unwrap() > 0,
+                "the server closed its stdout"
+            );
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) {
+                if v["id"] == id {
+                    assert!(v.get("error").is_none(), "{v}");
+                    return v;
+                }
+            }
+        }
+    };
+    call(
+        1,
+        "initialize",
+        serde_json::json!({"protocolVersion": "2024-11-05", "capabilities": {},
+                           "clientInfo": {"name": "test", "version": "0.1"}}),
+    );
+    let mut write = |id: u64, path: &str| {
+        let body =
+            format!("---\nkind: note\nstatus: active\ntitle: N{id}\n---\n\n# N{id}\n\ntext {id}\n");
+        call(
+            id,
+            "tools/call",
+            serde_json::json!({"name": "create_file", "arguments": {"path": path, "content": body}}),
+        );
+    };
+
+    write(2, "docs/two.md");
+    assert!(root.join("docs/two.md").exists());
+    assert!(
+        wait_until(|| marker_count(&root) > indexed),
+        "the write through the server started no sync"
+    );
+
+    // No sidecar: the code index follows the write, the vectors are left to `codescout index`.
+    let sidecar = codescout::librarian::derived::vectors::vectors_in(&root);
+    std::fs::remove_file(&sidecar).unwrap();
+    let state = root.join(".codescout/index-state.json");
+    let before = std::fs::read(&state).unwrap();
+    write(3, "docs/three.md");
+    assert!(
+        wait_until(|| std::fs::read(&state).is_ok_and(|now| now != before)),
+        "the auto re-index ran"
+    );
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(
+        !sidecar.exists(),
+        "one write must not embed a checkout that has no vectors"
+    );
+    mcp.kill().unwrap();
+    mcp.wait().unwrap();
+}
+
+// mutation: break detached spawn from `codescout box add`, break `sync-derived-vectors --project .`
+// from a subdirectory, or fail to persist chunk markers into `.codescout/derived.db.vectors`.
+#[cfg(feature = "remote-embed")]
+#[test]
+fn cli_box_write_spawns_detached_sync_that_persists_markers_and_handles_relative_project() {
+    use std::io::Write;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let mut server = mockito::Server::new();
+    let embeddings = embeddings_mock(&mut server).expect_at_least(2).create();
     let embed_url = format!("{}/v1", server.url());
 
     let readme = "---\ntitle: Notes\nlifetime: ledger\nentry_kinds: [note]\n\
@@ -336,16 +554,6 @@ fn cli_box_write_spawns_detached_sync_that_persists_markers_and_handles_relative
     // Initialize the vectors sidecar so `should_spawn_background_sync` allows detached upkeep.
     drop(codescout::librarian::derived::vectors::open_in(&root).unwrap());
 
-    let marker_count = |root: &Path| -> i64 {
-        let conn = Connection::open_with_flags(
-            codescout::librarian::derived::vectors::vectors_in(root),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .unwrap();
-        let _ = conn.busy_timeout(Duration::from_millis(250));
-        conn.query_row("SELECT count(*) FROM marker", [], |r| r.get(0))
-            .unwrap_or(0)
-    };
     assert_eq!(marker_count(&root), 0);
 
     // 1) `codescout box notes add` writes a new entry and spawns `sync-derived-vectors` detached.

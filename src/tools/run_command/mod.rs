@@ -260,6 +260,10 @@ fn foreground_cut_refusal(
     ))
 }
 
+/// The limit of a foreground call that names none. The texts that quote it are pinned to it by
+/// `the_default_timeout_is_the_same_in_the_schema_the_text_and_the_parser`.
+const DEFAULT_TIMEOUT_SECS: u64 = 60;
+
 /// Parse the timeout from run_command input with leniency for:
 /// - wrong key name (`timeout` instead of `timeout_secs`)
 /// - millisecond values passed as `timeout_secs` (value > 86_400)
@@ -270,8 +274,10 @@ fn parse_timeout_input(input: &Value) -> (u64, Option<String>) {
     if let Some(v) = get_timeout_u64(&input["timeout_secs"]) {
         if v == 0 {
             return (
-                30,
-                Some("timeout_secs: 0 is invalid — using default of 30s.".to_string()),
+                DEFAULT_TIMEOUT_SECS,
+                Some(format!(
+                    "timeout_secs: 0 is invalid — using default of {DEFAULT_TIMEOUT_SECS}s."
+                )),
             );
         }
         if v > 86_400 {
@@ -291,12 +297,11 @@ fn parse_timeout_input(input: &Value) -> (u64, Option<String>) {
     if let Some(v) = get_timeout_u64(&input["timeout"]) {
         if v == 0 {
             return (
-                30,
-                Some(
+                DEFAULT_TIMEOUT_SECS,
+                Some(format!(
                     "Unknown parameter 'timeout' — use timeout_secs. \
-                     Value 0 is invalid, using default of 30s."
-                        .to_string(),
-                ),
+                     Value 0 is invalid, using default of {DEFAULT_TIMEOUT_SECS}s."
+                )),
             );
         }
         if v >= 1_000 {
@@ -320,7 +325,7 @@ fn parse_timeout_input(input: &Value) -> (u64, Option<String>) {
     }
 
     // Neither key present
-    (30, None)
+    (DEFAULT_TIMEOUT_SECS, None)
 }
 
 /// The terminal filters, as `detect_terminal_filter` knows them. Only worded into the foreground
@@ -417,7 +422,7 @@ impl Tool for RunCommand {
              \n\
              - `command`: shell command string. May reference `@cmd_*` buffer refs.\n\
              - `cwd`: subdirectory relative to project root.\n\
-             - `timeout_secs`: default 30; raise for long builds.\n\
+             - `timeout_secs`: default 60; raise for long builds.\n\
              - `run_in_background=true`: detach and return immediately.\n\
              - `effect`: `\"read\"` or `\"write\"` (default) — what the command does to files. \
              Recorded in telemetry so reads and writes are separable; it takes no lock. A call \
@@ -451,7 +456,7 @@ impl Tool for RunCommand {
                     "type": "string",
                     "description": "Shell command. May reference @cmd_* buffers (e.g. grep FAILED @cmd_abc)."
                 },
-                "timeout_secs": { "type": "integer", "default": 30, "description": "Max seconds (a filtered pipe may take 5 s more). A client may cut a foreground call earlier (agy: 180 s, Codex: 300 s): for longer work use run_in_background." },
+                "timeout_secs": { "type": "integer", "default": DEFAULT_TIMEOUT_SECS, "description": "Max seconds (a filtered pipe may take 5 s more). A client may cut a foreground call earlier (agy: 180 s, Codex: 300 s): for longer work use run_in_background." },
                 "cwd": { "type": "string", "description": "Subdirectory of project root." },
                 "acknowledge_risk": { "type": "boolean", "description": "Bypass dangerous-command check. Prefer @ack_* handle from the rejection." },
                 "run_in_background": { "type": "boolean", "description": "Detach, return immediately. For long-running or `&` commands." },

@@ -71,6 +71,28 @@ ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "gate.sh: not inside
 cd "$ROOT" || exit 2
 ROOT=$(pwd -P)
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# Where this checkout stands against the integration branch, read BEFORE the lanes run (the tip may move during them).
+# docs/RELEASE.md step 1 of § Integrating a Branch: the branch is rebased onto `experiments` (behind 0) and holds
+# commits of its own (ahead above 0) when an integration gate runs. A gate run at any other position is a run
+# before the rebase, which that section says proves nothing about the tip. `none` when `experiments` or HEAD is
+# missing (a fixture, a fresh clone): the reader then cannot call the run an integration candidate.
+GATE_BASE=experiments; GATE_BEHIND=none; GATE_AHEAD=none
+if gate_pos=$(git -C "$ROOT" rev-list --left-right --count "refs/heads/$GATE_BASE...HEAD" 2>/dev/null); then
+    read -r GATE_BEHIND GATE_AHEAD <<<"$gate_pos"
+fi
+GATE_KIND=linked
+[ "$(git -C "$ROOT" rev-parse --git-dir 2>/dev/null)" != "$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null)" ] || GATE_KIND=main
+gate_dirty_tracked() { echo $(( $(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | wc -l) )); }
+# The full gate runs once per release, on `experiments` (docs/RELEASE.md). Ten of the 13 gates that ran in linked
+# worktrees from 2026-12-20 to 2026-12-25 were on a branch's own work, at a median of 28.6 minutes a gate, beside the
+# builds of the other sessions. So a branch run is refused, before the formatter and the lease. A clean worktree with
+# no commit outside `experiments` may gate: that is a release gate pinned to one commit. No `experiments`: no rule.
+if [ "$GATE_KIND" = linked ] && [ "$GATE_AHEAD" != none ] && [ "${CODESCOUT_GATE_BRANCH:-}" != 1 ] \
+    && { [ "$GATE_AHEAD" -gt 0 ] || [ "$(gate_dirty_tracked)" -gt 0 ]; }; then
+    echo "gate.sh: refused: this linked worktree holds work that is not in \`experiments\`, and the full gate runs once per release (docs/RELEASE.md)." >&2
+    echo "gate.sh: run the targeted tests: scripts/with-slot.sh cargo test <filter>. To run the full gate here anyway: CODESCOUT_GATE_BRANCH=1 ./scripts/gate.sh" >&2
+    exit 2
+fi
 # nextest runs the test lane (docs/conventions/gate-ordering.md, "Why the test lanes run nextest").
 # The check comes before the formatter context, the lease and every lane, and there is NO fallback to
 # `cargo test`: a gate that silently ran libtest on one machine and nextest on another would be two
@@ -341,15 +363,6 @@ fi
 # among the Cargo lanes, and a red Python lane still lets every Cargo lane run. Its output is held in a
 # file and printed whole once it is joined, so it cannot interleave with a Cargo lane's.
 GATE_T0=$SECONDS
-# Where this checkout stands against the integration branch, read BEFORE the lanes run (the tip may move during them).
-# docs/RELEASE.md step 1 of § Integrating a Branch: the branch is rebased onto `experiments` (behind 0) and holds
-# commits of its own (ahead above 0) when the integration gate runs. A gate run at any other position is a run
-# before the rebase, which that section says proves nothing about the tip. `none` when `experiments` or HEAD is
-# missing (a fixture, a fresh clone): the reader then cannot call the run an integration candidate.
-GATE_BASE=experiments; GATE_BEHIND=none; GATE_AHEAD=none
-if gate_pos=$(git -C "$ROOT" rev-list --left-right --count "refs/heads/$GATE_BASE...HEAD" 2>/dev/null); then
-    read -r GATE_BEHIND GATE_AHEAD <<<"$gate_pos"
-fi
 # Wall seconds per lane, printed in the summary below: the gate's duration was recorded
 # nowhere (bug e1515917e4215c93), and duration is the dimension that grows with the tests.
 PY_DIR=$(mktemp -d "${TMPDIR:-/tmp}/codescout-gate-python.XXXXXX") || exit 2
@@ -431,11 +444,9 @@ echo "GATE EXITS -> FMT=$FMT CLIPPY=$CLIPPY DEFAULT=$DEFAULT FMT_STATE=$FMT_STAT
 # and the two summary lines above reach stdout only. Best effort and silent like every pool-log line; a fixture whose
 # slot-pool.sh defines no gate_pool_event skips it (tests/gate-slot.sh case Z, W4).
 if declare -F gate_pool_event >/dev/null 2>&1; then
-    GATE_KIND=linked
-    [ "$(git -C "$ROOT" rev-parse --git-dir 2>/dev/null)" != "$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null)" ] || GATE_KIND=main
     gate_pool_event result who=gate.sh pid="$$" checkout="$ROOT" kind="$GATE_KIND" \
         head="$(git -C "$ROOT" rev-parse --verify -q HEAD 2>/dev/null || echo none)" \
-        dirty_tracked="$(( $(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | wc -l) ))" \
+        dirty_tracked="$(gate_dirty_tracked)" \
         check_only="$CHECK_ONLY" tier="${GATE_TIER:-none}" base="$GATE_BASE" behind="$GATE_BEHIND" ahead="$GATE_AHEAD" \
         exit_python="$PYTHON_LIGHT" exit_fmt="$FMT" exit_clippy="$CLIPPY" exit_default="$DEFAULT" fmt_state="$FMT_STATE" \
         seconds_total="$T_TOTAL" seconds_python="$T_PYTHON" seconds_fmt="$T_FMT" seconds_clippy="$T_CLIPPY" seconds_default="$T_DEFAULT" \

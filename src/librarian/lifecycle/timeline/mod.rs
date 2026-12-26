@@ -7,6 +7,7 @@
 //! Dates are days, not instants: every comparison is on `NaiveDate`, and "after" means strictly
 //! later, as `checks::cited_target_closed` compares.
 
+mod anchor_cache;
 pub mod load;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

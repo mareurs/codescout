@@ -31,7 +31,7 @@ status_since: 2026-12-25
 
 ## Pre-Commit Requirements
 
-Run `./scripts/gate.sh` before a commit; the order of its Cargo commands is load-bearing. The commands, their order and why: `codescout box knowledge/reference show the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of`. Full evidence and measurements: `docs/conventions/gate-ordering.md`.
+Before a commit, run the targeted tests (`scripts/with-slot.sh cargo test …`); the full `./scripts/gate.sh` runs once per release (`docs/RELEASE.md`), and the order of its Cargo commands is load-bearing. The commands, their order and why: `codescout box knowledge/reference show the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of`. Full evidence and measurements: `docs/conventions/gate-ordering.md`.
 ## Error Handling
 
 - `RecoverableError` for expected, input-driven failures → `isError: false` (sibling calls survive)
