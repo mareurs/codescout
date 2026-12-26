@@ -507,38 +507,35 @@ mod tests {
             "from before the swap to a new codescout at {}; run the command again. ",
             hour_minute()
         );
+        // Made a minute ago, as an earlier server makes them.
+        let old = format!(
+            "{:08x}",
+            (chrono::Utc::now().timestamp_millis() - 60_000) as u32
+        );
         let run = |command: &str| ("run_command", json!({ "command": command }));
         let read = |path: &str| ("read_file", json!({ "path": path }));
+        let handle = |kind: &str| format!("@{kind}_{old}");
         let calls = [
-            run("cat @cmd_0000abcd"),
-            run("cat @cmd_0000abcd.err"),
-            run("cat @tool_0000abcd"),
-            run("cat @file_0000abcd"),
-            run("tail @bg_0000abcd"),
-            run("@ack_0000abcd"),
-            read("@cmd_0000abcd"),
-            read("@bg_0000abcd"),
-            read("@file_0000abcd"),
-            ("grep", json!({"pattern": "x", "path": "@tool_0000abcd"})),
+            run(&format!("cat {}", handle("cmd"))),
+            run(&format!("cat {}.err", handle("cmd"))),
+            run(&format!("cat {}", handle("tool"))),
+            run(&format!("cat {}", handle("file"))),
+            run(&format!("tail {}", handle("bg"))),
+            run(&handle("ack")),
+            read(&handle("cmd")),
+            read(&handle("bg")),
+            read(&handle("file")),
+            ("grep", json!({"pattern": "x", "path": handle("tool")})),
             (
                 "create_file",
-                json!({"path": "@ack_0000abcd", "content": "x"}),
+                json!({"path": handle("ack"), "content": "x"}),
             ),
-            ("create_file", json!({"ack": "@ack_0000abcd"})),
+            ("create_file", json!({ "ack": handle("ack") })),
         ];
         for (tool, input) in calls {
             let hint = hint_of(&server, tool, input.clone()).await;
             assert!(hint.starts_with(&note), "{tool} {input}: {hint}");
         }
-
-        // It takes the place of the guess at a near handle.
-        let buffer = &server.output_buffer;
-        let held = buffer.store("cmd".into(), "out".into(), String::new(), 0);
-        let other = if held.ends_with('0') { "1" } else { "0" };
-        let near = format!("{}{other}", &held[..held.len() - 1]);
-        let hint = hint_of(&server, "run_command", run(&format!("cat {near}")).1).await;
-        assert!(hint.starts_with(&note), "{hint}");
-        assert!(!hint.contains("Closest live handle"), "{hint}");
 
         // A word that has not the form of a handle keeps the present hint.
         for word in ["@cmd_xyz", "@cmd_0000ABCD", "@tool_0000abcde"] {
@@ -547,6 +544,7 @@ mod tests {
         }
 
         // Nor is a handle that this server holds from before it, of whatever kind it is.
+        let buffer = &server.output_buffer;
         let dangerous = buffer.store_dangerous("rm -rf x".into(), None, 1, false);
         let hint = hint_of(&server, "create_file", json!({ "ack": dangerous })).await;
         assert!(!hint.contains("before the swap"), "{hint}");

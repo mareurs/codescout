@@ -641,6 +641,9 @@ pub struct OutputBuffer {
     /// The time (`HH:MM`) at which this server took over from another one. Unset in a server
     /// that took nobody's place.
     swapped_since: std::sync::OnceLock<String>,
+    /// The low 32 bits of the clock in ms when this buffer first made a handle or compared one
+    /// with a swap. See [`Self::first_use_ms`].
+    first_use_ms: std::sync::OnceLock<u32>,
 }
 
 struct BufferInner {
@@ -724,7 +727,26 @@ impl OutputBuffer {
             record_sweep: std::sync::Once::new(),
             log_dir: default_log_dir(),
             swapped_since: std::sync::OnceLock::new(),
+            first_use_ms: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Where this server's ids start. A new server under the launcher gets no tool call before
+    /// it takes over, so every handle of the old one was made before this.
+    fn first_use_ms(&self) -> u32 {
+        *self.first_use_ms.get_or_init(|| now_ms() as u32)
+    }
+
+    /// The next handle of `kind`: the low 32 bits of the clock in ms plus the counter, so an
+    /// id tells about when it was made.
+    fn mint_id(&self, inner: &mut BufferInner, kind: &str) -> String {
+        // Before the clock is read, so no id of this buffer is below it.
+        self.first_use_ms();
+        inner.counter = inner.counter.wrapping_add(1);
+        format!(
+            "@{kind}_{:08x}",
+            now_ms().wrapping_add(inner.counter) as u32
+        )
     }
 
     /// This server took over from another one at `since`.
@@ -732,29 +754,47 @@ impl OutputBuffer {
         let _ = self.swapped_since.set(since);
     }
 
-    /// What the hint about `handle` starts with in a server that took over from another one and
-    /// does not hold it. `None` without a swap, for a handle that is held, and for a word that
-    /// has not the form of a handle.
-    pub(crate) fn before_swap(&self, handle: &str) -> Option<String> {
+    /// That `handle` is from before the swap: in a server that took over from another one, a
+    /// word of the form of a handle whose id was made before this server's first. Else `None`.
+    ///
+    /// The error of the compare: an id holds the counter too, so a handle that the old server
+    /// gave less than its counter in ms before this server's first use reads as new and keeps
+    /// the present hint, and an id more than 24.8 days away reads on the wrong side.
+    fn swap_fact(&self, handle: &str) -> Option<String> {
         let since = self.swapped_since.get()?;
         let handle = in_handle_form(handle)?;
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let held = inner.entries.contains_key(handle)
-            || inner.pending_acks.contains_key(handle)
-            || inner.background_jobs.contains_key(handle);
-        (!held).then(|| {
-            format!("from before the swap to a new codescout at {since}; run the command again. ")
-        })
+        let id = u32::from_str_radix(&handle[handle.len() - 8..], 16).ok()?;
+        made_before(id, self.first_use_ms())
+            .then(|| format!("from before the swap to a new codescout at {since}"))
+    }
+
+    /// What the hint about a handle from before the swap starts with, see [`Self::swap_fact`].
+    pub(crate) fn before_swap(&self, handle: &str) -> Option<String> {
+        let fact = self.swap_fact(handle)?;
+        Some(format!("{fact}; run the command again. "))
     }
 
     /// The hint of a "buffer reference not found" refusal of `handle`.
     pub(crate) fn gone_hint(&self, handle: &str) -> String {
+        if handle.starts_with("@bg_") {
+            if let Some(fact) = self.swap_fact(handle) {
+                let running = crate::tools::job_record::orphaned_running_jobs(
+                    &self.record_dir,
+                    handle,
+                    pid_alive,
+                );
+                if !running.is_empty() {
+                    return format!("{fact}. {}", expired_background_hint(&running, &[]));
+                }
+            }
+        }
         format!(
             "{}{}",
             self.before_swap(handle).unwrap_or_default(),
             ref_gone_hint(handle)
         )
     }
+
     /// Let the loose-log sweep scan `dir` (a test's own temp dir). Test builds default to no
     /// log directory, so a test must opt in, and only ever with a directory it created.
     #[cfg(test)]
@@ -1165,9 +1205,7 @@ impl OutputBuffer {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        inner.counter = inner.counter.wrapping_add(1);
-        // Truncate to u32 so the hex portion is always exactly 8 characters.
-        let id = format!("@cmd_{:08x}", now.wrapping_add(inner.counter) as u32);
+        let id = self.mint_id(&mut inner, "cmd");
 
         let entry = BufferEntry {
             command,
@@ -1656,8 +1694,7 @@ impl OutputBuffer {
             return id;
         }
 
-        inner.counter = inner.counter.wrapping_add(1);
-        let id = format!("@file_{:08x}", now.wrapping_add(inner.counter) as u32);
+        let id = self.mint_id(inner, "file");
         let (source_path, timestamp) = match kind {
             // An unknown read time stamps 0, so the first read of the handle re-checks the file.
             FileStore::Whole {
@@ -1734,8 +1771,7 @@ impl OutputBuffer {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        inner.counter = inner.counter.wrapping_add(1);
-        let id = format!("@tool_{:08x}", now.wrapping_add(inner.counter) as u32);
+        let id = self.mint_id(&mut inner, "tool");
 
         let entry = BufferEntry {
             command: tool_name.to_string(),
@@ -1758,13 +1794,8 @@ impl OutputBuffer {
     /// Mint a fresh `@ack_` handle and evict the oldest pending entry if at
     /// capacity. Caller then inserts into `pending_acks` and pushes to
     /// `pending_order`.
-    fn mint_pending_handle(inner: &mut BufferInner) -> String {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        inner.counter = inner.counter.wrapping_add(1);
-        let id = format!("@ack_{:08x}", now.wrapping_add(inner.counter) as u32);
+    fn mint_pending_handle(&self, inner: &mut BufferInner) -> String {
+        let id = self.mint_id(inner, "ack");
         if inner.pending_acks.len() >= inner.max_pending {
             if let Some(oldest) = inner.pending_order.first().cloned() {
                 inner.pending_order.remove(0);
@@ -1779,7 +1810,7 @@ impl OutputBuffer {
     /// `PendingAck` variant they construct.
     fn store_pending(&self, ack: PendingAck) -> String {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let id = Self::mint_pending_handle(&mut inner);
+        let id = self.mint_pending_handle(&mut inner);
         inner.pending_acks.insert(id.clone(), ack);
         inner.pending_order.push(id.clone());
         id
@@ -1924,8 +1955,7 @@ impl OutputBuffer {
             }
         });
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.counter = inner.counter.wrapping_add(1);
-        let id = format!("@bg_{:08x}", now_ms().wrapping_add(inner.counter) as u32);
+        let id = self.mint_id(&mut inner, "bg");
 
         if inner.background_jobs.len() >= inner.max_pending {
             // Oldest job that CANNOT still be writing, if any — see
@@ -2285,11 +2315,12 @@ impl OutputBuffer {
                         base_id,
                         pid_alive,
                     );
-                    let hint = format!(
-                        "{}{}",
-                        self.before_swap(base_id).unwrap_or_default(),
-                        expired_background_hint(&orphans, &ended)
-                    );
+                    let lead = match self.swap_fact(base_id) {
+                        // A second run beside a job that still runs does harm.
+                        Some(fact) if !orphans.is_empty() => format!("{fact}. "),
+                        _ => self.before_swap(base_id).unwrap_or_default(),
+                    };
+                    let hint = format!("{lead}{}", expired_background_hint(&orphans, &ended));
                     RecoverableError::with_hint(
                         format!("background job ref not found: {}", token),
                         mention_escape_hint(token, &hint),
@@ -2328,7 +2359,7 @@ impl OutputBuffer {
                         token,
                         &format!(
                             "{}{}",
-                            // After a swap, a handle that is near can name other output.
+                            // A handle near one from before a swap names other output.
                             self.before_swap(base_id)
                                 .unwrap_or_else(|| self.closest_live_note(base_id)),
                             ref_gone_hint(base_id)
@@ -2627,6 +2658,12 @@ fn shell_words(s: &str) -> Vec<String> {
     }
     words
 }
+/// Whether `id` was made before `at`, both the low 32 bits of a clock in ms. The difference
+/// wraps and is read as signed, so the two sides of a wrap compare right.
+fn made_before(id: u32, at: u32) -> bool {
+    (id.wrapping_sub(at) as i32) < 0
+}
+
 /// `word` without its `.err`, when it has the form of a handle that a buffer gives.
 fn in_handle_form(word: &str) -> Option<&str> {
     let word = word.trim();
@@ -3036,6 +3073,147 @@ mod tests {
         let made_at = u32::from_str_radix(digits, 16).unwrap();
         let age = (now_ms() as u32).wrapping_sub(made_at);
         assert!(age < 60_000, "{first} is not made from the clock");
+    }
+
+    /// A handle of `kind` whose id was made `ago_ms` ago, as an earlier server makes it.
+    fn made_ago(kind: &str, ago_ms: u64) -> String {
+        format!("@{kind}_{:08x}", (now_ms() - ago_ms) as u32)
+    }
+
+    fn swapped(buf: OutputBuffer) -> OutputBuffer {
+        buf.note_swap("14:05".into());
+        buf
+    }
+
+    const FACT: &str = "from before the swap to a new codescout at 14:05";
+    const RUN_AGAIN: &str =
+        "from before the swap to a new codescout at 14:05; run the command again. ";
+
+    fn refusal_hint(buf: &OutputBuffer, command: &str) -> String {
+        let err = buf.resolve_refs(command).unwrap_err();
+        let refusal = err.downcast_ref::<RecoverableError>().unwrap();
+        refusal.hint().unwrap().to_string()
+    }
+
+    /// `--swapped-at` is the start of the new server, and the old one serves on after it: the
+    /// line runs at the first handle of the new server, which comes after the change.
+    #[test]
+    fn a_handle_made_before_this_server_gave_or_saw_one_is_from_before_the_swap() {
+        let buf = swapped(OutputBuffer::new(4));
+        for ago in [50, 60_000, 86_400_000] {
+            for kind in ["cmd", "file", "tool", "ack", "bg"] {
+                let old = made_ago(kind, ago);
+                assert_eq!(buf.before_swap(&old).as_deref(), Some(RUN_AGAIN), "{old}");
+            }
+        }
+        assert_eq!(
+            OutputBuffer::new(4).before_swap(&made_ago("cmd", 60_000)),
+            None
+        );
+    }
+
+    /// Each kind of id is made from the clock, and one that left the pool is not called old.
+    #[test]
+    fn an_id_of_this_server_that_is_gone_is_not_called_old() {
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = swapped(record_buffer(&tmp));
+        let text = |n: usize| format!("text {n}");
+        let cmd = |n| buf.store(text(n), text(n), String::new(), 0);
+        let file = |n: usize| buf.store_file(format!("/no/{n}"), text(n));
+        let tool = |n| buf.store_tool("tree", text(n));
+        let ack = |n| buf.store_dangerous(text(n), None, 1, false);
+        let bg = |_| buf.store_background(running_job(tmp.path()));
+        let kinds: [(&str, &dyn Fn(usize) -> String); 5] = [
+            ("cmd", &cmd),
+            ("file", &file),
+            ("tool", &tool),
+            ("ack", &ack),
+            ("bg", &bg),
+        ];
+        for (kind, make) in kinds {
+            let first = make(0);
+            // More than each store holds.
+            for n in 1..=25 {
+                make(n);
+            }
+            let held = buf.get(&first).is_some()
+                || buf.get_dangerous(&first).is_some()
+                || buf.get_background(&first).is_some();
+            assert!(!held, "{kind}: {first} is still held");
+            let digits = first.strip_prefix(&format!("@{kind}_")).unwrap();
+            let age = (now_ms() as u32).wrapping_sub(u32::from_str_radix(digits, 16).unwrap());
+            // The counter is in the id, so it can be a little ahead of the clock.
+            let ahead = age.wrapping_neg();
+            assert!(age < 60_000 || ahead < 1_000, "{kind}: {first}");
+            assert_eq!(buf.before_swap(&first), None, "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_id_compare_holds_across_the_wrap_of_the_32_bits() {
+        assert!(made_before(0xffff_fff0, 0x0000_0010));
+        assert!(!made_before(0x0000_0010, 0xffff_fff0));
+        assert!(made_before(0x0000_000f, 0x0000_0010));
+        assert!(!made_before(0x0000_0010, 0x0000_0010));
+        assert!(!made_before(0x0000_0011, 0x0000_0010));
+
+        let buf = swapped(OutputBuffer::new(4));
+        buf.first_use_ms.set(0x0000_0010).unwrap();
+        assert!(buf.before_swap("@cmd_fffffff0").is_some());
+        assert_eq!(buf.before_swap("@cmd_00000020"), None);
+    }
+
+    /// A mistyped new handle keeps the guess at the near one; an old one near it gets none,
+    /// because the near handle names other output.
+    #[test]
+    fn the_guess_at_a_near_handle_stays_for_a_handle_of_this_server_only() {
+        let near_of = |held: &str| {
+            let other = if held.ends_with('0') { "1" } else { "0" };
+            format!("{}{other}", &held[..held.len() - 1])
+        };
+        let buf = swapped(OutputBuffer::new(4));
+        buf.before_swap(&made_ago("cmd", 60_000));
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let held = buf.store("cmd".into(), "out".into(), String::new(), 0);
+        let hint = refusal_hint(&buf, &format!("cat {}", near_of(&held)));
+        assert!(hint.starts_with("Closest live handle: "), "{hint}");
+        assert!(!hint.contains("before the swap"), "{hint}");
+
+        let buf = swapped(OutputBuffer::new(4));
+        buf.first_use_ms.set((now_ms() + 60_000) as u32).unwrap();
+        let held = buf.store("cmd".into(), "out".into(), String::new(), 0);
+        let hint = refusal_hint(&buf, &format!("cat {}", near_of(&held)));
+        assert!(hint.starts_with(RUN_AGAIN), "{hint}");
+        assert!(!hint.contains("Closest live handle"), "{hint}");
+    }
+
+    /// A second run beside a job that still runs does harm, so the hint does not ask for one.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_job_handle_whose_job_still_runs_does_not_ask_for_a_second_run() {
+        use crate::tools::job_record::{record_path, write_record, JobRecord};
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = swapped(record_buffer(&tmp));
+        let handle = made_ago("bg", 60_000);
+        let gone = made_ago("bg", 90_000);
+
+        let mut orphan = JobRecord::running(&handle, "cargo test", Some(std::process::id()));
+        orphan.server_pid = i32::MAX as u32;
+        let path = record_path(buf.record_dir(), "aaaaaaaa", &handle);
+        write_record(&path, &orphan).unwrap();
+
+        let by_the_shell = refusal_hint(&buf, &format!("tail {handle}"));
+        for hint in [by_the_shell, buf.gone_hint(&handle)] {
+            assert!(hint.starts_with(&format!("{FACT}. ")), "{hint}");
+            assert!(!hint.contains("run the command again"), "{hint}");
+            assert!(hint.contains("cargo test"), "the job is listed: {hint}");
+        }
+        for hint in [
+            refusal_hint(&buf, &format!("tail {gone}")),
+            buf.gone_hint(&gone),
+        ] {
+            assert!(hint.starts_with(RUN_AGAIN), "{hint}");
+        }
     }
 
     #[test]
