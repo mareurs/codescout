@@ -2978,6 +2978,172 @@ eq "AO3 a --lib run still gets the incremental slot 1" "$(an_run ao3c $ONE -- ca
 ai_run ao3d CODESCOUT_GATE_ONE_BUILD=yes; eq "AO3 any other value is refused" "$?" "2"
 eq "AO3 and the message names the knob" "$(grep -c 'CODESCOUT_GATE_ONE_BUILD must be 1 or 0' "$WORK/out-ao3d")" "1"
 
+# Helper for AO4-AO7: count `.ticket` files currently in `$POOL/turn-queue`.
+ao_tickets() { find "$POOL/turn-queue" -maxdepth 1 -name '*.ticket' 2>/dev/null | wc -l | tr -d ' '; }
+ao_wait_tickets() {
+    local want="$1"
+    for _ in $(seq 1 100); do [ "$(ao_tickets)" -ge "$want" ] && return 0; sleep 0.1; done
+    return 1
+}
+
+# AO4: FIFO queue order: W1 (slower poll) enters first, W2 (faster poll) enters second, and newcomer W3 arrives
+# right as H exits (when turn.lock is momentarily free). Order must be strictly W1, W2, W3, with zero leftover tickets.
+POOL="$WORK/pool-ao4"; : > "$WORK/hold-ao4"; : > "$WORK/order-ao4"
+( run_with ao4h $ONE bash "$WITH" sh -c ': > "$1"; while [ -e "$2" ]; do sleep 0.05; done' _ "$WORK/in-ao4h" "$WORK/hold-ao4" ) & PIDS+=("$!")
+if wait_for "$WORK/in-ao4h"; then
+    ( run_with ao4w1 $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=2 bash "$WITH" sh -c 'echo W1 >> "$1"; sleep 0.2' _ "$WORK/order-ao4"; echo "$?" > "$WORK/rc-ao4w1" ) & PIDS+=("$!")
+    ao_wait_tickets 1 || no "AO4 W1 enqueued its ticket" "ticket never appeared"
+    ( run_with ao4w2 $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c 'echo W2 >> "$1"; sleep 0.2' _ "$WORK/order-ao4"; echo "$?" > "$WORK/rc-ao4w2" ) & PIDS+=("$!")
+    ao_wait_tickets 2 || no "AO4 W2 enqueued its ticket" "second ticket never appeared"
+    # Release H and wait until turn.lock is momentarily free, then launch newcomer W3 right away:
+    # W3 must NOT jump ahead of queued W1 and W2 on the fast path.
+    rm -f "$WORK/hold-ao4"
+    for _ in $(seq 1 50); do flock -n "$POOL/turn.lock" true 2>/dev/null && break; sleep 0.05; done
+    ( run_with ao4w3 $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c 'echo W3 >> "$1"' _ "$WORK/order-ao4"; echo "$?" > "$WORK/rc-ao4w3" ) & PIDS+=("$!")
+    wait_for "$WORK/rc-ao4w1"; wait_for "$WORK/rc-ao4w2"; wait_for "$WORK/rc-ao4w3"
+    eq "AO4 all three waiters succeeded" "$(cat "$WORK/rc-ao4w1" "$WORK/rc-ao4w2" "$WORK/rc-ao4w3" 2>/dev/null | tr '\n' ',')" "0,0,0,"
+    eq "AO4 waiters run strictly in FIFO order (W1 before faster-polling W2 and newcomer W3)" "$(tr '\n' ',' < "$WORK/order-ao4")" "W1,W2,W3,"
+    eq "AO4 no ticket files remain after the queue drains" "$(ao_tickets)" "0"
+else
+    no "the AO4 holder started" "it never did"; rm -f "$WORK/hold-ao4"
+fi
+
+# AO5: dead/stale ticket pruning (both manually planted stale tickets and a real SIGKILLed waiter).
+POOL="$WORK/pool-ao5"; mkdir -p "$POOL/turn-queue"
+: > "$POOL/turn-queue/00000000000000000001-0000000001.ticket"
+ai_run ao5a $ONE $NOWAIT
+eq "AO5 fast path prunes an unlocked stale ticket and proceeds immediately" "$?" "0"
+eq "AO5 and removes the stale ticket file" "$(ao_tickets)" "0"
+# Now simulate a real SIGKILLed waiter ahead of a live waiter, plus a planted stale ticket.
+: > "$WORK/hold-ao5"
+( run_with ao5h $ONE bash "$WITH" sh -c ': > "$1"; while [ -e "$2" ]; do sleep 0.05; done' _ "$WORK/in-ao5h" "$WORK/hold-ao5" ) & PIDS+=("$!")
+if wait_for "$WORK/in-ao5h"; then
+    # Start a waiter that records its own pid so we can SIGKILL it directly (no trap runs).
+    ( cd "$WORK/repo" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME "${SCRUB[@]}" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
+        CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=30 \
+        bash -c 'echo "$$" > "$1"; exec bash "$2" true' _ "$WORK/pid-ao5dead" "$WITH" ) > "$WORK/out-ao5dead" 2>&1 & PIDS+=("$!")
+    ao_wait_tickets 1 || no "AO5 doomed waiter enqueued its ticket" "ticket never appeared"
+    wait_for "$WORK/pid-ao5dead"
+    kill -9 "$(cat "$WORK/pid-ao5dead")" 2>/dev/null || true
+    # Plant an older stale ticket as well; wait briefly for kernel to reap fd of the SIGKILLed waiter.
+    : > "$POOL/turn-queue/00000000000000000002-0000000002.ticket"
+    sleep 0.1
+    ( run_with ao5live $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c ': > "$1"' _ "$WORK/ran-ao5live"; echo "$?" > "$WORK/rc-ao5live" ) & PIDS+=("$!")
+    rm -f "$WORK/hold-ao5"
+    wait_for "$WORK/rc-ao5live"
+    eq "AO5 live waiter is not blocked by a SIGKILLed waiter or stale ticket" "$(cat "$WORK/rc-ao5live" 2>/dev/null)" "0"
+    eq "AO5 and the live waiter ran its command" "$([ -e "$WORK/ran-ao5live" ] && echo ran || echo none)" "ran"
+    eq "AO5 both dead tickets were pruned" "$(ao_tickets)" "0"
+else
+    no "the AO5 holder started" "it never did"; rm -f "$WORK/hold-ao5"
+fi
+
+# AO6: holder-change reporting during wait: H1 holds turn, H2 queues first, W queues second.
+# When H1 hands off to H2, W prints a second line naming H2 and its updated queue position,
+# and stderr stays intact for the command once it runs.
+POOL="$WORK/pool-ao6"; mkdir -p "$WORK/h1-dir" "$WORK/h2-dir"
+: > "$WORK/hold-ao6-h1"; : > "$WORK/hold-ao6-h2"
+( WITH_CWD="$WORK/h1-dir" run_with ao6h1 $ONE bash "$WITH" sh -c ': > "$1"; while [ -e "$2" ]; do sleep 0.05; done' _ "$WORK/in-ao6-h1" "$WORK/hold-ao6-h1" ) & PIDS+=("$!")
+if wait_for "$WORK/in-ao6-h1"; then
+    ( WITH_CWD="$WORK/h2-dir" run_with ao6h2 $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c ': > "$1"; while [ -e "$2" ]; do sleep 0.05; done' _ "$WORK/in-ao6-h2" "$WORK/hold-ao6-h2" ) & PIDS+=("$!")
+    ao_wait_tickets 1 || no "AO6 H2 enqueued" "ticket never appeared"
+    ( run_with ao6w $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c 'echo ao6-stderr-alive >&2; : > "$1"' _ "$WORK/ran-ao6w"; echo "$?" > "$WORK/rc-ao6w" ) & PIDS+=("$!")
+    for _ in $(seq 1 100); do grep -q 'one build at a time' "$WORK/out-ao6w" 2>/dev/null && break; sleep 0.1; done
+    eq "AO6 initial waiting line names H1" "$(grep -c "one build at a time.*$WORK/h1-dir.*no slot held" "$WORK/out-ao6w")" "1"
+    rm -f "$WORK/hold-ao6-h1"
+    wait_for "$WORK/in-ao6-h2" || no "AO6 H2 took the turn" "H2 never started"
+    for _ in $(seq 1 100); do grep -q "turn is now held by .*$WORK/h2-dir" "$WORK/out-ao6w" 2>/dev/null && break; sleep 0.1; done
+    eq "AO6 holder change prints an update line naming H2 and queue position 1" "$(grep -c "still waiting (.*queue position 1): turn is now held by .*$WORK/h2-dir" "$WORK/out-ao6w")" "1"
+    eq "AO6 initial line is not repeated" "$(grep -c 'one build at a time' "$WORK/out-ao6w")" "1"
+    rm -f "$WORK/hold-ao6-h2"
+    wait_for "$WORK/rc-ao6w"
+    eq "AO6 W proceeds after H2 finishes" "$(cat "$WORK/rc-ao6w" 2>/dev/null)" "0"
+    eq "AO6 stderr stays intact after waiting in queue" "$(grep -c '^ao6-stderr-alive$' "$WORK/out-ao6w")" "1"
+else
+    no "the AO6 H1 holder started" "it never did"; rm -f "$WORK/hold-ao6-h1" "$WORK/hold-ao6-h2"
+fi
+
+# AO7: timeout cleanup and signal cleanup (preserving caller traps).
+POOL="$WORK/pool-ao7"; mkdir -p "$POOL"; : > "$WORK/hold-ao7"
+if hold_lock ao7 "$POOL/turn.lock"; then
+    run_with ao7to $ONE CODESCOUT_GATE_POOL_WAIT_S=1 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" true
+    eq "AO7 timed-out waiter exits 2" "$?" "2"
+    eq "AO7 refusal mentions nothing was run" "$(grep -c 'nothing was run.*CODESCOUT_GATE_ONE_BUILD' "$WORK/out-ao7to")" "1"
+    eq "AO7 timed-out waiter cleans up its ticket file" "$(ao_tickets)" "0"
+    # Signal cleanup + caller trap preservation: a script with its own EXIT and TERM traps is sent SIGTERM
+    # while sleeping in gate_turn_take (with POLL_S=30); it must exit promptly, remove its ticket, and still run its EXIT trap.
+    AO7_POOLSH="$(dirname "$GATE")/slot-pool.sh"
+    ( env -u CODESCOUT_GATE_TURN CODESCOUT_GATE_ONE_BUILD=1 CODESCOUT_GATE_POOL="$POOL" \
+        CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=30 CODESCOUT_GATE_POOL_LOG=off \
+        bash -u -c '
+            OUT_FILE="$1"
+            trap '\''echo caller-exit > "$OUT_FILE"'\'' EXIT
+            trap '\''exit 143'\'' TERM
+            echo "$$" > "$2"
+            . "$3"
+            gate_turn_take ao7sig
+        ' _ "$WORK/trap-ao7sig" "$WORK/pid-ao7sig" "$AO7_POOLSH" ) > "$WORK/out-ao7sig" 2>&1 &
+    AO7_SIG_BG=$!; PIDS+=("$AO7_SIG_BG")
+    ao_wait_tickets 1 || no "AO7 signal waiter enqueued" "ticket never appeared"
+    wait_for "$WORK/pid-ao7sig"
+    kill -TERM "$(cat "$WORK/pid-ao7sig")" 2>/dev/null || true
+    wait "$AO7_SIG_BG"; AO7_SIG_RC=$?
+    eq "AO7 SIGTERM interrupts wait promptly with caller TERM trap exit 143" "$AO7_SIG_RC" "143"
+    eq "AO7 SIGTERM cleans up the ticket file" "$(ao_tickets)" "0"
+    eq "AO7 caller EXIT trap still ran on SIGTERM" "$(cat "$WORK/trap-ao7sig" 2>/dev/null)" "caller-exit"
+    # Caller EXIT trap is also preserved after a normal successful wait.
+    ( env -u CODESCOUT_GATE_TURN CODESCOUT_GATE_ONE_BUILD=1 CODESCOUT_GATE_POOL="$POOL" \
+        CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 CODESCOUT_GATE_POOL_LOG=off \
+        bash -u -c '
+            OUT_FILE="$1"
+            trap '\''echo caller-ok > "$OUT_FILE"'\'' EXIT
+            . "$2"
+            gate_turn_take ao7ok
+        ' _ "$WORK/trap-ao7ok" "$AO7_POOLSH" ) > "$WORK/out-ao7ok" 2>&1 &
+    AO7_OK_BG=$!; PIDS+=("$AO7_OK_BG")
+    ao_wait_tickets 1 || no "AO7 ok waiter enqueued" "ticket never appeared"
+    rm -f "$WORK/hold-ao7"
+    wait "$AO7_OK_BG"
+    eq "AO7 normal wait succeeds when holder ends" "$?" "0"
+    eq "AO7 caller EXIT trap stays intact after gate_turn_take returns 0" "$(cat "$WORK/trap-ao7ok" 2>/dev/null)" "caller-ok"
+    eq "AO7 no tickets remain" "$(ao_tickets)" "0"
+else
+    no "the AO7 holder took the turn" "it never did"; rm -f "$WORK/hold-ao7"
+fi
+
+# AO8: sccache_server_start closes SLOT_FD and GATE_TURN_FD so a spawned sccache daemon cannot inherit or hold them.
+POOL="$WORK/pool-ao8"; mkdir -p "$POOL" "$WORK/ao8-bin"
+cat > "$WORK/ao8-bin/sccache" <<'EOF'
+#!/usr/bin/env bash
+out="${AO8_SEEN:?}"
+found=""
+for f in /proc/self/fd/*; do
+    t=$(readlink "$f" 2>/dev/null || true)
+    case "$t" in
+        */slot-0.lock|*/turn.lock) found="${found}${found:+,}$(basename "$t")" ;;
+    esac
+done
+echo "${found:-clean}" >> "$out"
+exit 0
+EOF
+chmod +x "$WORK/ao8-bin/sccache"
+AO8_POOLSH="$(dirname "$GATE")/slot-pool.sh"
+: > "$WORK/ao8-seen"
+# Test both writable log branch and unwritable log branch while holding SLOT_FD and GATE_TURN_FD.
+PATH="$WORK/ao8-bin:$PATH" AO8_SEEN="$WORK/ao8-seen" bash -u -c '
+    . "$1"
+    exec {SLOT_FD}>"$2/slot-0.lock"; flock -n "$SLOT_FD"
+    exec {GATE_TURN_FD}>"$2/turn.lock"; flock -n "$GATE_TURN_FD"
+    SCCACHE_ERROR_LOG="$2/sccache.log" sccache_server_start
+    SCCACHE_ERROR_LOG="$2/no-such-dir/sccache.log" sccache_server_start
+    # Parent still holds both locks after sccache_server_start returns.
+    flock -n "$2/slot-0.lock" true; s_rc=$?
+    flock -n "$2/turn.lock" true; t_rc=$?
+    echo "parent=$s_rc,$t_rc" >> "$AO8_SEEN"
+' _ "$AO8_POOLSH" "$POOL"
+eq "AO8 sccache_server_start closes SLOT_FD and GATE_TURN_FD in both log branches while parent keeps locks" \
+    "$(tr '\n' ';' < "$WORK/ao8-seen")" "clean;clean;parent=1,1;"
+
 echo
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
