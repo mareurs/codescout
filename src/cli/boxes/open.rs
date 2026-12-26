@@ -12,7 +12,9 @@ use serde_json::{json, Value};
 
 use super::core::{Session, CORE};
 use super::end;
-use super::judge::{decision_counts, judge_box, reasons_of, suspect_reasons, suspects_by_box};
+use super::judge::{
+    decision_counts, holds_judged, judge_box, reasons_of, suspect_reasons, suspects_by_box,
+};
 use super::liveness::{liveness_from, Liveness};
 use super::names::{
     aim, box_shadowed, box_verbs, collection_targets, folders, root_ledger_address, script,
@@ -36,6 +38,7 @@ use crate::librarian::lifecycle::box_folder::{
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection,
 };
+use crate::librarian::lifecycle::hot_view::HotView;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::listing::{unparsed_only, unread_json};
 use crate::librarian::lifecycle::resident;
@@ -768,6 +771,9 @@ struct CollectionLine {
     ended: Option<NaiveDate>,
     /// The title of its readme; empty when it could not be loaded.
     title: String,
+    /// What the root view says of the root ledger, from this one load; `None` for every other
+    /// collection, and when the ledger's flags could not be judged with the other boxes.
+    root_ledger: Option<Runtime>,
 }
 
 /// `1 file`, `2 files`.
@@ -817,45 +823,50 @@ fn collection_lines(
     loaded
         .into_iter()
         .filter_map(|(key, address, loaded)| {
-            let flags = match &loaded {
-                Ok(l) => suspects.get(&l.dir).cloned().unwrap_or_default(),
-                Err(_) => BTreeMap::new(),
-            };
-            collection_line(graph, key, address, today, loaded, &flags)
+            let flags = loaded.as_ref().ok().and_then(|l| suspects.get(&l.dir));
+            collection_line(graph, key, address, today, loaded, flags)
         })
         .collect()
 }
 
 /// The line of the collection `address`, listed as `key`; `None` when its folder holds no
-/// collection after all (it vanished since the walk).
+/// collection after all (it vanished since the walk). `suspects` is absent for a collection that
+/// holds no judged entry, or when no box could be judged ([`suspects_by_box`]).
 fn collection_line(
     graph: &RepoGraph,
     key: String,
     address: Address,
     today: NaiveDate,
     loaded: Result<LoadedCollection, CollectionLoadError>,
-    suspects: &BTreeMap<Key, String>,
+    suspects: Option<&BTreeMap<Key, String>>,
 ) -> Option<CollectionLine> {
     match loaded {
-        Ok(loaded) => Some(CollectionLine {
-            stream: (!loaded.node().ended)
-                .then(|| end::stream_view(graph.root(), &loaded))
-                .flatten(),
-            hot: build_collection_hot_view(graph, &loaded, today, suspects)
-                .ok()
-                .map(|v| v.hot),
-            lifecycle: lifecycle_word(loaded.schema().lifetime),
-            unread: loaded.not_read().len(),
-            unparsed: unparsed_only(&loaded).len(),
-            summary: collection_summary(graph.root(), &loaded.dir),
-            hot_cap: loaded.schema().hot_cap,
-            dir: Some(loaded.dir.clone()),
-            ended: loaded.schema().ended,
-            title: loaded.schema().title.clone(),
-            key,
-            address,
-            problem: None,
-        }),
+        Ok(loaded) => {
+            let none = BTreeMap::new();
+            let view =
+                build_collection_hot_view(graph, &loaded, today, suspects.unwrap_or(&none)).ok();
+            Some(CollectionLine {
+                stream: (!loaded.node().ended)
+                    .then(|| end::stream_view(graph.root(), &loaded))
+                    .flatten(),
+                hot: view.as_ref().map(|v| v.hot),
+                root_ledger: view
+                    .filter(|_| address == root_ledger_address())
+                    .filter(|_| suspects.is_some() || !holds_judged(&loaded))
+                    .map(|v| Runtime::of(&loaded, &v)),
+                lifecycle: lifecycle_word(loaded.schema().lifetime),
+                unread: loaded.not_read().len(),
+                unparsed: unparsed_only(&loaded).len(),
+                summary: collection_summary(graph.root(), &loaded.dir),
+                hot_cap: loaded.schema().hot_cap,
+                dir: Some(loaded.dir.clone()),
+                ended: loaded.schema().ended,
+                title: loaded.schema().title.clone(),
+                key,
+                address,
+                problem: None,
+            })
+        }
         Err(e) if e.is_missing() => None,
         Err(e) => Some(problem_line(key, address, hot_view::one_line(&anyhow!(e)))),
     }
@@ -875,6 +886,7 @@ fn problem_line(key: String, address: Address, problem: String) -> CollectionLin
         ended: None,
         title: String::new(),
         problem: Some(problem),
+        root_ledger: None,
         key,
         address,
     }
@@ -1045,28 +1057,37 @@ struct HotRow {
     title: String,
 }
 
-/// The root ledger of `root` as of `today`. An ended root ledger still holds the key: it is
-/// `Broken` with that reason, so the view does not offer a `box new` that would be refused.
+impl Runtime {
+    /// The loaded root ledger `loaded`, whose hot view is `view`.
+    fn of(loaded: &LoadedCollection, view: &HotView) -> Runtime {
+        Runtime::Loaded {
+            lifecycle: lifecycle_word(loaded.schema().lifetime),
+            hot: view.hot,
+            entries: view
+                .entries
+                .iter()
+                .map(|e| HotRow {
+                    key: e.row.key.to_string(),
+                    kind: e.row.entry_kind.clone(),
+                    status: e.row.status.clone(),
+                    title: e.row.title.clone(),
+                })
+                .collect(),
+            candidates: candidates(loaded),
+        }
+    }
+}
+
+/// The root ledger of `root` as of `today`, read by itself: for a ledger that the listing of every
+/// collection has no answer for ([`CollectionLine::root_ledger`]). An ended root ledger still holds
+/// the key: it is `Broken` with that reason, so the view does not offer a `box new` that would be
+/// refused.
 fn runtime(graph: &RepoGraph, today: NaiveDate) -> Runtime {
     match load_collection_lenient(graph.root(), ROOT_LEDGER) {
         Ok(loaded) => {
             match build_collection_hot_view(graph, &loaded, today, &suspect_reasons(graph, &loaded))
             {
-                Ok(view) => Runtime::Loaded {
-                    lifecycle: lifecycle_word(loaded.schema().lifetime),
-                    hot: view.hot,
-                    entries: view
-                        .entries
-                        .iter()
-                        .map(|e| HotRow {
-                            key: e.row.key.to_string(),
-                            kind: e.row.entry_kind.clone(),
-                            status: e.row.status.clone(),
-                            title: e.row.title.clone(),
-                        })
-                        .collect(),
-                    candidates: candidates(&loaded),
-                },
+                Ok(view) => Runtime::of(&loaded, &view),
                 Err(ended) => Runtime::Broken(ended.to_string()),
             }
         }
@@ -1584,7 +1605,11 @@ fn gather_root(
     let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
     let graph = RepoGraph::new(root);
     let unlisted = unlisted_folders(root);
-    let cols = collections(&graph, &unlisted, today);
+    let mut cols = collections(&graph, &unlisted, today);
+    let runtime = cols
+        .iter_mut()
+        .find_map(|c| c.root_ledger.take())
+        .unwrap_or_else(|| runtime(&graph, today));
     let stalled = stalled_streams(root, today, &cols);
     // The state of a collection that is there and cannot be listed is not left over.
     let mut live = collection_addresses(root);
@@ -1607,7 +1632,7 @@ fn gather_root(
         topics: memory_topics(root),
         missing,
         pend: super::pending::read(root),
-        runtime: runtime(&graph, today),
+        runtime,
         boxes,
         scratch: sweep.map_or_else(Vec::new, |s| {
             if expire_scratch {
@@ -3711,6 +3736,59 @@ mod tests {
         ),
         "{text}"
     );
+    }
+
+    /// The root ledger comes from the listing of every collection, with the flags the listing
+    /// judged: a law that is hot only for being suspect is in its rows. When another box cannot be
+    /// judged, the listing has no flags at all, and the ledger is read by itself and keeps its own.
+    // mutation: drop the `holds_judged` filter of `root_ledger`, and the second half shows no law.
+    #[test]
+    fn the_root_ledger_of_the_listing_keeps_its_suspect_law() {
+        let laws = "---\ntitle: Laws\nlifetime: ledger\nentry_kinds: [law, note]\nanchored_kinds: [law]\njudged_kinds: [law]\nstatuses: {open: open, in-force: deferred, gone: terminal}\ninitial_status: open\n---\n\n";
+        let law = "---\nkind: entry\nentry_kind: law\ntitle: Keep it\nstatus: in-force\nstatus_since: 2026-11-01\ncreated: 2026-11-01\nanchors:\n  - \"src/gone.rs sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n---\n\nBody.\n";
+        let d = checkout(&[
+            ("docs/boxes/runtime/runtime/readme.md", laws.as_bytes()),
+            (
+                "docs/boxes/runtime/runtime/2026-11-01-keep-it.md",
+                law.as_bytes(),
+            ),
+            ("docs/boxes/o/o/readme.md", laws.as_bytes()),
+            ("docs/boxes/o/o/2026-11-01-other.md", law.as_bytes()),
+        ]);
+        std::fs::remove_dir(d.path().join(".git")).unwrap();
+        assert!(git(d.path(), &["init", "-q"]).is_some());
+        let today = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let from_listing = || {
+            collections(&RepoGraph::new(d.path()), &[], today)
+                .into_iter()
+                .find_map(|c| c.root_ledger)
+                .is_some()
+        };
+        let hot = || -> Vec<String> {
+            match gather_root(d.path(), Err("none"), today, false, None).runtime {
+                Runtime::Loaded { hot, entries, .. } => {
+                    assert_eq!(hot, entries.len());
+                    entries.into_iter().map(|e| e.title).collect()
+                }
+                Runtime::Missing | Runtime::Broken(_) => panic!("the ledger loads"),
+            }
+        };
+        assert!(from_listing());
+        assert_eq!(hot(), ["Keep it"]);
+        std::fs::write(d.path().join("docs/boxes/o/o/2026-11-02-bad.md"), BAD).unwrap();
+        assert!(!from_listing());
+        assert_eq!(hot(), ["Keep it"]);
+    }
+
+    /// A root ledger with no entry of a judged kind has no flags to miss: the listing answers for it.
+    #[test]
+    fn a_root_ledger_with_nothing_to_judge_is_read_once() {
+        let d = checkout(&[(
+            "docs/boxes/runtime/runtime/readme.md",
+            RUNTIME_README.as_bytes(),
+        )]);
+        let cols = collections(&RepoGraph::new(d.path()), &[], today());
+        assert!(cols.iter().any(|c| c.root_ledger.is_some()));
     }
 
     /// The skeleton step makes the root ledger only when none exists, in any form.

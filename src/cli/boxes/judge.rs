@@ -28,7 +28,7 @@ pub struct Judged {
 }
 
 /// Whether the box `loaded` holds an entry of a kind it judges, in force or not.
-fn holds_judged(loaded: &LoadedCollection) -> bool {
+pub(super) fn holds_judged(loaded: &LoadedCollection) -> bool {
     let kinds = loaded.schema().judged();
     loaded
         .node()
