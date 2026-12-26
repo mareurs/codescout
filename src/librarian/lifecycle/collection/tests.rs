@@ -1122,3 +1122,34 @@ fn an_address_that_holds_a_readme_resolves_to_itself_before_a_suffix_does() {
         address("other/x/y")
     );
 }
+
+/// The write verbs take a box with an `unread` file for one that no write goes into, and the strict
+/// load they use skips a dangling link: so it must not be in `unread`.
+#[cfg(unix)]
+#[test]
+fn an_entry_that_is_a_symlink_to_nothing_is_named_apart_from_the_unread_files() {
+    let t = checkout(&[
+        ("docs/boxes/a/a/readme.md", LEDGER),
+        ("docs/boxes/a/a/2026-10-01-one.md", &entry("open", "", "")),
+    ]);
+    let link = |name: &str| {
+        let path = t.path().join("docs/boxes/a/a").join(name);
+        std::os::unix::fs::symlink("nowhere", path).unwrap();
+    };
+    link("2026-10-03-bad.md");
+    // The lock an editor keeps beside a file it has open.
+    link(".#2026-10-01-one.md");
+    for load in [load_collection, load_collection_lenient] {
+        let loaded = load(t.path(), "a").unwrap();
+        assert_eq!(loaded.node().entries.len(), 1);
+        assert!(loaded.unread.is_empty(), "{:?}", loaded.unread);
+        assert!(loaded.node().unparsed.is_empty() && loaded.tree.problems.is_empty());
+        let named: Vec<&str> = loaded
+            .not_read()
+            .iter()
+            .map(|u| u.rel_path.as_str())
+            .collect();
+        assert_eq!(named, [BAD_ENTRY]);
+        assert!(loaded.dangling[0].reason.contains("symlink"));
+    }
+}

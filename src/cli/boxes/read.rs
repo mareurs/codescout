@@ -1087,7 +1087,7 @@ fn list_in_with_dag(
             "entries": entries,
             "hidden": {"terminal": hidden_terminal, "archived": hidden_archived},
             "unparsed": unparsed_only(&loaded),
-            "unread": unread_json(&loaded.unread),
+            "unread": unread_json(loaded.not_read()),
         });
         if opts.ready {
             value["ready"] = json!(true);
@@ -1248,14 +1248,11 @@ fn list_in_with_dag(
             };
             text.push_str(&format!("{} files do not parse: {next}\n", unparsed.len()));
         }
-        if !loaded.unread.is_empty() {
-            let files = if loaded.unread.len() == 1 {
-                "file"
-            } else {
-                "files"
-            };
-            text.push_str(&format!("{} {files} not read:\n", loaded.unread.len()));
-            for file in &loaded.unread {
+        let not_read = loaded.not_read();
+        if !not_read.is_empty() {
+            let files = if not_read.len() == 1 { "file" } else { "files" };
+            text.push_str(&format!("{} {files} not read:\n", not_read.len()));
+            for file in not_read {
                 text.push_str(&format!("  {}\n", unread_line(file)));
             }
         }
@@ -1324,10 +1321,10 @@ pub fn list_ready_all(root: &Path, args: &[String], json: bool) -> Result<Outcom
         let all = rows(&loaded);
         total_entries += all.len();
         unparsed_all.extend(unparsed_only(&loaded).into_iter().cloned());
-        for u in &loaded.unread {
+        for u in loaded.not_read() {
             unread_lines.push((box_target.clone(), unread_line(u)));
         }
-        unread_all.extend(unread_json(&loaded.unread).into_iter().map(|mut u| {
+        unread_all.extend(unread_json(loaded.not_read()).into_iter().map(|mut u| {
             u["box"] = json!(box_target);
             u
         }));
@@ -2807,7 +2804,7 @@ fn find_in_ranked(
 
     // The files that the lenient load did not read are not searched; they count as not read with
     // the files that cannot be read now.
-    let mut not_read = loaded.unread.len();
+    let mut not_read = loaded.not_read().len();
     struct RawFindHit<'a> {
         row: &'a Row<'a>,
         line: Option<(usize, String)>,
@@ -2908,7 +2905,7 @@ fn find_in_ranked(
             "not_searched": {"terminal": not_terminal, "archived": not_archived},
             "not_read": not_read,
             "unparsed": unparsed_only(loaded),
-            "unread": unread_json(&loaded.unread),
+            "unread": unread_json(loaded.not_read()),
         });
         format!("{value}\n")
     } else {
@@ -2924,7 +2921,7 @@ fn find_in_ranked(
                 text.push_str(&format!("  L{n}: {}\n", clipped_to(line, MATCH_CLIP)));
             }
         }
-        for file in &loaded.unread {
+        for file in loaded.not_read() {
             text.push_str(&format!("not read: {}\n", unread_line(file)));
         }
         // The scope: what was searched, what was left out and the flag that adds it.
@@ -3091,12 +3088,12 @@ fn sweep(root: &Path, targets: &[(String, Address)], opts: &FindArgs) -> Result<
             hit["box"] = json!(key);
             swept.hits.push(hit);
         }
-        for file in &loaded.unread {
+        for file in loaded.not_read() {
             swept.unread.push((key.clone(), unread_line(file)));
         }
         swept
             .unread_all
-            .extend(unread_json(&loaded.unread).into_iter().map(|mut u| {
+            .extend(unread_json(loaded.not_read()).into_iter().map(|mut u| {
                 u["box"] = json!(key);
                 u
             }));
