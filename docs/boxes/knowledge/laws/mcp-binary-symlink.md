@@ -18,7 +18,7 @@ status_since: 2026-12-26
 
 `~/.cargo/bin/codescout` is a symlink to `target/release/codescout`.
 - `cargo build` (dev profile) does NOT update the live binary. Build with `./scripts/rb.sh` (wraps `cargo rb` = `build --release --features server-stack`; refuses a HEAD behind origin).
-- After a release build, a Claude Code session with a launcher takes the release by itself; without one, type `/mcp` once. Only `rb.sh` marks the release for the launchers; after another build run `./scripts/rb.sh --mark`.
+- After a release build, a Claude Code session with a launcher takes the release by itself; without one, type `/mcp` once. A job or another active project holds it back, and a build that failed twice is given up: `workspace(action="status")` shows `blocked_by`; if it stays, type `/mcp`. Only `rb.sh` marks the release for the launchers; after another build run `./scripts/rb.sh --mark`.
 - If the symlink is missing after `cargo clean`: `ln -sf "$(pwd)/target/release/codescout" ~/.cargo/bin/codescout`.
 
 Stale processes after a rebuild:
