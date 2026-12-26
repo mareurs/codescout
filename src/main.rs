@@ -538,6 +538,27 @@ fn parse_env_kv(s: &str) -> Result<(String, String), String> {
     Ok((k.to_string(), v.to_string()))
 }
 
+/// Whether `args` invokes the `mux` subcommand, accounting for the top-level `--client` option
+/// that may precede the subcommand name.
+#[cfg(unix)]
+fn is_mux_invocation(args: &[std::ffi::OsString]) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let mut i = 1;
+    while i < args.len() {
+        let arg = args[i].as_os_str();
+        if arg == "--client" {
+            i += 2;
+            continue;
+        }
+        if arg.as_bytes().starts_with(b"--client=") {
+            i += 1;
+            continue;
+        }
+        return arg == "mux";
+    }
+    false
+}
+
 /// The process entry. The runtime is built here, and not by `#[tokio::main]`, so that its shutdown
 /// can be bounded: the MCP server reads stdin on a blocking thread, which cannot be cancelled, and a
 /// runtime that is dropped waits for it for ever while the client keeps the pipe open. After a
@@ -555,6 +576,17 @@ fn main() -> Result<()> {
     #[cfg(unix)]
     if let Some(code) = codescout::launcher::run_if_needed(&args) {
         std::process::exit(code);
+    }
+    // Detached `codescout mux` uses only stdio (0/1/2). Drop any inherited descriptors >= 3
+    // before building the Tokio runtime so even a direct `codescout mux` spawn cannot hold a
+    // caller's flocks (e.g. `with-slot.sh`'s `GATE_TURN_FD` / `SLOT_FD`) for its idle timeout.
+    #[cfg(unix)]
+    if is_mux_invocation(&args) {
+        // SAFETY: runs at process entry before the Tokio runtime, logger, or any owned
+        // descriptor >= 3 is created; `codescout mux` only expects stdin/stdout/stderr.
+        unsafe {
+            codescout::platform::close_inherited_fds_now();
+        }
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -1317,5 +1349,25 @@ mod tests {
             !top_help.contains("sync-derived-vectors"),
             "hidden subcommand must not appear in codescout --help:\n{top_help}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn is_mux_invocation_matches_mux_with_or_without_client_flag() {
+        let check = |args: &[&str]| {
+            super::is_mux_invocation(
+                &args
+                    .iter()
+                    .map(std::ffi::OsString::from)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert!(check(&["codescout", "mux", "--socket", "/tmp/s"]));
+        assert!(check(&["codescout", "--client", "ci", "mux"]));
+        assert!(check(&["codescout", "--client=ci", "mux"]));
+        assert!(!check(&["codescout"]));
+        assert!(!check(&["codescout", "start"]));
+        assert!(!check(&["codescout", "--client", "mux", "box", "list"]));
+        assert!(!check(&["codescout", "box", "find", "mux"]));
     }
 }
