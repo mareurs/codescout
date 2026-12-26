@@ -1290,6 +1290,125 @@ mod tests {
         assert!(pump.restart_at.is_some());
     }
 
+    /// Ends when its stdin does.
+    const READS: &str = "while read -r line; do :; done";
+
+    /// A server on its way for a swap takes over.
+    #[test]
+    fn a_death_with_a_new_server_on_its_way_starts_no_second_one() {
+        for role in [None, Some(Role::Next), Some(Role::Proven)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut pump, _to, _from, _signal) = pump(program(dir.path(), READS));
+            let now = Instant::now();
+            if let Some(role) = role {
+                pump.start(role, None, now).unwrap();
+            }
+            pump.died(1, now);
+            assert_eq!(pump.deaths.len(), 1);
+            assert_eq!(pump.restart_at.is_some(), role.is_none(), "{role:?}");
+        }
+    }
+
+    /// Makes the router take the next child for one that listed its tools.
+    fn prove_next(router: &mut Router) {
+        let mut asked = router.greet_next();
+        while let Some(Out { line, .. }) = asked.pop() {
+            let request: serde_json::Value = serde_json::from_slice(&line).unwrap();
+            let tools = serde_json::json!([{"name": "grep"}]);
+            let answer = serde_json::json!({"id": request["id"], "result": {"tools": tools}});
+            asked = router.from_next(answer.to_string().into_bytes());
+        }
+        assert!(router.next_is_proven());
+    }
+
+    /// Otherwise the client's lines would wait for ever.
+    #[test]
+    fn with_no_current_child_a_new_one_takes_over_whether_it_waited_or_not() {
+        for role in [Role::Next, Role::Proven] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut pump, _to, _from, _signal) = pump(program(dir.path(), READS));
+            let initialize = br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#;
+            pump.router.from_client(initialize.to_vec());
+            let now = Instant::now();
+            pump.children[0].role = Role::Leaving;
+            pump.start(role, None, now).unwrap();
+            prove_next(&mut pump.router);
+            pump.take_client_line(b"held".to_vec());
+            pump.consider_a_swap(now);
+            assert_eq!(pump.children[1].role, Role::Taking);
+            let word = pump.children[1].to.queue.make_contiguous();
+            let word: serde_json::Value = serde_json::from_slice(word).unwrap();
+            assert_eq!(word["method"], "codescout/tookOver");
+            pump.children[1].to.queue.clear();
+            // Nothing else comes until the answer.
+            pump.consider_a_swap(now);
+            assert_eq!(pump.children[1].to.queue, b"");
+            let answer = serde_json::json!({"id": word["id"], "result": {}});
+            pump.take_child_lines(Role::Taking, vec![answer.to_string().into_bytes()]);
+            pump.consider_a_swap(now);
+            assert_eq!(pump.children[1].role, Role::Current);
+            assert_eq!(pump.children[1].to.queue, b"held\n");
+        }
+    }
+
+    /// A server that failed beside one that takes over is no death of the session's server.
+    #[test]
+    fn a_new_server_that_fails_while_the_old_one_takes_over_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut pump, _to, _from, _signal) = pump(program(dir.path(), READS));
+        let now = Instant::now();
+        pump.children[0].role = Role::Old;
+        pump.take_over(0, now);
+        pump.next_failed(Some("b".to_string()), 1, now);
+        assert!(pump.restart_at.is_none() && pump.deaths.is_empty());
+        assert_eq!(pump.failures.unwrap().count, 1);
+    }
+
+    /// An old child whose stdin or stdout is closed is not taken back.
+    #[test]
+    fn an_old_child_that_can_no_longer_serve_does_not_take_over() {
+        for broken in ["", "stdin", "stdout"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut pump, _to, _from, _signal) = pump(program(dir.path(), READS));
+            let initialize = br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#;
+            pump.router.from_client(initialize.to_vec());
+            let answer = br#"{"jsonrpc":"2.0","id":0,"result":{}}"#;
+            pump.router.from_current(answer.to_vec());
+            let now = Instant::now();
+            let old = &mut pump.children[0];
+            old.role = Role::Old;
+            old.until = now + Duration::from_secs(60);
+            match broken {
+                "stdin" => old.to.drop_now(),
+                "stdout" => old.from = None,
+                _ => {}
+            }
+            pump.current_ended(None, 1, now);
+            let taken = pump.children[0].role == Role::Taking;
+            assert_eq!(taken, broken.is_empty(), "{broken}");
+            assert_eq!(pump.restart_at.is_some(), !taken, "{broken}");
+        }
+    }
+
+    /// It can read nothing any more, so it gets the time of a normal end.
+    #[test]
+    fn a_child_that_closes_its_stdin_is_given_up_at_the_next_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "exec <&-\nwhile :; do sleep 0.1; done";
+        let (mut pump, _to, _from, _signal) = pump(program(dir.path(), text));
+        let now = Instant::now();
+        while pump.children[0].to.is_open() && now.elapsed() < Duration::from_secs(5) {
+            pump.children[0].to.queue(b"line");
+            pump.write_all(now);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let child = &mut pump.children[0];
+        child.process.kill().unwrap();
+        child.process.wait().unwrap();
+        assert!(!child.to.is_open());
+        assert_eq!(child.kill_at, Some(now + pump.stop_wait));
+    }
+
     #[test]
     fn an_old_child_that_does_not_end_is_killed_while_the_launcher_runs() {
         let dir = tempfile::tempdir().unwrap();
