@@ -75,6 +75,9 @@ pub(super) struct DerivedPage {
     /// How many documents of the checkouts read are augmented, whatever the scope and the filter:
     /// what an `augmented=true` page that matched nothing names.
     pub augmented_total: usize,
+    /// The committed sidecar shapes of each checkout read, keyed by checkout `git_root` and then
+    /// document `rel_path`, read in the same index snapshot as `items`.
+    pub shapes: HashMap<PathBuf, HashMap<String, AugmentationShape>>,
 }
 
 /// The counts of the derived path that `find`'s hints of this scope are measured from.
@@ -230,6 +233,7 @@ pub(super) async fn derived_page(
         .iter()
         .filter(|(document, _)| shapes.contains_key(&document.rel_path))
         .count();
+    let augmented_total = shapes.len();
     let items = matched
         .into_iter()
         .skip(offset)
@@ -253,7 +257,8 @@ pub(super) async fn derived_page(
         counts,
         by_kind,
         augmented: augmented_matches,
-        augmented_total: shapes.len(),
+        augmented_total,
+        shapes: HashMap::from([(project.git_root.clone(), shapes)]),
     })
 }
 /// What the fan-out of a scoped page left out (E4b2-R10): the members still opening at the
@@ -487,6 +492,10 @@ pub(super) async fn derived_page_scoped(
             )
         })
         .collect();
+    let shapes: HashMap<PathBuf, HashMap<String, AugmentationShape>> = answering
+        .into_iter()
+        .map(|member| (member.root, member.shapes))
+        .collect();
     let notes = FanoutNotes {
         pending: fanout.pending,
         failed: fanout.failed,
@@ -499,6 +508,7 @@ pub(super) async fn derived_page_scoped(
             by_kind,
             augmented: augmented_matches,
             augmented_total,
+            shapes,
         },
         notes,
     ))

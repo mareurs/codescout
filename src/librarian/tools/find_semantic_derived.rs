@@ -11,6 +11,7 @@
 //! chunks or none answers with what it has; `find` puts the store's coverage beside the page.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use anyhow::Result;
 
@@ -65,21 +66,15 @@ pub(super) struct DerivedSemanticPage {
     pub mixed_metrics: bool,
     /// How many documents of the checkouts read are augmented, whatever the scope and the filter.
     pub augmented_total: usize,
+    /// The committed sidecar shapes of each checkout read, keyed by checkout `git_root` and then
+    /// document `rel_path`, read in the same index snapshot as `items`.
+    pub shapes: HashMap<PathBuf, HashMap<String, AugmentationShape>>,
 }
 
-/// What the first read of the index gives the loop: the documents, their sidecar shapes, the
-/// coverage counts.
-struct FirstRead {
+/// One snapshot of the index read together with a pass's `chunks_by_ids`: the documents, their
+/// sidecar shapes, and the coverage counts.
+struct IndexSnapshot {
     documents: Vec<DocumentRow>,
-    shapes: HashMap<String, AugmentationShape>,
-    embedded: usize,
-    chunks: usize,
-}
-
-/// The documents the filter matched, by path, with what naming their items needs.
-struct Matched {
-    by_path: HashMap<String, (DocumentRow, String)>,
-    holders: HashMap<String, usize>,
     shapes: HashMap<String, AugmentationShape>,
     embedded: usize,
     chunks: usize,
@@ -282,7 +277,12 @@ pub(super) async fn semantic_page_scoped(
     let augmented_total = answered.iter().map(|(_, p)| p.augmented_total).sum();
 
     let names: Vec<String> = answered.iter().map(|(name, _)| name.clone()).collect();
-    let per_member: Vec<Vec<PageItem>> = answered.into_iter().map(|(_, p)| p.items).collect();
+    let mut per_member: Vec<Vec<PageItem>> = Vec::with_capacity(answered.len());
+    let mut shapes: HashMap<PathBuf, HashMap<String, AugmentationShape>> = HashMap::new();
+    for (_, page) in answered {
+        shapes.extend(page.shapes);
+        per_member.push(page.items);
+    }
     let merged: Vec<PageItem> = if mixed_metrics {
         interleave_by_rank(per_member)
     } else {
@@ -306,6 +306,7 @@ pub(super) async fn semantic_page_scoped(
             metric,
             mixed_metrics,
             augmented_total,
+            shapes,
         },
         notes,
         coverage,
@@ -380,9 +381,11 @@ fn interleave_by_rank(per_member: Vec<Vec<PageItem>>) -> Vec<PageItem> {
 /// sqlite-vec store the KNN has opened, and so created, it before.
 ///
 /// The store is the factory's for the checkout's canonical root, the root the derived `reindex`
-/// writes it under. Every index read, sidecar read and store call runs with no catalog lock held:
-/// the index and the sidecar on a blocking thread ([`read_fresh`]), the old ids after the first
-/// read, under a lock that ends with [`old_ids`].
+/// writes it under. Every index read, sidecar read and store call runs with no catalog lock held,
+/// and no SQLite read transaction is held across `store.knn(...).await`: each pass reads its
+/// `chunks_by_ids` together with the index's documents, shapes and coverage in one [`read_fresh`]
+/// snapshot, so a widened pass never mixes chunks from a refreshed index with documents from an
+/// earlier pass.
 ///
 /// [`DerivedVectorStore`]: crate::librarian::derived_vectors::DerivedVectorStore
 #[allow(clippy::too_many_arguments)]
@@ -425,7 +428,7 @@ pub(super) async fn semantic_page_under(
     let k_cap = K_CAP.min(store.max_knn_k());
     k = k.min(store.max_knn_k());
     let mut widenings = 0u32;
-    let mut matched: Option<Matched> = None;
+    let old = old_ids(project);
 
     loop {
         let candidates = store
@@ -433,73 +436,57 @@ pub(super) async fn semantic_page_under(
             .await
             .map_err(|e| dimension_refusal(e, scope, &store_id))?;
         let ids: Vec<String> = candidates.iter().map(|(id, _)| id.clone()).collect();
-        let first = matched.is_none();
         let (store_id, model_key) = (store_id.clone(), model_key.clone());
-        let (read, chunks) = read_fresh(project, move |fresh| {
+        let (snapshot, chunks) = read_fresh(project, move |fresh| {
             let chunks = query::chunks_by_ids(&fresh.conn, &ids)?;
-            let read = if first {
-                Some(first_read(&fresh, &store_id, &model_key)?)
-            } else {
-                None
-            };
-            Ok((read, chunks))
+            let snapshot = read_snapshot(&fresh, &store_id, &model_key)?;
+            Ok((snapshot, chunks))
         })
         .await?;
-        if let Some(read) = read {
-            let ids = old_ids(project);
-            let holders = key_holders(&read.documents);
-            let found = match_checkout(
-                read.documents,
-                &project.git_root,
-                &ids,
-                |rel_path| {
-                    prefixes
-                        .iter()
-                        .any(|prefix| rel_path.starts_with(prefix.as_str()))
-                },
-                filter,
-                None,
-                Augmented {
-                    want: augmented,
-                    shapes: &read.shapes,
-                },
-            )?;
-            matched = Some(Matched {
-                by_path: found
-                    .matched
-                    .into_iter()
-                    .map(|(document, id)| (document.rel_path.clone(), (document, id)))
-                    .collect(),
-                holders,
-                shapes: read.shapes,
-                embedded: read.embedded,
-                chunks: read.chunks,
-            });
-        }
-        let Some(m) = matched.as_ref() else {
-            anyhow::bail!("internal: the first read of the derived index gave no documents");
-        };
-        let page =
-            |items, exhausted, candidates_capped, cap_suppressed, unresolved| DerivedSemanticPage {
-                items,
-                widenings,
-                exhausted,
-                candidates_capped,
-                cap_suppressed,
-                unresolved,
-                embedded: m.embedded,
-                chunks: m.chunks,
-                store_empty: false,
-                metric,
-                mixed_metrics: false,
-                augmented_total: m.shapes.len(),
-            };
+        let holders = key_holders(&snapshot.documents);
+        let found = match_checkout(
+            snapshot.documents,
+            &project.git_root,
+            &old,
+            |rel_path| {
+                prefixes
+                    .iter()
+                    .any(|prefix| rel_path.starts_with(prefix.as_str()))
+            },
+            filter,
+            None,
+            Augmented {
+                want: augmented,
+                shapes: &snapshot.shapes,
+            },
+        )?;
+        let by_path: HashMap<String, (DocumentRow, String)> = found
+            .matched
+            .into_iter()
+            .map(|(document, id)| (document.rel_path.clone(), (document, id)))
+            .collect();
+        let embedded = snapshot.embedded;
+        let total_chunks = snapshot.chunks;
+        let shapes = snapshot.shapes;
+        let augmented_total = shapes.len();
+
         // An empty store says nothing about the corpus, as the old path's empty KNN does not: the
         // coverage beside the page says why it is empty.
         if candidates.is_empty() {
             return Ok(DerivedSemanticPage {
+                items: Vec::new(),
+                widenings,
+                exhausted: false,
+                candidates_capped: false,
+                cap_suppressed: 0,
+                unresolved: 0,
+                embedded,
+                chunks: total_chunks,
                 store_empty: true,
-                ..page(Vec::new(), false, false, 0, 0)
+                metric,
+                mixed_metrics: false,
+                augmented_total,
+                shapes: HashMap::from([(project.git_root.clone(), shapes)]),
             });
         }
 
@@ -516,7 +503,7 @@ pub(super) async fn semantic_page_under(
                 unresolved += 1;
                 continue;
             };
-            if !m.by_path.contains_key(&rel_path) {
+            if !by_path.contains_key(&rel_path) {
                 continue;
             }
             let n = per_doc.entry(rel_path.clone()).or_insert(0);
@@ -531,24 +518,24 @@ pub(super) async fn semantic_page_under(
         let enough = hits.len() >= target;
         let store_exhausted = candidates.len() < k;
         let capped = k >= k_cap;
-        // The filter was evaluated over every document of the index in the first read: when it
-        // matched none, no wider KNN can fill the page.
-        let none_match = m.by_path.is_empty();
+        // The filter was evaluated over every document of this snapshot: when it matched none, no
+        // wider KNN can fill the page.
+        let none_match = by_path.is_empty();
         if enough || store_exhausted || capped || none_match {
             let items = hits
                 .into_iter()
                 .skip(offset)
                 .take(limit)
                 .map(|(rel_path, hit, distance)| {
-                    let (document, id) = m.by_path[&rel_path].clone();
-                    let shape = m.shapes.get(&rel_path);
+                    let (document, id) = by_path[&rel_path].clone();
+                    let shape = shapes.get(&rel_path);
                     // The session's own checkout: never foreign (E4c2-R3 (c)).
                     let mut item = page_item(
                         &project.git_root,
                         document,
                         id,
                         None,
-                        &m.holders,
+                        &holders,
                         false,
                         shape,
                     );
@@ -557,13 +544,21 @@ pub(super) async fn semantic_page_under(
                     item
                 })
                 .collect();
-            return Ok(page(
+            return Ok(DerivedSemanticPage {
                 items,
-                !enough,
-                !enough && capped && !store_exhausted && !none_match,
+                widenings,
+                exhausted: !enough,
+                candidates_capped: !enough && capped && !store_exhausted && !none_match,
                 cap_suppressed,
                 unresolved,
-            ));
+                embedded,
+                chunks: total_chunks,
+                store_empty: false,
+                metric,
+                mixed_metrics: false,
+                augmented_total,
+                shapes: HashMap::from([(project.git_root.clone(), shapes)]),
+            });
         }
         k = (k * 2).min(k_cap);
         widenings += 1;
@@ -572,13 +567,13 @@ pub(super) async fn semantic_page_under(
 
 /// The documents of the index, their sidecar shapes, and the coverage of the store `store_id`
 /// under `model_key`.
-fn first_read(fresh: &Fresh, store_id: &str, model_key: &str) -> Result<FirstRead> {
+fn read_snapshot(fresh: &Fresh, store_id: &str, model_key: &str) -> Result<IndexSnapshot> {
     let documents = query::documents(&fresh.conn)?;
     let shapes = query::augmentation_shapes(&fresh.conn)?;
     let live = query::embeddable_chunk_ids(&fresh.conn)?;
-    // `first_read` itself never creates the sidecar: one that does not exist holds no marker. It
-    // may exist by now all the same: with the sqlite-vec store the KNN before this read opened it
-    // through `open_in`, which creates the file, sets WAL and takes an IMMEDIATE transaction. A
+    // `read_snapshot` itself never creates the sidecar: one that does not exist holds no marker.
+    // It may exist by now all the same: with the sqlite-vec store the KNN before this read opened
+    // it through `open_in`, which creates the file, sets WAL and takes an IMMEDIATE transaction. A
     // link at its path exists, and `open_in` refuses it.
     let markers = if vectors::vectors_in(&fresh.root).symlink_metadata().is_ok() {
         let conn = vectors::open_in(&fresh.root)?;
@@ -591,7 +586,7 @@ fn first_read(fresh: &Fresh, store_id: &str, model_key: &str) -> Result<FirstRea
         .iter()
         .filter(|id| marked.contains(id.as_str()))
         .count();
-    Ok(FirstRead {
+    Ok(IndexSnapshot {
         documents,
         shapes,
         embedded,
@@ -2265,5 +2260,182 @@ mod tests {
         };
         assert!(snip("docs/long.md").contains("snippet truncated"), "{v}");
         assert!(!snip("docs/short.md").contains("snippet truncated"), "{v}");
+    }
+
+    /// A widening pass reads documents, sidecar shapes, coverage and chunks from the same index
+    /// snapshot: when the checkout and derived index advance between pass 1 and pass 2 of the
+    /// widening loop, pass 2 sees a newly added matching document and updated metadata alongside
+    /// the pass-2 chunks instead of dropping or skewing them against pass 1's documents.
+    // mutation: read `documents`/`shapes`/coverage on pass 1 only (`first_read`), reusing them on
+    // pass 2 while reading `chunks_by_ids` on every pass.
+    #[tokio::test]
+    async fn a_widened_pass_reads_documents_chunks_and_coverage_from_one_snapshot() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct RefreshOnSecondKnn {
+            inner: InMemoryDerivedStore,
+            root: PathBuf,
+            calls: AtomicUsize,
+        }
+
+        #[async_trait::async_trait]
+        impl DerivedVectorStore for RefreshOnSecondKnn {
+            fn store_id(&self) -> String {
+                self.inner.store_id()
+            }
+            fn max_knn_k(&self) -> usize {
+                self.inner.max_knn_k()
+            }
+            async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
+                self.inner.upsert(items).await
+            }
+            async fn remove(&self, chunk_ids: &[String]) -> anyhow::Result<()> {
+                self.inner.remove(chunk_ids).await
+            }
+            async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+                let call = self.calls.fetch_add(1, Ordering::SeqCst);
+                if call == 1 {
+                    // Advance the checkout between pass 1 and pass 2: add a new matching document
+                    // and rewrite the existing matching document's title and body.
+                    std::fs::write(
+                        self.root.join("docs/added.md"),
+                        "---\nkind: plan\nstatus: active\ntitle: Plan Added During Widening\n---\n\
+                         # Plan Added\n\n## N-1 — added\n\nalpha added\n",
+                    )
+                    .unwrap();
+                    std::fs::write(
+                        self.root.join("docs/p.md"),
+                        "---\nkind: plan\nstatus: active\ntitle: Plan Updated During Widening\n---\n\
+                         # Plan Updated\n\n## P-1 — updated\n\nalpha updated\n",
+                    )
+                    .unwrap();
+                    // Refresh derived.db so its chunk ids are known and stage their vectors into
+                    // the store at ranks beyond the 250 spec chunks (reachable on pass 2, k=400).
+                    let added_chunks = chunks_in(&self.root, "docs/added.md");
+                    let updated_p_chunks = chunks_in(&self.root, "docs/p.md");
+                    let added_entry = added_chunks
+                        .iter()
+                        .find(|c| c.entry_token.as_deref() == Some("N-1"))
+                        .expect("added entry chunk");
+                    let updated_entry = updated_p_chunks
+                        .iter()
+                        .find(|c| c.entry_token.as_deref() == Some("P-1"))
+                        .expect("updated entry chunk");
+                    let v_added = near(0.5);
+                    let v_updated = near(0.6);
+                    self.inner
+                        .upsert(&[
+                            DerivedVector {
+                                chunk_id: &added_entry.id,
+                                rel_path: &added_entry.rel_path,
+                                vector: &v_added,
+                            },
+                            DerivedVector {
+                                chunk_id: &updated_entry.id,
+                                rel_path: &updated_entry.rel_path,
+                                vector: &v_updated,
+                            },
+                        ])
+                        .await
+                        .unwrap();
+                    let mut conn = vectors::open_in(&self.root).unwrap();
+                    vectors::record(
+                        &mut conn,
+                        IN_MEMORY,
+                        NO_MODEL,
+                        &[
+                            (added_entry.id.clone(), "hash".to_string()),
+                            (updated_entry.id.clone(), "hash".to_string()),
+                        ],
+                    )
+                    .unwrap();
+                }
+                self.inner.knn(query, k).await
+            }
+            async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
+                self.inner.stored_ids().await
+            }
+            async fn dimension(&self) -> anyhow::Result<Option<usize>> {
+                self.inner.dimension().await
+            }
+            async fn recreate(&self, dim: usize) -> anyhow::Result<()> {
+                self.inner.recreate(dim).await
+            }
+            fn metric(&self) -> DistanceMetric {
+                self.inner.metric()
+            }
+        }
+
+        let mut spec = String::from("---\nkind: spec\nstatus: active\ntitle: S\n---\n# S\n\n");
+        for n in 1..=250 {
+            spec.push_str(&format!("## S-{n} — section {n}\n\nalpha {n}\n\n"));
+        }
+        let initial_p = "---\nkind: plan\nstatus: active\ntitle: Plan Initial\n---\n\
+                         # Plan Initial\n\n## P-1 — initial\n\nalpha initial\n";
+        let (_tmp, root) = opted_in(&[("docs/s.md", &spec), ("docs/p.md", initial_p)]);
+        let s = chunks_in(&root, "docs/s.md");
+        assert!(
+            s.len() > 200,
+            "precondition: more spec chunks than the first KNN asks for: {}",
+            s.len()
+        );
+        let store = Arc::new(RefreshOnSecondKnn {
+            inner: InMemoryDerivedStore::new(),
+            root: root.clone(),
+            calls: AtomicUsize::new(0),
+        });
+        let vecs: Vec<Vec<f32>> = (0..s.len()).map(|i| near(0.1 + i as f32 * 0.001)).collect();
+        let items_to_stage: Vec<DerivedVector<'_>> = s
+            .iter()
+            .zip(&vecs)
+            .map(|(c, v)| DerivedVector {
+                chunk_id: &c.id,
+                rel_path: &c.rel_path,
+                vector: v,
+            })
+            .collect();
+        store.upsert(&items_to_stage).await.unwrap();
+        let marker_rows: Vec<(String, String)> = s
+            .iter()
+            .map(|c| (c.id.clone(), "hash".to_string()))
+            .collect();
+        {
+            let mut conn = vectors::open_in(&root).unwrap();
+            vectors::record(&mut conn, IN_MEMORY, NO_MODEL, &marker_rows).unwrap();
+        }
+        let ctx = derived_ctx_with(plain(&root), Some(store.clone()));
+
+        let v = semantic(
+            &ctx,
+            json!({"scope": "project", "kind": "plan", "limit": 2}),
+        )
+        .await;
+
+        assert_eq!(v["hints"]["semantic_starved"], 1, "widened once: {v}");
+        assert_eq!(store.calls.load(Ordering::SeqCst), 2, "two KNN passes");
+        assert_eq!(
+            rel_paths(&v),
+            ["docs/added.md", "docs/p.md"],
+            "pass 2 must include the newly added document alongside the updated one: {v}"
+        );
+        let page = items(&v);
+        assert_eq!(page[0]["title"], "Plan Added During Widening", "{v}");
+        assert_eq!(page[0]["matched"]["entry_token"], "N-1", "{v}");
+        assert_eq!(
+            page[1]["title"], "Plan Updated During Widening",
+            "document metadata must match the pass-2 snapshot, not pass 1's stale title: {v}"
+        );
+        assert!(
+            page[1]["matched"]["snippet"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("alpha updated"),
+            "{v}"
+        );
+        assert_eq!(
+            v["semantic_coverage"]["chunks"],
+            json!(embeddable(&root)),
+            "coverage must come from pass 2's snapshot: {v}"
+        );
     }
 }
