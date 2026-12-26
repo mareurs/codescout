@@ -72,13 +72,18 @@ const MAX_KEY_SUFFIX: u32 = 100;
 const NO_SESSION: &str = "no session id (CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>";
 
 /// The target of a kind when `promote` is given no `--to`: a bare collection name, or the role of
-/// that name in `.codescout/box/roles.toml`; or an address (`question` goes to the root ledger,
-/// whose template declares it).
+/// that name in `.codescout/box/roles.toml`; or an address (`question` and `ruling` go to the root
+/// ledger; its template declares `question`, and takes a `ruling` as [`PROMOTE_KINDS`] says).
 const PROMOTE_TARGETS: &[(&str, &str)] = &[
     ("friction", "frictions"),
     ("residual", "residuals"),
     ("question", ROOT_LEDGER),
+    ("ruling", ROOT_LEDGER),
 ];
+
+/// The kind an entry is filed as in a target that does not declare the kind of the entry and
+/// declares this one ([`filed_kind`]): kind of the entry, kind in the target.
+const PROMOTE_KINDS: &[(&str, &str)] = &[("ruling", "decision")];
 
 /// A field the destination wants that `promote` fills when the destination declares it and the call
 /// gave none: kind, field, value.
@@ -95,7 +100,7 @@ const USAGE: &str = concat!(
     "  show <entry> [--full]\n",
     "  edit <entry> [--old T --new T]... [--title T] [--anchor TARGET]... [--unanchor TARGET]... [--rel R=K]... [--unrel R=K]... [--text body|old|new -]  update a live entry\n",
     "  close <entry> done|dropped [--text reason -]\n",
-    "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual and question have a default target; --<field> V goes to the destination\n",
+    "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual, question and ruling have a default target; a ruling is filed as decision where the target declares no ruling; --<field> V goes to the destination\n",
     "  handoff --to <session> [--to-project <dir>] [--label <text>]  move the open entries, plans excepted, to that session's box\n",
     "  end             remove the box; every entry closed or promoted first\n",
     "  --session <id>  on any verb but add: the box of another session\n",
@@ -1683,13 +1688,25 @@ impl Scratch<'_> {
             Ok(fields) => fields,
             Err(refused) => return Ok(refused),
         };
+        let kind = match kind.as_deref() {
+            Some(kind) => kind,
+            None => {
+                let kind = filed_kind(place.root, &to, &found.kind);
+                if kind != found.kind {
+                    notes.push(format!(
+                        "filed as `{kind}`: {to} does not declare `{}`",
+                        found.kind
+                    ));
+                }
+                kind
+            }
+        };
         let out = self
-            .promote_entry(&found, &to, kind.as_deref(), &fields, place, Mover::Agent)
+            .promote_entry(&found, &to, kind, &fields, place, Mover::Agent)
             .await?;
         // A refusal carries no notes, as the target's own refusal never did; a target that does not
         // declare the kind adds the call that files it.
         Ok(if out.code == 2 {
-            let kind = kind.as_deref().unwrap_or(&found.kind);
             match kind_hint(place.root, &found.key, &to, kind) {
                 Some(hint) => with_hint(out, &hint, self.json),
                 None => out,
@@ -1750,13 +1767,14 @@ impl Scratch<'_> {
 
     /// The entry `found`, whole, filed in `to` through its own `add` with the fields of the
     /// destination (`fields`, and the defaults of [`PROMOTE_FIELDS`] for a declared field the call
-    /// did not give), and only then `promoted` here. `kind` overrides the kind of the entry. The
-    /// `**Promoted from:**` line names the root view that moved it, when `mover` is one.
+    /// did not give), and only then `promoted` here. `kind` is its kind in `to`: the `--kind` of the
+    /// call, or [`filed_kind`]. The `**Promoted from:**` line names the root view that moved it, when
+    /// `mover` is one.
     async fn promote_entry(
         &self,
         found: &Found,
         to: &str,
-        kind: Option<&str>,
+        kind: &str,
         fields: &[(String, String)],
         place: &Place<'_>,
         mover: Mover<'_>,
@@ -1771,12 +1789,11 @@ impl Scratch<'_> {
         } else {
             format!("{body}\n\n{from}\n")
         };
-        let kind = kind.map_or_else(|| found.kind.clone(), str::to_string);
         let mut add_args: Vec<String> = [
             "--title",
             &found.title,
             "--kind",
-            &kind,
+            kind,
             "--text",
             "body",
             "-",
@@ -2367,9 +2384,23 @@ fn declared_kinds(root: &Path, to: &str) -> Option<Vec<String>> {
     Some(kinds)
 }
 
+/// The kind an entry of `kind` is filed as in `to` when the call gives no `--kind`: its own, or the
+/// one of [`PROMOTE_KINDS`] when `to` declares that one and not its own.
+fn filed_kind<'a>(root: &Path, to: &str, kind: &'a str) -> &'a str {
+    let Some((_, there)) = PROMOTE_KINDS.iter().find(|(from, _)| *from == kind) else {
+        return kind;
+    };
+    let declares = |kinds: &[String], kind: &str| kinds.iter().any(|k| k == kind);
+    match declared_kinds(root, to) {
+        Some(kinds) if !declares(&kinds, kind) && declares(&kinds, there) => there,
+        _ => kind,
+    }
+}
+
 /// The line a refused `promote` of the scratch entry `key` gets when its target `to` declares
 /// kinds and `kind` is not one of them: the `--kind` form that files it there, and the default
-/// target of `kind` when that one declares it. `None` when the refusal has another cause.
+/// target of `kind` when that one takes it ([`filed_kind`]) and `to` does not. `None` when the
+/// refusal has another cause.
 fn kind_hint(root: &Path, key: &str, to: &str, kind: &str) -> Option<String> {
     let declared = declared_kinds(root, to)?;
     if declared.is_empty() || declared.iter().any(|k| k == kind) {
@@ -2380,8 +2411,13 @@ fn kind_hint(root: &Path, key: &str, to: &str, kind: &str) -> Option<String> {
         declared.join("|")
     );
     if let Ok(default) = target_of(root, kind, None) {
-        if declared_kinds(root, &default).is_some_and(|d| d.iter().any(|k| k == kind)) {
+        let there = filed_kind(root, &default, kind);
+        let takes = declared_kinds(root, &default).is_some_and(|d| d.iter().any(|k| k == there));
+        if takes && filed_kind(root, to, kind) == kind {
             line.push_str(&format!("; with no --to it goes to {default}"));
+            if there != kind {
+                line.push_str(&format!(" as {there}"));
+            }
         }
     }
     Some(line)
@@ -2557,9 +2593,9 @@ fn report_in(
         .collect()
 }
 
-/// The step of the root view that promotes the open `friction`, `residual` and `question` entries of the scratch
-/// boxes of the sessions that are gone, into the checkout of the call, before the view reads the
-/// boxes ([`promote_dead_in`], worded by [`promote_lines`]). Any other call gets no line.
+/// The step of the root view that promotes the open entries of a kind of [`PROMOTE_TARGETS`] in the
+/// scratch boxes of the sessions that are gone, into the checkout of the call, before the view reads
+/// the boxes ([`promote_dead_in`], worded by [`promote_lines`]). Any other call gets no line.
 pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) -> Vec<String> {
     if !super::skeleton::is_bare_view(args) {
         return Vec::new();
@@ -2861,8 +2897,9 @@ impl PromoteStep<'_> {
             Ok(guard) => drop(guard),
             Err(_) => return Err(self.stop(LOCK_BUSY)),
         }
+        let kind = filed_kind(root, &to, &found.kind);
         let out = match scratch
-            .promote_entry(&found, &to, None, &[], self.place, self.mover)
+            .promote_entry(&found, &to, kind, &[], self.place, self.mover)
             .await
         {
             Err(_) => return Err(format!("error writing {to}")),
@@ -4356,6 +4393,130 @@ mod tests {
         let target = filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
         assert!(target.contains("\nentry_kind: question\n"), "{target}");
         assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: drop `ruling` from `PROMOTE_TARGETS`, file it under its own kind (the ledger refuses
+    // it), or change the kind with no word of it.
+    #[tokio::test]
+    async fn promote_with_no_to_files_a_ruling_in_the_root_ledger_as_a_decision() {
+        let t = T::new();
+        collection_at(&t, ROOT_LEDGER, "note, decision", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
+        assert!(target.contains("\nentry_kind: decision\n"), "{target}");
+        assert!(target.contains("\nstatus: open\n"), "{target}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\nnote: filed as `decision`: {ROOT_LEDGER} does not declare `ruling`\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: map a ruling to `decision` whatever the target declares.
+    #[tokio::test]
+    async fn a_ruling_stays_a_ruling_where_the_target_declares_that_kind() {
+        let t = T::new();
+        collection_at(&t, ROOT_LEDGER, "note, decision, ruling", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
+        assert!(target.contains("\nentry_kind: ruling\n"), "{target}");
+        assert!(!out.stdout.contains("filed as"), "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: let the mapping overwrite the `--kind` of the call, also when it is `ruling` itself.
+    #[tokio::test]
+    async fn a_given_kind_wins_over_the_kind_a_ruling_is_mapped_to() {
+        let t = T::new();
+        collection_at(&t, ROOT_LEDGER, "note, decision", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t
+            .call(&session("s-1"), &["promote", &key, "--kind", "ruling"], "")
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\npromote {key} --to {ROOT_LEDGER} --kind note|decision files it there as that kind\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "open");
+
+        let out = t
+            .call(&session("s-1"), &["promote", &key, "--kind", "note"], "")
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
+        assert!(target.contains("\nentry_kind: note\n"), "{target}");
+        assert!(!out.stdout.contains("filed as"), "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: file a ruling as a `decision` the target does not declare, name no fix in the
+    // refusal, leave out the default target that takes a ruling as a `decision`, or give the `--kind`
+    // hint when the target refused the mapped kind for another cause.
+    #[tokio::test]
+    async fn a_ruling_refused_by_its_target_names_the_fix_and_stays_open() {
+        let t = T::new();
+        collection_at(&t, "runtime/residuals", "residual", "");
+        collection_at(&t, ROOT_LEDGER, "note, decision", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t
+            .call(
+                &session("s-1"),
+                &["promote", &key, "--to", "runtime/residuals"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\npromote {key} --to runtime/residuals --kind residual files it there as that kind; with no --to it goes to {ROOT_LEDGER} as decision\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "open");
+
+        // The ledger takes the kind and refuses the title of a live entry: `--kind` is no fix.
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let twin = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t.call(&session("s-1"), &["promote", &twin], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("a live entry already has this title"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("files it there"), "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &twin), "open");
+
+        // A root ledger that declares neither kind.
+        let u = T::new();
+        collection_at(&u, ROOT_LEDGER, "note, question", "");
+        u.commit_all();
+        let key = add_kind(&u, "ruling", "Use one lock").await;
+        let out = u.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\npromote {key} --to {ROOT_LEDGER} --kind note|question files it there as that kind\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&u, "s-1", &key), "open");
     }
 
     // mutation: drop the hint, name a kind the target does not declare, or name the default
@@ -7216,12 +7377,17 @@ mod promote_dead_tests {
         /// An entry of `kind` titled `title` in the box of `id`, then every file of that box [`AGE`]
         /// old; its key.
         async fn add(&self, id: &str, kind: &str, title: &str) -> String {
-            let words: Vec<String> = [
+            let words = [
                 "add", "--kind", kind, "--title", title, "--text", "body", "-",
-            ]
-            .iter()
-            .map(|w| w.to_string())
-            .collect();
+            ];
+            let out = self.call(id, &words, "What happened.\n").await;
+            out.stdout.lines().next().unwrap().to_string()
+        }
+
+        /// The scratch call `words` of the session `id`, which must succeed, then every file of its
+        /// box [`AGE`] old.
+        async fn call(&self, id: &str, words: &[&str], stdin: &str) -> Outcome {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
             let dir_in =
                 |root: &Path, id: &str| resident::scratch_dir_under(root, self.resident.path(), id);
             let rec = Recorder::none();
@@ -7238,13 +7404,13 @@ mod promote_dead_tests {
                 false,
                 false,
                 &session,
-                &mut "What happened.\n".as_bytes(),
+                &mut stdin.as_bytes(),
                 &place,
             )
             .await;
             assert_eq!(out.code, 0, "{out:?}");
             self.age(id);
-            out.stdout.lines().next().unwrap().to_string()
+            out
         }
 
         /// Every file of the box of `id` [`AGE`] old.
@@ -7398,6 +7564,30 @@ mod promote_dead_tests {
             "{}",
             filed[0]
         );
+    }
+
+    // mutation: leave `ruling` out of the kinds the root view promotes, file it under its own kind
+    // (the ledger refuses it), or promote a ruling that is closed.
+    #[tokio::test]
+    async fn the_root_view_promotes_an_open_ruling_of_a_dead_session_as_a_decision() {
+        let p = P::new();
+        p.collection(ROOT_LEDGER, "note, decision", "commit: new-entries\n");
+        p.commit_all();
+        let open = p.add("gone-1", "ruling", "Use one lock").await;
+        let closed = p.add("gone-1", "ruling", "Use two locks").await;
+        p.call("gone-1", &["close", &closed, "dropped"], "").await;
+        let rec = Recorder::new(Some("caller-1".to_string()), None);
+        let lines = p.promote(Some("caller-1"), &dead, &rec).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &open), "promoted");
+        assert_eq!(p.status("gone-1", &closed), "dropped");
+        let filed = p.filed(ROOT_LEDGER);
+        assert_eq!(filed.len(), 1, "{filed:?}");
+        let text = &filed[0];
+        assert!(text.contains("\ntitle: Use one lock\n"), "{text}");
+        assert!(text.contains("\nentry_kind: decision\n"), "{text}");
+        assert!(text.contains("\nstatus: open\n"), "{text}");
+        assert!(text.contains("What happened.\n"), "{text}");
     }
 
     // mutation: promote every open entry whatever its kind, skip the residual, leave the source open,

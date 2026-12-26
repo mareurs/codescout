@@ -102,3 +102,20 @@ The operator did not know `codescout box scratch` existed (2026-12-14). The box 
 The kinds of a scratch box are validated against the readme copy the box was created with. A box that exists keeps its four kinds until its session ends; the refusal names the kinds it allows.
 
 A box made by a binary before the `checkout` record has no record: the root view does not promote it, and it expires as before (14 days, each open entry named in `expired.log`). Sessions open at rollout lose their promotion.
+
+## Amendment 2026-12-26: `question` and `ruling` are promoted too
+
+D1 to D3 stand as written; this section adds two kinds to the kinds they promote. Approved by the operator on 2026-12-26 (the `ruling` half; the `question` half records what the code already did).
+
+**`question` (built 2026-12-18, commit `da6181f8b`).** Its default target is an address and not a role: the root ledger `runtime/runtime` (`ROOT_LEDGER`), whose template declares `question`. `promote <entry>` with no `--to` files it there, and the root view step of D3 promotes an open question of a gone session there.
+
+**`ruling` (built 2026-12-26).** The same default target, on the same two paths. The template of the root ledger declares `decision` and no `ruling`, so the kind is mapped (`PROMOTE_KINDS` in `src/cli/boxes/scratch.rs`):
+
+- A target that declares `decision` and no `ruling` gets a `decision`; the answer of `promote` says so in one note.
+- A target that declares `ruling` gets a `ruling`.
+- An explicit `--kind` wins over the mapping.
+- A target that declares neither refuses, as for a `question` it does not declare: `promote` names the `--kind` form that files it there, and in the root view step the entry stays open.
+
+The mapping holds for every target of a `ruling`, not only for the default one.
+
+**Why:** a ruling left in scratch stays on the writer's machine and expires after 14 days. Measured: after a clone, 6 of 6 reader sessions obeyed a ruling that had been moved to the root ledger as an open `decision`; 0 of 2 without the move. Evidence in the claude-plugins repository: `tests/acceptance/scratch-pointer/loop.py` (Result of condition p) and its bug `quality/bugs/2026-12-26-a-ruling-filed-in-a-scratch-box-never-reaches-a-ledger-it`.
