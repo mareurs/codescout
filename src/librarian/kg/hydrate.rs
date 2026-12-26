@@ -5,10 +5,13 @@
 //! a lenient repository/filesystem Markdown scan when `derived.db` is absent (for example in
 //! non-git temporary directories used by unit tests).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
-use super::datalog::{evaluate_kg, AnchorFact, DocFact, EdgeFact, KgInput, ShapeFact};
+use super::datalog::{
+    evaluate_kg, is_abandoned_dependency_status, is_satisfying_dependency_status,
+    is_settled_normative_doc, AnchorFact, DagItemState, DocFact, EdgeFact, KgInput, ShapeFact,
+};
 use super::ontology::{
     classify_relation_label, resolve_cli_relation, EdgeOrigin, RelationDirection, CORE_RELATIONS,
 };
@@ -197,7 +200,7 @@ pub fn first_chunk_id_of_markdown(rel_path: &str, raw_text: &str) -> Option<Stri
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_doc_fact(
+fn build_doc_fact_with_coll(
     rel_path: String,
     unique_key: Option<String>,
     title: String,
@@ -205,15 +208,11 @@ fn build_doc_fact(
     status: String,
     entry_kind: Option<String>,
     archived: bool,
-    collections: &BTreeMap<String, CollectionMeta>,
+    placed_entry: Option<&CollectionMeta>,
 ) -> DocFact {
     let (has_key, key) = match unique_key {
         Some(k) => (true, k),
         None => (false, rel_path.clone()),
-    };
-    let placed_entry = match place(&rel_path) {
-        Some(Ok(pl)) if pl.role == Role::Entry => collections.get(&pl.collection_dir),
-        _ => None,
     };
     if let (Some(coll), Some(ek)) = (placed_entry, entry_kind.as_deref()) {
         let status_class = coll.statuses.get(&status).copied();
@@ -262,6 +261,632 @@ fn build_doc_fact(
             is_judged: false,
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_doc_fact(
+    rel_path: String,
+    unique_key: Option<String>,
+    title: String,
+    doc_kind: String,
+    status: String,
+    entry_kind: Option<String>,
+    archived: bool,
+    collections: &BTreeMap<String, CollectionMeta>,
+) -> DocFact {
+    let placed_entry = match place(&rel_path) {
+        Some(Ok(pl)) if pl.role == Role::Entry => collections.get(&pl.collection_dir),
+        _ => None,
+    };
+    build_doc_fact_with_coll(
+        rel_path,
+        unique_key,
+        title,
+        doc_kind,
+        status,
+        entry_kind,
+        archived,
+        placed_entry,
+    )
+}
+
+/// Single-entry local KG neighborhood queried directly from `derived.db` for `box show`,
+/// avoiding hydrating all repository documents/edges/anchors or running repo-wide Datalog.
+#[derive(Debug, Clone)]
+pub struct LocalEntrySnapshot {
+    /// KG primary key of the target entry (`unique_key`, or `rel_path` when the stem is shared).
+    pub entry_kg_key: String,
+    /// `DocFact` of the target entry itself.
+    pub self_doc: DocFact,
+    /// `DocFact`s of the target entry and every peer / reverse-dependency node touched.
+    pub docs_by_key: BTreeMap<String, DocFact>,
+    /// Normalized 1-hop triples `(canonical_rel, src_key, dst_key)` touching `entry_kg_key`,
+    /// sorted and deduplicated identically to `KgDerived::norm_edges`.
+    pub local_norm_edges: Vec<(String, String, String)>,
+    /// Raw typed edges (`BodyRel` / `FrontmatterRef`) written on `entry_kg_key` itself.
+    pub own_typed_edges: Vec<EdgeFact>,
+    /// Work-DAG state for `entry_kg_key` alone (`has_dependencies`, `waiting_on`,
+    /// `dependency_abandoned`, `broken_dependencies`, `in_cycle`, `unblocks`).
+    pub dag_state: DagItemState,
+    /// Whether any other indexed document holds an inverse `rests_on` (`Supports`) or `implements`
+    /// (`Implemented by`) edge targeting this entry's stem key (including shared-stem entries).
+    pub has_inverse_foundation_edge: bool,
+}
+
+struct LazyCollections<'a> {
+    root: &'a Path,
+    valid_layout: bool,
+    by_dir: BTreeMap<String, Option<CollectionMeta>>,
+}
+
+impl<'a> LazyCollections<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            valid_layout: refuse_old_layout(root).is_ok(),
+            by_dir: BTreeMap::new(),
+        }
+    }
+
+    fn get_for_rel_path(&mut self, rel_path: &str) -> Option<&CollectionMeta> {
+        if !self.valid_layout {
+            return None;
+        }
+        let pl = match place(rel_path) {
+            Some(Ok(pl)) if pl.role == Role::Entry => pl,
+            _ => return None,
+        };
+        if !self.by_dir.contains_key(&pl.collection_dir) {
+            let meta = readme_schema(self.root, &pl.address).map(|schema| {
+                let mut map = BTreeMap::new();
+                let mut shapes = Vec::new();
+                insert_collection(&pl.address, &schema, &mut map, &mut shapes);
+                map.remove(&pl.collection_dir)
+                    .expect("insert_collection inserts under address.dir()")
+            });
+            self.by_dir.insert(pl.collection_dir.clone(), meta);
+        }
+        self.by_dir.get(&pl.collection_dir).and_then(Option::as_ref)
+    }
+}
+
+struct LocalDocCache<'a> {
+    conn: &'a rusqlite::Connection,
+    collections: LazyCollections<'a>,
+    by_rel_path: BTreeMap<String, Option<DocFact>>,
+    by_unique_key: BTreeMap<String, Option<DocFact>>,
+}
+
+impl<'a> LocalDocCache<'a> {
+    fn new(root: &'a Path, conn: &'a rusqlite::Connection) -> Self {
+        Self {
+            conn,
+            collections: LazyCollections::new(root),
+            by_rel_path: BTreeMap::new(),
+            by_unique_key: BTreeMap::new(),
+        }
+    }
+
+    fn by_rel_path(&mut self, rel_path: &str) -> Option<DocFact> {
+        if let Some(cached) = self.by_rel_path.get(rel_path) {
+            return cached.clone();
+        }
+        type Row = (
+            String,
+            Option<String>,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            i64,
+        );
+        let row: Option<Row> = self
+            .conn
+            .prepare_cached(
+                "SELECT d.rel_path, d.\"key\", d.kind, d.status, d.title, ed.entry_kind, \
+                 (SELECT json_extract(pc.facts_json, '$.entry_archived') \
+                  FROM parse_cache pc \
+                  WHERE pc.sha256 = d.sha256 AND pc.rel_path = d.rel_path LIMIT 1), \
+                 CASE WHEN d.\"key\" IS NOT NULL \
+                      THEN (SELECT count(*) FROM document d2 WHERE d2.\"key\" = d.\"key\") \
+                      ELSE 0 END \
+                 FROM document d LEFT JOIN entry_doc ed ON ed.rel_path = d.rel_path \
+                 WHERE d.rel_path = ?1",
+            )
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map([rel_path], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                })
+                .ok()
+                .and_then(|mut rows| rows.next())
+                .and_then(Result::ok)
+            });
+        let fact = row.map(
+            |(rp, key_opt, kind, status, title_opt, entry_kind, archived_opt, key_count)| {
+                let unique_key = key_opt.filter(|_| key_count == 1);
+                let archived = archived_opt.is_some_and(|n| n != 0);
+                let coll = self.collections.get_for_rel_path(&rp);
+                build_doc_fact_with_coll(
+                    rp,
+                    unique_key,
+                    title_opt.unwrap_or_default(),
+                    kind,
+                    status,
+                    entry_kind,
+                    archived,
+                    coll,
+                )
+            },
+        );
+        if let Some(ref f) = fact {
+            if f.has_key {
+                self.by_unique_key.insert(f.key.clone(), Some(f.clone()));
+            }
+        }
+        self.by_rel_path.insert(rel_path.to_owned(), fact.clone());
+        fact
+    }
+
+    fn by_unique_key(&mut self, key: &str) -> Option<DocFact> {
+        if let Some(cached) = self.by_unique_key.get(key) {
+            return cached.clone();
+        }
+        type Row = (
+            String,
+            Option<String>,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+        );
+        let rows: Vec<Row> = self
+            .conn
+            .prepare_cached(
+                "SELECT d.rel_path, d.\"key\", d.kind, d.status, d.title, ed.entry_kind, \
+                 (SELECT json_extract(pc.facts_json, '$.entry_archived') \
+                  FROM parse_cache pc \
+                  WHERE pc.sha256 = d.sha256 AND pc.rel_path = d.rel_path LIMIT 1) \
+                 FROM document d LEFT JOIN entry_doc ed ON ed.rel_path = d.rel_path \
+                 WHERE d.\"key\" = ?1",
+            )
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map([key], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                })
+                .ok()
+                .and_then(|iter| iter.collect::<rusqlite::Result<Vec<_>>>().ok())
+            })
+            .unwrap_or_default();
+        let fact = if rows.len() == 1 {
+            let (rp, key_opt, kind, status, title_opt, entry_kind, archived_opt) =
+                rows.into_iter().next().expect("checked len == 1");
+            let archived = archived_opt.is_some_and(|n| n != 0);
+            let coll = self.collections.get_for_rel_path(&rp);
+            let f = build_doc_fact_with_coll(
+                rp.clone(),
+                key_opt,
+                title_opt.unwrap_or_default(),
+                kind,
+                status,
+                entry_kind,
+                archived,
+                coll,
+            );
+            self.by_rel_path.insert(rp, Some(f.clone()));
+            Some(f)
+        } else {
+            None
+        };
+        self.by_unique_key.insert(key.to_owned(), fact.clone());
+        fact
+    }
+
+    fn into_docs_by_key(self) -> BTreeMap<String, DocFact> {
+        let mut out = BTreeMap::new();
+        for fact in self.by_rel_path.into_values().flatten() {
+            out.insert(fact.key.clone(), fact);
+        }
+        for fact in self.by_unique_key.into_values().flatten() {
+            out.insert(fact.key.clone(), fact);
+        }
+        out
+    }
+}
+
+/// Query ONLY the local 1-hop typed edges, local reverse `depends_on` DAG (`in_cycle`/`unblocks`),
+/// and peer `DocFact`s needed by `box show` for a single entry `rel_path` from an open `derived.db`
+/// connection. Returns `None` if `rel_path` is not present in `document` or if a SQL query fails
+/// (caller falls back to full `RepoGraph`).
+pub fn load_local_entry_snapshot_from_conn(
+    root: &Path,
+    conn: &rusqlite::Connection,
+    rel_path: &str,
+    stem_key: &str,
+) -> Option<LocalEntrySnapshot> {
+    let mut cache = LocalDocCache::new(root, conn);
+    let self_doc = cache.by_rel_path(rel_path)?;
+    let entry_kg_key = self_doc.key.clone();
+
+    type RawEdge = (
+        String,
+        u32,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+    );
+    let query_edges = |sql: &str, param: &str| -> Option<Vec<RawEdge>> {
+        conn.prepare_cached(sql)
+            .ok()?
+            .query_map([param], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                ))
+            })
+            .ok()?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .ok()
+    };
+
+    let raw_own = query_edges(
+        "SELECT src_rel_path, line, kind, target_repo, target_key, target_token, dst_key, \
+         rel, origin, canonical_rel, direction FROM edge \
+         WHERE src_rel_path = ?1 AND origin IN ('body_rel', 'frontmatter_ref') \
+         ORDER BY ord",
+        rel_path,
+    )?;
+
+    let raw_incoming = if self_doc.has_key {
+        query_edges(
+            "SELECT src_rel_path, line, kind, target_repo, target_key, target_token, dst_key, \
+             rel, origin, canonical_rel, direction FROM edge \
+             WHERE dst_key = ?1 AND origin IN ('body_rel', 'frontmatter_ref') \
+             ORDER BY src_rel_path, ord",
+            &entry_kg_key,
+        )?
+    } else {
+        Vec::new()
+    };
+
+    let mut local_norm_set: BTreeSet<(String, String, String)> = BTreeSet::new();
+    let mut own_typed_edges: Vec<EdgeFact> = Vec::with_capacity(raw_own.len());
+
+    for (
+        src_rel_path,
+        line,
+        resolution_kind,
+        target_repo,
+        target_key,
+        target_token,
+        dst_key,
+        written_rel,
+        origin_str,
+        canonical_rel,
+        dir_str,
+    ) in raw_own
+    {
+        let Some(origin) = EdgeOrigin::parse(&origin_str) else {
+            continue;
+        };
+        let direction = dir_str.as_deref().and_then(RelationDirection::parse);
+        let resolved_dst = if target_repo.is_none() && resolution_kind != "cross_repo" {
+            dst_key
+                .as_deref()
+                .and_then(|dst| cache.by_unique_key(dst).map(|_| dst.to_owned()))
+        } else {
+            None
+        };
+        if let (Some(rel), Some(dst)) = (canonical_rel.as_ref(), resolved_dst.as_ref()) {
+            match direction.unwrap_or(RelationDirection::Forward) {
+                RelationDirection::Forward => {
+                    local_norm_set.insert((rel.clone(), entry_kg_key.clone(), dst.clone()));
+                }
+                RelationDirection::Inverse => {
+                    local_norm_set.insert((rel.clone(), dst.clone(), entry_kg_key.clone()));
+                }
+                RelationDirection::Symmetric => {
+                    local_norm_set.insert((rel.clone(), entry_kg_key.clone(), dst.clone()));
+                    local_norm_set.insert((rel.clone(), dst.clone(), entry_kg_key.clone()));
+                }
+            }
+        }
+        let (ref_many, ref_to, ref_statuses) = if origin == EdgeOrigin::FrontmatterRef {
+            match cache
+                .collections
+                .get_for_rel_path(&src_rel_path)
+                .and_then(|c| c.ref_fields.get(written_rel.as_deref().unwrap_or("")))
+            {
+                Some(m) => (m.many, Some(m.to.clone()), m.statuses.clone()),
+                None => (false, None, Vec::new()),
+            }
+        } else {
+            (false, None, Vec::new())
+        };
+        own_typed_edges.push(EdgeFact {
+            src_key: entry_kg_key.clone(),
+            src_rel_path,
+            line,
+            origin,
+            written_rel,
+            canonical_rel,
+            direction,
+            target_repo,
+            target_key,
+            target_token,
+            dst_key,
+            resolution_kind,
+            ref_many,
+            ref_to,
+            ref_statuses,
+        });
+    }
+
+    for (
+        src_rel_path,
+        _line,
+        resolution_kind,
+        target_repo,
+        _target_key,
+        _target_token,
+        _dst_key,
+        _written_rel,
+        origin_str,
+        canonical_rel,
+        dir_str,
+    ) in raw_incoming
+    {
+        if EdgeOrigin::parse(&origin_str).is_none() {
+            continue;
+        }
+        if target_repo.is_some() || resolution_kind == "cross_repo" {
+            continue;
+        }
+        let Some(rel) = canonical_rel else {
+            continue;
+        };
+        let src_key = cache
+            .by_rel_path(&src_rel_path)
+            .map_or(src_rel_path, |d| d.key);
+        let direction = dir_str.as_deref().and_then(RelationDirection::parse);
+        match direction.unwrap_or(RelationDirection::Forward) {
+            RelationDirection::Forward => {
+                local_norm_set.insert((rel, src_key, entry_kg_key.clone()));
+            }
+            RelationDirection::Inverse => {
+                local_norm_set.insert((rel, entry_kg_key.clone(), src_key));
+            }
+            RelationDirection::Symmetric => {
+                local_norm_set.insert((rel.clone(), src_key.clone(), entry_kg_key.clone()));
+                local_norm_set.insert((rel, entry_kg_key.clone(), src_key));
+            }
+        }
+    }
+
+    let local_norm_edges: Vec<(String, String, String)> = local_norm_set.into_iter().collect();
+
+    // Local WorkDag state for `entry_kg_key` alone (matching `evaluate_work_dag`).
+    let mut dag_state = DagItemState::default();
+    for (rel, src_key, dst_key) in &local_norm_edges {
+        if rel != "depends_on" || src_key != &entry_kg_key {
+            continue;
+        }
+        dag_state.has_dependencies = true;
+        let dst_doc = if dst_key == &entry_kg_key {
+            Some(self_doc.clone())
+        } else {
+            cache
+                .by_unique_key(dst_key)
+                .or_else(|| cache.by_rel_path(dst_key))
+        };
+        match dst_doc {
+            Some(doc) => {
+                if is_abandoned_dependency_status(&doc) {
+                    if !dag_state.dependency_abandoned.contains(dst_key) {
+                        dag_state.dependency_abandoned.push(dst_key.clone());
+                    }
+                } else if !is_satisfying_dependency_status(&doc)
+                    && !dag_state.waiting_on.contains(dst_key)
+                {
+                    dag_state.waiting_on.push(dst_key.clone());
+                }
+            }
+            None => {
+                if !dag_state.broken_dependencies.contains(dst_key) {
+                    dag_state.broken_dependencies.push(dst_key.clone());
+                }
+            }
+        }
+    }
+
+    for e in &own_typed_edges {
+        if e.target_repo.is_some() || e.resolution_kind == "cross_repo" {
+            continue;
+        }
+        if e.canonical_rel.as_deref() != Some("depends_on") {
+            continue;
+        }
+        let resolved_ok = e
+            .dst_key
+            .as_deref()
+            .is_some_and(|dst| cache.by_unique_key(dst).is_some());
+        if resolved_ok {
+            continue;
+        }
+        if e.direction == Some(RelationDirection::Inverse) {
+            continue;
+        }
+        let cited = e.cited_target().unwrap_or_else(|| "<malformed>".to_owned());
+        dag_state.has_dependencies = true;
+        if !dag_state.broken_dependencies.contains(&cited) {
+            dag_state.broken_dependencies.push(cited);
+        }
+    }
+
+    // Reverse BFS along `norm_edge("depends_on", prev, curr)` starting from `entry_kg_key` to
+    // compute exact `in_cycle` and transitive downstream `unblocks` without evaluating the whole
+    // repository graph. When `entry_kg_key` has no incoming `depends_on` edges, 0 extra queries run.
+    let mut visited_dependents: BTreeSet<String> = BTreeSet::new();
+    let mut queue: VecDeque<DocFact> = VecDeque::new();
+    for (rel, src_key, dst_key) in &local_norm_edges {
+        if rel != "depends_on" || dst_key != &entry_kg_key {
+            continue;
+        }
+        if src_key == &entry_kg_key {
+            dag_state.in_cycle = true;
+        } else if visited_dependents.insert(src_key.clone()) {
+            if let Some(d) = cache
+                .by_unique_key(src_key)
+                .or_else(|| cache.by_rel_path(src_key))
+            {
+                queue.push_back(d);
+            }
+        }
+    }
+
+    while let Some(curr) = queue.pop_front() {
+        let mut prev_docs: Vec<DocFact> = Vec::new();
+        if curr.has_key {
+            if let Ok(mut stmt) = conn.prepare_cached(
+                "SELECT src_rel_path FROM edge \
+                 WHERE dst_key = ?1 AND canonical_rel = 'depends_on' \
+                   AND origin IN ('body_rel', 'frontmatter_ref') \
+                   AND target_repo IS NULL AND kind != 'cross_repo' \
+                   AND (direction IS NULL OR direction IN ('forward', 'symmetric'))",
+            ) {
+                if let Ok(rows) = stmt.query_map([curr.key.as_str()], |r| r.get::<_, String>(0)) {
+                    for src_rp in rows.flatten() {
+                        if let Some(d) = cache.by_rel_path(&src_rp) {
+                            prev_docs.push(d);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(mut stmt) = conn.prepare_cached(
+            "SELECT dst_key FROM edge \
+             WHERE src_rel_path = ?1 AND canonical_rel = 'depends_on' \
+               AND origin IN ('body_rel', 'frontmatter_ref') \
+               AND target_repo IS NULL AND kind != 'cross_repo' \
+               AND dst_key IS NOT NULL \
+               AND direction IN ('inverse', 'symmetric')",
+        ) {
+            if let Ok(rows) = stmt.query_map([curr.rel_path.as_str()], |r| r.get::<_, String>(0)) {
+                for dst_k in rows.flatten() {
+                    if let Some(d) = cache.by_unique_key(&dst_k) {
+                        prev_docs.push(d);
+                    }
+                }
+            }
+        }
+        for prev in prev_docs {
+            if prev.key == entry_kg_key {
+                dag_state.in_cycle = true;
+            } else if visited_dependents.insert(prev.key.clone()) {
+                queue.push_back(prev);
+            }
+        }
+    }
+
+    let docs_by_key = cache.into_docs_by_key();
+    let mut unblocks = 0usize;
+    for d_key in &visited_dependents {
+        if let Some(d_doc) = docs_by_key.get(d_key) {
+            if d_doc.entry_kind.is_some()
+                && !d_doc.archived
+                && d_doc.live
+                && !is_settled_normative_doc(d_doc)
+            {
+                unblocks += 1;
+            }
+        }
+    }
+    dag_state.unblocks = unblocks;
+    dag_state.waiting_on.sort();
+    dag_state.dependency_abandoned.sort();
+    dag_state.broken_dependencies.sort();
+    let open_unclaimed = self_doc.entry_kind.is_some()
+        && !self_doc.archived
+        && self_doc.live
+        && self_doc.status_class == Some(StatusClass::Open)
+        && !matches!(self_doc.status.as_str(), "taken" | "blocked")
+        && !is_settled_normative_doc(&self_doc);
+    dag_state.ready = open_unclaimed && dag_state.dependencies_satisfied();
+
+    // Check whether any inverse `Supports` / `Implemented by` edge points to this entry's stem
+    // key (covers both resolved unique keys and ambiguous shared-stem entries).
+    let has_resolved_inverse_foundation = local_norm_edges.iter().any(|(rel, src, dst)| {
+        src == &entry_kg_key
+            && dst != &entry_kg_key
+            && matches!(rel.as_str(), "rests_on" | "implements")
+    });
+    let has_inverse_foundation_edge = if has_resolved_inverse_foundation {
+        true
+    } else if !self_doc.has_key {
+        conn.prepare_cached(
+            "SELECT 1 FROM edge \
+             WHERE origin IN ('body_rel', 'frontmatter_ref') AND kind != 'malformed' \
+               AND target_key = ?1 AND target_repo IS NULL \
+               AND direction = 'inverse' \
+               AND canonical_rel IN ('rests_on', 'implements') \
+             LIMIT 1",
+        )
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map([stem_key], |_| Ok(true))
+                .ok()
+                .and_then(|mut rows| rows.next())
+                .and_then(Result::ok)
+        })
+        .unwrap_or(false)
+    } else {
+        false
+    };
+
+    Some(LocalEntrySnapshot {
+        entry_kg_key,
+        self_doc,
+        docs_by_key,
+        local_norm_edges,
+        own_typed_edges,
+        dag_state,
+        has_inverse_foundation_edge,
+    })
 }
 
 fn try_from_derived(

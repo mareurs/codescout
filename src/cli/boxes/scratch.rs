@@ -1192,7 +1192,7 @@ impl Scratch<'_> {
                 }
                 word => {
                     notes.push(format!(
-                        "ignored {word:?}: edit takes one entry, --old/--new, --title, or --text body"
+                        "ignored {word:?}: edit takes one entry, --old/--new, --title, --anchor/--unanchor, --rel/--unrel, or --text body"
                     ));
                     i += 1;
                 }
@@ -1229,18 +1229,6 @@ impl Scratch<'_> {
             || !anchor_removes.is_empty()
             || !rel_adds.is_empty()
             || !rel_removes.is_empty();
-        if has_body_change && title.is_some() {
-            return Ok(not_done(
-                self.json,
-                "`--title` changes the frontmatter and `--old`/`--new`/`--text body` change the body; give one kind of change per call",
-            ));
-        }
-        if has_body_change && has_graph_change {
-            return Ok(not_done(
-                self.json,
-                "`--old`/`--new`/`--text body` change raw body text and `--anchor`/`--rel` change structured links; give one kind of change per call",
-            ));
-        }
         if !has_body_change && title.is_none() && !has_graph_change {
             return Ok(not_done(
                 self.json,
@@ -1303,37 +1291,21 @@ impl Scratch<'_> {
         } else {
             found.text.clone()
         };
-        let updated = if let Some(ref rel_prep) = rel_edits {
+        let updated = if !has_body_change && rel_edits.is_none() {
+            base_after_title
+        } else {
             let (_, old_body) = match frontmatter::parse(&base_after_title) {
                 Ok(parsed) => parsed,
                 Err(e) => return Ok(not_done(self.json, &one_line(&e))),
             };
             let prefix = &base_after_title[..base_after_title.len() - old_body.len()];
-            let new_body = match apply_scratch_anchors_and_relations(
-                old_body,
-                &anchor_adds,
-                &anchor_removes,
-                rel_prep,
-            ) {
-                Ok(b) => b,
-                Err(why) => return Ok(not_done(self.json, &why)),
-            };
-            format!("{prefix}{new_body}")
-        } else if title.is_some() {
-            base_after_title
-        } else {
-            let (_, old_body) = match frontmatter::parse(&found.text) {
-                Ok(parsed) => parsed,
-                Err(e) => return Ok(not_done(self.json, &one_line(&e))),
-            };
-            let prefix = &found.text[..found.text.len() - old_body.len()];
-            let new_body = if let Some(replacement) = body {
+            let mut new_body = if let Some(replacement) = body {
                 if replacement.ends_with('\n') {
                     replacement
                 } else {
                     format!("{replacement}\n")
                 }
-            } else {
+            } else if has_pairs {
                 let mut current = old_body.to_string();
                 let pairs: Vec<(String, String)> = olds.into_iter().zip(news).collect();
                 let total = pairs.len();
@@ -1370,7 +1342,20 @@ impl Scratch<'_> {
                     ));
                 }
                 current
+            } else {
+                old_body.to_string()
             };
+            if let Some(ref rel_prep) = rel_edits {
+                new_body = match apply_scratch_anchors_and_relations(
+                    &new_body,
+                    &anchor_adds,
+                    &anchor_removes,
+                    rel_prep,
+                ) {
+                    Ok(b) => b,
+                    Err(why) => return Ok(not_done(self.json, &why)),
+                };
+            }
             format!("{prefix}{new_body}")
         };
         atomic_write(&found.path, &updated)?;
@@ -5270,17 +5255,23 @@ mod tests {
             "{after_pairs}"
         );
 
-        // Mixing --title and --old/--new is refused.
-        let mix = t
+        // Mixing --text body with --old/--new is a genuine conflict and stays refused.
+        let conflict = t
             .call(
                 &session("s-1"),
                 &[
-                    "edit", &key, "--title", "Other", "--old", "done", "--new", "x",
+                    "edit", &key, "--text", "body", "-", "--old", "done", "--new", "x",
                 ],
-                "",
+                "whole replacement\n",
             )
             .await;
-        assert_eq!(mix.code, 2, "{mix:?}");
+        assert_eq!(conflict.code, 2, "{conflict:?}");
+        assert!(
+            conflict
+                .stdout
+                .contains("cannot be combined with `--old` or `--new`"),
+            "{conflict:?}"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), after_pairs);
 
         // --text body - replaces the full body and preserves frontmatter.
@@ -5349,6 +5340,346 @@ mod tests {
             .await;
         assert_eq!(refused_edit.code, 2, "{refused_edit:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), after_close);
+    }
+
+    #[tokio::test]
+    async fn scratch_edit_combines_title_anchors_relations_and_body_atomically() {
+        let t = T::new();
+        let added = t
+            .call(
+                &session("s-1"),
+                &[
+                    "add",
+                    "--kind",
+                    "plan",
+                    "--title",
+                    "Initial Plan",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Goal: old goal\nDone when: old check\n",
+            )
+            .await;
+        assert_eq!(added.code, 0, "{added:?}");
+        let key = added.stdout.lines().next().unwrap().to_string();
+        let path = t.dir("s-1").join(COLLECTION_DIR).join(format!("{key}.md"));
+
+        // 1. Combined --title + --anchor + --text body - in one call.
+        let combo1 = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Updated Plan",
+                    "--anchor",
+                    "src/cli/boxes/scratch.rs#edit",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Goal: combined update\nDone when: tests pass\n",
+            )
+            .await;
+        assert_eq!(combo1.code, 0, "{combo1:?}");
+        let after_combo1 = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after_combo1.contains("title: Updated Plan"),
+            "{after_combo1}"
+        );
+        assert!(
+            after_combo1.contains("edited:title codescout:s-1"),
+            "{after_combo1}"
+        );
+        assert!(
+            after_combo1.contains("Goal: combined update\nDone when: tests pass\n"),
+            "{after_combo1}"
+        );
+        assert!(
+            after_combo1.contains("**Anchor:** `src/cli/boxes/scratch.rs#edit`"),
+            "{after_combo1}"
+        );
+
+        // 2. Combined --title + --old/--new in one call.
+        let combo2 = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Refined Plan",
+                    "--old",
+                    "tests pass",
+                    "--new",
+                    "all unit tests pass",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(combo2.code, 0, "{combo2:?}");
+        let after_combo2 = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after_combo2.contains("title: Refined Plan"),
+            "{after_combo2}"
+        );
+        assert!(
+            after_combo2.contains("Done when: all unit tests pass"),
+            "{after_combo2}"
+        );
+        assert!(
+            after_combo2.contains("**Anchor:** `src/cli/boxes/scratch.rs#edit`"),
+            "{after_combo2}"
+        );
+
+        // 3. Combined --rel + --text body - in one call.
+        let combo3 = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--rel",
+                    "depends_on=2026-12-01-prereq",
+                    "--anchor",
+                    "src/cli/boxes/read.rs",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Goal: track prerequisite\nDone when: merged\n",
+            )
+            .await;
+        assert_eq!(combo3.code, 0, "{combo3:?}");
+        let after_combo3 = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after_combo3.contains("Goal: track prerequisite"),
+            "{after_combo3}"
+        );
+        assert!(
+            after_combo3.contains("**Depends on:** [[2026-12-01-prereq]]"),
+            "{after_combo3}"
+        );
+        assert!(
+            after_combo3.contains("**Anchor:** `src/cli/boxes/read.rs`"),
+            "{after_combo3}"
+        );
+
+        // 4. Atomicity: missing --old combined with --title, --anchor, and --rel must refuse
+        //    without partially applying any frontmatter or link change.
+        let fail_old = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Should Not Apply",
+                    "--anchor",
+                    "src/lib.rs",
+                    "--rel",
+                    "relates_to=2026-12-01-other",
+                    "--old",
+                    "text that does not exist",
+                    "--new",
+                    "replacement",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(fail_old.code, 2, "{fail_old:?}");
+        assert!(fail_old.stdout.contains("not found"), "{fail_old:?}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            after_combo3,
+            "failed --old must not partially write --title, --anchor, or --rel"
+        );
+
+        // 5. Atomicity: unknown --rel combined with --title and --text body must refuse cleanly.
+        let fail_rel = t
+            .call(
+                &session("s-1"),
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Should Not Apply Either",
+                    "--rel",
+                    "not_a_real_rel=2026-12-01-other",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "should not overwrite\n",
+            )
+            .await;
+        assert_eq!(fail_rel.code, 2, "{fail_rel:?}");
+        assert!(fail_rel.stdout.contains("unknown relation"), "{fail_rel:?}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            after_combo3,
+            "failed --rel must not partially write --title or body"
+        );
+    }
+
+    #[tokio::test]
+    async fn scratch_edit_combined_unanchor_unrel_multi_pair_and_overlay_sync() {
+        use crate::librarian::kg::overlay::{
+            query_peer_activity_readonly, OverlayContext, OverlayLiveness, PeerActivityQuery,
+        };
+        use std::collections::BTreeSet;
+        use std::sync::Arc;
+
+        let t = T::new();
+        let author = session("s-combo-plan");
+        let added = t
+            .call(
+                &author,
+                &[
+                    "add",
+                    "--kind",
+                    "plan",
+                    "--title",
+                    "Alpha Plan",
+                    "--anchor",
+                    "src/old.rs#keep",
+                    "--anchor",
+                    "src/drop.rs",
+                    "--rel",
+                    "depends_on=2026-12-01-old-dep",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Goal: part one\nDone when: part two\n",
+            )
+            .await;
+        assert_eq!(added.code, 0, "{added:?}");
+        let key = added.stdout.lines().next().unwrap().to_owned();
+        let path = t
+            .dir("s-combo-plan")
+            .join(COLLECTION_DIR)
+            .join(format!("{key}.md"));
+
+        // Combined --title + --unanchor + --anchor + --unrel + --rel + two --old/--new pairs.
+        let edited = t
+            .call(
+                &author,
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Beta Plan",
+                    "--unanchor",
+                    "src/drop.rs",
+                    "--anchor",
+                    "src/new.rs#run",
+                    "--unrel",
+                    "depends_on=2026-12-01-old-dep",
+                    "--rel",
+                    "implements=2026-12-02-adr-new",
+                    "--old",
+                    "part one",
+                    "--new",
+                    "step one",
+                    "--old",
+                    "part two",
+                    "--new",
+                    "step two",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(edited.code, 0, "{edited:?}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("title: Beta Plan"), "{text}");
+        assert!(
+            text.contains("Goal: step one\nDone when: step two"),
+            "{text}"
+        );
+        assert!(text.contains("**Anchor:** `src/old.rs#keep`"), "{text}");
+        assert!(text.contains("**Anchor:** `src/new.rs#run`"), "{text}");
+        assert!(!text.contains("src/drop.rs"), "{text}");
+        assert!(
+            text.contains("**Implements:** [[2026-12-02-adr-new]]"),
+            "{text}"
+        );
+        assert!(!text.contains("2026-12-01-old-dep"), "{text}");
+
+        // Verify overlay.db synced the new title, new anchor, and dropped old anchor!
+        let peer_ctx = OverlayContext::new(
+            Some(t.resident.path().to_path_buf()),
+            Some("s-peer-check".to_owned()),
+            Arc::new(|_| OverlayLiveness::Live),
+            Utc::now().timestamp(),
+        );
+        let new_hits = query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "other",
+                anchors: &["src/new.rs#run".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert_eq!(new_hits.len(), 1, "{new_hits:?}");
+        assert_eq!(
+            new_hits[0].title.as_deref(),
+            Some("Beta Plan"),
+            "{new_hits:?}"
+        );
+
+        let dropped_hits = query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "other",
+                anchors: &["src/drop.rs".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert!(dropped_hits.is_empty(), "{dropped_hits:?}");
+
+        // Atomicity on 2-pair --old/--new where pair 1 matches and pair 2 misses:
+        // neither the file nor overlay.db may change.
+        let before = std::fs::read_to_string(&path).unwrap();
+        let failed = t
+            .call(
+                &author,
+                &[
+                    "edit",
+                    &key,
+                    "--title",
+                    "Gamma Plan",
+                    "--anchor",
+                    "src/never.rs",
+                    "--old",
+                    "step one",
+                    "--new",
+                    "should not land",
+                    "--old",
+                    "missing second pair",
+                    "--new",
+                    "x",
+                ],
+                "",
+            )
+            .await;
+        assert_eq!(failed.code, 2, "{failed:?}");
+        assert!(failed.stdout.contains("pair 2 of 2"), "{failed:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let never_hits = query_peer_activity_readonly(
+            t.checkout.path(),
+            &PeerActivityQuery {
+                self_key: "other",
+                anchors: &["src/never.rs".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert!(never_hits.is_empty(), "{never_hits:?}");
     }
 
     // mutation: list a scratch box with the hint `codescout box scratch check`, which is no verb.

@@ -30,6 +30,7 @@ use super::anchor_cache::{
 };
 
 use crate::librarian::identity::key::{key_of, Key};
+use crate::librarian::kg::ontology::{classify_relation_label, RelationDirection};
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::anchor::document::read_doc_anchors;
 use crate::librarian::lifecycle::anchor::{hash_text, Anchor, AnchorTarget, Source};
@@ -487,6 +488,139 @@ pub fn load_all_decision_boxes(graph: &RepoGraph) -> anyhow::Result<DocSet> {
         .collect();
     let dirs: Vec<String> = dirs.into_iter().collect();
     load_for_box_in(graph, listed, &dirs)
+}
+
+/// Load ONLY the single entry `rel_path` and its transitive `rests_on` / `implements` foundation
+/// closure (including inverse `Supports` / `Implemented by` edges) using an open `derived.db`
+/// connection, without listing all repository markdown or parsing the rest of the entry's box.
+/// Every file read still goes through [`Loader`] (`read_door`).
+pub fn load_for_entry_from_conn(
+    root: &Path,
+    conn: &rusqlite::Connection,
+    rel_path: &str,
+) -> anyhow::Result<DocSet> {
+    let mut loader = Loader::new(root);
+    loader.load([rel_path])?;
+
+    // Every skipped markdown path in the checkout (typically 0 to a handful) so KeyIndex matches
+    // `repo_markdown` even for files outside key space or unreadable outside `docs/boxes`.
+    let skipped_paths: Vec<String> = conn
+        .prepare_cached("SELECT rel_path FROM skipped")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+
+    // Inverse foundation edges (`Supports`, `Implemented by`) across the checkout: small set,
+    // queried once instead of loading the entire collection or scanning all markdown files.
+    let inverse_foundation: Vec<(String, String)> = conn
+        .prepare_cached(
+            "SELECT DISTINCT src_rel_path, COALESCE(dst_key, target_key) AS target \
+             FROM edge \
+             WHERE origin IN ('body_rel', 'frontmatter_ref') AND kind != 'malformed' \
+               AND (dst_key IS NOT NULL OR (target_key IS NOT NULL AND target_repo IS NULL)) \
+               AND direction = 'inverse' \
+               AND canonical_rel IN ('rests_on', 'implements')",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+
+    let mut index_paths: BTreeSet<String> = BTreeSet::new();
+    index_paths.insert(rel_path.to_owned());
+    let mut resolved_keys: BTreeSet<String> = BTreeSet::new();
+    let empty_custom = BTreeSet::new();
+
+    let resolve_key_into_index = |key_str: &str,
+                                  index_paths: &mut BTreeSet<String>,
+                                  resolved_keys: &mut BTreeSet<String>|
+     -> anyhow::Result<()> {
+        if !resolved_keys.insert(key_str.to_owned()) {
+            return Ok(());
+        }
+        let mut stmt = conn.prepare_cached("SELECT rel_path FROM document WHERE \"key\" = ?1")?;
+        for path in stmt.query_map([key_str], |r| r.get::<_, String>(0))? {
+            index_paths.insert(path?);
+        }
+        for sp in &skipped_paths {
+            if key_of(sp).is_ok_and(|k| k.as_str() == key_str) {
+                index_paths.insert(sp.clone());
+            }
+        }
+        Ok(())
+    };
+
+    loop {
+        let mut keys_to_resolve: BTreeSet<String> = BTreeSet::new();
+        for doc in loader.docs.values() {
+            keys_to_resolve.insert(doc.key.as_str().to_owned());
+            for r in &doc.relations {
+                let Some(target) = local_target(r).filter(|k| **k != doc.key) else {
+                    continue;
+                };
+                let Some(res) = classify_relation_label(&r.label, &empty_custom) else {
+                    continue;
+                };
+                if res.direction == RelationDirection::Forward
+                    && matches!(res.canonical_rel.as_str(), "rests_on" | "implements")
+                {
+                    keys_to_resolve.insert(target.as_str().to_owned());
+                }
+            }
+        }
+        for k in &keys_to_resolve {
+            resolve_key_into_index(k, &mut index_paths, &mut resolved_keys)?;
+        }
+
+        let index = KeyIndex::from_paths(
+            index_paths
+                .iter()
+                .filter(|p| !loader.missing.contains(*p))
+                .cloned(),
+        );
+        let loaded_keys: BTreeSet<&str> = loader.docs.values().map(|d| d.key.as_str()).collect();
+
+        let mut next: BTreeSet<String> = BTreeSet::new();
+        for doc in loader.docs.values() {
+            for r in &doc.relations {
+                let Some(target) = local_target(r).filter(|k| **k != doc.key) else {
+                    continue;
+                };
+                let Some(res) = classify_relation_label(&r.label, &empty_custom) else {
+                    continue;
+                };
+                if res.direction == RelationDirection::Forward
+                    && matches!(res.canonical_rel.as_str(), "rests_on" | "implements")
+                {
+                    if let Resolution::One(p) = index.resolve(target) {
+                        if !loader.seen.contains(p) {
+                            next.insert(p.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        for (src, target) in &inverse_foundation {
+            if loaded_keys.contains(target.as_str()) && !loader.seen.contains(src.as_str()) {
+                next.insert(src.clone());
+                index_paths.insert(src.clone());
+            }
+        }
+
+        if next.is_empty() {
+            break;
+        }
+        loader.load(next.iter().map(String::as_str))?;
+    }
+
+    let index = KeyIndex::from_paths(
+        index_paths
+            .iter()
+            .filter(|p| !loader.missing.contains(*p))
+            .cloned(),
+    );
+    Ok(DocSet {
+        docs: loader.docs,
+        index,
+        unreadable: loader.unreadable,
+    })
 }
 
 /// What an anchor's target hashes to in the working tree.
