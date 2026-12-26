@@ -491,12 +491,7 @@ mod tests {
     /// workspace root: a read-only peer-serve test must not write into the tree it
     /// serves.
     fn test_env(dir: &std::path::Path) -> ServerEnv {
-        ServerEnv {
-            guide_hints_dir: Some(dir.join("guide_hints")),
-            servers_dir: Some(dir.join("servers")),
-            agent_records_dir: Some(dir.join("state")),
-            ..Default::default()
-        }
+        crate::server::test_support::test_env(dir)
     }
 
     #[tokio::test]

@@ -13486,6 +13486,7 @@ pub(crate) mod test_support {
         ServerEnv {
             guide_hints_dir: Some(dir.join("guide_hints")),
             servers_dir: Some(dir.join("servers")),
+            guide_rearm_dir: Some(dir.join("guide_rearm")),
             agent_records_dir: Some(dir.join("state")),
             ..Default::default()
         }
@@ -15914,14 +15915,12 @@ mod guide_hint_tests {
             ServerEnv {
                 session_id_explicit: Some(session_id.to_string()),
                 guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
-                servers_dir: Some(ledger_dir.path().join("servers")),
-                agent_records_dir: Some(ledger_dir.path().join("state")),
                 librarian: crate::librarian::LibrarianEnv {
                     workspace: Some(ws_path),
                     db: Some(project_dir.join("librarian.db")),
                     ..Default::default()
                 },
-                ..Default::default()
+                ..super::test_support::test_env(ledger_dir.path())
             }
         };
         let build = |project_dir: std::path::PathBuf, env: ServerEnv| async move {
@@ -16009,14 +16008,12 @@ mod guide_hint_tests {
         let env = ServerEnv {
             session_id_explicit: Some(session_id.to_string()),
             guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
-            servers_dir: Some(ledger_dir.path().join("servers")),
-            agent_records_dir: Some(ledger_dir.path().join("state")),
             librarian: crate::librarian::LibrarianEnv {
                 workspace: Some(ws_path),
                 db: Some(dir_a.path().join("librarian.db")),
                 ..Default::default()
             },
-            ..Default::default()
+            ..super::test_support::test_env(ledger_dir.path())
         };
         let build = || {
             let project_dir = dir_a.path().to_path_buf();
@@ -16100,14 +16097,12 @@ mod guide_hint_tests {
         let env = ServerEnv {
             session_id_explicit: Some("two-restarts-session".to_string()),
             guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
-            servers_dir: Some(ledger_dir.path().join("servers")),
-            agent_records_dir: Some(ledger_dir.path().join("state")),
             librarian: crate::librarian::LibrarianEnv {
                 workspace: Some(ws_path),
                 db: Some(dir_a.path().join("librarian.db")),
                 ..Default::default()
             },
-            ..Default::default()
+            ..super::test_support::test_env(ledger_dir.path())
         };
         let build = || {
             let project_dir = dir_a.path().to_path_buf();
