@@ -68,6 +68,7 @@ fn spawn_server(project: &Path, state: &Path) -> Server {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
         .spawn()
         .expect("spawn codescout");
     let stdin = child.stdin.take().unwrap();
@@ -305,6 +306,7 @@ async fn a_server_killed_outright_says_nothing_and_the_next_server_records_it_as
 
 /// Regression: `SIGTERM` right after `initialize` (before `notifications/initialized`) while stdin
 /// stays open must exit cleanly and promptly without burning `runtime.shutdown_timeout(2s)`.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_server_sent_sigterm_right_after_initialize_exits_promptly_with_stdin_open() {
     let project = tempfile::tempdir().unwrap();
@@ -340,6 +342,7 @@ async fn a_server_sent_sigterm_right_after_initialize_exits_promptly_with_stdin_
 /// Regression: `SIGTERM` after `notifications/initialized` while stdin stays open must exit
 /// cleanly and promptly — without burning the 2 s `writer` drain timeout OR the 2 s runtime
 /// shutdown timeout (which together previously took ~4 s).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_server_sent_sigterm_after_initialized_exits_promptly_with_stdin_open() {
     let project = tempfile::tempdir().unwrap();
@@ -386,6 +389,13 @@ async fn a_server_sent_sigterm_with_read_only_home_exits_promptly_with_stdin_ope
     let ro_dir = tmp.path().join("ro");
     std::fs::create_dir(&ro_dir).unwrap();
     std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    struct RestorePerms<'a>(&'a Path);
+    impl Drop for RestorePerms<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let _restore_ro = RestorePerms(&ro_dir);
 
     let librarian_ws = tmp.path().join("workspace.toml");
     std::fs::write(&librarian_ws, "").unwrap();
@@ -407,6 +417,7 @@ async fn a_server_sent_sigterm_with_read_only_home_exits_promptly_with_stdin_ope
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
         .spawn()
         .expect("spawn codescout");
     let mut stdin = child.stdin.take().unwrap();
@@ -433,13 +444,11 @@ async fn a_server_sent_sigterm_with_read_only_home_exits_promptly_with_stdin_ope
         Err(_) => {
             signal(pid, "KILL").await;
             let _ = child.wait().await;
-            std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).ok();
             panic!(
                 "the server did not exit within 1.5 s of SIGTERM with read-only HOME while stdin was open"
             );
         }
     };
-    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).ok();
     let elapsed = sent_at.elapsed();
     assert!(
         status.success(),
@@ -512,15 +521,26 @@ async fn a_server_sent_sigterm_exits_promptly_when_seccomp_denies_sendto() {
             filter: filter.as_ptr(),
         };
         // SAFETY: `PR_SET_NO_NEW_PRIVS` takes plain integer arguments and enables unprivileged seccomp.
-        if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        if unsafe {
+            libc::prctl(
+                libc::PR_SET_NO_NEW_PRIVS,
+                1 as libc::c_ulong,
+                0 as libc::c_ulong,
+                0 as libc::c_ulong,
+                0 as libc::c_ulong,
+            )
+        } != 0
+        {
             return Err(std::io::Error::last_os_error());
         }
         // SAFETY: `prog` points to a valid 4-instruction BPF program for `SECCOMP_MODE_FILTER`.
         if unsafe {
             libc::prctl(
                 libc::PR_SET_SECCOMP,
-                libc::SECCOMP_MODE_FILTER,
-                &prog as *const SockFprog,
+                libc::SECCOMP_MODE_FILTER as libc::c_ulong,
+                (&prog as *const SockFprog) as libc::c_ulong,
+                0 as libc::c_ulong,
+                0 as libc::c_ulong,
             )
         } != 0
         {
@@ -547,7 +567,8 @@ async fn a_server_sent_sigterm_exits_promptly_when_seccomp_denies_sendto() {
         .env_remove("ANTIGRAVITY_SOURCE_METADATA")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
     // SAFETY: `deny_sendto_with_eperm` only invokes async-signal-safe `prctl` before `exec`.
     unsafe {
         cmd.pre_exec(deny_sendto_with_eperm);
