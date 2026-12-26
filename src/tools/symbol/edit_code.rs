@@ -2475,5 +2475,29 @@ mod checked_rebase_tests {
             "    #[inline] fn run(&self) -> i32 {\n        2\n    }"
         );
         assert_eq!(note_rs, None);
+
+        let java_lines = [
+            "class Svc {",
+            "    @Override public void run() {",
+            "        work();",
+            "    }",
+            "}",
+        ];
+        let java_target = anchor_indent(&java_lines, 1);
+        let java_body = "@Override public void run() {\n    work();\n}";
+        let (rebased_java, note_java) = checked_rebase(
+            java_body,
+            &java_target,
+            true,
+            "replace",
+            "Svc/run",
+            &java_lines,
+        )
+        .expect("inline col-0 Java annotation + method must rebase");
+        assert_eq!(
+            rebased_java,
+            "    @Override public void run() {\n        work();\n    }"
+        );
+        assert_eq!(note_java, None);
     }
 }
