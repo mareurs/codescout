@@ -1,6 +1,6 @@
 # The stdio server takes a new release without /mcp: design
 
-Status: approved 2026-12-25, second version, approach B. The first version chose approach A (`execv` in place). A review against the code found that A can leave a session with no server, so this version proposes approach B. Size: medium.
+Status: implemented, merged and installed 2026-12-26 (`d36ec7fd5`). Approved 2026-12-25, second version, approach B. The first version chose approach A (`execv` in place). A review against the code found that A can leave a session with no server, so this version proposes approach B. Size: medium.
 
 ## Intent
 
