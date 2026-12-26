@@ -176,82 +176,69 @@ fn remove_with_sidecars(path: &Path) {
 fn read_record(path: &Path) -> Option<JobRecord> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
-/// The background jobs of `handle` that outlived the server that started them and still run,
-/// newest first.
+/// What the records say of the jobs behind an expired `@bg_` handle, each list newest first.
+#[derive(Debug, Default)]
+pub struct ExpiredJobs {
+    /// Still run, though their server is gone.
+    pub running: Vec<JobRecord>,
+    /// Ended while no server ran. Only a live server writes `exited` or `failed`
+    /// (`JobRecord::finish`), so their record still says `running` and holds no exit code.
+    pub ended: Vec<JobRecord>,
+    /// Done: the server that ran them recorded `exited` or `failed`.
+    pub finished: Vec<JobRecord>,
+}
+
+/// The jobs of `handle` that a caller of the expired handle must hear of.
 ///
-/// A caller whose `@bg_N` handle has expired (the server restarted, so its handle table is
-/// empty) has no other way to learn that the job it waits for was not stopped. A record is
-/// listed when it names `handle`, says `running`, its server is gone (`!is_alive(server_pid)`)
-/// and its job is alive (`is_alive(job_pid)`). A record whose server is alive belongs to another
-/// session that issued the same handle number, so it is not listed; a record with no `job_pid`
-/// cannot be checked and is not listed either.
+/// A caller whose `@bg_N` handle has expired (the server restarted, so its handle table is empty)
+/// has no other way to learn that a job still runs or is over, and would start a second copy. A
+/// record is listed when it names `handle` and its server is gone (`!is_alive(server_pid)`): under
+/// `running` when its job is alive (`is_alive(job_pid)`), under `ended` when its job is gone too,
+/// under `finished` when it records an end. A record that says `running` and has no `job_pid`
+/// cannot be checked and is not listed. A record whose server is alive belongs to another session
+/// that issued the same handle number, so it is not listed either, with one exception:
+/// `after_swap` says that this server took the place of another one, which the launcher keeps
+/// alive for a while, so an end recorded by a live server that is not this process is listed.
 ///
-/// Read only when `dir` is owner-only ([`is_private_dir`]), the test the sweeps apply: the
-/// directory name is fixed and predictable, and the text of a record reaches the caller's
-/// screen, so a record another user could have planted is not read.
-pub fn orphaned_running_jobs(
+/// The records are read once, and only when `dir` is owner-only ([`is_private_dir`]), the test the
+/// sweeps apply: the directory name is fixed and predictable, and the text of a record reaches the
+/// caller's screen, so a record another user could have planted is not read.
+pub fn expired_jobs(
     dir: &Path,
     handle: &str,
     is_alive: impl Fn(u32) -> bool,
-) -> Vec<JobRecord> {
-    let mut found = records_of_dead_servers(dir, handle, &is_alive);
-    found.retain(|r| r.state == RecordState::Running && r.job_pid.is_some_and(&is_alive));
-    found
-}
-
-/// The records of `handle` whose server is gone, newest first, read only from an owner-only `dir`
-/// ([`is_private_dir`]). A record whose server is alive belongs to another session that issued the
-/// same handle number, so it is not listed. The lookups above and below filter this on the state
-/// and the job.
-fn records_of_dead_servers(
-    dir: &Path,
-    handle: &str,
-    is_alive: &impl Fn(u32) -> bool,
-) -> Vec<JobRecord> {
+    after_swap: bool,
+) -> ExpiredJobs {
+    let mut jobs = ExpiredJobs::default();
     if !is_private_dir(dir) {
-        return Vec::new();
+        return jobs;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+        return jobs;
     };
-    let mut found: Vec<JobRecord> = entries
+    let mut records: Vec<JobRecord> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
         .filter_map(|p| read_record(&p))
-        .filter(|r| r.handle == handle && !is_alive(r.server_pid))
+        .filter(|r| r.handle == handle)
         .collect();
-    found.sort_by(|a, b| b.started_at.cmp(&a.started_at));
-    found
-}
-
-/// The background jobs of `handle` that ended while no server ran, newest first.
-///
-/// Only a live server writes `exited` or `failed` (`JobRecord::finish`), so a job that ends after
-/// its server is gone leaves its record `running` with a dead job pid, and the next server's
-/// `sweep_stale` removes the record and the log later. A caller whose `@bg_N` handle has expired
-/// would otherwise be told only to re-run, and would start a second copy of a job that is over. A
-/// record is listed when it names `handle`, says `running`, its server is gone and its job is gone
-/// too (`!is_alive(job_pid)`); one with no `job_pid` cannot be checked and is not listed. The exit
-/// code of such a job was never recorded. A job that still runs is [`orphaned_running_jobs`]'s.
-pub fn ended_unrecorded_jobs(
-    dir: &Path,
-    handle: &str,
-    is_alive: impl Fn(u32) -> bool,
-) -> Vec<JobRecord> {
-    let mut found = records_of_dead_servers(dir, handle, &is_alive);
-    found
-        .retain(|r| r.state == RecordState::Running && r.job_pid.is_some_and(|pid| !is_alive(pid)));
-    found
-}
-
-/// The background jobs of `handle` whose end the server that ran them recorded, `exited` or
-/// `failed`, before it went, newest first. Such a job is done: its record gives the exit and names
-/// the log, so nobody has to run it again.
-pub fn finished_jobs(dir: &Path, handle: &str, is_alive: impl Fn(u32) -> bool) -> Vec<JobRecord> {
-    let mut found = records_of_dead_servers(dir, handle, &is_alive);
-    found.retain(|r| r.state != RecordState::Running);
-    found
+    records.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    for record in records {
+        let gone = !is_alive(record.server_pid);
+        if record.state != RecordState::Running {
+            if gone || (after_swap && record.server_pid != std::process::id()) {
+                jobs.finished.push(record);
+            }
+            continue;
+        }
+        match record.job_pid {
+            Some(pid) if gone && is_alive(pid) => jobs.running.push(record),
+            Some(_) if gone => jobs.ended.push(record),
+            _ => {}
+        }
+    }
+    jobs
 }
 
 /// Write `record` to `path` atomically, creating the parent directory owner-only.
@@ -909,7 +896,7 @@ mod tests {
             t1,
         );
 
-        let got = orphaned_running_jobs(dir.path(), h, alive);
+        let got = expired_jobs(dir.path(), h, alive, false).running;
         let pids: Vec<Option<u32>> = got.iter().map(|r| r.job_pid).collect();
         assert_eq!(
             pids,
@@ -936,17 +923,24 @@ mod tests {
             Some(111),
             "2026-11-21T10:00:00+00:00",
         );
-        assert_eq!(orphaned_running_jobs(dir.path(), h, |p| p == 111).len(), 1);
+        assert_eq!(
+            expired_jobs(dir.path(), h, |p| p == 111, false)
+                .running
+                .len(),
+            1
+        );
 
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(orphaned_running_jobs(dir.path(), h, |p| p == 111).is_empty());
+        assert!(expired_jobs(dir.path(), h, |p| p == 111, false)
+            .running
+            .is_empty());
     }
 
     /// A job that ended while no server ran leaves a `running` record behind: only a live server writes
     /// `exited` (`JobRecord::finish`), and the next server's sweep removes the record and the log later.
     /// An expired handle needs to learn that this job is over and where its log is. Listed: the handle
     /// asked, `running`, a server that is gone and a job that is gone too, newest first. Not listed: a
-    /// job that lives (`orphaned_running_jobs` names it), a live server's record (another session's),
+    /// job that lives (`running` names it), a live server's record (another session's),
     /// a finished record, a record with no job pid (it cannot be judged) and another handle.
     #[test]
     fn ended_unrecorded_jobs_lists_only_a_running_record_of_a_dead_server_whose_job_is_dead() {
@@ -1013,7 +1007,7 @@ mod tests {
             t1,
         );
 
-        let got = ended_unrecorded_jobs(dir.path(), h, alive);
+        let got = expired_jobs(dir.path(), h, alive, false).ended;
         let pids: Vec<Option<u32>> = got.iter().map(|r| r.job_pid).collect();
         assert_eq!(
             pids,
@@ -1021,7 +1015,7 @@ mod tests {
             "newest first, and only the two ended jobs"
         );
         // The same records split cleanly between the two lookups: no job is in both.
-        let running = orphaned_running_jobs(dir.path(), h, alive);
+        let running = expired_jobs(dir.path(), h, alive, false).running;
         assert_eq!(running.len(), 1);
         assert!(got.iter().all(|r| r.job_pid != running[0].job_pid));
     }
@@ -1042,12 +1036,32 @@ mod tests {
         seed("d", h, RecordState::Exited, 222, Some(997), t1);
         seed("e", "@bg_00000054", RecordState::Exited, 900, Some(996), t1);
 
-        let got = finished_jobs(dir.path(), h, |pid| pid == 222);
+        let got = expired_jobs(dir.path(), h, |pid| pid == 222, false).finished;
         let pids: Vec<Option<u32>> = got.iter().map(|r| r.job_pid).collect();
         assert_eq!(pids, vec![None, Some(998)], "newest first");
+
+        // After a swap, a live server can be the one that this server took the place of; this
+        // process is not it.
+        seed(
+            "f",
+            h,
+            RecordState::Exited,
+            std::process::id(),
+            Some(995),
+            t1,
+        );
+        seed("g", h, RecordState::Running, 222, Some(994), t1);
+        let me = std::process::id();
+        let got = expired_jobs(dir.path(), h, |pid| pid == 222 || pid == me, true);
+        let pids: Vec<Option<u32>> = got.finished.iter().map(|r| r.job_pid).collect();
+        assert_eq!(pids, vec![None, Some(997), Some(998)]);
+        // "g" runs under the live server, so that server answers for it.
+        let ended: Vec<Option<u32>> = got.ended.iter().map(|r| r.job_pid).collect();
+        assert_eq!(ended, vec![Some(999)]);
+        assert!(got.running.is_empty());
     }
 
-    /// The directory is read only when others cannot reach it, as for `orphaned_running_jobs`.
+    /// The directory is read only when others cannot reach it, for each of the three lists.
     #[cfg(unix)]
     #[test]
     fn ended_unrecorded_jobs_does_not_read_a_directory_others_can_reach() {
@@ -1063,10 +1077,12 @@ mod tests {
             Some(999),
             "2026-11-21T10:00:00+00:00",
         );
-        assert_eq!(ended_unrecorded_jobs(dir.path(), h, |_| false).len(), 1);
+        assert_eq!(expired_jobs(dir.path(), h, |_| false, false).ended.len(), 1);
 
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(ended_unrecorded_jobs(dir.path(), h, |_| false).is_empty());
+        assert!(expired_jobs(dir.path(), h, |_| false, false)
+            .ended
+            .is_empty());
     }
 
     #[test]

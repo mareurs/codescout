@@ -1607,7 +1607,12 @@ fn a_release_over_the_running_program_is_named_in_status_and_the_swap_is_told_on
     marker::write(&real.marker(), &program, "at-the-start").unwrap();
     let (mut client, launcher) = Client::spawn(real.start_of(&program));
     client.greet("claude-code");
+    let first = real.slot()["pid"].clone();
     assert_eq!(real.slot()["launcher"], launcher);
+    let background = json!({"command": "echo built", "run_in_background": true});
+    let started = client.call("run_command", background);
+    let started: Value = serde_json::from_str(&started).unwrap();
+    let job = started["output_id"].as_str().unwrap().to_string();
 
     // A release that cannot start, so the first server stays.
     real.place
@@ -1619,6 +1624,13 @@ fn a_release_over_the_running_program_is_named_in_status_and_the_swap_is_told_on
         status["server"]["release_waiting"]["git_sha"], "broken",
         "{status}"
     );
+
+    // A job that runs holds the change back.
+    wait_until("the job ended", || {
+        let status = client.call("workspace", json!({"action": "status"}));
+        let status: Value = serde_json::from_str(&status).unwrap();
+        status["server"]["release_waiting"]["blocked_by"] == json!([])
+    });
 
     // One that starts takes its place.
     let script = format!("#!/bin/sh\nexec '{BINARY}' \"$@\"\n");
@@ -1637,6 +1649,12 @@ fn a_release_over_the_running_program_is_named_in_status_and_the_swap_is_told_on
         }));
     }
     assert_eq!(told, [true, false]);
+
+    // The old server is kept for a while, and its job is over all the same.
+    assert!(is_there(&first));
+    let gone = client.call("read_file", json!({ "path": job }));
+    assert!(gone.contains(" · exit 0 · "), "{gone}");
+    assert!(!gone.contains("run the command again"), "{gone}");
     client.to = None;
     assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
 }

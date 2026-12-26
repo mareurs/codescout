@@ -795,23 +795,24 @@ impl OutputBuffer {
     /// The hint about a `@bg_` handle that this server does not hold, for each path that refuses
     /// one: the jobs that a server which is gone left under it, after a swap the fact of the swap.
     fn gone_job_hint(&self, handle: &str) -> String {
-        use crate::tools::job_record::{
-            ended_unrecorded_jobs, finished_jobs, orphaned_running_jobs,
-        };
         let handle = handle.strip_suffix(".err").unwrap_or(handle);
-        let running = orphaned_running_jobs(&self.record_dir, handle, pid_alive);
-        let ended = ended_unrecorded_jobs(&self.record_dir, handle, pid_alive);
-        let finished = finished_jobs(&self.record_dir, handle, pid_alive);
-        let lead = if running.is_empty() && ended.is_empty() && finished.is_empty() {
-            self.before_swap(handle).unwrap_or_default()
-        } else {
+        let fact = self.swap_fact(handle);
+        let jobs = crate::tools::job_record::expired_jobs(
+            &self.record_dir,
+            handle,
+            pid_alive,
+            fact.is_some(),
+        );
+        let no_job = jobs.running.is_empty() && jobs.ended.is_empty() && jobs.finished.is_empty();
+        let lead = match fact {
+            None => String::new(),
+            Some(_) if no_job => self.before_swap(handle).unwrap_or_default(),
             // A job that runs or is done: the lead asks for no second run.
-            self.swap_fact(handle)
-                .map_or_else(String::new, |fact| format!("{fact}. "))
+            Some(fact) => format!("{fact}. "),
         };
         format!(
             "{lead}{}",
-            expired_background_hint(&running, &ended, &finished)
+            expired_background_hint(&jobs.running, &jobs.ended, &jobs.finished)
         )
     }
 
@@ -2502,11 +2503,11 @@ impl OutputBuffer {
 ///
 /// The handle table dies with the session, but a background job does not stop with it. When the
 /// record directory names a job of this handle whose server is gone and which still runs
-/// (`job_record::orphaned_running_jobs`), the hint lists it, so a caller does not start a second
+/// (`ExpiredJobs::running`), the hint lists it, so a caller does not start a second
 /// copy of a long job beside the first. A job of this handle that ended while no server ran
-/// (`job_record::ended_unrecorded_jobs`) is listed in a sentence of its own: it is over, its exit
+/// (`ExpiredJobs::ended`) is listed in a sentence of its own: it is over, its exit
 /// code was never recorded, and its log is the answer, so re-running would only repeat it. A job
-/// whose end was recorded (`job_record::finished_jobs`) is listed with its exit and its log, and
+/// whose end was recorded (`ExpiredJobs::finished`) is listed with its exit and its log, and
 /// nothing asks to run it again. With no such job it is the plain re-run advice. At most three jobs
 /// are listed per sentence. A record's text reaches the caller, so a command and an error are cut to
 /// 100 characters, with their newlines and backticks replaced, and a log path is shown as one line.
@@ -3346,8 +3347,7 @@ mod tests {
             }
         }
 
-        // With no record left, and with one that a live server holds (another session's), the
-        // whole advice stays.
+        // With no record left, and with one that this server wrote, the whole advice stays.
         let others = made_ago("bg", 70_000);
         let mut record = JobRecord::running(&others, "cargo build", None);
         record.finish(&JobState::Exited { code: Some(0) });
@@ -3357,6 +3357,42 @@ mod tests {
             assert!(hint.starts_with(RUN_AGAIN), "{hint}");
             assert!(hint.contains("Re-run the original command"), "{hint}");
         }
+    }
+
+    /// The launcher keeps the old server for a while after the change, so the end that it
+    /// recorded is under a server that still lives.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_job_handle_is_answered_while_the_old_server_still_lives() {
+        use crate::tools::job_record::{record_path, write_record, JobRecord};
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = swapped(record_buffer(&tmp));
+        let old_server = std::os::unix::process::parent_id();
+        let record = |handle: &str, end: Option<JobState>| {
+            let mut record = JobRecord::running(handle, "cargo build", None);
+            record.server_pid = old_server;
+            if let Some(end) = &end {
+                record.finish(end);
+            }
+            write_record(&record_path(buf.record_dir(), "aaaaaaaa", handle), &record).unwrap();
+        };
+        let done = made_ago("bg", 60_000);
+        record(&done, Some(JobState::Exited { code: Some(0) }));
+        let hint = buf.gone_hint(&done);
+        assert!(hint.starts_with(&format!("{FACT}. ")), "{hint}");
+        assert!(hint.contains(" · exit 0 · "), "{hint}");
+
+        // A job that runs under a server that lives is that server's to answer for.
+        let running = made_ago("bg", 61_000);
+        record(&running, None);
+        let hint = buf.gone_hint(&running);
+        assert!(hint.starts_with(RUN_AGAIN), "{hint}");
+        assert!(!hint.contains("cargo build"), "{hint}");
+
+        // Without a swap, a live server is another session's.
+        let plain = record_buffer(&tmp);
+        let hint = plain.gone_hint(&done);
+        assert!(!hint.contains("cargo build"), "{hint}");
     }
 
     #[test]
