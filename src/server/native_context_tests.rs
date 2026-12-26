@@ -399,25 +399,408 @@ fn native_stamp_rendezvous(dir: &std::path::Path, session: &str) {
     filetime::set_file_mtime(&slot, filetime::FileTime::from_unix_time(2_000_000_000, 0)).unwrap();
 }
 
+/// Upper bound for polling `usage.db` after a call returns.
+///
+/// `open_db` waits up to 5 s on a SQLite lock (`src/usage/db.rs`), and `write_content` sleeps
+/// 25 ms and retries once on `DatabaseBusy` / `DatabaseLocked` (`src/usage/mod.rs`), so a
+/// contended refusal write running past `REFUSAL_RECORD_BUDGET` (500 ms) can take >10 s before
+/// either committing or recording a drop in `usage-dropped-rows.log`. 15 s covers both attempts
+/// plus slack; passing runs still return on attempt 1 with 0 ms sleep.
+const NATIVE_USAGE_POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const NATIVE_USAGE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+const NATIVE_USAGE_READ_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(50);
+
+enum NativeSessionRead {
+    Found(String),
+    Duplicate(Vec<Option<String>>),
+    NullSession,
+    NotYet(Option<String>),
+}
+
+fn read_native_recorded_session_once(dir: &std::path::Path, marker: &str) -> NativeSessionRead {
+    let conn = match rusqlite::Connection::open_with_flags(
+        dir.join(".codescout").join("usage.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ) {
+        Ok(conn) => conn,
+        Err(e) => return NativeSessionRead::NotYet(Some(format!("open: {e}"))),
+    };
+    if let Err(e) = conn.busy_timeout(NATIVE_USAGE_READ_BUSY_TIMEOUT) {
+        return NativeSessionRead::NotYet(Some(format!("busy_timeout: {e}")));
+    }
+    let mut stmt = match conn.prepare(
+        "SELECT cc_session_id FROM tool_calls \
+         WHERE tool_name = 'run_command' AND input_json LIKE ?1 ORDER BY id",
+    ) {
+        Ok(stmt) => stmt,
+        Err(e) => return NativeSessionRead::NotYet(Some(format!("prepare: {e}"))),
+    };
+    let rows = match stmt
+        .query_map([format!("%{marker}%")], |r| r.get::<_, Option<String>>(0))
+        .and_then(|iter| iter.collect::<Result<Vec<_>, _>>())
+    {
+        Ok(rows) => rows,
+        Err(e) => return NativeSessionRead::NotYet(Some(format!("query: {e}"))),
+    };
+    match rows.len() {
+        0 => NativeSessionRead::NotYet(None),
+        1 => match rows.into_iter().next().flatten() {
+            Some(session) => NativeSessionRead::Found(session),
+            None => NativeSessionRead::NullSession,
+        },
+        _ => NativeSessionRead::Duplicate(rows),
+    }
+}
+
+/// Poll `usage.db` up to `timeout` for the single `run_command` row whose `input_json` names
+/// `marker`, invoking `on_miss(attempt)` after each `NotYet` read before checking the deadline.
+///
+/// `record_refusal_row` runs its SQLite write on `spawn_blocking` under `REFUSAL_RECORD_BUDGET`
+/// (500 ms) and returns the refusal if the budget expires while the write keeps running, so a
+/// read right after a refusal can race the commit. Returns on the first attempt with no sleep
+/// when the row is already present, fails immediately on duplicate or NULL rows, and formats
+/// elapsed time, attempt count, final read outcome, last read error, and
+/// `usage-dropped-rows.log` when `timeout` elapses.
+async fn poll_native_recorded_session_with(
+    dir: &std::path::Path,
+    marker: &str,
+    timeout: std::time::Duration,
+    poll_interval: std::time::Duration,
+    mut on_miss: impl FnMut(usize),
+) -> Result<String, String> {
+    let started = tokio::time::Instant::now();
+    let deadline = started + timeout;
+    let mut attempts: usize = 0;
+    let mut last_error: Option<(usize, String)> = None;
+    loop {
+        attempts += 1;
+        match read_native_recorded_session_once(dir, marker) {
+            NativeSessionRead::Found(session) => return Ok(session),
+            NativeSessionRead::Duplicate(rows) => {
+                return Err(format!(
+                    "expected one usage row for {marker}, found {}: {rows:?}",
+                    rows.len()
+                ));
+            }
+            NativeSessionRead::NullSession => {
+                return Err(format!("usage row for {marker} has NULL cc_session_id"));
+            }
+            NativeSessionRead::NotYet(err) => {
+                let final_read = match err {
+                    Some(e) => {
+                        let desc = format!("error ({e})");
+                        last_error = Some((attempts, e));
+                        desc
+                    }
+                    None => "0 rows".to_string(),
+                };
+                on_miss(attempts);
+                let now = tokio::time::Instant::now();
+                let remaining = deadline.saturating_duration_since(now);
+                if remaining.is_zero() {
+                    let elapsed = now.saturating_duration_since(started);
+                    let attempt_word = if attempts == 1 { "attempt" } else { "attempts" };
+                    let last_error_desc = match &last_error {
+                        Some((attempt, err)) => format!("{err} (attempt {attempt})"),
+                        None => "none, every read succeeded and returned no row".to_string(),
+                    };
+                    return Err(format!(
+                        "no usage row for {marker} after {elapsed:?} (budget {timeout:?}, {attempts} {attempt_word}); \
+                         final read: {final_read}; last read error: {last_error_desc}; usage-dropped-rows.log: {}",
+                        crate::server::test_support::dropped_rows_log(dir),
+                    ));
+                }
+                tokio::time::sleep(poll_interval.min(remaining)).await;
+            }
+        }
+    }
+}
+
+async fn poll_native_recorded_session(
+    dir: &std::path::Path,
+    marker: &str,
+    timeout: std::time::Duration,
+    poll_interval: std::time::Duration,
+) -> Result<String, String> {
+    poll_native_recorded_session_with(dir, marker, timeout, poll_interval, |_| {}).await
+}
+
 /// The `cc_session_id` usage.db recorded for the one `run_command` whose input names `marker`.
 ///
-/// A missing row panics with the dropped-rows log beside the database error, so a failure says
-/// whether the recorder reported a failed write.
-fn native_recorded_session(dir: &std::path::Path, marker: &str) -> String {
-    rusqlite::Connection::open(dir.join(".codescout").join("usage.db"))
-        .unwrap()
-        .query_row(
-            "SELECT cc_session_id FROM tool_calls \
-                   WHERE tool_name = 'run_command' AND input_json LIKE ?1",
-            [format!("%{marker}%")],
-            |r| r.get(0),
+/// Polls up to 15 s so a contended refusal row still committing past `REFUSAL_RECORD_BUDGET`
+/// can land; returns on the first read with no sleep when the row is already present, and
+/// panics with the diagnostic summary and dropped-rows log if no row arrives.
+async fn native_recorded_session(dir: &std::path::Path, marker: &str) -> String {
+    poll_native_recorded_session(
+        dir,
+        marker,
+        NATIVE_USAGE_POLL_TIMEOUT,
+        NATIVE_USAGE_POLL_INTERVAL,
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[tokio::test]
+async fn native_recorded_session_poll_waits_for_delayed_row() {
+    // Warm DB: table already exists with an unrelated row; writer is released only after the
+    // first poll read misses so the test cannot accidentally pass on attempt 1.
+    let warm = tempfile::tempdir().unwrap();
+    let conn = crate::usage::db::open_db(warm.path()).unwrap();
+    conn.execute(
+        "INSERT INTO tool_calls (tool_name, latency_ms, outcome, input_json, cc_session_id) \
+         VALUES ('run_command', 5, 'ok', '{\"command\":\"printf warmup\"}', 'warmup-root')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let (warm_tx, warm_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let mut warm_tx = Some(warm_tx);
+    let warm_root = warm.path().to_path_buf();
+    let warm_writer = std::thread::spawn(move || {
+        warm_rx.recv().unwrap();
+        let conn = crate::usage::db::open_db(&warm_root).unwrap();
+        conn.execute(
+            "INSERT INTO tool_calls (tool_name, latency_ms, outcome, input_json, cc_session_id) \
+             VALUES ('run_command', 12, 'error', '{\"command\":\"printf marker-delayed\"}', 'delayed-root')",
+            [],
         )
-        .unwrap_or_else(|e| {
-            panic!(
-                "no single usage row for {marker}: {e}; usage-dropped-rows.log: {}",
-                crate::server::test_support::dropped_rows_log(dir)
-            )
-        })
+        .unwrap();
+    });
+
+    let mut warm_misses = 0usize;
+    let got = poll_native_recorded_session_with(
+        warm.path(),
+        "marker-delayed",
+        std::time::Duration::from_secs(30),
+        std::time::Duration::from_millis(25),
+        |attempt| {
+            warm_misses += 1;
+            if attempt == 1 {
+                warm_tx.take().unwrap().send(()).unwrap();
+            }
+        },
+    )
+    .await;
+    warm_writer.join().unwrap();
+    assert!(warm_misses >= 1, "expected at least one miss before hit");
+    assert_eq!(got.as_deref(), Ok("delayed-root"), "{got:?}");
+
+    // Cold DB: usage.db does not exist yet when polling begins; writer creates it after miss 1.
+    let cold = tempfile::tempdir().unwrap();
+    let (cold_tx, cold_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let mut cold_tx = Some(cold_tx);
+    let cold_root = cold.path().to_path_buf();
+    let cold_writer = std::thread::spawn(move || {
+        cold_rx.recv().unwrap();
+        let conn = crate::usage::db::open_db(&cold_root).unwrap();
+        conn.execute(
+            "INSERT INTO tool_calls (tool_name, latency_ms, outcome, input_json, cc_session_id) \
+             VALUES ('run_command', 12, 'error', '{\"command\":\"printf marker-cold\"}', 'cold-root')",
+            [],
+        )
+        .unwrap();
+    });
+
+    let mut cold_misses = 0usize;
+    let got = poll_native_recorded_session_with(
+        cold.path(),
+        "marker-cold",
+        std::time::Duration::from_secs(30),
+        std::time::Duration::from_millis(25),
+        |attempt| {
+            cold_misses += 1;
+            if attempt == 1 {
+                cold_tx.take().unwrap().send(()).unwrap();
+            }
+        },
+    )
+    .await;
+    cold_writer.join().unwrap();
+    assert!(cold_misses >= 1, "expected at least one miss before hit");
+    assert_eq!(got.as_deref(), Ok("cold-root"), "{got:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn native_recorded_session_poll_timeout_names_marker_error_and_dropped_log() {
+    let missing_db = tempfile::tempdir().unwrap();
+    let codescout = missing_db.path().join(".codescout");
+    std::fs::create_dir_all(&codescout).unwrap();
+    std::fs::write(
+        codescout.join("usage-dropped-rows.log"),
+        "t1\trun_command\t-\tdatabase is locked\t1\tsha\t5006\n",
+    )
+    .unwrap();
+
+    let err = poll_native_recorded_session(
+        missing_db.path(),
+        "marker-missing-db",
+        std::time::Duration::from_millis(40),
+        std::time::Duration::from_millis(10),
+    )
+    .await
+    .expect_err("missing db must time out");
+    assert!(err.contains("no usage row for marker-missing-db"), "{err}");
+    assert!(err.contains("budget 40ms, 5 attempts"), "{err}");
+    assert!(err.contains("final read: error (open:"), "{err}");
+    assert!(err.contains("last read error: open:"), "{err}");
+    assert!(err.contains("(attempt 5)"), "{err}");
+    assert!(
+        err.contains(
+            "usage-dropped-rows.log: t1\trun_command\t-\tdatabase is locked\t1\tsha\t5006"
+        ),
+        "{err}"
+    );
+
+    let empty_table = tempfile::tempdir().unwrap();
+    let _conn = crate::usage::db::open_db(empty_table.path()).unwrap();
+    let err = poll_native_recorded_session(
+        empty_table.path(),
+        "marker-absent-row",
+        std::time::Duration::from_millis(40),
+        std::time::Duration::from_millis(10),
+    )
+    .await
+    .expect_err("empty table must time out");
+    assert!(err.contains("no usage row for marker-absent-row"), "{err}");
+    assert!(err.contains("final read: 0 rows"), "{err}");
+    assert!(
+        err.contains("last read error: none, every read succeeded and returned no row"),
+        "{err}"
+    );
+    assert!(
+        err.contains("usage-dropped-rows.log: absent: no write was reported as failed"),
+        "{err}"
+    );
+
+    // Early transient open error followed by clean 0-row reads: diagnostic must preserve both.
+    let transient = tempfile::tempdir().unwrap();
+    let transient_root = transient.path().to_path_buf();
+    let err = poll_native_recorded_session_with(
+        transient.path(),
+        "marker-transient-open",
+        std::time::Duration::from_millis(50),
+        std::time::Duration::from_millis(25),
+        |attempt| {
+            if attempt == 1 {
+                let _conn = crate::usage::db::open_db(&transient_root).unwrap();
+            }
+        },
+    )
+    .await
+    .expect_err("transient open followed by empty reads must time out");
+    assert!(
+        err.contains("no usage row for marker-transient-open"),
+        "{err}"
+    );
+    assert!(err.contains("3 attempts"), "{err}");
+    assert!(err.contains("final read: 0 rows"), "{err}");
+    assert!(err.contains("last read error: open:"), "{err}");
+    assert!(err.contains("(attempt 1)"), "{err}");
+    assert!(
+        err.contains("usage-dropped-rows.log: absent: no write was reported as failed"),
+        "{err}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn native_recorded_session_poll_fails_immediately_on_duplicate_or_null_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = crate::usage::db::open_db(dir.path()).unwrap();
+    for session in ["first-root", "second-root"] {
+        conn.execute(
+            "INSERT INTO tool_calls (tool_name, latency_ms, outcome, input_json, cc_session_id) \
+             VALUES ('run_command', 5, 'ok', '{\"command\":\"printf marker-dup\"}', ?1)",
+            [session],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO tool_calls (tool_name, latency_ms, outcome, input_json, cc_session_id) \
+         VALUES ('run_command', 5, 'ok', '{\"command\":\"printf marker-null\"}', NULL)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let start = tokio::time::Instant::now();
+    let err = poll_native_recorded_session(
+        dir.path(),
+        "marker-dup",
+        NATIVE_USAGE_POLL_TIMEOUT,
+        NATIVE_USAGE_POLL_INTERVAL,
+    )
+    .await
+    .expect_err("duplicate matching rows must fail");
+    assert_eq!(
+        tokio::time::Instant::now(),
+        start,
+        "duplicate rows must fail without sleeping: {err}"
+    );
+    assert!(err.contains("marker-dup"), "{err}");
+    assert!(err.contains("found 2"), "{err}");
+
+    let start = tokio::time::Instant::now();
+    let err = poll_native_recorded_session(
+        dir.path(),
+        "marker-null",
+        NATIVE_USAGE_POLL_TIMEOUT,
+        NATIVE_USAGE_POLL_INTERVAL,
+    )
+    .await
+    .expect_err("NULL cc_session_id must fail");
+    assert_eq!(
+        tokio::time::Instant::now(),
+        start,
+        "NULL cc_session_id must fail without sleeping: {err}"
+    );
+    assert!(err.contains("marker-null"), "{err}");
+    assert!(err.contains("NULL cc_session_id"), "{err}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn native_recorded_session_poll_handles_zero_and_sub_interval_budgets() {
+    let dir = tempfile::tempdir().unwrap();
+    let _conn = crate::usage::db::open_db(dir.path()).unwrap();
+
+    // Zero timeout: performs exactly one read and returns immediately without sleeping.
+    let start = tokio::time::Instant::now();
+    let mut zero_misses = 0usize;
+    let err = poll_native_recorded_session_with(
+        dir.path(),
+        "marker-zero",
+        std::time::Duration::ZERO,
+        std::time::Duration::from_millis(50),
+        |_| zero_misses += 1,
+    )
+    .await
+    .expect_err("zero budget must fail when row is absent");
+    assert_eq!(zero_misses, 1);
+    assert_eq!(tokio::time::Instant::now(), start);
+    assert!(err.contains("budget 0ns, 1 attempt)"), "{err}");
+
+    // poll_interval > timeout: clamps the sleep to the remaining budget and performs a final read.
+    let start = tokio::time::Instant::now();
+    let mut clamped_misses = 0usize;
+    let err = poll_native_recorded_session_with(
+        dir.path(),
+        "marker-clamped",
+        std::time::Duration::from_millis(30),
+        std::time::Duration::from_millis(200),
+        |_| clamped_misses += 1,
+    )
+    .await
+    .expect_err("sub-interval budget must time out after final read");
+    assert_eq!(clamped_misses, 2);
+    assert_eq!(
+        tokio::time::Instant::now().saturating_duration_since(start),
+        std::time::Duration::from_millis(30)
+    );
+    assert!(
+        err.contains("after 30ms (budget 30ms, 2 attempts)"),
+        "{err}"
+    );
 }
 
 /// Docs: ce484db75532c7f0. The commit guard reads `usage.db.cc_session_id`
@@ -443,7 +826,7 @@ async fn native_codex_root_is_the_recorded_session_not_the_rendezvous_slot() {
     // BARE id: the guard's `foreign_writer` compares usage.db's value with a trailer-stripped
     // `codex:<id>`, so a qualified `codex:native-root` here would never match it.
     assert_eq!(
-        native_recorded_session(wire.dir.path(), "marker-own"),
+        native_recorded_session(wire.dir.path(), "marker-own").await,
         "native-root"
     );
 }
@@ -500,11 +883,11 @@ async fn native_codex_interleaved_roots_are_recorded_each_under_its_own_id() {
     wire.recv(3).await;
     wire.recv(4).await;
     assert_eq!(
-        native_recorded_session(wire.dir.path(), "marker-first"),
+        native_recorded_session(wire.dir.path(), "marker-first").await,
         "first-root"
     );
     assert_eq!(
-        native_recorded_session(wire.dir.path(), "marker-second"),
+        native_recorded_session(wire.dir.path(), "marker-second").await,
         "second-root"
     );
 }
@@ -540,7 +923,7 @@ async fn native_attribution_is_unchanged_without_a_verified_codex_root() {
         )
         .await;
         assert_eq!(
-            native_recorded_session(wire.dir.path(), &marker),
+            native_recorded_session(wire.dir.path(), &marker).await,
             "rendezvous-session",
             "{client}"
         );
@@ -587,7 +970,7 @@ async fn native_codex_root_does_not_outrank_an_asserted_principal_or_conversatio
         }
         wire.call(3, meta, arguments).await;
         assert_eq!(
-            native_recorded_session(wire.dir.path(), &marker),
+            native_recorded_session(wire.dir.path(), &marker).await,
             expected,
             "{expected}"
         );
@@ -621,7 +1004,7 @@ async fn native_codex_invalid_root_falls_through_to_the_rendezvous_slot() {
         )
         .await;
         assert_eq!(
-            native_recorded_session(wire.dir.path(), &marker),
+            native_recorded_session(wire.dir.path(), &marker).await,
             "rendezvous-session",
             "{index}"
         );
@@ -655,7 +1038,7 @@ async fn native_codex_root_is_recorded_for_a_refused_pin() {
         "the pin must have been refused: {response}"
     );
     assert_eq!(
-        native_recorded_session(wire.dir.path(), "marker-refused"),
+        native_recorded_session(wire.dir.path(), "marker-refused").await,
         "native-root"
     );
 }
