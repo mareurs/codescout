@@ -638,6 +638,12 @@ pub struct OutputBuffer {
     /// `Some(std::env::temp_dir())` in a server, `None` in a test build (see
     /// [`default_log_dir`]), so no test can reach the real temp directory.
     log_dir: Option<PathBuf>,
+    /// The time (`HH:MM`) at which this server took over from another one. Unset in a server
+    /// that took nobody's place.
+    swapped_since: std::sync::OnceLock<String>,
+    /// The low 32 bits of the clock in ms when this buffer first made a handle or compared one
+    /// with a swap. See [`Self::first_use_ms`].
+    first_use_ms: std::sync::OnceLock<u32>,
 }
 
 struct BufferInner {
@@ -669,6 +675,8 @@ struct BufferInner {
     // --- background job store ---
     background_jobs: HashMap<String, BackgroundJob>,
     background_order: Vec<String>,
+    /// The jobs whose end was not seen yet, the ones whose handle was dropped included.
+    running_jobs: std::collections::HashSet<String>,
 }
 
 impl OutputBuffer {
@@ -705,6 +713,7 @@ impl OutputBuffer {
                 max_pending: 20,
                 background_jobs: HashMap::new(),
                 background_order: Vec::new(),
+                running_jobs: std::collections::HashSet::new(),
             }),
             max_bytes: clamped,
             #[cfg(test)]
@@ -717,8 +726,96 @@ impl OutputBuffer {
             record_token: uuid::Uuid::new_v4().simple().to_string()[..8].to_string(),
             record_sweep: std::sync::Once::new(),
             log_dir: default_log_dir(),
+            swapped_since: std::sync::OnceLock::new(),
+            first_use_ms: std::sync::OnceLock::new(),
         }
     }
+
+    /// Where this server's ids start. A new server under the launcher gets no tool call before
+    /// it takes over, so every handle of the old one was made before this.
+    fn first_use_ms(&self) -> u32 {
+        *self.first_use_ms.get_or_init(|| now_ms() as u32)
+    }
+
+    /// The next handle of `kind`: the low 32 bits of the clock in ms plus the counter, so an
+    /// id tells about when it was made.
+    fn mint_id(&self, inner: &mut BufferInner, kind: &str) -> String {
+        // Before the clock is read, so no id of this buffer is below it.
+        self.first_use_ms();
+        inner.counter = inner.counter.wrapping_add(1);
+        format!(
+            "@{kind}_{:08x}",
+            now_ms().wrapping_add(inner.counter) as u32
+        )
+    }
+
+    /// This server took over from another one at `since`.
+    pub(crate) fn note_swap(&self, since: String) {
+        let _ = self.swapped_since.set(since);
+    }
+
+    /// That `handle` is from before the swap: in a server that took over from another one, a
+    /// word of the form of a handle whose id was made before this server's first. Else `None`.
+    ///
+    /// The error of the compare: an id holds the counter too, so a handle that the old server
+    /// gave less than its counter in ms before this server's first use reads as new and keeps
+    /// the present hint, and an id more than 24.8 days away reads on the wrong side.
+    fn swap_fact(&self, handle: &str) -> Option<String> {
+        let since = self.swapped_since.get()?;
+        let handle = in_handle_form(handle)?;
+        let id = u32::from_str_radix(&handle[handle.len() - 8..], 16).ok()?;
+        made_before(id, self.first_use_ms())
+            .then(|| format!("from before the swap to a new codescout at {since}"))
+    }
+
+    /// What the hint about a handle from before the swap starts with, see [`Self::swap_fact`].
+    pub(crate) fn before_swap(&self, handle: &str) -> Option<String> {
+        let fact = self.swap_fact(handle)?;
+        // A file handle came from a read, so the way back is a read (see [`ref_gone_hint`]).
+        let way = if handle.starts_with("@file_") {
+            "read the file again"
+        } else {
+            "run the command again"
+        };
+        Some(format!("{fact}; {way}. "))
+    }
+
+    /// The hint of a "buffer reference not found" refusal of `handle`.
+    pub(crate) fn gone_hint(&self, handle: &str) -> String {
+        if handle.starts_with("@bg_") {
+            return self.gone_job_hint(handle);
+        }
+        format!(
+            "{}{}",
+            self.before_swap(handle).unwrap_or_default(),
+            ref_gone_hint(handle)
+        )
+    }
+
+    /// The hint about a `@bg_` handle that this server does not hold, for each path that refuses
+    /// one: the jobs that a server which is gone left under it, after a swap the fact of the swap.
+    fn gone_job_hint(&self, handle: &str) -> String {
+        let handle = handle.strip_suffix(".err").unwrap_or(handle);
+        let fact = self.swap_fact(handle);
+        let jobs = crate::tools::job_record::expired_jobs(
+            &self.record_dir,
+            handle,
+            pid_alive,
+            fact.is_some(),
+        );
+        let no_job = jobs.running.is_empty() && jobs.ended.is_empty() && jobs.finished.is_empty();
+        let lead = match fact {
+            None => String::new(),
+            Some(_) if no_job => self.before_swap(handle).unwrap_or_default(),
+            // A job that runs or is done: the lead asks for no second run.
+            Some(fact) => format!("{fact}. "),
+        };
+        format!(
+            "{lead}{}",
+            expired_background_hint(&jobs.running, &jobs.ended, &jobs.finished)
+        )
+    }
+
     /// Let the loose-log sweep scan `dir` (a test's own temp dir). Test builds default to no
     /// log directory, so a test must opt in, and only ever with a directory it created.
     #[cfg(test)]
@@ -1129,9 +1226,7 @@ impl OutputBuffer {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        inner.counter = inner.counter.wrapping_add(1);
-        // Truncate to u32 so the hex portion is always exactly 8 characters.
-        let id = format!("@cmd_{:08x}", now.wrapping_add(inner.counter) as u32);
+        let id = self.mint_id(&mut inner, "cmd");
 
         let entry = BufferEntry {
             command,
@@ -1620,8 +1715,7 @@ impl OutputBuffer {
             return id;
         }
 
-        inner.counter = inner.counter.wrapping_add(1);
-        let id = format!("@file_{:08x}", now.wrapping_add(inner.counter) as u32);
+        let id = self.mint_id(inner, "file");
         let (source_path, timestamp) = match kind {
             // An unknown read time stamps 0, so the first read of the handle re-checks the file.
             FileStore::Whole {
@@ -1698,8 +1792,7 @@ impl OutputBuffer {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        inner.counter = inner.counter.wrapping_add(1);
-        let id = format!("@tool_{:08x}", now.wrapping_add(inner.counter) as u32);
+        let id = self.mint_id(&mut inner, "tool");
 
         let entry = BufferEntry {
             command: tool_name.to_string(),
@@ -1722,13 +1815,8 @@ impl OutputBuffer {
     /// Mint a fresh `@ack_` handle and evict the oldest pending entry if at
     /// capacity. Caller then inserts into `pending_acks` and pushes to
     /// `pending_order`.
-    fn mint_pending_handle(inner: &mut BufferInner) -> String {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        inner.counter = inner.counter.wrapping_add(1);
-        let id = format!("@ack_{:08x}", now.wrapping_add(inner.counter) as u32);
+    fn mint_pending_handle(&self, inner: &mut BufferInner) -> String {
+        let id = self.mint_id(inner, "ack");
         if inner.pending_acks.len() >= inner.max_pending {
             if let Some(oldest) = inner.pending_order.first().cloned() {
                 inner.pending_order.remove(0);
@@ -1743,7 +1831,7 @@ impl OutputBuffer {
     /// `PendingAck` variant they construct.
     fn store_pending(&self, ack: PendingAck) -> String {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let id = Self::mint_pending_handle(&mut inner);
+        let id = self.mint_pending_handle(&mut inner);
         inner.pending_acks.insert(id.clone(), ack);
         inner.pending_order.push(id.clone());
         id
@@ -1888,8 +1976,7 @@ impl OutputBuffer {
             }
         });
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.counter = inner.counter.wrapping_add(1);
-        let id = format!("@bg_{:08x}", inner.counter as u32);
+        let id = self.mint_id(&mut inner, "bg");
 
         if inner.background_jobs.len() >= inner.max_pending {
             // Oldest job that CANNOT still be writing, if any — see
@@ -1946,19 +2033,31 @@ impl OutputBuffer {
             }
         }
 
+        if job.state == JobState::Running {
+            inner.running_jobs.insert(id.clone());
+        }
         inner.background_jobs.insert(id.clone(), job);
         inner.background_order.push(id.clone());
         id
     }
 
+    /// Whether a background job of this server still runs.
+    pub fn has_running_job(&self) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        !inner.running_jobs.is_empty()
+    }
+
     /// Record a background job's observed state. Called by the supervisor task
     /// once `wait()` returns.
     ///
-    /// Silently no-ops when the handle has already been evicted: a job whose
+    /// Leaves the handles alone when this one has already been evicted: a job whose
     /// handle is gone has no reader left to inform, and the supervisor must not
     /// resurrect an entry the buffer deliberately dropped.
     pub fn set_job_state(&self, id: &str, state: JobState) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state != JobState::Running {
+            inner.running_jobs.remove(id);
+        }
         if let Some(job) = inner.background_jobs.get_mut(id) {
             job.state = state;
         }
@@ -2227,19 +2326,10 @@ impl OutputBuffer {
                 }
                 let log_path = self.get_background_log(base_id).ok_or_else(|| {
                     // Jobs of a server that is gone: the handle is dead, the job may not be.
-                    let orphans = crate::tools::job_record::orphaned_running_jobs(
-                        &self.record_dir,
-                        base_id,
-                        pid_alive,
-                    );
-                    let ended = crate::tools::job_record::ended_unrecorded_jobs(
-                        &self.record_dir,
-                        base_id,
-                        pid_alive,
-                    );
+                    let hint = self.gone_job_hint(base_id);
                     RecoverableError::with_hint(
                         format!("background job ref not found: {}", token),
-                        mention_escape_hint(token, &expired_background_hint(&orphans, &ended)),
+                        mention_escape_hint(token, &hint),
                     )
                 })?;
                 // Substitute the LIVE log file directly, not a point-in-time
@@ -2275,7 +2365,9 @@ impl OutputBuffer {
                         token,
                         &format!(
                             "{}{}",
-                            self.closest_live_note(base_id),
+                            // A handle near one from before a swap names other output.
+                            self.before_swap(base_id)
+                                .unwrap_or_else(|| self.closest_live_note(base_id)),
                             ref_gone_hint(base_id)
                         ),
                     ),
@@ -2411,59 +2503,96 @@ impl OutputBuffer {
 ///
 /// The handle table dies with the session, but a background job does not stop with it. When the
 /// record directory names a job of this handle whose server is gone and which still runs
-/// (`job_record::orphaned_running_jobs`), the hint lists it, so a caller does not start a second
+/// (`ExpiredJobs::running`), the hint lists it, so a caller does not start a second
 /// copy of a long job beside the first. A job of this handle that ended while no server ran
-/// (`job_record::ended_unrecorded_jobs`) is listed in a sentence of its own: it is over, its exit
-/// code was never recorded, and its log is the answer, so re-running would only repeat it. With no
-/// such job it is the plain re-run advice. At most three jobs are listed per sentence. A record's text reaches the caller, so a command is cut to 100
-/// characters, with its newlines and backticks replaced, and a log path is shown as one line.
+/// (`ExpiredJobs::ended`) is listed in a sentence of its own: it is over, its exit
+/// code was never recorded, and its log is the answer, so re-running would only repeat it. A job
+/// whose end was recorded (`ExpiredJobs::finished`) is listed with its exit and its log, and
+/// nothing asks to run it again. With no such job it is the plain re-run advice. At most three jobs
+/// are listed per sentence. A record's text reaches the caller, so a command and an error are cut to
+/// 100 characters, with their newlines and backticks replaced, and a log path is shown as one line.
 fn expired_background_hint(
     running: &[crate::tools::job_record::JobRecord],
     ended: &[crate::tools::job_record::JobRecord],
+    finished: &[crate::tools::job_record::JobRecord],
 ) -> String {
+    use crate::tools::job_record::{JobRecord, RecordState};
     const PLAIN: &str = "Buffer refs expire when the session resets. Re-run the original command to get a fresh handle.";
-    if running.is_empty() && ended.is_empty() {
+    if running.is_empty() && ended.is_empty() && finished.is_empty() {
         return PLAIN.to_string();
     }
     let one_line = |s: &str| s.replace(['\n', '\r', '`'], " ");
-    let list = |hint: &mut String, records: &[crate::tools::job_record::JobRecord]| {
+    let short = |s: &str| one_line(s).chars().take(100).collect::<String>();
+    let on_disk = |r: &JobRecord| {
+        r.log_path
+            .as_deref()
+            .is_some_and(|p| std::path::Path::new(p).exists())
+    };
+    let list = |hint: &mut String, records: &[JobRecord]| {
         for r in records.iter().take(3) {
-            let command: String = one_line(&r.command).chars().take(100).collect();
-            let log = r.log_path.as_deref().map_or_else(
-                || "no log recorded".to_string(),
-                |p| format!("log {}", one_line(p)),
-            );
+            let outcome = match r.state {
+                RecordState::Running => String::new(),
+                RecordState::Exited => r.exit_code.map_or_else(
+                    || "killed by a signal · ".to_string(),
+                    |code| format!("exit {code} · "),
+                ),
+                RecordState::Failed => {
+                    format!("failed: {} · ", short(r.error.as_deref().unwrap_or("")))
+                }
+            };
+            let log = match r.log_path.as_deref() {
+                None => "no log recorded".to_string(),
+                Some(_) if r.state != RecordState::Running && !on_disk(r) => {
+                    "its log was removed".to_string()
+                }
+                Some(p) => format!("log {}", one_line(p)),
+            };
             hint.push_str(&format!(
-                "\n- pid {} · started {} · {} · command `{}`",
+                "\n- pid {} · started {} · {outcome}{log} · command `{}`",
                 r.job_pid.unwrap_or_default(),
                 one_line(&r.started_at),
-                log,
-                command
+                short(&r.command)
             ));
         }
     };
     let mut hint = String::from("Buffer refs expire when the session resets");
+    // What joins the next sentence: the first one is still open.
+    let mut join = ". ";
     if !running.is_empty() {
         hint.push_str(
             ", but a background job does not stop with it. \
              A job under this handle may still run:",
         );
         list(&mut hint, running);
+        join = "\n";
     }
-    if !ended.is_empty() {
-        hint.push_str(if running.is_empty() {
-            ". A job under this handle ended while no server ran, so its exit code was not recorded:"
-        } else {
-            "\nA job under this handle ended while no server ran, so its exit code was not recorded:"
-        });
-        list(&mut hint, ended);
+    let over = [
+        (
+            ended,
+            "A job under this handle ended while no server ran, so its exit code was not recorded:",
+        ),
+        (finished, "A job under this handle has ended:"),
+    ];
+    for (records, said) in over {
+        if !records.is_empty() {
+            hint.push_str(join);
+            hint.push_str(said);
+            list(&mut hint, records);
+            join = "\n";
+        }
     }
-    hint.push_str(if running.is_empty() {
-        "\nRead its log for the output; re-run the command only if the job did not finish."
-    } else {
-        "\nWait for the job (its log holds the output) or stop it before you re-run the command, \
-         or a second copy starts beside it."
-    });
+    if !running.is_empty() {
+        hint.push_str(
+            "\nWait for the job (its log holds the output) or stop it before you re-run the command, \
+             or a second copy starts beside it.",
+        );
+    } else if !ended.is_empty() {
+        hint.push_str(
+            "\nRead its log for the output; re-run the command only if the job did not finish.",
+        );
+    } else if finished.iter().take(3).any(on_disk) {
+        hint.push_str("\nRead its log for the output.");
+    }
     hint
 }
 
@@ -2572,6 +2701,25 @@ fn shell_words(s: &str) -> Vec<String> {
     }
     words
 }
+/// Whether `id` was made before `at`, both the low 32 bits of a clock in ms. The difference
+/// wraps and is read as signed, so the two sides of a wrap compare right.
+fn made_before(id: u32, at: u32) -> bool {
+    (id.wrapping_sub(at) as i32) < 0
+}
+
+/// `word` without its `.err`, when it has the form of a handle that a buffer gives.
+fn in_handle_form(word: &str) -> Option<&str> {
+    let word = word.trim();
+    let handle = word.strip_suffix(".err").unwrap_or(word);
+    let (kind, digits) = handle.split_once('_')?;
+    let real = ["@cmd", "@tool", "@file", "@bg", "@ack"].contains(&kind)
+        && digits.len() == 8
+        && digits
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    real.then_some(handle)
+}
+
 /// Returns true when `s` is a bare `@ack_<8hex>` handle.
 pub(crate) fn looks_like_ack_handle(s: &str) -> bool {
     let s = s.trim();
@@ -2952,6 +3100,299 @@ mod tests {
             path.exists(),
             "a live job's record must survive its handle's eviction"
         );
+    }
+
+    /// A second server must not give the ids of the first one again: `@bg_` ids are made
+    /// like the other handles.
+    #[test]
+    fn bg_ids_do_not_restart_from_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = record_buffer(&tmp).store_background(running_job(tmp.path()));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = record_buffer(&tmp).store_background(running_job(tmp.path()));
+        assert_ne!(first, second);
+        let digits = first.strip_prefix("@bg_").unwrap();
+        assert_eq!(digits.len(), 8, "{first}");
+        let made_at = u32::from_str_radix(digits, 16).unwrap();
+        let age = (now_ms() as u32).wrapping_sub(made_at);
+        assert!(age < 60_000, "{first} is not made from the clock");
+    }
+
+    /// A handle of `kind` whose id was made `ago_ms` ago, as an earlier server makes it.
+    fn made_ago(kind: &str, ago_ms: u64) -> String {
+        format!("@{kind}_{:08x}", (now_ms() - ago_ms) as u32)
+    }
+
+    fn swapped(buf: OutputBuffer) -> OutputBuffer {
+        buf.note_swap("14:05".into());
+        buf
+    }
+
+    const FACT: &str = "from before the swap to a new codescout at 14:05";
+    const RUN_AGAIN: &str =
+        "from before the swap to a new codescout at 14:05; run the command again. ";
+
+    const READ_AGAIN: &str =
+        "from before the swap to a new codescout at 14:05; read the file again. ";
+
+    fn refusal_hint(buf: &OutputBuffer, command: &str) -> String {
+        let err = buf.resolve_refs(command).unwrap_err();
+        let refusal = err.downcast_ref::<RecoverableError>().unwrap();
+        refusal.hint().unwrap().to_string()
+    }
+
+    /// `--swapped-at` is the start of the new server, and the old one serves on after it: the
+    /// line runs at the first handle of the new server, which comes after the change.
+    #[test]
+    fn a_handle_made_before_this_server_gave_or_saw_one_is_from_before_the_swap() {
+        let buf = swapped(OutputBuffer::new(4));
+        for ago in [50, 60_000, 86_400_000] {
+            for kind in ["cmd", "file", "tool", "ack", "bg"] {
+                let old = made_ago(kind, ago);
+                let lead = if kind == "file" {
+                    READ_AGAIN
+                } else {
+                    RUN_AGAIN
+                };
+                assert_eq!(buf.before_swap(&old).as_deref(), Some(lead), "{old}");
+            }
+        }
+        assert_eq!(
+            OutputBuffer::new(4).before_swap(&made_ago("cmd", 60_000)),
+            None
+        );
+    }
+
+    /// Each kind of id is made from the clock, and one that left the pool is not called old.
+    #[test]
+    fn an_id_of_this_server_that_is_gone_is_not_called_old() {
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = swapped(record_buffer(&tmp));
+        let text = |n: usize| format!("text {n}");
+        let cmd = |n| buf.store(text(n), text(n), String::new(), 0);
+        let file = |n: usize| buf.store_file(format!("/no/{n}"), text(n));
+        let tool = |n| buf.store_tool("tree", text(n));
+        let ack = |n| buf.store_dangerous(text(n), None, 1, false);
+        let bg = |_| buf.store_background(running_job(tmp.path()));
+        let kinds: [(&str, &dyn Fn(usize) -> String); 5] = [
+            ("cmd", &cmd),
+            ("file", &file),
+            ("tool", &tool),
+            ("ack", &ack),
+            ("bg", &bg),
+        ];
+        for (kind, make) in kinds {
+            let first = make(0);
+            // More than each store holds.
+            for n in 1..=25 {
+                make(n);
+            }
+            let held = buf.get(&first).is_some()
+                || buf.get_dangerous(&first).is_some()
+                || buf.get_background(&first).is_some();
+            assert!(!held, "{kind}: {first} is still held");
+            let digits = first.strip_prefix(&format!("@{kind}_")).unwrap();
+            let age = (now_ms() as u32).wrapping_sub(u32::from_str_radix(digits, 16).unwrap());
+            // The counter is in the id, so it can be a little ahead of the clock.
+            let ahead = age.wrapping_neg();
+            assert!(age < 60_000 || ahead < 1_000, "{kind}: {first}");
+            assert_eq!(buf.before_swap(&first), None, "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_id_compare_holds_across_the_wrap_of_the_32_bits() {
+        assert!(made_before(0xffff_fff0, 0x0000_0010));
+        assert!(!made_before(0x0000_0010, 0xffff_fff0));
+        assert!(made_before(0x0000_000f, 0x0000_0010));
+        assert!(!made_before(0x0000_0010, 0x0000_0010));
+        assert!(!made_before(0x0000_0011, 0x0000_0010));
+
+        let buf = swapped(OutputBuffer::new(4));
+        buf.first_use_ms.set(0x0000_0010).unwrap();
+        assert!(buf.before_swap("@cmd_fffffff0").is_some());
+        assert_eq!(buf.before_swap("@cmd_00000020"), None);
+    }
+
+    /// A mistyped new handle keeps the guess at the near one; an old one near it gets none,
+    /// because the near handle names other output.
+    #[test]
+    fn the_guess_at_a_near_handle_stays_for_a_handle_of_this_server_only() {
+        let near_of = |held: &str| {
+            let other = if held.ends_with('0') { "1" } else { "0" };
+            format!("{}{other}", &held[..held.len() - 1])
+        };
+        let buf = swapped(OutputBuffer::new(4));
+        buf.before_swap(&made_ago("cmd", 60_000));
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let held = buf.store("cmd".into(), "out".into(), String::new(), 0);
+        let hint = refusal_hint(&buf, &format!("cat {}", near_of(&held)));
+        assert!(hint.starts_with("Closest live handle: "), "{hint}");
+        assert!(!hint.contains("before the swap"), "{hint}");
+
+        let buf = swapped(OutputBuffer::new(4));
+        buf.first_use_ms.set((now_ms() + 60_000) as u32).unwrap();
+        let held = buf.store("cmd".into(), "out".into(), String::new(), 0);
+        let hint = refusal_hint(&buf, &format!("cat {}", near_of(&held)));
+        assert!(hint.starts_with(RUN_AGAIN), "{hint}");
+        assert!(!hint.contains("Closest live handle"), "{hint}");
+    }
+
+    /// A second run beside a job that still runs does harm, so the hint does not ask for one.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_job_handle_whose_job_still_runs_does_not_ask_for_a_second_run() {
+        use crate::tools::job_record::{record_path, write_record, JobRecord};
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = swapped(record_buffer(&tmp));
+        let handle = made_ago("bg", 60_000);
+        let gone = made_ago("bg", 90_000);
+
+        let mut orphan = JobRecord::running(&handle, "cargo test", Some(std::process::id()));
+        orphan.server_pid = i32::MAX as u32;
+        let path = record_path(buf.record_dir(), "aaaaaaaa", &handle);
+        write_record(&path, &orphan).unwrap();
+
+        let by_the_shell = refusal_hint(&buf, &format!("tail {handle}"));
+        for hint in [by_the_shell, buf.gone_hint(&handle)] {
+            assert!(hint.starts_with(&format!("{FACT}. ")), "{hint}");
+            assert!(!hint.contains("run the command again"), "{hint}");
+            assert!(hint.contains("cargo test"), "the job is listed: {hint}");
+        }
+        for hint in [
+            refusal_hint(&buf, &format!("tail {gone}")),
+            buf.gone_hint(&gone),
+        ] {
+            assert!(hint.starts_with(RUN_AGAIN), "{hint}");
+        }
+    }
+
+    /// The usual case after a swap, since a running job holds one back: the job ended, its end
+    /// is on record, and a second run would repeat a build or a deploy that is done.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_job_handle_whose_job_is_over_does_not_ask_for_a_second_run() {
+        use crate::tools::job_record::{record_path, write_record, JobRecord};
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = swapped(record_buffer(&tmp));
+        let gone = i32::MAX as u32;
+        let log = tmp.path().join("codescout-bg-done.log");
+        std::fs::write(&log, "ok").unwrap();
+        let log_text = log.display().to_string();
+        let lost = tmp.path().join("codescout-bg-lost.log");
+
+        let cases: [(u64, Option<JobState>, &Path, &[&str]); 5] = [
+            (
+                60_000,
+                Some(JobState::Exited { code: Some(3) }),
+                &log,
+                &["has ended", " · exit 3 · ", &log_text],
+            ),
+            (
+                61_000,
+                Some(JobState::Exited { code: None }),
+                &log,
+                &["has ended", " · killed by a signal · "],
+            ),
+            (
+                62_000,
+                Some(JobState::Failed {
+                    error: "no\nshell".into(),
+                }),
+                &log,
+                &["has ended", " · failed: no shell · "],
+            ),
+            (
+                63_000,
+                Some(JobState::Exited { code: Some(0) }),
+                &lost,
+                &["has ended", " · exit 0 · its log was removed · "],
+            ),
+            // No record of the end: the job died after its server.
+            (
+                64_000,
+                None,
+                &log,
+                &["ended while no server ran", &log_text],
+            ),
+        ];
+        for (ago, end, log_path, says) in cases {
+            let handle = made_ago("bg", ago);
+            let mut record =
+                JobRecord::running(&handle, "cargo build", Some(gone - 1)).with_log_path(log_path);
+            record.server_pid = gone;
+            if let Some(end) = &end {
+                record.finish(end);
+            }
+            write_record(&record_path(buf.record_dir(), "aaaaaaaa", &handle), &record).unwrap();
+
+            let by_read_file = buf.gone_hint(&handle);
+            let by_the_shell = refusal_hint(&buf, &format!("tail {handle}"));
+            assert!(
+                by_the_shell.starts_with(&by_read_file),
+                "one text for both paths:\n{by_the_shell}\n{by_read_file}"
+            );
+            assert_eq!(buf.gone_hint(&format!("{handle}.err")), by_read_file);
+            assert!(
+                by_read_file.starts_with(&format!("{FACT}. ")),
+                "{by_read_file}"
+            );
+            assert!(
+                !by_read_file.contains("run the command again"),
+                "{by_read_file}"
+            );
+            assert!(!by_read_file.contains("Re-run"), "{by_read_file}");
+            for said in says {
+                assert!(by_read_file.contains(said), "{said}: {by_read_file}");
+            }
+        }
+
+        // With no record left, and with one that this server wrote, the whole advice stays.
+        let others = made_ago("bg", 70_000);
+        let mut record = JobRecord::running(&others, "cargo build", None);
+        record.finish(&JobState::Exited { code: Some(0) });
+        write_record(&record_path(buf.record_dir(), "bbbbbbbb", &others), &record).unwrap();
+        for handle in [others, made_ago("bg", 80_000)] {
+            let hint = buf.gone_hint(&handle);
+            assert!(hint.starts_with(RUN_AGAIN), "{hint}");
+            assert!(hint.contains("Re-run the original command"), "{hint}");
+        }
+    }
+
+    /// The launcher keeps the old server for a while after the change, so the end that it
+    /// recorded is under a server that still lives.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_job_handle_is_answered_while_the_old_server_still_lives() {
+        use crate::tools::job_record::{record_path, write_record, JobRecord};
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = swapped(record_buffer(&tmp));
+        let old_server = std::os::unix::process::parent_id();
+        let record = |handle: &str, end: Option<JobState>| {
+            let mut record = JobRecord::running(handle, "cargo build", None);
+            record.server_pid = old_server;
+            if let Some(end) = &end {
+                record.finish(end);
+            }
+            write_record(&record_path(buf.record_dir(), "aaaaaaaa", handle), &record).unwrap();
+        };
+        let done = made_ago("bg", 60_000);
+        record(&done, Some(JobState::Exited { code: Some(0) }));
+        let hint = buf.gone_hint(&done);
+        assert!(hint.starts_with(&format!("{FACT}. ")), "{hint}");
+        assert!(hint.contains(" · exit 0 · "), "{hint}");
+
+        // A job that runs under a server that lives is that server's to answer for.
+        let running = made_ago("bg", 61_000);
+        record(&running, None);
+        let hint = buf.gone_hint(&running);
+        assert!(hint.starts_with(RUN_AGAIN), "{hint}");
+        assert!(!hint.contains("cargo build"), "{hint}");
+
+        // Without a swap, a live server is another session's.
+        let plain = record_buffer(&tmp);
+        let hint = plain.gone_hint(&done);
+        assert!(!hint.contains("cargo build"), "{hint}");
     }
 
     #[test]
@@ -4457,7 +4898,7 @@ mod tests {
         use crate::tools::job_record::JobRecord;
         let running = [JobRecord::running("@bg_00000053", "sleep 999", Some(111))];
         let ended = [JobRecord::running("@bg_00000053", "cargo test", Some(222))];
-        let hint = expired_background_hint(&running, &ended);
+        let hint = expired_background_hint(&running, &ended, &[]);
         let (still, over) = hint
             .split_once("ended while no server ran")
             .expect("the ended sentence");
@@ -4502,7 +4943,7 @@ mod tests {
                 r
             })
             .collect();
-        let hint = expired_background_hint(&records, &[]);
+        let hint = expired_background_hint(&records, &[], &[]);
         assert_eq!(hint.matches("\n- pid ").count(), 3, "{hint}");
         for line in hint.lines().filter(|l| l.starts_with("- pid ")) {
             // The command sits between one pair of backticks and holds none of its own.

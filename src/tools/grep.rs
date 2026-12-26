@@ -1383,7 +1383,7 @@ async fn grep_in_buffer(input: &Value, ctx: &ToolContext) -> Result<Value> {
         .ok_or_else(|| {
             RecoverableError::with_hint(
                 format!("buffer reference not found: '{raw_path}'"),
-                crate::tools::output_buffer::ref_gone_hint(raw_path),
+                ctx.output_buffer.gone_hint(raw_path),
             )
         })?;
 

@@ -33,6 +33,23 @@ impl Agent {
             .insert(principal.to_string(), root);
     }
 
+    /// Take the saved roots in place of the held ones: a server that served since then can have
+    /// saved newer ones. A held root that is not saved stays.
+    pub(crate) fn reread_principal_roots(&self) {
+        let Some(records) = self.root_records.get() else {
+            return;
+        };
+        let mut held = self
+            .principal_roots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for (principal, root) in held.iter_mut() {
+            if let Some(saved) = records.saved_root(principal) {
+                *root = saved;
+            }
+        }
+    }
+
     /// The root `principal` itself was given, if any: by this process, else saved
     /// by an earlier one.
     pub async fn principal_root(&self, principal: &str) -> Option<PathBuf> {
@@ -113,6 +130,28 @@ mod tests {
         assert_eq!(after.principal_root("sess-1/agent-a").await, Some(root));
         assert_eq!(after.principal_root("sess-1/agent-b").await, None);
         assert_eq!(after.principal_root("sess-1").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_root_that_another_server_saved_since_is_read_again() {
+        let state = tempfile::tempdir().unwrap();
+        let projects = tempfile::tempdir().unwrap();
+        let root = |name: &str| {
+            let root = projects.path().join(name);
+            std::fs::create_dir_all(&root).unwrap();
+            root.canonicalize().unwrap()
+        };
+        let old = agent_over(state.path()).await;
+        old.set_principal_root("sess/agent-a", root("one")).await;
+        // No file name, so it is held only.
+        old.set_principal_root("a.b", root("held")).await;
+        let new = agent_over(state.path()).await;
+        new.set_principal_root("sess/agent-a", root("two")).await;
+
+        old.reread_principal_roots();
+
+        assert_eq!(old.principal_root("sess/agent-a").await, Some(root("two")));
+        assert_eq!(old.principal_root("a.b").await, Some(root("held")));
     }
 
     /// A root whose directory is gone is still the caller's root: the call must fail there, not

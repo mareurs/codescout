@@ -589,6 +589,13 @@ impl Tool for ProjectStatus {
                 "build_id": w.build_id,
             });
         }
+        let client = ctx.client_name();
+        let waiting =
+            crate::server::swap::release_waiting(&ctx.agent, &ctx.output_buffer, client.as_deref())
+                .await;
+        if let Some(waiting) = waiting {
+            result["server"]["release_waiting"] = waiting;
+        }
 
         // --- Embedding backend section ---
         // Names the backend the *effective* config would resolve to right

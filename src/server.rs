@@ -1,5 +1,7 @@
 //! MCP server — bridges our `Tool` registry to rmcp's `ServerHandler`.
 
+pub mod swap;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -19,6 +21,7 @@ use rmcp::{
 use serde_json::Value;
 
 use crate::agent::Agent;
+use crate::launcher::took_over::TOOK_OVER;
 use crate::progress;
 use crate::tools::{
     config::{Workspace, PROJECT_SCOPED},
@@ -408,6 +411,11 @@ pub struct CodeScoutServer {
     /// When started with `--read-only`, write/exec tools are omitted from `tools/list` and refused
     /// on direct `tools/call`.
     read_only: bool,
+    /// The active project when this server was made: the one a server started in its place gets.
+    start_root: Option<PathBuf>,
+    /// The line that the next tool result ends with: set in a server that took over from
+    /// another one, by a swap or after a death, taken by its first result. See [`swap`].
+    swap_line: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl CodeScoutServer {
@@ -580,6 +588,7 @@ impl CodeScoutServer {
             .or_else(|| crate::util::fs::per_user_state_dir().map(|d| d.join("codescout")));
         let agent_records = crate::tools::agent_records::AgentRecords::new(agent_records_dir);
         agent.keep_roots_in(agent_records.clone());
+        agent.keep_default_in(rendezvous.clone(), guide_project_root.clone());
         let idle_ttl = env.guide_idle_ttl.unwrap_or(std::time::Duration::from_secs(
             crate::tools::guide_ledger::DEFAULT_IDLE_TTL_SECS,
         ));
@@ -670,6 +679,8 @@ impl CodeScoutServer {
             last_activity: Arc::new(parking_lot::Mutex::new(tokio::time::Instant::now())),
             locked_project_root: None,
             read_only: false,
+            start_root: guide_project_root,
+            swap_line: Arc::default(),
         }
     }
 
@@ -1028,7 +1039,10 @@ impl CodeScoutServer {
         let Some(kept) = kept else {
             return Err(crate::error::RecoverableError::with_hint(
                 "ack handle expired or unknown",
-                "Send the write again. A handle is held for the server's lifetime only, and the oldest are dropped first.",
+                format!(
+                    "{}Send the write again. A handle is held for the server's lifetime only, and the oldest are dropped first.",
+                    self.output_buffer.before_swap(&handle).unwrap_or_default()
+                ),
             ));
         };
         if kept.tool_name != tool_name {
@@ -2041,7 +2055,7 @@ impl CodeScoutServer {
             (context, invocation, fingerprint)
         };
         let dispatch = async {
-            match self
+            let result = match self
                 .dispatch_tool_call(req, who, progress, peer, cancel_token)
                 .await
             {
@@ -2050,7 +2064,9 @@ impl CodeScoutServer {
                     self.record_unrecorded(&name, &exit).await;
                     exit.result
                 }
-            }
+            };
+            // Here, where every way out of a call passes: an error result ends with it too.
+            result.map(|result| self.end_with_swap_line(result))
         };
         #[cfg(target_os = "linux")]
         {
@@ -2423,6 +2439,25 @@ impl CodeScoutServer {
         } else if workspace_override.is_none() && !is_activate {
             workspace_override = caller_root;
             from_caller_root = workspace_override.is_some();
+        }
+        // After a server died, a call with no root would run in another project than the agent
+        // thinks, until it has chosen one. `workspace` is how it looks and chooses.
+        if workspace_override.is_none() && req.name != "workspace" {
+            if let Some(refusal) = self.agent.lost_default().await {
+                return Exit::Recorded(
+                    self.refuse_pin(
+                        &req.name,
+                        &input,
+                        refusal,
+                        asserted_principal.as_deref(),
+                        asserted_conversation.as_deref(),
+                        native_root.as_deref(),
+                        asserted_agent,
+                        asserted_tool_use_id,
+                    )
+                    .await,
+                );
+            }
         }
         if let Some(root) = workspace_override.as_deref() {
             // A resident entry outlives its directory, and `ensure_resident` says
@@ -3343,12 +3378,20 @@ impl ServerHandler for CodeScoutServer {
         ))
     }
 
-    /// A request rmcp could not match to a typed one: see `custom_request_error`.
+    /// A request of the launcher, or one that rmcp could not match to a typed one: see
+    /// `custom_request_error`.
     async fn on_custom_request(
         &self,
         request: rmcp::model::CustomRequest,
         _ctx: RequestContext<RoleServer>,
     ) -> std::result::Result<rmcp::model::CustomResult, McpError> {
+        if request.method == swap::SWAP_READY {
+            return Ok(rmcp::model::CustomResult::new(swap::answer(self).await));
+        }
+        if request.method == TOOK_OVER {
+            let answer = swap::take_over(self, request.params).await?;
+            return Ok(rmcp::model::CustomResult::new(answer));
+        }
         Err(custom_request_error(&request.method))
     }
 
@@ -4867,6 +4910,7 @@ pub async fn run_with_tool_selection(
         instance_id,
         selection,
         StartSecurityOptions::default(),
+        None,
     )
     .await
 }
@@ -4882,7 +4926,12 @@ pub async fn run_with_options(
     instance_id: Option<String>,
     selection: McpToolSelection,
     security: StartSecurityOptions,
+    launched: Option<swap::Launched>,
 ) -> Result<()> {
+    if let Some(launched) = launched {
+        crate::platform::set_client_pid(launched.client_pid);
+        tracing::info!(?launched, "started by the launcher");
+    }
     if security.locked_project && project.is_none() {
         anyhow::bail!("--locked-project requires -p / --project <root>");
     }
@@ -4989,6 +5038,9 @@ pub async fn run_with_options(
             }
             if security.read_only {
                 server = server.with_read_only(true);
+            }
+            if let Some(launched) = launched {
+                server = server.with_launched(launched, swap::ReleaseWatch::of_this_process());
             }
             server.select_tools(&selection).await?;
             drop(server.spawn_concept_warm_up());

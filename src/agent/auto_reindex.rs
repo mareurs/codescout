@@ -81,6 +81,8 @@ pub(crate) struct AutoReindexState {
     /// Every write seen, counted before any gate, so a wiring test reads no environment.
     pub writes_seen: u64,
     last_write: HashMap<PathBuf, Instant>,
+    /// Roots whose code index is being built now. Each has its timer in `last_write` too.
+    building: HashSet<PathBuf>,
     /// Roots whose scope needs a confirmation that nobody can give here (see
     /// [`scope_needs_confirmation`]): no timer starts for them again in this session, so a huge
     /// tree is walked once, not once per edit.
@@ -92,6 +94,40 @@ impl AutoReindexState {
     #[cfg(test)]
     pub(crate) fn has_timer(&self, root: &Path) -> bool {
         self.last_write.contains_key(root)
+    }
+
+    /// Whether the index of a root is being built.
+    pub(crate) fn is_building(&self) -> bool {
+        !self.building.is_empty()
+    }
+
+    /// Whether a root waits for its build.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.last_write
+            .keys()
+            .any(|root| !self.building.contains(root))
+    }
+}
+
+/// The index of one root is being built, until this is dropped.
+pub(crate) struct Building {
+    slot: Arc<Mutex<AutoReindexState>>,
+    root: PathBuf,
+}
+
+impl Building {
+    pub(crate) fn start(slot: &Arc<Mutex<AutoReindexState>>, root: &Path) -> Self {
+        locked(slot).building.insert(root.to_path_buf());
+        Self {
+            slot: slot.clone(),
+            root: root.to_path_buf(),
+        }
+    }
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        locked(&self.slot).building.remove(&self.root);
     }
 }
 
@@ -265,6 +301,7 @@ pub(crate) async fn debounced_reindex_with_derived<F, Fut, D>(
             continue;
         }
 
+        let building = Building::start(&slot, &target.root);
         let job = ProjectSyncJob {
             root: target.root.clone(),
             project_id: target.project_id.clone(),
@@ -273,6 +310,7 @@ pub(crate) async fn debounced_reindex_with_derived<F, Fut, D>(
             dirty_files: Some(target.dirty.clone()),
         };
         run_project_sync_with(job, agent.indexing.clone(), &sync).await;
+        drop(building);
 
         let state_after = {
             let st = locked(&agent.indexing);
@@ -632,6 +670,46 @@ mod tests {
             "no file is dirty again"
         );
         assert!(!timer_runs(&f));
+    }
+
+    /// The derived vectors are written by a process of their own, and their start is not a part
+    /// of the build. The root then waits again, until its task finds nothing dirty.
+    #[tokio::test(start_paused = true)]
+    async fn a_root_is_building_while_its_code_sync_runs() {
+        let f = fixture(&["docs/notes.md"]).await;
+        assert!(!f.slot.lock().unwrap().is_building());
+        assert!(f.slot.lock().unwrap().is_pending(), "the timer runs");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let look = |phase: &'static str| {
+            let (slot, seen) = (f.slot.clone(), seen.clone());
+            move || {
+                let st = slot.lock().unwrap();
+                let state = (phase, st.is_building(), st.is_pending());
+                seen.lock().unwrap().push(state);
+            }
+        };
+        let (in_code, in_derived) = (look("code"), look("derived"));
+        debounced_reindex_with_derived(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| {
+                in_code();
+                async { Ok((crate::retrieval::sync::SyncReport::default(), String::new())) }
+            },
+            move |_root| {
+                in_derived();
+            },
+        )
+        .await;
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [("code", true, false), ("derived", false, true)]
+        );
+        let st = f.slot.lock().unwrap();
+        assert!(!st.is_building() && !st.is_pending());
     }
 
     // mutation: call `start_derived` even when the code sync fails.

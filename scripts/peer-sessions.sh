@@ -49,9 +49,15 @@
 #   ./scripts/peer-sessions.sh            # every session, all checkouts
 #   ./scripts/peer-sessions.sh .          # only sessions whose cwd is HERE
 #   ./scripts/peer-sessions.sh /some/repo # only sessions in that tree
+#
+# TEST SEAMS, for tests/peer-sessions.sh
+#   CODESCOUT_CC_SOCKS_DIR  the folder of the session sockets
+#   CODESCOUT_LAUNCHER_CHANGE_SECS  see scripts/launcher-rule.sh
 set -euo pipefail
 
-SOCK_DIR="/run/user/$(id -u)/cc-socks"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/launcher-rule.sh"
+
+SOCK_DIR="${CODESCOUT_CC_SOCKS_DIR:-/run/user/$(id -u)/cc-socks}"
 FILTER="${1:-}"
 if [ -n "$FILTER" ]; then
     FILTER=$(cd "$FILTER" && pwd)
@@ -175,7 +181,7 @@ proc_state() {
 # a leaked stale server with a longer pid masked a current one, and the row read
 # `cs REPLACED` for a session whose live server was fine. The older ones are counted and
 # shown as `+N superseded`; `scripts/stale-servers.sh` lists them by pid.
-declare -A CS_OF_SESSION CS_START CS_EXTRA
+declare -A CS_OF_SESSION CS_START CS_EXTRA CS_BEFORE CS_BEFORE_START
 scan_cs_children() {
 for _stat in /proc/[0-9]*/stat; do
     _cp=${_stat#/proc/}; _cp=${_cp%/stat}
@@ -188,13 +194,31 @@ for _stat in /proc/[0-9]*/stat; do
     [ -n "${_cpp:-}" ] && [ -n "${_cst:-}" ] || continue
     if [ -n "${CS_OF_SESSION[$_cpp]:-}" ]; then
         CS_EXTRA[$_cpp]=$(( ${CS_EXTRA[$_cpp]:-0} + 1 ))
-        [ "$_cst" -gt "${CS_START[$_cpp]}" ] || continue
+        if [ "$_cst" -le "${CS_START[$_cpp]}" ]; then
+            if [ "$_cst" -gt "${CS_BEFORE_START[$_cpp]:-0}" ]; then
+                CS_BEFORE[$_cpp]=$_cp
+                CS_BEFORE_START[$_cpp]=$_cst
+            fi
+            continue
+        fi
+        CS_BEFORE[$_cpp]=${CS_OF_SESSION[$_cpp]}
+        CS_BEFORE_START[$_cpp]=${CS_START[$_cpp]}
     fi
     CS_OF_SESSION[$_cpp]=$_cp
     CS_START[$_cpp]=$_cst
 done
 }
 scan_cs_children
+
+# A server that a launcher started (docs/superpowers/specs/2026-12-25-server-swaps-itself-design.md):
+# `codescout start` is then a small launcher that runs the server as its child, and swaps it at a
+# release.
+is_launched() {
+    case "$(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline" || true)" in
+        *" --launched-by "* | *" --launched-by="*) return 0 ;;
+    esac
+    return 1
+}
 
 self_profile="?"
 if [ -n "$self_pid" ]; then
@@ -208,6 +232,7 @@ matched=0
 blind=0
 visible=0
 replaced=0
+by_itself=no
 unanswerable=0
 for sock in "$SOCK_DIR"/*.sock; do
     [ -e "$sock" ] || continue
@@ -257,12 +282,32 @@ for sock in "$SOCK_DIR"/*.sock; do
     cc_st=$(binary_state "$pid")
     [ "$cc_st" = "current" ] && cc_show="cc $cc_ver" || cc_show="cc $cc_ver $cc_st"
     cs_pid="${CS_OF_SESSION[$pid]:-}"
+    # Under a launcher the session's codescout child is the launcher, and the server it talks to
+    # is one of the launcher's children: scripts/launcher-rule.sh has the rule.
+    launcher=""
+    if [ -n "$cs_pid" ] && [ -n "${CS_OF_SESSION[$cs_pid]:-}" ] && is_launched "${CS_OF_SESSION[$cs_pid]}"; then
+        launcher=$cs_pid
+        cs_pid=${CS_OF_SESSION[$launcher]}
+        if [ -n "${CS_BEFORE[$launcher]:-}" ]; then
+            _age=$(ps -o etimes= -p "$cs_pid" 2>/dev/null | tr -d ' ') || _age=""
+            [ "${_age:-0}" -le "$LAUNCHER_CHANGE_SECS" ] || cs_pid=${CS_BEFORE[$launcher]}
+        fi
+    fi
     if [ -n "$cs_pid" ]; then
         cs_show="cs $(binary_state "$cs_pid")"
+        if [ -n "$launcher" ] && [ "$cs_show" = "cs REPLACED" ]; then
+            cs_show="$cs_show, takes the release by itself"
+            by_itself=yes
+        fi
         # The server is the one that holds catalog locks, and it stops with its session,
         # so its state is reported beside its freshness rather than folded into STATE.
         cs_st=$(proc_state "$cs_pid")
         [ "$cs_st" = "ok" ] || cs_show="$cs_show $cs_st"
+        if [ -n "$launcher" ]; then
+            [ "$(binary_state "$launcher")" != REPLACED ] || cs_show="$cs_show (launcher, no action)"
+            launcher_st=$(proc_state "$launcher")
+            [ "$launcher_st" = "ok" ] || cs_show="$cs_show, launcher $launcher_st"
+        fi
         _extra="${CS_EXTRA[$pid]:-0}"
         [ "$_extra" -gt 0 ] && cs_show="$cs_show +$_extra superseded"
     else
@@ -322,6 +367,11 @@ if [ "$replaced" -gt 0 ]; then
     echo "~/.cargo/bin symlink all read healthy. Such a session's numbers are evidence about"
     echo "the build it LOADED, not about the tree on disk — the same discipline the note below"
     echo "applies to authorship, extended to the other thing a peer report invites you to infer."
+    if [ "$by_itself" = yes ]; then
+        echo "A release that a server takes by itself is held back by a job or another active"
+        echo "project, and given up after two failed starts: there workspace(action=\"status\")"
+        echo "shows blocked_by; if it stays, type /mcp."
+    fi
 else
     echo "No row above runs a replaced binary. Note what that does and does not say: it means"
     echo "each process still holds the inode at its path, not that the path holds current"
