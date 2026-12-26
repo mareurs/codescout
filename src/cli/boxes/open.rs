@@ -776,7 +776,7 @@ fn count_files(n: usize) -> String {
 }
 
 /// Every live collection, by address, each under the shortest target that names it, and each of
-/// `unlisted` that is no box folder, with its problem. An ended collection is no longer listed.
+/// `unlisted` that has an address, with its problem. An ended collection is no longer listed.
 fn collections(graph: &RepoGraph, unlisted: &[Unlisted], today: NaiveDate) -> Vec<CollectionLine> {
     let mut lines: Vec<CollectionLine> =
         collection_lines(graph, collection_targets(graph.root()), today)
@@ -788,7 +788,7 @@ fn collections(graph: &RepoGraph, unlisted: &[Unlisted], today: NaiveDate) -> Ve
     lines
 }
 
-/// The line of `u`, under its address; `None` for a box folder.
+/// The line of `u`, under its address; `None` when it has none ([`Unlisted::address`]).
 fn unlisted_line(u: &Unlisted) -> Option<CollectionLine> {
     let address = u.address()?;
     Some(problem_line(address.to_string(), address, u.why.clone()))
@@ -1336,9 +1336,8 @@ fn box_list(root: &Path, cols: &[CollectionLine]) -> Vec<BoxItem> {
 fn box_facts(root: &Path, cols: &[CollectionLine], unlisted: &[Unlisted]) -> Vec<Value> {
     let mut broken: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for u in unlisted {
-        let place = u.address().map_or(u.box_key.to_string(), |a| a.to_string());
-        let whys = broken.entry(u.box_key.as_str()).or_default();
-        whys.push(format!("{place}: {}", u.why));
+        let whys = broken.entry(u.box_name()).or_default();
+        whys.push(format!("{}: {}", u.path.join("/"), u.why));
     }
     let mut keys: std::collections::BTreeSet<String> =
         box_keys(root).into_iter().map(|k| k.to_string()).collect();
@@ -2727,6 +2726,49 @@ mod tests {
             v["missing_boxes"],
             json!([]),
             "the state of a collection that is there: {v}"
+        );
+    }
+
+    /// A folder whose name is no key has no address, so only the problem of its box can name it.
+    #[test]
+    fn the_root_names_a_folder_whose_name_is_no_key() {
+        let d = checkout(&[
+            ("docs/boxes/s/s/readme.md", STREAM_README.as_bytes()),
+            ("docs/boxes/s/Adr/readme.md", STREAM_README.as_bytes()),
+            (
+                "docs/boxes/s/Old_Group/deep/readme.md",
+                STREAM_README.as_bytes(),
+            ),
+            (
+                "docs/boxes/Runtime/readme.md",
+                b"---\nkind: box\ntitle: R\n---\n",
+            ),
+            (
+                "docs/boxes/s/s/files/Some_Folder/note.md",
+                b"a file of an entry",
+            ),
+            ("docs/boxes/s/s/__cache__/x.bin", b"no document"),
+        ]);
+        let v = root_answer(&d);
+        assert_eq!(v["collections"].as_array().unwrap().len(), 1, "{v}");
+        let problems: Vec<(&str, &str)> = v["boxes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["key"].as_str().unwrap(), b["problem"].as_str().unwrap()))
+            .collect();
+        assert_eq!(problems.len(), 2, "{v}");
+        assert_eq!(problems[0].0, "Runtime", "{v}");
+        assert!(problems[0].1.starts_with("Runtime: the folder name"), "{v}");
+        let parts: Vec<&str> = problems[1].1.split("; s/").collect();
+        assert_eq!(parts.len(), 2, "the group and the adr folder: {v}");
+        assert!(
+            parts[0].starts_with("s/Adr: the folder name \"Adr\""),
+            "{v}"
+        );
+        assert!(
+            parts[1].starts_with("Old_Group/deep: the folder name \"Old_Group\""),
+            "{v}"
         );
     }
 

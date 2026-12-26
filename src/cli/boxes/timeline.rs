@@ -2332,12 +2332,19 @@ mod tests {
     fn the_answers_over_every_box_name_a_folder_no_reader_enters() {
         let d = gapped();
         std::os::unix::fs::symlink("nowhere", d.path().join("docs/boxes/k/issues")).unwrap();
+        let named = d.path().join("docs/boxes/k/Old");
+        std::fs::create_dir(&named).unwrap();
+        std::fs::write(named.join("readme.md"), LEDGER).unwrap();
         std::fs::remove_file(d.path().join("docs/boxes/m/adr/readme.md")).unwrap();
         for verb in [Verb::Decisions, Verb::Timeline] {
             let v = answer(&d, verb, None, &[]);
-            let unread = v["unread"].as_array().unwrap();
-            assert_eq!(unread.len(), 1, "{v}");
-            assert_eq!(unread[0]["path"], "docs/boxes/k/issues", "{v}");
+            let paths: Vec<&str> = v["unread"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|u| u["path"].as_str().unwrap())
+                .collect();
+            assert_eq!(paths, ["docs/boxes/k/Old", "docs/boxes/k/issues"], "{v}");
         }
         let one = answer(&d, Verb::Decisions, Some("k/adr"), &[]);
         assert_eq!(one["unread"], json!([]), "{one}");
