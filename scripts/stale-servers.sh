@@ -67,13 +67,17 @@
 #
 # TEST SEAMS
 #   --classify        read one cmdline per line on stdin, print `server` or `mux` per line
-#   --conn            read `pid|ppid|start|kind|parent` lines on stdin, print `pid|CONN`;
-#                     kind is `server`, `launched` (a server with --launched-by) or `mux`
+#   --conn            read `pid|ppid|start|kind|parent|age` lines on stdin, print `pid|CONN`;
+#                     kind is `server`, `launched` (a server with --launched-by) or `mux`;
+#                     age is in seconds, 0 when left out
+#   --table-report    read `age|pid|ppid|kind|flag|conn|started` lines on stdin, print the
+#                     table, its counts and the remedy, as the live run does
 #   --remedy N M [K [L]]  print the remedy for N reconnectable stale servers, M stale muxes,
 #                     K superseded servers and L stale servers under a launcher
 #   --sessions-report read `pid|ppid|kind|flag|conn|cwd|self` lines on stdin, print the
 #                     per-session fleet report that `--sessions` prints live
 #   CODESCOUT_CC_SOCKS_DIR  the folder of the session sockets, for the suite's live rows
+#   CODESCOUT_LAUNCHER_CHANGE_SECS  see scripts/launcher-rule.sh
 #   The flags exist so `tests/stale-servers.sh` can drive the real classifiers and the real
 #   remedy text without live processes of any kind: a mux exists only while a language
 #   server is warm, which is exactly why the mux defect was absent from most runs, and a
@@ -98,7 +102,9 @@
 #   CONN marks a server or a launcher:
 #     live        the NEWEST server under a Claude Code session: the one it talks to
 #     launcher    a launcher; under a session, the newest one
-#     launched    the newest server of a session's launcher: the one the session talks to
+#     launched    the server of a session's launcher that the session talks to: the newest, or
+#                 the one before it while the newest waits (scripts/launcher-rule.sh)
+#     waiting     a newest server under a launcher that has not taken over yet
 #     kept        an older server under a launcher. It ends by itself.
 #     SUPERSEDED  an older server or launcher under the same session. A newer one replaced it.
 #     NO-PARENT   its parent process no longer exists
@@ -114,6 +120,8 @@
 # Reports only; never gates. Always exits 0.
 
 set -uo pipefail
+
+. "$(dirname "${BASH_SOURCE[0]}")/launcher-rule.sh" || exit 0
 
 # The whole partition, in one place. Sourced by both the live loop and `--classify`, so a
 # test that drives the flag is driving production and not a re-implementation of it.
@@ -171,28 +179,40 @@ start_ticks() {
 
 # The CONN axis, over the whole population at once, because "superseded" is a property of
 # a server RELATIVE to its siblings and no per-process test can see it. Reads
-# `pid|ppid|start|kind|parent` lines; prints `pid|CONN` in input order.
+# `pid|ppid|start|kind|parent|age` lines; prints `pid|CONN` in input order.
 mark_superseded() {
-    awk -F'|' '
-        { pid[NR] = $1; pp[NR] = $2; st[NR] = $3 + 0; kd[NR] = $4; par[NR] = $5 }
+    awk -F'|' -v late="$LAUNCHER_CHANGE_SECS" '
+        { pid[NR] = $1; pp[NR] = $2; st[NR] = $3 + 0; kd[NR] = $4; par[NR] = $5; age[NR] = $6 + 0 }
         $4 != "mux" { row[$1] = NR }
         END {
             # A launcher is the codescout process above a launched server.
             for (i = 1; i <= NR; i++)
                 if (kd[i] == "launched" && pp[i] in row) launcher[pp[i]] = 1
-            # A session talks to its newest server or launcher, a launcher to its newest server.
+            # A session talks to its newest server or launcher. Of a launcher note its newest
+            # server and the one before it.
             for (i = 1; i <= NR; i++) {
                 if (kd[i] != "mux" && par[i] == "session" && (!(pp[i] in newest) || st[i] > newest[pp[i]]))
                     newest[pp[i]] = st[i]
-                if (kd[i] == "launched" && pp[i] in launcher && (!(pp[i] in young) || st[i] > young[pp[i]]))
-                    young[pp[i]] = st[i]
+                if (kd[i] == "launched" && pp[i] in launcher) {
+                    p = pp[i]
+                    if (!(p in young) || st[i] > st[young[p]]) {
+                        if (p in young) before[p] = young[p]
+                        young[p] = i
+                    } else if (!(p in before) || st[i] > st[before[p]])
+                        before[p] = i
+                }
             }
+            # Which one a launcher serves with: scripts/launcher-rule.sh has the rule.
+            for (p in young)
+                served[p] = (p in before) && age[young[p]] > late ? before[p] : young[p]
             for (i = 1; i <= NR; i++) {
                 c = "-"
                 if (kd[i] == "launched" && pp[i] in launcher) {
                     up = row[pp[i]]
-                    if (st[i] < young[pp[i]]) c = "kept"
-                    else if (par[up] == "session") c = st[up] < newest[pp[up]] ? "kept" : "launched"
+                    if (par[up] == "session" && st[up] < newest[pp[up]]) c = "kept"
+                    else if (st[i] < st[served[pp[i]]]) c = "kept"
+                    else if (st[i] > st[served[pp[i]]]) c = "waiting"
+                    else if (par[up] == "session") c = "launched"
                 } else if (kd[i] != "mux") {
                     if (par[i] == "gone") c = "NO-PARENT"
                     else if (par[i] == "session" && st[i] < newest[pp[i]]) c = "SUPERSEDED"
@@ -234,7 +254,8 @@ sessions_report() {
                         (me[i] == "self" ? "   <-- you: /mcp here too" : "")
             }
             if (m > 0) {
-                printf "FLEET: %d Claude Code session(s) on a replaced binary, each takes the release by itself, no /mcp:\n", m
+                printf "FLEET: %d Claude Code session(s) on a replaced binary, each takes the release by itself, no /mcp,\n", m
+                print "once the build is marked (scripts/rb.sh marks it; after another build: scripts/rb.sh --mark):"
                 for (i = 1; i <= m; i++)
                     printf "    %-9s %s/%s.sock  launched in %s%s\n", asess[i], sockdir, asess[i], acwd[i],
                         (ame[i] == "self" ? "   <-- you" : "")
@@ -292,6 +313,59 @@ remedy() {
     fi
 }
 
+# The table, its counts and the remedy. Reads `age|pid|ppid|kind|flag|conn|started` lines, in
+# the order to print them: KIND is `server`, `launcher` or `mux`, CONN as mark_superseded gave it.
+#
+# A superseded server is counted out of the SERVERS remedy even when it is stale: telling
+# its session to /mcp is the one instruction that cannot help it. A server under a launcher
+# is counted out too, as is one that waits to take over, and one kept by a launcher is counted
+# apart: it ends by itself.
+table_report() {
+    local e pid pp kd fl conn st stale note
+    local superseded=0 stale_live=0 by_itself=0 kept=0
+    local n_server=0 stale_server=0 n_mux=0 stale_mux=0 n_launcher=0 stale_launcher=0
+
+    printf '%-10s %-9s %-9s %-8s %-8s %-11s %s\n' AGE_SEC PID PPID KIND STATUS CONN STARTED
+    while IFS='|' read -r e pid pp kd fl conn st; do
+        [ -n "${pid:-}" ] || continue
+        stale=0
+        [ "$fl" = STALE ] && stale=1
+        note=""
+        [ "$conn" = SUPERSEDED ] && superseded=$((superseded + 1))
+        if [ "$kd" = mux ]; then
+            n_mux=$((n_mux + 1)) stale_mux=$((stale_mux + stale))
+        elif [ "$kd" = launcher ]; then
+            n_launcher=$((n_launcher + 1)) stale_launcher=$((stale_launcher + stale))
+            [ "$stale" -eq 0 ] || [ "$conn" = SUPERSEDED ] || note="launcher, no action"
+        elif [ "$conn" = kept ]; then
+            kept=$((kept + 1))
+            fl=- note="old server, no action"
+        else
+            n_server=$((n_server + 1)) stale_server=$((stale_server + stale))
+            if [ "$conn" = waiting ]; then
+                note="waits for the change, no action"
+            elif [ "$stale" -eq 1 ] && [ "$conn" = launched ]; then
+                by_itself=$((by_itself + 1))
+                note="takes the release by itself"
+            elif [ "$conn" != SUPERSEDED ]; then
+                stale_live=$((stale_live + stale))
+            fi
+        fi
+        printf '%-10s %-9s %-9s %-8s %-8s %-11s %s%s\n' "$e" "$pid" "$pp" "$kd" "$fl" "$conn" "$st" "${note:+  <- $note}"
+    done
+
+    echo
+    # One line per population, and no combined figure. A `total=` here would be the exact
+    # mixed unit this script was fixed to stop printing.
+    printf 'servers=%-4s stale=%-4s current=%-4s superseded=%s\n' \
+        "$n_server" "$stale_server" "$((n_server - stale_server))" "$superseded"
+    printf 'muxes=%-6s stale=%-4s current=%s\n'   "$n_mux"    "$stale_mux"    "$((n_mux - stale_mux))"
+    printf 'launchers=%-2s stale=%-4s current=%-4s old_servers_kept=%s\n' \
+        "$n_launcher" "$stale_launcher" "$((n_launcher - stale_launcher))" "$kept"
+
+    remedy "$stale_live" "$stale_mux" "$superseded" "$by_itself"
+}
+
 case "${1-}" in
     --classify)
         while IFS= read -r line; do kind_of_cmdline "$line"; done
@@ -307,6 +381,10 @@ case "${1-}" in
         ;;
     --sessions-report)
         sessions_report
+        exit 0
+        ;;
+    --table-report)
+        table_report
         exit 0
         ;;
 esac
@@ -340,7 +418,7 @@ for p in $(pgrep -x codescout 2>/dev/null); do
         conn_kind=launched
         LAUNCHED_UNDER[${ppid:-0}]=1
     fi
-    conn_in="${conn_in}${p}|${ppid}|$(start_ticks "$p")|${conn_kind}|$(parent_kind "${ppid:-0}")"$'\n'
+    conn_in="${conn_in}${p}|${ppid}|$(start_ticks "$p")|${conn_kind}|$(parent_kind "${ppid:-0}")|${etimes:-0}"$'\n'
 done
 
 # A launcher is the codescout process above a launched server.
@@ -367,49 +445,9 @@ if [ "$mode" = sessions ]; then
     exit 0
 fi
 
-# A superseded server is counted out of the SERVERS remedy even when it is stale: telling
-# its session to /mcp is the one instruction that cannot help it. A server under a launcher
-# is counted out too, and one kept by a launcher is counted apart: it ends by itself.
-superseded=0 stale_live=0 by_itself=0 kept=0
-n_server=0 stale_server=0 n_mux=0 stale_mux=0 n_launcher=0 stale_launcher=0
-
-printf '%-10s %-9s %-9s %-8s %-8s %-11s %s\n' AGE_SEC PID PPID KIND STATUS CONN STARTED
 while IFS='|' read -r e pid pp kd fl st; do
     [ -n "${pid:-}" ] || continue
-    conn=${CONN[$pid]:-?}
-    stale=0
-    [ "$fl" = STALE ] && stale=1
-    note=""
-    [ "$conn" = SUPERSEDED ] && superseded=$((superseded + 1))
-    if [ "$kd" = mux ]; then
-        n_mux=$((n_mux + 1)) stale_mux=$((stale_mux + stale))
-    elif [ -n "${IS_LAUNCHER[$pid]:-}" ]; then
-        kd=launcher
-        n_launcher=$((n_launcher + 1)) stale_launcher=$((stale_launcher + stale))
-        [ "$stale" -eq 0 ] || [ "$conn" = SUPERSEDED ] || note="launcher, no action"
-    elif [ "$conn" = kept ]; then
-        kept=$((kept + 1))
-        fl=- note="old server, no action"
-    else
-        n_server=$((n_server + 1)) stale_server=$((stale_server + stale))
-        if [ "$stale" -eq 1 ] && [ "$conn" = launched ]; then
-            by_itself=$((by_itself + 1))
-            note="takes the release by itself"
-        elif [ "$conn" != SUPERSEDED ]; then
-            stale_live=$((stale_live + stale))
-        fi
-    fi
-    printf '%-10s %-9s %-9s %-8s %-8s %-11s %s%s\n' "$e" "$pid" "$pp" "$kd" "$fl" "$conn" "$st" "${note:+  <- $note}"
-done < <(printf '%s' "$rows" | sort -n -t'|' -k1)
-
-echo
-# One line per population, and no combined figure. A `total=` here would be the exact
-# mixed unit this script was fixed to stop printing.
-printf 'servers=%-4s stale=%-4s current=%-4s superseded=%s\n' \
-    "$n_server" "$stale_server" "$((n_server - stale_server))" "$superseded"
-printf 'muxes=%-6s stale=%-4s current=%s\n'   "$n_mux"    "$stale_mux"    "$((n_mux - stale_mux))"
-printf 'launchers=%-2s stale=%-4s current=%-4s old_servers_kept=%s\n' \
-    "$n_launcher" "$stale_launcher" "$((n_launcher - stale_launcher))" "$kept"
-
-remedy "$stale_live" "$stale_mux" "$superseded" "$by_itself"
+    [ -z "${IS_LAUNCHER[$pid]:-}" ] || kd=launcher
+    printf '%s|%s|%s|%s|%s|%s|%s\n' "$e" "$pid" "$pp" "$kd" "$fl" "${CONN[$pid]:-?}" "$st"
+done < <(printf '%s' "$rows" | sort -n -t'|' -k1) | table_report
 exit 0

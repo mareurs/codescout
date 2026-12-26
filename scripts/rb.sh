@@ -176,8 +176,11 @@ release_built() {
     local top built
     top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
     built="${CARGO_TARGET_DIR:-$top/target}/release/codescout"
-    [ -f "$built" ] || return 0
     echo >&2
+    if [ ! -f "$built" ]; then
+        echo "rb.sh: not marked: no build at $built. When the new build is at $_rb_installed, run: $_rb_here/rb.sh --mark" >&2
+        return 0
+    fi
     if [ ! "$built" -ef "$_rb_installed" ]; then
         echo "rb.sh: not marked: $built is not the installed codescout. After you copy it to $_rb_installed, run: $_rb_here/rb.sh --mark" >&2
         return 0

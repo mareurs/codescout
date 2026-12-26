@@ -198,16 +198,18 @@ echo "== a session whose server runs under a launcher =="
 # then a launcher, and the server is the launcher's newest child with `--launched-by`; an older one
 # is kept for a while after a swap. The whole script runs, over a socket in a temp folder.
 # fleet DIR: a stand-in session (a subshell), its launcher and two servers, copies of bash under
-# DIR. Waits until they run, and gives the session a socket in DIR/socks.
+# DIR: l/ for the launcher, o/ for the older server, s/ for the newer. Waits until they run, and
+# gives the session a socket in DIR/socks.
 fleet() {
     local d="$1"
-    mkdir -p "$d/l" "$d/s" "$d/socks"
+    mkdir -p "$d/l" "$d/o" "$d/s" "$d/socks"
     cp "$BASH_BIN" "$d/l/codescout"
+    cp "$BASH_BIN" "$d/o/codescout"
     cp "$BASH_BIN" "$d/s/codescout"
     printf 'read -t 300 <>"%s"\n' "$T/hold" > "$d/server.sh"
     # The flag comes from the environment, so that the launcher's own command line does not hold it.
     cat > "$d/launcher.sh" <<EOF
-"$d/s/codescout" "$d/server.sh" "\$FLAG" "\$\$" & echo \$! > "$d/old"
+"$d/o/codescout" "$d/server.sh" "\$FLAG" "\$\$" & echo \$! > "$d/old"
 sleep 0.05
 "$d/s/codescout" "$d/server.sh" "\$FLAG" "\$\$" & echo \$! > "$d/new"
 wait
@@ -235,6 +237,15 @@ fleet "$T/launch"
 rm "$T/launch/l/codescout"
 eq "the row reads the server, and names a replaced launcher as needing nothing" \
    "cs current (launcher, no action)" "$(cs "$T/launch")"
+
+# The older server runs a replaced binary and the newer one does not, so the row tells which of
+# the two it read. A newest server older than the limit has not taken over.
+fleet "$T/wait"
+rm "$T/wait/o/codescout"
+eq "under the limit the newest server is the one talked to" "cs current" "$(cs "$T/wait")"
+sleep 2
+eq "past the limit the older server is the one talked to" \
+   "cs REPLACED, takes the release by itself" "$(CODESCOUT_LAUNCHER_CHANGE_SECS=0 cs "$T/wait")"
 
 echo
 echo "passed=$PASS failed=$FAIL"

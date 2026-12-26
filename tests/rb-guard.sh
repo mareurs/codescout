@@ -198,13 +198,15 @@ has "says the question has no answer"  "$OUT" "has no answer here"
 hasnt "and does not call it a refusal" "$OUT" "REFUSING"
 
 echo
-echo "== not a git checkout at all: BUILDS, silently =="
+echo "== not a git checkout at all: BUILDS, with nothing to say of origin =="
 new_pair
 mkdir -p "$WORK/plain"
 run "$WORK/plain"
 eq  "allowed"                          "$EC" 0
 eq  "the build command ran"            "$(built)" yes
-eq  "and is completely silent"         "$OUT" ""
+# This build leaves no file, so the release step says that nothing was marked, and no more.
+eq  "one line only, about the mark"    "$(printf '%s\n' "$OUT" | grep . | grep -v 'rb.sh: not marked: no build at ')" ""
+eq  "and that line is there"           "$(printf '%s\n' "$OUT" | grep -c 'rb.sh: not marked: no build at ')" 1
 
 echo
 echo "== arguments reach the build command =="
@@ -409,7 +411,9 @@ eq  "a build in another target folder is not marked" "$(released)" ""
 rm "$WORK/clone/target/release/codescout"
 release_run
 eq  "no built file: nothing marked"          "$(released)" ""
-hasnt "and nothing said about a mark"        "$OUT" "mark"
+eq  "and one line says so, with the command for after" \
+    "$(printf '%s\n' "$OUT" | grep -F 'mark')" \
+    "rb.sh: not marked: no build at $WORK/clone/target/release/codescout. When the new build is at $HOME/.cargo/bin/codescout, run: $(dirname "$GUARD")/rb.sh --mark"
 
 echo
 echo "== --mark only marks =="

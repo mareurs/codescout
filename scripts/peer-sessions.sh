@@ -50,9 +50,12 @@
 #   ./scripts/peer-sessions.sh .          # only sessions whose cwd is HERE
 #   ./scripts/peer-sessions.sh /some/repo # only sessions in that tree
 #
-# TEST SEAM
-#   CODESCOUT_CC_SOCKS_DIR  the folder of the session sockets, for tests/peer-sessions.sh
+# TEST SEAMS, for tests/peer-sessions.sh
+#   CODESCOUT_CC_SOCKS_DIR  the folder of the session sockets
+#   CODESCOUT_LAUNCHER_CHANGE_SECS  see scripts/launcher-rule.sh
 set -euo pipefail
+
+. "$(dirname "${BASH_SOURCE[0]}")/launcher-rule.sh"
 
 SOCK_DIR="${CODESCOUT_CC_SOCKS_DIR:-/run/user/$(id -u)/cc-socks}"
 FILTER="${1:-}"
@@ -178,7 +181,7 @@ proc_state() {
 # a leaked stale server with a longer pid masked a current one, and the row read
 # `cs REPLACED` for a session whose live server was fine. The older ones are counted and
 # shown as `+N superseded`; `scripts/stale-servers.sh` lists them by pid.
-declare -A CS_OF_SESSION CS_START CS_EXTRA
+declare -A CS_OF_SESSION CS_START CS_EXTRA CS_BEFORE CS_BEFORE_START
 scan_cs_children() {
 for _stat in /proc/[0-9]*/stat; do
     _cp=${_stat#/proc/}; _cp=${_cp%/stat}
@@ -191,7 +194,15 @@ for _stat in /proc/[0-9]*/stat; do
     [ -n "${_cpp:-}" ] && [ -n "${_cst:-}" ] || continue
     if [ -n "${CS_OF_SESSION[$_cpp]:-}" ]; then
         CS_EXTRA[$_cpp]=$(( ${CS_EXTRA[$_cpp]:-0} + 1 ))
-        [ "$_cst" -gt "${CS_START[$_cpp]}" ] || continue
+        if [ "$_cst" -le "${CS_START[$_cpp]}" ]; then
+            if [ "$_cst" -gt "${CS_BEFORE_START[$_cpp]:-0}" ]; then
+                CS_BEFORE[$_cpp]=$_cp
+                CS_BEFORE_START[$_cpp]=$_cst
+            fi
+            continue
+        fi
+        CS_BEFORE[$_cpp]=${CS_OF_SESSION[$_cpp]}
+        CS_BEFORE_START[$_cpp]=${CS_START[$_cpp]}
     fi
     CS_OF_SESSION[$_cpp]=$_cp
     CS_START[$_cpp]=$_cst
@@ -271,11 +282,15 @@ for sock in "$SOCK_DIR"/*.sock; do
     [ "$cc_st" = "current" ] && cc_show="cc $cc_ver" || cc_show="cc $cc_ver $cc_st"
     cs_pid="${CS_OF_SESSION[$pid]:-}"
     # Under a launcher the session's codescout child is the launcher, and the server it talks to
-    # is the launcher's newest child. An older one is kept there for a while after a swap.
+    # is one of the launcher's children: scripts/launcher-rule.sh has the rule.
     launcher=""
     if [ -n "$cs_pid" ] && [ -n "${CS_OF_SESSION[$cs_pid]:-}" ] && is_launched "${CS_OF_SESSION[$cs_pid]}"; then
         launcher=$cs_pid
-        cs_pid=${CS_OF_SESSION[$cs_pid]}
+        cs_pid=${CS_OF_SESSION[$launcher]}
+        if [ -n "${CS_BEFORE[$launcher]:-}" ]; then
+            _age=$(ps -o etimes= -p "$cs_pid" 2>/dev/null | tr -d ' ') || _age=""
+            [ "${_age:-0}" -le "$LAUNCHER_CHANGE_SECS" ] || cs_pid=${CS_BEFORE[$launcher]}
+        fi
     fi
     if [ -n "$cs_pid" ]; then
         cs_show="cs $(binary_state "$cs_pid")"

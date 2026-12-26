@@ -220,6 +220,23 @@ eq "and a plain server beside a newer launcher is SUPERSEDED" \
 eq "a launched server whose launcher is gone is NO-PARENT" "97|NO-PARENT" \
    "$(conn '97|999999|100|launched|gone')"
 
+# A new server that has not taken over waits with no time limit, and the older one answers. A
+# launcher ends its old server 60 s after a change, so beside an older one a newest server of
+# more than 90 s has not taken over. The sixth field is the age in seconds.
+eq "an older server beside a newest one of 91 s is the one talked to" \
+   "80|launcher 81|waiting 82|launched" \
+   "$(conn '80|500|100|server|session|900' '81|80|200|launched|other|91' '82|80|110|launched|other|800')"
+eq "at 90 s the newest one is still the one talked to" \
+   "80|launcher 81|launched 82|kept" \
+   "$(conn '80|500|100|server|session|900' '81|80|200|launched|other|90' '82|80|110|launched|other|800')"
+eq "an old server with no older one beside it is the one talked to" "80|launcher 81|launched" \
+   "$(conn '80|500|100|server|session|9000' '81|80|200|launched|other|8000')"
+eq "of two older ones the newer is talked to" "80|launcher 83|kept 81|waiting 82|launched" \
+   "$(conn '80|500|50|server|session|900' '83|80|100|launched|other|800' '81|80|300|launched|other|91' '82|80|200|launched|other|500')"
+eq "under a parent that is no session the newest one still waits" \
+   "80|launcher 81|waiting 82|-" \
+   "$(conn '80|500|100|server|other|900' '81|80|200|launched|other|91' '82|80|110|launched|other|800')"
+
 BY_ITSELF="$(bash "$SRC" --remedy 0 0 0 2)"
 eq "stale servers under a launcher take the release by itself" "yes" "$(has 'takes the release by itself' "$BY_ITSELF")"
 eq "and are not sent to reconnect"              "no"  "$(has 'Reconnect those sessions' "$BY_ITSELF")"
@@ -230,6 +247,8 @@ eq "only the session without a launcher is told to type /mcp" "yes" \
    "$(has 'FLEET: 1 Claude Code session(s) still talk' "$F5")"
 eq "the other stale one takes the release by itself" "yes" \
    "$(has 'FLEET: 1 Claude Code session(s) on a replaced binary, each takes the release by itself' "$F5")"
+eq "and the line says on what condition" "yes" \
+   "$(has 'once the build is marked (scripts/rb.sh marks it; after another build: scripts/rb.sh --mark)' "$F5")"
 eq "and is listed under that line, not under /mcp" "cc-socks/501.sock cc-socks/500.sock" \
    "$(printf '%s\n' "$F5" | grep -o 'cc-socks/50[0-9].sock' | tr '\n' ' ' | sed 's/ $//')"
 eq "a current server under a launcher is not listed" "no" "$(has '502.sock' "$F5")"
@@ -240,6 +259,34 @@ eq "the caller's own row is marked there too"  "yes" "$(has '503.sock  launched 
 eq "a kept old server alone lists nothing and counts nowhere" \
    "FLEET: no Claude Code session talks to a server on a replaced binary." \
    "$(fleet '55|504|server|STALE|kept|/w/e|-')"
+
+echo
+echo "== the table: what is counted, and who is told what =="
+# Driven through `--table-report`, the same table_report the live table pipes into. Lines are
+# `age|pid|ppid|kind|flag|conn|started`, with KIND and CONN already computed.
+table()   { printf '%s\n' "$@" | bash "$SRC" --table-report; }
+summary() { printf '%s\n' "$1" | grep -E '^(servers|muxes|launchers)=' | tr -s ' ' | tr '\n' ';'; }
+
+T1="$(table '100|80|500|launcher|STALE|launcher|x' '90|81|80|server|STALE|launched|x' '95|82|80|server|STALE|kept|x')"
+eq "a stale launcher, its stale server and a kept old one are counted apart" \
+   "servers=1 stale=1 current=0 superseded=0;muxes=0 stale=0 current=0;launchers=1 stale=1 current=0 old_servers_kept=1;" \
+   "$(summary "$T1")"
+eq "they are told that the release comes by itself" "yes" "$(has 'LAUNCHERS:' "$T1")"
+eq "and nobody is told to reconnect"            "no"  "$(has 'Reconnect those sessions' "$T1")"
+eq "nor that a server is superseded"            "no"  "$(has 'SUPERSEDED:' "$T1")"
+
+T2="$(table '100|10|500|server|STALE|live|x' '90|11|501|server|current|live|x' '80|12|11|mux|STALE|-|x')"
+eq "a plain stale server is counted"            \
+   "servers=2 stale=1 current=1 superseded=0;muxes=1 stale=1 current=0;launchers=0 stale=0 current=0 old_servers_kept=0;" \
+   "$(summary "$T2")"
+eq "and its session is told to reconnect"       "yes" "$(has 'Reconnect those sessions' "$T2")"
+eq "with no word of a launcher"                 "no"  "$(has 'LAUNCHERS:' "$T2")"
+
+T3="$(table '100|80|500|launcher|current|launcher|x' '99|81|80|server|STALE|waiting|x' '200|82|80|server|current|launched|x')"
+eq "a server that waits for the change is counted as a server" \
+   "servers=2 stale=1 current=1 superseded=0;muxes=0 stale=0 current=0;launchers=1 stale=0 current=1 old_servers_kept=0;" \
+   "$(summary "$T3")"
+eq "and needs no action"                        "no no" "$(has 'SERVERS:' "$T3") $(has 'LAUNCHERS:' "$T3")"
 
 echo
 echo "== the live loop, over a session with a launcher =="
@@ -285,7 +332,13 @@ eq "its newest server is the one talked to"     "server STALE launched"   "$(row
 eq "and takes the release by itself"            "takes the release by itself" "$(note "$NEW")"
 eq "the older one is not stale, superseded or to be killed" "server - kept" "$(row "$OLD")"
 eq "and needs no action either"                 "old server, no action"   "$(note "$OLD")"
-eq "launchers are counted under their own name" "yes" "$(has 'launchers=' "$TABLE")"
+
+# The same processes, with the limit set below their age: the live loop passes each age on.
+sleep 2
+TABLE="$(CODESCOUT_CC_SOCKS_DIR="$T/socks" CODESCOUT_LAUNCHER_CHANGE_SECS=0 bash "$SRC")"
+eq "past the limit the older server is the one talked to" "server STALE launched" "$(row "$OLD")"
+eq "and the newer one waits"                    "server STALE waiting" "$(row "$NEW")"
+eq "and needs no action"                        "waits for the change, no action" "$(note "$NEW")"
 
 SESSIONS="$(CODESCOUT_CC_SOCKS_DIR="$T/socks" bash "$SRC" --sessions)"
 eq "the fleet names the session, not the launcher, as taking it" "yes" \

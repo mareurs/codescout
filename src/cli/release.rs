@@ -65,7 +65,7 @@ pub fn run(args: ReleaseArgs) -> anyhow::Result<()> {
             let session = session_of(session, std::env::var("CLAUDE_CODE_SESSION_ID").ok())?;
             let dir = rendezvous::default_servers_dir().context(NO_LAUNCHER)?;
             take(&dir, &session)?;
-            println!("this session takes the release after this call");
+            println!("told this session's launcher: it changes the server if the marked build is not the running one");
             Ok(())
         }
     }
