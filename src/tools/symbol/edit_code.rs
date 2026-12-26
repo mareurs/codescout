@@ -2389,4 +2389,115 @@ mod checked_rebase_tests {
         assert_eq!(rebased, body);
         assert_eq!(note, None);
     }
+
+    // mutation: revert decorator/attribute skipping in `first_code_base` — `shift_source`
+    // returns `Some("")`, `checked_rebase` double-indents `run(` / `fn run(` and flags a false
+    // unit conflict when a col-0 multi-line decorator has space-indented args in a tab file.
+    #[test]
+    fn checked_rebase_preserves_indented_declarations_under_col0_decorators_and_attributes() {
+        let ts_lines = [
+            "class Svc {",
+            "  @Get()",
+            "  run(x: number): number {",
+            "    return x;",
+            "  }",
+            "}",
+        ];
+        let ts_target = anchor_indent(&ts_lines, 2);
+        let ts_body = "@Get()\n  run(x: number): number {\n    return x + 1;\n  }";
+        let (rebased, note) =
+            checked_rebase(ts_body, &ts_target, true, "replace", "Svc/run", &ts_lines)
+                .expect("col-0 decorator above indented TS method must not fail");
+        assert_eq!(rebased, ts_body);
+        assert_eq!(note, None);
+
+        // Tab-indented TS file with col-0 multi-line decorator carrying space-indented args.
+        let tab_ts_lines = [
+            "class Svc {",
+            "\t@Component({",
+            "\t\tselector: 'app',",
+            "\t})",
+            "\trun() {",
+            "\t\treturn 1;",
+            "\t}",
+            "}",
+        ];
+        let tab_target = anchor_indent(&tab_ts_lines, 4);
+        let tab_body = "@Component({\n  selector: 'app',\n})\n\trun() {\n\t\treturn 2;\n\t}";
+        let (rebased_tab, note_tab) = checked_rebase(
+            tab_body,
+            &tab_target,
+            true,
+            "replace",
+            "Svc/run",
+            &tab_ts_lines,
+        )
+        .expect("tab-indented method under col-0 multi-line decorator must not fail");
+        assert_eq!(rebased_tab, tab_body);
+        assert_eq!(note_tab, None);
+
+        // Rust impl method with col-0 multi-line attribute above an indented `fn`.
+        let rs_lines = [
+            "impl Svc {",
+            "    #[inline]",
+            "    fn run(&self) -> i32 {",
+            "        1",
+            "    }",
+            "}",
+        ];
+        let rs_target = anchor_indent(&rs_lines, 2);
+        let rs_body = "#[allow(\n    dead_code,\n)]\n    fn run(&self) -> i32 {\n        2\n    }";
+        let (rebased_rs, note_rs) =
+            checked_rebase(rs_body, &rs_target, true, "replace", "Svc/run", &rs_lines)
+                .expect("col-0 Rust attribute above indented fn must not fail");
+        assert_eq!(rebased_rs, rs_body);
+        assert_eq!(note_rs, None);
+    }
+
+    // mutation: skip inline attributes/decorators in `first_code_base` — `first_code_base` would
+    // jump past the col-0 declaration line to the indented body line and skip rebasing.
+    #[test]
+    fn checked_rebase_still_shifts_inline_attribute_and_decorator_declarations_at_col0() {
+        let rs_lines = [
+            "impl Svc {",
+            "    #[inline] fn run(&self) -> i32 {",
+            "        1",
+            "    }",
+            "}",
+        ];
+        let rs_target = anchor_indent(&rs_lines, 1);
+        let rs_body = "#[inline] fn run(&self) -> i32 {\n    2\n}";
+        let (rebased_rs, note_rs) =
+            checked_rebase(rs_body, &rs_target, true, "replace", "Svc/run", &rs_lines)
+                .expect("inline col-0 Rust attribute + fn must rebase");
+        assert_eq!(
+            rebased_rs,
+            "    #[inline] fn run(&self) -> i32 {\n        2\n    }"
+        );
+        assert_eq!(note_rs, None);
+
+        let java_lines = [
+            "class Svc {",
+            "    @Override public void run() {",
+            "        work();",
+            "    }",
+            "}",
+        ];
+        let java_target = anchor_indent(&java_lines, 1);
+        let java_body = "@Override public void run() {\n    work();\n}";
+        let (rebased_java, note_java) = checked_rebase(
+            java_body,
+            &java_target,
+            true,
+            "replace",
+            "Svc/run",
+            &java_lines,
+        )
+        .expect("inline col-0 Java annotation + method must rebase");
+        assert_eq!(
+            rebased_java,
+            "    @Override public void run() {\n        work();\n    }"
+        );
+        assert_eq!(note_java, None);
+    }
 }
