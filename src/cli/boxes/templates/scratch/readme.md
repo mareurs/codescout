@@ -27,7 +27,7 @@ Notes of one agent session, outside git. Nothing here is committed. While the se
 - `note`: a fact or a measurement you need later in this session.
 - `todo`: work you will do or hand over.
 - `question`: something to settle; close it with the answer, or `promote` files it in the root ledger `runtime/runtime` for whoever must answer.
-- `ruling`: a decision; `promote` files it in the root ledger `runtime/runtime`, as a `decision` where that ledger declares no `ruling`.
+- `ruling`: a decision; close it `done` if it ends with this session; otherwise `promote`, or the next root view after the session ends, files it in the root ledger `runtime/runtime` as an open decision.
 - `plan`: the steps of this session; close `done` or `dropped`; a plan left open is not shown to later sessions.
 - `friction`: a call cost you a turn or a codescout surface misled you; `promote` files it in `frictions`.
 - `residual`: work you leave undone; `promote` files it in `residuals`.
