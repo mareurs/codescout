@@ -362,5 +362,12 @@ eq "and no combined total is printed"           "no"  "$(has 'total=' "$LIVE")"
 eq "it reports and never gates"                 "0"   "$(bash "$SRC" >/dev/null 2>&1; echo $?)"
 
 echo
+echo "== called through a link from another folder =="
+mkdir "$T/elsewhere"
+ln -s "$SRC" "$T/elsewhere/stale-servers"
+eq "the script finds the file that it sources" "server" \
+   "$(printf '%s\n' "$SRV_CMD" | bash "$T/elsewhere/stale-servers" --classify 2>&1)"
+
+echo
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = "0" ]

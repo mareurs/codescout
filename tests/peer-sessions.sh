@@ -248,5 +248,13 @@ eq "past the limit the older server is the one talked to" \
    "cs REPLACED, takes the release by itself" "$(CODESCOUT_LAUNCHER_CHANGE_SECS=0 cs "$T/wait")"
 
 echo
+echo "== called through a link from another folder =="
+mkdir "$T/elsewhere"
+ln -s "$SRC" "$T/elsewhere/peer-sessions"
+eq "the script finds the file that it sources" \
+   "no socket directory at $T/no-socks — no Claude Code sessions registered" \
+   "$(CODESCOUT_CC_SOCKS_DIR="$T/no-socks" bash "$T/elsewhere/peer-sessions" 2>&1)"
+
+echo
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = "0" ]

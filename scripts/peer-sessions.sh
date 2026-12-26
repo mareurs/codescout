@@ -55,7 +55,7 @@
 #   CODESCOUT_LAUNCHER_CHANGE_SECS  see scripts/launcher-rule.sh
 set -euo pipefail
 
-. "$(dirname "${BASH_SOURCE[0]}")/launcher-rule.sh"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/launcher-rule.sh"
 
 SOCK_DIR="${CODESCOUT_CC_SOCKS_DIR:-/run/user/$(id -u)/cc-socks}"
 FILTER="${1:-}"

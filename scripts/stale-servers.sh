@@ -121,7 +121,7 @@
 
 set -uo pipefail
 
-. "$(dirname "${BASH_SOURCE[0]}")/launcher-rule.sh" || exit 0
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/launcher-rule.sh" || exit 0
 
 # The whole partition, in one place. Sourced by both the live loop and `--classify`, so a
 # test that drives the flag is driving production and not a re-implementation of it.
