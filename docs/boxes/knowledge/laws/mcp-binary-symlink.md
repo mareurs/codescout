@@ -4,7 +4,7 @@ status: in-force
 title: MCP Binary Symlink
 anchors:
 - scripts/rb.sh sha256:8fea85aa06574ffa20431a492733d0fd45243d280299ffb431570931c8327ef5
-- scripts/stale-servers.sh sha256:5ca12c1fb4eeea180140d8eb74ec439202e1e2a8a61be10c2949107e0d36d70a
+- scripts/stale-servers.sh sha256:f7fc8a371a99ad23e904b4d9ad847ed4bfb41e53de09176c72ae9d555af17661
 created: 2026-11-23
 entry_kind: gotcha
 log:
