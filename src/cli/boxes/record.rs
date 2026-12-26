@@ -71,6 +71,16 @@ impl Recorder {
         }
     }
 
+    /// Whether [`record_or_commit`] commits a new file of a box with `commit` at once: a batched box
+    /// does when no session would flush it.
+    pub(super) fn commits_at_once(&self, commit: CommitMode) -> bool {
+        match commit {
+            CommitMode::NewEntries => true,
+            CommitMode::Batched => self.session.is_none(),
+            CommitMode::Never => false,
+        }
+    }
+
     /// Record a repo-relative path that this call wrote. Normalizes `\` to `/` and strips a
     /// leading `./`, ignores empty, NUL-containing, absolute, Windows-drive, or `../` paths, and
     /// deduplicates while preserving insertion order.

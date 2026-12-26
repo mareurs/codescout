@@ -76,7 +76,7 @@ fn ignored_lines(root: &Path, paths: &[String]) -> Vec<String> {
 }
 
 /// Whether git ignores `path` (relative to `root`).
-fn is_ignored(root: &Path, path: &str) -> bool {
+pub(super) fn is_ignored(root: &Path, path: &str) -> bool {
     git(root, &["check-ignore", "-q", "--", path]).is_some()
 }
 
@@ -89,7 +89,7 @@ fn under_ignored_folder(root: &Path, path: &str) -> bool {
 /// `add` is the line of [`commit_commands`] (`git add <paths>` or `git -C <root> add <paths>`): the
 /// same line with `-f`, which a path under an ignored folder needs. A plain `git add` of such a
 /// path exits 1 ("paths are ignored") and stages nothing.
-fn forced_add(add: &str, from_root: bool, root: &Path) -> String {
+pub(super) fn forced_add(add: &str, from_root: bool, root: &Path) -> String {
     let git = if from_root {
         "git".to_string()
     } else {

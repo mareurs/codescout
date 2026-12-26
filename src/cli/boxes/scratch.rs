@@ -11,6 +11,7 @@
 //! The session is [`Session::id`]; `--session <id>` on any verb but `add` addresses the box of another
 //! session (to close or promote what a finished session left).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -19,8 +20,9 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
 
+use super::commit;
 use super::liveness::Liveness;
-use super::new::ROOT_LEDGER;
+use super::new::{commit_commands, is_at_root, ROOT_LEDGER};
 use super::read::{self, resolve, rows};
 use super::record::Recorder;
 use super::templates;
@@ -38,6 +40,7 @@ use crate::librarian::lifecycle::resident::{self, EXPIRED_LOG};
 use crate::librarian::lifecycle::schema::{
     FieldType, StatusClass, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
 };
+use crate::librarian::lifecycle::tree::EntryNode;
 use crate::librarian::lifecycle::write::{
     change_status, new_entry, update_entry, EntryFile, NewEntry, UpdateSpec,
 };
@@ -72,13 +75,18 @@ const MAX_KEY_SUFFIX: u32 = 100;
 const NO_SESSION: &str = "no session id (CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID); a note for later sessions goes in a worklog: codescout box new worklog <box>/<collection> --title <t>";
 
 /// The target of a kind when `promote` is given no `--to`: a bare collection name, or the role of
-/// that name in `.codescout/box/roles.toml`; or an address (`question` goes to the root ledger,
-/// whose template declares it).
+/// that name in `.codescout/box/roles.toml`; or an address (`question` and `ruling` go to the root
+/// ledger; its template declares `question`, and takes a `ruling` as [`PROMOTE_KINDS`] says).
 const PROMOTE_TARGETS: &[(&str, &str)] = &[
     ("friction", "frictions"),
     ("residual", "residuals"),
     ("question", ROOT_LEDGER),
+    ("ruling", ROOT_LEDGER),
 ];
+
+/// The kind an entry is filed as in a target that does not declare the kind of the entry and
+/// declares this one ([`filed_kind`]): kind of the entry, kind in the target.
+const PROMOTE_KINDS: &[(&str, &str)] = &[("ruling", "decision")];
 
 /// A field the destination wants that `promote` fills when the destination declares it and the call
 /// gave none: kind, field, value.
@@ -95,7 +103,7 @@ const USAGE: &str = concat!(
     "  show <entry> [--full]\n",
     "  edit <entry> [--old T --new T]... [--title T] [--anchor TARGET]... [--unanchor TARGET]... [--rel R=K]... [--unrel R=K]... [--text body|old|new -]  update a live entry\n",
     "  close <entry> done|dropped [--text reason -]\n",
-    "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual and question have a default target; --<field> V goes to the destination\n",
+    "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual, question and ruling have a default target; a ruling goes as decision where the target declares that and no ruling; --<field> V goes to the destination\n",
     "  handoff --to <session> [--to-project <dir>] [--label <text>]  move the open entries, plans excepted, to that session's box\n",
     "  end             remove the box; every entry closed or promoted first\n",
     "  --session <id>  on any verb but add: the box of another session\n",
@@ -1731,14 +1739,28 @@ impl Scratch<'_> {
             Ok(fields) => fields,
             Err(refused) => return Ok(refused),
         };
+        let given = kind.as_deref();
+        let kind = match given {
+            Some(kind) => kind,
+            None => {
+                let targets = target_collections(place.root, &to).unwrap_or_default();
+                let kind = filed_kind(&targets, &found.kind);
+                if kind != found.kind {
+                    notes.push(format!(
+                        "filed as `{kind}`: {to} does not declare `{}`",
+                        found.kind
+                    ));
+                }
+                kind
+            }
+        };
         let out = self
-            .promote_entry(&found, &to, kind.as_deref(), &fields, place, Mover::Agent)
+            .promote_entry(&found, &to, kind, &fields, place, Mover::Agent)
             .await?;
         // A refusal carries no notes, as the target's own refusal never did; a target that does not
-        // declare the kind adds the call that files it.
+        // take the kind adds the call that files it.
         Ok(if out.code == 2 {
-            let kind = kind.as_deref().unwrap_or(&found.kind);
-            match kind_hint(place.root, &found.key, &to, kind) {
+            match kind_hint(place.root, &found, &to, given) {
                 Some(hint) => with_hint(out, &hint, self.json),
                 None => out,
             }
@@ -1798,13 +1820,14 @@ impl Scratch<'_> {
 
     /// The entry `found`, whole, filed in `to` through its own `add` with the fields of the
     /// destination (`fields`, and the defaults of [`PROMOTE_FIELDS`] for a declared field the call
-    /// did not give), and only then `promoted` here. `kind` overrides the kind of the entry. The
-    /// `**Promoted from:**` line names the root view that moved it, when `mover` is one.
+    /// did not give), and only then `promoted` here. `kind` is its kind in `to`: the `--kind` of the
+    /// call, or [`filed_kind`]. The `**Promoted from:**` line names the root view that moved it, when
+    /// `mover` is one.
     async fn promote_entry(
         &self,
         found: &Found,
         to: &str,
-        kind: Option<&str>,
+        kind: &str,
         fields: &[(String, String)],
         place: &Place<'_>,
         mover: Mover<'_>,
@@ -1819,12 +1842,11 @@ impl Scratch<'_> {
         } else {
             format!("{body}\n\n{from}\n")
         };
-        let kind = kind.map_or_else(|| found.kind.clone(), str::to_string);
         let mut add_args: Vec<String> = [
             "--title",
             &found.title,
             "--kind",
-            &kind,
+            kind,
             "--text",
             "body",
             "-",
@@ -2401,35 +2423,72 @@ fn target_collections(root: &Path, to: &str) -> Option<Vec<LoadedCollection>> {
     (!found.is_empty()).then_some(found)
 }
 
-/// The entry kinds the collections of `to` declare, in order and once each; `None` when `to` loads
-/// no collection.
-fn declared_kinds(root: &Path, to: &str) -> Option<Vec<String>> {
+/// The entry kinds that `targets` declare, in order and once each.
+fn kinds_of(targets: &[LoadedCollection]) -> Vec<String> {
     let mut kinds: Vec<String> = Vec::new();
-    for collection in target_collections(root, to)? {
+    for collection in targets {
         for kind in &collection.schema().entry_kinds {
             if !kinds.contains(kind) {
                 kinds.push(kind.clone());
             }
         }
     }
-    Some(kinds)
+    kinds
 }
 
-/// The line a refused `promote` of the scratch entry `key` gets when its target `to` declares
-/// kinds and `kind` is not one of them: the `--kind` form that files it there, and the default
-/// target of `kind` when that one declares it. `None` when the refusal has another cause.
-fn kind_hint(root: &Path, key: &str, to: &str, kind: &str) -> Option<String> {
-    let declared = declared_kinds(root, to)?;
-    if declared.is_empty() || declared.iter().any(|k| k == kind) {
-        return None;
+/// The kind an entry of `kind` is filed as in `targets` when the call gives no `--kind`: its own, or
+/// the one of [`PROMOTE_KINDS`] when they declare that one and not its own.
+fn filed_kind<'a>(targets: &[LoadedCollection], kind: &'a str) -> &'a str {
+    let Some((_, there)) = PROMOTE_KINDS.iter().find(|(from, _)| *from == kind) else {
+        return kind;
+    };
+    let kinds = kinds_of(targets);
+    let declares = |kind: &str| kinds.iter().any(|k| k == kind);
+    if !declares(kind) && declares(there) {
+        there
+    } else {
+        kind
     }
-    let mut line = format!(
-        "promote {key} --to {to} --kind {} files it there as that kind",
-        declared.join("|")
-    );
-    if let Ok(default) = target_of(root, kind, None) {
-        if declared_kinds(root, &default).is_some_and(|d| d.iter().any(|k| k == kind)) {
+}
+
+/// The line a refused `promote` of the scratch entry `found` gets when its target `to` does not take
+/// its kind, `given` with `--kind` or else [`filed_kind`]: the `--kind` form that files it there, or,
+/// for a mapped kind that several collections of `to` declare, the kind it was read as. A call with
+/// no `--kind` also reads the default target of the entry, when that one takes it. `None` when the
+/// refusal has another cause.
+fn kind_hint(root: &Path, found: &Found, to: &str, given: Option<&str>) -> Option<String> {
+    let targets = target_collections(root, to)?;
+    let kind = given.unwrap_or_else(|| filed_kind(&targets, &found.kind));
+    let takers = targets
+        .iter()
+        .filter(|c| c.schema().entry_kinds.iter().any(|k| k == kind))
+        .count();
+    let mut line = match takers {
+        0 => {
+            let declared = Some(kinds_of(&targets)).filter(|kinds| !kinds.is_empty())?;
+            format!(
+                "promote {} --to {to} --kind {} files it there as that kind",
+                found.key,
+                declared.join("|")
+            )
+        }
+        2.. if given.is_none() && kind != found.kind => format!(
+            "`{}` is read as `{kind}` here: give --to <box>/<collection>",
+            found.kind
+        ),
+        _ => return None,
+    };
+    if given.is_some() {
+        return Some(line);
+    }
+    if let Ok(default) = target_of(root, &found.kind, None) {
+        let targets = target_collections(root, &default).unwrap_or_default();
+        let there = filed_kind(&targets, &found.kind);
+        if kinds_of(&targets).iter().any(|k| k == there) {
             line.push_str(&format!("; with no --to it goes to {default}"));
+            if there != found.kind {
+                line.push_str(&format!(" as {there}"));
+            }
         }
     }
     Some(line)
@@ -2448,15 +2507,15 @@ fn with_hint(mut out: Outcome, hint: &str, json: bool) -> Outcome {
     out
 }
 
-/// The key of the entry of `targets` that holds the `**Promoted from:**` line of the scratch entry
+/// The entry of `targets` that holds the `**Promoted from:**` line of the scratch entry
 /// `found` of session `id`: the entry a run filed before it stopped. Only the entries with the title
 /// of `found` are read.
-fn filed_before(
+fn filed_before<'a>(
     root: &Path,
-    targets: &[LoadedCollection],
+    targets: &'a [LoadedCollection],
     found: &Found,
     id: &str,
-) -> Option<String> {
+) -> Option<&'a EntryNode> {
     targets
         .iter()
         .flat_map(|loaded| loaded.node().entries.iter())
@@ -2465,7 +2524,33 @@ fn filed_before(
             std::fs::read_to_string(root.join(&entry.rel_path))
                 .is_ok_and(|text| carries_promoted_from(&text, id, &found.key))
         })
-        .map(|entry| entry.key.to_string())
+}
+
+/// The files that an entry of `kind` waits for in scratch: a collection of `targets` that takes it
+/// commits a new entry at once, and git does not hold the readmes that the commit asks for
+/// ([`commit::missing_from_head`]). The entry would stay an uncommitted file while its source is
+/// closed. With `filed`, the entry a run filed there before, that file is asked for too. `Err` is the
+/// cause when git does not answer: the entry waits then too.
+fn not_in_git(
+    place: &Place<'_>,
+    targets: &[LoadedCollection],
+    kind: &str,
+    filed: Option<&EntryNode>,
+) -> Result<Vec<String>, &'static str> {
+    let mut files: Vec<String> = Vec::new();
+    for target in targets {
+        let dir = &target.node().dir;
+        let takes = match filed {
+            Some(entry) => entry.rel_path.starts_with(&format!("{dir}/")),
+            None => target.schema().entry_kinds.iter().any(|k| k == kind),
+        };
+        if takes && place.rec.commits_at_once(target.schema().commit) {
+            let file = filed.map(|entry| entry.rel_path.as_str());
+            let missing = commit::missing_from_head(place.root, dir, file);
+            files.extend(missing.map_err(|_| NO_GIT_ANSWER)?);
+        }
+    }
+    Ok(files)
 }
 
 /// The line for a promote whose target answered with exit 1 and a key: the entry is filed, and a
@@ -2605,9 +2690,9 @@ fn report_in(
         .collect()
 }
 
-/// The step of the root view that promotes the open `friction`, `residual` and `question` entries of the scratch
-/// boxes of the sessions that are gone, into the checkout of the call, before the view reads the
-/// boxes ([`promote_dead_in`], worded by [`promote_lines`]). Any other call gets no line.
+/// The step of the root view that promotes the open entries of a kind of [`PROMOTE_TARGETS`] in the
+/// scratch boxes of the sessions that are gone, into the checkout of the call, before the view reads
+/// the boxes ([`promote_dead_in`], worded by [`step_lines`]). Any other call gets no line.
 pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) -> Vec<String> {
     if !super::skeleton::is_bare_view(args) {
         return Vec::new();
@@ -2629,6 +2714,7 @@ pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) 
     let rec = Recorder::of(session);
     let all = promote_dead_in(
         &root,
+        cwd,
         &boxes_dir,
         session.id.as_deref(),
         &*liveness,
@@ -2637,7 +2723,7 @@ pub(super) async fn promote_dead(args: &BoxArgs, cwd: &Path, session: &Session) 
         SCRATCH_PROMOTE_BUDGET,
     )
     .await;
-    promote_lines(&all, super::wants_json(args))
+    step_lines(&root, cwd, &all, super::wants_json(args))
 }
 
 /// How long the promote step of the text root view may spend starting new promotions (read-only
@@ -2672,6 +2758,12 @@ async fn branch_cause(root: &Path, wait: Duration) -> Result<Option<&'static str
 /// The cause of an entry left open because the derived index of the checkout is not built.
 const INDEX_COLD: &str = "index cold";
 
+/// The cause of an entry left open because its target is not in git ([`not_in_git`]).
+const NOT_IN_GIT: &str = "target not in git";
+
+/// The cause of an entry left open because git did not say whether it holds the target.
+const NO_GIT_ANSWER: &str = "cannot ask git";
+
 /// What the promote step of the root view did with one scratch box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Promoted {
@@ -2680,6 +2772,8 @@ pub(super) struct Promoted {
     pub left: usize,
     /// Why the first entry left open stays open: a short fixed cause.
     pub cause: Option<String>,
+    /// The files that its entries left open wait for ([`not_in_git`]).
+    pub missing: Vec<String>,
 }
 
 impl Promoted {
@@ -2694,6 +2788,27 @@ impl Promoted {
         }
         line
     }
+}
+
+/// The lines of the promote step for the checkout `root`: [`promote_lines`], then the one command
+/// that commits every file the entries left open wait for. The command has its own line because a
+/// box shows its first cause only and the boxes are capped. It works from the folder `cwd`.
+fn step_lines(root: &Path, cwd: &Path, all: &[Promoted], json: bool) -> Vec<String> {
+    let mut lines = promote_lines(all, json);
+    let files: BTreeSet<&str> = all
+        .iter()
+        .flat_map(|p| p.missing.iter().map(String::as_str))
+        .collect();
+    if !files.is_empty() {
+        let files: Vec<&str> = files.into_iter().collect();
+        let from_root = is_at_root(root, cwd);
+        let (mut add, commit) = commit_commands(root, from_root, &files, "docs: box files");
+        if files.iter().any(|f| super::skeleton::is_ignored(root, f)) {
+            add = super::skeleton::forced_add(&add, from_root, root);
+        }
+        lines.push(format!("scratch: {NOT_IN_GIT}; run: {add} && {commit}"));
+    }
+    lines
 }
 
 /// The lines of the promote step: one per box, the boxes with an entry left open capped at
@@ -2719,9 +2834,11 @@ pub(super) fn promote_lines(all: &[Promoted], json: bool) -> Vec<String> {
 }
 
 /// [`promote_dead`] for the checkout `root` and the scratch boxes under `boxes_dir`, at `now`,
-/// within `budget`.
+/// within `budget`. `cwd` is the folder the call runs in: a command it prints works from there.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn promote_dead_in(
     root: &Path,
+    cwd: &Path,
     boxes_dir: &Path,
     own: Option<&str>,
     liveness: &dyn Fn(&str) -> Liveness,
@@ -2733,7 +2850,7 @@ pub(super) async fn promote_dead_in(
     let dir_in = |_: &Path, id: &str| Ok(boxes_dir.join(id));
     let place = Place {
         root,
-        cwd: root,
+        cwd,
         dir_in: &dir_in,
         rec,
         today,
@@ -2745,6 +2862,8 @@ pub(super) async fn promote_dead_in(
         mover: Mover::RootView { caller: own },
         halt: None,
         branch_asked: false,
+        waits: BTreeMap::new(),
+        missing: Vec::new(),
         checkout: resident::checkout_id(root).ok(),
     };
     let mut all = Vec::new();
@@ -2768,6 +2887,10 @@ struct PromoteStep<'a> {
     halt: Option<&'static str>,
     /// The drift guard lets this checkout commit: asked once, before the first filing.
     branch_asked: bool,
+    /// [`not_in_git`] of each target and kind asked for so far.
+    waits: BTreeMap<(String, String), Result<Vec<String>, &'static str>>,
+    /// The files that the entries of the box at hand wait for.
+    missing: Vec<String>,
     checkout: Option<String>,
 }
 
@@ -2826,6 +2949,7 @@ impl PromoteStep<'_> {
             promoted: 0,
             left: 0,
             cause: None,
+            missing: Vec::new(),
         };
         for key in &keys {
             match self.promote_one(&scratch, &loaded, key).await {
@@ -2836,6 +2960,7 @@ impl PromoteStep<'_> {
                 }
             }
         }
+        p.missing = std::mem::take(&mut self.missing);
         Some(p)
     }
 
@@ -2844,7 +2969,8 @@ impl PromoteStep<'_> {
     /// `**Promoted from:**` line (a run that stopped between the target's `add` and the mark of the
     /// source) is marked, and filed no second time. The step never waits on the project write lock:
     /// a lock held by another writer, a spent budget, or a checkout where the drift guard refuses a
-    /// commit, stops it, and every entry after that stays open. `Err` is the short cause the entry stays open.
+    /// commit, stops it, and every entry after that stays open. A target that is not in git yet takes
+    /// nothing ([`not_in_git`]). `Err` is the short cause the entry stays open.
     async fn promote_one(
         &mut self,
         scratch: &Scratch<'_>,
@@ -2868,9 +2994,26 @@ impl PromoteStep<'_> {
         let no_target = || format!("no target for kind {}", found.kind);
         let to = target_of(root, &found.kind, None).map_err(|_| no_target())?;
         let targets = target_collections(root, &to).ok_or_else(no_target)?;
-        if let Some(target_key) = filed_before(root, &targets, &found, scratch.id) {
+        let kind = filed_kind(&targets, &found.kind);
+        let filed = filed_before(root, &targets, &found, scratch.id);
+        let waits = match filed {
+            Some(entry) => not_in_git(self.place, &targets, kind, Some(entry)),
+            None => self
+                .waits
+                .entry((to.clone(), kind.to_string()))
+                .or_insert_with(|| not_in_git(self.place, &targets, kind, None))
+                .clone(),
+        };
+        let waits = waits.map_err(str::to_string)?;
+        if !waits.is_empty() {
+            // The view asks for a commit only where the drift guard lets this checkout commit.
+            self.ask_branch(remaining).await?;
+            self.missing.extend(waits);
+            return Err(NOT_IN_GIT.to_string());
+        }
+        if let Some(entry) = filed {
             return scratch
-                .mark_promoted(loaded, &found, &to, &target_key)
+                .mark_promoted(loaded, &found, &to, entry.key.as_str())
                 .map_err(|_| "cannot mark the scratch entry".to_string());
         }
         // A cold derived index is built by the add below, on a thread that a spent budget cannot
@@ -2882,11 +3025,7 @@ impl PromoteStep<'_> {
         // An entry filed on a spent branch is not committed and stays in a checkout nobody merges:
         // it is better off in scratch, for the next root view on another branch.
         if !self.branch_asked {
-            match branch_cause(root, remaining).await {
-                Ok(None) => self.branch_asked = true,
-                Ok(Some(cause)) => return Err(self.stop(cause)),
-                Err(()) => return Err(self.stop(BUDGET_SPENT)),
-            }
+            self.ask_branch(remaining).await?;
             if self
                 .deadline
                 .checked_duration_since(Instant::now())
@@ -2910,13 +3049,26 @@ impl PromoteStep<'_> {
             Err(_) => return Err(self.stop(LOCK_BUSY)),
         }
         let out = match scratch
-            .promote_entry(&found, &to, None, &[], self.place, self.mover)
+            .promote_entry(&found, &to, kind, &[], self.place, self.mover)
             .await
         {
             Err(_) => return Err(format!("error writing {to}")),
             Ok(out) => out,
         };
         settled(root, scratch, loaded, &found, &to, &out)
+    }
+
+    /// Ask the drift guard, once per step, whether this checkout may commit; a refusal stops the step.
+    async fn ask_branch(&mut self, wait: Duration) -> Result<(), String> {
+        if self.branch_asked {
+            return Ok(());
+        }
+        match branch_cause(self.place.root, wait).await {
+            Ok(None) => self.branch_asked = true,
+            Ok(Some(cause)) => return Err(self.stop(cause)),
+            Err(()) => return Err(self.stop(BUDGET_SPENT)),
+        }
+        Ok(())
     }
 
     /// Stop the step for `cause`: every entry after this one stays open with it.
@@ -2944,11 +3096,10 @@ fn settled(
     {
         Ok(())
     } else if out.stdout.contains("a live entry already has this title") {
-        match target_collections(root, to)
-            .and_then(|targets| filed_before(root, &targets, found, scratch.id))
-        {
-            Some(target_key) => scratch
-                .mark_promoted(loaded, found, to, &target_key)
+        let targets = target_collections(root, to).unwrap_or_default();
+        match filed_before(root, &targets, found, scratch.id) {
+            Some(entry) => scratch
+                .mark_promoted(loaded, found, to, entry.key.as_str())
                 .map_err(|_| "cannot mark the scratch entry".to_string()),
             None => Err(format!("{to} holds a live entry with this title")),
         }
@@ -4404,6 +4555,265 @@ mod tests {
         let target = filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
         assert!(target.contains("\nentry_kind: question\n"), "{target}");
         assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: drop `ruling` from `PROMOTE_TARGETS`, file it under its own kind (the ledger refuses
+    // it), or change the kind with no word of it.
+    #[tokio::test]
+    async fn promote_with_no_to_files_a_ruling_in_the_root_ledger_as_a_decision() {
+        let t = T::new();
+        collection_at(&t, ROOT_LEDGER, "note, decision", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
+        assert!(target.contains("\nentry_kind: decision\n"), "{target}");
+        assert!(target.contains("\nstatus: open\n"), "{target}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\nnote: filed as `decision`: {ROOT_LEDGER} does not declare `ruling`\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: map a ruling to `decision` whatever the target declares.
+    #[tokio::test]
+    async fn a_ruling_stays_a_ruling_where_the_target_declares_that_kind() {
+        let t = T::new();
+        collection_at(&t, ROOT_LEDGER, "note, decision, ruling", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
+        assert!(target.contains("\nentry_kind: ruling\n"), "{target}");
+        assert!(!out.stdout.contains("filed as"), "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: let the mapping overwrite the `--kind` of the call, also when it is `ruling` itself.
+    #[tokio::test]
+    async fn a_given_kind_wins_over_the_kind_a_ruling_is_mapped_to() {
+        let t = T::new();
+        collection_at(&t, ROOT_LEDGER, "note, decision", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t
+            .call(&session("s-1"), &["promote", &key, "--kind", "ruling"], "")
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\npromote {key} --to {ROOT_LEDGER} --kind note|decision files it there as that kind\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "open");
+
+        let out = t
+            .call(&session("s-1"), &["promote", &key, "--kind", "note"], "")
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
+        assert!(target.contains("\nentry_kind: note\n"), "{target}");
+        assert!(!out.stdout.contains("filed as"), "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: file a ruling as a `decision` the target does not declare, name no fix in the
+    // refusal, leave out the default target that takes a ruling as a `decision`, or give the `--kind`
+    // hint when the target refused the mapped kind for another cause.
+    #[tokio::test]
+    async fn a_ruling_refused_by_its_target_names_the_fix_and_stays_open() {
+        let t = T::new();
+        collection_at(&t, "runtime/residuals", "residual", "");
+        collection_at(&t, ROOT_LEDGER, "note, decision", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t
+            .call(
+                &session("s-1"),
+                &["promote", &key, "--to", "runtime/residuals"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\npromote {key} --to runtime/residuals --kind residual files it there as that kind; with no --to it goes to {ROOT_LEDGER} as decision\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "open");
+
+        // The ledger takes the kind and refuses the title of a live entry: `--kind` is no fix.
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let twin = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t.call(&session("s-1"), &["promote", &twin], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("a live entry already has this title"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("files it there"), "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &twin), "open");
+
+        // A root ledger that declares neither kind.
+        let u = T::new();
+        collection_at(&u, ROOT_LEDGER, "note, question", "");
+        u.commit_all();
+        let key = add_kind(&u, "ruling", "Use one lock").await;
+        let out = u.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "\npromote {key} --to {ROOT_LEDGER} --kind note|question files it there as that kind\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&u, "s-1", &key), "open");
+    }
+
+    // mutation: hold back an explicit `promote` as the root view does: its agent reads the commit line.
+    #[tokio::test]
+    async fn an_explicit_promote_files_in_a_target_whose_readme_is_not_committed() {
+        let t = T::new();
+        t.commit_all();
+        collection_at(&t, ROOT_LEDGER, "note, question", "commit: new-entries\n");
+        let key = add_kind(&t, "question", "Keep X?").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        filed(&t, &format!("docs/boxes/{ROOT_LEDGER}"), &target_key);
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: name the default target when the call gave a `--kind`: the kind stays when `--to` is
+    // dropped, and the default target refuses it, or the kind of the entry has none.
+    #[tokio::test]
+    async fn the_hint_names_no_default_target_when_the_call_gave_a_kind() {
+        let t = T::new();
+        collection_at(&t, "runtime/residuals", "residual", "");
+        collection_at(&t, ROOT_LEDGER, "note, decision, question", "");
+        t.commit_all();
+        for (kind, given) in [
+            ("ruling", "ruling"),
+            ("todo", "ruling"),
+            ("note", "question"),
+        ] {
+            let key = add_kind(&t, kind, &format!("A {kind} as {given}")).await;
+            let out = t
+                .call(
+                    &session("s-1"),
+                    &[
+                        "promote",
+                        &key,
+                        "--to",
+                        "runtime/residuals",
+                        "--kind",
+                        given,
+                    ],
+                    "",
+                )
+                .await;
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(
+                out.stdout.ends_with(&format!(
+                    "\npromote {key} --to runtime/residuals --kind residual files it there as that kind\n"
+                )),
+                "{out:?}"
+            );
+            assert_eq!(status_of(&t, "s-1", &key), "open");
+        }
+    }
+
+    // mutation: leave the word out, say it of a kind the agent wrote, or say it when one collection
+    // of the box takes the kind.
+    #[tokio::test]
+    async fn a_mapped_kind_that_several_collections_of_the_box_declare_is_named_in_the_refusal() {
+        let t = T::new();
+        collection_at(&t, ROOT_LEDGER, "note, decision", "");
+        collection_at(&t, "runtime/other", "note, decision", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t
+            .call(&session("s-1"), &["promote", &key, "--to", "runtime"], "")
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.ends_with(&format!(
+                "\n`ruling` is read as `decision` here: give --to <box>/<collection>; with no --to it goes to {ROOT_LEDGER} as decision\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "open");
+
+        let out = t
+            .call(
+                &session("s-1"),
+                &["promote", &key, "--to", "runtime", "--kind", "decision"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(!out.stdout.contains("is read as"), "{out:?}");
+    }
+
+    // mutation: map a ruling only where the target is the root ledger.
+    #[tokio::test]
+    async fn a_ruling_is_a_decision_in_any_target_that_declares_that_and_no_ruling() {
+        let t = T::new();
+        collection_at(&t, "quality/other", "note, decision", "");
+        t.commit_all();
+        let key = add_kind(&t, "ruling", "Use one lock").await;
+        let out = t
+            .call(
+                &session("s-1"),
+                &["promote", &key, "--to", "quality/other"],
+                "",
+            )
+            .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, "docs/boxes/quality/other", &target_key);
+        assert!(target.contains("\nentry_kind: decision\n"), "{target}");
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: add `question` to `PROMOTE_KINDS`.
+    #[tokio::test]
+    async fn a_question_is_not_filed_as_a_decision() {
+        let t = T::new();
+        collection_at(&t, ROOT_LEDGER, "note, decision", "");
+        t.commit_all();
+        let key = add_kind(&t, "question", "Keep X?").await;
+        let out = t.call(&session("s-1"), &["promote", &key], "").await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.ends_with(&format!(
+                "\npromote {key} --to {ROOT_LEDGER} --kind note|decision files it there as that kind\n"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "open");
+    }
+
+    // mutation: say a ruling is filed as a decision wherever no `ruling` is declared.
+    #[test]
+    fn the_usage_says_where_a_ruling_goes_as_a_decision() {
+        assert!(
+            USAGE.contains(
+                "; a ruling goes as decision where the target declares that and no ruling; "
+            ),
+            "{USAGE}"
+        );
     }
 
     // mutation: drop the hint, name a kind the target does not declare, or name the default
@@ -7321,12 +7731,17 @@ mod promote_dead_tests {
         /// An entry of `kind` titled `title` in the box of `id`, then every file of that box [`AGE`]
         /// old; its key.
         async fn add(&self, id: &str, kind: &str, title: &str) -> String {
-            let words: Vec<String> = [
+            let words = [
                 "add", "--kind", kind, "--title", title, "--text", "body", "-",
-            ]
-            .iter()
-            .map(|w| w.to_string())
-            .collect();
+            ];
+            let out = self.call(id, &words, "What happened.\n").await;
+            out.stdout.lines().next().unwrap().to_string()
+        }
+
+        /// The scratch call `words` of the session `id`, which must succeed, then every file of its
+        /// box [`AGE`] old.
+        async fn call(&self, id: &str, words: &[&str], stdin: &str) -> Outcome {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
             let dir_in =
                 |root: &Path, id: &str| resident::scratch_dir_under(root, self.resident.path(), id);
             let rec = Recorder::none();
@@ -7343,13 +7758,13 @@ mod promote_dead_tests {
                 false,
                 false,
                 &session,
-                &mut "What happened.\n".as_bytes(),
+                &mut stdin.as_bytes(),
                 &place,
             )
             .await;
             assert_eq!(out.code, 0, "{out:?}");
             self.age(id);
-            out.stdout.lines().next().unwrap().to_string()
+            out
         }
 
         /// Every file of the box of `id` [`AGE`] old.
@@ -7365,7 +7780,7 @@ mod promote_dead_tests {
             rec: &Recorder,
         ) -> Vec<String> {
             let all = self.promote_within(own, liveness, rec, TEST_BUDGET).await;
-            promote_lines(&all, false)
+            step_lines(self.checkout.path(), self.checkout.path(), &all, false)
         }
 
         /// The step of the root view within `budget`: what it did per box.
@@ -7377,6 +7792,7 @@ mod promote_dead_tests {
             budget: Duration,
         ) -> Vec<Promoted> {
             promote_dead_in(
+                self.checkout.path(),
                 self.checkout.path(),
                 &self.boxes(),
                 own,
@@ -7503,6 +7919,412 @@ mod promote_dead_tests {
             "{}",
             filed[0]
         );
+    }
+
+    // mutation: leave `ruling` out of the kinds the root view promotes, file it under its own kind
+    // (the ledger refuses it), or promote a ruling that is closed.
+    #[tokio::test]
+    async fn the_root_view_promotes_an_open_ruling_of_a_dead_session_as_a_decision() {
+        let p = P::new();
+        p.collection(ROOT_LEDGER, "note, decision", "commit: new-entries\n");
+        p.commit_all();
+        let open = p.add("gone-1", "ruling", "Use one lock").await;
+        let closed = p.add("gone-1", "ruling", "Use two locks").await;
+        p.call("gone-1", &["close", &closed, "dropped"], "").await;
+        let rec = Recorder::new(Some("caller-1".to_string()), None);
+        let lines = p.promote(Some("caller-1"), &dead, &rec).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &open), "promoted");
+        assert_eq!(p.status("gone-1", &closed), "dropped");
+        let filed = p.filed(ROOT_LEDGER);
+        assert_eq!(filed.len(), 1, "{filed:?}");
+        let text = &filed[0];
+        assert!(text.contains("\ntitle: Use one lock\n"), "{text}");
+        assert!(text.contains("\nentry_kind: decision\n"), "{text}");
+        assert!(text.contains("\nstatus: open\n"), "{text}");
+        assert!(text.contains("What happened.\n"), "{text}");
+    }
+
+    // mutation: file every ruling as a `decision` on this path, whatever the ledger declares.
+    #[tokio::test]
+    async fn the_root_view_leaves_a_ruling_a_ruling_where_the_ledger_declares_that_kind() {
+        let p = P::new();
+        p.collection(
+            ROOT_LEDGER,
+            "note, decision, ruling",
+            "commit: new-entries\n",
+        );
+        p.commit_all();
+        let ruling = p.add("gone-1", "ruling", "Use one lock").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &ruling), "promoted");
+        let filed = p.filed(ROOT_LEDGER);
+        assert_eq!(filed.len(), 1, "{filed:?}");
+        assert!(filed[0].contains("\nentry_kind: ruling\n"), "{}", filed[0]);
+    }
+
+    /// The lines of a view with one box, `gone-1`, and `left` entries of it open because `files` are
+    /// not in `HEAD`.
+    fn not_in_git_lines(left: usize, files: &str) -> [String; 2] {
+        [
+            format!("scratch: gone-1: promoted 0, left open {left} (target not in git)"),
+            format!(
+                "scratch: target not in git; run: {}",
+                commit_of("add", files)
+            ),
+        ]
+    }
+
+    /// The command that commits `files`, with `add` as the words after `git`.
+    fn commit_of(add: &str, files: &str) -> String {
+        format!("git {add} {files} && git commit -m \"docs: box files\" -- {files}")
+    }
+
+    /// Run the command that the view `lines` prints, as an agent does, at the root of `p`.
+    fn run_printed(p: &P, lines: &[String]) {
+        let command = lines
+            .iter()
+            .find_map(|l| l.split_once("; run: "))
+            .unwrap_or_else(|| panic!("no command: {lines:?}"))
+            .1;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", command]).current_dir(p.checkout.path());
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            sh.env_remove(var);
+        }
+        let out = sh.output().unwrap();
+        assert!(out.status.success(), "{command}: {out:?}");
+    }
+
+    /// The paths below `docs/boxes/<address>` that `HEAD` holds.
+    fn in_head(p: &P, address: &str) -> Vec<String> {
+        let dir = format!("docs/boxes/{address}");
+        p.git(&["ls-tree", "-r", "--name-only", "HEAD", "--", &dir])
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    // mutation: drop the check (the entry is filed outside git and its source is terminal), or check
+    // some of the kinds only.
+    #[tokio::test]
+    async fn an_entry_waits_in_scratch_until_the_readme_of_its_target_is_committed() {
+        for (kind, address, kinds, extra) in [
+            ("question", ROOT_LEDGER, "note, question", ""),
+            ("ruling", ROOT_LEDGER, "note, decision", ""),
+            ("friction", "quality/frictions", "friction", SEVERITY),
+            ("residual", "runtime/residuals", "residual", ""),
+        ] {
+            let p = P::new();
+            p.commit_all();
+            p.collection(address, kinds, &format!("commit: new-entries\n{extra}"));
+            let key = p.add("gone-1", kind, "Left over").await;
+            let before = std::fs::read(p.entry_path("gone-1", &key)).unwrap();
+            let readme = format!("docs/boxes/{address}/readme.md");
+            // The second view says the same and adds nothing.
+            for _ in 0..2 {
+                let lines = p.promote(Some("caller-1"), &dead, &Recorder::none()).await;
+                assert_eq!(lines, not_in_git_lines(1, &readme), "{kind}");
+                assert!(p.filed(address).is_empty(), "{kind}: nothing is filed");
+                assert_eq!(
+                    std::fs::read(p.entry_path("gone-1", &key)).unwrap(),
+                    before,
+                    "{kind}"
+                );
+            }
+            p.git(&["add", &readme]);
+            p.git(&["commit", "-q", "-m", "readme", "--", &readme]);
+            let lines = p.promote(Some("caller-1"), &dead, &Recorder::none()).await;
+            assert_eq!(
+                lines,
+                ["scratch: gone-1: promoted 1, left open 0"],
+                "{kind}"
+            );
+            assert_eq!(p.status("gone-1", &key), "promoted", "{kind}");
+            assert_eq!(p.filed(address).len(), 1, "{kind}");
+            assert_eq!(in_head(&p, address).len(), 2, "{kind}: the readme and it");
+        }
+    }
+
+    // mutation: look at the readme of the collection only, or name one readme when two are missing.
+    #[tokio::test]
+    async fn an_entry_waits_for_the_readme_of_the_box_too() {
+        let p = P::new();
+        let (own, of_box) = (
+            "docs/boxes/runtime/residuals/readme.md",
+            "docs/boxes/runtime/readme.md",
+        );
+        p.commit_all();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.checkout
+            .write(of_box, "---\ntitle: Runtime\n---\nThe box.\n");
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, not_in_git_lines(1, &format!("{of_box} {own}")));
+        p.git(&["add", own]);
+        p.git(&["commit", "-q", "-m", "readme", "--", own]);
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, not_in_git_lines(1, of_box));
+        assert_eq!(p.status("gone-1", &key), "open");
+        assert!(p.filed("runtime/residuals").is_empty());
+    }
+
+    // mutation: hold an entry back whose filing the verb does not commit, or let one through that a
+    // batched target commits at once because the caller has no session.
+    #[tokio::test]
+    async fn only_a_target_whose_entries_are_committed_at_once_waits_for_its_readme() {
+        let caller = || Recorder::new(Some("caller-1".to_string()), None);
+        for (commit, rec, veto, promoted) in [
+            ("", Recorder::none(), false, true),
+            ("commit: batched\n", caller(), false, true),
+            ("commit: batched\n", Recorder::none(), false, false),
+            ("commit: new-entries\n", Recorder::none(), true, true),
+        ] {
+            let p = P::new();
+            p.commit_all();
+            if veto {
+                p.git(&["config", "codescout.boxCommit", "false"]);
+            }
+            p.collection("runtime/residuals", "residual", commit);
+            let key = p.add("gone-1", "residual", "Left over").await;
+            p.promote(None, &dead, &rec).await;
+            let status = if promoted { "promoted" } else { "open" };
+            assert_eq!(p.status("gone-1", &key), status, "{commit:?} veto {veto}");
+            assert_eq!(
+                p.filed("runtime/residuals").len(),
+                usize::from(promoted),
+                "{commit:?} veto {veto}"
+            );
+        }
+    }
+
+    // mutation: put the command in the cause of the box (the first cause of a box and the first three
+    // boxes are all a view shows), print it per box, or commit the files of one target only.
+    #[tokio::test]
+    async fn the_commit_command_is_shown_once_whatever_else_stays_open() {
+        let p = P::new();
+        p.commit_all();
+        p.collection(ROOT_LEDGER, "question, decision", "commit: new-entries\n");
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        // One box: a friction with no target comes before the ruling that waits. No other entry
+        // waits for the ledger.
+        let friction = p.add("a-1", "friction", "A no home").await;
+        let ruling = p.add("a-1", "ruling", "Use one lock").await;
+        let scratch = load_collection_dir(&p.boxes().join("a-1"), COLLECTION_DIR).unwrap();
+        let order: Vec<String> = rows(&scratch)
+            .iter()
+            .map(|r| r.node.key.to_string())
+            .collect();
+        assert_eq!(order, [friction, ruling.clone()], "the friction is first");
+        // Then two boxes more with no target. The boxes past the cap wait for another target.
+        for id in ["b-2", "c-3"] {
+            p.add(id, "friction", "No home").await;
+        }
+        p.add("d-4", "residual", "Left over").await;
+        p.add("e-5", "residual", "Left too").await;
+        let files = "docs/boxes/runtime/residuals/readme.md docs/boxes/runtime/runtime/readme.md";
+        let command = format!(
+            "scratch: target not in git; run: {}",
+            commit_of("add", files)
+        );
+        let all = p
+            .promote_within(None, &dead, &Recorder::none(), TEST_BUDGET)
+            .await;
+        let root = p.checkout.path();
+        let lines = step_lines(root, root, &all, false);
+        assert_eq!(
+            lines,
+            [
+                "scratch: a-1: promoted 0, left open 2 (no target for kind friction)",
+                "scratch: b-2: promoted 0, left open 1 (no target for kind friction)",
+                "scratch: c-3: promoted 0, left open 1 (no target for kind friction)",
+                "scratch: 2 more boxes with entries left open (codescout box --json)",
+                command.as_str(),
+            ]
+        );
+        let json = step_lines(root, root, &all, true);
+        assert_eq!(json.len(), 6, "{json:?}");
+        assert_eq!(
+            json[3],
+            "scratch: d-4: promoted 0, left open 1 (target not in git)"
+        );
+        assert_eq!(json[5], command);
+        run_printed(&p, &lines);
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert!(!lines.iter().any(|l| l.contains("not in git")), "{lines:?}");
+        assert_eq!(p.status("a-1", &ruling), "promoted");
+        assert_eq!(p.filed(ROOT_LEDGER).len(), 1);
+        assert_eq!(p.filed("runtime/residuals").len(), 2);
+    }
+
+    // mutation: print a plain `git add` where git ignores the readme: it exits 1 and stages nothing.
+    #[tokio::test]
+    async fn the_commit_command_works_where_git_ignores_the_readme() {
+        for ignored in ["docs/boxes/", "readme.md"] {
+            let p = P::new();
+            p.commit_all();
+            p.checkout.write(
+                ".gitignore",
+                &format!("/.codescout/derived.db*\n{ignored}\n"),
+            );
+            p.git(&["commit", "-q", "-m", "ignore", "--", ".gitignore"]);
+            p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+            let key = p.add("gone-1", "residual", "Left over").await;
+            let lines = p.promote(None, &dead, &Recorder::none()).await;
+            let readme = "docs/boxes/runtime/residuals/readme.md";
+            assert_eq!(
+                lines[1..],
+                [format!(
+                    "scratch: target not in git; run: {}",
+                    commit_of("add -f", readme)
+                )],
+                "{ignored}"
+            );
+            run_printed(&p, &lines);
+            let lines = p.promote(None, &dead, &Recorder::none()).await;
+            assert_eq!(
+                lines,
+                ["scratch: gone-1: promoted 1, left open 0"],
+                "{ignored}"
+            );
+            assert_eq!(p.status("gone-1", &key), "promoted", "{ignored}");
+            assert_eq!(in_head(&p, "runtime/residuals").len(), 2, "{ignored}");
+        }
+    }
+
+    // mutation: name the commit that the drift guard forbids on this branch.
+    #[tokio::test]
+    async fn a_spent_branch_is_the_cause_before_a_target_that_is_not_in_git() {
+        let p = P::new();
+        p.commit_all();
+        crate::cli::boxes::guard::tests::spend(p.checkout.path());
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines,
+            ["scratch: gone-1: promoted 0, left open 1 (branch spent)"]
+        );
+        assert_eq!(p.status("gone-1", &key), "open");
+        assert!(p.filed_names("runtime/residuals").is_empty());
+    }
+
+    // mutation: take a git that does not answer for one that holds the target (the entry is then
+    // filed outside git).
+    #[tokio::test]
+    async fn a_git_that_does_not_answer_is_a_cause_and_not_a_pass() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let targets = target_collections(p.checkout.path(), "runtime/residuals").unwrap();
+        // No process starts with a NUL byte in an argument.
+        let gone = PathBuf::from("no\0git");
+        let dir_in = |_: &Path, _: &str| -> Result<PathBuf, String> { unreachable!() };
+        let rec = Recorder::none();
+        let place = |root| Place {
+            root,
+            cwd: root,
+            dir_in: &dir_in,
+            rec: &rec,
+            today: Utc::now().date_naive(),
+        };
+        assert_eq!(
+            not_in_git(&place(&gone), &targets, "residual", None),
+            Err(NO_GIT_ANSWER)
+        );
+        assert_eq!(
+            not_in_git(&place(p.checkout.path()), &targets, "residual", None),
+            Ok(Vec::new())
+        );
+    }
+
+    // mutation: ask for the readme of every collection of a box, also of one that does not take the
+    // kind.
+    #[tokio::test]
+    async fn a_box_target_waits_only_for_the_collection_that_takes_the_kind() {
+        let p = P::new();
+        p.checkout.write(
+            "docs/boxes/residuals/readme.md",
+            "---\nkind: box\ntitle: Residuals\n---\nThe box.\n",
+        );
+        p.collection("residuals/work", "residual", "commit: new-entries\n");
+        p.commit_all();
+        p.collection("residuals/other", "note", "commit: new-entries\n");
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        assert_eq!(in_head(&p, "residuals/work").len(), 2);
+    }
+
+    // mutation: keep the answer per target and not per target and kind: the ruling, which this
+    // ledger does not take, then lets the question through.
+    #[tokio::test]
+    async fn the_answer_for_one_kind_is_not_the_answer_for_another() {
+        let p = P::new();
+        p.commit_all();
+        p.collection(ROOT_LEDGER, "note, question", "commit: new-entries\n");
+        p.add("a-1", "ruling", "Use one lock").await;
+        let question = p.add("b-2", "question", "Keep it?").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines[1],
+            "scratch: b-2: promoted 0, left open 1 (target not in git)"
+        );
+        assert_eq!(p.status("b-2", &question), "open");
+        assert!(p.filed(ROOT_LEDGER).is_empty());
+    }
+
+    // mutation: take a branch with no commit for one that holds every readme.
+    #[tokio::test]
+    async fn a_repository_with_no_commit_holds_no_target() {
+        let p = P::new();
+        p.git(&["config", "user.name", "t"]);
+        p.git(&["config", "user.email", "t@example.com"]);
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines,
+            not_in_git_lines(1, "docs/boxes/runtime/residuals/readme.md")
+        );
+        assert_eq!(p.status("gone-1", &key), "open");
+        run_printed(&p, &lines);
+        // The target takes an entry only in a checkout that opted in to the derived index.
+        p.commit_all();
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+    }
+
+    // mutation: mark the source of an entry that a run filed and nobody committed.
+    #[tokio::test]
+    async fn an_entry_filed_before_and_not_committed_does_not_close_its_source() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Left over").await;
+        p.git(&["config", "codescout.boxCommit", "false"]);
+        let name = file_residual(
+            &p,
+            "Left over",
+            &format!(
+                "What happened.\n\n**Promoted from:** scratch box of session gone-1, entry {key}\n"
+            ),
+        )
+        .await;
+        p.git(&["config", "--unset", "codescout.boxCommit"]);
+        let filed = format!("docs/boxes/runtime/residuals/{name}");
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, not_in_git_lines(1, &filed));
+        assert_eq!(p.status("gone-1", &key), "open");
+        p.git(&["add", &filed]);
+        p.git(&["commit", "-q", "-m", "entry", "--", &filed]);
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        assert_eq!(p.filed_names("runtime/residuals"), [name]);
     }
 
     // mutation: promote every open entry whatever its kind, skip the residual, leave the source open,
@@ -7665,6 +8487,7 @@ mod promote_dead_tests {
         y.commit_all();
         let rec = Recorder::new(Some("caller-1".to_string()), None);
         let seen_by_y = promote_dead_in(
+            y.checkout.path(),
             y.checkout.path(),
             &x.boxes(),
             Some("caller-1"),
@@ -8100,6 +8923,8 @@ mod promote_dead_tests {
             mover: Mover::RootView { caller: None },
             halt: None,
             branch_asked: true,
+            waits: BTreeMap::new(),
+            missing: Vec::new(),
             checkout,
         };
         let first_res = step.promote_one(&scratch, &loaded, &first).await;

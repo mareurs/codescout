@@ -1498,6 +1498,13 @@ mod tests {
         );
         assert!(
             s.body.contains(
+                "- `ruling`: a decision; close it `done` if it ends with this session; otherwise `promote`, or the next root view after the session ends, files it in the root ledger `runtime/runtime` as an open decision.\n"
+            ),
+            "{}",
+            s.body
+        );
+        assert!(
+            s.body.contains(
                 "(a box with only closed entries stays unlisted until then and is removed with nothing added to `expired.log`); a box with only open `plan` entries goes the same way, with no line; an empty box goes 1 hour after its newest change. A Codex session never counts as running, so its box expires this way while the thread runs too."
             ),
             "{}",
