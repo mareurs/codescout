@@ -18,7 +18,8 @@ use serde_json::{json, Value};
 
 use super::batch::{self, Verdict, BATCH_DIR};
 use super::flush::{
-    flush, head_commit, held_once, hold_exists, run_lines, swept_sessions, verdict_of, Flusher,
+    flush, head_commit, held_once, hold_exists, readme_once, run_lines, swept_sessions, verdict_of,
+    Flusher,
 };
 use super::guard::BranchGuard;
 use super::liveness::liveness_from;
@@ -93,10 +94,13 @@ pub(super) fn read(root: &Path) -> Pending {
             return out;
         }
     };
-    // Each session's hold is looked up once.
+    // Each session's hold and each collection folder's readmes are looked up once.
     let held = held_once(|sid: &str| hold_exists(root, sid));
+    let missing_readme = readme_once(root, &base);
     for chain in &all {
-        if let Verdict::Stuck(why) = verdict_of(root, &base, chain, &held, batch::blob_read) {
+        if let Verdict::Stuck(why) =
+            verdict_of(root, &base, chain, &held, &missing_readme, batch::blob_read)
+        {
             out.stuck.push((chain.path.clone(), why));
         }
     }
@@ -296,9 +300,10 @@ pub(super) async fn sweep_at(root: &Path, home: Option<PathBuf>, now: SystemTime
         Err(e) => return failed(&e),
     };
     let held = held_once(|sid: &str| hold_exists(root, sid));
+    let missing_readme = readme_once(root, &base);
     let worth_a_flush = taken.iter().any(|c| {
         !matches!(
-            verdict_of(root, &base, c, &held, batch::blob_read),
+            verdict_of(root, &base, c, &held, &missing_readme, batch::blob_read),
             Verdict::Stuck(_)
         )
     });

@@ -18,7 +18,10 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 
 use super::batch::{self, BatchRecord, Blob, Chain, RecordSet, Verdict, BATCH_DIR};
-use super::commit::{commit_blobs, head_moved, CommitOutcome, Git, StagedBlob};
+use super::commit::{
+    commit_blobs, head_moved, uncommitted_readme_refusal, uncommitted_readmes, CommitOutcome, Git,
+    StagedBlob,
+};
 use super::guard::{stem, BranchGuard, Redo};
 use super::liveness::{liveness_from, Liveness};
 use super::{BoxArgs, Evaluated, Session};
@@ -145,14 +148,15 @@ fn flush_locked(
     // Every check below reads this commit, and the commit step must stand on it too.
     let base = head_commit(root)?;
 
-    // Each session's hold is looked up once.
+    // Each session's hold and each collection folder's readmes are looked up once.
     let held_once = held_once(held);
+    let readme_once = readme_once(root, &base);
 
     let mut eligible: Vec<&Chain> = Vec::new();
     let mut settled: BTreeSet<String> = BTreeSet::new();
     for chain in taken {
         let path = &chain.path;
-        match verdict_of(root, &base, chain, &held_once, batch::blob_of) {
+        match verdict_of(root, &base, chain, &held_once, &readme_once, batch::blob_of) {
             Verdict::Eligible => eligible.push(chain),
             Verdict::Done => {
                 report.done.push(path.clone());
@@ -235,27 +239,73 @@ pub(super) fn held_once(held: impl Fn(&str) -> bool) -> impl Fn(&str) -> bool {
     }
 }
 
+/// The first uncommitted readme of a collection folder against `base`, asked once per folder: the
+/// lookup runs a git process ([`uncommitted_readmes`]).
+pub(super) fn readme_once<'a>(
+    root: &'a Path,
+    base: &'a str,
+) -> impl Fn(&str) -> Result<Option<String>, String> + 'a {
+    let memo: RefCell<BTreeMap<String, Result<Option<String>, String>>> = RefCell::default();
+    move |dir: &str| -> Result<Option<String>, String> {
+        if let Some(found) = memo.borrow().get(dir) {
+            return found.clone();
+        }
+        let git = Git::new(root);
+        let found = uncommitted_readmes(&git, dir, Some(base))
+            .map(|mut missing| missing.drain(..).next())
+            .map_err(|e| format!("{e:#}"));
+        memo.borrow_mut().insert(dir.to_string(), found.clone());
+        found
+    }
+}
+
+/// The collection folder of a batched path, when it sits in one: an entry of a collection
+/// (`docs/boxes/<box>/<path>/<entry>.md`) or a support file under its `files/` folder.
+fn collection_dir_of(path: &str) -> Option<String> {
+    use crate::librarian::lifecycle::layout::{entry_files_of, place, Role};
+    if let Some(Ok(p)) = place(path) {
+        return (p.role == Role::Entry).then_some(p.collection_dir);
+    }
+    entry_files_of(path).map(|e| e.collection_dir)
+}
+
 /// What a flush would do with `chain` against the commit `base` and the working file: the one
 /// judgment of the flush and of the views. A path that cannot be read is stuck, with a reason that
 /// says so. A stuck reason that sends the caller to the diff also names the path's last commit
-/// ([`batch::naming_last_commit`]), because [`batch::judge`] is pure and cannot ask git. `work_blob` reads the working file: a flush passes [`batch::blob_of`], which writes the
-/// object, so a recorded `post` that gc removed from the store is rewritten from the file (the
-/// bytes are the same, which is what the judge just checked); a view and the sweep pre-check pass
-/// [`batch::blob_read`] and write nothing.
+/// ([`batch::naming_last_commit`]), because [`batch::judge`] is pure and cannot ask git. An
+/// eligible entry whose collection or box readme is not yet in `base` is stuck with the same
+/// refusal line as `commit: new-entries` ([`uncommitted_readme_refusal`]). `work_blob` reads the
+/// working file: a flush passes [`batch::blob_of`], which writes the object, so a recorded `post`
+/// that gc removed from the store is rewritten from the file (the bytes are the same, which is what
+/// the judge just checked); a view and the sweep pre-check pass [`batch::blob_read`] and write
+/// nothing.
 pub(super) fn verdict_of(
     root: &Path,
     base: &str,
     chain: &Chain,
     held: &dyn Fn(&str) -> bool,
+    missing_readme: &dyn Fn(&str) -> Result<Option<String>, String>,
     work_blob: fn(&Path, &str) -> Result<batch::Blob>,
 ) -> Verdict {
     let path = &chain.path;
     match (batch::head_blob(root, base, path), work_blob(root, path)) {
         (Ok(head), Ok(work)) => match batch::judge(chain, &head, &work, held) {
+            Verdict::Eligible => match collection_dir_of(path) {
+                Some(dir) => match missing_readme(&dir) {
+                    Ok(Some(readme)) => {
+                        Verdict::Stuck(uncommitted_readme_refusal(&readme, &[path]))
+                    }
+                    Ok(None) => Verdict::Eligible,
+                    Err(why) => Verdict::Stuck(format!(
+                        "{path} cannot be checked against {dir}/readme.md ({why})"
+                    )),
+                },
+                None => Verdict::Eligible,
+            },
             Verdict::Stuck(why) => Verdict::Stuck(batch::naming_last_commit(why, path, || {
                 batch::last_commit(root, base, path)
             })),
-            other => other,
+            Verdict::Done => Verdict::Done,
         },
         (Err(e), _) | (_, Err(e)) => Verdict::Stuck(format!(
             "{path} cannot be read ({e:#}); replace or remove {path} to settle it"
@@ -1116,6 +1166,12 @@ mod tests {
     #[test]
     fn entries_of_two_batched_boxes_in_one_turn_make_one_commit_whose_subject_names_both() {
         let t = repo();
+        t.write(
+            "docs/boxes/f/f/readme.md",
+            &readme_line("commit: batched\n"),
+        );
+        t.g(&["add", "docs/boxes/f/f/readme.md"]);
+        t.g(&["commit", "-q", "-m", "add f readme"]);
         let before = commits(&t);
         let f = "docs/boxes/f/f/x.md";
         write_as(&t, "s1", Some(7), "frictions", "new", f, Some("x\n"), 1);
@@ -1130,6 +1186,187 @@ mod tests {
         );
         assert!(msg.contains(&format!("{A} (bugs new)")), "{msg}");
         assert!(msg.contains(&format!("{f} (frictions new)")), "{msg}");
+    }
+
+    // mutation: skip `uncommitted_readmes` in `verdict_of`, or drop the batch record when refused.
+    #[test]
+    fn flush_refuses_an_entry_whose_collection_readme_is_untracked_and_keeps_its_record() {
+        let t = repo();
+        let readme = "docs/boxes/l/l/readme.md";
+        t.g(&["rm", "-q", "--cached", readme]);
+        t.g(&["commit", "-q", "-m", "untrack collection readme"]);
+        let before = head(&t);
+        add(&t, "s1", A, "a\n", 1);
+        let records = file_text(&t, "s1");
+
+        let report = run_session(&t, "s1");
+        assert!(report.committed.is_empty(), "{report:?}");
+        assert_eq!(report.sha, None, "{report:?}");
+        assert_eq!(report.stuck.len(), 1, "{report:?}");
+        assert_eq!(report.stuck[0].0, A);
+        let why = &report.stuck[0].1;
+        assert!(why.contains(readme), "{why}");
+        assert!(why.contains("is not committed; commit it first"), "{why}");
+        assert!(
+            why.contains(&format!("git add -- {readme} {A} && git commit")),
+            "{why}"
+        );
+        assert_eq!(head(&t), before, "nothing is committed");
+        assert_eq!(
+            t.g(&["ls-tree", "--name-only", "HEAD", A]),
+            "",
+            "entry is not in HEAD"
+        );
+        assert_eq!(file_text(&t, "s1"), records, "the pending record stays");
+
+        // Once the readme is committed, the next flush commits the entry and drops the record.
+        t.g(&["add", "--", readme]);
+        t.g(&[
+            "commit",
+            "-q",
+            "-m",
+            "commit collection readme",
+            "--",
+            readme,
+        ]);
+        let report = run_session(&t, "s1");
+        assert_eq!(report.committed, vec![A.to_string()], "{report:?}");
+        assert!(report.stuck.is_empty(), "{report:?}");
+        assert_eq!(show(&t, A), "a");
+        assert_eq!(file_text(&t, "s1"), None);
+    }
+
+    // mutation: check only the collection readme, ignoring an untracked parent box readme.
+    #[test]
+    fn flush_refuses_an_entry_whose_box_readme_is_untracked_and_commits_after_it_lands() {
+        let t = repo();
+        let box_readme = "docs/boxes/l/readme.md";
+        t.write(box_readme, "---\nkind: box\n---\n");
+        let before = head(&t);
+        add(&t, "s1", A, "a\n", 1);
+        let records = file_text(&t, "s1");
+
+        let report = run_session(&t, "s1");
+        assert!(report.committed.is_empty(), "{report:?}");
+        assert_eq!(report.stuck.len(), 1, "{report:?}");
+        assert_eq!(report.stuck[0].0, A);
+        assert!(
+            report.stuck[0].1.contains(box_readme)
+                && report.stuck[0]
+                    .1
+                    .contains("is not committed; commit it first"),
+            "{:?}",
+            report.stuck[0]
+        );
+        assert_eq!(head(&t), before);
+        assert_eq!(file_text(&t, "s1"), records);
+
+        t.g(&["add", "--", box_readme]);
+        t.g(&["commit", "-q", "-m", "commit box readme", "--", box_readme]);
+        let report = run_session(&t, "s1");
+        assert_eq!(report.committed, vec![A.to_string()], "{report:?}");
+        assert!(report.stuck.is_empty(), "{report:?}");
+        assert_eq!(show(&t, A), "a");
+        assert_eq!(file_text(&t, "s1"), None);
+    }
+
+    // mutation: fail the entire flush when one collection's readme is untracked, blocking a
+    // sibling collection whose readme is already committed.
+    #[test]
+    fn multi_collection_flush_commits_committed_collection_and_leaves_untracked_readme_stuck() {
+        let t = repo();
+        let untracked_readme = "docs/boxes/f/f/readme.md";
+        let f_entry = "docs/boxes/f/f/x.md";
+        t.write(untracked_readme, &readme_line("commit: batched\n"));
+        write_as(&t, "s1", Some(7), "bugs", "new", A, Some("a\n"), 1);
+        write_as(
+            &t,
+            "s1",
+            Some(7),
+            "frictions",
+            "new",
+            f_entry,
+            Some("x\n"),
+            2,
+        );
+
+        let report = run_session(&t, "s1");
+        assert_eq!(report.committed, vec![A.to_string()], "{report:?}");
+        assert_eq!(report.stuck.len(), 1, "{report:?}");
+        assert_eq!(report.stuck[0].0, f_entry);
+        assert!(report.stuck[0].1.contains(untracked_readme), "{report:?}");
+        assert_eq!(show(&t, A), "a");
+        assert_eq!(t.g(&["ls-tree", "--name-only", "HEAD", f_entry]), "");
+        let left = file_text(&t, "s1").expect("untracked collection's record stays");
+        assert!(left.contains(f_entry) && !left.contains(A), "{left}");
+
+        let (out, _) = conclude(Ok(report), None, false);
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("committed 1 entries in bugs:"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains(&format!(
+                "stuck: {f_entry}: {untracked_readme} is not committed"
+            )),
+            "{}",
+            out.stdout
+        );
+
+        // Committing the untracked readme unblocks the remaining record on the next flush.
+        t.g(&["add", "--", untracked_readme]);
+        t.g(&[
+            "commit",
+            "-q",
+            "-m",
+            "commit f readme",
+            "--",
+            untracked_readme,
+        ]);
+        let report = run_session(&t, "s1");
+        assert_eq!(report.committed, vec![f_entry.to_string()], "{report:?}");
+        assert!(report.stuck.is_empty(), "{report:?}");
+        assert_eq!(show(&t, f_entry), "x");
+        assert_eq!(file_text(&t, "s1"), None);
+    }
+
+    // mutation: check working-tree cleanliness of readme.md instead of presence in HEAD.
+    #[test]
+    fn flush_commits_normally_when_committed_readme_has_unstaged_local_edits() {
+        let t = repo();
+        let readme = "docs/boxes/l/l/readme.md";
+        t.write(
+            readme,
+            &format!("{}# local note\n", readme_line("commit: batched\n")),
+        );
+        add(&t, "s1", A, "a\n", 1);
+
+        let report = run_session(&t, "s1");
+        assert_eq!(report.committed, vec![A.to_string()], "{report:?}");
+        assert!(report.stuck.is_empty(), "{report:?}");
+        assert_eq!(show(&t, A), "a");
+        assert_eq!(file_text(&t, "s1"), None);
+        // The local edits to readme.md are not swept into the flush commit.
+        assert_eq!(t.g(&["diff", "--name-only", "--", readme]), readme);
+    }
+
+    // mutation: only check `layout::place` and miss attached support files under `files/`.
+    #[test]
+    fn flush_refuses_an_attached_support_file_when_its_collection_readme_is_untracked() {
+        let t = repo();
+        let readme = "docs/boxes/l/l/readme.md";
+        t.g(&["rm", "-q", "--cached", readme]);
+        t.g(&["commit", "-q", "-m", "untrack collection readme"]);
+        let attached = "docs/boxes/l/l/files/a/note.txt";
+        add(&t, "s1", attached, "hi\n", 1);
+
+        let report = run_session(&t, "s1");
+        assert!(report.committed.is_empty(), "{report:?}");
+        assert_eq!(report.stuck.len(), 1, "{report:?}");
+        assert_eq!(report.stuck[0].0, attached);
+        assert!(report.stuck[0].1.contains(readme), "{report:?}");
     }
 
     // mutation: remove the records when the commit step fails.

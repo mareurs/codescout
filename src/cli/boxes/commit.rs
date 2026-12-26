@@ -601,19 +601,8 @@ fn commit_with(
     {
         // One line commits the readme with the entries it blocks: an agent that wrote the readme by
         // hand has no commit line of `codescout box new` to run.
-        let files = std::iter::once(readme.as_str())
-            .chain(paths.iter().map(String::as_str))
-            .map(super::promote::quoted)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let message = super::promote::quoted(&format!("docs: {readme}"));
-        return no(
-            format!(
-                "{readme} is not committed; commit it first, with its entries: \
-                 git add -- {files} && git commit -m {message} -- {files}"
-            ),
-            &paths,
-        );
+        let entry_paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        return no(uncommitted_readme_refusal(&readme, &entry_paths), &paths);
     }
 
     // The private index lives in a folder of its own outside the repository, so git creates it.
@@ -711,9 +700,24 @@ fn holds(git: &Git, base: Option<&str>, path: &str) -> Result<bool> {
     }
 }
 
+/// The refusal line when `readme` (a collection or box readme) is not in `HEAD` yet: names one
+/// command that commits `readme` together with the `paths` it blocks.
+pub(super) fn uncommitted_readme_refusal(readme: &str, paths: &[&str]) -> String {
+    let files = std::iter::once(readme)
+        .chain(paths.iter().copied())
+        .map(super::promote::quoted)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let message = super::promote::quoted(&format!("docs: {readme}"));
+    format!(
+        "{readme} is not committed; commit it first, with its entries: \
+         git add -- {files} && git commit -m {message} -- {files}"
+    )
+}
+
 /// The readmes of the collection folder `dir` and of its box that `base` lacks: the collection
 /// readme always; the box readme (`dir`'s parent) only when the file exists in the working tree.
-fn uncommitted_readmes(git: &Git, dir: &str, base: Option<&str>) -> Result<Vec<String>> {
+pub(super) fn uncommitted_readmes(git: &Git, dir: &str, base: Option<&str>) -> Result<Vec<String>> {
     let collection = format!("{dir}/readme.md");
     let box_readme = Path::new(dir)
         .parent()
