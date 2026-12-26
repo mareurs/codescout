@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: done
 title: Pilot one incremental target tree in the next real Rust task on the laptop (approach A of the gate contention brainstorm)
 claimed_by: agy:9bb52739-139c-415c-b94d-93334dcc2d2c
+closed: 2026-12-26
 created: 2026-12-25
 entry_kind: residual
 log:
 - '2026-12-25 open created codescout:d7bb952c-854e-4a61-8f9d-89bcca1a06b1'
 - '2026-12-25 edited:title codescout:d7bb952c-854e-4a61-8f9d-89bcca1a06b1'
 - '2026-12-26 edited:claimed_by codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
-status_since: 2026-12-25
+- '2026-12-26 open -> done codescout:d7bb952c-854e-4a61-8f9d-89bcca1a06b1'
+status_since: 2026-12-26
 ---
 
 **Goal** (operator, 2026-12-26): less slowdown when sessions work in parallel on the laptop. The operator approved a pilot inside real work, with no build made only for the test.
@@ -62,3 +64,7 @@ Command used for every run:
 - The durations agree with the pool log: single-file runs held the lease 91, 107 and 113 s, runs over 3 to 5 files 157 and 177 s. In the same night another checkout with incremental off took 203 to 242 s in 6 runs. Different edits, so this is an estimate of about half, not a controlled result.
 - Most waits of the pilot were not a full pool: from 03:35 on, all but one had the reason "the disk pool is over its budget". The pilot tree itself took 6.8 GB of the free space, so a third tree is the wrong shape.
 - Next step: the design in `docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md` (slot 1 of the two becomes incremental) waits for the operator. Nothing is built.
+
+## Closed
+
+The pilot ran and met its rule; the incremental slot is built (285fd4a7e, merged in 91cca1e6d). The check after one week and the background.slice decision have entries of their own.
