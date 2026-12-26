@@ -3,7 +3,7 @@ kind: entry
 status: current
 title: 'phase-5-write-workspace-memories: write the five workspace memories'
 anchors:
-- docs/boxes/context-engineering/composition/files/2026-12-14-phase-5-write-workspace-memories-write-the-five-workspace/phase-5-write-workspace-memories.md sha256:edf43c3d24d50ec748512c27610597075af0d8db0049c4bb13960dee6a5f7a1d
+- docs/boxes/context-engineering/composition/files/2026-12-14-phase-5-write-workspace-memories-write-the-five-workspace/phase-5-write-workspace-memories.md sha256:4500cc687087851a08517ddcb91156ea175d7ba733f1f2aa7aab9c79eb4fd652
 created: 2026-12-14
 entry_kind: fragment
 log:
@@ -13,7 +13,7 @@ log:
 status_since: 2026-12-26
 ---
 
-**Holds:** File in the memories box `memories/core`, made when missing: `architecture` with five subsections, `conventions`, `development-commands`, `domain-glossary` and `gotchas`.
+**Holds:** File in the memories box `memories/core`, made when missing: `repo-architecture` with five subsections, `repo-conventions`, `development-commands`, `domain-glossary` and `gotchas`.
 
 **Part of:** [[2026-12-13-the-onboarding-agent-reads-onboarding-prompt-in-the-response]]
 

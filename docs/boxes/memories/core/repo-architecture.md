@@ -3,9 +3,9 @@ kind: entry
 status: in-force
 title: Repo architecture
 anchors:
-- src/server.rs#CodeScoutServer/from_parts_with_env sha256:22a5a793231a2cc0fb21ac3343cbd4c5abfdfc762d15eaae56c695c7b1019cde
-- src/server.rs#CodeScoutServer/call_tool_inner sha256:185890f1d3b1a8b1c975ac54a05575e585cb4395577549f6a1f7af3cb91ca311
-- src/server.rs#CodeScoutServer/dispatch_tool_call sha256:d57f22268c6d2feee87818bc89aad400483784e8a7bf86da171a7b8121716937
+- src/server.rs#CodeScoutServer/from_parts_with_env sha256:493923e7682ab5fa83757e27218393f3e26e31852c898cd90123ae376d91fd09
+- src/server.rs#CodeScoutServer/call_tool_inner sha256:159bb274ac78cd88650669df5bcd4a750f0d29ccd0d67cc324600cb9c32b7e42
+- src/server.rs#CodeScoutServer/dispatch_tool_call sha256:2c15aee38fc1682111f43992328743b862b1013038bea1f5affe65b12ee1b2bd
 - src/server.rs#route_tool_error sha256:0e900d9fb7ae96067ba2a595cb74b0eb094bf18a67c666fe48610437b8b6ddd9
 - src/tools/mod.rs sha256:7f6adf0140aeb3cf7e9298d661b190c545eba961be19b28c38500ba592fb7313
 - src/tools/core/types.rs#Tool sha256:c8dc3910a286c2d9326cabbf5cfb85b06e99eaf8d6938546bf870e517a0fc866
@@ -67,6 +67,7 @@ form exactly is what trips it — writing it without the paren is the documented
 
 ## Key Abstractions
 
+- **Launcher** (`src/launcher/`, the server side in `src/server/swap.rs`) — on Unix, when `rb.sh` left a release marker, `codescout start` over stdio is a small parent that runs the server as its child, puts a new release in its place and starts it again after a crash
 - **`CodeScoutServer`** (`server.rs`) — MCP `ServerHandler` impl; owns the tool registry;
   all `CallToolRequest`s flow through `call_tool_inner()` into `dispatch_tool_call()` (`src/server.rs`)
 - **`Tool` trait** (`tools/core/types.rs`) **+ `ToolContext`** (`tools/core/types.rs`) —

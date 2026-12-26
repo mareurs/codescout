@@ -3,13 +3,14 @@ kind: entry
 status: current
 title: 'workspace-mode-intro: the workspace mode title and its scope'
 anchors:
-- docs/boxes/context-engineering/composition/files/2026-12-14-workspace-mode-intro-the-workspace-mode-title-and-its-scope/workspace-mode-intro.md sha256:01f04f60c74886642274e73efbd32c32bd1a9da4a86eb3297c6010b355fcaccb
+- docs/boxes/context-engineering/composition/files/2026-12-14-workspace-mode-intro-the-workspace-mode-title-and-its-scope/workspace-mode-intro.md sha256:cc5a3393a02d23e8a104c193387225ad1c2955e28baa82ff200b162753a9f75a
 created: 2026-12-14
 entry_kind: fragment
 log:
 - '2026-12-14 current created codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 - '2026-12-14 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
-status_since: 2026-12-14
+- '2026-12-26 current confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
+status_since: 2026-12-26
 ---
 
 **Holds:** The `# WORKSPACE MODE` title; the agent onboards a multi-project workspace; this file is the complete flow; no root exploration subagent.

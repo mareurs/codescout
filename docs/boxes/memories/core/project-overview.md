@@ -4,7 +4,7 @@ status: in-force
 title: Project overview
 anchors:
 - Cargo.toml sha256:e0510ff99b0d15ff975c64570a6c0831cb2df6fcc3f910be2bd96c0729a00858
-- src/server.rs#CodeScoutServer/from_parts_with_env sha256:22a5a793231a2cc0fb21ac3343cbd4c5abfdfc762d15eaae56c695c7b1019cde
+- src/server.rs#CodeScoutServer/from_parts_with_env sha256:493923e7682ab5fa83757e27218393f3e26e31852c898cd90123ae376d91fd09
 - src/cli/call.rs#CALLABLE_TOOLS sha256:6db9d6680b0d2e758efd5e3789932b1dfe023a8192b0a0bb0c0d4405f7468340
 - src/cli/call.rs#SERVER_CALLABLE sha256:6102d1065da9e8ec8e1b25bfa5b3b4db56a776e0545716b6e789bbc877535abd
 - src/lsp/servers/mod.rs#default_config sha256:a3fb2b93a8925a8fab6457a2e7b1e248d1e1f3da3e41f2b13387f8ea3c8bc099
