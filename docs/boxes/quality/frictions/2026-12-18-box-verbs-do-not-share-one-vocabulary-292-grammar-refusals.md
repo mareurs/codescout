@@ -1,9 +1,10 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: 'box verbs do not share one vocabulary: 292 grammar refusals in 7 days across 22 projects (kind, --text form, keys, verbs, flags, status words)'
 tags:
 - box-skill
+closed: 2026-12-26
 created: 2026-12-18
 entry_kind: friction
 fr: FR-19
@@ -12,9 +13,10 @@ log:
 - '2026-12-18 inbox created codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 - '2026-12-18 inbox -> open codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
 - '2026-12-18 edited:fr codescout:ed4fc7b4-ee55-4681-b51b-c8fc01684e32'
+- '2026-12-26 open -> fixed-verified codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 session: ed4fc7b4-ee55-4681-b51b-c8fc01684e32
 severity: med
-status_since: 2026-12-18
+status_since: 2026-12-26
 tool: box
 ---
 
@@ -59,3 +61,10 @@ Built on `experiments` (local, not pushed) in the merge `7ad7148e4`; the release
 **Re-measure on 2026-12-26** (7 days of binary use) via `python3 scripts/measure_box_refusals.py --mode fr19 --since '2026-12-19 08:48:41' --redact-private` (`6d6b06ddd98735c7c5f485cc70f1ad7e8eb6ceb6`, patch-id `28e2b41beefff82d9cb9f67de70aace3f02725e4`; `2026-12-19 08:48:41` UTC is the first `usage.db` row recorded by the `7ad7148e4` binary), which filters interactive agent sessions via the explicit `AGENT_DOOR_CLIENTS` allowlist (`cc_session_id` non-empty, no `input_json.caller`, `client_name` in `{NULL, 'door', 'door:claude-code', 'door:codex', 'door:agy'}`, excluding live-probe rows; `--all-callers` reproduces the raw all-callers query alongside the excluded poller counts), includes the two new text-form refusal strings (`has no source`, `could be a file or the text itself`), classifies `output_json.notes` grammar repairs separately from informational `find`/`edit` notes, and checks MCP `memory(box=...)` status-word refusals. Compare the six classes with the 292 of the first week (text form 119, no such verb 47, status word 39, not a key 33, kind missing 29, not a flag 25). Expected to fall: text form, status word (26 of 39 came from one collection that now declares `status_aliases`), no such verb, not a key, kind missing for `promote`. Expected unchanged by design: not a flag (25), a kind-less `add` in a ledger of several kinds.
 
 **Known gap:** the MCP route `memory(box=...)` does not read a status alias; only the CLI verbs do.
+
+## Closed
+
+Re-measured on 2026-12-26 (7-day window `2026-12-19 08:48:41 .. now` UTC, build 7ad7148e4..12361e5cb) via `python3 scripts/measure_box_refusals.py --mode fr19 --since '2026-12-19 08:48:41' --redact-private` (and `--all-callers`):
+- Grammar refusals fell from 292 (119,236 calls, 0.24% of calls, 10.6% of failures) to 92 across 1,094,506 all-caller calls (0.0084% of calls, 2.11% of failures; 32,835 interactive agent calls, 0.28% of calls): text-form 119 -> 10, status-word 39 -> 8, not-a-key 33 -> 9, kind-missing 29 -> 12, not-a-flag 25 -> 17, no-such-verb 47 -> 36.
+- Repairs succeeded on 142 interactive agent calls (153 notes: verb_or_alias 83, text_form 33, flag_leniency 14, field_key 11, default_kind 8, status_alias 4).
+- MCP `memory(box=...)` recorded 20 calls with 0 status-word refusals; gap accepted per decision rule.
