@@ -264,11 +264,15 @@ fn walk_unlisted(dir: &Path, path: &mut Vec<Key>, out: &mut Vec<Unlisted>) {
             })
             .count();
         if entries > 0 {
-            let files = if entries == 1 { "file" } else { "files" };
+            let files = if entries == 1 {
+                "file belongs"
+            } else {
+                "files belong"
+            };
             out.extend(unlisted(
                 path,
                 false,
-                format!("no readme.md, so its {entries} entry {files} belong to no collection"),
+                format!("no readme.md, so its {entries} entry {files} to no collection"),
             ));
         }
     }

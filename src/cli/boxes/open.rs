@@ -2688,7 +2688,10 @@ mod tests {
         );
         assert_eq!(lost["key"], "s/lost", "{v}");
         let of_box = v["boxes"][0]["problem"].as_str().unwrap();
-        assert!(of_box.starts_with("s/lost: no readme.md"), "{v}");
+        assert!(
+            of_box.starts_with("s/lost: no readme.md, so its 1 entry file belongs to"),
+            "{v}"
+        );
         let mut addresses: Vec<&str> = v["collections"]
             .as_array()
             .unwrap()
