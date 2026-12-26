@@ -218,14 +218,18 @@ impl Unlisted {
 }
 
 /// Why `docs/boxes/` itself cannot be listed, though something is there; `None` when it can, and
-/// when there is none. No box is known then, so an answer without this reads as "no boxes".
+/// when there is none, `docs` being a file included. No box is known then, so an answer without
+/// this reads as "no boxes".
 pub fn boxes_dir_problem(root: &Path) -> Option<String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
     let boxes = root.join(BOXES_DIR);
     let e = std::fs::read_dir(&boxes).err()?;
-    if e.kind() != std::io::ErrorKind::NotFound {
-        return Some(format!("{BOXES_DIR} cannot be read: {e}"));
+    if is_symlink(&boxes) && e.kind() == NotFound {
+        return Some(format!("{BOXES_DIR} is {DANGLING_SYMLINK}"));
     }
-    is_symlink(&boxes).then(|| format!("{BOXES_DIR} is {DANGLING_SYMLINK}"))
+    let absent = std::fs::symlink_metadata(&boxes)
+        .is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory));
+    (!absent).then(|| format!("{BOXES_DIR} cannot be read: {e}"))
 }
 
 /// What the walk of [`collection_addresses`] passes over without a word: a folder that cannot be

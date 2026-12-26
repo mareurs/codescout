@@ -12672,6 +12672,8 @@ fn the_root_view_groups_a_box_of_several_collections() {
             "title": "Runtime",
             "summary": "The root ledger.",
             "collections": ["runtime/residuals", "runtime/runtime"],
+            // Always there: a reader takes an absent key as an older binary, which cannot tell.
+            "problem": null,
         }]),
         "{v}"
     );
