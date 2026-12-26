@@ -7,10 +7,11 @@ mod launcher_support;
 
 use std::collections::BTreeSet;
 use std::io::Write;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use codescout::launcher::marker;
-use launcher_support::{list_changed, put, signal, Client, Real, BINARY, PATIENCE};
+use launcher_support::{list_changed, signal, Client, Real, BINARY, PATIENCE};
 use serde_json::{json, Value};
 
 /// The conversation that the servers of both builds serve.
@@ -25,7 +26,8 @@ const NOTE: &str = "the note of the project";
 /// with `SIGUSR1`, as `codescout release take` does, so it waits for none of the launcher's times.
 struct Run {
     real: Real,
-    /// The builds and the program. On disk: a build holds hundreds of megabytes.
+    /// The builds and the program, beside the binary: a build holds hundreds of megabytes, and
+    /// only the second one is a copy.
     bin: tempfile::TempDir,
     client: Client,
     launcher: u32,
@@ -37,10 +39,9 @@ impl Run {
         let real = Real::new();
         std::fs::write(real.path("project/note.txt"), NOTE).unwrap();
         let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        for build in ["build-0", "build-1"] {
-            std::fs::copy(BINARY, bin.path().join(build)).unwrap();
-        }
+        std::fs::hard_link(BINARY, bin.path().join("build-0")).unwrap();
         let second = bin.path().join("build-1");
+        std::fs::copy(BINARY, &second).unwrap();
         let mut second = std::fs::OpenOptions::new()
             .append(true)
             .open(second)
@@ -48,7 +49,7 @@ impl Run {
         second.write_all(b"\n").unwrap();
         drop(second);
         let program = bin.path().join("codescout");
-        put(&bin.path().join("build-0"), &program);
+        link(&bin.path().join("build-0"), &program);
         marker::write(&real.marker(), &program, "build-0").unwrap();
         let log = std::fs::File::create(real.path("stderr")).unwrap();
         let mut command = real.start_of(&program);
@@ -69,7 +70,7 @@ impl Run {
         self.releases += 1;
         let build = format!("build-{}", self.releases % 2);
         let program = self.bin.path().join("codescout");
-        put(&self.bin.path().join(&build), &program);
+        link(&self.bin.path().join(&build), &program);
         marker::write(&self.real.marker(), &program, &build).unwrap();
         signal(self.launcher, libc::SIGUSR1);
     }
@@ -92,6 +93,13 @@ impl Run {
         let id = self.client.ask("workspace", json!({"action": "status"}));
         texts(&self.client.answer(id))
     }
+}
+
+/// Makes `target` another name of the file `source`, in one step.
+fn link(source: &Path, target: &Path) {
+    let staged = target.with_file_name("staged");
+    std::fs::hard_link(source, &staged).unwrap();
+    std::fs::rename(&staged, target).unwrap();
 }
 
 /// The text blocks of an answer that is no error.
@@ -153,6 +161,7 @@ impl Seen {
             let pid = server_pid(&texts);
             if self.pids.last() != Some(&pid) {
                 self.pids.push(pid);
+                assert_eq!(self.pids.len(), self.swaps + 1, "{:?}", self.pids);
             }
         } else {
             assert!(texts[0].contains(NOTE), "{message}");
