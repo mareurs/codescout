@@ -255,135 +255,217 @@ pub(crate) fn door_root(
 /// link, and no climb out of the anchor? `candidate` must lie under `anchor` lexically; one that
 /// does not is never reachable.
 ///
-/// The walk keeps a lexical cursor and a depth. A name is pushed and must not be a link. A `..`
-/// directly after such a name is an exact pop (the name was a plain directory, so its parent is
-/// the cursor's previous value), which keeps `W/Z/../P` the same place as `W/P`; a `..` at depth
-/// zero would climb out of the anchor (`P/../Q` merely STARTS with `P`) and is refused. A `..`
-/// after a LINK never gets that far: the link is refused when it is pushed, because the link's
-/// target, not its spelled parent, is what `..` would climb out of. Refusing every `..` (the
-/// first version) let a path with one, below a SHALLOWER anchor, fall back to that anchor and
-/// admit a write into a sibling nested repository. (`.` and a doubled separator never appear:
-/// `Path::components` drops them on Unix, and the Windows normaliser skips them too, so
-/// `P/./docs` and `P//docs` are the plain paths they spell.)
+/// The walk keeps a lexical cursor and a depth. A name is pushed and must exist as a non-symlink
+/// entry (failing closed on `symlink_metadata` error, because `holds_git` has already succeeded
+/// through `candidate`). A `..` directly after such a name is an exact pop (the name was a plain
+/// directory, so its parent is the cursor's previous value), which keeps `W/Z/../P` the same
+/// place as `W/P`; a `..` at depth zero would climb out of the anchor (`P/../Q` merely STARTS
+/// with `P`) and is refused. A `..` after a LINK never gets that far: the link is refused when it
+/// is pushed, because the link's target, not its spelled parent, is what `..` would climb out of.
+/// Refusing every `..` (the first version) let a path with one, below a SHALLOWER anchor, fall
+/// back to that anchor and admit a write into a sibling nested repository. (`.` and a doubled
+/// separator never appear: `Path::components` drops them on Unix, and the Windows normaliser
+/// skips them too, so `P/./docs` and `P//docs` are the plain paths they spell.)
 /// When `candidate` IS the anchor there is nothing to descend and it is accepted, even if the
 /// anchor was itself reached through a link: that happens when `managed_base` names a link as the
 /// confinement root (a project reached through `home/proj -> data/proj`, row C1) and when, with no
 /// confinement root, the anchor is the repository a foreign spelling claims (row Y1a).
 ///
-/// On Windows, `anchor` (from `roots`, native verbatim `\\?\C:\…`) and `candidate` (from
-/// `path.ancestors()`, catalog `//?/C:/…`) can spell the same prefix differently, so raw
-/// `Path::strip_prefix` cannot match them; both sides are normalised through
-/// [`crate::librarian::tools::windows_comparable`], the single source of truth shared with
-/// `containing_root` and `rel_path_below`.
+/// On Windows, `anchor` and `candidate` can spell the same prefix differently (for example a
+/// canonicalized `\\?\C:\…` root against a plain `C:\…` / `C:/…` `[[roots]]` entry or a
+/// forward-slash `//?/C:/…` spelling), so raw `Path::strip_prefix` cannot match them. Both sides
+/// are normalised through [`crate::librarian::tools::windows_comparable`], keeping `door_root`
+/// consistent with `containing_root` and `rel_path_below`, while probing `candidate`'s own
+/// spelling so Win32 normalisation (such as trailing-dot names) agrees with `holds_git`.
 fn descends_without_link(anchor: &std::path::Path, candidate: &std::path::Path) -> bool {
-    descends_without_link_with(anchor, candidate, cfg!(windows), path_is_symlink)
+    descends_without_link_with(anchor, candidate, cfg!(windows), path_is_plain_entry)
 }
 
-fn path_is_symlink(path: &std::path::Path) -> bool {
-    std::fs::symlink_metadata(path)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
+/// True only when `symlink_metadata` succeeds and `path` is not a symbolic link. Fails closed on
+/// error so an unreadable or missing component (such as a spelling mismatch against what
+/// `holds_git` resolved) is never treated as a plain directory.
+fn path_is_plain_entry(path: &std::path::Path) -> bool {
+    matches!(
+        std::fs::symlink_metadata(path),
+        Ok(m) if !m.file_type().is_symlink()
+    )
+}
+
+enum DescentStep<'a> {
+    Normal(&'a std::ffi::OsStr),
+    ParentDir,
 }
 
 /// Pure core of [`descends_without_link`], parameterised on `windows` (matching
-/// `tools::rel_path_below`) and the symlink probe so unit tests on any host exercise the exact
+/// `tools::rel_path_below`) and the plain-entry probe so unit tests on any host exercise the exact
 /// Windows mixed-spelling descent path.
 fn descends_without_link_with(
     anchor: &std::path::Path,
     candidate: &std::path::Path,
     windows: bool,
-    mut is_link: impl FnMut(&std::path::Path) -> bool,
+    is_plain: impl FnMut(&std::path::Path) -> bool,
 ) -> bool {
     if let (true, Some(anchor_str), Some(cand_str)) = (windows, anchor.to_str(), candidate.to_str())
     {
-        let anchor_norm = crate::librarian::tools::windows_comparable(anchor_str);
-        let cand_norm = crate::librarian::tools::windows_comparable(cand_str);
-        let Some(below) = windows_segments_below(&anchor_norm, &cand_norm) else {
+        let Some((base, steps)) = windows_descent(anchor_str, cand_str) else {
             return false;
         };
-        let mut cur = anchor.to_path_buf();
-        let mut depth = 0usize;
-        for seg in below {
-            match seg {
-                ".." if depth > 0 => {
-                    cur.pop();
-                    depth -= 1;
-                }
-                ".." => return false,
-                seg if has_windows_drive_prefix(seg) => return false,
-                seg => {
-                    cur.push(seg);
-                    depth += 1;
-                    if is_link(&cur) {
-                        return false;
-                    }
-                }
-            }
-        }
-        return true;
+        return walk_descent(base, steps, is_plain);
     }
 
+    // Unix, and the non-UTF-8 fallback on Windows (which refuses mixed-spelling refinement and
+    // leaves the wider anchor).
     let Ok(below) = candidate.strip_prefix(anchor) else {
         return false;
     };
-    let mut cur = anchor.to_path_buf();
-    let mut depth = 0usize;
+    let mut steps = Vec::new();
     for c in below.components() {
         match c {
-            std::path::Component::Normal(_) => {
-                cur.push(c);
+            std::path::Component::Normal(seg) => steps.push(DescentStep::Normal(seg)),
+            std::path::Component::ParentDir => steps.push(DescentStep::ParentDir),
+            _ => return false,
+        }
+    }
+    walk_descent(anchor.to_path_buf(), steps, is_plain)
+}
+
+/// Shared depth-tracked descent walk for both the Windows and non-Windows branches.
+fn walk_descent<'a>(
+    mut cur: std::path::PathBuf,
+    steps: impl IntoIterator<Item = DescentStep<'a>>,
+    mut is_plain: impl FnMut(&std::path::Path) -> bool,
+) -> bool {
+    let mut depth = 0usize;
+    for step in steps {
+        match step {
+            DescentStep::Normal(seg) => {
+                cur.push(seg);
                 depth += 1;
-                if is_link(&cur) {
+                if !is_plain(&cur) {
                     return false;
                 }
             }
-            std::path::Component::ParentDir if depth > 0 => {
+            DescentStep::ParentDir if depth > 0 => {
                 cur.pop();
                 depth -= 1;
             }
-            _ => return false,
+            DescentStep::ParentDir => return false,
         }
     }
     true
 }
 
-/// Leading-slash class of a `windows_comparable` string: 0 (drive or relative), 1 (rooted `/a`),
-/// or 2 (UNC `//srv/share`). Keeps rooted, UNC, and relative paths from matching across classes.
-fn leading_slash_class(s: &str) -> u8 {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowsRoot {
+    /// Plain `//srv/share` UNC path. Note: `\\?\UNC\srv\share` normalises through
+    /// `tools::windows_comparable` to `UNC/srv/share` (`Relative`), matching `containing_root`'s
+    /// existing behaviour, so verbatim UNC and plain UNC do not cross-match.
+    Unc,
+    /// Single leading slash (`/`), current-drive rooted.
+    Rooted,
+    /// Drive-rooted path (`C:/...`), distinct from bare/drive-relative `C:` or `C:foo`
+    /// (`Relative`) so a bare drive anchor never matches `C:/...`.
+    DriveRooted(u8),
+    /// Relative path, bare/drive-relative `C:` / `C:foo`, or `UNC/...` from `\\?\UNC\...`.
+    Relative,
+}
+
+/// Root class and byte length of the root prefix of a `windows_comparable` string.
+fn split_windows_root(s: &str) -> (WindowsRoot, usize) {
     if s.starts_with("//") {
-        2
+        (WindowsRoot::Unc, 2)
     } else if s.starts_with('/') {
-        1
+        (WindowsRoot::Rooted, 1)
     } else {
-        0
+        let bytes = s.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/'
+        {
+            (WindowsRoot::DriveRooted(bytes[0]), 3)
+        } else {
+            (WindowsRoot::Relative, 0)
+        }
     }
 }
 
-/// Non-empty, non-`.` segments of a `windows_comparable` path, preserving `..` for the caller's
-/// depth-tracked walk.
-fn windows_normalized_segments(s: &str) -> Vec<&str> {
-    s.split('/')
-        .filter(|seg| !seg.is_empty() && *seg != ".")
-        .collect()
+/// Non-empty, non-`.` segments of `s[start..]` with their `(start, end)` byte offsets in `s`,
+/// preserving `..` for the caller's depth-tracked walk.
+fn windows_segments_with_spans(s: &str, start: usize) -> Vec<(&str, usize, usize)> {
+    let mut out = Vec::new();
+    let mut pos = start;
+    for seg in s[start..].split('/') {
+        let end = pos + seg.len();
+        if !seg.is_empty() && seg != "." {
+            out.push((seg, pos, end));
+        }
+        pos = end + 1;
+    }
+    out
 }
 
-/// Segments of `candidate` lexically below `anchor` (both already run through
-/// `tools::windows_comparable`), or `None` when `candidate` is not at or below `anchor` on a
-/// component boundary.
-fn windows_segments_below<'a>(anchor: &str, candidate: &'a str) -> Option<Vec<&'a str>> {
-    let class = leading_slash_class(anchor);
-    if class != leading_slash_class(candidate) {
+/// Build `(candidate_anchor_prefix, descent_steps)` for Windows mixed-spelling paths, or `None`
+/// when `candidate` is not lexically at or below `anchor` on a component boundary or contains an
+/// embedded Windows drive prefix in its descended segments.
+///
+/// The returned base is sliced from `candidate` (not `anchor`) so every `is_plain` probe uses
+/// `candidate`'s own spelling and agrees with Win32 normalisation as `holds_git` saw it.
+fn windows_descent<'a>(
+    anchor: &str,
+    candidate: &'a str,
+) -> Option<(std::path::PathBuf, Vec<DescentStep<'a>>)> {
+    let anchor_norm = crate::librarian::tools::windows_comparable(anchor);
+    let cand_norm = crate::librarian::tools::windows_comparable(candidate);
+    // `windows_comparable` only performs 1-for-1 `\` -> `/` replacement and optional 4-byte
+    // `//?/` stripping, so byte offsets in `cand_norm` map 1-to-1 onto `candidate[verbatim_len..]`.
+    let cand_verbatim_len = candidate.len() - cand_norm.len();
+
+    let (anchor_root, anchor_root_len) = split_windows_root(&anchor_norm);
+    let (cand_root, cand_root_len) = split_windows_root(&cand_norm);
+    if anchor_root != cand_root {
         return None;
     }
-    let anchor_segs = windows_normalized_segments(anchor);
-    let cand_segs = windows_normalized_segments(candidate);
-    if anchor_segs.is_empty() && class == 0 {
-        return cand_segs.is_empty().then_some(Vec::new());
+
+    let anchor_segs = windows_segments_with_spans(&anchor_norm, anchor_root_len);
+    let cand_segs = windows_segments_with_spans(&cand_norm, cand_root_len);
+    if anchor_segs.is_empty() && anchor_root == WindowsRoot::Relative {
+        return cand_segs
+            .is_empty()
+            .then(|| (std::path::PathBuf::from(candidate), Vec::new()));
     }
-    if cand_segs.len() < anchor_segs.len() || cand_segs[..anchor_segs.len()] != anchor_segs[..] {
+    if cand_segs.len() < anchor_segs.len()
+        || !anchor_segs
+            .iter()
+            .zip(&cand_segs)
+            .all(|((a, _, _), (c, _, _))| a == c)
+    {
         return None;
     }
-    Some(cand_segs[anchor_segs.len()..].to_vec())
+
+    let base_end_in_norm = if let Some(&(_, _, end)) = anchor_segs
+        .len()
+        .checked_sub(1)
+        .and_then(|last| cand_segs.get(last))
+    {
+        end
+    } else {
+        cand_root_len
+    };
+    let base = std::path::PathBuf::from(&candidate[..cand_verbatim_len + base_end_in_norm]);
+
+    let mut steps = Vec::with_capacity(cand_segs.len() - anchor_segs.len());
+    for &(_, start, end) in &cand_segs[anchor_segs.len()..] {
+        let seg = &candidate[cand_verbatim_len + start..cand_verbatim_len + end];
+        if seg == ".." {
+            steps.push(DescentStep::ParentDir);
+        } else if has_windows_drive_prefix(seg) {
+            return None;
+        } else {
+            steps.push(DescentStep::Normal(std::ffi::OsStr::new(seg)));
+        }
+    }
+    Some((base, steps))
 }
 
 /// True when `seg` starts with a Windows drive prefix (`C:` or `C:foo`). Pushing such a segment
@@ -955,33 +1037,57 @@ mod tests {
             let ok =
                 descends_without_link_with(Path::new(anchor), Path::new(candidate), true, |p| {
                     probed.push(p.to_path_buf());
-                    false
+                    true
                 });
             (ok, probed)
         };
 
-        // Native verbatim root vs catalog forward-slash verbatim candidate (the Windows nested
-        // worktree routing bug: Path::strip_prefix failed to match these).
+        // Native verbatim root vs forward-slash verbatim candidate: probes MUST use candidate's
+        // spelling (`//?/C:/Users/dev/proj`), not anchor's (`\\?\C:\Users\dev\proj`).
         let anchor = r"\\?\C:\Users\dev\proj";
+        let cand_base = "//?/C:/Users/dev/proj";
         let (ok, probed) = probe_descend(anchor, "//?/C:/Users/dev/proj/.worktrees/wt");
-        assert!(ok, "native verbatim root must match catalog verbatim child");
+        assert!(ok, "native verbatim root must match forward-slash child");
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from(cand_base).join(".worktrees"),
+                PathBuf::from(cand_base).join(".worktrees").join("wt"),
+            ]
+        );
+
+        // Trailing-dot component under mixed spellings (`\\?\C:\P` vs `//?/C:/P/up./S`): the
+        // probe must see candidate's non-verbatim `//?/` spelling so Win32 normalisation agrees
+        // with `holds_git`, and a probe failure (`false`) must fail closed.
+        let (ok, probed) = probe_descend(r"\\?\C:\P", "//?/C:/P/up./S");
+        assert!(ok);
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from("//?/C:/P").join("up."),
+                PathBuf::from("//?/C:/P").join("up.").join("S"),
+            ]
+        );
+        let mut failed_probed = Vec::new();
+        assert!(!descends_without_link_with(
+            Path::new(r"\\?\C:\P"),
+            Path::new("//?/C:/P/up./S"),
+            true,
+            |p| {
+                failed_probed.push(p.to_path_buf());
+                false
+            },
+        ));
+        assert_eq!(failed_probed, vec![PathBuf::from("//?/C:/P").join("up.")]);
+
+        // Reversed spellings: forward-slash verbatim root vs native backslash candidate.
+        let (ok, probed) = probe_descend(cand_base, r"\\?\C:\Users\dev\proj\.worktrees\wt");
+        assert!(ok, "forward-slash verbatim root must match native child");
         assert_eq!(
             probed,
             vec![
                 PathBuf::from(anchor).join(".worktrees"),
                 PathBuf::from(anchor).join(".worktrees").join("wt"),
-            ]
-        );
-
-        // Reversed spellings: forward-slash verbatim root vs native backslash candidate.
-        let rev_anchor = "//?/C:/Users/dev/proj";
-        let (ok, probed) = probe_descend(rev_anchor, r"\\?\C:\Users\dev\proj\.worktrees\wt");
-        assert!(ok, "forward-slash verbatim root must match native child");
-        assert_eq!(
-            probed,
-            vec![
-                PathBuf::from(rev_anchor).join(".worktrees"),
-                PathBuf::from(rev_anchor).join(".worktrees").join("wt"),
             ]
         );
 
@@ -989,23 +1095,50 @@ mod tests {
         assert!(probe_descend(r"C:\Users\dev\proj", "//?/C:/Users/dev/proj/.worktrees/wt").0);
         assert!(probe_descend(r"\\?\C:\Users\dev\proj", "C:/Users/dev/proj/.worktrees/wt").0);
 
-        // UNC verbatim mixed spellings.
-        let unc_anchor = r"\\?\UNC\srv\share\proj";
-        let (ok, probed) = probe_descend(unc_anchor, "//?/UNC/srv/share/proj/.worktrees/wt");
+        // UNC verbatim mixed spellings and plain UNC spellings (each within its own class).
+        let (ok, probed) = probe_descend(
+            r"\\?\UNC\srv\share\proj",
+            "//?/UNC/srv/share/proj/.worktrees/wt",
+        );
         assert!(ok, "mixed UNC verbatim spellings must match");
         assert_eq!(
             probed,
             vec![
-                PathBuf::from(unc_anchor).join(".worktrees"),
-                PathBuf::from(unc_anchor).join(".worktrees").join("wt"),
+                PathBuf::from("//?/UNC/srv/share/proj").join(".worktrees"),
+                PathBuf::from("//?/UNC/srv/share/proj")
+                    .join(".worktrees")
+                    .join("wt"),
+            ]
+        );
+        let (ok, probed) = probe_descend(r"\\srv\share", "//srv/share/wt");
+        assert!(ok, "plain UNC spellings must match across slash direction");
+        assert_eq!(probed, vec![PathBuf::from("//srv/share").join("wt")]);
+
+        // Drive-root anchor and single-slash rooted anchor (`/` kills dropping `== Relative`).
+        let (ok, probed) = probe_descend(r"\\?\C:\", "//?/C:/proj");
+        assert!(ok, "drive-root anchor must match child on same drive");
+        assert_eq!(probed, vec![PathBuf::from("//?/C:/").join("proj")]);
+        let (ok, probed) = probe_descend("/", "/a/b");
+        assert!(ok, "single-slash rooted anchor must match /a/b");
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from("/").join("a"),
+                PathBuf::from("/").join("a").join("b")
             ]
         );
 
-        // Drive-root anchor.
-        let drive_root = r"\\?\C:\";
-        let (ok, probed) = probe_descend(drive_root, "//?/C:/proj");
-        assert!(ok, "drive-root anchor must match child on same drive");
-        assert_eq!(probed, vec![PathBuf::from(drive_root).join("proj")]);
+        // Non-ASCII-alphabetic `:` segment is NOT a Windows drive prefix (kills dropping
+        // `is_ascii_alphabetic()`).
+        let (ok, probed) = probe_descend(r"\\?\C:\proj", "//?/C:/proj/1:foo/wt");
+        assert!(ok, "non-alphabetic 1:foo is not a drive prefix");
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from("//?/C:/proj").join("1:foo"),
+                PathBuf::from("//?/C:/proj").join("1:foo").join("wt"),
+            ]
+        );
 
         // `.` and doubled separators are skipped cleanly (both below and above anchor).
         let (ok, probed) = probe_descend(anchor, "//?/C:/Users/dev/proj/./.worktrees//wt/");
@@ -1013,8 +1146,8 @@ mod tests {
         assert_eq!(
             probed,
             vec![
-                PathBuf::from(anchor).join(".worktrees"),
-                PathBuf::from(anchor).join(".worktrees").join("wt"),
+                PathBuf::from(cand_base).join(".worktrees"),
+                PathBuf::from(cand_base).join(".worktrees").join("wt"),
             ]
         );
         let (ok, probed) = probe_descend(anchor, "//?/C:/Users//dev/./proj/.worktrees/wt");
@@ -1022,8 +1155,10 @@ mod tests {
         assert_eq!(
             probed,
             vec![
-                PathBuf::from(anchor).join(".worktrees"),
-                PathBuf::from(anchor).join(".worktrees").join("wt"),
+                PathBuf::from("//?/C:/Users//dev/./proj").join(".worktrees"),
+                PathBuf::from("//?/C:/Users//dev/./proj")
+                    .join(".worktrees")
+                    .join("wt"),
             ]
         );
     }
@@ -1040,12 +1175,13 @@ mod tests {
             (r"C:\proj", "//?/C:/proj/"),
             (r"\\?\C:\", "//?/C:/"),
             (r"\\?\C:\proj", "//?/C:/proj/."),
+            ("", ""),
         ] {
             let mut probes = 0usize;
             let ok =
                 descends_without_link_with(Path::new(anchor), Path::new(candidate), true, |_| {
                     probes += 1;
-                    true
+                    false
                 });
             assert!(ok, "equal paths {anchor:?} vs {candidate:?} must match");
             assert_eq!(
@@ -1081,8 +1217,34 @@ mod tests {
                 "ancestor shallower than anchor",
             ),
             (r"\\?\C:\", "C:proj", "drive-relative not under drive root"),
+            (
+                "C:",
+                "C:/up/S",
+                "bare drive anchor must not match drive-rooted",
+            ),
+            (
+                r"\\?\C:",
+                "//?/C:/up/S",
+                "verbatim bare drive must not match drive-rooted",
+            ),
+            (
+                "//srv/share",
+                "/srv/share",
+                "UNC class must not match single-slash rooted class",
+            ),
+            (
+                r"\\?\UNC\srv\share",
+                r"\\srv\share",
+                "verbatim UNC does not cross-match plain UNC (matches containing_root)",
+            ),
+            (
+                r"\\?\UNC\srv\share\proj",
+                r"\\srv\share\proj\wt",
+                "verbatim UNC does not cross-match plain UNC child",
+            ),
             ("/proj", "proj/wt", "rooted vs relative"),
-            ("", "C:/proj", "empty anchor"),
+            ("", "C:/proj", "empty anchor vs drive-rooted"),
+            ("", "proj", "empty anchor vs non-empty relative"),
             (
                 r"\\?\C:\proj",
                 "//?/C:/proj/D:/evil",
@@ -1098,7 +1260,7 @@ mod tests {
             let ok =
                 descends_without_link_with(Path::new(anchor), Path::new(candidate), true, |_| {
                     probes += 1;
-                    false
+                    true
                 });
             assert!(!ok, "{why}: {anchor:?} vs {candidate:?} must be refused");
             assert_eq!(probes, 0, "{why}: must refuse before probing any link");
@@ -1110,6 +1272,7 @@ mod tests {
         use std::path::{Path, PathBuf};
 
         let anchor = r"\\?\C:\proj";
+        let cand_base = "//?/C:/proj";
 
         // Climb-out at depth zero is refused immediately without probing.
         let mut probed = Vec::new();
@@ -1119,7 +1282,7 @@ mod tests {
             true,
             |p| {
                 probed.push(p.to_path_buf());
-                false
+                true
             },
         ));
         assert!(probed.is_empty(), "depth-zero climb-out must not probe");
@@ -1132,12 +1295,13 @@ mod tests {
             true,
             |p| {
                 probed.push(p.to_path_buf());
-                false
+                true
             },
         ));
-        assert_eq!(probed, vec![PathBuf::from(anchor).join("sub")]);
+        assert_eq!(probed, vec![PathBuf::from(cand_base).join("sub")]);
 
-        // Safe internal `..` pops the cursor back to anchor before pushing `.worktrees`.
+        // Safe internal `..` pops the cursor back to candidate's anchor prefix before pushing
+        // `.worktrees`.
         probed.clear();
         assert!(descends_without_link_with(
             Path::new(anchor),
@@ -1145,15 +1309,15 @@ mod tests {
             true,
             |p| {
                 probed.push(p.to_path_buf());
-                false
+                true
             },
         ));
         assert_eq!(
             probed,
             vec![
-                PathBuf::from(anchor).join("sub"),
-                PathBuf::from(anchor).join(".worktrees"),
-                PathBuf::from(anchor).join(".worktrees").join("wt"),
+                PathBuf::from(cand_base).join("sub"),
+                PathBuf::from(cand_base).join(".worktrees"),
+                PathBuf::from(cand_base).join(".worktrees").join("wt"),
             ]
         );
 
@@ -1165,52 +1329,55 @@ mod tests {
             true,
             |p| {
                 probed.push(p.to_path_buf());
-                false
+                true
             },
         ));
-        assert_eq!(probed, vec![PathBuf::from(anchor).join("sub")]);
+        assert_eq!(probed, vec![PathBuf::from(cand_base).join("sub")]);
 
         // A symlink pushed before `..` is refused immediately, before `..` can pop it.
         probed.clear();
-        let link_path = PathBuf::from(anchor).join("link");
+        let link_path = PathBuf::from(cand_base).join("link");
         assert!(!descends_without_link_with(
             Path::new(anchor),
             Path::new("//?/C:/proj/link/../.worktrees/wt"),
             true,
             |p| {
                 probed.push(p.to_path_buf());
-                p == link_path
+                p != link_path
             },
         ));
         assert_eq!(probed, vec![link_path]);
 
         // Symlink at intermediate directory stops descent immediately.
         probed.clear();
-        let wt_dir = PathBuf::from(anchor).join(".worktrees");
+        let wt_dir = PathBuf::from(cand_base).join(".worktrees");
         assert!(!descends_without_link_with(
             Path::new(anchor),
             Path::new("//?/C:/proj/.worktrees/wt"),
             true,
             |p| {
                 probed.push(p.to_path_buf());
-                p == wt_dir
+                p != wt_dir
             },
         ));
         assert_eq!(probed, vec![wt_dir]);
 
         // Symlink at leaf candidate itself is refused.
         probed.clear();
-        let leaf = PathBuf::from(anchor).join(".worktrees").join("wt");
+        let leaf = PathBuf::from(cand_base).join(".worktrees").join("wt");
         assert!(!descends_without_link_with(
             Path::new(anchor),
             Path::new("//?/C:/proj/.worktrees/wt"),
             true,
             |p| {
                 probed.push(p.to_path_buf());
-                p == leaf
+                p != leaf
             },
         ));
-        assert_eq!(probed, vec![PathBuf::from(anchor).join(".worktrees"), leaf]);
+        assert_eq!(
+            probed,
+            vec![PathBuf::from(cand_base).join(".worktrees"), leaf]
+        );
     }
 
     #[cfg(unix)]
@@ -1243,8 +1410,44 @@ mod tests {
             "symlink followed by `..` must be refused before `..` pops it"
         );
         assert!(
+            !descends_without_link(&main, &main.join("missing/../.worktrees/wt")),
+            "missing intermediate component must fail closed on symlink_metadata error"
+        );
+        assert!(
             !descends_without_link(&main, &main.join("../other")),
             "climb-out above anchor must be refused"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn door_root_narrows_nested_worktree_across_windows_verbatim_spellings() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = std::fs::canonicalize(dir.path()).unwrap().join("proj");
+        let wt = main.join(".worktrees").join("wt");
+        std::fs::create_dir_all(main.join(".git")).unwrap();
+        std::fs::create_dir_all(wt.join("docs/boxes/d/d")).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: ../../.git/worktrees/wt\n").unwrap();
+
+        let file = wt.join("docs/boxes/d/d/2026-11-22-entry.md");
+        std::fs::write(&file, "entry\n").unwrap();
+
+        // Native verbatim root (`\\?\C:\...`) vs forward-slash verbatim file (`//?/C:/...`).
+        let forward_file = std::path::PathBuf::from(crate::util::fs::to_forward_slash(&file));
+        let expected_wt_forward = std::path::PathBuf::from(crate::util::fs::to_forward_slash(&wt));
+        assert_eq!(
+            door_root(std::slice::from_ref(&main), &forward_file),
+            Some(expected_wt_forward),
+            "door_root must narrow into a nested worktree across \\\\?\\ and //?/ spellings"
+        );
+
+        // Native verbatim root (`\\?\C:\...`) vs plain non-verbatim file (`C:\...`).
+        let plain_file = crate::util::fs::strip_verbatim(&file).into_owned();
+        let expected_wt_plain = crate::util::fs::strip_verbatim(&wt).into_owned();
+        assert_eq!(
+            door_root(std::slice::from_ref(&main), &plain_file),
+            Some(expected_wt_plain),
+            "door_root must narrow into a nested worktree across verbatim and plain spellings"
         );
     }
 }
