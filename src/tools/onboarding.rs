@@ -968,11 +968,16 @@ const AGENT_MEMORIES: [&str; 2] = ["development-commands", "gotchas"];
 
 /// The one line an onboarded project gets. `missing` names the memories of [`AGENT_MEMORIES`]
 /// that do not exist: the server wrote the `onboarding` memory before the agent's part, so a run
-/// that stopped there is finished by writing them, and no second onboarding call can.
-fn already_onboarded_message(missing: &[&str]) -> String {
+/// that stopped there is finished by writing them, and no second onboarding call can. With
+/// `memories_box` the project keeps its memories in the box and `missing` is empty.
+fn already_onboarded_message(missing: &[&str], memories_box: bool) -> String {
+    let lister = if memories_box {
+        "codescout box memories"
+    } else {
+        "memory(action=\"list\")"
+    };
     let base = format!(
-        "Already onboarded. Where to look: the map headed \"{}\"; \
-         `memory(action=\"list\")` lists the memories.",
+        "Already onboarded. Where to look: the map headed \"{}\"; `{lister}` lists the memories.",
         crate::map::MAP_HEADER
     );
     if missing.is_empty() {
@@ -991,17 +996,18 @@ fn already_onboarded_message(missing: &[&str]) -> String {
 ///
 /// The answer is one line with no topic lists: the map in the instructions says where to look.
 async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Value>> {
-    let (has_config, has_onboarding_memory, missing) = ctx
+    let (has_config, has_onboarding_memory, missing, memories_box) = ctx
         .agent
         .with_project_at(ctx.workspace_override.as_deref(), |p| {
             let has_config = p.root.join(".codescout").join("project.toml").exists();
             let topics = p.memory.list()?;
             let has_onboarding_memory = topics.iter().any(|m| m == "onboarding");
+            let memories_box = crate::map::gather::gather(&p.root).has_memories_box();
             let missing: Vec<&'static str> = AGENT_MEMORIES
                 .into_iter()
-                .filter(|m| !topics.iter().any(|t| t == m))
+                .filter(|m| !memories_box && !topics.iter().any(|t| t == m))
                 .collect();
-            Ok((has_config, has_onboarding_memory, missing))
+            Ok((has_config, has_onboarding_memory, missing, memories_box))
         })
         .await?;
     if !has_config || !has_onboarding_memory {
@@ -1011,7 +1017,7 @@ async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Va
         "onboarded": true,
         "has_config": true,
         "has_onboarding_memory": true,
-        "message": already_onboarded_message(&missing),
+        "message": already_onboarded_message(&missing, memories_box),
     })))
 }
 
@@ -2174,12 +2180,40 @@ mod tests {
         assert_eq!(one.lines().count(), 1, "{one}");
     }
 
+    /// A project with a `memories/` box keeps its memories there, so the line points at the box and
+    /// asks for no topic: a written topic would be a second copy in the deprecated store
+    /// (docs/boxes/knowledge/adr/2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen.md).
+    #[tokio::test]
+    async fn an_onboarded_project_with_a_memories_box_is_asked_for_no_topic() {
+        let d = fresh_repo();
+        let root = d.path().canonicalize().unwrap();
+        let ctx = project_ctx(&root).await;
+        Onboarding.call(json!({}), &ctx).await.unwrap();
+        let collection = root.join("docs/boxes/memories/core");
+        std::fs::create_dir_all(&collection).unwrap();
+        std::fs::write(collection.join("readme.md"), "# Core\n").unwrap();
+
+        let out = Onboarding.call(json!({}), &ctx).await.unwrap();
+        let message = out["message"].as_str().expect("a message");
+        assert!(message.contains("`codescout box memories`"), "{message}");
+        for topic_store in ["Not written yet", "gotchas", "memory(action="] {
+            assert!(!message.contains(topic_store), "{message}");
+        }
+        assert!(message.contains(crate::map::MAP_HEADER), "{message}");
+        assert_eq!(message.lines().count(), 1, "{message}");
+    }
+
     /// The one line points at the map by the header the map really carries, and the real map
     /// starts with that header.
     #[test]
     fn the_one_line_names_the_header_the_map_carries() {
-        for missing in [&[][..], &["gotchas"][..], &AGENT_MEMORIES[..]] {
-            let message = already_onboarded_message(missing);
+        for (missing, memories_box) in [
+            (&[][..], false),
+            (&["gotchas"][..], false),
+            (&AGENT_MEMORIES[..], false),
+            (&[][..], true),
+        ] {
+            let message = already_onboarded_message(missing, memories_box);
             assert!(message.contains(crate::map::MAP_HEADER), "{message}");
             assert_eq!(message.lines().count(), 1, "{message}");
         }
