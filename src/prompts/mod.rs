@@ -2264,8 +2264,8 @@ mod tests {
     #[test]
     fn build_with_workspace_appends_project_table() {
         let status = ProjectStatus {
-            name: "backend-kotlin".into(),
-            path: "/workspace/backend-kotlin".into(),
+            name: "edproj-backend".into(),
+            path: "/workspace/edproj-backend".into(),
             languages: vec!["kotlin".into()],
             memories: vec![],
             has_index: false,
@@ -2273,7 +2273,7 @@ mod tests {
             system_prompt: None,
             workspace: Some(vec![
                 WorkspaceProjectSummary {
-                    id: "backend-kotlin".into(),
+                    id: "edproj-backend".into(),
                     root: ".".into(),
                     languages: vec!["kotlin".into()],
                     depends_on: vec![],
@@ -2508,7 +2508,7 @@ mod tests {
         // must surface a "Worktree: branch X of /main/repo" line so the agent
         // knows it's in a linked worktree, not the main checkout.
         let status = ProjectStatus {
-            name: "backend-kotlin".into(),
+            name: "edproj-backend".into(),
             path: "/home/user/repo/.worktrees/weekly-pattern".into(),
             languages: vec!["kotlin".into()],
             memories: vec![],

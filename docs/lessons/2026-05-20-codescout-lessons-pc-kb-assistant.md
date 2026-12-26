@@ -37,7 +37,7 @@
 
 So the wins, frictions, and design observations are grounded.
 
-1. **Reviewed mrv-chat's recent dev branch** (a sibling repo, not codescout-indexed). Created `docs/trackers/mrv-chat-watch/` to track upstream evolution decisions. 4 entry files + a skip log. Decision-state vocabulary (`adopt`, `adopt-dark`, `defer`, `skip`, `pattern-noted`) used across all four entries.
+1. **Reviewed report-chat's recent dev branch** (a sibling repo, not codescout-indexed). Created `docs/trackers/mrv-chat-watch/` to track upstream evolution decisions. 4 entry files + a skip log. Decision-state vocabulary (`adopt`, `adopt-dark`, `defer`, `skip`, `pattern-noted`) used across all four entries.
 2. **Ran a Sprint 1 code review** by dispatching a `general-purpose` subagent with the `requesting-code-review` skill template. Subagent produced an AC-by-AC verdict, naming 7 Important issues and one Critical (none). Verdict: "Ready to advance to Sprint 2 with fixes."
 3. **Wrote 12 tasks** capturing every review action item.
 4. **Executed task #2** — the corpus audit blind-spot fix. This invoked:
@@ -346,7 +346,7 @@ I either created, modified, or observed each of these in one session:
 | Task list (TaskCreate/TaskUpdate) | In-session imperative work | Session | First-class tool |
 | `MEMORY.md` (auto-memory) | User-level facts, preferences, project context | User | First-class file system |
 
-That's *10 surfaces*. Each is defensible in isolation. The `mrv-chat-watch` README explicitly draws boundaries against four of the others ("Not an ADR replacement. Not a sprint plan. Not a code-review log."). The session log is bounded against the recon-patterns ledger ("work-stream specific vs skill meta"). The auto-memory system is bounded against project trackers ("user-level vs project-level").
+That's *10 surfaces*. Each is defensible in isolation. The `report-chat-watch` README explicitly draws boundaries against four of the others ("Not an ADR replacement. Not a sprint plan. Not a code-review log."). The session log is bounded against the recon-patterns ledger ("work-stream specific vs skill meta"). The auto-memory system is bounded against project trackers ("user-level vs project-level").
 
 The boundaries are real. The boundaries are correct. The boundaries are exhausting.
 
@@ -356,7 +356,7 @@ Every observation in the session triggered a "which tracker does this belong in?
 
 - The Snow Lion's `Revisit-when` for nested-Escalation: session log W-2? CorpusConfig docstring comment? ADR-005 (proposed but not written)? *I chose: code comment + session log + future ADR. Three surfaces for one decision.*
 - F-1 (`corpus: Optional[CorpusConfig]` smell): session log F-1 + TaskList #13 + an inline `Fix idea/Pointer` cross-reference. *Three surfaces.*
-- The mrv-chat scan-range bug: a self-correction inside the mrv-chat-watch README + a session-log W-1 reference. *Two surfaces.*
+- The report-chat scan-range bug: a self-correction inside the report-chat-watch README + a session-log W-1 reference. *Two surfaces.*
 - The audit blind-spot itself: TaskList #2 + session-log W-1 (recon) + W-2 (architecture) + the actual code commit. *Four surfaces for one fix.*
 
 Each cross-reference is plain text. None of them are queryable. All of them will rot.
@@ -379,7 +379,7 @@ I don't have a fully-formed proposal. But here is a sketch:
 2. **Session logs** (append-only, F-N/W-N format). One per work stream. This is the *what we learned doing the work*.
 3. **Current state** (mutable, librarian-managed or sprint-plan style). One per ongoing initiative. This is the *what is true right now*.
 
-Everything else — mrv-chat-watch, recon-patterns, MEMORY.md project entries — collapses into one of these three. Upstream evolution is a session log against the upstream-watching work stream. Recon patterns are a session log against the codescout-skill-itself work stream. Project facts in MEMORY.md become Decisions or Current State.
+Everything else — report-chat-watch, recon-patterns, MEMORY.md project entries — collapses into one of these three. Upstream evolution is a session log against the upstream-watching work stream. Recon patterns are a session log against the codescout-skill-itself work stream. Project facts in MEMORY.md become Decisions or Current State.
 
 The auto-memory system's user-level surfaces (`user`, `feedback`, `reference`) stay separate because they're not project-scoped. But project-scoped facts collapse into the three primitives.
 
@@ -399,9 +399,9 @@ In this session I wrote, by hand, the following cross-references:
 2. TaskCreate(#13) body → "F-1 in sprint-1-cleanup-session-log"
 3. Session log entry W-1 → links `[[2026-05-20-spec-plan-discipline]]` and `[[2026-05-20-hybridchunker]]`
 4. Session log entry W-2 → "captured as W-2 in docs/trackers/sprint-1-cleanup-session-log.md" (referenced from `src/pc_kb/corpus.py` code comment)
-5. mrv-chat-watch entries → cross-link each other with `[[YYYY-MM-DD-slug]]`
+5. report-chat-watch entries → cross-link each other with `[[YYYY-MM-DD-slug]]`
 6. CLAUDE.md → references `docs/trackers/mrv-chat-watch/` and `docs/decisions/` (ADR-001, ADR-002, ADR-003)
-7. The `[[wiki-link]]` convention itself is declared in mrv-chat-watch/README.md but not in CLAUDE.md, so the convention only exists at one level.
+7. The `[[wiki-link]]` convention itself is declared in report-chat-watch/README.md but not in CLAUDE.md, so the convention only exists at one level.
 
 **Every one of these is a string.** None of them are queryable. None of them will be checked when a target is renamed or removed.
 
@@ -453,7 +453,7 @@ Discussed in Bug 1 above. The single tool issue I would prioritize. Current beha
 
 ### P2: First-class tracker bootstrap tool
 
-A `codescout__bootstrap_tracker(topic="...", type="session-log" | "reconnaissance-patterns" | "mrv-watch")` tool that writes the bundled template to `docs/trackers/<topic>-<type>.md`. Localizes the dependency; removes the "you need to know the codescout source path" friction.
+A `codescout__bootstrap_tracker(topic="...", type="session-log" | "reconnaissance-patterns" | "report-watch")` tool that writes the bundled template to `docs/trackers/<topic>-<type>.md`. Localizes the dependency; removes the "you need to know the codescout source path" friction.
 
 Bonus: also pre-populates the Index/Wins Index tables with the right column headers, and writes the section markers (`## Template for new entries`) so `edit_markdown(action="insert_before", heading="Template for new entries")` works immediately.
 
@@ -485,7 +485,7 @@ This is gentler than mandatory. The user opts in. But the trigger is the kind of
 
 ### P8: A `verify-trackers` tool
 
-Walks all session-log entries, mrv-chat-watch entries, and ADRs in a project. Reports:
+Walks all session-log entries, report-chat-watch entries, and ADRs in a project. Reports:
 
 - Dangling cross-references (`[[slug]]` to a non-existent entry).
 - Orphaned entries (no entry in any Index table).
@@ -581,7 +581,7 @@ This is the "linter for the tracker discipline." Would surface rot.
 ### Outcomes
 
 - 12 follow-up tasks created from code review.
-- Task #1 (mrv-chat scan-range mismatch): completed in-session.
+- Task #1 (report-chat scan-range mismatch): completed in-session.
 - Task #2 (audit blind-spot lift): completed in-session, 7 files modified, 170/170 tests green.
 - Tasks #3-#12 + new task #13 (F-1 followup): pending at session end.
 - 1 new ADR candidate noted (ADR-005: "spec → plan → trial → decision" Iron Law extension).

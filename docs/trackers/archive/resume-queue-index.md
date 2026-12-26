@@ -78,14 +78,14 @@ at `d73ee203`). They are reachable by query and restating them would make this a
 doc(action="find", kind="bug",
     filter={"status": {"in": ["open", "taken", "investigating", "zombie"]}})
 ```
-### mirela/backend-kotlin — `/home/marius/work/mirela/backend-kotlin`
+### edproj/edproj-backend — `/home/marius/work/edproj/edproj-backend`
 
 | tracker | prefix | entries | holds | verified |
 |---|---|---|---|---|
 | `docs/trackers/innovaplan-live-contract.md` | `IPC` | 14 | **the authority for ITS/Innovaplan** per its session's own hand-off | ✅ file + count read |
 | `docs/trackers/its-integration-index.md` | *(none)* | 0 | the first file a laptop session opens for ITS; corrected at the stop after leading with pre-27-August prose | ✅ file read |
 
-### MRV-poc — `/home/marius/work/stefanini/southpole/MRV-poc`
+### report-poc — `/home/marius/work/acme/client/report-poc`
 
 | tracker | holds | verified |
 |---|---|---|
@@ -115,7 +115,7 @@ summary is wrong, delete the summary rather than correct it.
 **Status:** active
 
 ✅ means **I opened the file on disk from this machine** and, where a count is given, ran it.
-Every codescout, mirela and MRV-poc path above carries ✅ — including the two MRV-poc files,
+Every codescout, edproj and report-poc path above carries ✅ — including the two report-poc files,
 whose existence and (for `ingest-roadmap.md`) named `## Resume` heading were both checked.
 
 **What is NOT verified, in any row: that the work described is still outstanding.** File
@@ -129,17 +129,17 @@ The per-session status column of the roster is a **self-report** by each session
 and is not re-derived here. Where this index and the roster disagree, the roster is the record
 of what was *said* and this index is the record of what is *on disk*.
 
-## RQ-3 — Four MRV-poc sessions were never collected, and that is this index's known hole
+## RQ-3 — Four report-poc sessions were never collected, and that is this index's known hole
 
 **Valid:** conditional — those four sessions' state is gathered
 
 **Status:** open
 
-The roster's own final row reads `MRV-poc × 4 — *awaiting*`, with two of them started
+The roster's own final row reads `report-poc × 4 — *awaiting*`, with two of them started
 2026-08-31 and idle four days at the stop. `*awaiting*` means **the reply had not arrived**, not
 that the session was clean.
 
-So the MRV-poc section above is a floor, not a total. Any conclusion of the form "MRV-poc has two
+So the report-poc section above is a floor, not a total. Any conclusion of the form "report-poc has two
 open items" is wrong at the unit: it has two *collected* items and four *unknown* ones. On the
 laptop, start there — `git status` in that repo plus a read of its own `docs/trackers/`, rather
 than trusting either this index or the roster to have spanned it.
@@ -154,11 +154,11 @@ Every other row asserts something checked.
 4020515  GONE      1888063  GONE      1998425  GONE      3939042  LIVE (state S)
 ```
 
-Independent cross-check — three sessions are live in MRV-poc (`1689215`, `3737053`, `3939042`), and only `3939042` is one of the four the roster was waiting on; the other two are the sessions that *did* reply.
+Independent cross-check — three sessions are live in report-poc (`1689215`, `3737053`, `3939042`), and only `3939042` is one of the four the roster was waiting on; the other two are the sessions that *did* reply.
 
 So: **3 holes permanent, 1 still closable.** My earlier "at least one" was true and understated by 3×, and understated in the direction that costs — a laptop reader would have chased three sessions that can never answer.
 
-That changes what this row means, and the distinction is the durable part. **"Uncollected" implies a pending action — ask them. "Exited unasked" has none:** the only remaining evidence is whatever that session committed, plus MRV-poc's own `git status`. A hole that can still be closed and a hole that cannot are different facts, and **nothing in a roster distinguishes them**, because a roster row records the reply that did not arrive and never the process that stopped being able to send one. The row stays accurate while the action it implies silently evaporates — no value changes, only what the value *means*, so re-deriving the field cannot detect it.
+That changes what this row means, and the distinction is the durable part. **"Uncollected" implies a pending action — ask them. "Exited unasked" has none:** the only remaining evidence is whatever that session committed, plus report-poc's own `git status`. A hole that can still be closed and a hole that cannot are different facts, and **nothing in a roster distinguishes them**, because a roster row records the reply that did not arrive and never the process that stopped being able to send one. The row stays accurate while the action it implies silently evaporates — no value changes, only what the value *means*, so re-deriving the field cannot detect it.
 
 **And note how the number was found, because it is the second instance in one hour.** Reasoning from the report gave one; enumerating the population gave three. `RQ-4` has the identical shape — reasoning from `TAXONOMY.md`'s table gave one missing row, counting `resume-*.md` on disk gave three. **Both times the reported figure was a floor presented in a sentence that read like a total.** When a count is about to become an instruction, enumerate the population rather than trusting the report, including your own.
 ## RQ-4 — `TAXONOMY.md`'s resume-queue table is missing `SM-N`
@@ -227,5 +227,5 @@ one closed on the first.
 
 Created because neither existing surface answers *"which trackers hold remaining work?"*: the
 roster is per-session and point-in-time, `TAXONOMY.md` is per-prefix and codescout-only. Rows
-derived by reading each file from this machine at 09:1x; the four uncollected MRV-poc sessions
+derived by reading each file from this machine at 09:1x; the four uncollected report-poc sessions
 (RQ-3) were the hole at creation and are recorded as such rather than omitted.

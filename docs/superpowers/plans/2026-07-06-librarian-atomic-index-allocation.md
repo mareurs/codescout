@@ -310,7 +310,7 @@ git commit -m "feat(librarian): add atomic append_entry allocation primitive"
 
 ### Task 3: Cross-process concurrency proof
 
-**Why a separate task:** Task 2's tests all use one `Catalog` instance — they prove the logic is *correct*, not that it's *safe under concurrency*. The actual bug this spec fixes (backend-kotlin's SI-N collisions) came from **separate OS processes** racing, which the in-process `Arc<Mutex<Catalog>>` used by the MCP server can't protect against on its own. This test opens two independent `Connection`s to the same on-disk file — bypassing that mutex entirely — so it only passes because of Task 1's `busy_timeout` + Task 2's `IMMEDIATE` transaction.
+**Why a separate task:** Task 2's tests all use one `Catalog` instance — they prove the logic is *correct*, not that it's *safe under concurrency*. The actual bug this spec fixes (edproj-backend's SI-N collisions) came from **separate OS processes** racing, which the in-process `Arc<Mutex<Catalog>>` used by the MCP server can't protect against on its own. This test opens two independent `Connection`s to the same on-disk file — bypassing that mutex entirely — so it only passes because of Task 1's `busy_timeout` + Task 2's `IMMEDIATE` transaction.
 
 **Files:**
 - Test: `src/librarian/catalog/augmentation.rs` (same `mod tests` block)

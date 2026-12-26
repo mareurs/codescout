@@ -50,7 +50,7 @@ Base commit: `70c968c8` (branch `experiments`).
 
 ## Environment
 codescout 0.15.0, MCP stdio, branch `experiments`. Observed against Kotlin
-(`~/work/mirela/backend-kotlin`) and Python projects.
+(`~/work/edproj/edproj-backend`) and Python projects.
 
 ## Root cause
 Both mutation methods in `src/tools/symbol/edit_code.rs` spliced the body with no

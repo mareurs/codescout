@@ -32,7 +32,7 @@ Six distinct kotlin mux sockets, one per worktree path, all spawning kotlin-lsp 
 **same** system-path and GRADLE_USER_HOME:
 ```
 mux --cwd .../codescout                 sock=...7e868829...  GRADLE_USER_HOME=/tmp/codescout-mux-gradle -- kotlin-lsp --system-path=/tmp/codescout-mux-kotlin-lsp
-mux --cwd .../backend-kotlin            sock=...26a9e85d...  (same gradle home + system-path)
+mux --cwd .../edproj-backend            sock=...26a9e85d...  (same gradle home + system-path)
 mux --cwd .../weekly-pattern            sock=...c85ec91b...  (same)
 mux --cwd .../cc-exp-1                  sock=...2a70f388...  (same)
 mux --cwd .../cc-exp-2                  sock=...573bfc45...  (same)
@@ -55,7 +55,7 @@ Commit: `5436d06e` (experiments).
 
 ## Environment
 Linux, 30 GiB RAM, codescout 0.14.0, kotlin-lsp (JetBrains intellij-server).
-Probe: `/home/marius/work/mirela/backend-kotlin` + 4 worktrees.
+Probe: `/home/marius/work/edproj/edproj-backend` + 4 worktrees.
 
 ## Root cause
 `src/lsp/mux/mod.rs:14` `workspace_hash` hashes the workspace **root path**; `:20`

@@ -97,7 +97,7 @@ machine IS stamped:
 
 ```
 servers/2354686.json  {"pid":2354686,"ppid":95916,"started_at":"2026-08-19T09:13:34Z",
-                       "cwd":".../MRV-poc","session":"d91e823b-…",
+                       "cwd":".../report-poc","session":"d91e823b-…",
                        "hook_at":"2026-08-19T09:22:26.064Z"}
 ```
 

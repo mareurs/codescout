@@ -19,13 +19,13 @@ The operator: "we have no good architecture for these boxes. We have retrieval a
 
 This design changes what a box *is*, not where it is stored. Today one collection readme is three things at once: the **type** of its entries (statuses, fields, verbs, body sections, which kinds are anchored or judged), the **place** (title, lifetime, owner, commit mode, hot view, ranking, tag list) and a **copy** of the template it came from. Reuse happens by copying a readme, so making a box is costly, copies drift, and verbs cannot be guessed.
 
-## Evidence (2026-12-05 to 2026-12-08, codescout and MRV-poc; full record in the evidence entry)
+## Evidence (2026-12-05 to 2026-12-08, codescout and report-poc; full record in the evidence entry)
 
-- **Copies drift.** The `issues` template seeds 8 codescout collections whose statuses now differ (`provenance-subsystem`: settled/descoped/killed; `tool-usage-patterns`: open/recorded). `inbox` was copied into `quality/codex`, `opencode` and `copilot-frictions` without its `note`/`admit` verbs, which live only in `quality/frictions/scripts/`. codescout renamed severity `medium` to `med` (`8b0360522`); MRV-poc's bugs readme still says `medium`.
-- **Verbs are not guessable.** 32 `lessons` errors in MRV-poc: its `codescout/recon` was made from an older copy without the verb that codescout's `codescout/recon` has. Agents also tried `read`, `readme`, `bugs`; the refusal says "its verbs: none".
-- **Fields are not visible.** 10 `add quality/bugs` refusals for a missing required `severity`, each fixed by a retry; `severity` and `old_string` sent as keys in MRV-poc.
-- **Agents invent the missing structure.** 48 MRV-poc bugs carry an undeclared `**Lane:**`; bug bodies repeat Symptom / Reproduction / Root cause / Fix. MRV-poc agents use `scratch` as a to-do inbox ("File in bugs/bugs: ...", 27 adds in 3 sessions).
-- **Retrieval is by words.** codescout: 77 `find`, 0 with `--kind`, `--tag`, `--status` or `--meaning`; 238 `show`->`show` pairs. MRV-poc: 165 `find`, `--kind` 19, `--meaning` 0.
+- **Copies drift.** The `issues` template seeds 8 codescout collections whose statuses now differ (`provenance-subsystem`: settled/descoped/killed; `tool-usage-patterns`: open/recorded). `inbox` was copied into `quality/codex`, `opencode` and `copilot-frictions` without its `note`/`admit` verbs, which live only in `quality/frictions/scripts/`. codescout renamed severity `medium` to `med` (`8b0360522`); report-poc's bugs readme still says `medium`.
+- **Verbs are not guessable.** 32 `lessons` errors in report-poc: its `codescout/recon` was made from an older copy without the verb that codescout's `codescout/recon` has. Agents also tried `read`, `readme`, `bugs`; the refusal says "its verbs: none".
+- **Fields are not visible.** 10 `add quality/bugs` refusals for a missing required `severity`, each fixed by a retry; `severity` and `old_string` sent as keys in report-poc.
+- **Agents invent the missing structure.** 48 report-poc bugs carry an undeclared `**Lane:**`; bug bodies repeat Symptom / Reproduction / Root cause / Fix. report-poc agents use `scratch` as a to-do inbox ("File in bugs/bugs: ...", 27 adds in 3 sessions).
+- **Retrieval is by words.** codescout: 77 `find`, 0 with `--kind`, `--tag`, `--status` or `--meaning`; 238 `show`->`show` pairs. report-poc: 165 `find`, `--kind` 19, `--meaning` 0.
 - **Staging and final entries mix.** `box decisions` counted a decision promoted from a sprint box twice (bug fixed 2026-12-07).
 - **The code already grows per-kind traits, stored per collection.** `CollectionSchema` (`src/librarian/lifecycle/schema.rs:192-249`) holds `anchored_kinds`, `judged_kinds`, `memory_kinds`, `shared_anchor_kinds` and `files` keyed by kind; `DECISION_KIND` (`timeline/load.rs:41`) is used in 6 files (`load.rs` itself and 5 importers) and is the default of `anchored()` and `judged()`.
 
@@ -74,7 +74,7 @@ This section is the target. Not built in phase 1: local types and `extends`, typ
 - **Staging** (`lifetime: stream` or `scratch`): holds entries of any type known to the repository under today's staging lifecycle (`open` -> `done` | `promoted` | `dropped`, as `sprint` and `worklog` declare it). An open decision there is in force in that box's context; it leaves force when closed, promoted, or when `end` closes the stream (which already refuses an entry that is not closed). `inbox` (frictions' intake) is a staging collection.
 - **Area:** a repository-wide tag vocabulary (`retrieval`, `readiness`, ...), declared once, which a collection may narrow.
 
-### Core types (candidates, derived from the lifecycles of 41 codescout and 26 MRV-poc collections)
+### Core types (candidates, derived from the lifecycles of 41 codescout and 26 report-poc collections)
 
 | Type | Kinds | Lifecycle (open -> terminal) | Natural verbs | Traits and sections |
 |---|---|---|---|---|
@@ -97,7 +97,7 @@ Core verbs that every type keeps: `add`, `show`, `list`, `find`, `edit`, `now`, 
 - **Core types:** in the binary, one file per type, `src/librarian/lifecycle/types/<name>.md` (version, verbs, type keys). A verb is data of the type (verb to status) that the binary reads as `close` or `edit`; no script ships with a type or is copied into a collection.
 - **Templates** stay the one way to make a box and become thin presets: a template names its type(s) and place keys and holds no type keys. A skill ships a type together with its template (recon: a type that owns the `lessons` verb). `box new` installs a skill's type once per repository into `.codescout/box/types/<name>/`, with its `version`, and the collection names it; a later `box new` of a newer version updates that one copy, never a collection. The `claude-plugins` skills (`recon-box`, `pika-box`, `hygiene-box`) change in step with the phase that changes templates. Built in phase 1: the presets `issues`, `adr`, `laws` and `residuals`. A box inherits the body sections of a template that names a type only when the box holds that type (each one, when the template names several); the built-in `issues` is the exception, inherited by every box that names it.
 - **Type versions and aliases:** a type carries a `version` and may declare aliases for old values and statuses (`medium` -> `med`). `check` reports entries that hold an alias; `migrate --types` rewrites them only on request. A repository on an older codescout keeps reading its entries.
-- **Local types:** `.codescout/box/types/<name>/type.md` (frontmatter as a readme's type keys today, plus `extends: <core type>` when it extends) with an optional `scripts/` and `tests/` folder, the bundle shape that `templates::read_bundle` reads today. A local type with the name of a core type is refused; it extends under its own name (MRV-poc: `mrv-bug`, `extends: bug`, adds field `lane`, section `Lane`).
+- **Local types:** `.codescout/box/types/<name>/type.md` (frontmatter as a readme's type keys today, plus `extends: <core type>` when it extends) with an optional `scripts/` and `tests/` folder, the bundle shape that `templates::read_bundle` reads today. A local type with the name of a core type is refused; it extends under its own name (report-poc: `report-bug`, `extends: bug`, adds field `lane`, section `Lane`).
 - **Collection readme:** `type: bug` or `types: [...]`, plus place keys (`lifetime` among them): `title`, `lifetime`, `owner`, `commit`, `hot_cap`, `stale_after`, `rank`, `sink`, `entry_tags` (narrowing the area vocabulary). A readme that names a type and also declares type keys (`statuses`, `fields`, ...) is refused. One that names no type and declares them is a legacy collection and keeps today's behaviour; `box check` reports it with the `migrate` command that converts it.
 - **Area vocabulary:** one repository-wide declaration (working place `.codescout/box/areas`; the builder may pick the file), which `add` and `edit --tag` enforce when it exists.
 
@@ -105,7 +105,7 @@ Core verbs that every type keeps: `add`, `show`, `list`, `find`, `edit`, `now`, 
 
 - `promote` stays the one routing verb (agents already use it, IRON LAW 1), and the source keeps ending `promoted` (no new status). From staging it may omit `--to`: the target is the one ledger of the repository that names the entry's type. With none or several, it refuses and names the candidates in one line (designer's call).
 - `decisions` and `timeline` read decisions in every collection, ledger or staging, by the `judged` trait of their type, and name the box of each (so a staging decision reads as local to its box). The 23 decisions in force outside `knowledge/adr` stay in the read contract. The double count of a promoted decision was already fixed by the status class (`promoted` is terminal); this design does not depend on roles for it.
-- Staging collections today: `scratch`, sprint streams (`carbon-migration`), worklog session logs, `hygiene`, recon streams, MRV-poc's frozen finding logs. `quality/frictions` keeps its ledger and gets a staging inbox in front of it: `note` files into the inbox; `admit` becomes `promote` into the ledger. Collections whose `lifetime` does not match their use (`runtime/residuals` is a `stream` that lasts) are reclassified by `migrate --types`.
+- Staging collections today: `scratch`, sprint streams (`carbon-migration`), worklog session logs, `hygiene`, recon streams, report-poc's frozen finding logs. `quality/frictions` keeps its ledger and gets a staging inbox in front of it: `note` files into the inbox; `admit` becomes `promote` into the ledger. Collections whose `lifetime` does not match their use (`runtime/residuals` is a `stream` that lasts) are reclassified by `migrate --types`.
 
 ### Retrieval
 
@@ -122,7 +122,7 @@ Core verbs that every type keeps: `add`, `show`, `list`, `find`, `edit`, `now`, 
 ## Migration
 
 - `codescout box migrate --types` (an option of the existing `migrate` verb, not a new verb) reads each legacy readme, proposes a core type, a local extension, a standalone local type, and the collection's `lifetime` (ledger or staging), and prints a plan: per collection the type, the status renames (e.g. frictions `fixing` -> `taken`, `fixed-verified` -> `fixed`, `not-a-friction` -> `wontfix`) and the entry count each rename touches. `--apply` writes the readmes, renames statuses in entry frontmatter with a `log:` line per entry, and keeps every key and path. `--dry-run` is the default.
-- Order: codescout first (it has the tests), then MRV-poc. A collection whose plan the operator rejects stays legacy.
+- Order: codescout first (it has the tests), then report-poc. A collection whose plan the operator rejects stays legacy.
 - Status renames change entry files (140 frictions in codescout alone). The builder measures the count per repository before `--apply`.
 
 ## Phases
@@ -131,7 +131,7 @@ Core verbs that every type keeps: `add`, `show`, `list`, `find`, `edit`, `now`, 
 2. Consumers move from `DECISION_KIND` to type traits; `law` becomes judged by its type (closes the `box-judging` stop of 2026-11-26).
 3. `migrate --types`, codescout's collections; local types for the lifecycles no core type fits.
 4. Retrieval: ledger-default `find`/`list`, result lines, ranking.
-5. MRV-poc migration and its local `mrv-bug`.
+5. report-poc migration and its local `report-bug`.
 
 ## Change scenarios absorbed
 

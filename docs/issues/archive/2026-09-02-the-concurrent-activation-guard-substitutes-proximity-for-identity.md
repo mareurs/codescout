@@ -116,7 +116,7 @@ is deliberately **not** proposed as the fix.
 ### Not observed live, and the reason bounds the severity
 
 During the Phase 5(d) verify (2026-09-02) I ran exactly this shape against the live server
-— activate mirela, work, activate home — and **no warning fired.** Four tool round-trips sat
+— activate edproj, work, activate home — and **no warning fired.** Four tool round-trips sat
 between the two activations, putting them well outside the 5s window.
 
 That is not evidence against the bug: the derivation is from the pure function, and

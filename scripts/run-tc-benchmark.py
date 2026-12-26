@@ -169,7 +169,7 @@ TEST_CASES = [
         ],
     },
     # Tier 5: Real-usage shape — "class name + 3-5 concept words" (21-25)
-    # Sampled from external project usage.db (eduplanner-ui, backend-kotlin, lang-pal-engine)
+    # Sampled from external project usage.db (edproj-ui, edproj-backend, lang-pal-engine)
     {
         "id": "TC-21", "tier": 5,
         "query": "ToolContext agent lsp output_buffer progress dispatch",

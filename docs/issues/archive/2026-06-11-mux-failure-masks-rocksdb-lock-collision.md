@@ -28,7 +28,7 @@ then falls back to a per-process **direct** LSP that hits the *same* held RocksD
 disconnects, tripping the circuit breaker after 5 failures. The true root cause
 (`org.rocksdb.RocksDBException: … LOCK: Resource temporarily unavailable`) is visible only
 by digging the debug log. Affects any multi-instance Kotlin workspace; observed live in
-`~/work/mirela/backend-kotlin` on 2026-06-11.
+`~/work/edproj/edproj-backend` on 2026-06-11.
 
 ## Symptom (Effect)
 Every Kotlin-LSP-backed tool call (`edit_code`, name-based `symbols`, `references`) returns:
@@ -75,7 +75,7 @@ Confirm the squatter: `fuser <kotlin-lsp-home>/<hash>/…/rocks/v492/LOCK` names
 
 ## Environment
 codescout `4ec75485` (`experiments`); kotlin-lsp `262.4739.0`; Arch Linux; MCP stdio.
-Project: `/home/marius/work/mirela/backend-kotlin` (workspace hash `26a9e85d58931839`).
+Project: `/home/marius/work/edproj/edproj-backend` (workspace hash `26a9e85d58931839`).
 
 ## Root cause
 Three independent codescout-side weaknesses turn a recoverable lock contention into an opaque,
@@ -92,7 +92,7 @@ self-perpetuating failure. All in `LspManager::get_or_start_via_mux`
    ```
    A stale `.lock` whose flock is still held (by a wedged/zombie process) but with **no live
    `.sock`** routes to the connect path, which then fails all 5 retries. Observed live: the
-   backend-kotlin kotlin mux had `codescout-kotlin-mux-26a9e85d58931839.lock` present but
+   edproj-backend kotlin mux had `codescout-kotlin-mux-26a9e85d58931839.lock` present but
    **no** `.sock` (`ss -xlp` showed no listener for that hash).
 
 2. **The mux child's stderr is discarded** — `src/lsp/manager.rs:485`
@@ -114,7 +114,7 @@ multi-instance hazard family (`docs/issues/archive/2026-05-30-cross-worktree-kot
 ## Evidence
 
 ### lsp_events — every Kotlin start failed; other languages fine
-`/home/marius/work/mirela/backend-kotlin/.codescout/usage.db`:
+`/home/marius/work/edproj/edproj-backend/.codescout/usage.db`:
 ```
 353 | 2026-06-11 07:35:27 | kotlin | new_session | failed | 4572 | LSP server disconnected
 352 | 2026-06-11 07:35:11 | kotlin | new_session | failed | 4972 | LSP server disconnected
@@ -151,7 +151,7 @@ confirmed it now **holds** the lock. (Note: the clean recovery start still wrote
 under-recording theme, this time on the success path.)
 
 ### Captured mux failure cause (the discarded stderr), 2026-06-11
-Ran codescout's exact mux invocation manually (`build_mux_args` shape) for the backend-kotlin
+Ran codescout's exact mux invocation manually (`build_mux_args` shape) for the edproj-backend
 hash with **stderr captured** — surfacing the line `src/lsp/manager.rs:485` throws away:
 ```
 Error: another mux instance holds the lock
@@ -173,7 +173,7 @@ direct → which also collides. Only the original direct lock-holder works; ever
 
 ### Resolution confirmed, 2026-06-11
 Clearing the full slate broke the deadlock: `kill` all kotlin-lsp for the hash + `rm` the stale
-mux `.lock`/`.sock`, then a **fresh `codescout start`** on backend-kotlin spawned a *healthy*
+mux `.lock`/`.sock`, then a **fresh `codescout start`** on edproj-backend spawned a *healthy*
 mux (PID 3071881 ← `codescout start --debug` 3071812 ← `claude --resume` 2699173) that bound
 its socket (`ss -xlp` LISTEN, `pid=3071881,fd=13`) and owns one LSP (3071949) holding the
 RocksDB lock cleanly. Ground truth: `tool_calls` 16949 + 16950 (08:09 UTC) → `edit_code` →
@@ -311,7 +311,7 @@ Both deferred — verification requires a live multi-instance Kotlin workspace (
 ### Update 2026-06-14 (later) — defect #1 fixed in code; defect #3 confirmed already-fixed
 
 Picked the two residual defects back up with a **live multi-instance Kotlin setup actually
-present** (backend-kotlin + its `solver-db-logs` worktree — two live muxes, the substrate the
+present** (edproj-backend + its `solver-db-logs` worktree — two live muxes, the substrate the
 earlier deferral was waiting on).
 
 **Defect #1 — flock-only liveness — FIXED in code (`src/lsp/manager.rs`).**
@@ -353,7 +353,7 @@ Full lib suite green (**2744 passed, 9 ignored**); `clippy --all-targets -- -D w
 **Verification status (honest):** the liveness *logic* is unit-covered. The full live
 end-to-end (construct a held-flock + dead-`.sock`, fire a pinned kotlin op, observe the
 actionable error) is **still pending a deliberate `cargo build --release` + `/mcp` reconnect** —
-not run this session to avoid disrupting the user's live backend-kotlin mux ([[reconnaissance-patterns:R-23]]), and because
+not run this session to avoid disrupting the user's live edproj-backend mux ([[reconnaissance-patterns:R-23]]), and because
 the fix is not yet in the running binary. **Status stays `open`** until that live e2e lands
 (Resume step 1). Both #1 (code) and #3 (pre-existing) now have fixes; the only residue is live
 verification.
@@ -444,7 +444,7 @@ independently; this Fix-4 work cannot.
 **Committed + pushed to `experiments`** (Fix steps 1 + 3 + 4; step 2 dropped — see Fix):
 `c5fb3979` (fix) + `3bc1009d` (trackers). Unit-tested (3 new tests), `clippy -D warnings` clean,
 full lib suite green (2675). Rebuilt + `/mcp`-reconnected; **happy path live-verified** (a
-`references` on backend-kotlin connects to the healthy mux through the rewritten path). **Not
+`references` on edproj-backend connects to the healthy mux through the rewritten path). **Not
 yet on master.**
 
 Next:
@@ -452,7 +452,7 @@ Next:
    lock → trigger `edit_code` from another server → confirm (a) the error reads `mux process
    failed to start: … RocksDBException … Resource temporarily unavailable` + index-lock hint,
    and (b) no poisoning direct-LSP squatter. (Couldn't run live this session without disrupting
-   the user's working backend-kotlin mux — [[reconnaissance-patterns:R-23]].)
+   the user's working edproj-backend mux — [[reconnaissance-patterns:R-23]].)
 2. Standard Ship Sequence to master (frog audit first); cite the **master-side** SHA in Fix;
    `git mv` to `docs/issues/archive/`; flip frontmatter `status: fixed`.
 
@@ -480,7 +480,7 @@ contend. Two candidate additions were evaluated against the change-scenario test
 - `src/lsp/manager.rs:432-539` (`get_or_start_via_mux`), `:318` (direct-LSP fallback),
   `:456` (flock-only liveness), `:485` (stderr→null), `:502-508` (blank error).
 - `src/lsp/mux/mod.rs:15-29` (`socket_path_for_workspace` / `lock_path_for_workspace`).
-- Live triage: `/home/marius/work/mirela/backend-kotlin/.codescout/{usage.db,debug.log}`.
+- Live triage: `/home/marius/work/edproj/edproj-backend/.codescout/{usage.db,debug.log}`.
 - Related: `docs/issues/2026-06-05-lsp-failed-starts-not-recorded.md` (lsp_events under-recording),
   `docs/issues/archive/2026-05-30-cross-worktree-kotlin-jvm-shared-system-path.md` (multi-instance shared home).
 - NOTE: CLAUDE.md cites `docs/issues/2026-03-24-kotlin-lsp-concurrent-instances.md`, which does

@@ -15,6 +15,6 @@ status_since: 2026-12-20
 
 **Applies when:** a migration, export or bulk rewrite runs in the main checkout of a repository where other sessions work in linked worktrees.
 
-**Because:** a session in a linked worktree writes its files and commits there, and a migration reads only its own checkout. In the O2 migration run (2026-12-05) the main export of MRV-poc missed 15 notes that a session in a Codex worktree had written; an audit of the five worktrees found them later.
+**Because:** a session in a linked worktree writes its files and commits there, and a migration reads only its own checkout. In the O2 migration run (2026-12-05) the main export of report-poc missed 15 notes that a session in a Codex worktree had written; an audit of the five worktrees found them later.
 
 **Promoted from:** [[2026-12-06-a-session-in-a-linked-worktree-writes-catalog-state-under]]

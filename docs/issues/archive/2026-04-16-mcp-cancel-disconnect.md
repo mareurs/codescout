@@ -28,7 +28,7 @@ Followed `superpowers:systematic-debugging` (Phase 1: gather evidence first).
 
 ### Evidence gathered
 - `.codescout/diagnostic-*.log` for every codescout instance involved
-- `~/.claude/projects/-home-marius-work-mirela-backend-kotlin/<session>.jsonl` (Claude Code session log)
+- `~/.claude/projects/-home-marius-work-edproj-edproj-backend/<session>.jsonl` (Claude Code session log)
 - `git diff 12707fe~1 12707fe -- src/tools/workflow.rs`
 - `rmcp` 1.3.0 source — `service.rs::serve_loop`
 
@@ -167,7 +167,7 @@ Regression test updated: since `call_tool_inner` never returns after cancel, the
 | `Cargo.toml` | `tokio-util = "0.7"` (non-optional) |
 | `~/.cargo/registry/src/.../rmcp-1.3.0/src/service.rs:920-1010` | rmcp serve_loop — cancel handling, no drop-without-response API |
 | `.codescout/diagnostic-a993.log` | the live test evidence (cancel → 125µs → response → 11ms → close) |
-| `~/.claude/projects/-home-marius-work-mirela-backend-kotlin/b0d0b929-bf3b-42be-88c0-641f5d92964f.jsonl` | original session that triggered investigation |
+| `~/.claude/projects/-home-marius-work-edproj-edproj-backend/b0d0b929-bf3b-42be-88c0-641f5d92964f.jsonl` | original session that triggered investigation |
 
 ## How To Resume
 

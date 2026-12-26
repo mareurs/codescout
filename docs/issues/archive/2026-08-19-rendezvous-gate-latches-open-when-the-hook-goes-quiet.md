@@ -244,7 +244,7 @@ Run 2026-08-28 05:25Z across all eight live slots:
 | 225825 | codescout | 1108s | 1109s | healthy |
 | 226958 | codescout | 533s | 513s | healthy |
 | 3024371 | claude-plugins | 661s | 661s | healthy |
-| 2537187 | MRV-poc | — | 9.5h | gate never opened |
+| 2537187 | report-poc | — | 9.5h | gate never opened |
 | 3708928 | codescout | — | 12s | gate never opened |
 | 289807 | prompt-test (eval bin) | — | 0s | gate never opened |
 

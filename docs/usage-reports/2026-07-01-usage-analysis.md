@@ -1,6 +1,6 @@
 # Usage Analysis — 2026-07-01
 
-Scope: `stefanini/southpole/MRV-poc` (requested). Three `usage.db` files found
+Scope: `acme/client/report-poc` (requested). Three `usage.db` files found
 (main + two worktrees).
 
 ## What `usage.db` is
@@ -27,38 +27,38 @@ Projects scanned: 3 · Total calls: **15,759** · Combined error rate: **~7.7%**
 
 | DB | calls | error % | sessions | window |
 |---|---|---|---|---|
-| MRV-poc (main) | 15,534 | 7.7% | 51 | 2026-06-01 → 07-01 |
+| report-poc (main) | 15,534 | 7.7% | 51 | 2026-06-01 → 07-01 |
 | .worktrees/vertex-ai-search | 224 | 6.7% | 1 | 2026-05-27 |
 | .worktrees/ui-improvements | 1 | 0% | 1 | 2026-06-06 |
 
 ### Top Issues (ranked)
 
-1. **[MRV-poc] `read_file` json_path can't reach dotted object keys** — one file,
+1. **[report-poc] `read_file` json_path can't reach dotted object keys** — one file,
    `benchmarks/section-audit/uat_criteria_by_section.json` (top-level keys `1.1`…`2.1.5`),
    drove **278 errors / 461 calls (60% failure)** ≈ **23% of all project errors**.
    `$.2.1.5`, `$["2.1.5"]`, `$['2.1.5']` all fail; the key is unaddressable.
    → Filed **`docs/issues/archive/2026-07-01-read-file-jsonpath-dotted-object-keys-unreachable.md`** (severity high).
-2. **[MRV-poc] IL3 `run_command` guard hits: 265** — `il3_shell_on_source` (143) +
+2. **[report-poc] IL3 `run_command` guard hits: 265** — `il3_shell_on_source` (143) +
    `il3_pipe_to_trimmer` (122). Model habitually reaches for native shell
    grep/sed/cat on source and pipes unbounded output to head/tail/grep.
-3. **[MRV-poc] IL1 `read_file` overlaps symbol: 189** (`il1_read_overlaps_symbol`) —
+3. **[report-poc] IL1 `read_file` overlaps symbol: 189** (`il1_read_overlaps_symbol`) —
    line-range reads on source redirected to `symbols(include_body=true)`.
-4. **[MRV-poc] edit-routing friction: ~105** — `il2_structural_edit` (57, edit_file on
+4. **[report-poc] edit-routing friction: ~105** — `il2_structural_edit` (57, edit_file on
    code → edit_code), `edit_stale_match` (25), `il5_edit_markdown_routing` (23), plus
    `edit_code` `replace_dropped_sibling` (13) + `ast_extent_fail` (10).
-5. **[MRV-poc] read/edit on librarian-managed artifacts: ~31** — direct `read_markdown`
+5. **[report-poc] read/edit on librarian-managed artifacts: ~31** — direct `read_markdown`
    on managed trackers (`corpus-gaps.md`, `eval-pipeline-safety.md`, `retrieval-experiments.md`)
    instead of `artifact(get)`.
-6. **[MRV-poc] latency: 470 `run_command` >10s** — mostly legitimate long ML/eval/test
+6. **[report-poc] latency: 470 `run_command` >10s** — mostly legitimate long ML/eval/test
    jobs, but several **busy-wait polling loops** (`for i in $(seq…); sleep`, `sleep 600 && pgrep`)
    that the `Monitor`/background-job pattern would replace. Max single call **876s (14.6 min)**.
 7. **LSP healthy** — zero failed starts. Churn worth noting: python 207 new / 187 idle-evicted.
 
 ---
 
-## Project: MRV-poc (main)
+## Project: report-poc (main)
 
-**DB:** `/home/marius/work/stefanini/southpole/MRV-poc/.codescout/usage.db`
+**DB:** `/home/marius/work/acme/client/report-poc/.codescout/usage.db`
 
 ### Overview
 `total_calls: 15534 · error_pct: 7.7 · from 2026-06-01 to 2026-07-01 · sessions: 51`
@@ -176,7 +176,7 @@ fast (<500ms typical), so churn is overhead, not a failure.
 
 ## Project: vertex-ai-search (worktree)
 
-**DB:** `…/MRV-poc/.worktrees/vertex-ai-search/.codescout/usage.db`
+**DB:** `…/report-poc/.worktrees/vertex-ai-search/.codescout/usage.db`
 Stale single session (2026-05-27), 224 calls, 6.7% error (15 errors). Pre-migration schema
 (no `err_family`). Top tools: run_command 140 (3 err), read_markdown 19 (4 err),
 create_file 13, symbols 12, read_file 11 (3 err), grep 9. Nothing actionable beyond the
@@ -184,7 +184,7 @@ main-DB patterns.
 
 ## Project: ui-improvements (worktree)
 
-**DB:** `…/MRV-poc/.worktrees/ui-improvements/.codescout/usage.db`
+**DB:** `…/report-poc/.worktrees/ui-improvements/.codescout/usage.db`
 1 call, 0 errors — activation-only. Summary row only.
 
 ---

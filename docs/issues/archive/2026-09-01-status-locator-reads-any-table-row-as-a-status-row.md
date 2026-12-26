@@ -122,7 +122,7 @@ carries:
 
 ```
 system-retrospective-improvements.md  -> table row      <- this defect
-eduplanner-ui/open-bugs-worklist.md   -> Status: line   <- branch 2, a real region
+edproj-ui/open-bugs-worklist.md   -> Status: line   <- branch 2, a real region
 ```
 
 So exactly one finding in the corpus comes from branch 1, and the other is the check

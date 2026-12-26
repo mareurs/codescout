@@ -359,7 +359,7 @@ calls the clear legacy (*"mirrors the previous single-slot drop-and-replace"*) a
 `ensure_resident` adds without clearing, which suggested a no-identity fix: stop clearing,
 and callers pinned with `workspace=` survive someone else's activate.
 
-Tested live. Activated `/home/marius/work/mirela` (clearing the registry and moving the
+Tested live. Activated `/home/marius/work/edproj` (clearing the registry and moving the
 default), then issued a **pinned** write back to codescout:
 
 ```

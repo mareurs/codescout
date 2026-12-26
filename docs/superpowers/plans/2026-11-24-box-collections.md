@@ -378,5 +378,5 @@ The path layout is still the old one in this task; readmes gain `lifetime`.
 - [ ] **Step 1:** Rebase the branch onto `experiments`; run `migrate` once more (it folds entries added on `experiments` since Task 13) and commit if it changed anything.
 - [ ] **Step 2:** `./scripts/gate.sh` in the main checkout lease (background, wake hook). Expect green.
 - [ ] **Step 3:** Merge per `docs/RELEASE.md`; release B per `docs/RELEASE.md` only after release A and the claude-plugins hook plan (`claude-plugins/docs/superpowers/plans/2026-11-24-hooks-ask-codescout-for-box-dirs.md`) are shipped.
-- [ ] **Step 4:** After release B: `codescout box migrate` then `--apply` in `claude-plugins` and `mirela/backend-kotlin` (operator present).
+- [ ] **Step 4:** After release B: `codescout box migrate` then `--apply` in `claude-plugins` and `edproj/edproj-backend` (operator present).
 - [ ] **Step 5:** Close [[2026-11-24-box-verbs-hard-code-their-own-box-key-so-a-verb-cannot-run]] with `codescout box quality/bugs provenance <entry> <sha>`; mark the horizon entry [[2026-11-24-one-box-holds-several-ledgers-and-streams-runtime-takes]] `adopted` with `**Promoted to:**` this spec.

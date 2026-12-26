@@ -33,7 +33,7 @@ struct Args {
     scope: Option<Scope>,
     /// Include archived/superseded/retired rows. Ignored when the user filter
     /// already constrains `status`.
-    /// `retired` covers the in-place redirect pattern (MRV `2-lane-strategy.md`):
+    /// `retired` covers the in-place redirect pattern (report-poc `2-lane-strategy.md`):
     /// the file stays at its original path with `status: retired` and a body
     /// that forwards to the canonical successor, so incoming links keep
     /// resolving while the tracker stops showing in active listings.

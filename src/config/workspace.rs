@@ -83,7 +83,7 @@ mod tests {
 exclude_projects = ["node_modules", "build"]
 
 [workspace]
-name = "backend-kotlin"
+name = "edproj-backend"
 discovery_max_depth = 4
 
 [resources]
@@ -94,17 +94,17 @@ idle_timeout_secs = 300
 id = "mcp-server"
 root = "mcp-server"
 languages = ["typescript"]
-depends_on = ["backend-kotlin"]
+depends_on = ["edproj-backend"]
 "#;
         let config: WorkspaceConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(config.workspace.name, "backend-kotlin");
+        assert_eq!(config.workspace.name, "edproj-backend");
         assert_eq!(config.workspace.discovery_max_depth, 4);
         assert_eq!(config.resources.max_lsp_clients, 3);
         assert_eq!(config.resources.idle_timeout_secs, 300);
         assert_eq!(config.exclude_projects, vec!["node_modules", "build"]);
         assert_eq!(config.projects.len(), 1);
         assert_eq!(config.projects[0].id, "mcp-server");
-        assert_eq!(config.projects[0].depends_on, vec!["backend-kotlin"]);
+        assert_eq!(config.projects[0].depends_on, vec!["edproj-backend"]);
     }
 
     #[test]

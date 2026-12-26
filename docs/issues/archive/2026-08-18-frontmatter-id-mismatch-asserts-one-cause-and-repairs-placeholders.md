@@ -71,7 +71,7 @@ rewrite them. **Do not run the confirm** — that is the defect, not the diagnos
 
 codescout `experiments` @ `282586b1`, measured on the live catalog (1,056 artifacts spanning
 several repos, umbrella `codescout-ecosystem`). All 6 instances are in repos other than
-codescout: `mirela/eduplanner-ui` (3), `stefanini/invest-europe` (2+).
+codescout: `edproj/edproj-ui` (3), `acme/invest-europe` (2+).
 
 ## Root cause
 
@@ -197,8 +197,8 @@ pre-registered matched:
 | Pre-registered | Observed |
 |---|---|
 | six rows split 3 / 3 across the two check names | `frontmatter_id_mismatch` 3, `frontmatter_id_is_not_a_catalog_id` 3 |
-| non-id row 1 — an ADR template placeholder | `eduplanner-ui/docs/adr/templates/adr-template.md` declares `ADR-{NUMBER}` |
-| non-id row 2 — an FDR template placeholder | `eduplanner-ui/docs/adr/templates/fdr-template.md` declares `FDR-{NUMBER}` |
+| non-id row 1 — an ADR template placeholder | `edproj-ui/docs/adr/templates/adr-template.md` declares `ADR-{NUMBER}` |
+| non-id row 2 — an FDR template placeholder | `edproj-ui/docs/adr/templates/fdr-template.md` declares `FDR-{NUMBER}` |
 | non-id row 3 — the `meetings-reranker` slug | `lang-pal-engine/…/2026-05-16-meetings-reranker-design.md` declares `meetings-reranker` |
 
 Worth noting how cheap this was to settle: the probe named the command, the fields and the

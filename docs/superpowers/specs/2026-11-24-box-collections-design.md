@@ -52,7 +52,7 @@ The operator's three reasons for the chosen layout (approach B below):
 - **Moves between sibling boxes are rare so far**: 6 `**Promoted to:**` lines and 4
   `**Grown from:**` lines under `docs/trackers`.
 - **Data to migrate:** codescout has 12 live collections (8 ledgers, 4 streams, 0 temp) with 430
-  `.md` files; claude-plugins has 6 collections with 56 files; `mirela/backend-kotlin` has 1
+  `.md` files; claude-plugins has 6 collections with 56 files; `edproj/edproj-backend` has 1
   (`docs/trackers/ledgers/clients/`, 11 tracked files). 0 entries sit in an `archive/` folder and 0
   collections are archived.
 - **Citations of the old paths:** 2166 lines in 454 files of codescout (88 files in `src/`, 207 in
@@ -452,7 +452,7 @@ codescout never builds a tracker path.
    and later). Neither builds a tracker path any more.
 4. **codescout release B:** the new layout, `migrate` and the old-layout refusal.
 5. `codescout box migrate`, then `--apply`, in each of the three repositories: codescout,
-   claude-plugins and `mirela/backend-kotlin`, right after the update.
+   claude-plugins and `edproj/edproj-backend`, right after the update.
 6. Part 2 does the rest of claude-plugins.
 
 ### The grouping of this repository's collections

@@ -219,7 +219,7 @@ to that backfill, and `edges_added` — as this file already argued — is the c
 
 The filed fix said option 1 "improves coverage without completing it" because not every ledger
 declares `entry_prefix`. That caveat is now a concrete instance:
-`stefanini/invest-europe/ie-pal-engine/docs/trackers/june-fixes-review-followups.md` holds 8
+`acme/invest-europe/ie-pal-engine/docs/trackers/june-fixes-review-followups.md` holds 8
 `CR` entries, defines none of them, and **declares no `entry_prefix`** (grepped: 0 matches). So
 the gate still hides a wholly-broken namespace there — exactly the defect this bug reports,
 surviving its own fix.
@@ -228,7 +228,7 @@ surviving its own fix.
 frontmatter line each and it converts [[2026-11-26-bl-41-link-scan-s-dangling-count-is-prefix-gated-so-a-whole:BL-41]] from a recurrence guard into actual coverage.
 
 **HANDED OFF 2026-08-18 by explicit decision** — both remaining ledgers are in other repos
-(stefanini `CR`×8, researcher `T`×2) and are solved there, properly, not from here. Codescout's
+(acme `CR`×8, researcher `T`×2) and are solved there, properly, not from here. Codescout's
 own half is already done: `entry_prefix` is declared on all four ledgers backfilled in
 `c7bdfd22`, and every one of the nine prefixes declared in this repo has at least one defining
 heading. So **within codescout this fix is complete**, and its incompleteness is a statement

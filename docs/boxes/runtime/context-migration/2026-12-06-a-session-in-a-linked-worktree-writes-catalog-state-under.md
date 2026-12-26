@@ -11,7 +11,7 @@ log:
 status_since: 2026-12-06
 ---
 
-**What happened:** In the O2 run the main export of MRV-poc missed 15 notes on `evidence-agent-session-log.md`: the catalog row held only the Codex worktree path (`~/.codex/worktrees/e511/...`), because the session that wrote them worked there. The same held for a production-promotion note of ie-pal-engine (worktree `b5be`). Both were found only by a later audit of the five worktrees and recovered by hand (`MRV-poc:d8177b2a`, `ie-pal-engine:6fb58a7`).
+**What happened:** In the O2 run the main export of report-poc missed 15 notes on `evidence-agent-session-log.md`: the catalog row held only the Codex worktree path (`~/.codex/worktrees/e511/...`), because the session that wrote them worked there. The same held for a production-promotion note of ie-pal-engine (worktree `b5be`). Both were found only by a later audit of the five worktrees and recovered by hand (`report-poc:d8177b2a`, `ie-pal-engine:6fb58a7`).
 
 **Lesson:** Before a repository's export, list its worktrees (`git worktree list`, Codex ones included) and count the catalog-only rows under each worktree path; the census must group rows by worktree, not only by git root. Recover what is worth keeping into the main checkout's files before the old catalog goes, and do not remove a worktree that holds unmerged commits without its owner.
 

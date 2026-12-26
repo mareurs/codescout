@@ -157,13 +157,13 @@ Codified so the Index column means the same thing across sessions.
 | Repo | total_errors | recovered_count | recovered % | mean_gap (tool-call ids) | max_gap |
 |---|---:|---:|---:|---:|---:|
 | codescout | 205 | 140 | 68.3% | 31.46 | 694 |
-| backend-kotlin | 705 | 413 | 58.6% | 174.13 | 4932 |
+| edproj-backend | 705 | 413 | 58.6% | 174.13 | 4932 |
 | claude-plugins | 22 | 15 | 68.2% | 21.33 | 204 |
 | **combined** | **932** | **568** | **61.0%** | — | — |
 
 `total_errors` matches the controller's pre-verified sanity-check counts exactly (205/705/22) in all three repos, confirming the query and DB state are aligned.
 
-32-41% of `il1_read_overlaps_symbol` errors in each repo never get a same-file `symbols()` success later in the same session (`recovered_count/total_errors` is 58-68%, not 100%) — a sizeable minority of these errors are followed by the session moving on without a same-file `symbols()` success (different tool, different file, or the line of work was dropped). Among the errors that *do* recover, the mean gap is 21-174 tool calls later — up to nearly 5,000 calls later in the worst backend-kotlin case — so recovery is typically not "the very next call."
+32-41% of `il1_read_overlaps_symbol` errors in each repo never get a same-file `symbols()` success later in the same session (`recovered_count/total_errors` is 58-68%, not 100%) — a sizeable minority of these errors are followed by the session moving on without a same-file `symbols()` success (different tool, different file, or the line of work was dropped). Among the errors that *do* recover, the mean gap is 21-174 tool calls later — up to nearly 5,000 calls later in the worst edproj-backend case — so recovery is typically not "the very next call."
 
 **Probable cause:** Not investigated in this task (analysis-only; the brief doesn't ask for causal attribution here) — the gap size itself is the deliverable.
 
@@ -197,7 +197,7 @@ Codified so the Index column means the same thing across sessions.
 
 Separately: 0/30 sampled errors had a NULL `start_line`/`end_line` (0% were whole-file reads under the brief's definition) — every sampled error carried an explicit numeric range.
 
-Two of the ambiguous cases are structurally distinct from "range straddles unrelated symbols" and are called out separately in the full report: one row's range (`VariableDurationFullAssertTest.kt`, `1-244`) covers almost exactly one Kotlin test class's full extent (the class spans 50-244) and mechanically overlaps all 14 of that class's members; two "dense declaration file" cases (`codescout/src/lib.rs`'s one-line `mod X;` declarations, `backend-kotlin`'s `Stage2ConstraintConfiguration.kt` one-line-per-constraint properties) produce high overlap counts (12 and 6 respectively) that reflect file structure rather than genuine navigation confusion.
+Two of the ambiguous cases are structurally distinct from "range straddles unrelated symbols" and are called out separately in the full report: one row's range (`VariableDurationFullAssertTest.kt`, `1-244`) covers almost exactly one Kotlin test class's full extent (the class spans 50-244) and mechanically overlaps all 14 of that class's members; two "dense declaration file" cases (`codescout/src/lib.rs`'s one-line `mod X;` declarations, `edproj-backend`'s `Stage2ConstraintConfiguration.kt` one-line-per-constraint properties) produce high overlap counts (12 and 6 respectively) that reflect file structure rather than genuine navigation confusion.
 
 **Probable cause:** Not investigated (analysis-only).
 
@@ -224,13 +224,13 @@ Two of the ambiguous cases are structurally distinct from "range straddles unrel
 | Repo | sessions w/ IL1 | distinct_files>1 | % | distinct_files=1 | % | anomalous (path=NULL) |
 |---|---:|---:|---:|---:|---:|---:|
 | codescout | 37 | 26 | 70.3% | 10 | 27.0% | 1 (2.7%) |
-| backend-kotlin | 49 | 41 | 83.7% | 8 | 16.3% | 0 |
+| edproj-backend | 49 | 41 | 83.7% | 8 | 16.3% | 0 |
 | claude-plugins | 9 | 3 | 33.3% | 6 | 66.7% | 0 |
 | **combined** | **95** | **70** | **73.7%** | **24** | **25.3%** | **1 (1.1%)** |
 
 `sessions w/ IL1` matches the controller's pre-verified distinct-session sanity check (37/49/9) exactly. The one codescout anomaly is a single session whose one IL1 error row has `json_extract(input_json,'$.path')` = NULL, so `COUNT(DISTINCT path)` = 0 — it falls outside both the `=1` and `>1` buckets rather than being silently absorbed into either.
 
-Top single-session offender counts (distinct files touched in one session): codescout max 14 (session `ef2bd921…`), backend-kotlin max 77 (session `61fbed7d…`), claude-plugins max 7 (session `43e04b0c…`).
+Top single-session offender counts (distinct files touched in one session): codescout max 14 (session `ef2bd921…`), edproj-backend max 77 (session `61fbed7d…`), claude-plugins max 7 (session `43e04b0c…`).
 
 The large majority of sessions that ever hit `il1_read_overlaps_symbol` (74% combined; 70-84% in the two larger repos) hit it on more than one distinct file, not just once.
 
@@ -259,7 +259,7 @@ The large majority of sessions that ever hit `il1_read_overlaps_symbol` (74% com
 | Repo | sessions w/ IL1 | within first 5 calls | % | within first 10 calls | % | mean calls before first IL1 |
 |---|---:|---:|---:|---:|---:|---:|
 | codescout | 37 | 2 | 5.4% | 4 | 10.8% | 57.8 |
-| backend-kotlin | 49 | 3 | 6.1% | 5 | 10.2% | 54.8 |
+| edproj-backend | 49 | 3 | 6.1% | 5 | 10.2% | 54.8 |
 | claude-plugins | 9 | 0 | 0.0% | 1 | 11.1% | 63.2 |
 | **combined** | **95** | **5** | **5.3%** | **10** | **10.5%** | — |
 

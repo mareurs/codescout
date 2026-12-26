@@ -1,8 +1,8 @@
 # Usage Analysis — 2026-11-28 (window 2026-11-09 .. 2026-11-28, compared with 2026-11-08 report)
 
 Scope: 75 `usage.db` files found (`find ~/work -maxdepth 5`; an unbounded `find ~/work` timed out at 60 s).
-Only the six busiest were queried for the window: codescout, MRV-poc, claude-plugins, backend-kotlin,
-ie-pal-engine, eduplanner-ui. Per-tool detail is for the codescout DB only.
+Only the six busiest were queried for the window: codescout, report-poc, claude-plugins, edproj-backend,
+ie-pal-engine, edproj-ui. Per-tool detail is for the codescout DB only.
 The recorder keeps ~30 days, so the DB spans 2026-10-29 .. 2026-11-28; no rename fold was needed.
 `outcome` has three values: `success`, `recoverable_error`, `error`. Counting only `error` hides the real rate.
 Not run: `friction-probe.py` (commands that fail but record `success`) and the step-7 session drill-down.
@@ -12,11 +12,11 @@ Not run: `friction-probe.py` (commands that fail but record `success`) and the s
 | project | calls | error | recoverable | rec % | overflow | avg ms |
 |---|---|---|---|---|---|---|
 | claude/codescout | 187,422 | 135 | 5,002 | 2.7 | 12,287 | 5,834 |
-| southpole/MRV-poc | 26,326 | 25 | 632 | 2.4 | 1,473 | 999 |
+| client/report-poc | 26,326 | 25 | 632 | 2.4 | 1,473 | 999 |
 | claude/claude-plugins | 19,553 | 22 | 614 | 3.1 | 957 | 1,482 |
 | invest-europe/ie-pal-engine | 13,100 | 10 | 252 | 1.9 | 889 | 2,353 |
-| mirela/backend-kotlin | 9,633 | 6 | 254 | 2.6 | 533 | 1,339 |
-| mirela/eduplanner-ui | 2,434 | 0 | 91 | 3.7 | 105 | 1,120 |
+| edproj/edproj-backend | 9,633 | 6 | 254 | 2.6 | 533 | 1,339 |
+| edproj/edproj-ui | 2,434 | 0 | 91 | 3.7 | 105 | 1,120 |
 
 The door (`codescout call`) wrote 17,909 rows in the codescout DB over the whole DB span:
 `call:doc` 12,198 (2 errors), `call:box` 5,619 (286 errors), `call:py` 92 (9 errors). They are not in the table above.

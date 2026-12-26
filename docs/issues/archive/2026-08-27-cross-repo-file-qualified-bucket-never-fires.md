@@ -52,7 +52,7 @@ claude-plugins:repo-hygiene-session-log:F-2
 claude-plugins:repo-hygiene-session-log:F-2
 claude-plugins:reconnaissance-patterns:R-4
 claude-plugins:reconnaissance-patterns:R-4
-eduplanner-ui:calendar-insight-panel-session-log-2026-08-18:W-4
+edproj-ui:calendar-insight-panel-session-log-2026-08-18:W-4
 codescout:statement-validity-session-log:F-2     <- self-repo. Correct bucket.
 codescout:statement-validity-session-log:F-2
 codescout:statement-validity-session-log:F-2
@@ -188,7 +188,7 @@ exist. The reasoning conflated two different types that share a name:
 |---|---|---|
 | read from | the repo's `.codescout/workspace.toml` | `~/.config/librarian/workspace.toml` |
 | the list | `[[project]]` → `ProjectEntry` | `[[roots]]` → `Root` |
-| path form | **relative** (`.`, `crates/codescout-embed`) | **absolute** (`/home/…/work/mirela`) |
+| path form | **relative** (`.`, `crates/codescout-embed`) | **absolute** (`/home/…/work/edproj`) |
 | who reads it | `workspace(status)`, which is what the `.` in this file came from | `ToolContext.workspace`, which is what `link_scan` reads |
 
 The nine registry roots are all absolute. Nothing on this path is relative.

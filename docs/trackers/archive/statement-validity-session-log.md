@@ -99,7 +99,7 @@ recalled; and after the promotion, re-verified by predicate rather than by recal
 
 - **W-3** — *Repointed 2026-11-24: the rule lives in `docs/conventions/testing-discipline.md`; the profile files no longer carry it.* **PROMOTED 2026-08-20, all three profiles.** The base mutation-apply rule was
   already in `~/.claude/CLAUDE.md` § *Subagent Dispatch* (validated 2026-08-18, 6 datapoints,
-  eduplanner-ui `calendar-insight-panel-session-log:W-4`). What this entry added is the
+  edproj-ui `calendar-insight-panel-session-log:W-4`). What this entry added is the
   **copied-from-sibling mechanism** — where to aim mutations, and the instruction to observe
   a mutation survive *before* writing the test that closes it. Neither was derivable from the
   existing text.

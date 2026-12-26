@@ -25,8 +25,8 @@ The Kotlin LSP server codescout launches via its mux is started **without a
 `-Xmx` heap cap**. A JVM with no `-Xmx` defaults its maximum heap to **25 % of
 physical RAM** — on host `ripper` (125 GiB) that is **~31 GiB**. Observed live: a
 kotlin-lsp serving the *codescout repo itself* (a 6-file Kotlin test fixture)
-held **27–35 GiB RSS** while the kotlin-lsp serving the real `work/mirela/
-backend-kotlin` project used 0.55 GiB. This is a per-host-RAM-scaled
+held **27–35 GiB RSS** while the kotlin-lsp serving the real `work/edproj/
+edproj-backend` project used 0.55 GiB. This is a per-host-RAM-scaled
 host-OOM hazard, **distinct from** the 2026-06-19 Rust-side 68 GiB OOM (that
 victim was the codescout Rust process; this is its JVM child).
 
@@ -35,7 +35,7 @@ Live `ps` snapshot during investigation (2026-06-19 ~17:30 EEST):
 
 ```
 PID 3557650  RSS 27.9 GB (VSZ 38.6 GB)  kotlin-lsp --stdio   ← mux cwd = /home/marius/work/claude/codescout
-PID 3433683  RSS 0.55 GB                 kotlin-lsp --stdio   ← mux cwd = /home/marius/work/mirela/backend-kotlin
+PID 3433683  RSS 0.55 GB                 kotlin-lsp --stdio   ← mux cwd = /home/marius/work/edproj/edproj-backend
 ```
 
 - pid 3557650 peaked at **35.8 GB** at ~228 s of age, then GC'd down to ~27.9 GB
@@ -111,7 +111,7 @@ only `-Duser.home`.
 
 ### Live: ¼-RAM heap band, 50× the real project's LSP
 See Symptom. pid 3557650 (codescout repo, 6-file fixture) = 27–35 GiB; pid
-3433683 (real backend-kotlin project) = 0.55 GiB. Memory scales with host RAM,
+3433683 (real edproj-backend project) = 0.55 GiB. Memory scales with host RAM,
 not workload — the fingerprint of an uncapped JVM default heap.
 
 ### Kernel: this is NOT the same process as the 68 GiB OOM
@@ -146,7 +146,7 @@ Two conclusions, both load-bearing for the fix:
    The breakout to 35.7 GB (> the 25%-RAM ≈31 GiB default heap ceiling) shows
    native/direct-buffer memory stacks on top of max heap — so an `-Xmx2g` cap
    collapses the heap component (the 20+ GB sawtooth band) to ≤2 GB, leaving only
-   the small native residual. Control case: the real `backend-kotlin` LSP held
+   the small native residual. Control case: the real `edproj-backend` LSP held
    0.66 GB throughout.
 
 The balloon is harmless while the host has headroom (GC stays ahead of
@@ -159,7 +159,7 @@ JVM-driven).
 
 Three organic mux spawns against the same codescout-repo Kotlin fixture, captured
 by a 5s-interval passive RSS monitor, during an unrelated live investigation
-triggered by a user report of kotlin-lsp "going rogue" on the real `backend-kotlin`
+triggered by a user report of kotlin-lsp "going rogue" on the real `edproj-backend`
 project (which itself showed no anomaly — RSS stayed under 500 MB throughout, all
 session).
 
@@ -227,7 +227,7 @@ Capture C — pid 955632, spawned 04:52:45 (13 min after Capture B was killed)
    next occurrence can be diagnosed precisely without a restart.
 5. **Reproducibility held**: 3/3 organic spawns against the same codescout-repo
    fixture project within ~90 minutes; 2/3 required manual intervention. The
-   real `backend-kotlin` project's own concurrent kotlin-lsp instances (checked
+   real `edproj-backend` project's own concurrent kotlin-lsp instances (checked
    throughout) stayed under 500MB the entire session — consistent with the
    2026-06-20 entry's "50x the real project's LSP" observation, now confirmed
    to persist with Fix 1 applied.
@@ -422,12 +422,12 @@ release behind.
 | [#205](https://github.com/Kotlin/kotlin-lsp/issues/205) | Failed init spawns new JVMs, old ones never die | open, no fix | 34+ orphaned JVMs @ 2.5-3.2GB RSS each observed by reporter. Different mechanism (many small zombies vs. one ballooning process) but same "unbounded JVM footprint" family. Only workaround: disable the extension entirely |
 | [#203](https://github.com/Kotlin/kotlin-lsp/issues/203) | LSP always queries all files in workspace root, ignoring `contentRoots` scoping | **open, zero maintainer response** | Reporter's OOM originates in indexing/VFS internals (`RefreshSession`, `IndexingImplKt`) while scanning files explicitly excluded by their `contentRoots` config (including unrelated `.git/objects/pack` files). **Likely our exact mechanism**: codescout's own launch path (`src/lsp/servers/mod.rs::default_config`) passes `--system-path` (controls index *storage* location) but no content-root scoping — kotlin-lsp's workspace root for the codescout-repo instance is the full monorepo (93,873 files across 8 languages), not just `tests/fixtures/kotlin-library`. If #203 holds, even adding scoping config may not be honored upstream. |
 
-**Why this project (vs. `backend-kotlin`) is the worst offender:** file counts are
-actually comparable (codescout: 93,873 files; backend-kotlin: 90,356) — codescout's
+**Why this project (vs. `edproj-backend`) is the worst offender:** file counts are
+actually comparable (codescout: 93,873 files; edproj-backend: 90,356) — codescout's
 kotlin-lsp instance isn't ballooning because its *fixture* is unusually large, it's
 because its *workspace root* (the whole monorepo, passed as `--cwd`) is a
 multi-language repo where Kotlin is a small minority, and (per #203) kotlin-lsp
-indexes the whole root regardless of what's actually being queried. `backend-kotlin`
+indexes the whole root regardless of what's actually being queried. `edproj-backend`
 avoids this because its workspace root genuinely *is* the Kotlin project.
 
 **No upstream fix or workaround exists for the core mechanism (#203).** The only
@@ -537,7 +537,7 @@ first.
 against the codescout-workspace instance — launched from the rebuilt binary, whose
 `JAVA_TOOL_OPTIONS` reads `-Duser.home=… -XX:NativeMemoryTracking=summary -Xmx2g` — returns
 a full category breakdown. The same command against a pre-rebuild instance (pid 173538, cwd
-`backend-kotlin`, no flag) returns exactly `Native memory tracking is not enabled`. So the
+`edproj-backend`, no flag) returns exactly `Native memory tracking is not enabled`. So the
 flag, and only the flag, accounts for the difference. The live process listing also confirms
 the ordering invariant the unit test pins: NMT appears *before* `-Xmx2g`, leaving codescout's
 cap as the final `-Xmx`.
@@ -576,7 +576,7 @@ matching `VmRSS` cannot distinguish the two cases, and the 2026-07-08 captures r
 without NMT, which is the same blind spot from the other side.
 
 **A non-finding, recorded so it is not re-investigated.** The live listing shows the worktree
-instance (pid 3148316, cwd `backend-kotlin/.worktrees/its-s2`) carrying
+instance (pid 3148316, cwd `edproj-backend/.worktrees/its-s2`) carrying
 `GRADLE_USER_HOME=/tmp/codescout-mux-gradle-26a9e85d58931839` — its *parent repo's* hash —
 while its `user.home` and `--system-path` use its own `509dba098b20943c`. That reads like a
 cross-instance leak and is not:
@@ -603,8 +603,8 @@ used for the 8190 upgrade, applied again.
 | pid | uptime | `VmRSS` | `VmSwap` | workspace |
 |---|---|---|---|---|
 | 3478451 | 53 min | 532 808 kB (~520 MiB) | 0 | **`codescout`** — the workspace that used to balloon |
-| 3148381 | 2 h 00 min | 518 100 kB (~506 MiB) | 0 | `backend-kotlin/.worktrees/its-s2` |
-| 173538 | **10 h 53 min** | 557 632 kB (~545 MiB) | 0 | `backend-kotlin` |
+| 3148381 | 2 h 00 min | 518 100 kB (~506 MiB) | 0 | `edproj-backend/.worktrees/its-s2` |
+| 173538 | **10 h 53 min** | 557 632 kB (~545 MiB) | 0 | `edproj-backend` |
 
 Host at capture: `MemTotal` 125.1 GiB, `MemAvailable` 68.5 GiB — no pressure, and no
 mem-kill fired (uptimes are continuous, so there is no kill→respawn loop hiding under these
@@ -614,7 +614,7 @@ The 10 h 53 min instance is the load-bearing one. Every pre-upgrade capture in t
 Evidence began climbing **within 5–20 s of spawn** and reached 20–37 GB; this one sat at
 545 MiB for nearly eleven hours. And 3478451 is the `codescout` workspace specifically — the
 multi-language repo where Kotlin is a minority, which is the configuration § Upstream status
-blames for triggering #203, while `backend-kotlin` was said to escape it. It is flat too.
+blames for triggering #203, while `edproj-backend` was said to escape it. It is flat too.
 The NMT baseline recorded just above is therefore a `262.9593.0` measurement, not a
 `262.7569.0` one.
 

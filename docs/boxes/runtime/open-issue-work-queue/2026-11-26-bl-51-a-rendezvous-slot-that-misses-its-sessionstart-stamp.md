@@ -33,7 +33,7 @@ claims had already been refuted by its own author 90 minutes after filing: a `/m
 DOES inherit the predecessor stamp (a new pid's `hook_at` predated its own start by three
 minutes), and the miss is not permanent — invariant 1 governs the *refresh* hook only and says
 nothing about the other writer, so a later SessionStart-class event stamps it. The population
-improved unaided, 3 of 8 unstamped → 1 of 6, and the survivor is `MRV-poc`, where the companion
+improved unaided, 3 of 8 unstamped → 1 of 6, and the survivor is `report-poc`, where the companion
 is inactive and gate-closed is correct.
 
 What remains is a frequency question with no known harm — the file's own words, *"not a defect

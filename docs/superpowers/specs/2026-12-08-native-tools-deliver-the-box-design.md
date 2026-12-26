@@ -82,7 +82,7 @@ This design is a sibling of `docs/superpowers/plans/2026-12-08-four-mcp-tools-le
 
 ## Constraints
 
-- The gate-2 window on MRV-poc reaches 7 days at 2026-12-09 07:44 UTC (the scratch entry rounds it to 08:00); its read is judged by the rule fixed in `cd26f6f20`. No release that changes delivery reaches MRV-poc before that read is recorded, so the exact minute does not matter.
+- The gate-2 window on report-poc reaches 7 days at 2026-12-09 07:44 UTC (the scratch entry rounds it to 08:00); its read is judged by the rule fixed in `cd26f6f20`. No release that changes delivery reaches report-poc before that read is recorded, so the exact minute does not matter.
 - `s2_live_measure.py` drops rows from a dirty or pre-engine build by `codescout_sha` and `codescout_dirty`. A native row must carry both, as an MCP row does.
 - The external consumer reads only the box CLI's JSON contract. Nothing here changes it.
 - In Phase 1, `s2_live_measure.py` reads the `deliveries_json` of every row but its `EDIT` set has no `native:Edit` or `native:Write`. Where a native Edit is allowed, a pair's deliveries can be followed by edits S2 does not count, so the measure reads low. The pre-registered rule is unchanged; Phase 2 adds the native names (D7).

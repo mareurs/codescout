@@ -22,7 +22,7 @@ incomplete F-11 fix (`2003e91a`) updated `find` but not `context`. Fixed by
 hoisting a single shared constant.
 ## Symptom (Effect)
 
-A tracker with `status: retired` (MRV in-place redirect) is correctly absent
+A tracker with `status: retired` (report-poc in-place redirect) is correctly absent
 from `find`, but appears in the `context` tool's output when queried by a
 matching `topic`. The regression test makes it concrete — pre-fix:
 
@@ -35,7 +35,7 @@ assertion `left == right` failed: retired artifact must be hidden ...
 ## Reproduction
 Commit: `772c92b6` (branch `experiments`).
 1. Have an artifact with `status: retired` in scope — known instance:
-   MRV-poc `2-lane-strategy.md` (in-place redirect, body forwards to canonical
+   report-poc `2-lane-strategy.md` (in-place redirect, body forwards to canonical
    successor; see `docs/trackers/codescout-lessons-2026-05-20-session-log.md:581`).
 2. `artifact(action="find", kind="tracker")` → retired item correctly absent.
 3. Invoke the librarian `context` tool over the same scope → retired item
@@ -82,10 +82,10 @@ const HIDDEN_STATUSES: &[&str] = &["archived", "superseded"];
 
 ### Prior session-log note documenting the find.rs half of the fix
 `docs/trackers/codescout-lessons-2026-05-20-session-log.md:581-583`:
-> The `retired` row is MRV-poc's `2-lane-strategy.md`. ... Without `retired`
+> The `retired` row is report-poc's `2-lane-strategy.md`. ... Without `retired`
 > in `HIDDEN_STATUSES`, this tracker surfaces in default `find kind=tracker`
 > listings as if it were live work. **Probable cause:** Status enum drifted
-> with MRV-poc convention; librarian `find.rs:13` not updated.
+> with report-poc convention; librarian `find.rs:13` not updated.
 
 The session log records the `find.rs` fix but does not note the parallel
 `context.rs` constant, which is why it was left stale.

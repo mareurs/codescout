@@ -23,7 +23,7 @@ pub mod scope;
 ///
 /// - `archived` / `superseded`: terminal; the file is physically moved to an
 ///   `archive/` path.
-/// - `retired`: terminal but kept in place (MRV in-place redirect — the file
+/// - `retired`: terminal but kept in place (report-poc in-place redirect — the file
 ///   stays at its original path so incoming links still resolve, and its body
 ///   forwards to the canonical successor).
 pub(crate) const HIDDEN_STATUSES: &[&str] = &["archived", "superseded", "retired"];

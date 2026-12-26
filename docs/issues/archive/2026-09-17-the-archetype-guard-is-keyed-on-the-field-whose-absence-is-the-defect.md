@@ -29,7 +29,7 @@ declare `entry_collection` — and the missing `entry_collection` is one of the 
 ## Observed
 
 Building a real tracker to the `audit_issues` archetype on 2026-09-16
-(`docs/trackers/innovaplan-catalog-reconciliation.md` in the `backend-kotlin` repo,
+(`docs/trackers/innovaplan-catalog-reconciliation.md` in the `edproj-backend` repo,
 artifact `5c8a613173e032a6`), following `tracker_design`'s served example verbatim:
 
 ```

@@ -26,7 +26,7 @@ A parameter is accepted at the MCP boundary (no schema refusal, no `corrections`
 
 ## Symptom (Effect)
 
-A replay on 2026-10-24 of one real call shape (pattern `SHA-256|sha256`, glob `*.kt`, path `mirela/backend-kotlin/ktor-server/src/main/kotlin/edu/planner`): with `ignore_case=true` → **43 matches in 14 files**; without it (what a `-i: true` call actually gets) → **37 matches**. Six lines (for example `Sha256` spellings in `ReviewFingerprint.kt` and `ImportReviewService.kt`) are missing, and the response gives no sign of it. Several real `-i` calls were secret scans (`password|secret|Bearer|TOKEN=`), where a case-sensitive miss is a silent false negative.
+A replay on 2026-10-24 of one real call shape (pattern `SHA-256|sha256`, glob `*.kt`, path `edproj/edproj-backend/ktor-server/src/main/kotlin/edu/planner`): with `ignore_case=true` → **43 matches in 14 files**; without it (what a `-i: true` call actually gets) → **37 matches**. Six lines (for example `Sha256` spellings in `ReviewFingerprint.kt` and `ImportReviewService.kt`) are missing, and the response gives no sign of it. Several real `-i` calls were secret scans (`password|secret|Bearer|TOKEN=`), where a case-sensitive miss is a silent false negative.
 
 ## Reproduction
 

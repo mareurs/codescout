@@ -33,7 +33,7 @@
 | open-issue-work-queue | - | `9a892c2a5976e296` | tasks | 77 | done 35, done-archived 35, blocked 2, open 3, dropped 1, zombie 1 |
 | codex-pilot-checks-2026-10-13 | - | [[codex-pilot-checks-2026-10-13]] (id before the move) | tasks | 12 | done 12 |
 
-`legibility-backlog` (106) is not migrated: its writers are refused (R5 of E7b-2). `docs/research/README.md` holds 15 more params entries (Task 8 inventories them). The same ledger names exist in other repositories (a second `claim-decay` in stefanini, 29 entries); those repositories migrate in E8.
+`legibility-backlog` (106) is not migrated: its writers are refused (R5 of E7b-2). `docs/research/README.md` holds 15 more params entries (Task 8 inventories them). The same ledger names exist in other repositories (a second `claim-decay` in acme, 29 entries); those repositories migrate in E8.
 
 ## Rulings
 

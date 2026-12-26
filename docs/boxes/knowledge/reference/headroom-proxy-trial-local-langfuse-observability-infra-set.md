@@ -62,10 +62,10 @@ Confirmed by real 200s in Headroom's forward log (this session's own traffic).
 - **Revert the shakeout:** set `ANTHROPIC_UPSTREAM_URL=https://api.anthropic.com` and clear
   `ANTHROPIC_FALLBACK_URL` in llm-proxy/.env; `systemctl --user restart llm-proxy`; then
   `systemctl --user disable --now headroom-proxy`.
-## Local Langfuse — RELOCATED to llm-proxy (was backend-kotlin)
+## Local Langfuse — RELOCATED to llm-proxy (was edproj-backend)
 - Compose: `~/agents/llm-proxy/docker-compose.langfuse.yml`, compose project `langfuse`. UI http://localhost:3000.
-- WHY moved: was in backend-kotlin's shared compose project; a `docker compose down -v` there wiped it
-  2026-06-19. Old `backend-kotlin/docker-compose.langfuse.yml` neutralized with a SUPERSEDED header (do not run; :3000 conflict).
+- WHY moved: was in edproj-backend's shared compose project; a `docker compose down -v` there wiped it
+  2026-06-19. Old `edproj-backend/docker-compose.langfuse.yml` neutralized with a SUPERSEDED header (do not run; :3000 conflict).
 - Persistence (4 layers, "never lose again"): own compose project; BIND MOUNTS at
   `~/.local/share/langfuse/{postgres,clickhouse,minio}` (NOT removed by `down -v`); `restart: unless-stopped`
   (crash + boot via Docker daemon); headless seed.
@@ -76,7 +76,7 @@ Confirmed by real 200s in Headroom's forward log (this session's own traffic).
 
 ## Metrics
 Query via `claude-traces` skill (`lf.py`/`cc.py` in `~/agents/llm-proxy/.claude/skills/claude-traces/`) or Langfuse
-API with the keys. NOTE backend-kotlin chat traces to CLOUD (cloud.langfuse.com via `.env.chat`), not this local instance.
+API with the keys. NOTE edproj-backend chat traces to CLOUD (cloud.langfuse.com via `.env.chat`), not this local instance.
 
 ## Treatment phase (NOT yet done)
 
