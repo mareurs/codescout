@@ -249,6 +249,8 @@ fi
 GATE_TIER=
 if [ -z "${CARGO_TARGET_DIR:-}" ]; then
     lease_gate_target gate.sh || exit 2
+elif declare -F gate_turn_take >/dev/null 2>&1; then
+    gate_turn_take gate.sh || exit 2
 fi
 mkdir -p "$CARGO_TARGET_DIR" || exit 2
 

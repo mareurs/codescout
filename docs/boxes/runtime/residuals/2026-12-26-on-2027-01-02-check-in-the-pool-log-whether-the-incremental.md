@@ -15,7 +15,10 @@ Disk slot 1 is incremental since 91cca1e6d (2026-12-26). Design and numbers befo
 
 - Same checkout as the previous lease of slot 1: median under 180 s.
 - Another checkout: not more than 10% over the median before, 467 s.
-- `peak_own_mb` of slot 1: not measured before the merge; the limit is 16384.
+- `peak_own_mb` of slot 1: not measured before the merge; the ceiling of every slot is 15360 since 28a19a782 (incremental state goes first, the whole slot only when still over). Count the `over the 15360M ceiling` cases: a slot emptied by it in normal use means the ceiling is too low.
+- Waits with the reason "the disk pool is over its budget": 57 (6.1 h) up to 2026-12-26 at a reservation of 16384 per slot. 28a19a782 made it 12288, at which 54 of them fit. CODESCOUT_GATE_ONE_BUILD=1 (another session's branch) also ends them, so say which one was active.
+
+**Since 2e6d6cece (2026-12-26, about 09:00) one build runs at a time** (CODESCOUT_GATE_ONE_BUILD=1 on this laptop), and runs that overlapped took about twice as long. The medians above come from before it, with overlap. Compare slot 1 with `--lib` runs in slot 0 after that time, or with earlier runs that did not overlap another lease; a pass against 467 s alone does not show that the incremental state is the cause.
 
 **If one of the first two fails:** make `off` the default of `CODESCOUT_GATE_INCR_SLOT` (`scripts/slot-pool.sh`) and show the operator the numbers.
 

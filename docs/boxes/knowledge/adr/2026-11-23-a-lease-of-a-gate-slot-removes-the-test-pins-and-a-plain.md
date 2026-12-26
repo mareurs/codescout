@@ -42,6 +42,8 @@ status_since: 2026-12-26
 
 2026-12-26: Checked at 285fd4a7e. `slot_drop_incremental` still removes the state of a plain slot when its lessee changes; the function now takes a reason, for a second caller. What this entry left open, the size of `incremental/` in a slot whose lessee never changes, is now bounded for disk slot 1 only, the slot that keeps incremental state: over 16384 MiB (CODESCOUT_SLOT_INCR_LIMIT_MB) the state goes at the next lease.
 
+2026-12-26: Checked at 28a19a782. This replaces the limit named in the paragraph above: CODESCOUT_SLOT_INCR_LIMIT_MB is gone. The ceiling of a disk slot is 15360 MiB (it was 49152), and a slot over it loses `incremental/` first and is emptied only when it is still over. The decision itself stands. The objection to a lower ceiling under Alternatives (the run that follows builds cold) was made for slots of about 38 GB; since the build settings of 2026-12-15 the largest of 613 runs was 13935 MiB, so the ceiling is above what a run needs.
+
 ## Relations
 
 **Relates to:** [[2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces]]

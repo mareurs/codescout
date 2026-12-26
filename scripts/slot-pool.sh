@@ -13,8 +13,8 @@
 # A pool of long-lived trees needs two more bounds, and `slot_tend` applies both on every
 # lease (bug 503fa887ab0ec144). Cargo never garbage-collects a target dir, so one slot
 # grows toward the longest-lived tree on the machine: 104G measured beside a 17G slot on
-# 2026-09-24. A slot over CODESCOUT_SLOT_CEILING_MB is therefore emptied, and that one
-# run builds cold. And the high-water mark never fell, so free slots numbered KEEP or
+# 2026-09-24. A slot over CODESCOUT_SLOT_CEILING_MB therefore loses its incremental state, and
+# is emptied when it is still over: that one run builds cold. And the high-water mark never fell, so free slots numbered KEEP or
 # higher are removed by the next run to come along.
 #
 # A third bound is by cause, not by size or count: `slot_evict_foreign_build_scripts` removes
@@ -45,10 +45,10 @@
 
 [ "${BASH_SOURCE[0]}" = "$0" ] && { echo "slot-pool.sh: source this file, do not run it" >&2; exit 2; }
 
-# Chosen above the largest per-session tree measured (33G), which lived a whole session
-# of ordinary use, and below the 104G a long-lived tree reached. Two slots (CODESCOUT_GATE_POOL_MAX,
-# and KEEP to match) then cap the gate pool near 96G.
-SLOT_CEILING_MB_DEFAULT=49152
+# The most a slot may hold between runs. 613 finished disk runs (pool log, 2026-12-19 to 26) peaked at 13935 MiB, with
+# the build settings of lease_gate_target. Two slots (CODESCOUT_GATE_POOL_MAX, and KEEP to match) then hold at most 30G.
+# A caller that builds without those settings makes a larger tree and sets its own default (mutation-probe.sh).
+SLOT_CEILING_MB_DEFAULT=15360
 
 # A free slot whose lessee stamp is older than this many minutes is removed (bug e7442516ad9fa057:
 # 22G sat idle for three days, because a size ceiling and a count never expire a small,
@@ -63,10 +63,9 @@ SLOT_IDLE_MIN_DEFAULT=360
 # (slot_reset_on_settings_change), and a caller that sets SLOT_PREFER_INCR=1 (with-slot.sh, for `cargo test --lib`)
 # is offered slot 1 first; it takes the other one when slot 1 is held. 2026-12-26, pool log: a rebuild after an edit of
 # one file took 91 to 113 s with incremental state and 203 to 242 s without. CODESCOUT_GATE_INCR_SLOT=off turns it off.
-# A slot 1 over CODESCOUT_SLOT_INCR_LIMIT_MB (0 = no limit) loses its `incremental` directories at the next lease and
-# keeps its compiled units. Design: docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md
+# Its incremental state has no limit of its own: it is the first thing slot_tend removes from a slot over the ceiling.
+# Design: docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md
 SLOT_INCR_N=1
-SLOT_INCR_LIMIT_MB_DEFAULT=16384
 
 # The pool log (scripts/gate_pool_log.py, bug 1a6ad4aa9d098477): what each lease decided and how its slot grew, so a
 # full pool can be explained afterwards. The path is fixed when this file is sourced, because a caller may `cd`.
@@ -93,15 +92,13 @@ gate_pool_watch() {
     [ -r "$GATE_POOL_LOG_PY" ] && command -v python3 >/dev/null 2>&1 || return 0
     [ -n "${SLOT_DIR:-}" ] && [ -n "${GATE_POOL:-}" ] && [ -n "${GATE_TIER:-}" ] || return 0
     ! command -v setsid >/dev/null 2>&1 || launcher=(setsid)
-    # The lock fd is closed in the child BEFORE python starts: a copy that lived through python's start-up (tens of
-    # milliseconds) showed the slot as held after a short command had ended (tests/gate-slot.sh case Y).
-    if [ -n "${SLOT_FD:-}" ]; then
-        ${launcher[@]+"${launcher[@]}"} python3 -I "$GATE_POOL_LOG_PY" watch --pid "$$" --pool "$GATE_POOL" \
-            --tier "$GATE_TIER" --slot-dir "$SLOT_DIR" --who "${1:-}" </dev/null >/dev/null 2>&1 {SLOT_FD}>&- &
-    else
-        ${launcher[@]+"${launcher[@]}"} python3 -I "$GATE_POOL_LOG_PY" watch --pid "$$" --pool "$GATE_POOL" \
-            --tier "$GATE_TIER" --slot-dir "$SLOT_DIR" --who "${1:-}" </dev/null >/dev/null 2>&1 &
-    fi
+    # The lock fds (the slot's, and the machine turn's) are closed in the child BEFORE python starts: a copy that
+    # lived through python's start-up (tens of milliseconds) showed the slot as held after a short command had
+    # ended (tests/gate-slot.sh case Y).
+    ( [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-
+      [ -z "${GATE_TURN_FD:-}" ] || exec {GATE_TURN_FD}>&-
+      exec ${launcher[@]+"${launcher[@]}"} python3 -I "$GATE_POOL_LOG_PY" watch --pid "$$" --pool "$GATE_POOL" \
+          --tier "$GATE_TIER" --slot-dir "$SLOT_DIR" --who "${1:-}" ) </dev/null >/dev/null 2>&1 &
     disown 2>/dev/null || true
     return 0
 }
@@ -163,7 +160,8 @@ slot_stamp_older_than() {
 }
 
 # slot_tend <who> <pool> <prefix> <keep-var> <keep-default> <tree> <remove-fn>
-# Call it holding a lease. Empties <tree> when it has outgrown CODESCOUT_SLOT_CEILING_MB,
+# Call it holding a lease. When <tree> has outgrown CODESCOUT_SLOT_CEILING_MB, removes its incremental
+# state, and empties it when it is still over,
 # then hands every FREE slot numbered KEEP or higher to <remove-fn>, under that slot's
 # lock. KEEP is read from the variable named <keep-var>. Then removes a FREE slot whose
 # lessee stamp is older than CODESCOUT_SLOT_IDLE_MIN minutes (default 360, 0 = off; the older
@@ -199,6 +197,10 @@ slot_tend() {
     fi
 
     size=$(du -sm "$tree" 2>/dev/null | cut -f1)
+    if [ "${size:-0}" -gt "$ceiling" ]; then
+        slot_drop_incremental "$who" "$tree" "the slot is ${size}M, over the ${ceiling}M ceiling (CODESCOUT_SLOT_CEILING_MB)"
+        size=$(du -sm "$tree" 2>/dev/null | cut -f1)
+    fi
     if [ "${size:-0}" -gt "$ceiling" ]; then
         echo "$who: $tree is ${size}M, over the ${ceiling}M ceiling (CODESCOUT_SLOT_CEILING_MB); emptying it, so this run builds cold" >&2
         rm -rf -- "$tree"
@@ -781,8 +783,10 @@ gate_rustflags_apply() {
 # disk_budget_admit <who> <pool> — admit the disk lease that is held now (SLOT, SLOT_FD) against the pool
 # budget. In MiB: committed = the size of every slot of the pool + for each HELD slot (the new lease
 # included) max(0, COLD - its size), the growth a cold build still owes. It fits when committed <=
-# CODESCOUT_GATE_DISK_BUDGET_MB (default 131072); COLD is CODESCOUT_GATE_DISK_COLD_MB (default 16384: 66 finished disk runs peaked at 13112 MiB, the gate run at 12140, once the
-# build settings of lease_gate_target halved a slot; pool log, 2026-12-20).
+# CODESCOUT_GATE_DISK_BUDGET_MB (default 131072); COLD is CODESCOUT_GATE_DISK_COLD_MB (default 12288). It is what a slot is expected to reach, not the most it
+# may reach: since 2026-12-24 95 of 100 runs peaked under 10400 MiB and the largest run in the log at 13935, and MIN_FREE
+# below holds the difference. At 16384 it was the figure that made runs wait: 57 waits for this budget (6.1 h, pool log
+# to 2026-12-26), of which 54 fit at 12288.
 # It must also fit the disk: committed <= the size of every slot + the free space of the pool's filesystem
 # (df) - CODESCOUT_GATE_DISK_MIN_FREE_MB (default 20480; 0 turns this rule off, and a df that fails leaves it off).
 # 15 Dec 2026: the pool reached 67 GB on a disk that was 91% full, and the budget looked at the pool only.
@@ -793,7 +797,7 @@ gate_rustflags_apply() {
 # nothing: it sets DISK_REFUSAL_MSG (the text), DISK_REFUSAL_EVT (the pool-log fields) and DISK_PEERS (the held slots
 # other than the new one), and lease_gate_target decides whether to wait (a peer that ends frees budget) or to refuse.
 disk_budget_admit() {
-    local who="$1" pool="$2" budget="${CODESCOUT_GATE_DISK_BUDGET_MB:-131072}" cold="${CODESCOUT_GATE_DISK_COLD_MB:-16384}"
+    local who="$1" pool="$2" budget="${CODESCOUT_GATE_DISK_BUDGET_MB:-131072}" cold="${CODESCOUT_GATE_DISK_COLD_MB:-12288}"
     local min_free="${CODESCOUT_GATE_DISK_MIN_FREE_MB:-20480}" sizes=0 disk_free limit
     local pair name val lock n fd dir size committed=0 held=0 free=""
     for pair in "CODESCOUT_GATE_DISK_BUDGET_MB:$budget" "CODESCOUT_GATE_DISK_COLD_MB:$cold" "CODESCOUT_GATE_DISK_MIN_FREE_MB:$min_free"; do
@@ -906,6 +910,52 @@ pool_wait_load() {
     return 0
 }
 
+# gate_turn_take <who> — ONE BUILD AT A TIME ON THIS MACHINE, opt-in. With CODESCOUT_GATE_ONE_BUILD=1 (the
+# environment, else that line in ${XDG_CONFIG_HOME:-~/.config}/codescout/gate-pool.env) every unnamed lease, rb.sh and
+# mutation-probe.sh first take `<pool>/turn.lock`, held on GATE_TURN_FD until the run ends. It is not
+# CODESCOUT_GATE_POOL_MAX=1: that bound drops slot 1, the incremental one, and never saw a release build, which has a
+# target dir of its own. 2026-12-26, a laptop with 30 GB of RAM: one rustc of this crate takes up to 6 GB, two builds
+# overlapped in 4.8 of the 21.7 hours that held a lease in two days, and swap was full.
+# The wait is that of a full pool (CODESCOUT_GATE_POOL_WAIT_S, CODESCOUT_GATE_POOL_POLL_S). The holder writes a line
+# into the lock file, and a waiting run prints it. CODESCOUT_GATE_TURN, exported by the holder, lets a script that runs
+# inside the turn pass (a gate.sh under mutation-probe.sh) instead of waiting for its own parent. A NAMED slot is the
+# operator's and takes no turn. Returns 0 to go on, 2 with "nothing was run".
+gate_turn_take() {
+    local who="$1" on="${CODESCOUT_GATE_ONE_BUILD:-}" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}"
+    local pool="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}" lock holder waited=0 rc
+    if [ -z "$on" ] && [ -n "$cfgdir" ] && [ -r "$cfgdir/codescout/gate-pool.env" ]; then
+        on=$(sed -n 's/^CODESCOUT_GATE_ONE_BUILD=//p' "$cfgdir/codescout/gate-pool.env" | tail -n 1)
+    fi
+    case "${on:-0}" in 0) return 0 ;; 1) ;; *)
+        echo "$who: CODESCOUT_GATE_ONE_BUILD must be 1 or 0, got '$on'; nothing was run" >&2
+        return 2 ;;
+    esac
+    lock="$pool/turn.lock"
+    [ "${CODESCOUT_GATE_TURN:-}" != "$lock" ] || return 0
+    pool_wait_load "$who" || return 2
+    mkdir -p "$pool" || return 2
+    # Opened for append: a plain > would empty the holder's line.
+    exec {GATE_TURN_FD}>>"$lock" || return 2
+    while :; do
+        flock -n "$GATE_TURN_FD"; rc=$?
+        [ "$rc" -ne 0 ] || break
+        [ "$rc" -eq 1 ] || { echo "$who: flock failed with exit $rc; nothing was run" >&2; return 2; }
+        holder=$(head -n 1 "$lock" 2>/dev/null)
+        if [ "$waited" -ge "$POOL_WAIT_S" ]; then
+            echo "$who: another build still has this machine's turn after ${waited}s (${holder:-unknown holder}); nothing was run. Run again when it ends (CODESCOUT_GATE_ONE_BUILD)" >&2
+            gate_pool_event turn_refused who="$who" waited_s="$waited" holder="$holder"
+            exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+            return 2
+        fi
+        [ "$waited" -gt 0 ] || echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${POOL_WAIT_S}s for ${holder:-another build}, no slot held" >&2
+        sleep "$POOL_POLL_S"; waited=$((waited + POOL_POLL_S))
+    done
+    printf '%s pid %s in %s since %s\n' "$who" "$$" "$PWD" "$(date '+%H:%M:%S')" > "$lock"
+    export CODESCOUT_GATE_TURN="$lock"
+    [ "$waited" -eq 0 ] || gate_pool_event turn_waited who="$who" waited_s="$waited" holder="$holder"
+    return 0
+}
+
 # lease_gate_target <who> [slot] — lease a cargo target dir and export CARGO_TARGET_DIR. Sets
 # GATE_POOL and GATE_TIER (ram|disk). <slot> is:
 #   (none)   the lowest free RAM slot when the opt-in RAM tier is configured and admitted,
@@ -946,13 +996,9 @@ slot_reset_on_settings_change() {
 
 lease_gate_target() {
     local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0 max waited refused first_refused
-    local incr="$SLOT_INCR_N" incr_limit="${CODESCOUT_SLOT_INCR_LIMIT_MB:-$SLOT_INCR_LIMIT_MB_DEFAULT}" first=""
+    local incr="$SLOT_INCR_N" first=""
     case "${CODESCOUT_GATE_INCR_SLOT:-on}" in on) ;; off) incr="" ;; *)
         echo "$who: CODESCOUT_GATE_INCR_SLOT must be on or off, got '$CODESCOUT_GATE_INCR_SLOT'; nothing was run" >&2
-        return 2 ;;
-    esac
-    case "$incr_limit" in ''|*[!0-9]*)
-        echo "$who: CODESCOUT_SLOT_INCR_LIMIT_MB must be a whole number of MiB (0 turns the limit off), got '$incr_limit'; nothing was run" >&2
         return 2 ;;
     esac
     [ "${SLOT_PREFER_INCR:-0}" != 1 ] || first="$incr"
@@ -960,6 +1006,8 @@ lease_gate_target() {
     disk_pool="$GATE_POOL"
     GATE_TIER=disk
     RAM_SKIP=""
+    # The turn comes first: memory is measured when this run may start, not while another build still fills it.
+    [ -n "$slot" ] || gate_turn_take "$who" || return 2
     mem_floor_wait "$who" || return 2
     case "$slot" in
         ram-*)
@@ -1042,11 +1090,6 @@ lease_gate_target() {
                 # KEEP follows the bound: a free slot numbered 2 or higher is a burst's leftover.
                 slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP 2 "$SLOT_DIR" slot_remove_dir || return 2
                 lease_evict_lessee "$who"
-                if [ -z "$slot" ] && [ "$SLOT" = "$incr" ] && [ "$incr_limit" -gt 0 ]; then
-                    n=$(du -sm "$SLOT_DIR" 2>/dev/null | cut -f1)
-                    [ "${n:-0}" -le "$incr_limit" ] || slot_drop_incremental "$who" "$SLOT_DIR" \
-                        "the slot is ${n}M, over the ${incr_limit}M limit (CODESCOUT_SLOT_INCR_LIMIT_MB)"
-                fi
                 # A NAMED slot is the operator's choice and is never budgeted, as a named ram-N slot is not.
                 if [ -z "$slot" ]; then
                     rc=0; disk_budget_admit "$who" "$GATE_POOL" || rc=$?
@@ -1128,7 +1171,7 @@ ram_tier_report() {
 }
 
 # slot_drop_incremental <who> <tree> [why] — call it where the lessee of <tree> has just changed, before the
-# new stamp is written, or with a <why> for another cause (the limit of the incremental slot). It removes every `incremental` directory that sits next to a `.fingerprint`
+# new stamp is written, or with a <why> for another cause (slot_tend, over the ceiling). It removes every `incremental` directory that sits next to a `.fingerprint`
 # (`<profile>` and `<triple>/<profile>`, depth 3, as in the eviction above). It leaves `deps`, `build`
 # and `.fingerprint`: a registry crate is meant to be shared.
 #

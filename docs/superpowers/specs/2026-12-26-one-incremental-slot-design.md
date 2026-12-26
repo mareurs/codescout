@@ -42,7 +42,7 @@ Pool log, 2026-12-19 to 12-26: `cargo test --lib` took 44.8 h of slot time in 28
 1. **The setting belongs to the slot number.** A lease that ends in disk slot 1 leaves `CARGO_INCREMENTAL` unset (sccache refuses an explicit value); slot 0 keeps `CARGO_INCREMENTAL=0`. `line-tables-only` stays in both. A value that the caller set still wins. `CODESCOUT_GATE_INCR_SLOT=off` gives today's behaviour.
 2. **Preference, not reservation.** `with-slot.sh cargo test --lib …` tries slot 1, then slot 0. Every other command, `gate.sh` included, tries 0, then 1. No run waits while a slot is free.
 3. **A change of checkout stays as it is:** `slot_drop_incremental` removes the state, as [[2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain]] decided. No ADR changes.
-4. **A size limit.** When slot 1 is over 16 GB at a lease, its `incremental` directories are removed, not the whole slot. The general ceiling (48 GB) is too high for this disk.
+4. **A size limit.** When a slot is over the ceiling at a lease (`CODESCOUT_SLOT_CEILING_MB`, default 15 GB), its `incremental` directories are removed first, and the whole slot only when it is still over. Slot 1 has no limit of its own.
 5. **Tests** go in `tests/gate-slot.sh` with a stub command: order of slots for both kinds of command, the exported setting per slot, the fallback, the off switch, the size limit. They need no cargo build.
 
 ## Risks
@@ -59,7 +59,7 @@ One week after the merge, from the pool log: `--lib` runs in slot 1 that follow 
 
 Since 2026-12-24, 56 of 81 slot waits (6.0 h of 10.4 h) had the reason "the disk pool is over its budget", not "all 2 slots are held". With both slots near 9.5 GB, the second lease needs about 34.2 GB free (20 GB floor, plus the growth to 16 GB that each held slot could still need); the disk had 32.4 GB free on 2026-12-26 at 05:49. The pilot's own tree (6.8 GB) made this worse while it existed.
 
-Freeing about 2 GB brings the second slot back. Lowering `CODESCOUT_GATE_DISK_COLD_MB` from 16384 to 14336 would too (the largest slot in 414 runs since 12-21 was 13935 MB). Neither is part of this design: runs that overlapped took about twice as long as runs alone (7.6 against 3.8 min median, load not controlled), so a second slot may bring little.
+Freeing about 2 GB brings the second slot back. Lowering `CODESCOUT_GATE_DISK_COLD_MB` from 16384 to 14336 would too (the largest slot in 414 runs since 12-21 was 13935 MB). The operator asked for a lower limit and not for freed disk, which fills again (2026-12-26): the default is 12288 now, and 54 of the 57 waits for the disk budget in the pool log fit at it (16 at 15360). A second slot may still bring little: runs that overlapped took about twice as long as runs alone (7.6 against 3.8 min median, load not controlled).
 
 ## Later
 

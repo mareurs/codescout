@@ -21,6 +21,7 @@
 
 set -u
 
+unset CODESCOUT_GATE_TURN   # this suite may run inside a gate that holds the turn
 PASS=0; FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
 no()   { echo "  FAIL  $1"; echo "        $2"; FAIL=$((FAIL + 1)); }
@@ -107,7 +108,7 @@ advance_origin() {
 
 run() {   # run <dir> [env assignments...]
     local dir="$1"; shift
-    OUT="$( cd "$dir" && env CODESCOUT_RB_BUILD_CMD="$WORK/fakebuild" CODESCOUT_RB_FLEET_CMD="$WORK/fakefleet" CODESCOUT_GATE_POOL_LOG="$POOLLOG" "$@" bash "$GUARD" 2>&1 )"
+    OUT="$( cd "$dir" && env CODESCOUT_RB_BUILD_CMD="$WORK/fakebuild" CODESCOUT_RB_FLEET_CMD="$WORK/fakefleet" CODESCOUT_GATE_POOL_LOG="$POOLLOG" CODESCOUT_GATE_ONE_BUILD=0 "$@" bash "$GUARD" 2>&1 )"
     EC=$?
 }
 
@@ -443,6 +444,55 @@ release_run CODESCOUT_RB_RELEASE_CMD= CLAUDE_CODE_SESSION_ID=s1 PATH="$WORK/self
 B="$(readlink -f "$WORK/clone/target/release/codescout")"
 eq  "the installed binary marks and takes, with itself on the PATH" "$(cat "$RELEASEMARK")" \
     "$(printf 'installed: release mark path=%s\ninstalled: release take path=%s' "$B" "$B")"
+rm -f "$HOME/.cargo/bin/codescout"
+
+echo
+echo "one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD)"
+new_pair; mkdir -p "$WORK/pool"
+TURN=(CODESCOUT_GATE_ONE_BUILD=1 CODESCOUT_GATE_POOL="$WORK/pool" CODESCOUT_GATE_POOL_WAIT_S=0)
+exec {HELD}>"$WORK/pool/turn.lock"; flock -n "$HELD"
+run "$WORK/clone" "${TURN[@]}"
+eq  "a held turn: refused with exit 2"          "$EC" 2
+eq  "a held turn: nothing was built"            "$(built)" no
+has "a held turn: says so"                      "$OUT" "nothing was run"
+exec {HELD}>&-
+# The build looks at the lock itself: held while it runs (exit 1 from flock), by rb.sh and not by a copy of its own.
+cat > "$WORK/turnbuild" <<EOF
+#!/usr/bin/env bash
+flock -n "$WORK/pool/turn.lock" true; echo "HELD:\$?" >> "$BUILDMARK"
+for f in /proc/self/fd/*; do [ "\$(readlink "\$f")" = "$WORK/pool/turn.lock" ] && echo INHERITED >> "$BUILDMARK"; done
+exit 0
+EOF
+chmod +x "$WORK/turnbuild"
+run "$WORK/clone" "${TURN[@]}" CODESCOUT_RB_BUILD_CMD="$WORK/turnbuild"
+eq  "a free turn: the build ran"                "$EC" 0
+has "a free turn: held during the build"        "$(cat "$BUILDMARK")" "HELD:1"
+hasnt "a free turn: the build does not inherit the lock" "$(cat "$BUILDMARK")" "INHERITED"
+
+# The turn is for the build alone: the release step and the fleet report run with it free. Each of
+# them looks at the lock, and `flock -n` exits 0 when nothing holds it.
+mkdir -p "$WORK/clone/target/release" "$HOME/.cargo/bin"
+printf '#!/bin/sh\n' > "$WORK/clone/target/release/codescout"
+ln -sfn "$WORK/clone/target/release/codescout" "$HOME/.cargo/bin/codescout"
+cat > "$WORK/turnlook" <<EOF
+#!/usr/bin/env bash
+flock -n "$WORK/pool/turn.lock" true; echo "\${1:-fleet}:\$?" >> "$RELEASEMARK"
+EOF
+chmod +x "$WORK/turnlook"
+release_run "${TURN[@]}" CLAUDE_CODE_SESSION_ID=s1 CODESCOUT_RB_RELEASE_CMD="$WORK/turnlook" CODESCOUT_RB_FLEET_CMD="$WORK/turnlook"
+eq  "the turn is free for mark, take and the fleet report" "$(released)" "mark:0 take:0 fleet:0"
+
+exec {HELD}>"$WORK/pool/turn.lock"; flock -n "$HELD"
+release_run "${TURN[@]}" CLAUDE_CODE_SESSION_ID=s1
+eq  "a run that gave up waiting: exit 2"        "$EC" 2
+eq  "it marks and takes nothing"                "$(released)" ""
+eq  "and reports no fleet"                      "$(fleet)" no
+# --mark builds nothing, so it takes no turn.
+: > "$RELEASEMARK"
+OUT="$( cd "$WORK/clone" && env "${TURN[@]}" bash "$GUARD" --mark 2>&1 )"; EC=$?
+eq  "a held turn: --mark does not wait"         "$EC" 0
+eq  "and marks"                                 "$(released)" "mark"
+exec {HELD}>&-
 rm -f "$HOME/.cargo/bin/codescout"
 
 echo

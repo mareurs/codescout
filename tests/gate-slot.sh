@@ -205,7 +205,7 @@ run_gate() {
 # so a real ~/.config/codescout/gate-pool.env, an exported knob or a stray tier name cannot move
 # cases A-R off the disk pool. Computed per call: case S exports one on purpose. Fills the array `SCRUB`.
 scrub_ram_env() {
-    SCRUB=(-u XDG_CONFIG_HOME -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT)
+    SCRUB=(-u XDG_CONFIG_HOME -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_GATE_ONE_BUILD -u CODESCOUT_GATE_TURN)
     local v
     while read -r v; do [ -n "$v" ] && SCRUB+=(-u "$v"); done < <(compgen -v CODESCOUT_GATE_RAM_)
 }
@@ -2654,17 +2654,26 @@ ai_run ai8; eq "AI8 a run on a pool with free slots 1 and 2 succeeds" "$?" "0"
 eq "AI8 slot-1, below the default KEEP, is kept" "$(state "$POOL/slot-1/f1")" "kept"
 eq "AI8 slot-2, at the default KEEP, is reclaimed" "$(state "$POOL/slot-2")" "gone"
 
-echo "AJ. the default COLD figure of a disk slot is 16384 MiB, the size a full build was measured to need"
-# 2026-12-20, pool log since the reboot: 66 finished disk runs peaked at 13112 MiB (median 11516; the one gate.sh run
-# 12140), because CARGO_PROFILE_DEV_DEBUG=line-tables-only and CARGO_INCREMENTAL=0 (2026-12-15) halved a slot. The old
-# default of 32768 (2026-11-25, slots of 26 to 99 GiB) made two held slots and a third run owe 65536 MiB, and the
-# gate was refused on a disk with 38 GiB free. With no COLD set and a budget no cold lease can meet, the refusal
+echo "AJ. the default COLD figure of a disk slot is 12288 MiB, and the default ceiling of a slot 15360"
+# 2026-12-26, pool log: 613 finished disk runs, median peak about 10200 MiB, largest 13935. The default of 16384 made 57
+# runs wait 6.1 h for disk that no run used; 54 of them fit at 12288. With no COLD set and a budget no cold lease can meet, the refusal
 # prints the figure it used.
 POOL="$WORK/pool-aj"
 rm -f "$WORK/tdir-aj1"
 run_with aj1 CODESCOUT_GATE_DISK_BUDGET_MB=20 CODESCOUT_GATE_POOL_MAX=0 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aj1"
 eq "AJ1 an empty pool under a 20 MiB budget is refused" "$?" "2"
-eq "AJ1 and the refusal says a cold build owes 16384M" "$(grep -c 'owe at 16384M per cold build' "$WORK/out-aj1")" "1"
+eq "AJ1 and the refusal says a cold build owes 12288M" "$(grep -c 'owe at 12288M per cold build' "$WORK/out-aj1")" "1"
+# AJ2: a `du` that reports a size of our choice for the slot, because a real tree of 15 GiB is too slow to write.
+AJ_DU="$(command -v du)"; mkdir -p "$WORK/ajbin"
+printf '#!/bin/sh\ncase "$1 $2" in "-sm "*/slot-[0-9]) printf "%%s\\t%%s\\n" "$AJ_MB" "$2" ;; *) exec %s "$@" ;; esac\n' "$AJ_DU" > "$WORK/ajbin/du"
+chmod +x "$WORK/ajbin/du"
+aj_big() { # aj_big <tag> <slot size in MiB>: lease a slot-0 of that size with every default, print whether its file is left
+    POOL="$WORK/pool-$1"; fill "$POOL/slot-0/stale"
+    run_with "$1" AJ_MB="$2" CODESCOUT_GATE_DISK_BUDGET_MB=0 PATH="$WORK/ajbin:$PATH" bash "$WITH" true
+    state "$POOL/slot-0/stale"
+}
+eq "AJ2 a slot of 15360 MiB is kept" "$(aj_big aj2a 15360)" "kept"
+eq "AJ2 a slot of 15361 MiB is emptied" "$(aj_big aj2b 15361)" "gone"
 
 echo "AK. a machine that names a disk TMPDIR in .cargo/config.local.toml runs the command with it, as cargo's [env] does"
 # On 2026-12-21 /tmp and /dev/shm of the operator's machine were RAM, and the OOM killer ended a merge gate. The
@@ -2905,22 +2914,69 @@ an_run an5a -- cargo test --lib >/dev/null; an_run an5b -- cargo clippy >/dev/nu
 fill "$POOL/slot-1/debug/deps/warm"; fill "$POOL/slot-0/debug/deps/warm"
 an_run an5c -- cargo test --lib >/dev/null; an_run an5d -- cargo clippy >/dev/null
 eq "AN5 both slots stay warm" "$(state "$POOL/slot-0/debug/deps/warm")$(state "$POOL/slot-1/debug/deps/warm")" "keptkept"
-# AN6: over its limit slot 1 loses its incremental state, not its compiled units.
+# AN6: over the ceiling a slot loses its incremental state first, and its compiled units only when it is still over.
 an6_fill() { fixture_p "$1"; mk_inc "$1"; fill "$1/debug/incremental/codescout-abc/s-1/big"; echo "$REPO" > "$1/.codescout-lessee"; }
 POOL="$WORK/pool-an6"; an6_fill "$POOL/slot-1"; an6_fill "$POOL/slot-0"
-an_run an6a CODESCOUT_SLOT_INCR_LIMIT_MB=64 -- cargo test --lib >/dev/null
-eq "AN6 under the limit the state stays" "$(state "$POOL/slot-1/debug/incremental")" "kept"
-an_run an6b CODESCOUT_SLOT_INCR_LIMIT_MB=1 -- cargo test --lib >/dev/null
-eq "AN6 over the limit the state goes" "$(state "$POOL/slot-1/debug/incremental")" "gone"
+an_run an6a CODESCOUT_SLOT_CEILING_MB=64 -- cargo test --lib >/dev/null
+eq "AN6 under the ceiling the state stays" "$(state "$POOL/slot-1/debug/incremental")" "kept"
+an_run an6b CODESCOUT_SLOT_CEILING_MB=1 -- cargo test --lib >/dev/null
+eq "AN6 over the ceiling the state goes" "$(state "$POOL/slot-1/debug/incremental")" "gone"
 eq "AN6 and the dependency units stay" "$(state "$POOL/slot-1/debug/deps/serde-cccc111122223333.d")" "kept"
-eq "AN6 and one line names the limit" "$(grep -c 'removed the incremental state of .*CODESCOUT_SLOT_INCR_LIMIT_MB' "$WORK/out-an6b")" "1"
-an_run an6c CODESCOUT_SLOT_INCR_LIMIT_MB=1 -- cargo clippy >/dev/null
-eq "AN6 the limit is a rule of slot 1 only" "$(state "$POOL/slot-0/debug/incremental")" "kept"
-eq "AN6 a limit that is not a whole number is refused" "$(an_run an6d CODESCOUT_SLOT_INCR_LIMIT_MB=16G -- cargo test --lib)" "none"
-eq "AN6 and the message names the knob" "$(grep -c 'CODESCOUT_SLOT_INCR_LIMIT_MB' "$WORK/out-an6d")" "1"
+eq "AN6 and one line names the ceiling" "$(grep -c 'removed the incremental state of .*CODESCOUT_SLOT_CEILING_MB' "$WORK/out-an6b")" "1"
+fill "$POOL/slot-1/debug/deps/big"; mk_inc "$POOL/slot-1"
+an_run an6c CODESCOUT_SLOT_CEILING_MB=1 -- cargo test --lib >/dev/null
+eq "AN6 a slot whose units alone are over the ceiling is emptied" "$(state "$POOL/slot-1/debug/deps/big")" "gone"
 # AN7: --slot 1 names the same tree, so it takes the same setting.
 POOL="$WORK/pool-an7"; mkdir -p "$POOL/slot-1"
 eq "AN7 --slot 1 leaves CARGO_INCREMENTAL unset too" "$(an_run an7 -- --slot 1 cargo clean)" "$AN_INC"
+
+echo "AO. CODESCOUT_GATE_ONE_BUILD=1 lets one build run at a time on the machine, and keeps both slots"
+ONE=CODESCOUT_GATE_ONE_BUILD=1; NOWAIT=CODESCOUT_GATE_POOL_WAIT_S=0
+POOL="$WORK/pool-ao1"; mkdir -p "$POOL"
+if hold_lock ao1 "$POOL/turn.lock"; then
+    ai_run ao1a; eq "AO1 off by default: a held turn stops nobody" "$?" "0"
+    ai_run ao1b $ONE $NOWAIT; eq "AO1 a held turn refuses the run" "$?" "2"
+    eq "AO1 and the command did not run" "$(ac_ran ao1b)" "none"
+    eq "AO1 and the refusal names the setting" "$(grep -c 'nothing was run.*CODESCOUT_GATE_ONE_BUILD' "$WORK/out-ao1b")" "1"
+    run_gate ao1c sid-ao1c $ONE $NOWAIT; eq "AO1 gate.sh takes the same turn" "$?" "2"
+    eq "AO1 and ran no lane" "$([ -e "$WORK/seen-ao1c" ] && echo ran || echo none)" "none"
+    ai_run ao1d $ONE $NOWAIT CARGO_TARGET_DIR="$WORK/mine-ao"; eq "AO1 a preset CARGO_TARGET_DIR does not go round it" "$?" "2"
+    run_gate ao1i sid-ao1i $ONE $NOWAIT CARGO_TARGET_DIR="$WORK/mine-ao"; eq "AO1 nor does it for gate.sh" "$?" "2"
+    ac_slot "$POOL/slot-0"
+    run_with ao1e $ONE $NOWAIT bash "$WITH" --slot 0 true; eq "AO1 a named slot takes no turn" "$?" "0"
+    ai_run ao1f $ONE $NOWAIT CODESCOUT_GATE_TURN="$POOL/turn.lock"; eq "AO1 a run inside the turn does not wait for its parent" "$?" "0"
+    ai_run ao1g $ONE $NOWAIT CODESCOUT_GATE_TURN="$WORK/other/turn.lock"; eq "AO1 the turn of another pool is not this one" "$?" "2"
+    mkdir -p "$WORK/home/.config/codescout"
+    printf '# one build\nCODESCOUT_GATE_ONE_BUILD=1\n' > "$WORK/home/.config/codescout/gate-pool.env"
+    ai_run ao1h $NOWAIT; eq "AO1 the line in gate-pool.env turns it on" "$?" "2"
+    ai_run ao1j $NOWAIT CODESCOUT_GATE_ONE_BUILD=0; eq "AO1 and the environment wins over the line" "$?" "0"
+    rm -f "$WORK/home/.config/codescout/gate-pool.env"
+else
+    no "the AO1 holder took the turn" "it never did"
+fi
+rm -f "$WORK/hold-ao1"
+# AO2: a real holder is named to the run that waits, and that run goes on when it ends. The slots differ, so the
+# second run waited for the turn and not for a slot.
+POOL="$WORK/pool-ao2"; : > "$WORK/hold-ao2"
+( run_with ao2a $ONE bash "$WITH" sh -c ': > "$1"; while [ -e "$2" ]; do sleep 0.1; done' _ "$WORK/in-ao2" "$WORK/hold-ao2" ) & PIDS+=("$!")
+if wait_for "$WORK/in-ao2"; then
+    ( run_with ao2b $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c ': > "$1"' _ "$WORK/ran-ao2b"; echo "$?" > "$WORK/rc-ao2b" ) & PIDS+=("$!")
+    for _ in $(seq 1 100); do grep -q 'one build at a time' "$WORK/out-ao2b" 2>/dev/null && break; sleep 0.1; done
+    eq "AO2 the waiting run names the holder" "$(grep -c 'one build at a time.*with-slot.sh pid [0-9]* in .*, no slot held' "$WORK/out-ao2b")" "1"
+    eq "AO2 and has not run" "$([ -e "$WORK/ran-ao2b" ] && echo ran || echo none)" "none"
+    eq "AO2 and opened no slot" "$([ -e "$POOL/slot-1.lock" ] && echo made || echo none)" "none"
+    rm -f "$WORK/hold-ao2"; wait_for "$WORK/rc-ao2b"
+    eq "AO2 it runs when the holder ends" "$(cat "$WORK/rc-ao2b" 2>/dev/null)" "0"
+else
+    no "the AO2 holder started" "it never did"; rm -f "$WORK/hold-ao2"
+fi
+# AO3: the pool log's watcher outlives nothing: right after a run the turn is free. With the log ON, unlike above.
+POOL="$WORK/pool-ao3"
+ai_run ao3a $ONE $NOWAIT CODESCOUT_GATE_POOL_LOG="$WORK/log-ao3"; ai_run ao3b $ONE $NOWAIT CODESCOUT_GATE_POOL_LOG="$WORK/log-ao3"
+eq "AO3 the turn is free as soon as the run ends" "$?" "0"
+eq "AO3 a --lib run still gets the incremental slot 1" "$(an_run ao3c $ONE -- cargo test --lib)" "$AN_INC"
+ai_run ao3d CODESCOUT_GATE_ONE_BUILD=yes; eq "AO3 any other value is refused" "$?" "2"
+eq "AO3 and the message names the knob" "$(grep -c 'CODESCOUT_GATE_ONE_BUILD must be 1 or 0' "$WORK/out-ao3d")" "1"
 
 echo
 echo "  $PASS passed, $FAIL failed"
