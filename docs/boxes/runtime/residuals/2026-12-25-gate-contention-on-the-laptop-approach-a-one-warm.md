@@ -2,11 +2,13 @@
 kind: entry
 status: open
 title: Pilot one incremental target tree in the next real Rust task on the laptop (approach A of the gate contention brainstorm)
+claimed_by: agy:9bb52739-139c-415c-b94d-93334dcc2d2c
 created: 2026-12-25
 entry_kind: residual
 log:
 - '2026-12-25 open created codescout:d7bb952c-854e-4a61-8f9d-89bcca1a06b1'
 - '2026-12-25 edited:title codescout:d7bb952c-854e-4a61-8f9d-89bcca1a06b1'
+- '2026-12-26 edited:claimed_by codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 status_since: 2026-12-25
 ---
 
