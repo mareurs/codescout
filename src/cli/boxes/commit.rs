@@ -700,7 +700,7 @@ fn holds(git: &Git, base: Option<&str>, path: &str) -> Result<bool> {
 
 /// Whether the commit `base` holds any case-variant of `readme.md` directly inside `folder`; no
 /// commit holds nothing.
-fn holds_readme(git: &Git, base: Option<&str>, folder: &str) -> Result<bool> {
+pub(super) fn holds_readme(git: &Git, base: Option<&str>, folder: &str) -> Result<bool> {
     let Some(base) = base else {
         return Ok(false);
     };
@@ -712,7 +712,7 @@ fn holds_readme(git: &Git, base: Option<&str>, folder: &str) -> Result<bool> {
     if !kind.status.success() || kind.stdout.trim_ascii() != b"tree" {
         return Ok(false);
     }
-    let out = git.run(&["ls-tree", "-z", &tree_spec], None)?;
+    let out = git.run(&["ls-tree", "--full-tree", "-z", &tree_spec], None)?;
     anyhow::ensure!(
         out.status.success(),
         "git ls-tree {tree_spec} failed: {}",
@@ -734,7 +734,7 @@ fn holds_readme(git: &Git, base: Option<&str>, folder: &str) -> Result<bool> {
 
 /// The repo-relative path of the readme file in `folder` on disk (matching `readme.md`
 /// case-insensitively), or `None` when `folder` holds no such regular file.
-fn disk_readme(root: &Path, folder: &str) -> Option<String> {
+pub(super) fn disk_readme(root: &Path, folder: &str) -> Option<String> {
     let entries = std::fs::read_dir(root.join(folder)).ok()?;
     let mut matches: Vec<String> = entries
         .flatten()
@@ -2065,6 +2065,34 @@ pub(super) mod tests {
             t.commit(&[&entry], &[]),
             CommitOutcome::Committed { .. }
         ));
+    }
+
+    // mutation: drop `--full-tree` from `git ls-tree` in `holds_readme`; running from a
+    // subdirectory root then filters out the tree entries and falsely reports `README.md` missing.
+    #[test]
+    fn holds_readme_recognizes_uppercase_readme_from_a_subdirectory_root() {
+        let t = repo(true);
+        let upper = format!("sub/{DIR}/README.md");
+        t.write(&upper, &readme(true));
+        t.g(&["add", "--", &upper]);
+        t.g(&[
+            "commit",
+            "-q",
+            "-m",
+            "add subdir uppercase readme",
+            "--",
+            &upper,
+        ]);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        let sub = t.repo.path().join("sub");
+        let git = Git {
+            root: &sub,
+            ..t.git()
+        };
+        assert_eq!(
+            uncommitted_readmes(&git, DIR, Some(&base)).unwrap(),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

@@ -19,8 +19,8 @@ use serde::Serialize;
 
 use super::batch::{self, BatchRecord, Blob, Chain, RecordSet, Verdict, BATCH_DIR};
 use super::commit::{
-    commit_blobs, head_moved, uncommitted_readme_refusal, uncommitted_readmes, CommitOutcome, Git,
-    StagedBlob,
+    commit_blobs, disk_readme, head_moved, holds_readme, uncommitted_readme_refusal,
+    uncommitted_readmes, CommitOutcome, Git, StagedBlob,
 };
 use super::guard::{stem, BranchGuard, Redo};
 use super::liveness::{liveness_from, Liveness};
@@ -239,57 +239,97 @@ pub(super) fn held_once(held: impl Fn(&str) -> bool) -> impl Fn(&str) -> bool {
     }
 }
 
-/// The uncommitted readmes of a collection folder against `base`, asked once per folder: the
-/// lookup runs a git process ([`uncommitted_readmes`]).
+/// For a batched path, the uncommitted readmes of its collection (and parent box) against `base`,
+/// with per-folder lookups memoized across all chains in a flush or view.
 pub(super) fn readme_once<'a>(
     root: &'a Path,
     base: &'a str,
 ) -> impl Fn(&str) -> Result<Vec<String>, String> + 'a {
-    let memo: RefCell<BTreeMap<String, Result<Vec<String>, String>>> = RefCell::default();
-    move |dir: &str| -> Result<Vec<String>, String> {
-        if let Some(found) = memo.borrow().get(dir) {
+    let has_memo: RefCell<BTreeMap<String, Result<bool, String>>> = RefCell::default();
+    let missing_memo: RefCell<BTreeMap<String, Result<Vec<String>, String>>> = RefCell::default();
+    move |path: &str| -> Result<Vec<String>, String> {
+        let git = Git::new(root);
+        let has_readme = |dir: &str| -> Result<bool, String> {
+            if let Some(found) = has_memo.borrow().get(dir) {
+                return found.clone();
+            }
+            let found = if disk_readme(root, dir).is_some() {
+                Ok(true)
+            } else {
+                holds_readme(&git, Some(base), dir).map_err(|e| format!("{e:#}"))
+            };
+            has_memo.borrow_mut().insert(dir.to_string(), found.clone());
+            found
+        };
+        let Some(dir) = collection_dir_of(path, &has_readme)? else {
+            return Ok(Vec::new());
+        };
+        if let Some(found) = missing_memo.borrow().get(&dir) {
             return found.clone();
         }
-        let git = Git::new(root);
-        let found = uncommitted_readmes(&git, dir, Some(base)).map_err(|e| format!("{e:#}"));
-        memo.borrow_mut().insert(dir.to_string(), found.clone());
+        let found = uncommitted_readmes(&git, &dir, Some(base)).map_err(|e| format!("{e:#}"));
+        missing_memo.borrow_mut().insert(dir, found.clone());
         found
     }
 }
 
-/// The collection folder of a batched path, when it sits inside one: an entry, a non-markdown
-/// file directly in a collection folder, or a support file under a collection's `files/`,
-/// `.hidden/` or `scripts/` folder. Returns `None` for paths outside `docs/boxes/`, for
+/// Walk `below` (segments under `docs/boxes/`, length >= 2) upward from the deepest folder to
+/// `<box>/<coll>` and return the nearest ancestor that holds a readme on disk or in `base`. Falls
+/// back to the deepest folder when no ancestor holds a readme.
+fn resolve_collection_ancestor(
+    below: &[String],
+    has_readme: &dyn Fn(&str) -> Result<bool, String>,
+) -> Result<Option<String>, String> {
+    use crate::librarian::lifecycle::layout::BOXES_DIR;
+    for len in (2..=below.len()).rev() {
+        let dir = format!("{BOXES_DIR}/{}", below[..len].join("/"));
+        if has_readme(&dir)? {
+            return Ok(Some(dir));
+        }
+    }
+    Ok(Some(format!("{BOXES_DIR}/{}", below.join("/"))))
+}
+
+/// The collection folder of a batched path, when it sits inside one: an entry, a file in a plain
+/// subfolder or directly inside a collection folder, or a support file under a collection's
+/// `files/`, `.hidden/` or `scripts/` folder. Returns `None` for paths outside `docs/boxes/`, for
 /// box-level files (including box readmes and `docs/boxes/<box>/scripts/`), and for a collection
 /// readme itself so committing a readme is never blocked by itself.
-fn collection_dir_of(path: &str) -> Option<String> {
+fn collection_dir_of(
+    path: &str,
+    has_readme: &dyn Fn(&str) -> Result<bool, String>,
+) -> Result<Option<String>, String> {
     use crate::librarian::identity::key::{components, is_folder_index};
-    use crate::librarian::lifecycle::layout::{
-        entry_files_of, place, Role, BOXES_DIR, SCRIPTS_FOLDER,
-    };
-    if let Some(Ok(p)) = place(path) {
-        return (p.role == Role::Entry).then_some(p.collection_dir);
-    }
+    use crate::librarian::lifecycle::layout::{entry_files_of, BOXES_DIR, SCRIPTS_FOLDER};
+    let root = components(BOXES_DIR);
     if let Some(e) = entry_files_of(path) {
-        return Some(e.collection_dir);
+        let segs = components(&e.collection_dir);
+        if segs.len() >= root.len() + 2 && segs[..root.len()] == root[..] {
+            return resolve_collection_ancestor(&segs[root.len()..], has_readme);
+        }
+        return Ok(Some(e.collection_dir));
     }
     let segs = components(path);
-    let root = components(BOXES_DIR);
     if segs.len() <= root.len() || segs[..root.len()] != root[..] {
-        return None;
+        return Ok(None);
     }
     let below = &segs[root.len()..];
-    if below.len() < 3 || is_folder_index(path) {
-        return None;
+    if below.len() < 3 {
+        return Ok(None);
     }
+    // Check `scripts/` before `is_folder_index` so `docs/boxes/<box>/<coll>/scripts/readme.md` is
+    // checked against its collection, while `docs/boxes/scripts/...` and
+    // `docs/boxes/<box>/scripts/...` belong to no collection.
     if let Some(i) = below.iter().position(|s| s == SCRIPTS_FOLDER) {
-        return (i >= 2 && i + 1 < below.len())
-            .then(|| format!("{BOXES_DIR}/{}", below[..i].join("/")));
+        if i < 2 || i + 1 >= below.len() {
+            return Ok(None);
+        }
+        return resolve_collection_ancestor(&below[..i], has_readme);
     }
-    Some(format!(
-        "{BOXES_DIR}/{}",
-        below[..below.len() - 1].join("/")
-    ))
+    if is_folder_index(path) {
+        return Ok(None);
+    }
+    resolve_collection_ancestor(&below[..below.len() - 1], has_readme)
 }
 
 /// What a flush would do with `chain` against the commit `base` and the working file: the one
@@ -314,17 +354,14 @@ pub(super) fn verdict_of(
     let path = &chain.path;
     match (batch::head_blob(root, base, path), work_blob(root, path)) {
         (Ok(head), Ok(work)) => match batch::judge(chain, &head, &work, held) {
-            Verdict::Eligible if head == Blob::Absent => match collection_dir_of(path) {
-                Some(dir) => match missing_readme(&dir) {
-                    Ok(missing) if !missing.is_empty() => {
-                        Verdict::Stuck(uncommitted_readme_refusal(&missing, &[path]))
-                    }
-                    Ok(_) => Verdict::Eligible,
-                    Err(why) => Verdict::Stuck(format!(
-                        "{path} cannot be checked against {dir}/readme.md ({why})"
-                    )),
-                },
-                None => Verdict::Eligible,
+            Verdict::Eligible if head == Blob::Absent => match missing_readme(path) {
+                Ok(missing) if !missing.is_empty() => {
+                    Verdict::Stuck(uncommitted_readme_refusal(&missing, &[path]))
+                }
+                Ok(_) => Verdict::Eligible,
+                Err(why) => Verdict::Stuck(format!(
+                    "{path} cannot be checked against its collection readme ({why})"
+                )),
             },
             Verdict::Eligible => Verdict::Eligible,
             Verdict::Stuck(why) => Verdict::Stuck(batch::naming_last_commit(why, path, || {
@@ -1388,18 +1425,67 @@ mod tests {
         let attached = "docs/boxes/l/l/files/a/note.txt";
         let data = "docs/boxes/l/l/data.json";
         let coll_script = "docs/boxes/l/l/scripts/helper.py";
+        let script_readme = "docs/boxes/l/l/scripts/readme.md";
         let box_script = "docs/boxes/l/scripts/helper.py";
         add(&t, "s1", attached, "hi\n", 1);
         add(&t, "s1", data, "{}\n", 2);
         add(&t, "s1", coll_script, "pass\n", 3);
-        add(&t, "s1", box_script, "pass\n", 4);
+        add(&t, "s1", script_readme, "docs\n", 4);
+        add(&t, "s1", box_script, "pass\n", 5);
 
         let report = run_session(&t, "s1");
         assert_eq!(report.committed, vec![box_script.to_string()], "{report:?}");
         let stuck_paths: Vec<&str> = report.stuck.iter().map(|(p, _)| p.as_str()).collect();
-        assert_eq!(stuck_paths, vec![data, attached, coll_script], "{report:?}");
+        assert_eq!(
+            stuck_paths,
+            vec![data, attached, coll_script, script_readme],
+            "{report:?}"
+        );
         for (_, why) in &report.stuck {
             assert!(why.contains(readme), "{why}");
+        }
+    }
+
+    // mutation: return the immediate parent instead of walking upward to the nearest ancestor with
+    // a readme; files in plain subfolders inside a collection then invent a nonexistent
+    // `<subfolder>/readme.md` and stay permanently stuck.
+    #[test]
+    fn flush_resolves_plain_subfolders_inside_a_collection_to_the_enclosing_collection_readme() {
+        let t = repo();
+        let readme = "docs/boxes/l/l/readme.md";
+        let out_json = "docs/boxes/l/l/out/data.json";
+        let sub_md = "docs/boxes/l/l/sub/x.md";
+
+        // When the enclosing collection readme IS committed, both flush cleanly.
+        add(&t, "s1", out_json, "{}\n", 1);
+        add(&t, "s1", sub_md, "x\n", 2);
+        let report = run_session(&t, "s1");
+        assert_eq!(
+            report.committed,
+            vec![out_json.to_string(), sub_md.to_string()],
+            "{report:?}"
+        );
+        assert!(report.stuck.is_empty(), "{report:?}");
+        assert_eq!(show(&t, out_json), "{}");
+        assert_eq!(show(&t, sub_md), "x");
+
+        // When the enclosing collection readme is untracked, new files in plain subfolders report
+        // the enclosing collection readme, never a nonexistent `<subfolder>/readme.md`.
+        t.g(&["rm", "-q", "--cached", readme]);
+        t.g(&["commit", "-q", "-m", "untrack collection readme"]);
+        let out_json2 = "docs/boxes/l/l/out/data2.json";
+        let sub_md2 = "docs/boxes/l/l/sub/y.md";
+        add(&t, "s1", out_json2, "{}\n", 3);
+        add(&t, "s1", sub_md2, "y\n", 4);
+        let report = run_session(&t, "s1");
+        assert!(report.committed.is_empty(), "{report:?}");
+        assert_eq!(report.stuck.len(), 2, "{report:?}");
+        for (path, why) in &report.stuck {
+            assert!(why.contains(readme), "{path}: {why}");
+            assert!(
+                !why.contains("out/readme.md") && !why.contains("sub/readme.md"),
+                "{path}: {why}"
+            );
         }
     }
 
