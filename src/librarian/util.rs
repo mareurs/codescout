@@ -263,12 +263,66 @@ pub(crate) fn door_root(
 /// target, not its spelled parent, is what `..` would climb out of. Refusing every `..` (the
 /// first version) let a path with one, below a SHALLOWER anchor, fall back to that anchor and
 /// admit a write into a sibling nested repository. (`.` and a doubled separator never appear:
-/// `Path::components` drops them, so `P/./docs` and `P//docs` are the plain paths they spell.)
+/// `Path::components` drops them on Unix, and the Windows normaliser skips them too, so
+/// `P/./docs` and `P//docs` are the plain paths they spell.)
 /// When `candidate` IS the anchor there is nothing to descend and it is accepted, even if the
 /// anchor was itself reached through a link: that happens when `managed_base` names a link as the
 /// confinement root (a project reached through `home/proj -> data/proj`, row C1) and when, with no
 /// confinement root, the anchor is the repository a foreign spelling claims (row Y1a).
+///
+/// On Windows, `anchor` (from `roots`, native verbatim `\\?\C:\…`) and `candidate` (from
+/// `path.ancestors()`, catalog `//?/C:/…`) can spell the same prefix differently, so raw
+/// `Path::strip_prefix` cannot match them; both sides are normalised through
+/// [`crate::librarian::tools::windows_comparable`], the single source of truth shared with
+/// `containing_root` and `rel_path_below`.
 fn descends_without_link(anchor: &std::path::Path, candidate: &std::path::Path) -> bool {
+    descends_without_link_with(anchor, candidate, cfg!(windows), path_is_symlink)
+}
+
+fn path_is_symlink(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// Pure core of [`descends_without_link`], parameterised on `windows` (matching
+/// `tools::rel_path_below`) and the symlink probe so unit tests on any host exercise the exact
+/// Windows mixed-spelling descent path.
+fn descends_without_link_with(
+    anchor: &std::path::Path,
+    candidate: &std::path::Path,
+    windows: bool,
+    mut is_link: impl FnMut(&std::path::Path) -> bool,
+) -> bool {
+    if let (true, Some(anchor_str), Some(cand_str)) = (windows, anchor.to_str(), candidate.to_str())
+    {
+        let anchor_norm = crate::librarian::tools::windows_comparable(anchor_str);
+        let cand_norm = crate::librarian::tools::windows_comparable(cand_str);
+        let Some(below) = windows_segments_below(&anchor_norm, &cand_norm) else {
+            return false;
+        };
+        let mut cur = anchor.to_path_buf();
+        let mut depth = 0usize;
+        for seg in below {
+            match seg {
+                ".." if depth > 0 => {
+                    cur.pop();
+                    depth -= 1;
+                }
+                ".." => return false,
+                seg if has_windows_drive_prefix(seg) => return false,
+                seg => {
+                    cur.push(seg);
+                    depth += 1;
+                    if is_link(&cur) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
     let Ok(below) = candidate.strip_prefix(anchor) else {
         return false;
     };
@@ -279,10 +333,7 @@ fn descends_without_link(anchor: &std::path::Path, candidate: &std::path::Path) 
             std::path::Component::Normal(_) => {
                 cur.push(c);
                 depth += 1;
-                let is_link = std::fs::symlink_metadata(&cur)
-                    .map(|m| m.file_type().is_symlink())
-                    .unwrap_or(false);
-                if is_link {
+                if is_link(&cur) {
                     return false;
                 }
             }
@@ -294,6 +345,53 @@ fn descends_without_link(anchor: &std::path::Path, candidate: &std::path::Path) 
         }
     }
     true
+}
+
+/// Leading-slash class of a `windows_comparable` string: 0 (drive or relative), 1 (rooted `/a`),
+/// or 2 (UNC `//srv/share`). Keeps rooted, UNC, and relative paths from matching across classes.
+fn leading_slash_class(s: &str) -> u8 {
+    if s.starts_with("//") {
+        2
+    } else if s.starts_with('/') {
+        1
+    } else {
+        0
+    }
+}
+
+/// Non-empty, non-`.` segments of a `windows_comparable` path, preserving `..` for the caller's
+/// depth-tracked walk.
+fn windows_normalized_segments(s: &str) -> Vec<&str> {
+    s.split('/')
+        .filter(|seg| !seg.is_empty() && *seg != ".")
+        .collect()
+}
+
+/// Segments of `candidate` lexically below `anchor` (both already run through
+/// `tools::windows_comparable`), or `None` when `candidate` is not at or below `anchor` on a
+/// component boundary.
+fn windows_segments_below<'a>(anchor: &str, candidate: &'a str) -> Option<Vec<&'a str>> {
+    let class = leading_slash_class(anchor);
+    if class != leading_slash_class(candidate) {
+        return None;
+    }
+    let anchor_segs = windows_normalized_segments(anchor);
+    let cand_segs = windows_normalized_segments(candidate);
+    if anchor_segs.is_empty() && class == 0 {
+        return cand_segs.is_empty().then_some(Vec::new());
+    }
+    if cand_segs.len() < anchor_segs.len() || cand_segs[..anchor_segs.len()] != anchor_segs[..] {
+        return None;
+    }
+    Some(cand_segs[anchor_segs.len()..].to_vec())
+}
+
+/// True when `seg` starts with a Windows drive prefix (`C:` or `C:foo`). Pushing such a segment
+/// onto a `PathBuf` on Windows replaces the cursor instead of descending, just as
+/// `Component::Prefix` is refused by the non-Windows loop.
+fn has_windows_drive_prefix(seg: &str) -> bool {
+    let bytes = seg.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
 /// The confinement root of `path`: the FIRST managed root, in the caller's order, that either
@@ -846,5 +944,307 @@ mod tests {
             "inner\n"
         );
         assert_eq!(staging_files(dir.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn descends_without_link_matches_mixed_windows_verbatim_spellings() {
+        use std::path::{Path, PathBuf};
+
+        let probe_descend = |anchor: &str, candidate: &str| -> (bool, Vec<PathBuf>) {
+            let mut probed = Vec::new();
+            let ok =
+                descends_without_link_with(Path::new(anchor), Path::new(candidate), true, |p| {
+                    probed.push(p.to_path_buf());
+                    false
+                });
+            (ok, probed)
+        };
+
+        // Native verbatim root vs catalog forward-slash verbatim candidate (the Windows nested
+        // worktree routing bug: Path::strip_prefix failed to match these).
+        let anchor = r"\\?\C:\Users\dev\proj";
+        let (ok, probed) = probe_descend(anchor, "//?/C:/Users/dev/proj/.worktrees/wt");
+        assert!(ok, "native verbatim root must match catalog verbatim child");
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from(anchor).join(".worktrees"),
+                PathBuf::from(anchor).join(".worktrees").join("wt"),
+            ]
+        );
+
+        // Reversed spellings: forward-slash verbatim root vs native backslash candidate.
+        let rev_anchor = "//?/C:/Users/dev/proj";
+        let (ok, probed) = probe_descend(rev_anchor, r"\\?\C:\Users\dev\proj\.worktrees\wt");
+        assert!(ok, "forward-slash verbatim root must match native child");
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from(rev_anchor).join(".worktrees"),
+                PathBuf::from(rev_anchor).join(".worktrees").join("wt"),
+            ]
+        );
+
+        // One side verbatim, one side plain.
+        assert!(probe_descend(r"C:\Users\dev\proj", "//?/C:/Users/dev/proj/.worktrees/wt").0);
+        assert!(probe_descend(r"\\?\C:\Users\dev\proj", "C:/Users/dev/proj/.worktrees/wt").0);
+
+        // UNC verbatim mixed spellings.
+        let unc_anchor = r"\\?\UNC\srv\share\proj";
+        let (ok, probed) = probe_descend(unc_anchor, "//?/UNC/srv/share/proj/.worktrees/wt");
+        assert!(ok, "mixed UNC verbatim spellings must match");
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from(unc_anchor).join(".worktrees"),
+                PathBuf::from(unc_anchor).join(".worktrees").join("wt"),
+            ]
+        );
+
+        // Drive-root anchor.
+        let drive_root = r"\\?\C:\";
+        let (ok, probed) = probe_descend(drive_root, "//?/C:/proj");
+        assert!(ok, "drive-root anchor must match child on same drive");
+        assert_eq!(probed, vec![PathBuf::from(drive_root).join("proj")]);
+
+        // `.` and doubled separators are skipped cleanly (both below and above anchor).
+        let (ok, probed) = probe_descend(anchor, "//?/C:/Users/dev/proj/./.worktrees//wt/");
+        assert!(ok);
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from(anchor).join(".worktrees"),
+                PathBuf::from(anchor).join(".worktrees").join("wt"),
+            ]
+        );
+        let (ok, probed) = probe_descend(anchor, "//?/C:/Users//dev/./proj/.worktrees/wt");
+        assert!(ok);
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from(anchor).join(".worktrees"),
+                PathBuf::from(anchor).join(".worktrees").join("wt"),
+            ]
+        );
+    }
+
+    #[test]
+    fn descends_without_link_accepts_equal_paths_in_mixed_windows_spellings() {
+        use std::path::Path;
+
+        for (anchor, candidate) in [
+            (r"\\?\C:\proj", "//?/C:/proj"),
+            (r"\\?\C:\proj\", "//?/C:/proj"),
+            ("//?/C:/proj/", r"\\?\C:\proj"),
+            ("//?/C:/proj/", r"\\?\C:\proj\"),
+            (r"C:\proj", "//?/C:/proj/"),
+            (r"\\?\C:\", "//?/C:/"),
+            (r"\\?\C:\proj", "//?/C:/proj/."),
+        ] {
+            let mut probes = 0usize;
+            let ok =
+                descends_without_link_with(Path::new(anchor), Path::new(candidate), true, |_| {
+                    probes += 1;
+                    true
+                });
+            assert!(ok, "equal paths {anchor:?} vs {candidate:?} must match");
+            assert_eq!(
+                probes, 0,
+                "equal paths {anchor:?} vs {candidate:?} must not probe links"
+            );
+        }
+    }
+
+    #[test]
+    fn descends_without_link_rejects_component_boundary_and_outside_windows_paths() {
+        use std::path::Path;
+
+        for (anchor, candidate, why) in [
+            (
+                r"\\?\C:\proj",
+                "//?/C:/proj_other",
+                "sibling sharing prefix",
+            ),
+            (
+                r"\\?\C:\proj\sub",
+                "//?/C:/proj/subterfuge/wt",
+                "nested sibling sharing prefix",
+            ),
+            (
+                r"\\?\C:\proj",
+                "//?/D:/proj/.worktrees/wt",
+                "different drive",
+            ),
+            (
+                r"\\?\C:\proj\.worktrees\wt",
+                "//?/C:/proj",
+                "ancestor shallower than anchor",
+            ),
+            (r"\\?\C:\", "C:proj", "drive-relative not under drive root"),
+            ("/proj", "proj/wt", "rooted vs relative"),
+            ("", "C:/proj", "empty anchor"),
+            (
+                r"\\?\C:\proj",
+                "//?/C:/proj/D:/evil",
+                "embedded drive prefix segment",
+            ),
+            (
+                r"\\?\C:\proj",
+                "//?/C:/proj/D:evil",
+                "embedded drive-relative prefix segment",
+            ),
+        ] {
+            let mut probes = 0usize;
+            let ok =
+                descends_without_link_with(Path::new(anchor), Path::new(candidate), true, |_| {
+                    probes += 1;
+                    false
+                });
+            assert!(!ok, "{why}: {anchor:?} vs {candidate:?} must be refused");
+            assert_eq!(probes, 0, "{why}: must refuse before probing any link");
+        }
+    }
+
+    #[test]
+    fn descends_without_link_tracks_dotdot_and_symlinks_on_windows_spellings() {
+        use std::path::{Path, PathBuf};
+
+        let anchor = r"\\?\C:\proj";
+
+        // Climb-out at depth zero is refused immediately without probing.
+        let mut probed = Vec::new();
+        assert!(!descends_without_link_with(
+            Path::new(anchor),
+            Path::new("//?/C:/proj/../other"),
+            true,
+            |p| {
+                probed.push(p.to_path_buf());
+                false
+            },
+        ));
+        assert!(probed.is_empty(), "depth-zero climb-out must not probe");
+
+        // Climb-out after popping back to depth zero is refused.
+        probed.clear();
+        assert!(!descends_without_link_with(
+            Path::new(anchor),
+            Path::new("//?/C:/proj/sub/../../other"),
+            true,
+            |p| {
+                probed.push(p.to_path_buf());
+                false
+            },
+        ));
+        assert_eq!(probed, vec![PathBuf::from(anchor).join("sub")]);
+
+        // Safe internal `..` pops the cursor back to anchor before pushing `.worktrees`.
+        probed.clear();
+        assert!(descends_without_link_with(
+            Path::new(anchor),
+            Path::new("//?/C:/proj/sub/../.worktrees/wt"),
+            true,
+            |p| {
+                probed.push(p.to_path_buf());
+                false
+            },
+        ));
+        assert_eq!(
+            probed,
+            vec![
+                PathBuf::from(anchor).join("sub"),
+                PathBuf::from(anchor).join(".worktrees"),
+                PathBuf::from(anchor).join(".worktrees").join("wt"),
+            ]
+        );
+
+        // Safe internal `..` returning to anchor itself.
+        probed.clear();
+        assert!(descends_without_link_with(
+            Path::new(anchor),
+            Path::new("//?/C:/proj/sub/.."),
+            true,
+            |p| {
+                probed.push(p.to_path_buf());
+                false
+            },
+        ));
+        assert_eq!(probed, vec![PathBuf::from(anchor).join("sub")]);
+
+        // A symlink pushed before `..` is refused immediately, before `..` can pop it.
+        probed.clear();
+        let link_path = PathBuf::from(anchor).join("link");
+        assert!(!descends_without_link_with(
+            Path::new(anchor),
+            Path::new("//?/C:/proj/link/../.worktrees/wt"),
+            true,
+            |p| {
+                probed.push(p.to_path_buf());
+                p == link_path
+            },
+        ));
+        assert_eq!(probed, vec![link_path]);
+
+        // Symlink at intermediate directory stops descent immediately.
+        probed.clear();
+        let wt_dir = PathBuf::from(anchor).join(".worktrees");
+        assert!(!descends_without_link_with(
+            Path::new(anchor),
+            Path::new("//?/C:/proj/.worktrees/wt"),
+            true,
+            |p| {
+                probed.push(p.to_path_buf());
+                p == wt_dir
+            },
+        ));
+        assert_eq!(probed, vec![wt_dir]);
+
+        // Symlink at leaf candidate itself is refused.
+        probed.clear();
+        let leaf = PathBuf::from(anchor).join(".worktrees").join("wt");
+        assert!(!descends_without_link_with(
+            Path::new(anchor),
+            Path::new("//?/C:/proj/.worktrees/wt"),
+            true,
+            |p| {
+                probed.push(p.to_path_buf());
+                p == leaf
+            },
+        ));
+        assert_eq!(probed, vec![PathBuf::from(anchor).join(".worktrees"), leaf]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn descends_without_link_and_door_root_handle_dotdot_and_symlinks_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = std::fs::canonicalize(dir.path()).unwrap().join("proj");
+        let wt = main.join(".worktrees/wt");
+        let sub = main.join("sub");
+        std::fs::create_dir_all(main.join(".git")).unwrap();
+        std::fs::create_dir_all(wt.join("docs/boxes/d/d")).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: ../../.git/worktrees/wt\n").unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        std::os::unix::fs::symlink(&sub, main.join("link")).unwrap();
+
+        assert_eq!(
+            door_root(
+                std::slice::from_ref(&main),
+                &wt.join("docs/boxes/d/d/2026-11-22-entry.md")
+            ),
+            Some(wt.clone()),
+            "door_root must narrow into a nested worktree reached by plain directories"
+        );
+        assert!(
+            descends_without_link(&main, &main.join("sub/../.worktrees/wt")),
+            "plain directory followed by `..` pops cleanly"
+        );
+        assert!(
+            !descends_without_link(&main, &main.join("link/../.worktrees/wt")),
+            "symlink followed by `..` must be refused before `..` pops it"
+        );
+        assert!(
+            !descends_without_link(&main, &main.join("../other")),
+            "climb-out above anchor must be refused"
+        );
     }
 }
