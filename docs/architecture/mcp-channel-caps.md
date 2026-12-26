@@ -66,7 +66,7 @@ block from `input.system`:
 
 ```text
 Start of codescout block:    pos 14896
-End of codescout block:      pos 17041   (== start of next "## edu-planner...")
+End of codescout block:      pos 17041   (== start of next "## edproj...")
 Codescout slice length:      2,145 chars  (JSON-escaped)
 Block tail:                  "... For long-running comm… [truncated]"
 ```

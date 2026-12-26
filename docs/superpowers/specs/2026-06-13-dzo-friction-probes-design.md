@@ -12,7 +12,7 @@ Picking refactor targets for machine-legibility today is a hand-rolled archaeolo
 dig: raw SQL over `.codescout/usage.db`, fighting an `overflowed` column that is
 structurally always `0`, reverse-engineering truncation from `output_json LIKE
 '%truncat%'`, and manually existence-checking targets because the recorder is
-cross-project contaminated (a mirela `CalendarService` phantom surfaced in a
+cross-project contaminated (a edproj `CalendarService` phantom surfaced in a
 codescout survey — see `docs/trackers/archive/dzo-legibility-session-log.md` F-1, and
 `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-29]]).
 
@@ -245,7 +245,7 @@ the probe, scoring, and tracker conventions live in the repo (source of truth).
   real `{output_id,…}` envelope and `false` for a normal result — guards the exact
   wrong-key defect.
 - **F-1 regression test:** a `tool_calls` row with a different `project_root` is excluded
-  from the scan — encodes the mirela-phantom lesson in code.
+  from the scan — encodes the edproj-phantom lesson in code.
 - **Gate test (tool-class drop):** recorder friction on a target with *no* structural
   defect → NOT a candidate. ⚠️ Per the project's "fallback gated on exact-match miss"
   lesson, the fixture must genuinely lack a structural defect, or it passes for the wrong
@@ -271,7 +271,7 @@ the probe, scoring, and tracker conventions live in the repo (source of truth).
   deferred to a later iteration; harder to attribute to a single target.
 - CI-gating ("no new tier-1 defects on this PR") — the dry-run JSON makes it possible
   later, but not built now.
-- Cross-project rollups (one tracker spanning codescout + mirela + southpole) — each repo
+- Cross-project rollups (one tracker spanning codescout + edproj + client) — each repo
   keeps its own `usage.db` and its own backlog.
 - Prompt-surface review: adding a new `librarian` action requires the standard
   prompt-surface review (server_instructions / onboarding / builders) — tracked as a

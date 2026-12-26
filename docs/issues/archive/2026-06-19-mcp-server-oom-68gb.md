@@ -10,7 +10,7 @@ tags:
 - mcp-server
 - stability
 - indexing
-- backend-kotlin
+- edproj-backend
 topic: null
 time_scope: null
 closed: '2026-07-10'
@@ -88,7 +88,7 @@ instance's diagnostic log to identify the last operation before the climb — bu
 that log was not recoverable (see Evidence → "codescout's own logs").
 
 **Update (2026-06-30) — victim project identified; trigger condition narrowed.**
-The dead instance was serving **`~/work/mirela/backend-kotlin`**. The 68 GB was
+The dead instance was serving **`~/work/edproj/edproj-backend`**. The 68 GB was
 **anonymous** heap inside `codescout` itself — *not* the kotlin-LSP JVM child (that is
 the separate issue `2026-06-19-kotlin-lsp-uncapped-jvm-heap.md`) — so it is a
 codescout-side allocation while walking/embedding an effectively unbounded tree.
@@ -104,7 +104,7 @@ for db in $(find ~ -path '*/.codescout/usage.db'); do
 done
 ```
 
-`backend-kotlin` is the standout: a `symbols`/`read_file`/`grep` burst ending 12:59:34,
+`edproj-backend` is the standout: a `symbols`/`read_file`/`grep` burst ending 12:59:34,
 a `create_file` at **exactly 13:23:33 UTC** (the kill second), then a **40-minute dead
 gap**, resuming 14:03:26 with a `workspace` activate. Across the gap the **Claude Code
 session id changes** (`42f9a5e8 → c66c0d60`) while codescout's project-derived

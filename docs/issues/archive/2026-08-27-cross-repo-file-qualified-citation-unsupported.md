@@ -66,7 +66,7 @@ librarian(action="link_scan", write=false)
 Read `$.malformed_qualifier[*]` — as of this filing it holds 9 entries: 2 with a
 `codescout:` outer qualifier (redundant same-repo, both intentional quoted evidence
 inside the two bug files documenting the original defect) and 7 with `claude-plugins:`
-or `eduplanner-ui:` outer qualifiers (genuine cross-repo+file references, all inside
+or `edproj-ui:` outer qualifiers (genuine cross-repo+file references, all inside
 `## References` sections).
 
 ## Environment

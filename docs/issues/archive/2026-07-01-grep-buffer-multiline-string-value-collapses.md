@@ -24,7 +24,7 @@ pretty-print fix did not cover.
 
 ## Symptom (Effect)
 
-Observed in `~/work/mirela/backend-kotlin/` while finding the max
+Observed in `~/work/edproj/edproj-backend/` while finding the max
 `## F-N / ## W-N` heading in a session-log tracker (an `artifact(get)`
 result buffered as `@tool_1bb7af81`):
 
@@ -64,7 +64,7 @@ Pre-fix: `total == 1`. Want: one match per heading line.
 ## Environment
 
 - OS: Linux; codescout MCP over the live release build.
-- Observed project: `mirela/backend-kotlin`; root cause in codescout itself.
+- Observed project: `edproj/edproj-backend`; root cause in codescout itself.
 - Branch: `experiments`.
 
 ## Root cause

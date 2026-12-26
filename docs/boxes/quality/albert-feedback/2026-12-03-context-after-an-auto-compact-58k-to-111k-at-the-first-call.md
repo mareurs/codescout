@@ -17,7 +17,7 @@ surface: Claude Code auto compact re-injection
 **Expected:** The first call after a compact is near `postTokens` plus a fixed prefix (system, tools, CLAUDE.md).
 
 **Got:** The first call after a compact is 43k to 59k tokens above `postTokens` (median per repository; one outlier session, with 58 of the 70 codescout compacts, dominates the codescout median) and varies by session:
-- Fresh session start: median 58k (codescout, claude-plugins, backend-kotlin); one client repository with a large CLAUDE.md starts at 101k.
+- Fresh session start: median 58k (codescout, claude-plugins, edproj-backend); one client repository with a large CLAUDE.md starts at 101k.
 - First call after a compact: claude-plugins median 71k (9 compacts); codescout median 99k (70 compacts, 12 sessions); per session 58k to 122k.
 - One pair of compacts in one profile, same repository: 111k against 58k. The 111k side re-injected 6 invoked skills (87 KB) against 2 (25 KB), 4 re-attached files (28 KB) against none, 32 tool definitions in the request shape against 3, and a `deferred_tools_delta` of 122 names (14 KB) against none. The kept message tail was also larger (221 KB of message blobs against 118 KB), and it overlaps the items above.
 

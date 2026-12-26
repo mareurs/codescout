@@ -31,7 +31,7 @@ even though the body already contains a `## OTK-33` section and index-table row 
 3. Call `artifact(action="append_entry", id="<artifact>", id_prefix="PREFIX", entry_collection="<array>", entry={...})` for a genuinely new fact.
 4. Observe the returned id is `PREFIX-N`, colliding with the body's existing `PREFIX-N` section.
 
-Concrete occurrence (2026-07-20, in the `backend-kotlin` project, not this repo):
+Concrete occurrence (2026-07-20, in the `edproj-backend` project, not this repo):
 - Artifact `docs/trackers/or-tools-knowledge.md` (id `401adef2be55c330`), entry_collection `facts`, id_prefix `OTK`.
 - params held OTK-1..OTK-32. The body held through **OTK-33** (`num_workers` decides whether a PROOF lands) — index row and full body section both present; params append for OTK-33 was never done.
 - `append_entry` for a genuinely new fact returned **OTK-33**, colliding with the body's existing OTK-33.
@@ -44,7 +44,7 @@ codescout MCP `artifact` tool, `append_entry` action, any project with augmented
 `append_entry`'s next-id computation reads only the augmentation's `params` entry_collection array and takes `max(existing ids) + 1` from it. It never inspects the artifact body for `PREFIX-<N>` occurrences. For this whole class of tracker the body is the canonical surface (per the documented 3-step flow: body section → index row → `append_entry`), so params can legitimately lag the body whenever a prior session completes steps 1–2 and skips step 3. `append_entry` has no way to detect that skew and silently reissues an ID the body has already claimed.
 
 ## Evidence
-Traced from the `append_entry` tool description itself (`"append_entry: id_prefix — the assigned id is <id_prefix>-<next integer>, computed from the live max across existing entries"` — "existing entries" here means the params array, not the body) and from the concrete OTK-33 occurrence described above (backend-kotlin session, 2026-07-20): params array's max entry was OTK-32; body already had a full `## OTK-33` section (`num_workers` decides whether a PROOF lands) plus an index-table row; `append_entry` for a new, unrelated fact returned `OTK-33`.
+Traced from the `append_entry` tool description itself (`"append_entry: id_prefix — the assigned id is <id_prefix>-<next integer>, computed from the live max across existing entries"` — "existing entries" here means the params array, not the body) and from the concrete OTK-33 occurrence described above (edproj-backend session, 2026-07-20): params array's max entry was OTK-32; body already had a full `## OTK-33` section (`num_workers` decides whether a PROOF lands) plus an index-table row; `append_entry` for a new, unrelated fact returned `OTK-33`.
 
 ## Hypotheses tried
 1. **Hypothesis**: params is always the source of truth and the body is purely derived/rendered from it, so params-only max is correct by design.
@@ -83,8 +83,8 @@ Before calling `append_entry` on a tracker of this class, read the body's index 
 
 Fixed on `experiments`, not yet cherry-picked to `master`. Archive this file only after the fix ships to `master` (`git branch --contains <fix-sha>`).
 
-Optional follow-up, deliberately deferred: remedy (3), a `librarian(action="doctor")` check for params-vs-body id skew across monotonic-id trackers, so existing drift is discoverable without waiting for the next append. Also unaddressed: the pre-existing OTK-33 drift in `backend-kotlin`'s `or-tools-knowledge.md` still needs a manual params backfill — this fix prevents future collisions there but does not repair the historical gap.
+Optional follow-up, deliberately deferred: remedy (3), a `librarian(action="doctor")` check for params-vs-body id skew across monotonic-id trackers, so existing drift is discoverable without waiting for the next append. Also unaddressed: the pre-existing OTK-33 drift in `edproj-backend`'s `or-tools-knowledge.md` still needs a manual params backfill — this fix prevents future collisions there but does not repair the historical gap.
 ## References
-- Prior art: the `backend-kotlin` project's `solver-invariants` codescout memory already carries a standing warning against blind `append_entry` on that tracker, referred to there as "F-19 id-drift" — i.e. this has bitten before and was being worked around by human/agent vigilance rather than fixed in the tool.
-- Concrete occurrence: `backend-kotlin` repo, `docs/trackers/or-tools-knowledge.md` (artifact id `401adef2be55c330`), OTK-33 collision, 2026-07-20.
+- Prior art: the `edproj-backend` project's `solver-invariants` codescout memory already carries a standing warning against blind `append_entry` on that tracker, referred to there as "F-19 id-drift" — i.e. this has bitten before and was being worked around by human/agent vigilance rather than fixed in the tool.
+- Concrete occurrence: `edproj-backend` repo, `docs/trackers/or-tools-knowledge.md` (artifact id `401adef2be55c330`), OTK-33 collision, 2026-07-20.
 - Similar-shaped prior bug in this repo: `docs/issues/2026-07-17-worktree-cites-refusal-materializes-shadow-fork.md` (append_entry contract violation under a different trigger).

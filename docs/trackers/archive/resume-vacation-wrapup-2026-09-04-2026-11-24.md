@@ -73,32 +73,32 @@ prevent. Measured 2026-09-04 05:40 UTC:
 
 | repo | branch | unpushed | pushing is |
 |---|---|---|---|
-| MRV-poc | `dev` | **CLEARED** — sweep run, then **85** commits pushed `8448f4c2..90eb00b8`, ahead 0. **Deploys CANCELLED by Marius; C1 not live, resting state clean — see below** | done |
+| report-poc | `dev` | **CLEARED** — sweep run, then **85** commits pushed `8448f4c2..90eb00b8`, ahead 0. **Deploys CANCELLED by Marius; C1 not live, resting state clean — see below** | done |
 | codescout | `master` | **139** | routine |
-| mirela/backend-kotlin | `master` | **13** | routine |
+| edproj/edproj-backend | `master` | **13** | routine |
 | codescout | `experiments` | 1 | routine |
 | prompt-engineering / claude-plugins | `master` / `main` | 1 each | routine |
 
-**The two MRV-poc readings disagree (58 vs 68) and both are recorded rather than reconciled.**
+**The two report-poc readings disagree (58 vs 68) and both are recorded rather than reconciled.**
 They come from different sessions at different instants on a branch other sessions were actively
 committing to, so the difference is expected churn, not an instrument fault. Re-derive at the
 moment of pushing; do not treat either number as the count.
 
-**MRV-poc carries a second gate that is not about git at all.** Its deploy is blocked on a
+**report-poc carries a second gate that is not about git at all.** Its deploy is blocked on a
 once-off legacy-OCR-memo sweep (`docs/ops/erasure.md`) *without which an erasure request returns
 200 while the customer's text remains*. That is a correctness gate on customer data and it is
 independent of the push decision — pushing without it would make a silent data-retention bug
 reachable in production. Reported by `8f9907a3-fde3-415d-8eec-2f7cebd6978e`.
 
-**A knock-on nobody would predict:** in MRV-poc, `append_entry` *correctly* refuses while the
+**A knock-on nobody would predict:** in report-poc, `append_entry` *correctly* refuses while the
 ledger's own commits are unpushed, so four tracker filings are written out in a handoff document
 but cannot be filed. The unpushed state is not only a transport problem; it has already stopped
 work.
 
-### MRV-poc resolved: sweep first — and the broadcast answer was not the final one
+### report-poc resolved: sweep first — and the broadcast answer was not the final one
 
 A coordinator broadcast asked Marius "what should be pushed?" and the answer was **push
-everything, including MRV-poc**. The session actually holding that work put the same question to
+everything, including report-poc**. The session actually holding that work put the same question to
 him directly, carrying two facts it had verified first, and he chose **sweep first, then push**.
 
 Both answers were his. The second is the one that governs, and the difference is not that he
@@ -114,7 +114,7 @@ domain knowledge**. What that session added:
   C1"*, deliberately left stronger because that is the form which survives being skim-read.
 
 He chose the safe sequencing anyway: the sweep is two commands against
-`sp-mrv-chat-readiness-dev` and removes the residual entirely, against carrying a
+`sp-report-chat-readiness-dev` and removes the residual entirely, against carrying a
 known-incomplete erasure through a vacation with nobody available to run it.
 
 **The transferable rule: a relayed decision is information, and the party holding the work is the
@@ -137,7 +137,7 @@ text remained**. The runbook's own safety precondition (`unrecognised` MUST be 0
 so applying the sweep was unambiguous. Applied, then the dry run was **re-run rather than trusting
 the apply's own report** — `legacy: 0` — and only then pushed: `8448f4c2..90eb00b8`, ahead 0.
 
-**The count was 85, not 58 or 68.** Other MRV-poc sessions committed 17 more between the flag and
+**The count was 85, not 58 or 68.** Other report-poc sessions committed 17 more between the flag and
 the push. `behind: 0`, clean fast-forward, nothing clobbered. Three readings of one branch across
 one morning — 58, 68, 85 — none wrong, all instants. **In a checkout this busy an ahead-count is a
 fact about a moment, not a property of a branch**, and this roster carried two of the three as
@@ -149,9 +149,9 @@ table read *"58–68 unpushed, gated"*, and a peer session was still relaying *"
 longer existed. Corrected here and directly by the session that pushed. This is the same
 tracked-and-stale class the roster documents two sections down, occurring inside the roster,
 within an hour of it warning about the class.
-### MRV-poc IS NOT DEPLOYED — and the resting state is CLEAN, not interrupted
+### report-poc IS NOT DEPLOYED — and the resting state is CLEAN, not interrupted
 
-**Read this before touching anything in MRV-poc.** Both deploy runs were **cancelled by Marius**:
+**Read this before touching anything in report-poc.** Both deploy runs were **cancelled by Marius**:
 `gh run view 33842993573` (flow-readiness) and `33842993869` (flow-stage) each annotate *"The run
 was canceled by @mareurs."* The `docker` and `deploy` stages never started. C1's endpoints are
 **not live** and both services run the previous image. An earlier line in this file said the
@@ -168,7 +168,7 @@ who sees two cancelled runs and starts diagnosing is fixing something that is no
 
 **The `97 of 97` now stands confirmed from a second vantage, by a different session and a
 different instrument** — which is what the retraction above asked for and did not have at the
-time. `gcloud storage ls gs://sp-mrv-chat-readiness-dev/_ocr_cache/` returns *"matched no
+time. `gcloud storage ls gs://sp-report-chat-readiness-dev/_ocr_cache/` returns *"matched no
 objects"*, **paired with a positive control**: the bucket root lists 12+ workspace prefixes,
 proving the empty result is a real measurement rather than an auth artifact. Push independently
 re-verified too: `origin/dev..HEAD` = 0, all seven erasure commits on `origin/dev`.
@@ -181,7 +181,7 @@ job, and it resolved without anyone editing it.
 ## Gitignored-but-real state — the failure `git status` cannot report
 
 Raised by `3d806b09-79ae-482b-b362-ab526e9c189a` after the original brief missed it, and it
-generalises past the catalog. MRV-poc holds a live re-authored fixture at
+generalises past the catalog. report-poc holds a live re-authored fixture at
 `tests/fixtures/golden/holdout_prose.json` — **DVC-managed and gitignored**, so every "is the tree
 clean?" check answers *yes* while a real edit sits there. Disk md5 `f7cdba80…` against `.dvc`
 record `0a6392f3…`; a fresh clone measures **35/42, not 36/42**. Left uncommitted deliberately: it
@@ -239,7 +239,7 @@ exact, and any attempt to derive *independent work streams* from it will over-co
 many sessions have been compacted-then-resumed. Neither `ListAgents` nor the socket walk carries
 the lineage field that would resolve it; only the session's own reload header does.
 
-**And one non-responder has EXITED rather than gone silent.** PID 4020515 (MRV-poc, `.claude`,
+**And one non-responder has EXITED rather than gone silent.** PID 4020515 (report-poc, `.claude`,
 started 2026-09-02 23:34:49) was live in the 05:38:40 enumeration and absent from the 06:06:33
 one. Its state was never collected and cannot now be. That is a materially different roster entry
 from "did not reply", and it is exactly why `*awaiting*` is defined in this file as *state never
@@ -247,13 +247,13 @@ collected* rather than *confirmed clean*.
 ### A session's REACH is not its cwd — the boundary no enumeration draws
 
 Found at the close of the sweep, by a correction that was itself an inference. `4d30fbb4-f68c-4ae1-b38d-0e037ea28efc`
-observed backend-kotlin's 15 commits arrive at origin at 08:57:08 without having pushed them, and
+observed edproj-backend's 15 commits arrive at origin at 08:57:08 without having pushed them, and
 attributed it to *"another session in this checkout"* — eliminating over the four sessions whose
-**cwd** is backend-kotlin, all of which it held subscriptions on and all of which reported clear.
+**cwd** is edproj-backend, all of which it held subscriptions on and all of which reported clear.
 
 The elimination was sound over its population and the population had the wrong boundary. The push
 was made by the coordinator session (`f2ab55f8-e3ac-4e0a-9eef-3b92d77bac20`), whose cwd is
-**codescout** and which reaches backend-kotlin only because `/home/marius/work/mirela` is an
+**codescout** and which reaches edproj-backend only because `/home/marius/work/edproj` is an
 **additional working directory** on it. Confirmed by matching the push's own output
 (`356afc7c3..ba967b313`) against `git reflog show origin/master`.
 
@@ -264,13 +264,13 @@ not *the list is short*, but *the list is answering a different question than th
 of it*.
 
 **A count correction owed in the same breath, and recorded rather than quietly fixed.** This
-roster first recorded backend-kotlin as **13** unpushed; the session read **15**; the push moved
+roster first recorded edproj-backend as **13** unpushed; the session read **15**; the push moved
 **15**. Both readings were correct at their instants — the roster's at 05:40 UTC, before
 `1a3e6fbc6` and `ba967b313` landed. The row carried the value without its timestamp, which is the
 failure this repo has a standing rule against, committed inside the artifact warning about it.
 
 **The shared-index race, now measured five times in one morning across two repos.** Three in the
-codescout tree and two in backend-kotlin within the same minute — one session with a peer's file
+codescout tree and two in edproj-backend within the same minute — one session with a peer's file
 one second from its commit, another with that session's file appearing between its `git add` and
 its verification call. Every one committed by pathspec; none swept another. The window is roughly
 one second wide and the mitigation works.
@@ -291,14 +291,14 @@ the durable identifier.
 | codescout | **stop** | `08a2785b-94a2-463d-b70a-60a62fb4f8f6` | 4 commits; `d73ee203` carries its own Resume |
 | codescout | **stop** | `66523284-814b-49b8-b8f8-820dc2b00be2` | 11 commits; stranded-vector class closed on all three paths, verified live at `f008e74f` |
 | claude-plugins + prompt-engineering + codescout | **stop** | `78f179a8-3cf7-4ab1-bbca-266d93e1efe4` | `prompt-engineering/docs/trackers/eval-runbook.md`; `17c3a07` + `583bd9d` **pushed** after confirming directly with Marius; `6ac368a5` went out with the codescout push — all three repos zero ahead |
-| mirela/backend-kotlin | **stop** | `f2f73e7a-0f3f-44d5-aa08-dab4742c4fb7` | `tracker-hygiene-log.md`; next sweep due 2026-10-02 |
-| mirela/backend-kotlin | **stop** | `4d30fbb4-f68c-4ae1-b38d-0e037ea28efc` | 9 commits; **`innovaplan-live-contract.md` (IPC-N, 14 entries) is the authority for ITS/Innovaplan** |
-| mirela/backend-kotlin | **stop** | `c3f2ceb3-f8ca-47a0-8fbc-c5a00982be3f` | read-only session, no edits; codescout MCP was disconnected there |
-| mirela/backend-kotlin | **finalize** | `add4873b-9b69-4011-9ca1-bbc6fff9d33f` | `its-integration-index.md` + `innovaplan-live-contract.md`; 5 commits |
-| MRV-poc | **resume-tracker** | `3d806b09-79ae-482b-b362-ab526e9c189a` | `docs/trackers/ingest-roadmap.md` § *Resume — Phase 3 gold re-authoring* |
-| MRV-poc | **finalize** | `8f9907a3-fde3-415d-8eec-2f7cebd6978e` | `docs/handoffs/2026-09-04-readiness-erasure-merged-not-deployed.md` |
-| MRV-poc × 3 | **EXITED, never asked** | — | PIDs 4020515, 1888063, 1998425 — confirmed gone from `/proc` at 06:35 UTC. Holes now PERMANENT |
-| MRV-poc × 1 | *awaiting* | — | PID 3939042, live and silent. The only hole still closable |
+| edproj/edproj-backend | **stop** | `f2f73e7a-0f3f-44d5-aa08-dab4742c4fb7` | `tracker-hygiene-log.md`; next sweep due 2026-10-02 |
+| edproj/edproj-backend | **stop** | `4d30fbb4-f68c-4ae1-b38d-0e037ea28efc` | 9 commits; **`innovaplan-live-contract.md` (IPC-N, 14 entries) is the authority for ITS/Innovaplan** |
+| edproj/edproj-backend | **stop** | `c3f2ceb3-f8ca-47a0-8fbc-c5a00982be3f` | read-only session, no edits; codescout MCP was disconnected there |
+| edproj/edproj-backend | **finalize** | `add4873b-9b69-4011-9ca1-bbc6fff9d33f` | `its-integration-index.md` + `innovaplan-live-contract.md`; 5 commits |
+| report-poc | **resume-tracker** | `3d806b09-79ae-482b-b362-ab526e9c189a` | `docs/trackers/ingest-roadmap.md` § *Resume — Phase 3 gold re-authoring* |
+| report-poc | **finalize** | `8f9907a3-fde3-415d-8eec-2f7cebd6978e` | `docs/handoffs/2026-09-04-readiness-erasure-merged-not-deployed.md` |
+| report-poc × 3 | **EXITED, never asked** | — | PIDs 4020515, 1888063, 1998425 — confirmed gone from `/proc` at 06:35 UTC. Holes now PERMANENT |
+| report-poc × 1 | *awaiting* | — | PID 3939042, live and silent. The only hole still closable |
 
 **`*awaiting*` and `EXITED` are different facts, and the distinction was invisible until it was
 checked.** `*awaiting*` means the reply had not arrived — the session is live and the hole can
@@ -407,7 +407,7 @@ So the honest split, rather than a uniform-looking table:
 
 **Independently verified by the coordinator, at the bytes:**
 - Every push range in the blocker table — run here, output read, `rev-list --count` confirmed 0.
-- The backend-kotlin push attribution — push output matched against `git reflog show origin/master`.
+- The edproj-backend push attribution — push output matched against `git reflog show origin/master`.
 - PID 4020515's exit — present at 05:38:40, absent at 06:06:33, two enumerations.
 - The lineage start times that falsified the compaction hypothesis.
 - Fast-forward safety on all three pushes, before pushing.
@@ -519,14 +519,14 @@ bash scripts/peer-sessions.sh
 # sessions running a replaced binary — their numbers describe the build they LOADED
 readlink /proc/<pid>/exe
 
-# MRV-poc deploy state
+# report-poc deploy state
 gh run view 33842993573 ; gh run view 33842993869
 ```
 
 Every figure in this roster is a measurement at an instant, and the instants are stamped. None is
 a property.
 **FOURTH INSTANCE — and the first caught by the remedy rather than by a peer.** Reported by
-`8f9907a3-fde3-415d-8eec-2f7cebd6978e` (self-report, not verified here — MRV-poc is outside this
+`8f9907a3-fde3-415d-8eec-2f7cebd6978e` (self-report, not verified here — report-poc is outside this
 session's working directories). Four minutes after filing `DC-13`, they re-derived rather than
 quoting their own figure, and `origin/dev` had already moved past the `cb2315ab` they were about
 to publish, to `841876bc`, someone else's handoff commit. **Their number went stale within minutes
@@ -602,7 +602,7 @@ Two cautions its author built in and which apply when reading it: its per-tracke
 **total** heading count, not an open-work count, so reading it as backlog size overstates every
 row; and a ✅ there means *the file was opened from this machine*, never *the work is still
 outstanding* — a distinction this roster's § *A stale tracked file is worse than a missing one*
-exists to explain. Its MRV-poc section carries this roster's four unanswered sessions as a
+exists to explain. Its report-poc section carries this roster's four unanswered sessions as a
 declared **hole** rather than omitting them: a floor that says so, which is the one row there
 reporting absence of evidence as absence of evidence.
 

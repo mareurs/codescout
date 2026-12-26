@@ -293,7 +293,7 @@ channel that resolved everything else tonight.
 
 **But `F-3`'s replacement figure of `1 of 4` does not transfer to this session, and that is the
 sharper finding.** That table was measured from a `~/.claude` vantage, where three of the four
-listed peers sit in `mirela/backend-kotlin`. Re-derived here with `scripts/peer-sessions.sh` for
+listed peers sit in `edproj/edproj-backend`. Re-derived here with `scripts/peer-sessions.sh` for
 this `~/.claude-sdd` session: 5 live sessions have `cwd` inside this checkout (**4 peers**);
 `ListAgents` returns 4 peers, of which **2** share this working tree (`2081267`, `2481440`) and 2
 do not (`claude-plugins`, `agents/system`); the two same-checkout peers it misses (`2112574`,
@@ -385,7 +385,7 @@ no blind window to be disciplined about.
 | live sessions machine-wide | 13 |
 | live sessions with `cwd` inside this checkout | 5 (incl. this one) → **4 peers** |
 | peers `ListAgents` returns | 4 |
-| … of which are in **another checkout** (`mirela/backend-kotlin`) | 3 |
+| … of which are in **another checkout** (`edproj/edproj-backend`) | 3 |
 | … of which share this working tree | **1** |
 
 The instrument is wrong in **both directions at once**: it misses 3 of the 4 peers who can reach these files, and reports 3 who share no tree with this session at all. The honest figure for the question `IC-1` asks — *can the writing session see the peers who can reach its files?* — is **1 of 4**, not 4 of 20. That 20% and 25% land close together is precisely what makes a unit mismatch hard to notice: the mis-scoped ratio is not absurd, it is *plausible*.

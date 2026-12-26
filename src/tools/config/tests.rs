@@ -3700,7 +3700,7 @@ languages = ["typescript"]
 /// `Agent::project_status` is a FOURTH reader of a project's memories, after
 /// `activate`'s array, `memory(action="list")` and `p.memory` itself — and it was
 /// the one left behind. Caught live rather than by test: activating
-/// `eduplanner-ui` returned a JSON `memories` array of twelve with
+/// `edproj-ui` returned a JSON `memories` array of twelve with
 /// "**Memories:** None yet — run `onboarding` to create project memories"
 /// rendered directly underneath it, in the same message. The unit tests could not
 /// see it because they assert on `.call()`'s `Value`, and this block is appended

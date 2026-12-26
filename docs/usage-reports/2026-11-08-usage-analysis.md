@@ -12,11 +12,11 @@ Counting only `error` gives 0.0% and hides a 3.2% recoverable-error rate. Update
 | project | calls | error | recoverable | overflow | avg ms |
 |---|---|---|---|---|---|
 | claude/codescout | 61,539 | 28 | 1,960 | 3,504 | 3,591 |
-| mirela/backend-kotlin | 24,273 | 4 | 855 | 1,364 | 2,587 |
-| stefanini/invest-europe/ie-pal-engine | 6,815 | 0 | 251 | 382 | 4,296 |
+| edproj/edproj-backend | 24,273 | 4 | 855 | 1,364 | 2,587 |
+| acme/invest-europe/ie-pal-engine | 6,815 | 0 | 251 | 382 | 4,296 |
 | claude/claude-plugins | 6,468 | 2 | 242 | 330 | 4,153 |
-| mirela/eduplanner-mobile | 6,248 | 0 | 171 | 165 | 2,636 |
-| mirela/eduplanner-ui | 5,151 | 5 | 237 | 226 | 1,327 |
+| edproj/edproj-mobile | 6,248 | 0 | 171 | 165 | 2,636 |
+| edproj/edproj-ui | 5,151 | 5 | 237 | 226 | 1,327 |
 | personal/home/ha | 5,048 | 1 | 101 | 284 | 2,551 |
 | (13 smaller projects) | <=3,483 each | | | | |
 

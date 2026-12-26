@@ -17,7 +17,7 @@ kind: bug
 (e.g., `` `docling_reader.py` `` written without the `src/mrv/readers/` prefix)
 as `verdict: missing` / `severity: high`. The audit's path resolver did
 literal repo-root filesystem lookup with no basename fallback. Result on
-MRV-poc: 4,120 of 11,099 refs (37%) reported broken — most were conversational
+report-poc: 4,120 of 11,099 refs (37%) reported broken — most were conversational
 basename mentions of files that exist under standard subdirs.
 
 **Fixed 2026-05-17** via basename-fallback resolver. When literal path lookup
@@ -27,7 +27,7 @@ tiers: `resolved_basename` (1 match, severity Low), `ambiguous_basename`
 (>1 match, severity Med), `missing` (0 matches, severity High — unchanged).
 ## Symptom (Effect)
 
-Running `librarian(action="audit_doc_refs")` on MRV-poc produces a findings
+Running `librarian(action="audit_doc_refs")` on report-poc produces a findings
 list where many `high`-severity broken refs point at files that exist:
 
 ```
@@ -55,7 +55,7 @@ Same pattern for:
 - `_repin_v3_fixtures.py`, `_repin_xlsx_gold.py`, `_f9_finalize_fixture.py`,
   `xlsx_openpyxl_reader.py` → all exist under `scripts/` or `src/mrv/readers/`
 
-Aggregate impact (MRV-poc, 2026-05-17 run):
+Aggregate impact (report-poc, 2026-05-17 run):
 
 | Metric | Count | % |
 |---|---|---|
@@ -76,7 +76,7 @@ mcp call codescout librarian '{"action":"audit_doc_refs","emit_tracker":true}'
 #   resolve via fuzzy filesystem search
 ```
 
-Specifically on MRV-poc, commit `808fe4b` (branch `dev`):
+Specifically on report-poc, commit `808fe4b` (branch `dev`):
 
 ```bash
 # audit returns ~22 high-severity hits in the visible top-50 findings,
@@ -89,7 +89,7 @@ Specifically on MRV-poc, commit `808fe4b` (branch `dev`):
 - Date observed: 2026-05-17
 - Tool: `mcp__codescout__librarian(action="audit_doc_refs")`
 - Component: librarian audit ref resolver (path: TBD — needs source check)
-- Project: MRV-poc (266 markdown files, 11099 refs)
+- Project: report-poc (266 markdown files, 11099 refs)
 - Codescout: current build at code-explorer HEAD as of 2026-05-17
 
 ## Root cause
@@ -110,7 +110,7 @@ mention get equal weight; only one is actionable.
 
 ## Evidence
 
-### MRV-poc audit output — top-50 findings sample
+### report-poc audit output — top-50 findings sample
 
 22 of 50 sampled findings have `severity: high`. Spot-checked 7:
 
@@ -130,7 +130,7 @@ references. 2 are real drift.
 ### Tracker artifact
 
 `librarian(audit_doc_refs)` emits `docs/trackers/doc-ref-audit.md`
-(artifact `66bee6230b115240`) on MRV-poc, but the tracker body is just
+(artifact `66bee6230b115240`) on report-poc, but the tracker body is just
 the frontmatter + a comment line — full findings live in the JSON
 return / augmentation params, not the rendered body.
 
@@ -141,7 +141,7 @@ return / augmentation params, not the rendered body.
    **Test:** Ran `workspace(post_compact=true)`; codescout reports LSP
    caches flushed. Re-ran spot-check `ls` on a sample of "missing" refs.
    **Verdict:** rejected.
-   **Evidence link:** [Evidence — MRV-poc audit output sample](#mrv-poc-audit-output--top-50-findings-sample) — files
+   **Evidence link:** [Evidence — report-poc audit output sample](#report-poc-audit-output--top-50-findings-sample) — files
    still exist on disk; audit still reports them missing.
 
 2. **Hypothesis:** These are real drift — files were renamed/moved and the
@@ -149,7 +149,7 @@ return / augmentation params, not the rendered body.
    **Test:** `ls` on each "missing" basename ref under `src/` and `scripts/`.
    **Verdict:** rejected for 5/7 sampled. (2/7 are real drift — see
    above table.)
-   **Evidence link:** [Evidence — MRV-poc audit output sample](#mrv-poc-audit-output--top-50-findings-sample).
+   **Evidence link:** [Evidence — report-poc audit output sample](#report-poc-audit-output--top-50-findings-sample).
 
 3. **Hypothesis:** Severity policy is calibrated on path-specificity but the
    audit isn't surfacing it.
@@ -199,7 +199,7 @@ actionable = [
 ]
 ```
 
-On MRV-poc, this cuts the 4,120 "missing" findings to a much smaller
+On report-poc, this cuts the 4,120 "missing" findings to a much smaller
 actionable set (estimated <500). Until the resolver or severity policy is
 fixed, this manual triage is the only honest way to consume the audit.
 
@@ -207,7 +207,7 @@ fixed, this manual triage is the only honest way to consume the audit.
 
 Already shipped. Next steps in a follow-up:
 
-1. Re-run the audit on MRV-poc and confirm the false-positive rate drops
+1. Re-run the audit on report-poc and confirm the false-positive rate drops
    (target: <5% basename-related noise).
 2. Pick up #49 (Bug-file Resume path linter) — the broad scope is now
    viable because audit_doc_refs is no longer drowning in basename noise.
@@ -216,8 +216,8 @@ Already shipped. Next steps in a follow-up:
    intended" guess (e.g. prefer paths near the md_file's directory).
 ## References
 
-- MRV-poc audit run: 2026-05-17, branch `dev`, commit `808fe4b`
+- report-poc audit run: 2026-05-17, branch `dev`, commit `808fe4b`
 - Tracker: `docs/trackers/doc-ref-audit.md` (artifact `66bee6230b115240`)
 - Findings JSON: 4,120 broken refs, 22 high-severity in top-50 sample
-- Related session memory: MRV-poc `gotchas` (codescout memory)
+- Related session memory: report-poc `gotchas` (codescout memory)
 - Template: `~/work/claude/code-explorer/docs/issues/_TEMPLATE.md`

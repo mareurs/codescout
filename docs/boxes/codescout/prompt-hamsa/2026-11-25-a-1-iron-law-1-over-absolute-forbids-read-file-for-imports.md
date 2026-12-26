@@ -21,7 +21,7 @@ status_since: 2026-11-25
 
 ## A-1 — Iron Law 1 over-absolute: forbids `read_file` for imports/glue that `symbols` cannot return
 
-**Symptom:** Iron Law 1 ("NEVER read_file source code") produced a false-positive whistle this session against two legitimate `read_file`-on-`.rs` calls, one reading for imports. Evidence of mis-routing: across 4 projects (codescout, backend-kotlin, eduplanner-ui, MRV-poc) 82–94% of source reads are line-slices; `symbols` returns 0 import lines in Rust/Kotlin/Python.
+**Symptom:** Iron Law 1 ("NEVER read_file source code") produced a false-positive whistle this session against two legitimate `read_file`-on-`.rs` calls, one reading for imports. Evidence of mis-routing: across 4 projects (codescout, edproj-backend, edproj-ui, report-poc) 82–94% of source reads are line-slices; `symbols` returns 0 import lines in Rust/Kotlin/Python.
 
 **Prompt under audit:** `src/prompts/source.md`, `server_instructions` slice, Iron Law 1 (L7–8). Current: `NEVER read_file source code → symbols(path) for overview, symbols(name=..., include_body=true) for bodies.`
 

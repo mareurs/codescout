@@ -16,7 +16,7 @@ references and surfaces findings as an `audit_issues`-archetype tracker.
 
 Companion to `2026-05-08-researcher-tracker-design.md` (tracker patterns) and
 motivated by the markdown ↔ code drift class documented in
-`MRV-poc/CLAUDE.md` § Rules:
+`report-poc/CLAUDE.md` § Rules:
 
 > "Real-world example: 2026-05-16 MA-41 spec referenced 'Streamlit /
 > chat_app.py' 11 days after Streamlit was retired in the 2026-05-05
@@ -67,7 +67,7 @@ cite the post-dissolve location.
 
 ## Out of scope
 
-- **CLI command resolution** in fenced bash blocks (`mrv ingest`,
+- **CLI command resolution** in fenced bash blocks (`report ingest`,
   `cargo test`, etc.). Requires a command registry codescout does not
   maintain. Deferred to Phase 2.
 - **Auto-fix.** Findings are surfaced; humans patch prose. Auto-rewriting
@@ -117,9 +117,9 @@ cite the post-dissolve location.
 
 ## Motivation — three concrete drift cases
 
-### Case 1 — MRV-poc Streamlit retirement
+### Case 1 — report-poc Streamlit retirement
 
-`MRV-poc/docs/superpowers/specs/2026-05-16-section-feedback-design.md`
+`report-poc/docs/superpowers/specs/2026-05-16-section-feedback-design.md`
 referenced `src/mrv/chat_app.py` — the Streamlit entry point retired
 11 days earlier (2026-05-05) when the UI migrated to vanilla HTML+JS at
 `demo/static/chat.js`. The spec was authored by an agent that
@@ -291,7 +291,7 @@ Each candidate is classified into one of these `ref_kind`s:
 | `file_path` | extension-bearing path, no `:` | `` `src/mrv/chat_app.py` `` | any of the three positions |
 | `file_line` | path with `:NN` suffix | `` `scripts/eval_chunking.py:807` `` | any |
 | `file_symbol` | path with `:Class/method` or `:fn_name` | `` `src/mrv/cli.py:cmd_generate` `` | any |
-| `module_path` | dotted ident, ≥1 dot, lowercase, no `/`, no spaces | `` `mrv.chat_app` `` | **inline-code-span or fenced-block only** |
+| `module_path` | dotted ident, ≥1 dot, lowercase, no `/`, no spaces | `` `report.chat_app` `` | **inline-code-span or fenced-block only** |
 | `link` | URL position in `[…](…)` | `[foo](src/foo.py)` | link-target only |
 
 Order matters — disambiguation is "most-specific wins."
@@ -519,7 +519,7 @@ it (with a single `.gitkeep`) and proceeds.
 | `parser_ignores_prose_outside_code_spans` | "We use Pydantic" not parsed; `` `Pydantic` `` is |
 | `parser_classifies_file_line_over_file_path` | `` `src/foo.py:42` `` → `file_line` |
 | `parser_classifies_file_symbol_over_file_line` | `` `src/foo.py:Bar/baz` `` → `file_symbol` |
-| `parser_module_path_requires_code_context` | `mrv.chat_app` in prose → no candidate; in `` ` `` → `module_path` |
+| `parser_module_path_requires_code_context` | `report.chat_app` in prose → no candidate; in `` ` `` → `module_path` |
 | `parser_recovers_from_unterminated_fence` | partial event stream + `parse_warning` emitted |
 | `resolver_resolved_for_existing_path` | path exists → `resolved` |
 | `resolver_missing_for_absent_path` | path absent → `missing`, severity `high`, reason `policy_default` |
@@ -573,8 +573,8 @@ either a regression in the action OR doc drift to fix. The golden file
 lists current findings explicitly so the diff makes the cause obvious.
 
 Second eval target (deferred, NOT a v1 ship gate): runs against
-MRV-poc repo. Expects Streamlit reference (Case 1) at `high`. Lives in
-MRV-poc's own CI; not committed in codescout.
+report-poc repo. Expects Streamlit reference (Case 1) at `high`. Lives in
+report-poc's own CI; not committed in codescout.
 
 ### Not tested (and why)
 
@@ -650,7 +650,7 @@ After Phase 4 ships:
 1. Run `librarian(action="audit_doc_refs", scope="repo")` against
    codescout itself. Expect ≤5 findings on `master`; any higher count
    is a regression in either the action or the docs.
-2. Run against MRV-poc repo. Expect to surface the Streamlit
+2. Run against report-poc repo. Expect to surface the Streamlit
    reference (Case 1) as `high` and at least 2-3 other latent drifts
    we have not yet noticed. Use the output to seed a docs-cleanup PR
    in that downstream repo.

@@ -119,7 +119,7 @@ Re-derive with `git rev-list --left-right --count master...experiments` and
 | the push | maintainer | contains another session's merge |
 | execution mode for the worktree plan | maintainer | subagent-driven recommended; **plan is written, not started** |
 | #42 PR #9 routing | maintainer | |
-| #46 backend-kotlin's 13 `worktree_scoped_row` merges | maintainer | 4 collisions need `graft`, not `reseat` |
+| #46 edproj-backend's 13 `worktree_scoped_row` merges | maintainer | 4 collisions need `graft`, not `reseat` |
 | worktree bug halves 1 and 3 | unassigned | see below |
 
 The worktree bug file covers **three** divergences. Half 2 (semantic search) has a

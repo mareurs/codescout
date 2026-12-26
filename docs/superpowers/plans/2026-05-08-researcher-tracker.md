@@ -42,7 +42,7 @@ Frontmatter per file (use these exact values):
 | `2026-04-03-embedding-model-benchmark.md` | Embedding Model Benchmark for Semantic Search | 2026-04-03 | retrieval-quality | Compares 5 embedding models on 20 codescout-specific test cases across 4 difficulty tiers. | complete |
 | `2026-03-21-claude-prompt-engineering.md` | Claude System Prompt Engineering Research | 2026-03-21 | prompt-engineering | Patterns and anti-patterns observed across Claude system prompts in production agentic tools. | complete |
 | `2026-03-21-superpowers-prompt-patterns.md` | Superpowers Plugin — Prompt Architecture Patterns | 2026-03-21 | prompt-engineering | Architectural patterns used by the Superpowers plugin's skills and slash commands. | complete |
-| `2026-04-02-usage-analysis.md` | Usage Analysis — 2026-04-02 | 2026-04-02 | telemetry | Cross-project analysis of `usage.db` from codescout (self, Rust) and backend-kotlin (client). | complete |
+| `2026-04-02-usage-analysis.md` | Usage Analysis — 2026-04-02 | 2026-04-02 | telemetry | Cross-project analysis of `usage.db` from codescout (self, Rust) and edproj-backend (client). | complete |
 | `multi-agent-context-loss.md` | Context Loss and Compound Error in Multi-Agent LLM Systems | 2026-03-15 | agent-architecture | Empirical and theoretical analysis of compound error in delegation trees vs single-session skill-based architectures. | complete |
 
 - [ ] **Step 1: Verify each file currently lacks frontmatter**

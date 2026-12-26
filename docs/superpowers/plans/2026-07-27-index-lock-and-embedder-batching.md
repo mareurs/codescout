@@ -1092,7 +1092,7 @@ Record whether `inflight = 4` is still the saturation point. If the idle ceiling
 - [ ] **Step 3: Time a full forced re-index**
 
 ```bash
-time ./target/release/codescout index --project /home/marius/work/mirela/backend-kotlin --force
+time ./target/release/codescout index --project /home/marius/work/edproj/edproj-backend --force
 ```
 
 `--force` is deliberate: its delete pass also clears the ~4.1% of superseded chunks left by the four interrupted runs.

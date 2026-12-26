@@ -44,10 +44,10 @@ deterministic input. Best lead: in a project that was **incrementally
 reindexed at session start** (here: 173 files reindexed, 102 deleted), call
 `references` on a symbol whose **caller files were among the recently-changed
 set** before any heavy `symbols`/`grep`/subagent traffic has touched those
-files. Observed in `eduplanner-ui` (TypeScript/TSX), MCP stdio transport.
+files. Observed in `edproj-ui` (TypeScript/TSX), MCP stdio transport.
 
 ## Environment
-- Project: `eduplanner-ui` (React/TS, ~782 files indexed, 10k+ chunks)
+- Project: `edproj-ui` (React/TS, ~782 files indexed, 10k+ chunks)
 - Language: TypeScript/TSX (LSP-backed `references`)
 - Transport: MCP stdio
 - codescout: session started with an incremental `index build` (status `done`,
@@ -109,7 +109,7 @@ before `textDocument/references`. Reproduce by reindexing a subset then
 immediately querying a symbol whose callers were in that subset.
 
 ## References
-- Discovered in `eduplanner-ui` while wiring `getStudentGroupLabel` usages.
-- Mitigation/guard logged FE-side: `eduplanner-ui/docs/trackers/codescout-usage-frictions.md` ([[codescout-usage-frictions-2026-q2:U-1]], [[codescout-pika:H-1]]).
+- Discovered in `edproj-ui` while wiring `getStudentGroupLabel` usages.
+- Mitigation/guard logged FE-side: `edproj-ui/docs/trackers/codescout-usage-frictions.md` ([[codescout-usage-frictions-2026-q2:U-1]], [[codescout-pika:H-1]]).
 - Related (archived): `docs/issues/archive/2026-04-24-find-symbol-cold-start-hang.md`,
   `docs/issues/archive/2026-05-18-lsp-content-modified-not-retried.md`.

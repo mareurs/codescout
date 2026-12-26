@@ -20,7 +20,7 @@ silent absence rather than a failure signal — the only trace is
 `tool_calls.error_msg='LSP server disconnected'` plus the debug log.
 
 ## Symptom (Effect)
-Investigating a dead kotlin LSP in `~/work/mirela/backend-kotlin` (2026-06-05):
+Investigating a dead kotlin LSP in `~/work/edproj/edproj-backend` (2026-06-05):
 every `symbols` on a `.kt` file errored
 
 ```
@@ -52,7 +52,7 @@ had no `outcome`/`error` column, so there was no representation for a failed sta
 ## Evidence
 - `do_start` Ok-arm-only recording: `src/lsp/manager.rs` (success path calls
   `write_lsp_event`; the `Err` arm did not write anything).
-- Live triage: `~/work/mirela/backend-kotlin/.codescout/usage.db` — `tool_calls`
+- Live triage: `~/work/edproj/edproj-backend/.codescout/usage.db` — `tool_calls`
   had `symbols`→`LSP server disconnected` errors at 13:34–13:41 UTC 2026-06-05;
   `lsp_events`'s last kotlin row was 2026-05-26.
 - Debug log: `.codescout/debug.log` — `lsp_stderr: This build of intellij-server
@@ -114,7 +114,7 @@ Failed Starts panel added. NOTE: dashboard code is feature-gated — test/lint i
 `dashboard-feature-gated-tests`).
 
 ## References
-- Live triage: `~/work/mirela/backend-kotlin/.codescout/{usage.db,debug.log}`.
+- Live triage: `~/work/edproj/edproj-backend/.codescout/{usage.db,debug.log}`.
 - Separate but related: kotlin-lsp build-expiry workaround (JetBrains kotlin-lsp
   issue #217, faketime) — that is why the failures were occurring.
 - Touched: `src/usage/db.rs`, `src/lsp/manager.rs`.

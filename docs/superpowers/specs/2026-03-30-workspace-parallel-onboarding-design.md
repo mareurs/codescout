@@ -35,8 +35,8 @@ Main Agent
   ├─ calls onboarding() → gets workspace-dispatch response
   ├─ reads Phase 0-1 from main prompt (embedding model + index check)
   ├─ spawns N subagents in parallel (one per project prompt file)
-  │   ├─ Subagent 1: read_markdown("...onboarding-project-backend-kotlin.md")
-  │   ├─ Subagent 2: read_markdown("...onboarding-project-eduplanner-mcp.md")
+  │   ├─ Subagent 1: read_markdown("...onboarding-project-edproj-backend.md")
+  │   ├─ Subagent 2: read_markdown("...onboarding-project-edproj-mcp.md")
   │   ├─ Subagent 3: read_markdown("...onboarding-project-python-services.md")
   │   └─ Subagent 4: read_markdown("...onboarding-project-mcp-deprecated.md")
   ├─ waits for all subagents to complete
@@ -56,16 +56,16 @@ When `onboarding()` detects a workspace (>1 project), `call_content()` returns:
   "sections": ["1. ## THE IRON LAW (27 lines)", "..."],
   "project_prompts": [
     {
-      "id": "backend-kotlin",
-      "path": ".codescout/tmp/onboarding-project-backend-kotlin.md",
+      "id": "edproj-backend",
+      "path": ".codescout/tmp/onboarding-project-edproj-backend.md",
       "languages": ["kotlin", "java"],
       "root": "."
     },
     {
-      "id": "eduplanner-mcp",
-      "path": ".codescout/tmp/onboarding-project-eduplanner-mcp.md",
+      "id": "edproj-mcp",
+      "path": ".codescout/tmp/onboarding-project-edproj-mcp.md",
       "languages": ["rust"],
-      "root": "eduplanner-mcp/"
+      "root": "edproj-mcp/"
     },
     {
       "id": "python-services",
@@ -91,11 +91,11 @@ Each `.codescout/tmp/onboarding-project-{id}.md` is self-contained (~15-20KB):
 [copied from main prompt]
 
 ## Your Project
-- **ID:** backend-kotlin
+- **ID:** edproj-backend
 - **Root:** . (workspace root)
 - **Languages:** kotlin, java
 - **Manifest:** build.gradle.kts
-- **Sibling projects:** eduplanner-mcp (rust), python-services (python)
+- **Sibling projects:** edproj-mcp (rust), python-services (python)
   Do NOT deep-dive siblings — they have their own subagents.
 
 ## Phase 2: Explore the Code
@@ -125,8 +125,8 @@ Each `.codescout/tmp/onboarding-project-{id}.md` is self-contained (~15-20KB):
 ## Workspace Memory Synthesis
 
 Read back all per-project memories:
-  memory(action="read", topic="project-overview", project="backend-kotlin")
-  memory(action="read", topic="architecture", project="backend-kotlin")
+  memory(action="read", topic="project-overview", project="edproj-backend")
+  memory(action="read", topic="architecture", project="edproj-backend")
   ...repeat for each project...
 
 Then write workspace-level memories:
@@ -152,8 +152,8 @@ Steps:
    read_markdown(".codescout/tmp/onboarding-prompt.md", headings=["## Phase 0: ...", "## Phase 1: ..."])
 
 2. Spawn N subagents IN PARALLEL — one per project:
-   - Subagent for backend-kotlin: read_markdown(".codescout/tmp/onboarding-project-backend-kotlin.md")
-   - Subagent for eduplanner-mcp: read_markdown(".codescout/tmp/onboarding-project-eduplanner-mcp.md")
+   - Subagent for edproj-backend: read_markdown(".codescout/tmp/onboarding-project-edproj-backend.md")
+   - Subagent for edproj-mcp: read_markdown(".codescout/tmp/onboarding-project-edproj-mcp.md")
    - ...
 
 3. Wait for all subagents to complete.

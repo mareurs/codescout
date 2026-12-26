@@ -1117,7 +1117,7 @@ mod backtick_match_tests {
             "namespace must resolve to its AST end line; got {outer_end:?}"
         );
     }
-    /// Regression for the backend-kotlin "separate `*SpanTest.kt` file" convention
+    /// Regression for the edproj-backend "separate `*SpanTest.kt` file" convention
     /// (e.g. `RoomAvailableSpanOverlapTest.kt`, `SchedulingPolicyConstraintsSpanTest.kt`):
     /// that workaround was born in the pre-fix era when `edit_code` could not splice a
     /// new method into a top-level Kotlin test class whose `@Test` methods are
@@ -1131,7 +1131,7 @@ mod backtick_match_tests {
     ///
     /// Targets the LAST method — the natural append point, and the exact operation the
     /// convention claims is impossible. Live-confirmed fixed on the real project:
-    /// backend-kotlin `usage.db` row 26319 (2026-06-22, sha 46f48231) spliced a new
+    /// edproj-backend `usage.db` row 26319 (2026-06-22, sha 46f48231) spliced a new
     /// `@Test fun` into a backtick test block via `insert`/`after` and returned ok.
     #[test]
     fn backtick_test_class_resolves_for_insert_after_last_method() {

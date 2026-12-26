@@ -33,7 +33,7 @@ anchors:
 - Usage rows of native calls: tool name `native:Read`, `native:Edit`, `native:Write`; `input_json` holds the path under `path` (D5).
 - The consumer's box read contract (`box decisions --json`, `box timeline --json`, `schema_version` 1) does not change.
 - Latency threshold: p95 about 150 ms per hooked call, measured end to end before ship (§ Measures of the spec).
-- No release that changes delivery reaches MRV-poc before the gate-2 read (window reaches 7 days 2026-12-09 07:44 UTC) is recorded.
+- No release that changes delivery reaches report-poc before the gate-2 read (window reaches 7 days 2026-12-09 07:44 UTC) is recorded.
 - Repository text is English; agent-facing text states the current situation only (`src/prompts/README.md`).
 - Each task ends with its targeted tests green via `scripts/with-slot.sh cargo test <filter>` (Rust) or `node --test <file>` / the mod test runner (companion); `./scripts/gate.sh` runs once, in Task 7.
 - Commit each task at once, staging each path by name (`docs/conventions/shared-checkout-commit-sequence.md`). Companion changes commit in `../claude-plugins` separately.
@@ -204,4 +204,4 @@ Repository: `/home/marius/work/claude/claude-plugins` (commit there).
 
 - [ ] **Step 1: Run the gate** — `./scripts/gate.sh` in the background (`run_in_background=true`), end the turn, wait for the wake. Expected: all lanes green (PYTHON, FMT, CLIPPY, LEAN, DEFAULT).
 - [ ] **Step 2: Post a notice** (session-bridge `post_notice`) titled `Native Read/Edit/Write now deliver box entries through codescout box at (Phase 1)`, body: the anchored stamps moved to `anchored-<principal>.json` with a sidecar lock; `native:<Tool>` rows appear in `usage.db`; refs: the spec, this plan, the commits.
-- [ ] **Step 3: Hold the release.** Do not run `./scripts/rb.sh` until the operator confirms that the MRV-poc gate-2 read (at or after 2026-12-09 07:44 UTC) is recorded. Report to the operator that Phase 1 is ready and waiting on that read.
+- [ ] **Step 3: Hold the release.** Do not run `./scripts/rb.sh` until the operator confirms that the report-poc gate-2 read (at or after 2026-12-09 07:44 UTC) is recorded. Report to the operator that Phase 1 is ready and waiting on that read.

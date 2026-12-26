@@ -52,7 +52,7 @@ severity: high
 > them is the one the measurement just closed. They remain available if a future
 > measurement revives them; nothing currently points at them.
 >
-> **Not reindexed elsewhere.** `backend-kotlin-single-stage` still sits at 11.7%
+> **Not reindexed elsewhere.** `edproj-backend-single-stage` still sits at 11.7%
 > single-line / 33.6% ≤5-line — statistically this file's original numbers, preserved.
 > The code fix reaches a corpus only through `index --force`, because chunk ids are
 > content-addressed and a normal sync skips every unchanged chunk by id.
@@ -71,7 +71,7 @@ floor. On a Kotlin codebase that produced 5,133 single-line chunks and 14,926 ch
 the defect; `AST_CHUNK_MIN = 250` plus `coalesce_small_chunks` is the fix.
 ## Symptom (Effect)
 
-`project_id=backend-kotlin`, measured live 2026-07-27:
+`project_id=edproj-backend`, measured live 2026-07-27:
 
 ```
 total chunks    : 43582
@@ -192,11 +192,11 @@ histogram `end_line - start_line + 1`. 579,311 points, 21 project ids.
 ```
 project                     chunks   1-line       %    <=5line       %
 codescout                    33735     2113     6.3%      9798    29.0%
-backend-kotlin-single-stage  48560     5672    11.7%     16306    33.6%
+edproj-backend-single-stage  48560     5672    11.7%     16306    33.6%
 ```
 
 `codescout` was rebuilt on the fixed chunker (`index --force`, 506 s, 33,764 chunks,
-`last_indexed_commit: 2bc0f9f0`). `backend-kotlin-single-stage` has not been reindexed
+`last_indexed_commit: 2bc0f9f0`). `edproj-backend-single-stage` has not been reindexed
 since, and still carries this file's original 11.8% / 34.3% figures — which is the
 cleanest available demonstration that the code fix reaches a corpus only through
 `--force`.
@@ -341,7 +341,7 @@ N/A — fixed 2026-08-08, verified by measurement rather than by reading the fix
 **If you reopen this area, reindex first.** Only codescout's corpus reflects the fixed
 chunker. Other projects carry pre-fix distributions until someone runs `index --force`
 on them — chunk ids are content-addressed, so a normal sync skips every unchanged chunk
-by id and will never update it. `backend-kotlin-single-stage` is the clearest example, at
+by id and will never update it. `edproj-backend-single-stage` is the clearest example, at
 11.7% single-line today.
 
 **The lesson this file is the exhibit for:** it was corrected twice, carefully, by

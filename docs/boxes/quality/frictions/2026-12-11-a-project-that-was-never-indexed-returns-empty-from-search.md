@@ -23,13 +23,13 @@ Measured (external consumer `.codescout/usage.db`, 2026-11-29 to 2026-12-11): 31
 
 Cause: `code_chunks` in Qdrant held 0 points for `consumer` (42 other projects had them). `auto_index` in project.toml covers libraries only (`src/agent/mod.rs`). The companion SessionStart hook reindexed only when `index-state.json` existed, so a never-indexed project got no first index and no warning. The `index: not_indexed` line appears only in `workspace(activate)` output.
 
-Scope: 21 of 30 projects that have a `.codescout/project.toml` had no chunks. Active in the last 14 days and not indexed: eduplanner-mobile (327 calls), researcher (57), codex (48), claude-code (8).
+Scope: 21 of 30 projects that have a `.codescout/project.toml` had no chunks. Active in the last 14 days and not indexed: edproj-mobile (327 calls), researcher (57), codex (48), claude-code (8).
 
 Done: `codescout index` on external consumer (8748 chunks, 151 s), a conceptual query then returned the right files. claude-plugins 6a584b88 adds one `INDEX: none` line at SessionStart for a project without `index-state.json` (not pushed, not released to the profiles).
 
 Detector refusals are not part of this friction. The concept-grep detector refused `scope_file` (805), `scope_glob` (323) and `regex_syntax` (321) of about 1900 greps in external consumer. The two external consumer greps that prompted this were lookups of names the agent already held, which the open bug `2026-12-08-concept-search-detector-the-regex-syntax-veto-fires-on-any` also counts as lookups. That bug measured the veto on codescout data and concluded not to relax it; precision on external consumer was not recomputed.
 
-Open: one call (id 14452, 2026-12-04 12:08) returned results with no index; not explained. eduplanner-mobile and researcher were the two other active projects without an index; both were indexed the same day.
+Open: one call (id 14452, 2026-12-04 12:08) returned results with no index; not explained. edproj-mobile and researcher were the two other active projects without an index; both were indexed the same day.
 
 ## Now
 

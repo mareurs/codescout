@@ -131,8 +131,8 @@ May-15 (`aug=4`) pre-v6 snapshots; two other backups were unusable (stale
 `-wal`/`-shm` written May-12 by a later schema → `malformed database schema`).
 
 **Restored: 7 augmentations, losslessly, across 4 projects** — codescout
-(`artifact-augmentation-followups`, `retrieval-benchmark`), backend-kotlin
-(`eval-baseline`), lang-pal-engine (`plugin-engine-redesign`), MRV-poc
+(`artifact-augmentation-followups`, `retrieval-benchmark`), edproj-backend
+(`eval-baseline`), lang-pal-engine (`plugin-engine-redesign`), report-poc
 (`corpus-gaps`, `retrieval-failure-audit`, `retrieval-issues/index`). Live
 catalog augmentation count 41 → 48. (`tool-usage-patterns` + `windows-platform-support`
 were restored earlier from prose; `retrieval-experiments` was already re-augmented.)

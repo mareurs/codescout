@@ -49,7 +49,7 @@ immediately after "current project resolved", sending a request, then **no respo
 No `ERROR`/panic/OOM is logged.
 
 ## Reproduction
-Observed in `~/work/stefanini/southpole/MRV-poc` on 2026-06-24 (codescout sha `46f48231`). The
+Observed in `~/work/acme/client/report-poc` on 2026-06-24 (codescout sha `46f48231`). The
 environmental trigger was a Cisco VPN reconnect after suspend that broke host→container Docker
 forwarding (tracked + fixed in the `agents/system` repo, `VPN_DOCKER_RECURRING_ISSUE.md`), so the
 qdrant container was reachable at the TCP layer (docker-proxy accepted) but no gRPC response came back.
@@ -101,7 +101,7 @@ to "wrap `connect()` itself".
 ## Evidence
 - `src/retrieval/qdrant.rs:24-30` — the 120 s timeout (verified by read).
 - `src/librarian/mod.rs:112-128` — artifact-store init on the tool-context path; `Err`-only degrade.
-- MRV-poc `.codescout/diagnostic-389b.log` / `-b340.log` (2026-06-24): start → ready → resolve →
+- report-poc `.codescout/diagnostic-389b.log` / `-b340.log` (2026-06-24): start → ready → resolve →
   one 30 s heartbeat → death, no error; `debug.log` shows the Qdrant `:6334` connect + request with
   no response. Five older instances on the same project (connected pre-break) stayed alive.
 

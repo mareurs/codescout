@@ -13,7 +13,7 @@ kind: bug
 
 ## Summary
 
-The `ResilientStdin` wrapper (added 2026-03-21 to absorb transient `EAGAIN` from `tokio::io::Stdin` so rmcp would not close the stdio transport) entered a CPU busy-loop on stdin `EAGAIN` and logged every iteration at `WARN` level with no rate-limiting or size cap. Two log files (`.codescout/debug.log` and `.codescout/diagnostic-*.log`) grew to 268 GB each, exhausting the disk on the `mirela/deployment` project host.
+The `ResilientStdin` wrapper (added 2026-03-21 to absorb transient `EAGAIN` from `tokio::io::Stdin` so rmcp would not close the stdio transport) entered a CPU busy-loop on stdin `EAGAIN` and logged every iteration at `WARN` level with no rate-limiting or size cap. Two log files (`.codescout/debug.log` and `.codescout/diagnostic-*.log`) grew to 268 GB each, exhausting the disk on the `edproj/deployment` project host.
 
 ## Symptom (Effect)
 
@@ -27,7 +27,7 @@ Observed in practice when Claude Code's Node.js runtime briefly set the stdin pi
 
 ## Environment
 
-- Project: `mirela/deployment`
+- Project: `edproj/deployment`
 - Date: 2026-04-22
 - Codescout server running under Claude Code stdio transport
 

@@ -15,6 +15,6 @@ status_since: 2026-12-20
 
 **Applies when:** a session commits a generated change (a migration, an export, a bulk rewrite) into a repository that other sessions or the operator also use.
 
-**Because:** in the O2 migration run (2026-12-05) the ie-pal-engine export landed on a local `dev` 108 commits behind `origin/dev` and had to be redone (`ie-pal-engine:2142f98`); in MRV-poc a session switched the branch between the check and the commit, so the export landed on `fix/approved-draft-guard`.
+**Because:** in the O2 migration run (2026-12-05) the ie-pal-engine export landed on a local `dev` 108 commits behind `origin/dev` and had to be redone (`ie-pal-engine:2142f98`); in report-poc a session switched the branch between the check and the commit, so the export landed on `fix/approved-draft-guard`.
 
 **Promoted from:** [[2026-12-06-before-an-export-check-the-branch-against-its-upstream-and]]

@@ -133,18 +133,18 @@ After `oom_reaper` ran: anon-rss dropped to 8,956 kB. So the live working set wa
 
 ### Activity around the Apr 28 OOM (per-project usage.db)
 
-The `southpole` project (largest workspace) shows 83 tool calls in the hour before the kill — predominantly `read_markdown`, `grep`, `run_command`, `list_dir`. No `index_project`, no `semantic_search`, no `rename_symbol` in that exact window.
+The `client` project (largest workspace) shows 83 tool calls in the hour before the kill — predominantly `read_markdown`, `grep`, `run_command`, `list_dir`. No `index_project`, no `semantic_search`, no `rename_symbol` in that exact window.
 
 7-day aggregate of memory-relevant tools (Apr 21–28):
 
 | project | tool | count | max latency |
 |---|---|---|---|
 | code-explorer | `find_symbol` | 478 | 10.3 s |
-| backend-kotlin | `find_symbol` | 207 | 8.8 s |
+| edproj-backend | `find_symbol` | 207 | 8.8 s |
 | code-explorer | `list_symbols` | 189 | 3.1 s |
 | code-explorer | `semantic_search` | 83 | 0.1 s |
-| backend-kotlin | `list_symbols` | 74 | 5.7 s |
-| backend-kotlin | `index_project` | 2 | 21 ms |
+| edproj-backend | `list_symbols` | 74 | 5.7 s |
+| edproj-backend | `index_project` | 2 | 21 ms |
 
 Heavy LSP usage (`find_symbol` / `list_symbols` cross-project), plus `semantic_search`. `index_project` calls were no-op staleness checks (≤21 ms — full reindex would take seconds-to-minutes).
 
@@ -197,7 +197,7 @@ only under remote configs.
 ### Refocus: LSP document/state path
 
 The Apr 28 OOM happened during heavy `find_symbol` / `list_symbols` work on
-`southpole` (Kotlin) plus `code-explorer` (Rust) — totals from
+`client` (Kotlin) plus `code-explorer` (Rust) — totals from
 `usage.db`: 478 + 207 = 685 LSP symbol calls in the week before OOM.
 
 Each `find_symbol` may trigger `did_open` for files visited; the LSP mux

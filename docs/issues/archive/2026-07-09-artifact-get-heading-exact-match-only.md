@@ -21,7 +21,7 @@ true` buried in a buffered response the caller has no reason to inspect. This is
 inconsistent with `read_markdown`/`edit_markdown`'s documented *fuzzy* heading matching.
 
 ## Symptom (Effect)
-`artifact(get, id="690f130645515497", heading="SI-23")` on backend-kotlin's
+`artifact(get, id="690f130645515497", heading="SI-23")` on edproj-backend's
 solver-invariants tracker (real heading: `## SI-23 — Even the per-(teacher,group,week)
 joint-slot COUNT...`) returned:
 ```json
@@ -38,7 +38,7 @@ Git commit: `a7b2f839ec86d71ef31921ed649ce08df8979fb6` (branch `experiments`).
 3. Pre-fix: `body_meta.heading_missing: true`. Expected: the section's content.
 
 Confirmed against 6 independent historical occurrences in
-`/home/marius/work/mirela/backend-kotlin/.codescout/usage.db` spanning 2026-07-01 to
+`/home/marius/work/edproj/edproj-backend/.codescout/usage.db` spanning 2026-07-01 to
 2026-07-09 (`heading="SI-20"`, `headings=["SI-19","SI-20"]`,
 `headings=["## SI-22","## SI-1"]`, `heading="SI-29"`, `heading="## SI-33"`) plus 1 in
 codescout's own `usage.db` (`heading="## WIN-27"` against a different tracker) — every
@@ -46,7 +46,7 @@ single query style (with/without `##` prefix, with/without heading list) missed.
 
 ## Environment
 codescout MCP server, Rust, `src/librarian/tools/get.rs`. Reproduced against
-backend-kotlin's `docs/trackers/solver-invariants.md` and codescout's own tracker corpus.
+edproj-backend's `docs/trackers/solver-invariants.md` and codescout's own tracker corpus.
 
 ## Root cause
 `get.rs`'s `find_heading_section`/`normalize_heading` (pre-fix, `src/librarian/tools/
@@ -62,7 +62,7 @@ is a prompt-surface consistency gap: the SAME parameter shape (`heading=`, docum
 through `artifact(get)` or `read_markdown`/`edit_markdown`.
 
 ## Evidence
-Live repro against backend-kotlin's real tracker (post-fix, for confirmation):
+Live repro against edproj-backend's real tracker (post-fix, for confirmation):
 `artifact(get, id="690f130645515497", heading="SI-23")` → `body_meta` has no
 `heading_missing` key; `body` is the real 11-line `## SI-23 — ...` section (see the
 sibling investigation's Evidence). Pre-fix behavior reproduced identically via
@@ -118,7 +118,7 @@ Committed on `experiments` as `21662112` (not yet on `master`).
   `body_meta_line_count_reflects_returned_body_for_heading` — all still pass unchanged,
   since exact matches are a strict subset of the new fuzzy cascade's Tier 1/2).
 - Live-verified post-`cargo rb` + `/mcp` reconnect against the exact original failing
-  case (backend-kotlin's `690f130645515497`, `heading="SI-23"`) — now returns the real
+  case (edproj-backend's `690f130645515497`, `heading="SI-23"`) — now returns the real
   section content, no `heading_missing`.
 
 ## Workarounds

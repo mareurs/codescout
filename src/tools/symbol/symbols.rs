@@ -60,7 +60,7 @@ const FIND_SYMBOL_MAX_RESULTS: usize = 50;
 const BY_FILE_CAP: usize = 15;
 /// Wall-clock ceiling for one path-restricted search (`symbols` with `path` and `name`), in
 /// milliseconds. That branch sends one `documentSymbol` per file and had no bound, so a directory
-/// search ran 104.6 s and 61.9 s (usage.db, backend-kotlin, 2026-11-03 and 2026-11-07);
+/// search ran 104.6 s and 61.9 s (usage.db, edproj-backend, 2026-11-03 and 2026-11-07);
 /// 13 of 4,259 `symbols` calls in the week to 2026-11-08 took over 10 s. The 20 s default mirrors
 /// `grep`'s walk budget and is a candidate, not derived from a measurement of path-search cost: a
 /// caller who needs more passes `time_budget_ms`. The clock starts once the first source file has

@@ -52,7 +52,7 @@ proofs carry all four faces: `tool-usage-patterns` (id `f2ecdd76a6189efb`) and
 **Why state this explicitly.** Usage telemetry across two independent codebases
 shows the capability is *undiscovered at the point of use*: agents hand-maintain
 structured tracker tables with `edit_file` (380 calls across 39 files in
-codescout; 659 across 59 files in MRV-poc) while `entry_collection` is set on
+codescout; 659 across 59 files in report-poc) while `entry_collection` is set on
 6 artifacts in one repo and **zero** in the other, and the time-travel surfaces
 sit near 0.1% of calls. The gap is discoverability, not missing mechanism — the
 measured baseline and the efficacy rubric live in

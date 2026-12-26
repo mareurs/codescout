@@ -93,7 +93,7 @@ Run: `scripts/with-slot.sh cargo test --no-default-features --lib librarian::`. 
 fn canonical_names_are_accepted_and_others_refused() {
     assert!(RepoName::parse("codescout").is_ok());
     assert!(RepoName::parse("claude-plugins").is_ok());
-    assert!(RepoName::parse("mrv-poc2").is_ok());
+    assert!(RepoName::parse("report-poc2").is_ok());
     for bad in ["", "Codescout", "claude_plugins", "-x", "x-", "a--b", "two words", "ü"] {
         assert!(matches!(RepoName::parse(bad), Err(NameError::NonCanonical(_))), "{bad}");
     }
@@ -104,7 +104,7 @@ fn canonical_names_are_accepted_and_others_refused() {
 #[test]
 fn canonicalize_folds_case_and_separators() {
     assert_eq!(canonicalize("My_Repo.v2").as_deref(), Some("my-repo-v2"));
-    assert_eq!(canonicalize("MRV-poc").as_deref(), Some("mrv-poc"));
+    assert_eq!(canonicalize("Report-POC").as_deref(), Some("report-poc"));
     assert_eq!(canonicalize("__"), None);
     assert_eq!(canonicalize("DEADBEEFCAFE1234"), None);
 }

@@ -16,7 +16,7 @@ kind: bug
 
 ## Symptom (Effect)
 
-User invoked `readMcpResource("doc://librarian-guide")` while working in a foreign project (e.g. `~/work/mirela`). Got:
+User invoked `readMcpResource("doc://librarian-guide")` while working in a foreign project (e.g. `~/work/edproj`). Got:
 
 ```
 MCP error -32603: source unavailable for doc://librarian-guide: No such file or directory (os error 2)
@@ -29,7 +29,7 @@ MCP error -32603: source unavailable for doc://librarian-guide: No such file or 
 ```bash
 # At commit f55f449d, with codescout MCP running.
 # Activate any non-codescout project.
-workspace(action="activate", path="/home/marius/work/mirela")
+workspace(action="activate", path="/home/marius/work/edproj")
 # Then request the doc resource.
 readMcpResource("doc://librarian-guide")
 # → -32603 source unavailable ... No such file or directory
@@ -49,13 +49,13 @@ Secondary mechanism: `src/prompts/librarian-guide.md` (228 lines) had drifted fr
 ## Evidence
 
 - `grep "doc://librarian"` → confirmed 9 references; only `src/server.rs:815` and `src/util/librarian_guard.rs:24` registered it.
-- `ls /home/marius/work/mirela/src/prompts/librarian-guide.md` → `No such file or directory` (exact symptom string).
+- `ls /home/marius/work/edproj/src/prompts/librarian-guide.md` → `No such file or directory` (exact symptom string).
 - `diff -q src/prompts/librarian-guide.md src/prompts/guides/librarian.md` → "Files differ"; line counts 228 vs 290.
 
 ## Hypotheses tried
 1. **Hypothesis**: resource not registered. **Test**: grep server.rs. **Verdict**: rejected — registration block found at line 815.
 2. **Hypothesis**: `DocProvider::read` failed an IO call due to permissions. **Test**: re-read `read` impl. **Verdict**: rejected — `ENOENT` only fires when the path doesn't exist.
-3. **Hypothesis**: `project_root` at registration time differs from the codescout source tree. **Test**: replay path under a foreign root. **Verdict**: confirmed — `ls /home/marius/work/mirela/src/prompts/librarian-guide.md` reproduces the verbatim error.
+3. **Hypothesis**: `project_root` at registration time differs from the codescout source tree. **Test**: replay path under a foreign root. **Verdict**: confirmed — `ls /home/marius/work/edproj/src/prompts/librarian-guide.md` reproduces the verbatim error.
 
 ## Fix
 

@@ -17,7 +17,7 @@ kind: bug
 augmented tracker bodies. When an LLM `get`s one section, then `update`s the
 body with that section as the value, the rest of the document is wiped
 without warning. A real ~600-line `retrieval-experiments.md` body was lost
-this way on 2026-05-25 in the MRV-poc project; the user caught it via
+this way on 2026-05-25 in the report-poc project; the user caught it via
 `git diff --cached --stat` showing "646 lines changed, 46 insertions(+),
 600 deletions(-)" and reverted with `git checkout HEAD --`.
 
@@ -27,7 +27,7 @@ event emission on every body mutation.
 
 ## Symptom (Effect)
 
-LLM workflow that triggered the loss (reconstructed from MRV-poc's
+LLM workflow that triggered the loss (reconstructed from report-poc's
 `.codescout/usage.db`, call id 22795 at 13:24:04):
 
 ```text
@@ -66,7 +66,7 @@ in `src/librarian/tools/update.rs`.
 ## Environment
 
 - Project: codescout (this repo), affecting any project using the librarian
-- Discovery context: MRV-poc retrieval-experiments tracker
+- Discovery context: report-poc retrieval-experiments tracker
 - Workspace: parking_lot::Mutex<Catalog> + sqlite (in-memory + on-disk)
 - MCP transport: irrelevant — fault is in the artifact `update` handler
 
@@ -139,7 +139,7 @@ falsely signalled "the API accepts that shape." If it had returned
 
 3. **Hypothesis:** Direct `patch={body}` overwrite from
    `artifact(update)`.
-   **Test:** ran the smoking-gun SQL above against MRV-poc's `usage.db`.
+   **Test:** ran the smoking-gun SQL above against report-poc's `usage.db`.
    **Verdict:** confirmed at call id 22795.
 
 ## Fix
@@ -241,8 +241,8 @@ if a future bug surfaces on that code path.
 
 ## References
 
-- Original incident transcript: MRV-poc session 2026-05-25 13:22-13:25.
-- Smoking-gun call: MRV-poc `.codescout/usage.db` tool_calls id 22795.
+- Original incident transcript: report-poc session 2026-05-25 13:22-13:25.
+- Smoking-gun call: report-poc `.codescout/usage.db` tool_calls id 22795.
 - Earlier same-day occurrence (different mechanism): call id 22588 at
   07:27:57 (`cp /tmp/_retrieval_exp_new_body.md ...`).
 - Conceptual docs: `docs/architecture/augmented-artifacts.md`

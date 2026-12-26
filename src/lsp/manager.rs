@@ -2851,7 +2851,7 @@ mod tests {
     #[test]
     fn mux_failure_is_index_contention_detects_lock_signatures() {
         use super::mux_failure_is_index_contention as is_contention;
-        // RocksDB index LOCK held (EAGAIN) — the live backend-kotlin failure.
+        // RocksDB index LOCK held (EAGAIN) — the live edproj-backend failure.
         assert!(is_contention(
             "org.rocksdb.RocksDBException: While lock file: …/rocks/v492/LOCK: \
              Resource temporarily unavailable"

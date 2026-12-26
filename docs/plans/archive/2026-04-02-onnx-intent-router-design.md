@@ -109,7 +109,7 @@ Decision on each tool made after investigation — some may be dead because of p
 ### 0c. Collect Clean Usage Data
 
 After fixes and removals are deployed:
-- Run for **1 week** across at least 2 active projects (codescout + backend-kotlin)
+- Run for **1 week** across at least 2 active projects (codescout + edproj-backend)
 - Collect clean `usage.db` with fixed tools
 - Re-run the usage analysis to establish new baselines
 - This clean dataset becomes the ground truth for classifier training

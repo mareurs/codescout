@@ -4983,7 +4983,7 @@ fn guard_allows_blank_line_before_unchanged_fn() {
 
 #[test]
 fn guard_allows_kotlin_blank_line_before_unchanged_fun() {
-    // Exact backend-kotlin 2026-06-16 repro shape.
+    // Exact edproj-backend 2026-06-16 repro shape.
     let old = "    val m = HashMap<String, Int>()\n    fun covered(): Int = 0";
     let new = "    val m = HashMap<String, Int>()\n\n    fun covered(): Int = 0";
     assert!(structural_keyword("x.kt", old, new).is_none());

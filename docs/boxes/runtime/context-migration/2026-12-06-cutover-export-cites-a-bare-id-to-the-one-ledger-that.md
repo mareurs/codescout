@@ -11,7 +11,7 @@ log:
 status_since: 2026-12-06
 ---
 
-**What happened:** The O2 run (2026-12-05) exported 15 repositories. The export rewrote 2,645 bare ids such as `W-2` into `[[ledger:W-2]]`, always to the one ledger of the repository that defines the id as an entry. Read by hand on 2026-12-06: eduplanner-ui 71 of 87 wrong (`eduplanner-ui:535d5149`), backend-kotlin 198 of 1,537 wrong (`backend-kotlin:e39f54667`), claude-plugins 2 of 11 (`claude-plugins:1256b74e`). A sample of MRV-poc, ie-pal-engine and the small repositories found them right.
+**What happened:** The O2 run (2026-12-05) exported 15 repositories. The export rewrote 2,645 bare ids such as `W-2` into `[[ledger:W-2]]`, always to the one ledger of the repository that defines the id as an entry. Read by hand on 2026-12-06: edproj-ui 71 of 87 wrong (`edproj-ui:535d5149`), edproj-backend 198 of 1,537 wrong (`edproj-backend:e39f54667`), claude-plugins 2 of 11 (`claude-plugins:1256b74e`). A sample of report-poc, ie-pal-engine and the small repositories found them right.
 
 **The three wrong shapes:** (1) a document's own id written as a table row, bold paragraph or list item rather than an entry heading, so the export did not see the definition: archived session logs whose `W-n` rows came to cite the one live session log; a spec whose own `ADR-2` came to cite another spec. (2) A label of another scheme that shares the prefix: review findings `M-n`, test or soft-term names, harness scenario ids. (3) An id of another repository or a fixture, and ids inside a quotation.
 
@@ -19,4 +19,4 @@ status_since: 2026-12-06
 
 ## Closed
 
-The wrong rewrites are repaired (`eduplanner-ui:535d5149`, `backend-kotlin:e39f54667`, `claude-plugins:1256b74e`), and `cutover export` is deleted on branch e8-6 (`d61a68179`).
+The wrong rewrites are repaired (`edproj-ui:535d5149`, `edproj-backend:e39f54667`, `claude-plugins:1256b74e`), and `cutover export` is deleted on branch e8-6 (`d61a68179`).

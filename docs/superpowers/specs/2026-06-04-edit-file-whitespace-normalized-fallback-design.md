@@ -26,7 +26,7 @@ forces a `grep` → `read_file` → retry loop.
 
 ## Context / problem
 
-Telemetry (`mirela/backend-kotlin/weekly-pattern/.codescout/usage.db`, 8 days) shows 10
+Telemetry (`edproj/edproj-backend/weekly-pattern/.codescout/usage.db`, 8 days) shows 10
 `edit_file` "old_string not found / check whitespace" failures across 10 distinct Kotlin
 files. Each recovers in 1–3 extra calls via the same loop. Root cause and evidence are in
 the related bug file. The exact-match brittleness is by design (safe, no ambiguous edits);

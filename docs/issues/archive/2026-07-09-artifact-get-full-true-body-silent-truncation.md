@@ -33,7 +33,7 @@ code path from the already-fixed `start_line`/`end_line` off-by-one bug
 `full=true` as the safe alternative, which this bug shows is false.
 
 ## Symptom (Effect)
-Against backend-kotlin's `docs/trackers/solver-invariants.md` (id
+Against edproj-backend's `docs/trackers/solver-invariants.md` (id
 `690f130645515497`, real on-disk body 602 raw lines pre-edit):
 ```
 artifact(get, id="690f130645515497", full=true)
@@ -61,7 +61,7 @@ ballpark regardless of true size.
    `$.body` string-field extraction path does not.
 
 ## Environment
-codescout MCP server, Rust. Reproduced against backend-kotlin's
+codescout MCP server, Rust. Reproduced against edproj-backend's
 `docs/trackers/solver-invariants.md` (`690f130645515497`), branch `experiments`,
 2026-07-09, same investigation session as `7f1498e8a2ed5b44` / `d6daa994188c77b5`.
 
@@ -96,7 +96,7 @@ signal, not missing and not a second cap. Same root cause as `b0e3905454edcba7`.
   Acting on the wrong 36-count, 7 new `## SI-N` sections were written — 4 of which
   duplicated pre-existing sections the truncated read had hidden. Caught and reverted
   in the same session via direct on-disk `grep`/`wc -l`, before it reached a commit —
-  see `docs/trackers/solver-invariants-tracker-session-log.md` (backend-kotlin) F-2 for
+  see `docs/trackers/solver-invariants-tracker-session-log.md` (edproj-backend) F-2 for
   the full incident writeup.
 
 ## Hypotheses tried
@@ -142,8 +142,8 @@ signal on buffering. Same fix closes sibling `b0e3905454edcba7`.
 - `docs/issues/2026-07-09-artifact-get-line-slice-blank-separator-offset.md` — sibling
   bug whose own "Workarounds" section recommends `full=true`, which this bug shows is
   not reliably safe for large artifacts.
-- `backend-kotlin:docs/trackers/solver-invariants-tracker-session-log.md` F-2 — the
+- `edproj-backend:docs/trackers/solver-invariants-tracker-session-log.md` F-2 — the
   incident this bug caused, including the on-disk repair.
-- `backend-kotlin:docs/issues/2026-07-09-solver-invariants-orphaned-index-entries.md`
+- `edproj-backend:docs/issues/2026-07-09-solver-invariants-orphaned-index-entries.md`
   — the original (now-superseded-in-part) triage that this truncation initially
   misinformed.

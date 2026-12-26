@@ -21,7 +21,7 @@ Deferred follow-up from the 68 GB OOM (`docs/issues/archive/2026-06-19-mcp-serve
 streaming `sync_project` fix makes indexing OOM-safe (O(batch) peak) and the background preflight
 gate skips oversized roots — but at the time neither *excluded* dependency/artifact trees by default
 (now wired — see **Status**). A large
-un-ignored tree (e.g. backend-kotlin's `python-services/` with `[ignored_paths] patterns = []`) is
+un-ignored tree (e.g. edproj-backend's `python-services/` with `[ignored_paths] patterns = []`) is
 still walked and embedded in full: wasted embed-server time and a code index polluted with
 dependency source. This tracker holds the UX-policy decision we explicitly deferred, not the crash
 fix (that ships under the OOM issue).

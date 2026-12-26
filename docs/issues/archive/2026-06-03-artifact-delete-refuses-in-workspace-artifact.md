@@ -80,7 +80,7 @@ if !ctx.workspace.roots.iter().any(|r| abs_path.starts_with(&r.path)) {
 `ctx.workspace` is the **boot-time** workspace loaded by `build_tool_context()`
 (`src/librarian/mod.rs:33-39`) from `LIBRARIAN_WORKSPACE` / `workspace::default_config_path()`
 → the global `~/.config/librarian/workspace.toml`. That file still uses the **legacy
-`[[roots]]`** registry (10 entries: code-explorer, personal, southpole, …) and **does not
+`[[roots]]`** registry (10 entries: code-explorer, personal, client, …) and **does not
 list codescout**. The active project is resolved *separately* into `ctx.current_project`
 (CWD/git-root in `build_tool_context`, canonicalized in `LibrarianAdapter::derive_ctx`,
 `src/librarian/adapter.rs:92`) — but the delete guard **never consults `current_project`**.

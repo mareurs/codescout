@@ -8,7 +8,7 @@ anchors:
 
 **Date:** 2026-05-07
 **Status:** Draft (awaiting user review before implementation plan)
-**Motivation:** Audit of session `80d79d25` (backend-kotlin onboarding, 2026-05-07) surfaced seven concrete bugs in the workspace onboarding flow. The two prompts (`onboarding_prompt.md`, `workspace_onboarding_prompt.md`) duplicate memory-template content and have drifted from each other.
+**Motivation:** Audit of session `80d79d25` (edproj-backend onboarding, 2026-05-07) surfaced seven concrete bugs in the workspace onboarding flow. The two prompts (`onboarding_prompt.md`, `workspace_onboarding_prompt.md`) duplicate memory-template content and have drifted from each other.
 
 ## Bugs Being Fixed
 
@@ -17,8 +17,8 @@ From the audit:
 1. Root subagent forgot `project_id` → memories landed at workspace scope and were partially overwritten by synthesis.
 2. Root content (`dev.sh`, `docker-compose.yml`, `scripts/`, activation per project, generic navigation) is not captured in any memory.
 3. CLAUDE.md gaps detected at end of onboarding but never applied — assistant ended on an unanswered question.
-4. Per-project subagent coverage was inconsistent (ktor 6, python-services 3, eduplanner-mcp 2).
-5. HARD-GATE only verified `project-overview` per project — eduplanner-mcp passed with two memories.
+4. Per-project subagent coverage was inconsistent (ktor 6, python-services 3, edproj-mcp 2).
+5. HARD-GATE only verified `project-overview` per project — edproj-mcp passed with two memories.
 6. Stale `mcp-server` and `mcp-server-deprecated` workspace projects retained from a rename were never proposed for cleanup.
 7. Workspace synthesis tried to read `## Phase 0: Embedding Model Selection` from the single-project prompt; the heading existed but the cross-prompt reference is fragile.
 
@@ -100,7 +100,7 @@ Parent runs `memory(action: read, project_id, topic)` for each `(project, topic)
                 project-overview architecture conventions dev-cmds glossary gotchas
 ktor-server     ✓                ✓           ✓           ✓        ✓        ✓
 python-services ✓                ✓           ✓           ✓        EMPTY    EMPTY
-eduplanner-mcp  MISSING          ✓           ✓           MISSING  MISSING  MISSING
+edproj-mcp  MISSING          ✓           ✓           MISSING  MISSING  MISSING
 ```
 
 States: `✓` (non-empty content longer than the stub), `EMPTY` (byte-equal to canonical stub — counts as ✓), `MISSING` (absent or content shorter than stub).
@@ -222,7 +222,7 @@ Onboarding complete.
   Per-project memories
     ktor-server          6/6 ✓
     python-services      6/6 ✓
-    eduplanner-mcp       6/6 ✓ (1 retry)
+    edproj-mcp       6/6 ✓ (1 retry)
 
   Workspace memories     5/5 ✓
 
@@ -302,8 +302,8 @@ After the refactor lands, append entries to:
 
 ## References
 
-- Session audit: `~/.claude/projects/-home-marius-work-mirela-backend-kotlin/80d79d25-4d97-4296-8409-428e92117e4c.jsonl`
-- Subagent transcripts: `/tmp/claude-1000/-home-marius-work-mirela-backend-kotlin/80d79d25.../tasks/`
+- Session audit: `~/.claude/projects/-home-marius-work-edproj-edproj-backend/80d79d25-4d97-4296-8409-428e92117e4c.jsonl`
+- Subagent transcripts: `/tmp/claude-1000/-home-marius-work-edproj-edproj-backend/80d79d25.../tasks/`
 - Current prompts: `src/prompts/source.md`, `src/prompts/workspace_onboarding_prompt.md`
 - Surface consistency rules: `CLAUDE.md § Prompt Surface Consistency`
 

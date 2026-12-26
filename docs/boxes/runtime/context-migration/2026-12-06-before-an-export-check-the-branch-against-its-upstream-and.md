@@ -11,7 +11,7 @@ log:
 status_since: 2026-12-06
 ---
 
-**What happened:** In the O2 run the first ie-pal-engine export landed on a local `dev` 108 commits behind `origin/dev`; it was redone by saving a backup branch, `git reset --keep`, rebasing the operator's four commits onto `origin/dev` and exporting again (`ie-pal-engine:2142f98`). In MRV-poc the operator's session switched the branch between the check and the commit, so the export landed on `fix/approved-draft-guard`.
+**What happened:** In the O2 run the first ie-pal-engine export landed on a local `dev` 108 commits behind `origin/dev`; it was redone by saving a backup branch, `git reset --keep`, rebasing the operator's four commits onto `origin/dev` and exporting again (`ie-pal-engine:2142f98`). In report-poc the operator's session switched the branch between the check and the commit, so the export landed on `fix/approved-draft-guard`.
 
 **Lesson:** Right before `cutover export`, run `git fetch` and `git rev-list --left-right --count @{u}...HEAD`; refuse a branch that is behind. Right before the commit, check `git branch --show-current` again, because another session may move the checkout. `git reset --keep` removes an export commit without touching the user's uncommitted files.
 

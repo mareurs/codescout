@@ -15,7 +15,7 @@ status_since: 2026-11-28
 
 **Summary:** `codescout box <coll> add` in a collection with `commit: new-entries` commits the new entry even when the collection readme (and the box readme) are not yet in git. `box new` prints a commit line but commits nothing, so an agent that does not run that line gets a history where entries precede the collection that defines them. Reported by a peer session in another repository (extended-crawler).
 
-**Symptom:** In `/home/marius/work/stefanini/invest-europe/extended-crawler` (branch `marius-refactor`): `git log --diff-filter=A -- docs/boxes/extraction-eval/test-runs/readme.md` gives `d527060 2026-11-27 17:40:26`, while the entry `docs/boxes/extraction-eval/test-runs/2026-11-27-16446d29-*` was added by `1dddb71 2026-11-27 16:01:41` ("docs(trackers): extraction-eval/test-runs: add filed 1 entry"). The first probe entry landed in `e595bad`, also before `d527060`.
+**Symptom:** In `/home/marius/work/acme/invest-europe/extended-crawler` (branch `marius-refactor`): `git log --diff-filter=A -- docs/boxes/extraction-eval/test-runs/readme.md` gives `d527060 2026-11-27 17:40:26`, while the entry `docs/boxes/extraction-eval/test-runs/2026-11-27-16446d29-*` was added by `1dddb71 2026-11-27 16:01:41` ("docs(trackers): extraction-eval/test-runs: add filed 1 entry"). The first probe entry landed in `e595bad`, also before `d527060`.
 
 **Reproduction:** `codescout box new <template> b/c --title T` and do not run the printed commit line; then `codescout box b/c add --title X` in a collection whose readme says `commit: new-entries`. Not yet reproduced in codescout on HEAD 566e2f37d.
 
