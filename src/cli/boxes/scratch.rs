@@ -8107,7 +8107,8 @@ mod promote_dead_tests {
         p.commit_all();
         p.collection(ROOT_LEDGER, "question, decision", "commit: new-entries\n");
         p.collection("runtime/residuals", "residual", "commit: new-entries\n");
-        // One box: a friction with no target comes before the ruling that waits.
+        // One box: a friction with no target comes before the ruling that waits. No other entry
+        // waits for the ledger.
         let friction = p.add("a-1", "friction", "A no home").await;
         let ruling = p.add("a-1", "ruling", "Use one lock").await;
         let scratch = load_collection_dir(&p.boxes().join("a-1"), COLLECTION_DIR).unwrap();
@@ -8116,12 +8117,12 @@ mod promote_dead_tests {
             .map(|r| r.node.key.to_string())
             .collect();
         assert_eq!(order, [friction, ruling.clone()], "the friction is first");
-        // Then two boxes more with no target, and the boxes past the cap wait too.
+        // Then two boxes more with no target. The boxes past the cap wait for another target.
         for id in ["b-2", "c-3"] {
             p.add(id, "friction", "No home").await;
         }
         p.add("d-4", "residual", "Left over").await;
-        p.add("e-5", "question", "Keep it?").await;
+        p.add("e-5", "residual", "Left too").await;
         let files = "docs/boxes/runtime/residuals/readme.md docs/boxes/runtime/runtime/readme.md";
         let command = format!(
             "scratch: target not in git; run: {}",
@@ -8153,8 +8154,8 @@ mod promote_dead_tests {
         let lines = p.promote(None, &dead, &Recorder::none()).await;
         assert!(!lines.iter().any(|l| l.contains("not in git")), "{lines:?}");
         assert_eq!(p.status("a-1", &ruling), "promoted");
-        assert_eq!(p.filed(ROOT_LEDGER).len(), 2);
-        assert_eq!(p.filed("runtime/residuals").len(), 1);
+        assert_eq!(p.filed(ROOT_LEDGER).len(), 1);
+        assert_eq!(p.filed("runtime/residuals").len(), 2);
     }
 
     // mutation: print a plain `git add` where git ignores the readme: it exits 1 and stages nothing.
