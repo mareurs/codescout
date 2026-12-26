@@ -9298,7 +9298,19 @@ fn flush_fixture() -> Fixture {
     git(&fx.root, &["config", "user.email", "t@example.com"]);
     let dir = fx.root.join("docs/boxes/bugs/bugs");
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: Bugs\nlifetime: ledger\nentry_kinds: [bug]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\ncommit: batched\n---\n",
+    )
+    .unwrap();
     std::fs::write(dir.join("old.md"), "old\n").unwrap();
+    let frictions = fx.root.join("docs/boxes/frictions/frictions");
+    std::fs::create_dir_all(&frictions).unwrap();
+    std::fs::write(
+        frictions.join("readme.md"),
+        "---\ntitle: Frictions\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\ncommit: batched\n---\n",
+    )
+    .unwrap();
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "first"]);
     fx
@@ -9542,6 +9554,58 @@ fn flush_is_a_reserved_key() {
         before,
         "nothing was written"
     );
+}
+
+#[test]
+fn box_flush_refuses_entry_of_batched_ledger_with_untracked_readme() {
+    let fx = flush_fixture();
+    let readme = "docs/boxes/untracked/ledger/readme.md";
+    let entry = "docs/boxes/untracked/ledger/a.md";
+    let dir = fx.root.join("docs/boxes/untracked/ledger");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: Untracked\nlifetime: ledger\nentry_kinds: [item]\nstatuses: {open: open, done: terminal}\ninitial_status: open\ncommit: batched\n---\n",
+    )
+    .unwrap();
+    recorded_write(&fx, "s1", "untracked/ledger", entry, "a\n", 1);
+    let records = session_records(&fx, "s1");
+    let before = commit_count(&fx);
+
+    let out = boxed_in(&fx, Some("s1"), &["flush"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown} {}", text(&out.stderr));
+    assert!(
+        shown.contains(&format!(
+            "stuck: {entry}: {readme} is not committed; commit it first"
+        )),
+        "{shown}"
+    );
+    assert_eq!(commit_count(&fx), before, "nothing is committed");
+    assert_eq!(
+        git(&fx.root, &["ls-tree", "--name-only", "HEAD", entry]),
+        "",
+        "entry is not in HEAD"
+    );
+    assert_eq!(session_records(&fx, "s1"), records, "the record stays");
+
+    git(&fx.root, &["add", "--", readme]);
+    git(
+        &fx.root,
+        &["commit", "-q", "-m", "commit readme", "--", readme],
+    );
+    let after_readme = commit_count(&fx);
+
+    let ok = boxed_in(&fx, Some("s1"), &["flush"]);
+    let shown = text(&ok.stdout);
+    assert_eq!(ok.status.code(), Some(0), "{shown} {}", text(&ok.stderr));
+    assert!(
+        shown.starts_with("committed 1 entries in untracked/ledger: "),
+        "{shown}"
+    );
+    assert_eq!(commit_count(&fx), after_readme + 1);
+    assert_eq!(git(&fx.root, &["show", &format!("HEAD:{entry}")]), "a");
+    assert_eq!(session_records(&fx, "s1"), None);
 }
 
 #[test]
