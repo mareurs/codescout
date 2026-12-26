@@ -579,6 +579,38 @@ pub(super) fn extract_scratch_anchors_and_rels(body: &str) -> (Vec<String>, Vec<
     (anchors, rels)
 }
 
+/// Extract `(target_rel, full_target)` pairs (preserving direction such as `blocks` vs
+/// `depends_on` and `:TOKEN` suffixes such as `K:T-1`) from a scratch entry's Markdown body,
+/// for `--unrel` matching and dropped-link notes.
+fn extract_scratch_written_rels(body: &str) -> Vec<(String, String)> {
+    let empty_custom = std::collections::BTreeSet::new();
+    let full_doc = format!("---\ntitle: t\n---\n\n{body}");
+    let mut rels = Vec::new();
+    for r in crate::librarian::lifecycle::relations::relations_outside_events(&full_doc) {
+        let Some(res) =
+            crate::librarian::kg::ontology::classify_relation_label(&r.label, &empty_custom)
+        else {
+            continue;
+        };
+        let target = match r.reference {
+            crate::librarian::identity::grammar::Reference::File { repo: None, key } => {
+                key.as_str().to_owned()
+            }
+            crate::librarian::identity::grammar::Reference::Entry {
+                repo: None,
+                key,
+                token,
+            } => format!("{}:{token}", key.as_str()),
+            _ => continue,
+        };
+        let pair = (res.target_rel, target);
+        if !rels.contains(&pair) {
+            rels.push(pair);
+        }
+    }
+    rels
+}
+
 /// The box and collection `promote` files an entry of `kind` in. With `to`, a name with no `/` that a
 /// role of `.codescout/box/roles.toml` has becomes the role's address and anything else stays as
 /// given. With no `to`, the bare name of the kind in [`PROMOTE_TARGETS`], through the same role lookup.
@@ -1307,7 +1339,8 @@ impl Scratch<'_> {
                 Err(e) => return Ok(not_done(self.json, &one_line(&e))),
             };
             let prefix = &base_after_title[..base_after_title.len() - old_body.len()];
-            let (before_anchors, before_rels) = extract_scratch_anchors_and_rels(old_body);
+            let (before_anchors, _) = extract_scratch_anchors_and_rels(old_body);
+            let before_written_rels = extract_scratch_written_rels(old_body);
             let replaced_whole_body = body.is_some();
             let mut new_body = if let Some(replacement) = body {
                 if replacement.ends_with('\n') {
@@ -1356,15 +1389,24 @@ impl Scratch<'_> {
                 old_body.to_string()
             };
             if let Some(ref rel_prep) = rel_edits {
-                let (pre_graph_anchors, pre_graph_rels) =
-                    extract_scratch_anchors_and_rels(&new_body);
+                let (pre_graph_anchors, _) = extract_scratch_anchors_and_rels(&new_body);
+                let pre_graph_written_rels = extract_scratch_written_rels(&new_body);
                 for anc in &anchor_removes {
-                    if !pre_graph_anchors.contains(anc) {
+                    let matched = pre_graph_anchors.contains(anc)
+                        || (replaced_whole_body && before_anchors.contains(anc));
+                    if !matched {
                         notes.push(format!("`--unanchor {anc}` matched no anchor on the entry"));
                     }
                 }
                 for (rel, target) in &removed_rel_pairs {
-                    if !pre_graph_rels.iter().any(|(r, k)| r == rel && k == target) {
+                    let matched = pre_graph_written_rels
+                        .iter()
+                        .any(|(r, k)| r == rel && k == target)
+                        || (replaced_whole_body
+                            && before_written_rels
+                                .iter()
+                                .any(|(r, k)| r == rel && k == target));
+                    if !matched {
                         notes.push(format!(
                             "`--unrel {rel}={target}` matched no relation on the entry"
                         ));
@@ -1381,15 +1423,16 @@ impl Scratch<'_> {
                 };
             }
             if replaced_whole_body {
-                let (after_anchors, after_rels) = extract_scratch_anchors_and_rels(&new_body);
+                let (after_anchors, _) = extract_scratch_anchors_and_rels(&new_body);
+                let after_written_rels = extract_scratch_written_rels(&new_body);
                 let mut dropped: Vec<String> = Vec::new();
                 for anc in &before_anchors {
                     if !after_anchors.contains(anc) && !anchor_removes.contains(anc) {
                         dropped.push(format!("anchor `{anc}`"));
                     }
                 }
-                for pair in &before_rels {
-                    if !after_rels.contains(pair) && !removed_rel_pairs.contains(pair) {
+                for pair in &before_written_rels {
+                    if !after_written_rels.contains(pair) && !removed_rel_pairs.contains(pair) {
                         dropped.push(format!("rel {}={}", pair.0, pair.1));
                     }
                 }
@@ -5759,6 +5802,141 @@ mod tests {
             &peer_ctx,
         );
         assert!(never_hits.is_empty(), "{never_hits:?}");
+    }
+
+    #[tokio::test]
+    async fn scratch_edit_notes_preserve_relation_direction_tokens_and_old_body_unanchors() {
+        let t = T::new();
+        let author = session("s-rel-notes");
+        let added = t
+            .call(
+                &author,
+                &[
+                    "add",
+                    "--title",
+                    "Direction And Token Notes",
+                    "--anchor",
+                    "src/kept.rs",
+                    "--rel",
+                    "blocks=2026-12-01-downstream",
+                    "--rel",
+                    "depends_on=2026-12-02-spec:T-1",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Initial body.\n",
+            )
+            .await;
+        assert_eq!(added.code, 0, "{added:?}");
+        let key = added.stdout.lines().next().unwrap().to_owned();
+        let path = t
+            .dir("s-rel-notes")
+            .join(COLLECTION_DIR)
+            .join(format!("{key}.md"));
+
+        // 1. `--unrel depends_on=2026-12-01-downstream` on a `**Blocks:**` entry removes nothing
+        //    and emits a "matched no relation" note.
+        let wrong_dir = t
+            .call(
+                &author,
+                &["edit", &key, "--unrel", "depends_on=2026-12-01-downstream"],
+                "",
+            )
+            .await;
+        assert_eq!(wrong_dir.code, 0, "{wrong_dir:?}");
+        assert!(
+            wrong_dir.stdout.contains(
+                "note: `--unrel depends_on=2026-12-01-downstream` matched no relation on the entry"
+            ),
+            "{wrong_dir:?}"
+        );
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("**Blocks:** [[2026-12-01-downstream]]"));
+
+        // 2. `--unrel blocks=2026-12-01-downstream` removes the line and emits NO unmatched note.
+        let right_dir = t
+            .call(
+                &author,
+                &["edit", &key, "--unrel", "blocks=2026-12-01-downstream"],
+                "",
+            )
+            .await;
+        assert_eq!(right_dir.code, 0, "{right_dir:?}");
+        assert!(
+            !right_dir.stdout.contains("matched no relation"),
+            "valid --unrel blocks=K must not emit unmatched note: {right_dir:?}"
+        );
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("2026-12-01-downstream"));
+
+        // 3. `--unrel depends_on=2026-12-02-spec:T-1` removes the tokenized relation and emits NO
+        //    unmatched note.
+        let tok_unrel = t
+            .call(
+                &author,
+                &["edit", &key, "--unrel", "depends_on=2026-12-02-spec:T-1"],
+                "",
+            )
+            .await;
+        assert_eq!(tok_unrel.code, 0, "{tok_unrel:?}");
+        assert!(
+            !tok_unrel.stdout.contains("matched no relation"),
+            "valid --unrel with :TOKEN must not emit unmatched note: {tok_unrel:?}"
+        );
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("2026-12-02-spec:T-1"));
+
+        // 4. Re-add `**Blocks:** [[2026-12-03-other]]`, then replace body with `--text body -`
+        //    combined with `--unanchor src/kept.rs` (from old body):
+        //    - note reports dropped `rel blocks=2026-12-03-other` (NEVER `depends_on=...`),
+        //    - NO false "matched no anchor" note for `src/kept.rs`,
+        //    - `src/kept.rs` is NOT listed as accidentally dropped since `--unanchor` removed it.
+        let readded = t
+            .call(
+                &author,
+                &["edit", &key, "--rel", "blocks=2026-12-03-other"],
+                "",
+            )
+            .await;
+        assert_eq!(readded.code, 0, "{readded:?}");
+        let replaced = t
+            .call(
+                &author,
+                &[
+                    "edit",
+                    &key,
+                    "--unanchor",
+                    "src/kept.rs",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                "Fresh body without old links.\n",
+            )
+            .await;
+        assert_eq!(replaced.code, 0, "{replaced:?}");
+        assert!(
+            replaced.stdout.contains(
+                "note: `--text body` replaced the body and dropped previous links: rel blocks=2026-12-03-other"
+            ),
+            "dropped inverse relation must name `blocks=...`, not `depends_on=...`: {replaced:?}"
+        );
+        assert!(
+            !replaced.stdout.contains("depends_on=2026-12-03-other"),
+            "{replaced:?}"
+        );
+        assert!(
+            !replaced.stdout.contains("matched no anchor"),
+            "--unanchor for an anchor present in the old body must not emit unmatched note: {replaced:?}"
+        );
+        assert!(
+            !replaced.stdout.contains("anchor `src/kept.rs`"),
+            "explicitly unanchored link must not be listed as dropped: {replaced:?}"
+        );
     }
 
     // mutation: list a scratch box with the hint `codescout box scratch check`, which is no verb.
