@@ -137,10 +137,12 @@ pub fn root_form(args: BoxArgs) -> BoxArgs {
 /// the key of a live box is refused whatever the call asks: the reserved name wins, as `help` does,
 /// but the line says so instead of acting on the root ledger. Otherwise a call that is not a help
 /// request (`asks_for_help`) is refused when the root ledger is not a live collection, except
-/// `find`: the key-less `find` searches every live box and never reads the ledger (its `--meaning`
-/// form ranks over every box, `meaning_run`). The refusal of `check` adds one line per old folder of the box
-/// system ([`legacy_folder_problems`]), so a repository that has not moved yet still hears of it. A
-/// call that was not moved is never refused here.
+/// calls that do not require the root ledger to exist: `find` (its `--meaning` form ranks over
+/// every box, `meaning_run`), `list --ready`, filtered `list`, `check --garden`, `list`/`check`
+/// naming a target box or collection, and `show` aimed at a collection or entry. The refusal of
+/// `check` adds one line per old folder of the box system ([`legacy_folder_problems`]), so a
+/// repository that has not moved yet still hears of it. A call that was not moved is never refused
+/// here.
 pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<String> {
     if !args.root_form {
         return None;
@@ -155,10 +157,13 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
              reserved), or use codescout box {ROOT_LEDGER} {word}"
         ));
     }
-    // `find`, and `list` with a filter (read as a `find`), search every box and never read the ledger;
-    // `list <collection>` and `check <collection>` read that collection and never read it either
-    // ([`names_a_target`]).
-    let searches_every_box = args.verb.as_deref() == Some("find")
+    // None of these calls requires the root ledger to exist (when live, it is read like any other
+    // collection):
+    // - `find`, `list --ready`, and `list` with a filter (read as a `find`) sweep every box;
+    // - `check --garden` inspects the graph across boxes;
+    // - `list <target>` and `check <target>` operate on that box or collection (`names_a_target`);
+    // - `show` aimed at a collection/entry (`show_aim`) reads that collection directly.
+    let needs_no_root_ledger = args.verb.as_deref() == Some("find")
         || (args.verb.as_deref() == Some("list")
             && (super::read::asks_ready(&args.args) || super::read::asks_a_filter(&args.args)))
         || (args.verb.as_deref() == Some("check") && super::check::asks_garden(&args.args))
@@ -166,7 +171,7 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
             && args.args.first().is_some_and(|w| names_a_target(root, w)))
         || (args.verb.as_deref() == Some("show")
             && show_aim(root, true, ROOT_LEDGER, &args.args).is_some());
-    let needs_ledger = !asks_for_help && !searches_every_box;
+    let needs_ledger = !asks_for_help && !needs_no_root_ledger;
     (needs_ledger && !is_live_collection(root, ROOT_LEDGER)).then(|| {
         let mut reason = format!(
             "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime"
