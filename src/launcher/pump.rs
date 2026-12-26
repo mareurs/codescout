@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 use super::marker::{self, Marker};
 use super::router::{Out, Ready, Router, To};
+use super::took_over::{Moved, TookOver};
+use crate::tools::rendezvous;
 
 /// What the launcher runs, and when it may change over.
 #[derive(Debug, Clone)]
@@ -33,6 +35,8 @@ pub struct Config {
     pub client_pid: u32,
     /// The release marker.
     pub marker: PathBuf,
+    /// The folder of the servers' slots, where the launcher reads what a dead one left.
+    pub slots: PathBuf,
     pub times: Times,
     /// How many deaths within `Times::restart_window` are followed by a restart.
     pub restarts: u32,
@@ -44,7 +48,8 @@ pub struct Times {
     pub look: Duration,
     /// Without a tool call before a swap.
     pub quiet: Duration,
-    /// For a new child, until it has listed its tools.
+    /// For a new child, until it has listed its tools; and for one that takes over after a death,
+    /// until it has answered the word about it.
     pub start_limit: Duration,
     /// How long the old child stays after a swap.
     pub keep_old: Duration,
@@ -116,6 +121,8 @@ enum Role {
     Proven,
     /// Served before the last swap and can take over again.
     Old,
+    /// Takes over after a death: it was told, and gets the client's lines once it has answered.
+    Taking,
     /// Was told to end. Nothing of it is read as MCP.
     Leaving,
 }
@@ -130,8 +137,12 @@ struct Child {
     to: Writer,
     from: Option<File>,
     lines: Lines,
-    /// `Next`: the greeting must be done by then. `Old`: it stays until then.
+    /// `Next`: the greeting must be done by then. `Old`: it stays until then. `Taking`: it serves
+    /// from then on without its answer.
     until: Instant,
+    /// What this child was told of the default project and did not take in, so that its slot does
+    /// not say it either.
+    not_taken: Option<Moved>,
     /// When it loses its stdin, after a stop signal.
     close_at: Option<Instant>,
     kill_at: Option<Instant>,
@@ -243,6 +254,8 @@ struct Pump {
     last_call: Instant,
 
     deaths: Vec<Instant>,
+    /// What the next child that takes over is told. From the last death of a current child.
+    word: TookOver,
     restart_at: Option<Instant>,
     end: Option<End>,
 }
@@ -280,6 +293,11 @@ impl Pump {
             call_open: false,
             last_call: now,
             deaths: Vec::new(),
+            word: TookOver {
+                died_at: chrono::Utc::now().timestamp(),
+                served_before: false,
+                moved: Some(Moved::NotKnown),
+            },
             restart_at: None,
             end: None,
             cfg,
@@ -456,6 +474,10 @@ impl Pump {
             let out = match role {
                 Role::Current => self.router.from_current(line),
                 Role::Next | Role::Proven => self.router.from_next(line),
+                Role::Taking => {
+                    self.router.from_taking(&line);
+                    continue;
+                }
                 Role::Old | Role::Leaving => return,
             };
             self.send(out);
@@ -472,6 +494,7 @@ impl Pump {
                 }
                 To::Current => self.at(Role::Current),
                 To::Next => self.at(Role::Next),
+                To::Taking => self.at(Role::Taking),
             };
             if let Some(at) = child {
                 self.children[at].to.queue(&line);
@@ -545,6 +568,7 @@ impl Pump {
             from: Some(from),
             lines: Lines::default(),
             until: now + self.cfg.times.start_limit,
+            not_taken: None,
             close_at: None,
             kill_at: None,
         });
@@ -556,6 +580,14 @@ impl Pump {
         let mut ended = Vec::new();
         let mut at = 0;
         while at < self.children.len() {
+            if self.children[at].role == Role::Current {
+                if !has_ended(&self.children[at].process) {
+                    at += 1;
+                    continue;
+                }
+                // Before the process is collected: until then no server removes its slot.
+                self.read_slot(at);
+            }
             let code = match self.children[at].process.try_wait() {
                 Ok(None) => {
                     at += 1;
@@ -572,6 +604,12 @@ impl Pump {
             match child.role {
                 Role::Current => self.current_ended(child.build, code, now),
                 Role::Next | Role::Proven => self.next_failed(child.build, code, now),
+                Role::Taking => match &mut self.end {
+                    Some(end) => {
+                        end.code.get_or_insert(code);
+                    }
+                    None => self.died(code, now),
+                },
                 Role::Old | Role::Leaving => {}
             }
         }
@@ -592,6 +630,24 @@ impl Pump {
         }
     }
 
+    /// Takes from the slot of the current child, which has ended, what the next one must know.
+    fn read_slot(&mut self, at: usize) {
+        let child = &self.children[at];
+        let left = rendezvous::left_by(&self.cfg.slots, child.process.id());
+        let (session, moved) = match left {
+            Some(left) => (left.session, left.moved.or(child.not_taken.clone())),
+            None => (None, Some(Moved::NotKnown)),
+        };
+        self.word = TookOver {
+            died_at: chrono::Utc::now().timestamp(),
+            served_before: false,
+            moved,
+        };
+        if session.is_some() {
+            self.session = session;
+        }
+    }
+
     fn current_ended(&mut self, build: Option<String>, code: i32, now: Instant) {
         if let Some(end) = &mut self.end {
             end.code.get_or_insert(code);
@@ -609,12 +665,50 @@ impl Pump {
         match old {
             Some(at) => {
                 tell("the new server ended; the old one goes on");
-                self.children[at].role = Role::Current;
                 let out = self.router.take_back();
                 self.send(out);
+                self.take_over(at, now);
                 self.build_failed(build, now);
             }
-            None => self.died(code, now),
+            None => {
+                if let Some(at) = self.at(Role::Next).or(self.at(Role::Proven)) {
+                    if self.children[at].session != self.session {
+                        // It was started for a session that has ended since.
+                        self.stop_next(at, now);
+                    }
+                }
+                self.died(code, now);
+            }
+        }
+    }
+
+    /// Tells the child at `at` of the death. The client's lines wait for its answer.
+    fn take_over(&mut self, at: usize, now: Instant) {
+        self.word.served_before = self.children[at].role == Role::Old;
+        self.children[at].role = Role::Taking;
+        self.children[at].until = now + self.cfg.times.start_limit;
+        let out = self.router.tell(&self.word);
+        self.send(out);
+    }
+
+    /// The child at `at` was told of the death, or had its time. It is the current one from here
+    /// on, and gets the lines that the client sent since. When it did not take the word in, it
+    /// would run the calls among them in a project that the agent does not think of.
+    fn serve_again(&mut self, at: usize) {
+        self.children[at].role = Role::Current;
+        let mut refusal = None;
+        if self.router.word_taken() != Some(true) {
+            self.children[at].not_taken = self.word.moved.clone();
+            refusal = self.word.refusal(None);
+        }
+        for line in std::mem::take(&mut self.held) {
+            match &refusal {
+                None => self.take_client_line(line),
+                Some((error, way)) => {
+                    let out = self.router.refuse_calls(line, &format!("{error} {way}"));
+                    self.send(out);
+                }
+            }
         }
     }
 
@@ -624,7 +718,7 @@ impl Pump {
         if self.end.is_some() {
             return;
         }
-        if self.at(Role::Current).is_some() {
+        if self.at(Role::Current).or(self.at(Role::Taking)).is_some() {
             tell("the new server did not start; the old one goes on");
             self.build_failed(build, now);
         } else if self.restart_at.is_none() {
@@ -781,9 +875,18 @@ impl Pump {
             return;
         }
         if self.at(Role::Current).is_none() {
+            if let Some(at) = self.at(Role::Taking) {
+                if self.router.word_taken().is_some() || self.children[at].until <= now {
+                    self.serve_again(at);
+                }
+                return;
+            }
             let next = self.at(Role::Next).or(self.at(Role::Proven));
             if let Some(at) = next.filter(|_| self.router.next_is_proven()) {
-                self.change_over(at, now);
+                self.take_until = None;
+                let out = self.router.change_over();
+                self.send(out);
+                self.take_over(at, now);
             }
             return;
         }
@@ -876,13 +979,12 @@ impl Pump {
         }
     }
 
-    /// The child at `next` is the current one from here on, and gets the lines that the client
-    /// sent while there was none.
+    /// The child at `next` is the current one from here on, and the one before it the old one.
     fn change_over(&mut self, next: usize, now: Instant) {
+        if let Some(old) = self.at(Role::Old) {
+            self.children[old].leave(now, self.stop_wait);
+        }
         if let Some(current) = self.at(Role::Current) {
-            if let Some(old) = self.at(Role::Old) {
-                self.children[old].leave(now, self.stop_wait);
-            }
             self.children[current].role = Role::Old;
             self.children[current].until = now + self.cfg.times.keep_old;
         }
@@ -890,9 +992,6 @@ impl Pump {
         self.take_until = None;
         let out = self.router.change_over();
         self.send(out);
-        for line in std::mem::take(&mut self.held) {
-            self.take_client_line(line);
-        }
     }
 }
 
@@ -911,6 +1010,18 @@ fn tell(text: &str) {
     if count > 0 && polled.revents & libc::POLLOUT != 0 {
         let line = format!("codescout launcher: {text}\n");
         let _ = std::io::stderr().write_all(line.as_bytes());
+    }
+}
+
+/// Whether the process ended, without collecting it.
+fn has_ended(process: &std::process::Child) -> bool {
+    let options = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    // SAFETY: an all-zero `siginfo_t` is a valid value, and the call writes only to it.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        // With `WNOHANG` it stays zero while the process runs. An error: the system keeps no
+        // status, so it ended.
+        libc::waitid(libc::P_PID, process.id(), &mut info, options) != 0 || info.si_signo != 0
     }
 }
 
@@ -1120,6 +1231,7 @@ mod tests {
     fn pump(program: PathBuf) -> (Pump, PipeWriter, PipeReader, PipeWriter) {
         let config = Config {
             marker: program.with_file_name("no-marker"),
+            slots: program.with_file_name("slots"),
             program,
             command: Vec::new(),
             args: Vec::new(),

@@ -91,7 +91,9 @@ fn release_mark_marks_the_binary_that_codescout_on_the_path_resolves_to() {
 // ---- The process loop, with a fake server as the program ----
 
 const FAKE_SERVER: &str = include_str!("fixtures/launcher/fake_server.py");
-const DIED: &str = "codescout ended during this call and was started again; the call may have taken effect, check before you repeat it";
+const DIED: &str =
+    "codescout ended during this call; it may have run in part, check before you repeat it";
+const TOOK_OVER: &str = "codescout/tookOver";
 
 impl Place {
     fn log_path(&self) -> PathBuf {
@@ -110,6 +112,32 @@ impl Place {
     fn release(&self, behaviour: &str, tag: &str) {
         self.install(behaviour, tag);
         marker::write(&self.marker(), &self.program(), tag).unwrap();
+    }
+
+    fn slots(&self) -> PathBuf {
+        self.dir.path().join("log.slots")
+    }
+
+    /// Puts these fields into the slot of the server with this pid.
+    fn note_in_slot(&self, pid: &str, fields: Value) {
+        let path = self.slots().join(format!("{pid}.json"));
+        let mut slot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for (name, value) in fields.as_object().unwrap() {
+            slot[name] = value.clone();
+        }
+        std::fs::write(&path, slot.to_string()).unwrap();
+    }
+
+    /// What the servers were told when they took over, without the time, which is checked here.
+    fn words(&self) -> Vec<Value> {
+        let words = self.requests(TOOK_OVER).into_iter().map(|request| {
+            let mut word = request["params"].clone();
+            let died_at = word.as_object_mut().unwrap().remove("died_at").unwrap();
+            let ago = chrono::Utc::now().timestamp() - died_at.as_i64().unwrap();
+            assert!((0..60).contains(&ago), "{ago}");
+            word
+        });
+        words.collect()
     }
 
     fn log(&self) -> Vec<Value> {
@@ -166,6 +194,7 @@ impl Client {
             args: vec!["--log".into(), place.log_path().into()],
             client_pid: 4242,
             marker: place.marker(),
+            slots: place.slots(),
             times,
             restarts: 3,
         })
@@ -608,6 +637,198 @@ fn deaths_outside_the_window_do_not_count() {
         client.expect_list_changed();
     }
     assert_eq!(client.close(&place), 0);
+}
+
+// ---- What the server that takes over is told ----
+
+/// Kills the current server and sends two calls at once. A server that was told first answers
+/// both; gives its pid.
+fn die_and_go_on(place: &Place, client: &mut Client) -> String {
+    let open = client.ask("die", json!({"signal": 9}));
+    assert_eq!(client.next(), died(open));
+    let first = client.ask("pid", json!({}));
+    let second = client.ask("echo", json!({"text": "held"}));
+    client.expect_list_changed();
+    let pid = client.answer(first)["result"]["content"][0]["text"].clone();
+    let held = client.answer(second);
+    assert_eq!(held["result"]["content"][0]["text"], "held");
+    let log = place.log();
+    let told = log.iter().rposition(|record| record.get("told").is_some());
+    let asked = |id: u64| {
+        let is = |record: &Value| record["method"] == "tools/call" && record["id"] == id;
+        log.iter().position(is)
+    };
+    assert!(told.is_some() && told < asked(first) && told < asked(second));
+    pid.as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_server_that_is_started_again_is_told_before_it_gets_a_line_of_the_client() {
+    let place = Place::new();
+    place.release("slow_word", "a");
+    let mut client = Client::greeted(&place, times());
+    let first = client.pid();
+    place.note_in_slot(&first, json!({"moved": {"to": "/b"}}));
+    let second = die_and_go_on(&place, &mut client);
+    assert_ne!(second, first);
+    // This one said nothing of a project.
+    die_and_go_on(&place, &mut client);
+    let words = [
+        json!({"served_before": false, "moved": {"to": "/b"}}),
+        json!({"served_before": false}),
+    ];
+    assert_eq!(place.words(), words);
+    assert_eq!(client.close(&place), 0);
+}
+
+#[test]
+fn an_old_server_that_takes_over_again_is_told_before_it_gets_a_line_of_the_client() {
+    let place = Place::new();
+    place.release("slow_word", "a");
+    let mut client = Client::greeted(&place, times());
+    let old = client.pid();
+    place.release("ok", "b");
+    client.expect_list_changed();
+    let new = client.pid();
+    place.note_in_slot(&new, json!({"moved": {"to": "/b"}}));
+    assert_eq!(die_and_go_on(&place, &mut client), old);
+    let word = json!({"served_before": true, "moved": {"to": "/b"}});
+    assert_eq!(place.words(), [word]);
+    client.close(&place);
+}
+
+#[test]
+fn a_new_server_that_takes_over_from_a_dead_one_is_told_before_it_gets_a_line_of_the_client() {
+    let place = Place::new();
+    let busy = place.dir.path().join("log.busy");
+    place.release("busy", "a");
+    let mut client = Client::greeted(&place, times());
+    let first = client.pid();
+    place.release("slow_start", "b");
+    place.wait_for_starts(2);
+    std::fs::write(&busy, "").unwrap();
+    place.note_in_slot(&first, json!({"moved": {"to": "/b"}}));
+    let next = place.starts()[1]["pid"].to_string();
+    assert_eq!(die_and_go_on(&place, &mut client), next);
+    let word = json!({"served_before": false, "moved": {"to": "/b"}});
+    assert_eq!(place.words(), [word]);
+    assert_eq!(place.starts().len(), 2);
+    client.close(&place);
+}
+
+#[test]
+fn a_server_without_a_slot_leaves_its_project_not_known() {
+    for text in [
+        None,
+        Some("{\"pid\": 1"),
+        Some("{\"moved\": \"to the left\"}"),
+    ] {
+        let place = Place::new();
+        place.release("ok", "a");
+        let mut client = Client::greeted(&place, times());
+        let slot = place.slots().join(format!("{}.json", client.pid()));
+        match text {
+            None => std::fs::remove_file(slot).unwrap(),
+            Some(text) => std::fs::write(slot, text).unwrap(),
+        }
+        die_and_go_on(&place, &mut client);
+        let word = json!({"served_before": false, "moved": "not_known"});
+        assert_eq!(place.words(), [word], "{text:?}");
+        client.close(&place);
+    }
+}
+
+/// `no_word` answers the request with an error; `late_word` answers after the time limit, and
+/// that answer reaches nobody.
+#[test]
+fn a_server_that_does_not_take_the_word_serves_and_the_held_calls_are_refused() {
+    for behaviour in ["no_word", "late_word"] {
+        let place = Place::new();
+        place.release(behaviour, "a");
+        let short = Times {
+            start_limit: Duration::from_secs(3),
+            ..times()
+        };
+        let mut client = Client::greeted(&place, short);
+        let first = client.pid();
+        place.note_in_slot(&first, json!({"moved": {"to": "/b"}}));
+        let calls = place.requests("tools/call").len();
+        let open = client.ask("die", json!({}));
+        assert_eq!(client.next(), died(open));
+        let refused = [
+            client.ask("pid", json!({})),
+            client.ask("echo", json!({"text": "held"})),
+        ];
+        let list = json!({"jsonrpc": "2.0", "id": "list", "method": "tools/list"});
+        client.send(&list);
+        client.expect_list_changed();
+        for id in refused {
+            let answer = client.answer(id);
+            let text = answer["error"]["message"].as_str().unwrap();
+            for part in [
+                "codescout ended unexpectedly at ",
+                "The active project was /b and can be another one now, so this call was not run.",
+                "Call workspace(action=\"activate\", path=\"/b\")",
+            ] {
+                assert!(text.contains(part), "{behaviour}: {text}");
+            }
+        }
+        let listed = client.next();
+        assert_eq!(listed["id"], "list");
+        assert!(listed["result"]["tools"].is_array(), "{listed}");
+        // Only the call that killed the first server was run.
+        assert_eq!(place.requests("tools/call").len(), calls + 1);
+        let second = client.pid();
+        assert_ne!(second, first);
+        client.expect_silence(1500);
+
+        // This server could not say in its slot that the project is lost: the launcher still
+        // knows.
+        client.ask("die", json!({}));
+        client.next();
+        client.expect_list_changed();
+        wait_until("the third server was told", || place.words().len() == 2);
+        let word = json!({"served_before": false, "moved": {"to": "/b"}});
+        assert_eq!(place.words(), [word.clone(), word], "{behaviour}");
+        client.close(&place);
+    }
+}
+
+#[test]
+fn a_server_that_does_not_know_the_word_gets_the_held_calls_when_the_project_did_not_move() {
+    let place = Place::new();
+    place.release("no_word", "a");
+    let mut client = Client::greeted(&place, times());
+    let open = client.ask("die", json!({}));
+    assert_eq!(client.next(), died(open));
+    let held = client.ask("echo", json!({"text": "held"}));
+    client.expect_list_changed();
+    let answer = client.answer(held);
+    assert_eq!(answer["result"]["content"][0]["text"], "held");
+    client.close(&place);
+}
+
+#[test]
+fn a_server_that_is_started_again_gets_the_session_of_the_dead_one() {
+    let place = Place::new();
+    place.release("ok", "a");
+    let mut client = Client::greeted(&place, times());
+    let first = client.pid();
+    place.note_in_slot(&first, json!({"session": "after-clear"}));
+    let second = die_and_go_on(&place, &mut client);
+    assert_eq!(place.starts()[1]["session"], "after-clear");
+
+    // A new server that was started for a session that has ended since does not take over.
+    place.release("slow_start", "b");
+    place.wait_for_starts(3);
+    assert_eq!(place.starts()[2]["session"], "fake-session");
+    place.note_in_slot(&second, json!({"session": "after-another-clear"}));
+    let third = die_and_go_on(&place, &mut client);
+    let starts = place.starts();
+    assert_eq!(starts.len(), 4);
+    assert_eq!(starts[3]["session"], "after-another-clear");
+    assert_eq!(starts[3]["pid"].to_string(), third);
+    client.close(&place);
 }
 
 #[test]
@@ -1258,6 +1479,7 @@ fn after_a_new_session_id_the_swapped_server_keeps_it() {
         args: vec!["--project".into(), project],
         client_pid: 4242,
         marker: real.place.marker(),
+        slots: real.path("state/codescout/servers"),
         times: Times {
             start_limit: Duration::from_secs(60),
             ..times()

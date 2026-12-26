@@ -7,6 +7,7 @@ pub mod pump;
 pub mod router;
 #[cfg(unix)]
 mod signals;
+pub mod took_over;
 
 #[cfg(unix)]
 use std::ffi::{OsStr, OsString};
@@ -53,6 +54,7 @@ fn config(args: &[OsString], marker: PathBuf, path_var: Option<&OsStr>) -> Optio
         args: args.to_vec(),
         client_pid: crate::platform::parent_pid(),
         marker,
+        slots: crate::tools::rendezvous::default_servers_dir()?,
         times: pump::Times::default(),
         restarts: 3,
     })

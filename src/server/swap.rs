@@ -1,14 +1,17 @@
 //! A server under a launcher: what it tells the launcher (whether a new release may take its
-//! place now) and the agent (what a swap took away, and which release waits).
+//! place now), what the launcher tells it (that another server died and it took over), and what
+//! the agent reads (what a swap or a death took away, and which release waits).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use rmcp::model::CallToolResult;
+use rmcp::ErrorData as McpError;
 use serde_json::{json, Value};
 
 use super::CodeScoutServer;
 use crate::agent::{Agent, IndexingState, LibraryIndexState};
+use crate::launcher::took_over::{local_hour_minute, TookOver};
 use crate::launcher::{marker, swaps_under};
 use crate::tools::guide_emit::trailing_block;
 use crate::tools::output_buffer::OutputBuffer;
@@ -33,6 +36,24 @@ pub(super) async fn answer(server: &CodeScoutServer) -> Value {
     // The change of a session is only looked at: the next tool call must still see it.
     let session = server.rendezvous.lock().peek();
     json!({"ready": true, "session": session})
+}
+
+/// Takes in that another server died and that this one took over. The launcher holds the client's
+/// lines until the answer.
+pub(super) async fn take_over(
+    server: &CodeScoutServer,
+    params: Option<Value>,
+) -> Result<Value, McpError> {
+    let word: TookOver = serde_json::from_value(params.unwrap_or_default())
+        .map_err(|error| McpError::invalid_params(error.to_string(), None))?;
+    tracing::info!(?word, "took over from a server that died");
+    server.agent.reread_principal_roots();
+    // A server that is locked to one project runs every call there.
+    if server.locked_project_root.is_none() {
+        server.agent.take_over_default(&word).await;
+    }
+    *locked(&server.swap_line) = Some(word.line(build_sha()));
+    Ok(json!({}))
 }
 
 /// What a swap would cut off or lose now. Empty: a new release may take over.
@@ -77,6 +98,10 @@ async fn blockers_of(
         (
             moved,
             "the active project is not the one the server started with",
+        ),
+        (
+            agent.default_is_lost(),
+            "no project was activated since codescout ended unexpectedly",
         ),
     ];
     looks
@@ -160,7 +185,7 @@ impl CodeScoutServer {
         self
     }
 
-    /// The first tool result after a swap ends with the line that says so.
+    /// The first tool result after a swap or a death ends with the line that says so.
     pub(super) fn end_with_swap_line(&self, mut result: CallToolResult) -> CallToolResult {
         if let Some(line) = locked(&self.swap_line).take() {
             result.content.push(trailing_block(line));
@@ -169,19 +194,18 @@ impl CodeScoutServer {
     }
 }
 
-fn local_hour_minute(unix_seconds: i64) -> String {
-    let at = chrono::DateTime::from_timestamp(unix_seconds, 0).unwrap_or_default();
-    at.with_timezone(&chrono::Local).format("%H:%M").to_string()
+/// The build of this binary: the marker can name a newer one by now.
+fn build_sha() -> &'static str {
+    let sha = env!("CODESCOUT_GIT_SHA_FULL");
+    sha.get(..9).unwrap_or(sha)
 }
 
-/// What the agent reads after a swap. It names the build of this binary: the marker can name a
-/// newer one by now.
+/// What the agent reads after a swap.
 fn swap_line(since: &str) -> String {
-    let sha = env!("CODESCOUT_GIT_SHA_FULL");
     format!(
         "codescout now runs {} (since {since}, no /mcp needed); handles (@cmd_, @tool_, @bg_, \
          @file_, @ack_) and write approvals from before are gone.",
-        sha.get(..9).unwrap_or(sha)
+        build_sha()
     )
 }
 
@@ -502,6 +526,114 @@ mod tests {
         assert!(refused[0].contains("error"), "{}", refused[0]);
         assert_eq!(refused.last(), Some(&line));
         assert_eq!(says_the_swap(&call(&server, "tree", tree()).await), 0);
+    }
+
+    /// The word of the launcher, as it sends it.
+    fn word(served_before: bool, moved: Value) -> Option<Value> {
+        Some(json!({"died_at": SWAPPED_AT, "served_before": served_before, "moved": moved}))
+    }
+
+    const END: &str = "codescout ended unexpectedly at ";
+
+    /// How many blocks are refusals of a call in a lost project, and how many are the line.
+    fn refusals_and_lines(answers: &[Vec<String>]) -> (usize, usize) {
+        let refused = |answer: &&Vec<String>| answer[0].contains(END);
+        let line = |block: &&String| block.trim_start().starts_with(END);
+        (
+            answers.iter().filter(refused).count(),
+            answers.iter().flatten().filter(line).count(),
+        )
+    }
+
+    #[tokio::test]
+    async fn after_a_death_no_call_runs_in_the_default_project_until_one_is_chosen() {
+        let (_dir, server) = make_server().await;
+        let first = server.agent.project_root().await.unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let other = other.path().canonicalize().unwrap();
+        for (moved, names) in [
+            (json!({"to": other}), other.display().to_string()),
+            (json!("not_known"), "can have been another one".to_string()),
+        ] {
+            let taken = take_over(&server, word(false, moved)).await;
+            assert_eq!(taken.unwrap(), json!({}));
+            let write = |name: &str| json!({"path": name, "content": "x"});
+            // Calls that a client sends at once are handled at once.
+            let (one, two) = tokio::join!(
+                call(&server, "create_file", write("one.txt")),
+                call(&server, "create_file", write("two.txt")),
+            );
+            assert_eq!(refusals_and_lines(&[one.clone(), two.clone()]), (2, 1));
+            for answer in [one, two] {
+                assert!(answer[0].contains(&names), "{}", answer[0]);
+                assert!(answer[0].contains(first.to_str().unwrap()), "{}", answer[0]);
+            }
+            assert!(!first.join("one.txt").exists() && !first.join("two.txt").exists());
+            let status = call(&server, "workspace", json!({"action": "status"})).await;
+            assert_eq!(refusals_and_lines(&[status]), (0, 0));
+            assert_eq!(
+                blockers(&server).await,
+                ["no project was activated since codescout ended unexpectedly"]
+            );
+            // A pin names the project itself.
+            let pinned = json!({"path": ".", "workspace": first});
+            let pinned = call(&server, "tree", pinned).await;
+            assert_eq!(refusals_and_lines(&[pinned]), (0, 0));
+
+            let stay = json!({"action": "activate", "path": first});
+            call(&server, "workspace", stay).await;
+            let tree = call(&server, "tree", json!({"path": "."})).await;
+            assert_eq!(refusals_and_lines(&[tree]), (0, 0));
+            assert_eq!(blockers(&server).await, [""; 0]);
+        }
+    }
+
+    /// The line takes the place of the one about the swap, which the agent has not read yet.
+    #[tokio::test]
+    async fn after_a_death_in_the_first_project_the_calls_run_and_the_line_is_true() {
+        for (served_before, then) in [
+            (false, "was started again"),
+            (true, "the server from before the swap serves again"),
+        ] {
+            let (_dir, server) = make_server().await;
+            let server = launched(server, Some(SWAPPED_AT));
+            let params = json!({"died_at": SWAPPED_AT, "served_before": served_before});
+            take_over(&server, Some(params)).await.unwrap();
+            let first = call(&server, "tree", json!({"path": "."})).await;
+            let line = format!(
+                "\n{END}{} and {then}, now {}; handles (@cmd_, @tool_, @bg_, @file_, @ack_) and \
+                 write approvals of the ended server are gone.",
+                hour_minute(),
+                &env!("CODESCOUT_GIT_SHA_FULL")[..9],
+            );
+            assert_eq!(first.last(), Some(&line));
+            assert_eq!(says_the_swap(&first), 0);
+            let later = call(&server, "tree", json!({"path": "."})).await;
+            assert_eq!(refusals_and_lines(&[later]), (0, 0));
+        }
+    }
+
+    /// It then serves, and the launcher refuses the calls that it held.
+    #[tokio::test]
+    async fn a_word_that_cannot_be_read_is_an_error() {
+        let (_dir, server) = make_server().await;
+        for params in [None, word(false, json!("to the left"))] {
+            assert!(take_over(&server, params).await.is_err());
+        }
+    }
+
+    /// Every call of such a server runs in its one project.
+    #[tokio::test]
+    async fn a_server_that_is_locked_to_a_project_loses_none() {
+        let (_dir, server) = make_server().await;
+        let root = server.agent.project_root().await.unwrap();
+        let server = server.with_locked_project(root);
+        take_over(&server, word(false, json!("not_known")))
+            .await
+            .unwrap();
+        let tree = call(&server, "tree", json!({"path": "."})).await;
+        assert_eq!(refusals_and_lines(&[tree]), (0, 1));
+        assert_eq!(blockers(&server).await, [""; 0]);
     }
 
     #[tokio::test]

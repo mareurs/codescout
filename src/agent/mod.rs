@@ -4,6 +4,7 @@ pub(crate) mod auto_reindex;
 pub(crate) mod build_check;
 #[cfg(test)]
 mod declared_member_tests;
+mod default_project;
 #[cfg(test)]
 mod existing_root_tests;
 #[cfg(test)]
@@ -106,6 +107,8 @@ pub struct Agent {
     /// What `workspace(action="status")` compares to name a release that waits. Filled once, by
     /// a server that a launcher started; empty in every other one.
     release_watch: Arc<std::sync::OnceLock<Arc<crate::server::swap::ReleaseWatch>>>,
+    /// See [`default_project`][crate::agent::default_project].
+    default_project: Arc<default_project::DefaultProject>,
     /// Memory embedders by the config that identifies them (url, model, dimension pin, key),
     /// for [`Agent::memory_embedder_for`]. Holds one entry per distinct embedding config the
     /// session's memory calls resolved to, normally one.
@@ -1207,6 +1210,7 @@ impl Agent {
             memory_embedder: Arc::new(tokio::sync::OnceCell::new()),
             box_doc: Arc::new(std::sync::OnceLock::new()),
             release_watch: Arc::new(std::sync::OnceLock::new()),
+            default_project: Arc::default(),
             guard_mode: crate::util::path_security::GuardMode::default(),
             search_served: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             memory_embedders_by_config: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -1271,6 +1275,7 @@ impl Agent {
             inner.workspaces.insert(root.clone(), ws);
             inner.default_workspace_root = Some(root);
             inner.project_explicitly_activated = true;
+            self.default_chosen(&inner.downgrade());
         }
         Ok(())
     }
@@ -2020,7 +2025,9 @@ impl Agent {
         inner
             .default_workspace_mut()
             .ok_or_else(|| anyhow::anyhow!("No active workspace"))?
-            .set_focused(project_id)
+            .set_focused(project_id)?;
+        self.default_chosen(&inner.downgrade());
+        Ok(())
     }
 
     /// Promote a Dormant workspace project to Activated in-place.
@@ -2084,6 +2091,7 @@ impl Agent {
             .is_some();
         if already_activated {
             ws.set_focused(project_id)?;
+            self.default_chosen(&inner.downgrade());
             return Ok(());
         }
 
@@ -2150,6 +2158,7 @@ impl Agent {
 
         // Switch focus
         ws.focused = Some(project_id.to_string());
+        self.default_chosen(&inner.downgrade());
 
         Ok(())
     }

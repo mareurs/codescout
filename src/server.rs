@@ -21,6 +21,7 @@ use rmcp::{
 use serde_json::Value;
 
 use crate::agent::Agent;
+use crate::launcher::took_over::TOOK_OVER;
 use crate::progress;
 use crate::tools::{
     config::{Workspace, PROJECT_SCOPED},
@@ -413,7 +414,7 @@ pub struct CodeScoutServer {
     /// The active project when this server was made: the one a server started in its place gets.
     start_root: Option<PathBuf>,
     /// The line that the next tool result ends with: set in a server that took over from
-    /// another one, taken by its first result. See [`swap`].
+    /// another one, by a swap or after a death, taken by its first result. See [`swap`].
     swap_line: Arc<std::sync::Mutex<Option<String>>>,
 }
 
@@ -587,6 +588,7 @@ impl CodeScoutServer {
             .or_else(|| crate::util::fs::per_user_state_dir().map(|d| d.join("codescout")));
         let agent_records = crate::tools::agent_records::AgentRecords::new(agent_records_dir);
         agent.keep_roots_in(agent_records.clone());
+        agent.keep_default_in(rendezvous.clone(), guide_project_root.clone());
         let idle_ttl = env.guide_idle_ttl.unwrap_or(std::time::Duration::from_secs(
             crate::tools::guide_ledger::DEFAULT_IDLE_TTL_SECS,
         ));
@@ -2438,6 +2440,25 @@ impl CodeScoutServer {
             workspace_override = caller_root;
             from_caller_root = workspace_override.is_some();
         }
+        // After a server died, a call with no root would run in another project than the agent
+        // thinks, until it has chosen one. `workspace` is how it looks and chooses.
+        if workspace_override.is_none() && req.name != "workspace" {
+            if let Some(refusal) = self.agent.lost_default().await {
+                return Exit::Recorded(
+                    self.refuse_pin(
+                        &req.name,
+                        &input,
+                        refusal,
+                        asserted_principal.as_deref(),
+                        asserted_conversation.as_deref(),
+                        native_root.as_deref(),
+                        asserted_agent,
+                        asserted_tool_use_id,
+                    )
+                    .await,
+                );
+            }
+        }
         if let Some(root) = workspace_override.as_deref() {
             // A resident entry outlives its directory, and `ensure_resident` says
             // "workspace pin" of a missing one, so a caller's root is checked by name first.
@@ -3357,7 +3378,7 @@ impl ServerHandler for CodeScoutServer {
         ))
     }
 
-    /// The launcher's question, or a request rmcp could not match to a typed one: see
+    /// A request of the launcher, or one that rmcp could not match to a typed one: see
     /// `custom_request_error`.
     async fn on_custom_request(
         &self,
@@ -3366,6 +3387,10 @@ impl ServerHandler for CodeScoutServer {
     ) -> std::result::Result<rmcp::model::CustomResult, McpError> {
         if request.method == swap::SWAP_READY {
             return Ok(rmcp::model::CustomResult::new(swap::answer(self).await));
+        }
+        if request.method == TOOK_OVER {
+            let answer = swap::take_over(self, request.params).await?;
+            return Ok(rmcp::model::CustomResult::new(answer));
         }
         Err(custom_request_error(&request.method))
     }

@@ -12,12 +12,16 @@ Behaviours:
   slow_yes           answers codescout/swapReady after one second, and other requests meanwhile
   slow_start         answers `initialize` after one second
   die_after_5_calls  ends with code 9 after its fifth answer to a tool call
+  no_word            does not know codescout/tookOver
+  slow_word          answers codescout/tookOver after half a second, and other requests meanwhile
+  late_word          the same after four seconds
 
 Usage: fake_server.py ... --log <file> ...
 
 It appends one JSON line to the log when it starts (its arguments and its session id) and one for
-each request that it reads. The session id that it gives to codescout/swapReady is the text of
-<log>.session, or `fake-session` without that file.
+each request that it reads, with the parameters of codescout/tookOver, and one when it answers that
+request. The session id that it gives to codescout/swapReady is the text of <log>.session, or
+`fake-session` without that file. Its slot is <log>.slots/<pid>.json, with the same session id.
 """
 
 import json
@@ -53,6 +57,19 @@ def session():
             return file.read()
     except FileNotFoundError:
         return "fake-session"
+
+
+def write_slot():
+    os.makedirs(LOG + ".slots", exist_ok=True)
+    path = f"{LOG}.slots/{os.getpid()}.json"
+    with open(path + ".tmp", "w", encoding="utf-8") as file:
+        json.dump({"pid": os.getpid(), "session": session()}, file)
+    os.rename(path + ".tmp", path)
+
+
+def take_word(request):
+    log({"told": request})
+    send({"id": request, "result": {}})
 
 
 def later(seconds, action, *args):
@@ -93,6 +110,7 @@ def call(name, args, answer):
 
 
 def main():
+    write_slot()
     log({"start": sys.argv[1:], "session": os.environ.get("CLAUDE_CODE_SESSION_ID")})
     if BEHAVIOUR == "exit_at_start":
         sys.exit(3)
@@ -102,7 +120,8 @@ def main():
         if "id" not in message or "method" not in message:
             continue
         request, method = message["id"], message["method"]
-        log({"id": request, "method": method})
+        word = method == "codescout/tookOver"
+        log({"id": request, "method": method, **({"params": message["params"]} if word else {})})
         if BEHAVIOUR == "hang":
             continue
         if method == "initialize":
@@ -122,6 +141,12 @@ def main():
                     later(1, send, yes)
                 else:
                     send(yes)
+        elif word and BEHAVIOUR != "no_word":
+            wait = {"slow_word": 0.5, "late_word": 4}.get(BEHAVIOUR)
+            if wait:
+                later(wait, take_word, request)
+            else:
+                take_word(request)
         elif method == "tools/call":
             params = message["params"]
 

@@ -11,6 +11,7 @@
 //! processes are children of a codescout, never of the harness, and never serve
 //! guides — publishing from any shared init would mint entries no hook can match.
 
+use crate::launcher::took_over::Moved;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -50,6 +51,28 @@ pub struct Entry {
     /// `None`: the client started this server itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher: Option<u32>,
+    /// The default project of this server, when it is not the one that it started with. The
+    /// launcher reads it when this server died, and tells the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<Moved>,
+}
+
+/// What the launcher needs of the slot of a dead server. It reads no other field, so that a later
+/// release can change the others.
+#[derive(Debug, Deserialize)]
+pub struct Left {
+    pub session: Option<String>,
+    pub moved: Option<Moved>,
+}
+
+/// What the server `pid` left in its slot. `None`: there is no slot, or it cannot be read.
+pub fn left_by(dir: &Path, pid: u32) -> Option<Left> {
+    let text = std::fs::read_to_string(slot_path(dir, pid)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn slot_path(dir: &Path, pid: u32) -> PathBuf {
+    dir.join(format!("{pid}.json"))
 }
 
 /// The companion's own write cadence for this slot's `hook_at`, not invented here:
@@ -96,6 +119,8 @@ pub struct Rendezvous {
     active: bool,
     /// `hook_source` as last read from our slot or inherited at publish.
     session_start_source: Option<String>,
+    /// What our slot must say in [`Entry::moved`].
+    moved: Option<Moved>,
 }
 
 impl Rendezvous {
@@ -133,6 +158,7 @@ impl Rendezvous {
             current: None,
             active: false,
             session_start_source: None,
+            moved: None,
         };
         let Some(dir) = dir else {
             return inert();
@@ -158,8 +184,9 @@ impl Rendezvous {
             hook_source: inherited.source.as_ref().map(|(s, _)| s.clone()),
             hook_source_at: inherited.source.as_ref().map(|(_, at)| *at),
             launcher,
+            moved: None,
         };
-        let path = dir.join(format!("{pid}.json"));
+        let path = slot_path(&dir, pid);
         match serde_json::to_string(&entry) {
             Ok(json) => match crate::util::fs::write_utf8(&path, &json) {
                 Ok(()) => Self {
@@ -168,6 +195,7 @@ impl Rendezvous {
                     current: entry.session,
                     active: inherited.hook_at.is_some(),
                     session_start_source: entry.hook_source,
+                    moved: None,
                 },
                 Err(e) => {
                     tracing::debug!("rendezvous publish failed ({}): {e}", path.display());
@@ -177,6 +205,30 @@ impl Rendezvous {
             Err(e) => {
                 tracing::debug!("rendezvous serialize failed: {e}");
                 inert()
+            }
+        }
+    }
+
+    /// Says in the slot where the default project is now. It is on disk when this returns.
+    pub(crate) fn note_moved(&mut self, moved: Option<Moved>) {
+        self.moved = moved;
+        self.write_moved();
+    }
+
+    fn write_moved(&self) {
+        let Some(path) = &self.path else { return };
+        let written = edit_slot(path, |fields| {
+            match self.moved.as_ref().map(serde_json::to_value) {
+                Some(Ok(moved)) => fields.insert("moved".into(), moved),
+                _ => fields.remove("moved"),
+            };
+        });
+        if let Err(error) = written {
+            tracing::warn!("cannot write the slot {}: {error}", path.display());
+            if self.moved.is_some() {
+                // It would go on naming the project of the start. Without a slot the launcher
+                // takes the project for not known.
+                let _ = std::fs::remove_file(path);
             }
         }
     }
@@ -268,6 +320,10 @@ impl Rendezvous {
         let entry: Entry = std::fs::read_to_string(path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())?;
+        if entry.moved != self.moved {
+            // A hook that read the slot before our last write put the old text back.
+            self.write_moved();
+        }
         if expected_session.is_some_and(|session| entry.session.as_deref() != Some(session)) {
             return None;
         }
@@ -395,23 +451,37 @@ pub fn mark_exit_for_this_server(reason: &str) {
 /// whether a gone server went by a path it saw (`SIGTERM`, the client closing, the idle window) or
 /// vanished with no word (`SIGKILL`, a crash, the machine). Best-effort, and a no-op without a slot.
 ///
-/// The slot is edited as raw JSON, not as an [`Entry`]: the companion's refresher rewrites it too,
-/// and a field this process adds must survive the round trip through either of them.
+/// See [`edit_slot`] for how it is written.
 pub fn mark_exit(dir: &Path, reason: &str) {
-    let path = dir.join(format!("{}.json", std::process::id()));
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    let Ok(mut slot) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return;
-    };
-    let Some(fields) = slot.as_object_mut() else {
-        return;
-    };
-    fields.insert("exit".into(), reason.into());
-    fields.insert("exit_at".into(), serde_json::json!(chrono::Utc::now()));
-    if let Ok(json) = serde_json::to_string(&slot) {
-        let _ = crate::util::fs::write_utf8(&path, &json);
+    let _ = edit_slot(&slot_path(dir, std::process::id()), |fields| {
+        fields.insert("exit".into(), reason.into());
+        fields.insert("exit_at".into(), serde_json::json!(chrono::Utc::now()));
+    });
+}
+
+/// Changes the fields of the slot at `path`.
+///
+/// The slot is edited as raw JSON, not as an [`Entry`]: the companion's refresher rewrites it too,
+/// and a field this process adds must survive the round trip through either of them. A hook that
+/// writes between the read and the write is not written over: the edit starts again.
+fn edit_slot(
+    path: &Path,
+    edit: impl Fn(&mut serde_json::Map<String, serde_json::Value>),
+) -> std::io::Result<()> {
+    const TRIES: u32 = 20;
+    let mut tries = 1;
+    loop {
+        let text = std::fs::read_to_string(path)?;
+        let mut fields = serde_json::from_str(&text)?;
+        edit(&mut fields);
+        let json = serde_json::to_string(&fields)?;
+        let unchanged = || std::fs::read_to_string(path).is_ok_and(|now| now == text);
+        match crate::util::fs::atomic_write_if_unchanged(path, &json, &unchanged) {
+            Err(error) if crate::util::fs::is_changed_since_read(&error) && tries < TRIES => {
+                tries += 1;
+            }
+            done => return done,
+        }
     }
 }
 
@@ -608,6 +678,85 @@ mod tests {
         let slot = publish(None);
         assert_eq!(slot["ppid"], 4242);
         assert!(slot.get("launcher").is_none(), "{slot}");
+    }
+
+    /// The slot of this process as JSON, and what the launcher reads there.
+    fn slot_and_left(dir: &std::path::Path) -> (serde_json::Value, Left) {
+        let pid = std::process::id();
+        let text = std::fs::read_to_string(slot_path(dir, pid)).unwrap();
+        let left = left_by(dir, pid).unwrap();
+        (serde_json::from_str(&text).unwrap(), left)
+    }
+
+    #[test]
+    fn the_slot_names_the_project_only_while_it_is_not_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = Rendezvous::publish(Some(dir.path().to_path_buf()), Some("s"));
+        let (first, left) = slot_and_left(dir.path());
+        assert_eq!(first.get("moved"), None);
+        assert_eq!(
+            (left.session.as_deref(), left.moved.as_ref()),
+            (Some("s"), None)
+        );
+
+        for moved in [Moved::To("/b".into()), Moved::NotKnown] {
+            r.note_moved(Some(moved.clone()));
+            let (slot, left) = slot_and_left(dir.path());
+            assert_eq!(slot["moved"], serde_json::to_value(&moved).unwrap());
+            assert_eq!(left.moved, Some(moved));
+        }
+        r.note_moved(None);
+        assert_eq!(slot_and_left(dir.path()).0, first);
+    }
+
+    /// A hook reads the slot, this server writes it, and the hook writes back what it read.
+    #[test]
+    fn a_project_that_a_hook_wrote_over_is_back_after_the_next_poll() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = Rendezvous::publish(Some(dir.path().to_path_buf()), Some("old"));
+        let moved = Some(Moved::To("/b".into()));
+        let path = r.path().unwrap().to_path_buf();
+        let before = std::fs::read_to_string(&path).unwrap();
+        r.note_moved(moved.clone());
+        std::fs::write(&path, before).unwrap();
+        stamp_as_hook(&path, "new");
+        assert_eq!(slot_and_left(dir.path()).1.moved, None);
+        assert_eq!(r.poll().as_deref(), Some("new"));
+        let (slot, left) = slot_and_left(dir.path());
+        assert_eq!(left.moved, moved);
+        assert_eq!(slot["session"], "new");
+        assert!(!slot["hook_at"].is_null());
+    }
+
+    /// The hook writes between the read and the write of an edit.
+    #[test]
+    fn an_edit_of_the_slot_keeps_what_a_hook_writes_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = Rendezvous::publish(Some(dir.path().to_path_buf()), Some("old"));
+        let once = std::cell::Cell::new(true);
+        let hook = crate::util::fs::set_before_publish(move |path| {
+            if once.replace(false) {
+                stamp_as_hook(path, "new");
+            }
+        });
+        r.note_moved(Some(Moved::To("/b".into())));
+        drop(hook);
+        let (slot, left) = slot_and_left(dir.path());
+        assert_eq!(slot["session"], "new");
+        assert_eq!(left.moved, Some(Moved::To("/b".into())));
+    }
+
+    /// A slot that cannot be written must not go on saying that the project is the first one.
+    #[cfg(unix)]
+    #[test]
+    fn a_slot_that_cannot_say_the_project_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = Rendezvous::publish(Some(dir.path().to_path_buf()), Some("s"));
+        let path = r.path().unwrap().to_path_buf();
+        std::fs::write(&path, "[]").unwrap();
+        r.note_moved(Some(Moved::To("/b".into())));
+        assert!(!path.exists());
+        assert!(left_by(dir.path(), std::process::id()).is_none());
     }
 
     #[test]
@@ -1099,6 +1248,7 @@ mod tests {
             hook_source: None,
             hook_source_at: None,
             launcher: None,
+            moved: None,
         };
         std::fs::write(r.path().unwrap(), serde_json::to_string(&repaired).unwrap()).unwrap();
         filetime::set_file_mtime(
@@ -1166,6 +1316,7 @@ mod tests {
             hook_source: None,
             hook_source_at: None,
             launcher: None,
+            moved: None,
         };
         std::fs::write(
             dir.join(format!("{pid}.json")),
@@ -1218,6 +1369,7 @@ mod tests {
             hook_source: Some(source.to_string()),
             hook_source_at: Some(at),
             launcher: None,
+            moved: None,
         };
         std::fs::write(
             dir.join(format!("{pid}.json")),

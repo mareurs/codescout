@@ -14,12 +14,16 @@
 
 use serde_json::{json, Value};
 
+use super::took_over::{TookOver, TOOK_OVER};
+
 /// Who a line goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum To {
     Client,
     Current,
     Next,
+    /// The child that takes over after a death.
+    Taking,
 }
 
 /// One line to write.
@@ -40,7 +44,8 @@ pub enum Ready {
 const LIST_CHANGED: &str = "notifications/tools/list_changed";
 const INITIALIZED: &str = "notifications/initialized";
 const CANCELLED: &str = "notifications/cancelled";
-const DIED: &str = "codescout ended during this call and was started again; the call may have taken effect, check before you repeat it";
+const DIED: &str =
+    "codescout ended during this call; it may have run in part, check before you repeat it";
 const NO_SWAP_READY: &str = "this server does not know swapReady";
 
 /// A request of the current child that the client has not answered.
@@ -95,6 +100,10 @@ pub struct Router {
     ready_asked: Option<Value>,
     ready: Option<Ready>,
     next: Option<Greeting>,
+    /// Id of the `tookOver` that the child which takes over has not answered.
+    word_asked: Option<Value>,
+    /// Its answer: whether it took the word in.
+    word_taken: Option<bool>,
 }
 
 impl Router {
@@ -112,7 +121,8 @@ impl Router {
     /// A line of the current child.
     pub fn from_current(&mut self, line: Vec<u8>) -> Vec<Out> {
         let line = relay(line, |message| {
-            if self.is_ready_answer(message) {
+            // An answer to the word comes here when it is later than the time for it.
+            if self.is_ready_answer(message) || self.is_word_answer(message) {
                 Verdict::Dropped
             } else {
                 self.child_message(message)
@@ -155,6 +165,45 @@ impl Router {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// A line of the child that takes over after a death. Only its answer to the word is read.
+    pub fn from_taking(&mut self, line: &[u8]) {
+        if let Ok(message) = serde_json::from_slice(line) {
+            self.is_word_answer(&message);
+        }
+    }
+
+    /// Tells the child that takes over after a death what the agent must know. Call it after
+    /// [`Router::change_over`] or [`Router::take_back`].
+    pub fn tell(&mut self, word: &TookOver) -> Vec<Out> {
+        let id = self.own_id();
+        let request = json!({"jsonrpc": "2.0", "id": id, "method": TOOK_OVER, "params": word});
+        self.word_asked = Some(id);
+        self.word_taken = None;
+        vec![write(To::Taking, &request)]
+    }
+
+    /// Whether the child took the word in; `None` while it has not answered.
+    pub fn word_taken(&self) -> Option<bool> {
+        self.word_taken
+    }
+
+    /// A line of the client whose tool calls are not run: each gets an error with this text. The
+    /// rest goes to the current child.
+    pub fn refuse_calls(&mut self, line: Vec<u8>, text: &str) -> Vec<Out> {
+        let mut out = Vec::new();
+        let line = relay(line, |message| {
+            if message["method"] == "tools/call" {
+                if let Some(id) = id_of(message) {
+                    out.push(error(id, text));
+                    return Verdict::Dropped;
+                }
+            }
+            self.client_message(message)
+        });
+        out.extend(send(To::Current, line));
+        out
     }
 
     /// Open requests in both directions. The router's own do not count.
@@ -257,23 +306,19 @@ impl Router {
                 )
             })
             .collect();
-        out.extend(self.client_open.drain(..).map(|id| {
-            let error = json!({"code": -32000, "message": DIED});
-            write(
-                To::Client,
-                &json!({"jsonrpc": "2.0", "id": id, "error": error}),
-            )
-        }));
+        out.extend(self.client_open.drain(..).map(|id| error(&id, DIED)));
         self.forget_current();
         out
     }
 
     /// Drops what belongs to one child only: its requests to the client and the
-    /// question to it.
+    /// questions to it.
     fn forget_current(&mut self) {
         self.server_open.clear();
         self.ready_asked = None;
         self.ready = None;
+        self.word_asked = None;
+        self.word_taken = None;
     }
 
     /// Books one message of the client.
@@ -378,6 +423,19 @@ impl Router {
         true
     }
 
+    /// Takes the answer to `tookOver`, if the message is it.
+    fn is_word_answer(&mut self, message: &Value) -> bool {
+        if self.word_asked.is_none()
+            || !is_answer(message)
+            || id_of(message) != self.word_asked.as_ref()
+        {
+            return false;
+        }
+        self.word_asked = None;
+        self.word_taken = Some(message.get("result").is_some());
+        true
+    }
+
     /// An id of the router's own that no open request of the client has.
     fn own_id(&mut self) -> Value {
         loop {
@@ -458,6 +516,15 @@ fn write(to: To, message: &Value) -> Out {
     }
 }
 
+/// The error that answers the client's request `id`.
+fn error(id: &Value, text: &str) -> Out {
+    let error = json!({"code": -32000, "message": text});
+    write(
+        To::Client,
+        &json!({"jsonrpc": "2.0", "id": id, "error": error}),
+    )
+}
+
 fn list_changed() -> Out {
     write(
         To::Client,
@@ -519,7 +586,7 @@ mod tests {
         out(
             To::Client,
             &format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32000,"message":"codescout ended during this call and was started again; the call may have taken effect, check before you repeat it"}}}}"#
+                r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32000,"message":"codescout ended during this call; it may have run in part, check before you repeat it"}}}}"#
             ),
         )
     }
@@ -1075,6 +1142,87 @@ mod tests {
             client(&mut router, &call("2")),
             [out(To::Current, &call("2"))]
         );
+    }
+
+    /// A router whose first server died and whose next one was told so; the request to it.
+    fn told() -> (Router, Value) {
+        let mut router = greeted();
+        router.current_died();
+        prove_next(&mut router);
+        router.change_over();
+        let word = TookOver {
+            died_at: 7,
+            served_before: false,
+            moved: None,
+        };
+        let request = router.tell(&word);
+        assert_eq!(request.len(), 1);
+        assert_eq!(request[0].to, To::Taking);
+        (router, serde_json::from_slice(&request[0].line).unwrap())
+    }
+
+    #[test]
+    fn a_server_that_takes_over_is_told_with_a_request_of_the_launcher() {
+        for (outcome, taken) in [
+            (r#""result":{}"#, true),
+            (r#""error":{"code":-32601,"message":"no"}"#, false),
+        ] {
+            let (mut router, request) = told();
+            assert_eq!(request["method"], "codescout/tookOver");
+            let params = json!({"died_at": 7, "served_before": false});
+            assert_eq!(request["params"], params);
+            assert_eq!(router.word_taken(), None);
+            let line = |id: &Value| bytes(&format!(r#"{{"jsonrpc":"2.0","id":{id},{outcome}}}"#));
+            // Neither another answer nor a request of the server is its answer.
+            router.from_taking(&line(&json!(1)));
+            router.from_taking(&bytes(&elicit(&request["id"].to_string())));
+            router.from_taking(b"no json");
+            assert_eq!(router.word_taken(), None);
+            router.from_taking(&line(&request["id"]));
+            assert_eq!(router.word_taken(), Some(taken));
+        }
+    }
+
+    /// The server serves by then, and the client did not ask.
+    #[test]
+    fn an_answer_to_the_word_that_comes_late_reaches_nobody() {
+        let (mut router, request) = told();
+        let late = answer(&request["id"].to_string());
+        assert_eq!(current(&mut router, &late), []);
+        client(&mut router, &call("1"));
+        assert_eq!(
+            current(&mut router, &answer("1")),
+            [out(To::Client, &answer("1"))]
+        );
+    }
+
+    #[test]
+    fn only_the_tool_calls_of_a_line_are_refused() {
+        let mut router = greeted();
+        let refused = |id: &str| {
+            let error = r#"{"code":-32000,"message":"not now"}"#;
+            out(
+                To::Client,
+                &format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{error}}}"#),
+            )
+        };
+        let ping = r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#;
+        let lines = [
+            (call("1"), vec![refused("1")]),
+            (ping.to_string(), vec![out(To::Current, ping)]),
+            (
+                format!("[{},{ping},{}]", call("3"), call("4")),
+                vec![
+                    refused("3"),
+                    refused("4"),
+                    out(To::Current, &format!("[{ping}]")),
+                ],
+            ),
+        ];
+        for (line, expected) in lines {
+            assert_eq!(router.refuse_calls(bytes(&line), "not now"), expected);
+        }
+        assert_eq!(router.in_flight(), 2, "the two pings");
     }
 
     #[test]
