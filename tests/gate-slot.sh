@@ -3019,8 +3019,9 @@ eq "AO5 and removes the stale ticket file" "$(ao_tickets)" "0"
 ( run_with ao5h $ONE bash "$WITH" sh -c ': > "$1"; while [ -e "$2" ]; do sleep 0.05; done' _ "$WORK/in-ao5h" "$WORK/hold-ao5" ) & PIDS+=("$!")
 if wait_for "$WORK/in-ao5h"; then
     # Start a waiter that records its own pid so we can SIGKILL it directly (no trap runs).
+    # POLL_S=1 so any orphaned sleep child exits within 1s after SIGKILL.
     ( cd "$WORK/repo" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME "${SCRUB[@]}" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
-        CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=30 \
+        CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 \
         bash -c 'echo "$$" > "$1"; exec bash "$2" true' _ "$WORK/pid-ao5dead" "$WITH" ) > "$WORK/out-ao5dead" 2>&1 & PIDS+=("$!")
     ao_wait_tickets 1 || no "AO5 doomed waiter enqueued its ticket" "ticket never appeared"
     wait_for "$WORK/pid-ao5dead"
@@ -3049,7 +3050,7 @@ if wait_for "$WORK/in-ao6-h1"; then
     ao_wait_tickets 1 || no "AO6 H2 enqueued" "ticket never appeared"
     ( run_with ao6w $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c 'echo ao6-stderr-alive >&2; : > "$1"' _ "$WORK/ran-ao6w"; echo "$?" > "$WORK/rc-ao6w" ) & PIDS+=("$!")
     for _ in $(seq 1 100); do grep -q 'one build at a time' "$WORK/out-ao6w" 2>/dev/null && break; sleep 0.1; done
-    eq "AO6 initial waiting line names H1" "$(grep -c "one build at a time.*$WORK/h1-dir.*no slot held" "$WORK/out-ao6w")" "1"
+    eq "AO6 initial waiting line names queue position and H1" "$(grep -c "one build at a time.*queue position 2, 1 older run(s) queued; last holder: .*$WORK/h1-dir.*no slot held" "$WORK/out-ao6w")" "1"
     rm -f "$WORK/hold-ao6-h1"
     wait_for "$WORK/in-ao6-h2" || no "AO6 H2 took the turn" "H2 never started"
     for _ in $(seq 1 100); do grep -q "turn is now held by .*$WORK/h2-dir" "$WORK/out-ao6w" 2>/dev/null && break; sleep 0.1; done
@@ -3063,21 +3064,22 @@ else
     no "the AO6 H1 holder started" "it never did"; rm -f "$WORK/hold-ao6-h1" "$WORK/hold-ao6-h2"
 fi
 
-# AO7: timeout cleanup and signal cleanup (preserving caller traps).
+# AO7: timeout cleanup, signal cleanup (both caller-trap and default-signal branches), promptness,
+# no orphan sleep, $? preservation in EXIT trap, and returning caller TERM trap.
 POOL="$WORK/pool-ao7"; mkdir -p "$POOL"; : > "$WORK/hold-ao7"
 if hold_lock ao7 "$POOL/turn.lock"; then
     run_with ao7to $ONE CODESCOUT_GATE_POOL_WAIT_S=1 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" true
     eq "AO7 timed-out waiter exits 2" "$?" "2"
     eq "AO7 refusal mentions nothing was run" "$(grep -c 'nothing was run.*CODESCOUT_GATE_ONE_BUILD' "$WORK/out-ao7to")" "1"
     eq "AO7 timed-out waiter cleans up its ticket file" "$(ao_tickets)" "0"
-    # Signal cleanup + caller trap preservation: a script with its own EXIT and TERM traps is sent SIGTERM
-    # while sleeping in gate_turn_take (with POLL_S=30); it must exit promptly, remove its ticket, and still run its EXIT trap.
+
+    # 1. Caller EXIT + exiting TERM trap: prompt exit (<5s), $? preserved as 143 in EXIT trap, no orphan sleep.
     AO7_POOLSH="$(dirname "$GATE")/slot-pool.sh"
     ( env -u CODESCOUT_GATE_TURN CODESCOUT_GATE_ONE_BUILD=1 CODESCOUT_GATE_POOL="$POOL" \
         CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=30 CODESCOUT_GATE_POOL_LOG=off \
-        bash -u -c '
+        bash -eu -c '
             OUT_FILE="$1"
-            trap '\''echo caller-exit > "$OUT_FILE"'\'' EXIT
+            trap '\''echo "caller-exit:$?" > "$OUT_FILE"'\'' EXIT
             trap '\''exit 143'\'' TERM
             echo "$$" > "$2"
             . "$3"
@@ -3086,32 +3088,71 @@ if hold_lock ao7 "$POOL/turn.lock"; then
     AO7_SIG_BG=$!; PIDS+=("$AO7_SIG_BG")
     ao_wait_tickets 1 || no "AO7 signal waiter enqueued" "ticket never appeared"
     wait_for "$WORK/pid-ao7sig"
-    kill -TERM "$(cat "$WORK/pid-ao7sig")" 2>/dev/null || true
+    AO7_SIG_PID=$(cat "$WORK/pid-ao7sig")
+    # Capture the background sleep child PID before sending SIGTERM so we can verify it is cleaned up.
+    AO7_SLEEP_PID=""
+    for _ in $(seq 1 30); do AO7_SLEEP_PID=$(pgrep -P "$AO7_SIG_PID" sleep 2>/dev/null | head -n 1 || true); [ -n "$AO7_SLEEP_PID" ] && break; sleep 0.05; done
+    AO7_T0=$SECONDS
+    kill -TERM "$AO7_SIG_PID" 2>/dev/null || true
     wait "$AO7_SIG_BG"; AO7_SIG_RC=$?
-    eq "AO7 SIGTERM interrupts wait promptly with caller TERM trap exit 143" "$AO7_SIG_RC" "143"
+    AO7_ELAPSED=$((SECONDS - AO7_T0))
+    eq "AO7 SIGTERM exits with caller TERM trap status 143" "$AO7_SIG_RC" "143"
+    eq "AO7 SIGTERM interrupts wait promptly (<5s)" "$([ "$AO7_ELAPSED" -lt 5 ] && echo prompt || echo "slow:${AO7_ELAPSED}s")" "prompt"
     eq "AO7 SIGTERM cleans up the ticket file" "$(ao_tickets)" "0"
-    eq "AO7 caller EXIT trap still ran on SIGTERM" "$(cat "$WORK/trap-ao7sig" 2>/dev/null)" "caller-exit"
-    # Caller EXIT trap is also preserved after a normal successful wait.
+    eq "AO7 caller EXIT trap ran and observed exact \$?=143 under set -e" "$(cat "$WORK/trap-ao7sig" 2>/dev/null)" "caller-exit:143"
+    sleep 0.1
+    eq "AO7 no orphan sleep child remains after SIGTERM" "$([ -n "$AO7_SLEEP_PID" ] && kill -0 "$AO7_SLEEP_PID" 2>/dev/null && echo alive || echo gone)" "gone"
+
+    # 2. Default-signal branch (no caller TERM trap, via with-slot.sh): prompt exit, ticket cleaned, no orphan sleep.
+    ( cd "$WORK/repo" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME -u CODESCOUT_GATE_TURN "${SCRUB[@]}" \
+        HOME="$WORK/home" PATH="$WORK/bin:$PATH" CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off \
+        $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=10 \
+        bash -c 'echo "$$" > "$1"; exec bash "$2" true' _ "$WORK/pid-ao7def" "$WITH" ) > "$WORK/out-ao7def" 2>&1 &
+    AO7_DEF_BG=$!; PIDS+=("$AO7_DEF_BG")
+    ao_wait_tickets 1 || no "AO7 default-signal waiter enqueued" "ticket never appeared"
+    wait_for "$WORK/pid-ao7def"
+    AO7_DEF_PID=$(cat "$WORK/pid-ao7def")
+    AO7_DEF_SLEEP=""
+    for _ in $(seq 1 30); do AO7_DEF_SLEEP=$(pgrep -P "$AO7_DEF_PID" sleep 2>/dev/null | head -n 1 || true); [ -n "$AO7_DEF_SLEEP" ] && break; sleep 0.05; done
+    AO7_T0=$SECONDS
+    kill -TERM "$AO7_DEF_PID" 2>/dev/null || true
+    wait "$AO7_DEF_BG"; AO7_DEF_RC=$?
+    AO7_ELAPSED=$((SECONDS - AO7_T0))
+    eq "AO7 default-signal SIGTERM exits with 143 (signal 15)" "$AO7_DEF_RC" "143"
+    eq "AO7 default-signal SIGTERM interrupts promptly (<5s)" "$([ "$AO7_ELAPSED" -lt 5 ] && echo prompt || echo "slow:${AO7_ELAPSED}s")" "prompt"
+    eq "AO7 default-signal SIGTERM cleans up its ticket file" "$(ao_tickets)" "0"
+    sleep 0.1
+    eq "AO7 default-signal SIGTERM leaves no orphan sleep child" "$([ -n "$AO7_DEF_SLEEP" ] && kill -0 "$AO7_DEF_SLEEP" 2>/dev/null && echo alive || echo gone)" "gone"
+
+    # 3. Returning caller TERM trap: ticket stays live, wait loop resumes and wins once holder releases.
     ( env -u CODESCOUT_GATE_TURN CODESCOUT_GATE_ONE_BUILD=1 CODESCOUT_GATE_POOL="$POOL" \
         CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 CODESCOUT_GATE_POOL_LOG=off \
         bash -u -c '
-            OUT_FILE="$1"
-            trap '\''echo caller-ok > "$OUT_FILE"'\'' EXIT
-            . "$2"
-            gate_turn_take ao7ok
-        ' _ "$WORK/trap-ao7ok" "$AO7_POOLSH" ) > "$WORK/out-ao7ok" 2>&1 &
-    AO7_OK_BG=$!; PIDS+=("$AO7_OK_BG")
-    ao_wait_tickets 1 || no "AO7 ok waiter enqueued" "ticket never appeared"
+            TERM_FILE="$1"; EXIT_FILE="$2"
+            trap '\''echo got-term >> "$TERM_FILE"'\'' TERM
+            trap '\''echo "caller-ok:$?" > "$EXIT_FILE"'\'' EXIT
+            echo "$$" > "$3"
+            . "$4"
+            gate_turn_take ao7ret
+        ' _ "$WORK/term-ao7ret" "$WORK/trap-ao7ret" "$WORK/pid-ao7ret" "$AO7_POOLSH" ) > "$WORK/out-ao7ret" 2>&1 &
+    AO7_RET_BG=$!; PIDS+=("$AO7_RET_BG")
+    ao_wait_tickets 1 || no "AO7 returning-trap waiter enqueued" "ticket never appeared"
+    wait_for "$WORK/pid-ao7ret"
+    kill -TERM "$(cat "$WORK/pid-ao7ret")" 2>/dev/null || true
+    wait_for "$WORK/term-ao7ret"
+    eq "AO7 returning TERM trap fired" "$(cat "$WORK/term-ao7ret" 2>/dev/null)" "got-term"
+    eq "AO7 ticket stays alive after returning TERM trap" "$(ao_tickets)" "1"
     rm -f "$WORK/hold-ao7"
-    wait "$AO7_OK_BG"
-    eq "AO7 normal wait succeeds when holder ends" "$?" "0"
-    eq "AO7 caller EXIT trap stays intact after gate_turn_take returns 0" "$(cat "$WORK/trap-ao7ok" 2>/dev/null)" "caller-ok"
+    wait "$AO7_RET_BG"
+    eq "AO7 waiter still succeeds after returning TERM trap when holder ends" "$?" "0"
+    eq "AO7 caller EXIT trap stays intact after gate_turn_take returns 0 (saw \$?=0)" "$(cat "$WORK/trap-ao7ret" 2>/dev/null)" "caller-ok:0"
     eq "AO7 no tickets remain" "$(ao_tickets)" "0"
 else
     no "the AO7 holder took the turn" "it never did"; rm -f "$WORK/hold-ao7"
 fi
 
-# AO8: sccache_server_start closes SLOT_FD and GATE_TURN_FD so a spawned sccache daemon cannot inherit or hold them.
+# AO8: sccache_server_start closes SLOT_FD and GATE_TURN_FD so a spawned sccache daemon cannot inherit or hold them,
+# and also works cleanly under `set -u` when neither fd variable is set.
 POOL="$WORK/pool-ao8"; mkdir -p "$POOL" "$WORK/ao8-bin"
 cat > "$WORK/ao8-bin/sccache" <<'EOF'
 #!/usr/bin/env bash
@@ -3143,6 +3184,59 @@ PATH="$WORK/ao8-bin:$PATH" AO8_SEEN="$WORK/ao8-seen" bash -u -c '
 ' _ "$AO8_POOLSH" "$POOL"
 eq "AO8 sccache_server_start closes SLOT_FD and GATE_TURN_FD in both log branches while parent keeps locks" \
     "$(tr '\n' ';' < "$WORK/ao8-seen")" "clean;clean;parent=1,1;"
+: > "$WORK/ao8-unset"
+PATH="$WORK/ao8-bin:$PATH" AO8_SEEN="$WORK/ao8-unset" bash -u -c '
+    . "$1"
+    unset SLOT_FD GATE_TURN_FD
+    SCCACHE_ERROR_LOG="$2/sccache.log" sccache_server_start
+' _ "$AO8_POOLSH" "$POOL"
+eq "AO8 sccache_server_start works under set -u with SLOT_FD and GATE_TURN_FD unset" \
+    "$(cat "$WORK/ao8-unset" 2>/dev/null)" "clean"
+
+# AO9: SIGSTOPped head waiter is bypassed once stale (without unlinking its ticket) and still runs on SIGCONT;
+# queued POOL_WAIT_S=0 refusal reports queued count; abandoned .tmp.* files are pruned.
+POOL="$WORK/pool-ao9"; mkdir -p "$POOL/turn-queue"
+: > "$POOL/turn-queue/.tmp.99999.1"
+touch -d '10 seconds ago' "$POOL/turn-queue/.tmp.99999.1"
+ai_run ao9tmp $ONE $NOWAIT
+eq "AO9 uncontended run succeeds and prunes stale .tmp.* files" "$?/$([ -e "$POOL/turn-queue/.tmp.99999.1" ] && echo kept || echo gone)" "0/gone"
+
+: > "$WORK/hold-ao9"
+( run_with ao9h $ONE bash "$WITH" sh -c ': > "$1"; while [ -e "$2" ]; do sleep 0.05; done' _ "$WORK/in-ao9h" "$WORK/hold-ao9" ) & PIDS+=("$!")
+if wait_for "$WORK/in-ao9h"; then
+    # Start head waiter W_stop, wait for its ticket, then pause it with SIGSTOP.
+    ( cd "$WORK/repo" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME -u CODESCOUT_GATE_TURN "${SCRUB[@]}" \
+        HOME="$WORK/home" PATH="$WORK/bin:$PATH" CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off \
+        $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 CODESCOUT_GATE_TURN_STALE_S=1 \
+        bash -c 'echo "$$" > "$1"; exec bash "$2" sh -c ": > \"\$1\"" _ "$3"' _ "$WORK/pid-ao9stop" "$WITH" "$WORK/ran-ao9stop" ) > "$WORK/out-ao9stop" 2>&1 &
+    AO9_STOP_BG=$!; PIDS+=("$AO9_STOP_BG")
+    ao_wait_tickets 1 || no "AO9 W_stop enqueued" "ticket never appeared"
+    wait_for "$WORK/pid-ao9stop"
+    # While W_stop is still fresh and queued, verify POOL_WAIT_S=0 refusal names queued count (I3).
+    ai_run ao9nowait $ONE $NOWAIT
+    eq "AO9 queued NOWAIT refusal exits 2" "$?" "2"
+    eq "AO9 queued NOWAIT refusal reports older queued runs" "$(grep -c '1 older run(s) are already queued.*nothing was run.*CODESCOUT_GATE_ONE_BUILD' "$WORK/out-ao9nowait")" "1"
+    # Freeze W_stop with SIGSTOP so its heartbeat stops updating.
+    AO9_STOP_PID=$(cat "$WORK/pid-ao9stop")
+    kill -STOP "$AO9_STOP_PID" 2>/dev/null || true
+    # Enqueue live waiter behind W_stop with stale cutoff 1s, then release holder H.
+    ( run_with ao9live $ONE CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 CODESCOUT_GATE_TURN_STALE_S=1 \
+        bash "$WITH" sh -c ': > "$1"' _ "$WORK/ran-ao9live"; echo "$?" > "$WORK/rc-ao9live" ) & PIDS+=("$!")
+    rm -f "$WORK/hold-ao9"
+    wait_for "$WORK/rc-ao9live"
+    eq "AO9 live waiter bypasses SIGSTOPped head waiter once stale" "$(cat "$WORK/rc-ao9live" 2>/dev/null)" "0"
+    eq "AO9 live waiter ran its command" "$([ -e "$WORK/ran-ao9live" ] && echo ran || echo none)" "ran"
+    eq "AO9 stopped waiter's ticket was NOT unlinked while bypassed" "$(ao_tickets)" "1"
+    eq "AO9 stopped waiter has not run yet" "$([ -e "$WORK/ran-ao9stop" ] && echo ran || echo none)" "none"
+    # Resume W_stop with SIGCONT; it refreshes its ticket, takes turn.lock, and cleans up.
+    kill -CONT "$AO9_STOP_PID" 2>/dev/null || true
+    wait "$AO9_STOP_BG"
+    eq "AO9 resumed waiter succeeds after SIGCONT" "$?" "0"
+    eq "AO9 resumed waiter ran its command" "$([ -e "$WORK/ran-ao9stop" ] && echo ran || echo none)" "ran"
+    eq "AO9 no tickets remain after resumed waiter finishes" "$(ao_tickets)" "0"
+else
+    no "the AO9 holder started" "it never did"; rm -f "$WORK/hold-ao9"
+fi
 
 echo
 echo "  $PASS passed, $FAIL failed"
