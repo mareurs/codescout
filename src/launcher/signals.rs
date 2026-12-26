@@ -4,7 +4,7 @@ use std::io::Error;
 use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use super::pump::{non_blocking, STOP, TAKE};
+use super::pump::non_blocking;
 
 /// The end of the pipe that the handler writes to. It stays open for the life of the process.
 static WAKE: AtomicI32 = AtomicI32::new(-1);
@@ -39,9 +39,9 @@ fn open_pipe() -> std::io::Result<OwnedFd> {
     Ok(from.into())
 }
 
-/// The handler: one byte for one signal, and `errno` as it was.
+/// The handler: one byte for one signal, its number, and `errno` as it was.
 extern "C" fn note(signal: libc::c_int) {
-    let byte = if signal == libc::SIGUSR1 { TAKE } else { STOP };
+    let byte = signal as u8;
     // SAFETY: `write` and the place of `errno` may be used in a signal handler, and `byte` is one
     // readable byte.
     unsafe {
@@ -81,12 +81,13 @@ mod tests {
             assert_eq!(flags & libc::FD_CLOEXEC, libc::FD_CLOEXEC);
         }
 
-        for signal in [libc::SIGUSR1, libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+        let signals = [libc::SIGUSR1, libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
+        for signal in signals {
             note(signal);
         }
         let mut bytes = [0; 8];
         assert_eq!(from.read(&mut bytes).unwrap(), 4);
-        assert_eq!(&bytes[..4], b"UTTT");
+        assert_eq!(bytes[..4], signals.map(|signal| signal as u8));
 
         // SAFETY: `wake` is open, and `ManuallyDrop` leaves it so.
         let mut to = ManuallyDrop::new(unsafe { File::from_raw_fd(wake) });

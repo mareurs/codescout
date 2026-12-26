@@ -49,6 +49,7 @@ pub async fn blockers(server: &CodeScoutServer) -> Vec<String> {
                 LibraryIndexState::FetchingSources { .. } | LibraryIndexState::Indexing { .. }
             )
         });
+    let (checking, undelivered) = agent.build_check.busy_and_notice();
     let moved = agent.project_root().await != server.start_root;
     let looks = [
         (
@@ -56,10 +57,8 @@ pub async fn blockers(server: &CodeScoutServer) -> Vec<String> {
             "a background job is running",
         ),
         (indexing, "an index build is running"),
-        (
-            agent.build_check.is_busy(),
-            "a build check is running or pending",
-        ),
+        (checking, "a build check is running or pending"),
+        (undelivered, "a build check result is not delivered yet"),
         (reindex_pending, "a reindex is pending"),
         (
             moved,
@@ -91,6 +90,7 @@ mod tests {
     const JOB: &str = "a background job is running";
     const INDEX: &str = "an index build is running";
     const CHECK: &str = "a build check is running or pending";
+    const NOTICE: &str = "a build check result is not delivered yet";
     const REINDEX: &str = "a reindex is pending";
     const PROJECT: &str = "the active project is not the one the server started with";
 
@@ -191,6 +191,22 @@ mod tests {
         check.lock().unwrap().defer();
         assert_eq!(blockers(&server).await, [CHECK]);
         check.lock().unwrap().pending = false;
+        assert_eq!(blockers(&server).await, [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn a_break_that_the_agent_has_not_heard_of_blocks_until_it_is_delivered() {
+        let (_dir, server) = make_server().await;
+        let check = server.agent.build_check.of(Path::new("/w"));
+        let done = |my_break| BuildCheckState::Done {
+            my_break,
+            delivered: false,
+        };
+        check.lock().unwrap().state = done(None);
+        assert_eq!(blockers(&server).await, [""; 0]);
+        check.lock().unwrap().state = done(Some("src/a.rs:1: error".into()));
+        assert_eq!(blockers(&server).await, [NOTICE]);
+        assert!(server.agent.build_check.pending_notice().is_some());
         assert_eq!(blockers(&server).await, [""; 0]);
     }
 

@@ -37,11 +37,13 @@ pub fn run_if_needed(args: &[OsString]) -> Option<i32> {
 #[cfg(unix)]
 fn config(args: &[OsString], marker: PathBuf, path_var: Option<&OsStr>) -> Option<pump::Config> {
     let (name, args) = args.split_first()?;
-    if !starts_over_stdio(args) || !marker.exists() {
+    let (command, args) = args.split_at(start_over_stdio(args)?);
+    if !marker.exists() {
         return None;
     }
     Some(pump::Config {
         program: find_program(name, path_var)?,
+        command: command.to_vec(),
         args: args.to_vec(),
         client_pid: crate::platform::parent_pid(),
         marker,
@@ -50,20 +52,21 @@ fn config(args: &[OsString], marker: PathBuf, path_var: Option<&OsStr>) -> Optio
     })
 }
 
-/// Whether these arguments run a stdio server that no launcher started. `start` with a request for
-/// its help does not.
+/// How many words lead up to `start`, itself included, when these arguments run a stdio server
+/// that no launcher started. `start` with a request for its help does not.
 #[cfg(unix)]
-fn starts_over_stdio(args: &[OsString]) -> bool {
+fn start_over_stdio(args: &[OsString]) -> Option<usize> {
     let mut words = args.iter().map(|arg| arg.to_str().unwrap_or_default());
     // `--client <name>` may stand before the command.
     loop {
-        match words.next() {
-            Some("start") => break,
-            Some("--client") => drop(words.next()),
-            Some(word) if word.starts_with("--client=") => {}
-            _ => return false,
+        match words.next()? {
+            "start" => break,
+            "--client" => drop(words.next()),
+            word if word.starts_with("--client=") => {}
+            _ => return None,
         }
     }
+    let command = args.len() - words.len();
     let mut stdio = true;
     while let Some(word) = words.next() {
         let (option, value) = match word.split_once('=') {
@@ -72,37 +75,38 @@ fn starts_over_stdio(args: &[OsString]) -> bool {
         };
         match option {
             "--transport" => stdio = value.or_else(|| words.next()) == Some("stdio"),
-            "--launched-by" | "--help" | "-h" => return false,
+            "--launched-by" | "--help" | "-h" => return None,
             _ => {}
         }
     }
-    stdio && args.last().is_none_or(|last| last != "help")
+    (stdio && args.last().is_none_or(|last| last != "help")).then_some(command)
 }
 
 /// The program that the client named, by path or on the `PATH`. Its symlinks stay: they lead to
-/// the installed build, also to the next one.
+/// the installed build, also to the next one. What the `PATH` gives must be the program that runs
+/// now: the client can have found that one by other means, and another build is not its choice.
 #[cfg(unix)]
 fn find_program(name: &OsStr, path_var: Option<&OsStr>) -> Option<PathBuf> {
     let path = Path::new(name);
     if path.components().count() > 1 {
         return std::path::absolute(path).ok().filter(|path| path.is_file());
     }
-    crate::cli::py::find_on_path(path_var, &[name.to_str()?])
+    let found = crate::cli::py::find_on_path(path_var, &[name.to_str()?])?;
+    let running = std::env::current_exe().ok()?.canonicalize().ok()?;
+    (found.canonicalize().ok()? == running).then_some(found)
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    /// A folder with a marker and an executable `codescout`.
+    /// A folder with a marker and a `codescout` that is the running program.
     fn installed() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("codescout");
-        std::fs::write(&program, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
         let marker = dir.path().join("release.json");
-        marker::write(&marker, &program, "a").unwrap();
+        std::fs::write(&marker, "{}").unwrap();
         (dir, program, marker)
     }
 
@@ -157,13 +161,20 @@ mod tests {
         let path_var = Some(dir.path().as_os_str());
         let found = config(&words("codescout start -p /p"), marker.clone(), path_var).unwrap();
         assert_eq!(found.program, program);
-        assert_eq!(found.args, words("start -p /p"));
+        assert_eq!(found.command, words("start"));
+        assert_eq!(found.args, words("-p /p"));
         assert_eq!(found.client_pid, crate::platform::parent_pid());
         assert_eq!(found.marker, marker);
 
         let mut by_path = words("codescout start");
         by_path[0] = program.clone().into();
-        assert_eq!(config(&by_path, marker, None).unwrap().program, program);
+        let found = config(&by_path, marker.clone(), None).unwrap();
+        assert_eq!(found.program, program);
+
+        let named = words("codescout --client start start start");
+        let found = config(&named, marker, path_var).unwrap();
+        assert_eq!(found.command, words("--client start start"));
+        assert_eq!(found.args, words("start"));
     }
 
     /// The server can still run in this process; a launcher without a program could not run it.

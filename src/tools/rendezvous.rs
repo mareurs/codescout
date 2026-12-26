@@ -431,6 +431,7 @@ fn record_ended(dir: &Path, pid: u32, slot_text: Option<&str>) {
             "pid": pid,
             "ppid": e.ppid,
             "ppid_alive": crate::platform::process_alive(e.ppid),
+            "launcher": e.launcher,
             "session": e.session,
             "cwd": e.cwd,
             "started_at": e.started_at,
@@ -803,7 +804,7 @@ mod tests {
         std::fs::write(
             dir.path().join(format!("{clean}.json")),
             format!(
-                r#"{{"pid":{clean},"ppid":1,"started_at":"2026-01-01T00:00:00Z","cwd":"/work","session":"clean","hook_at":null,"exit":"SIGTERM","exit_at":"2026-01-01T01:00:00Z"}}"#
+                r#"{{"pid":{clean},"ppid":1,"started_at":"2026-01-01T00:00:00Z","cwd":"/work","session":"clean","hook_at":null,"launcher":77,"exit":"SIGTERM","exit_at":"2026-01-01T01:00:00Z"}}"#
             ),
         )
         .unwrap();
@@ -812,6 +813,8 @@ mod tests {
         let by = |s: &str| lines.iter().find(|l| l["session"] == s).unwrap().clone();
         assert_eq!(by("clean")["exit"], "SIGTERM", "{lines:?}");
         assert_eq!(by("clean")["exit_at"], "2026-01-01T01:00:00Z", "{lines:?}");
+        assert_eq!(by("clean")["launcher"], 77, "{lines:?}");
+        assert!(by("vanished")["launcher"].is_null(), "{lines:?}");
         assert!(
             by("vanished")["exit"].is_null(),
             "no exit on record is null: {lines:?}"

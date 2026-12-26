@@ -229,7 +229,8 @@ impl Client {
     fn launch(place: &Place, times: Times) -> Self {
         Self::launch_with(Config {
             program: place.program(),
-            args: ["start".into(), "--log".into(), place.log_path().into()].to_vec(),
+            command: vec!["start".into()],
+            args: vec!["--log".into(), place.log_path().into()],
             client_pid: 4242,
             marker: place.marker(),
             times,
@@ -394,8 +395,8 @@ impl Client {
         assert_eq!(self.next_within(Duration::from_millis(millis)), None);
     }
 
-    fn signal(&mut self, byte: u8) {
-        self.wake.write_all(&[byte]).unwrap();
+    fn signal(&mut self, signal: i32) {
+        self.wake.write_all(&[signal as u8]).unwrap();
     }
 
     /// The exit code of the launcher, once no child of it is left.
@@ -443,12 +444,20 @@ fn a_release_is_taken_between_two_requests() {
     assert_eq!(starts.len(), 2);
     let log = place.log_path();
     let log = log.to_str().unwrap();
-    let first = json!(["start", "--log", log, "--launched-by", "4242"]);
+    let first = json!(["start", "--launched-by", "4242", "--log", log]);
     assert_eq!(starts[0]["start"], first);
-    let args = starts[1]["start"].as_array().unwrap();
-    assert_eq!(args[..5], first.as_array().unwrap()[..]);
-    assert_eq!(args[5], "--swapped-at");
-    let at: i64 = args[6].as_str().unwrap().parse().unwrap();
+    let at = starts[1]["start"][4].as_str().unwrap();
+    let second = json!([
+        "start",
+        "--launched-by",
+        "4242",
+        "--swapped-at",
+        at,
+        "--log",
+        log
+    ]);
+    assert_eq!(starts[1]["start"], second);
+    let at: i64 = at.parse().unwrap();
     assert!((chrono::Utc::now().timestamp() - at).abs() < 60, "{at}");
     assert_eq!(starts[1]["session"], "after-clear");
     assert_eq!(client.close(&place), 0);
@@ -1025,7 +1034,7 @@ fn another_client_is_not_swapped() {
     let mut client = Client::greeted_as("other", &place, times());
     let pid = client.pid();
     place.release("ok", "b");
-    client.signal(b'U');
+    client.signal(libc::SIGUSR1);
     client.expect_silence(600);
     assert_eq!(client.pid(), pid);
     assert_eq!(place.requests("codescout/swapReady").len(), 0);
@@ -1044,7 +1053,7 @@ fn take_skips_the_quiet_time() {
     let pid = client.pid();
     place.release("ok", "b");
     client.expect_silence(400);
-    client.signal(b'U');
+    client.signal(libc::SIGUSR1);
     client.expect_list_changed();
     assert_ne!(client.pid(), pid);
     // It counts for one swap.
@@ -1065,7 +1074,7 @@ fn take_does_not_skip_the_no_of_a_busy_server() {
     };
     let mut client = Client::greeted(&place, long);
     place.release("ok", "b");
-    client.signal(b'U');
+    client.signal(libc::SIGUSR1);
     wait_until("the server was asked twice", || {
         place.requests("codescout/swapReady").len() >= 2
     });
@@ -1088,7 +1097,7 @@ fn take_looks_at_the_marker_at_once() {
     let mut client = Client::greeted(&place, long);
     place.release("ok", "b");
     client.expect_silence(400);
-    client.signal(b'U');
+    client.signal(libc::SIGUSR1);
     client.expect_list_changed();
     client.close(&place);
 }
@@ -1105,12 +1114,12 @@ fn take_waits_for_the_open_call_and_lapses() {
     let mut client = Client::greeted(&place, long);
     let open = client.ask("sleep", json!({"seconds": 1}));
     place.release("ok", "b");
-    client.signal(b'U');
+    client.signal(libc::SIGUSR1);
     client.answer(open);
     client.expect_silence(500);
     assert_eq!(place.requests("codescout/swapReady").len(), 0);
     let open = client.ask("sleep", json!({"seconds": 0.2}));
-    client.signal(b'U');
+    client.signal(libc::SIGUSR1);
     assert_eq!(client.next()["id"], open);
     client.expect_list_changed();
     client.close(&place);
@@ -1212,7 +1221,7 @@ fn a_stop_signal_ends_every_child() {
     let place = Place::new();
     let mut client = with_three_children(&place);
     client.ask("sleep", json!({"seconds": 60}));
-    client.signal(b'T');
+    client.signal(libc::SIGTERM);
     // The fake server has no handler: the signal ends it.
     assert_eq!(client.end(&place), 1);
 }
@@ -1436,22 +1445,63 @@ fn with_a_marker_the_server_runs_under_the_launcher_and_its_slot_names_the_clien
     assert!(!is_there(&slot["pid"]));
 }
 
-/// The server alone ends on SIGTERM although its blocked read of stdin never returns; the launcher
-/// must not wait for the client either.
+/// A launcher would start that other build in place of the one that the client runs, and an older
+/// one does not even know the launcher's options.
 #[test]
-fn sigterm_ends_the_launcher_while_the_client_holds_stdin_open() {
+fn another_build_first_on_the_path_does_not_replace_the_one_that_runs() {
+    let real = Real::new();
+    real.release("exit 2;", &real.marker(), "other");
+    std::fs::rename(real.place.program(), real.path("bin/codescout")).unwrap();
+    let mut paths = real.path("bin").into_os_string();
+    paths.push(":");
+    paths.push(std::env::var_os("PATH").unwrap());
+    let mut command = real.start();
+    command.arg0("codescout").env("PATH", paths);
+    let (mut client, pid) = Client::spawn(command);
+    client.greet("claude-code");
+    let slot = real.slot();
+    assert_eq!(slot["pid"], pid, "the process that the client started");
+    client.to = None;
+    assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
+}
+
+/// Nothing after `--` is read as an option.
+#[test]
+fn start_with_the_end_of_its_options_runs_under_the_launcher() {
     let real = Real::new();
     real.release("exec", &real.marker(), "a");
     let mut command = real.start();
-    command.arg0(real.place.program());
+    command.arg("--").arg0(real.place.program());
     let (mut client, launcher) = Client::spawn(command);
     client.greet("claude-code");
-    let server = real.slot();
-    assert_eq!(server["launcher"], launcher);
-    signal(launcher, libc::SIGTERM);
+    assert_eq!(real.slot()["launcher"], launcher);
+    client.to = None;
     assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0));
-    assert!(client.to.is_some());
-    assert!(!is_there(&server["pid"]));
+}
+
+/// The server alone ends on these signals although its blocked read of stdin never returns, and
+/// records which one came. The launcher must not wait for the client either, nor hide the signal.
+#[test]
+fn a_stop_signal_ends_the_launcher_with_stdin_open_and_the_server_records_it() {
+    for (number, name) in [
+        (libc::SIGTERM, "SIGTERM"),
+        (libc::SIGHUP, "SIGHUP"),
+        (libc::SIGINT, "SIGINT"),
+    ] {
+        let real = Real::new();
+        real.release("exec", &real.marker(), "a");
+        let mut command = real.start();
+        command.arg0(real.place.program());
+        let (mut client, launcher) = Client::spawn(command);
+        client.greet("claude-code");
+        let server = real.slot();
+        assert_eq!(server["launcher"], launcher);
+        signal(launcher, number);
+        assert_eq!(client.ended.recv_timeout(PATIENCE), Ok(0), "{name}");
+        assert!(client.to.is_some());
+        assert!(!is_there(&server["pid"]));
+        assert_eq!(real.slot()["exit"], name);
+    }
 }
 
 #[test]
@@ -1492,7 +1542,8 @@ fn after_a_new_session_id_the_swapped_server_keeps_it() {
     let project = real.path("project").into_os_string();
     let mut client = Client::launch_with(Config {
         program: real.place.program(),
-        args: vec!["start".into(), "--project".into(), project],
+        command: vec!["start".into()],
+        args: vec!["--project".into(), project],
         client_pid: 4242,
         marker: real.place.marker(),
         times: Times {

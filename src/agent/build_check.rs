@@ -265,6 +265,17 @@ impl SessionBuildState {
         self.pending || matches!(self.state, BuildCheckState::Running)
     }
 
+    /// Whether [`take_notice`] has something to show.
+    pub(crate) fn has_notice(&self) -> bool {
+        matches!(
+            self.state,
+            BuildCheckState::Done {
+                my_break: Some(_),
+                delivered: false,
+            }
+        )
+    }
+
     /// How long a deferred write still has to wait for its check, or `None` when nothing
     /// waits: no write was deferred, or a running check will drain it when it ends.
     pub(crate) fn replay_wait(&self, now: Instant, window: Duration) -> Option<Duration> {
@@ -699,12 +710,17 @@ impl BuildChecks {
         by_root.entry(canonical(root)).or_default().clone()
     }
 
-    /// Whether a check runs or waits in any checkout.
-    pub(crate) fn is_busy(&self) -> bool {
+    /// Whether a check runs or waits in any checkout, and whether one has a notice that was not
+    /// delivered yet. Both under one lock of a checkout: a check that ends between two looks would
+    /// be in neither.
+    pub(crate) fn busy_and_notice(&self) -> (bool, bool) {
         let checks = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
         checks
             .values()
-            .any(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_busy())
+            .fold((false, false), |(busy, notice), slot| {
+                let check = slot.lock().unwrap_or_else(|e| e.into_inner());
+                (busy || check.is_busy(), notice || check.has_notice())
+            })
     }
 
     /// One notice to append to this tool response, if the author has an unreported break. Its

@@ -26,6 +26,8 @@ use super::router::{Out, Ready, Router, To};
 pub struct Config {
     /// Started for each child. Symlinks are not resolved: they lead to the installed build.
     pub program: PathBuf,
+    /// The words up to `start`. The launcher's own options come right after them.
+    pub command: Vec<OsString>,
     /// The arguments of `start`, unchanged.
     pub args: Vec<OsString>,
     pub client_pid: u32,
@@ -70,6 +72,9 @@ impl Default for Times {
 
 /// How long a child may take to end after it was told to; then it is killed.
 const STOP_WAIT: Duration = Duration::from_secs(25);
+/// How long a child that got a stop signal keeps its stdin. A server that sees the end of its
+/// stdin first records that as the reason of its exit, and not the signal.
+const SIGNAL_WAIT: Duration = Duration::from_secs(2);
 /// Between two looks at the children. The end of a child is seen at once by the end of its
 /// stdout, but not while a process that it started holds that pipe open.
 const TICK: Duration = Duration::from_secs(1);
@@ -84,15 +89,13 @@ const CHUNK: usize = 1 << 16;
 /// started and that still writes cannot keep the loop there.
 const LEFT_IN_PIPE: usize = 1 << 20;
 const SESSION: &str = "CLAUDE_CODE_SESSION_ID";
-/// The bytes of `wake`.
-pub(super) const STOP: u8 = b'T';
-pub(super) const TAKE: u8 = b'U';
 
 /// Runs until the client closes, a stop signal comes, or the server ends on its own with
 /// code 0. Gives the exit code.
 ///
-/// `wake` carries one byte per signal: `T` stop, `U` take the release now. Its write end, which
-/// the caller keeps, must be close-on-exec, or each child holds it too.
+/// `wake` carries one byte per signal, its number: `SIGTERM`, `SIGHUP` and `SIGINT` stop, and each
+/// child gets the same signal; `SIGUSR1` takes the release now. Its write end, which the caller
+/// keeps, must be close-on-exec, or each child holds it too.
 pub fn run(cfg: Config, client_in: OwnedFd, client_out: OwnedFd, wake: OwnedFd) -> i32 {
     match Pump::new(cfg, client_in, client_out, wake) {
         Ok(pump) => pump.serve(),
@@ -129,6 +132,8 @@ struct Child {
     lines: Lines,
     /// `Next`: the greeting must be done by then. `Old`: it stays until then.
     until: Instant,
+    /// When it loses its stdin, after a stop signal.
+    close_at: Option<Instant>,
     kill_at: Option<Instant>,
 }
 
@@ -144,9 +149,9 @@ impl Child {
         self.kill_at = Some(self.kill_at.map_or(at, |now| now.min(at)));
     }
 
-    fn terminate(&self) {
+    fn signal(&self, signal: libc::c_int) {
         // SAFETY: the process was not waited for yet, so the pid is still this child's.
-        unsafe { libc::kill(self.process.id() as libc::pid_t, libc::SIGTERM) };
+        unsafe { libc::kill(self.process.id() as libc::pid_t, signal) };
     }
 
     /// Tells it to end by closing its stdin.
@@ -206,6 +211,7 @@ enum Source {
 struct Pump {
     cfg: Config,
     stop_wait: Duration,
+    signal_wait: Duration,
     router: Router,
     /// `None` when the client closed it.
     client_in: Option<File>,
@@ -254,6 +260,7 @@ impl Pump {
         let now = Instant::now();
         let mut pump = Self {
             stop_wait: STOP_WAIT,
+            signal_wait: SIGNAL_WAIT,
             router: Router::new(),
             client_in: Some(File::from(client_in)),
             client_lines: Lines::default(),
@@ -369,6 +376,7 @@ impl Pump {
         times.extend(self.end.as_ref().map(|end| end.by));
         for child in &self.children {
             times.push(child.until);
+            times.extend(child.close_at);
             times.extend(child.kill_at);
         }
         let closed = self.children.iter().any(|child| child.from.is_none());
@@ -385,14 +393,11 @@ impl Pump {
         match read_some(wake, &mut bytes) {
             Got::Bytes(count) => {
                 for byte in &bytes[..count] {
-                    match *byte {
-                        STOP => {
-                            self.finish(None, now);
-                            for child in &self.children {
-                                child.terminate();
-                            }
+                    match libc::c_int::from(*byte) {
+                        signal @ (libc::SIGTERM | libc::SIGHUP | libc::SIGINT) => {
+                            self.stop(signal, now);
                         }
-                        TAKE => {
+                        libc::SIGUSR1 => {
                             self.take_until = Some(now + self.cfg.times.take_lapse);
                             self.look(now);
                         }
@@ -503,15 +508,17 @@ impl Pump {
     fn start(&mut self, role: Role, build: Option<String>, now: Instant) -> std::io::Result<()> {
         let mut command = Command::new(&self.cfg.program);
         command
-            .args(&self.cfg.args)
+            .args(&self.cfg.command)
             .arg("--launched-by")
-            .arg(self.cfg.client_pid.to_string())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
+            .arg(self.cfg.client_pid.to_string());
         if role == Role::Next {
             let seconds = chrono::Utc::now().timestamp();
             command.arg("--swapped-at").arg(seconds.to_string());
         }
+        command
+            .args(&self.cfg.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
         if let Some(session) = &self.session {
             command.env(SESSION, session);
         }
@@ -538,6 +545,7 @@ impl Pump {
             from: Some(from),
             lines: Lines::default(),
             until: now + self.cfg.times.start_limit,
+            close_at: None,
             kill_at: None,
         });
         Ok(())
@@ -651,17 +659,37 @@ impl Pump {
     fn stop_next(&mut self, at: usize, now: Instant) {
         self.router.forget_next();
         self.children[at].leave(now, self.stop_wait);
-        self.children[at].terminate();
+        self.children[at].signal(libc::SIGTERM);
     }
 
-    /// Ends every child, and then the launcher. The answers that the current child still
-    /// writes reach the client.
+    /// Ends every child by closing its stdin, and then the launcher. The answers that the current
+    /// child still writes reach the client. After a stop signal the children keep their stdin.
     fn finish(&mut self, code: Option<i32>, now: Instant) {
-        let by = now + self.stop_wait;
-        self.end.get_or_insert(End { code, by });
-        self.restart_at = None;
+        if self.end.is_some() {
+            return;
+        }
+        self.begin_the_end(code, now);
         for child in &mut self.children {
             child.to.close();
+        }
+    }
+
+    /// Ends every child by the signal that came, and then the launcher.
+    fn stop(&mut self, signal: libc::c_int, now: Instant) {
+        if self.end.is_none() {
+            self.begin_the_end(None, now);
+        }
+        for child in &mut self.children {
+            child.signal(signal);
+            child.close_at.get_or_insert(now + self.signal_wait);
+        }
+    }
+
+    fn begin_the_end(&mut self, code: Option<i32>, now: Instant) {
+        let by = now + self.stop_wait;
+        self.end = Some(End { code, by });
+        self.restart_at = None;
+        for child in &mut self.children {
             child.kill_by(by);
         }
     }
@@ -670,6 +698,10 @@ impl Pump {
 
     fn keep_times(&mut self, now: Instant) {
         for child in &mut self.children {
+            if child.close_at.is_some_and(|at| at <= now) {
+                child.close_at = None;
+                child.to.close();
+            }
             if child.kill_at.is_some_and(|at| at <= now) {
                 child.kill_at = None;
                 let _ = child.process.kill();
@@ -1089,6 +1121,7 @@ mod tests {
         let config = Config {
             marker: program.with_file_name("no-marker"),
             program,
+            command: Vec::new(),
             args: Vec::new(),
             client_pid: 1,
             times: Times::default(),
@@ -1179,27 +1212,48 @@ mod tests {
         assert_eq!(pump.serve(), 1);
     }
 
+    /// A program that ignores `SIGTERM` and then does `text`, and waits until it does.
+    fn pump_without_sigterm(
+        dir: &std::path::Path,
+        text: &str,
+    ) -> (Pump, PipeWriter, PipeReader, PipeWriter) {
+        let started = dir.join("started");
+        let text = format!("trap '' TERM\n: > '{}'\n{text}", started.display());
+        let pump = pump(program(dir, &text));
+        let end = Instant::now() + Duration::from_secs(20);
+        while !started.exists() {
+            assert!(Instant::now() < end, "the child did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        pump
+    }
+
+    /// Its stdin is still open when the signal comes, or it could not record the signal as the
+    /// reason of its exit. A child that does not end on the signal then loses its stdin.
+    #[test]
+    fn a_child_loses_its_stdin_only_some_time_after_a_stop_signal() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "while read -r line; do :; done\nexit 7";
+        let (mut pump, _to, _from, mut signal) = pump_without_sigterm(dir.path(), text);
+        pump.signal_wait = Duration::from_millis(300);
+        let asked = Instant::now();
+        signal.write_all(&[libc::SIGTERM as u8]).unwrap();
+        assert_eq!(pump.serve(), 7, "it was killed");
+        assert!(asked.elapsed() >= Duration::from_millis(300));
+    }
+
     /// A child that ignores the end of its stdin and `SIGTERM` is killed after the wait.
     #[test]
     fn a_child_that_does_not_stop_is_killed() {
         for stop_by_signal in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let started = dir.path().join("started");
-            let text = format!(
-                "trap '' TERM\n: > '{}'\nwhile :; do sleep 0.1; done",
-                started.display()
-            );
-            let (mut pump, to, _from, mut signal) = pump(program(dir.path(), &text));
+            let text = "while :; do sleep 0.1; done";
+            let (mut pump, to, _from, mut signal) = pump_without_sigterm(dir.path(), text);
             pump.stop_wait = Duration::from_millis(300);
             let pid = pump.children[0].process.id() as libc::pid_t;
-            let end = Instant::now() + Duration::from_secs(20);
-            while !started.exists() {
-                assert!(Instant::now() < end, "the child did not start");
-                std::thread::sleep(Duration::from_millis(5));
-            }
             let asked = Instant::now();
             if stop_by_signal {
-                signal.write_all(&[STOP]).unwrap();
+                signal.write_all(&[libc::SIGTERM as u8]).unwrap();
             } else {
                 drop(to);
             }
