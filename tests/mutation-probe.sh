@@ -563,6 +563,15 @@ mkdir -p "$(dirname "$STALE")"; head -c 2097152 /dev/zero > "$STALE"
 OUT=$(cd "$R" && CODESCOUT_SLOT_CEILING_MB=64 CLAUDE_CODE_SESSION_ID=sid-i "$PROBE" \
     --file src/lib.rs --find 'guard();' --replace '' -- true 2>&1)
 eq "28 a target/ under the ceiling is kept" "$([ -e "$STALE" ] && echo kept || echo gone)" "kept"
+# The gate slots have a default ceiling of 15360 MiB; this target/ has no build settings that halve it, and keeps 49152.
+# A stub `du` reports the size, because a real tree of 30 GiB is too slow to write.
+DUBIN=$(mktemp -d); DU=$(command -v du)
+printf '#!/bin/sh\ncase "$1 $2" in "-sm "*/target) printf "30000\\t%%s\\n" "$2" ;; *) exec %s "$@" ;; esac\n' "$DU" > "$DUBIN/du"
+chmod +x "$DUBIN/du"
+OUT=$(cd "$R" && PATH="$DUBIN:$PATH" CLAUDE_CODE_SESSION_ID=sid-i "$PROBE" \
+    --file src/lib.rs --find 'guard();' --replace '' -- true 2>&1)
+eq "28 a target/ of 30000 MiB is under the default ceiling of the probe" "$([ -e "$STALE" ] && echo kept || echo gone)" "kept"
+rm -rf "$DUBIN"
 OUT=$(cd "$R" && CODESCOUT_SLOT_CEILING_MB=1 CLAUDE_CODE_SESSION_ID=sid-i "$PROBE" \
     --file src/lib.rs --find 'guard();' --replace '' -- true 2>&1)
 eq "28 a target/ over the ceiling is emptied" "$([ -e "$STALE" ] && echo kept || echo gone)" "gone"
